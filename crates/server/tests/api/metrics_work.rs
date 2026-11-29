@@ -554,12 +554,16 @@ async fn a_search_server_that_went_away_makes_failed_runs_and_unavailable_search
     .unwrap_or_default();
     assert!(last_success > 1.7e9, "{before}");
 
-    // A search is a 503, measured on its own: it found no nothing.
+    // A search is a 503, measured on its own, and no empty answer.
     fake.go_down();
     search(&th.client, TEST_WS, "환불")
         .await
         .check_status(StatusCode::SERVICE_UNAVAILABLE);
     new_card(&th.client, &board, "또 하나", "환불").await;
+    // The first call is a failed run; the second, right after it, finds the search
+    // server left alone for a second and is no run. Nothing waits between them, so the
+    // second is over before the pause is, however loaded the machine.
+    tend(&th.app).await;
     tend(&th.app).await;
     let down = scrape(&th).await;
     assert_eq!(timed(&down, "unavailable"), Some(1.0), "{down}");
@@ -574,7 +578,7 @@ async fn a_search_server_that_went_away_makes_failed_runs_and_unavailable_search
     assert_eq!(
         job(&down, "fvoci_job_runs_total", "search_upkeep"),
         Some(3.0),
-        "{down}"
+        "two runs before, one failed now, and the call left alone is none: {down}"
     );
     assert_eq!(
         job(
@@ -584,14 +588,6 @@ async fn a_search_server_that_went_away_makes_failed_runs_and_unavailable_search
         ),
         Some(last_success),
         "{down}"
-    );
-    // A search server left alone for a second is not looked at: no run.
-    tend(&th.app).await;
-    let again = scrape(&th).await;
-    assert_eq!(
-        job(&again, "fvoci_job_runs_total", "search_upkeep"),
-        Some(3.0),
-        "{again}"
     );
     th.teardown().await;
 }
