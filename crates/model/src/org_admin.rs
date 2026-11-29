@@ -225,11 +225,15 @@ pub enum AuditAction {
     /// organization (the target): it reaches none of its workspaces any more. `detail`
     /// is the characters the token is shown by.
     ApiTokenRevoked,
+    /// An administrator changed the organization's settings of the AI assistant (the
+    /// target is the organization). `detail` says what changed, by name, and never the
+    /// key: `enabled`, `model`, `key_set` or `key_cleared`, comma-separated.
+    OrgAiUpdated,
 }
 
 impl AuditAction {
     /// Every action, in the order of the declaration.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::SelfAddedToContainer,
         Self::AddedToContainer,
         Self::OrgAdminJoined,
@@ -265,6 +269,7 @@ impl AuditAction {
         Self::ApiTokensEnabled,
         Self::ApiTokensDisabled,
         Self::ApiTokenRevoked,
+        Self::OrgAiUpdated,
     ];
 
     /// The wire and database form.
@@ -306,6 +311,7 @@ impl AuditAction {
             Self::ApiTokensEnabled => "api_tokens_enabled",
             Self::ApiTokensDisabled => "api_tokens_disabled",
             Self::ApiTokenRevoked => "api_token_revoked",
+            Self::OrgAiUpdated => "org_ai_updated",
         }
     }
 }
