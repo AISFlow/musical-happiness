@@ -123,6 +123,16 @@ pub struct InvitationPreview {
     /// For a guest: which of the two it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container_kind: Option<ContainerKind>,
+    /// Whether the organization the link leads into takes no session but one made
+    /// through its provider: a password signs nobody in there, and a new account is
+    /// made through the provider (`startOidcLogin` with `organizationId`), not with
+    /// the link alone.
+    #[serde(default)]
+    pub sso_required: bool,
+    /// The organization the link leads into, named only where it takes no session
+    /// but one of its provider's (`ssoRequired`): the `org` of `startOidcLogin`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization_id: Option<String>,
 }
 
 /// A request to accept a link.

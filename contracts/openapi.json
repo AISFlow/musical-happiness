@@ -3972,6 +3972,17 @@
             "description": "The name of who made the link: the name they are shown by, or their login name\nif they have none.",
             "type": "string"
           },
+          "organizationId": {
+            "description": "The organization the link leads into, named only where it takes no session\nbut one of its provider's (`ssoRequired`): the `org` of `startOidcLogin`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ssoRequired": {
+            "description": "Whether the organization the link leads into takes no session but one made\nthrough its provider: a password signs nobody in there, and a new account is\nmade through the provider (`startOidcLogin` with `organizationId`), not with\nthe link alone.",
+            "type": "boolean"
+          },
           "workspaceName": {
             "description": "The name of the workspace the link leads into; empty if it was given none.",
             "type": "string"
@@ -3979,6 +3990,8 @@
         },
         "required": [
           "inviterName",
+          "organizationId",
+          "ssoRequired",
           "workspaceName"
         ],
         "type": "object"
@@ -9885,6 +9898,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -10248,8 +10270,19 @@
     },
     "/api/v1/email-verification/complete": {
       "post": {
-        "description": "Consumes the token of the link mailed to a registration's address, within a day of\nthe mail and seven days of the registration: makes the account, and the\norganization and first workspace it registered with if it named one, and signs it in. The session\ncomes in the `Set-Cookie` header, as from `login`, and the answer says where the\naccount was let in. A link is used once, and a newer mail of the same registration\nends the links before it. A missing, ended, used or replaced token answers 400,\nnaming `token` in `errors`.\n\nOnly who registered finishes a registration, so that nobody is signed in to an\naccount whose password somebody else chose. In the browser the registration was\nmade from, which the cookie of `register` or `acceptInvitation` shows, the token is\nenough. Anywhere else a token that would confirm is answered 403 with the reason\n`password_required`, and the request is sent again with `password`, the password the\nregistration was made with: a wrong one is the 401 of `login` (`invalid_credentials`),\ncounted with the failed logins to the registration's user name, and too many are\n429. A request that is refused so leaves the link as it was. Nothing is asked of a\ntoken that confirms nothing, so the answers tell no more of whether a registration\nwaits than the token does.\n\nOn a server that takes one organization and has its first user by now,\nthe registration is removed and the answer is 403 with the reason\n`invitation_required`. A registration made by the link of an invitation\n(`acceptInvitation`) is let in as the acceptance would have let it in, and the answer\nnames the board of a guest's link (`containerId`); if the link lets nobody in any more\n(revoked, or who made it may no longer invite), the registration is removed and the\nanswer is 404 with the reason `invitation_unavailable`. Requests are counted by where they come from, as\nregistrations are, and too many are 429.\n\nAn account that a link for members lets in so is given its welcome board in the\nworkspace, unless it has one (`onboard` says more): written in the `language` of\nthe acceptance if that was English or Korean, or else in English.",
+        "description": "Consumes the token of the link mailed to a registration's address, within a day of\nthe mail and seven days of the registration: makes the account, and the\norganization and first workspace it registered with if it named one, and signs it in. The session\ncomes in the `Set-Cookie` header, as from `login`, and the answer says where the\naccount was let in. A link is used once, and a newer mail of the same registration\nends the links before it. A missing, ended, used or replaced token answers 400,\nnaming `token` in `errors`.\n\nOnly who registered finishes a registration, so that nobody is signed in to an\naccount whose password somebody else chose. In the browser the registration was\nmade from, which the cookie of `register` or `acceptInvitation` shows, the token is\nenough. Anywhere else a token that would confirm is answered 403 with the reason\n`password_required`, and the request is sent again with `password`, the password the\nregistration was made with: a wrong one is the 401 of `login` (`invalid_credentials`),\ncounted with the failed logins to the registration's user name, and too many are\n429. A request that is refused so leaves the link as it was. Nothing is asked of a\ntoken that confirms nothing, so the answers tell no more of whether a registration\nwaits than the token does.\n\nOn a server that takes one organization and has its first user by now,\nthe registration is removed and the answer is 403 with the reason\n`invitation_required`. A registration made by the link of an invitation\n(`acceptInvitation`) is let in as the acceptance would have let it in, and the answer\nnames the board of a guest's link (`containerId`); if the link lets nobody in any more\n(revoked, or who made it may no longer invite), the registration is removed and the\nanswer is 404 with the reason `invitation_unavailable`. Requests are counted by where they come from, as\nregistrations are, and too many are 429.\n\nAn account that a link for members lets in so is given its welcome board in the\nworkspace, unless it has one (`onboard` says more): written in the `language` of\nthe acceptance if that was English or Korean, or else in English, with the dates of\nthe day it is in the time zone `X-Fvoci-Time-Zone` says where the account's settings\nleave it to the device.",
         "operationId": "completeEmailVerification",
+        "parameters": [
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -10359,13 +10392,22 @@
     },
     "/api/v1/invitations/accept": {
       "post": {
-        "description": "Lets somebody into the workspace the link of `token` leads into, and answers where\nthat is. A request with a session lets in the user of the session, and names no\n`account` (400 if it does). A request without one makes the `account` it names and\nlets that in: the account's members are checked as `register` checks them (400,\nwith `errors`, which name them under `/account`), and a name or an email address\nthat is taken is 409 with the reason `username_taken` or `email_taken`. Accepting\ndoes not sign in.\n\nA member's link makes the account a member of the workspace and of its\norganization; who is a guest of the workspace becomes a member, and who works there\nalready stays what they are. A guest's link puts the account on its board, in the\nlink's role or the higher one the account has there: who is no member of the\nworkspace becomes a guest of it (and no member of its organization), and who is one\nstays what they are in it. The answer names the board then (`containerId`). The account\nis made, the membership stored and the use of the link counted together or not at\nall, and an acceptance that changes nothing uses nothing of the link.\n\nOn a server that asks for the email address of a registration to be confirmed\n(`emailVerification` of `getLoginOptions`), a new `account` waits for its address,\nunless the link was made for one recipient of a mailed guest link at that address,\nwhich the mail proves: the answer is 202 with no body, nobody is let in, and the\nlink mailed to the address (`completeEmailVerification`) makes the account and lets\nit in, as this acceptance would have, and signs it in. The 202 sets the cookie of\nthe browser the registration was made from, as `register` does. The registration counts as a\nuse of the link from the start, so a link for one guest lets nobody else in\nmeanwhile, and it holds its name and address as an account would. Not confirmed in\nseven days, it is removed and gives the use back. A new `account` from the browser\nof a registration that waits still (by this link, another, or `register`) replaces\nthat registration: its name and address are free for the account, and the use it\ntook of a link is given back, so that a link for one guest takes the same person\nagain with the address put right. `language` is the language of the\nmail (English or Korean).\n\nA session that the link's organization does not take (it takes no password,\n`ssoRequired`, and the session was not made through its provider) is 401 with the\nreason `sso_required` and its `orgId`, and lets nobody in.\n\nA token that lets nobody in is 404 with the reason `invitation_unavailable`,\nwhatever is wrong with it: there is no such link, it ended, it was used as often as\nit may be, it was revoked, or who made it may no longer invite. Requests are counted\nby where they come from, and too many are 429.\n\nAn account that a link for members lets in is given its welcome board in the\nworkspace, a private board of its own, unless it has one (`onboard` says more):\nwritten in the language of the account's settings, or else in `language` for an\naccount made here, if that is English or Korean, or else in the one\n`Accept-Language` prefers. An account whose address is confirmed first is given\nit then (`completeEmailVerification`).",
+        "description": "Lets somebody into the workspace the link of `token` leads into, and answers where\nthat is. A request with a session lets in the user of the session, and names no\n`account` (400 if it does). A request without one makes the `account` it names and\nlets that in: the account's members are checked as `register` checks them (400,\nwith `errors`, which name them under `/account`), and a name or an email address\nthat is taken is 409 with the reason `username_taken` or `email_taken`. Accepting\ndoes not sign in.\n\nA member's link makes the account a member of the workspace and of its\norganization; who is a guest of the workspace becomes a member, and who works there\nalready stays what they are. A guest's link puts the account on its board, in the\nlink's role or the higher one the account has there: who is no member of the\nworkspace becomes a guest of it (and no member of its organization), and who is one\nstays what they are in it. The answer names the board then (`containerId`). The account\nis made, the membership stored and the use of the link counted together or not at\nall, and an acceptance that changes nothing uses nothing of the link.\n\nOn a server that asks for the email address of a registration to be confirmed\n(`emailVerification` of `getLoginOptions`), a new `account` waits for its address,\nunless the link was made for one recipient of a mailed guest link at that address,\nwhich the mail proves: the answer is 202 with no body, nobody is let in, and the\nlink mailed to the address (`completeEmailVerification`) makes the account and lets\nit in, as this acceptance would have, and signs it in. The 202 sets the cookie of\nthe browser the registration was made from, as `register` does. The registration counts as a\nuse of the link from the start, so a link for one guest lets nobody else in\nmeanwhile, and it holds its name and address as an account would. Not confirmed in\nseven days, it is removed and gives the use back. A new `account` from the browser\nof a registration that waits still (by this link, another, or `register`) replaces\nthat registration: its name and address are free for the account, and the use it\ntook of a link is given back, so that a link for one guest takes the same person\nagain with the address put right. `language` is the language of the\nmail (English or Korean).\n\nA session that the link's organization does not take (it takes no password,\n`ssoRequired`, and the session was not made through its provider) is 401 with the\nreason `sso_required` and its `orgId`, and lets nobody in.\n\nA token that lets nobody in is 404 with the reason `invitation_unavailable`,\nwhatever is wrong with it: there is no such link, it ended, it was used as often as\nit may be, it was revoked, or who made it may no longer invite. Requests are counted\nby where they come from, and too many are 429.\n\nAn account that a link for members lets in is given its welcome board in the\nworkspace, a private board of its own, unless it has one (`onboard` says more):\nwritten in the language of the account's settings, or else in `language` for an\naccount made here, if that is English or Korean, or else in the one\n`Accept-Language` prefers; its dates are those of the day it is for the account, in\nthe time zone of its settings or, where those leave it to the device, in the one\n`X-Fvoci-Time-Zone` says. An account whose address is confirmed first is given\nit then (`completeEmailVerification`).",
         "operationId": "acceptInvitation",
         "parameters": [
           {
             "description": "The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English.",
             "in": "header",
             "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
             "required": false,
             "schema": {
               "type": "string"
@@ -11067,6 +11109,15 @@
             "description": "The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English.",
             "in": "header",
             "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
             "required": false,
             "schema": {
               "type": "string"
@@ -12414,6 +12465,15 @@
             "description": "The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English.",
             "in": "header",
             "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
             "required": false,
             "schema": {
               "type": "string"
@@ -18654,6 +18714,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -18739,6 +18808,15 @@
             "description": "The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English.",
             "in": "header",
             "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
             "required": false,
             "schema": {
               "type": "string"
@@ -25251,7 +25329,7 @@
     },
     "/api/v1/w/{workspaceId}/onboard": {
       "post": {
-        "description": "Copies the built-in welcome board for the user, as a private board of their own in\nthe workspace: what a new account starts on. It is written in the language of the\nuser's settings; where that is left to the device, or is one the board is not\nwritten in, in the one `Accept-Language` prefers; failing both, in English. Every\nrequest makes another copy.\n\nWhoever starts an organization asks for it. An account that comes into an\norganization as a member (by a link, by a registration made by a link, or by\nsigning in through the organization's provider) is given one without asking, in\nthe workspace it comes into, unless it has one: an account is given one once,\nwhatever it comes into after, and a guest none.",
+        "description": "Copies the built-in welcome board for the user, as a private board of their own in\nthe workspace: what a new account starts on. It is written in the language of the\nuser's settings; where that is left to the device, or is one the board is not\nwritten in, in the one `Accept-Language` prefers; failing both, in English. Its dates\nare those of the day it is for the user: in the time zone of their settings, or, where\nthose leave it to the device, in the one `X-Fvoci-Time-Zone` says; else in UTC. Every\nrequest makes another copy.\n\nWhoever starts an organization asks for it. An account that comes into an\norganization as a member (by a link, by a registration made by a link, or by\nsigning in through the organization's provider) is given one without asking, in\nthe workspace it comes into, unless it has one: an account is given one once,\nwhatever it comes into after, and a guest none.",
         "operationId": "onboard",
         "parameters": [
           {
@@ -25267,6 +25345,15 @@
             "description": "The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English.",
             "in": "header",
             "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
             "required": false,
             "schema": {
               "type": "string"

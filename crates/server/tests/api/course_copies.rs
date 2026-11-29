@@ -9,6 +9,7 @@ use fvoci_model::{
     AmountUnit, Container, ContainerKind, ContainerMember, ContainerVisibility,
     ContainersAndBlocks, CourseScheduleView, UnitNode, UnitProgress, WorkspaceRole,
 };
+use fvoci_server::app::Device;
 use fvoci_store::DbType;
 use serde_json::{Value, json};
 
@@ -410,7 +411,7 @@ async fn verify_builtin_course_template_copy(ts: &TestServer) {
             &user.id,
             ROOT_WORKSPACE_ID,
             DuplicateAs::Copy,
-            None,
+            &Device::default(),
             NEW_YEARS_EVE,
         )
         .await
@@ -462,7 +463,7 @@ async fn verify_builtin_course_template_copy(ts: &TestServer) {
             &user.id,
             ROOT_WORKSPACE_ID,
             DuplicateAs::Copy,
-            None,
+            &Device::default(),
             NEW_YEARS_EVE,
         )
         .await

@@ -107,7 +107,7 @@ use limits::{
     limit_session_request_body,
 };
 
-use crate::app::App;
+use crate::app::{App, Device};
 use crate::error::{AppError, Reason};
 
 /// The header that shows a request was sent by a script of the server's own pages, and
@@ -401,6 +401,25 @@ pub(crate) fn no_content() -> Response {
 pub(crate) fn accept_language(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(axum::http::header::ACCEPT_LANGUAGE)
+        .and_then(|value| value.to_str().ok())
+}
+
+/// The header in which a page tells the IANA time zone of its device
+/// (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
+pub(crate) const TIME_ZONE_HEADER: &str = "X-Fvoci-Time-Zone";
+
+/// What the request says of the device it comes from: its `Accept-Language`, and its
+/// time zone ([`TIME_ZONE_HEADER`]). A time zone that is no zone of the database, or a
+/// header that is no text, is left out, and the request goes on: the device's word is
+/// a hint, never a reason to refuse.
+pub(crate) fn device(headers: &HeaderMap) -> Device {
+    Device::speaking(accept_language(headers)).in_time_zone(time_zone(headers))
+}
+
+/// The time zone the request says its device is in, as it was sent, if it says one in text.
+pub(crate) fn time_zone(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(TIME_ZONE_HEADER)
         .and_then(|value| value.to_str().ok())
 }
 

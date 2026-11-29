@@ -17,7 +17,7 @@ use fvoci_model::{
 use fvoci_store::{CopyChanges, NewContainers, StreamBatch, StreamCreateError};
 use tokio::sync::mpsc;
 
-use super::accept_language::Reader;
+use super::accept_language::{Device, Reader};
 use super::container_copies::{counted_as, titles_in};
 use super::loose_objects::WrittenPlace;
 use super::pages::refused_without_member;
@@ -67,7 +67,7 @@ impl App {
         source_ws_id: &str,
         container_id: &str,
         request: &CopyContainerToWorkspaceRequest,
-        accept_language: Option<&str>,
+        device: &Device,
     ) -> Result<CopiedContainerResult, AppError> {
         let auth = self
             .authorize_workspace_copy(session, source_ws_id, container_id, request)
@@ -98,7 +98,7 @@ impl App {
             &auth.target_ws_id,
             &session.user_id,
             request.title.as_deref(),
-            accept_language,
+            device,
             snapshot,
         )
         .await
@@ -266,11 +266,11 @@ impl App {
         target_ws_id: &str,
         user_id: &str,
         custom_title: Option<&str>,
-        accept_language: Option<&str>,
+        device: &Device,
         snapshot: SourceSnapshot,
     ) -> Result<CopiedContainerResult, AppError> {
         let now = now_millis();
-        let reader = target_app.reader_at(user_id, accept_language, now).await?;
+        let reader = target_app.reader_at(user_id, device, now).await?;
         let changes = changes_of_copy(&snapshot.container, reader.today.as_deref());
         let source_id = snapshot.container.id.clone();
         let source_is_template = snapshot.container.is_template;
