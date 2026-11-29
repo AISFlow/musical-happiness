@@ -39,9 +39,9 @@ mod upload_limits;
 pub mod wiki;
 
 use environment::{ENV_KEYS, EnvKind, env_value};
+pub use legal::{LegalLinks, LegalUrl};
 pub use scrapes::{MetricsAddress, MetricsHost, MetricsToken};
 pub use secret_key::{ENV_ONLY, SECRET_KEY_ENV};
-pub use legal::{LegalLinks, LegalUrl};
 pub use security::SecurityContact;
 pub use settings::{OrgCreation, ServerUrl, Settings};
 pub use trusted_proxies::TrustedProxies;

@@ -115,7 +115,11 @@ async fn the_client_configuration_names_the_terms_and_the_hangul_switch() {
             &config["privacyUrl"],
             &config["allowHwpViewer"]
         ),
-        (&json!("https://fvoci.example/terms"), &json!(null), &json!(false)),
+        (
+            &json!("https://fvoci.example/terms"),
+            &json!(null),
+            &json!(false)
+        ),
         "{config}"
     );
     th.teardown().await;

@@ -215,7 +215,10 @@ mod tests {
             let refused = LegalUrl::parse(KEY, Some(raw))
                 .expect_err(&format!("{raw:?} is refused"))
                 .to_string();
-            assert!(refused.contains(KEY), "names the key for {raw:?}: {refused}");
+            assert!(
+                refused.contains(KEY),
+                "names the key for {raw:?}: {refused}"
+            );
         }
     }
 
