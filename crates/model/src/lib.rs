@@ -76,7 +76,10 @@ pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
     DeletionProof, Leaving, LeavingOrganization, OrganizationName,
 };
-pub use allowlist::{body_node_types, is_allowed_href, is_file_id};
+pub use allowlist::{
+    NodeRule, body_node_types, check_node_attributes, check_text_node, is_allowed_href, is_file_id,
+    node_rule,
+};
 pub use api_token::{
     API_TOKEN_DEFAULT_DAYS, API_TOKEN_MAX_DAYS, API_TOKEN_MAX_LIVE, API_TOKEN_NAME_MAX_CHARS,
     API_TOKEN_PREFIX, API_TOKEN_SHOWN_CHARS, ApiToken, ApiTokenScope, ApiTokenWorkspace,

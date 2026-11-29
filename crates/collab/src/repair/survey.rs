@@ -435,7 +435,7 @@ impl<T: ReadTxn> Survey<'_, T> {
                 if let Some(summary) = judge_element(
                     tag.as_ref(),
                     schema::place(tag.as_ref()),
-                    shell,
+                    &shell,
                     below.content,
                 )? {
                     changes.take(below.changes);
