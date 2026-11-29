@@ -254,6 +254,22 @@ async fn an_own_space_is_not_counted_among_the_organizations() {
         (OrgKind::Personal, None),
         "resolve_workspace agrees with org_role_of_user: nobody holds an org role in an own space"
     );
+
+    // The organization out of use, nothing is the instance's: neither the space, older
+    // as it is, nor the system's organization.
+    let deleted = system
+        .execute_unchecked(&format!(
+            "UPDATE organizations SET deleted_at = 5 WHERE id = '{}'",
+            test.org_id
+        ))
+        .await
+        .expect("deleted");
+    assert_eq!(deleted, 1);
+    assert_eq!(
+        unset.instance_organization().await.expect("read"),
+        None,
+        "no organization in use that people work in together"
+    );
     test.teardown().await;
 }
 
