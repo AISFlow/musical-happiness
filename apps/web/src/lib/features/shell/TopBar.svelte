@@ -58,7 +58,7 @@
   import ContainerDescription from './ContainerDescription.svelte';
   import ContainerIcon from './ContainerIcon.svelte';
   import BoardTitle from './BoardTitle.svelte';
-  import { shareDialogChunk, trashDialogChunk } from './dialog-chunks.svelte.ts';
+  import { shareDialogChunk, trashDialogChunk } from './dialog-chunks.ts';
   import SpaceBadge from './SpaceBadge.svelte';
   import { namedAs, shownTitle } from './shown-title.ts';
 

@@ -15,7 +15,7 @@
     copyToWorkspaceDialogChunk,
     peopleDialogChunk,
     trashDialogChunk,
-  } from './dialog-chunks.svelte.ts';
+  } from './dialog-chunks.ts';
   import { shownTitle } from './shown-title.ts';
   import type { SidebarAsked } from './sidebar-actions.ts';
 

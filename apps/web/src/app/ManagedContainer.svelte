@@ -10,7 +10,7 @@
   import { untrack } from 'svelte';
 
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
-  import { shareDialogChunk } from '$lib/features/shell/dialog-chunks.svelte.ts';
+  import { shareDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ContainerKind } from '$lib/logic/wire.ts';
   import { joinManaged, readManagedOnly, type Managed } from '$lib/state/managed-container.ts';

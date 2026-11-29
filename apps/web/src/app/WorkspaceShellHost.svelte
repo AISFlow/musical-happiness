@@ -31,6 +31,7 @@
   import { browserLocale, followAccountLanguage, locales, shownLanguage } from './locale.ts';
   import PasswordNoticeHost from './PasswordNoticeHost.svelte';
   import { favoritePlaces } from './places.ts';
+  import Problems from './Problems.svelte';
   import { placeRoute, shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
   import TopBarTools from './TopBarTools.svelte';
   import WorkspacePane from './WorkspacePane.svelte';
@@ -225,5 +226,6 @@
     {/if}
   {/snippet}
 </AppShell>
+<Problems {workspace} />
 <NextCardToast {workspace} />
 <FileViewerHost regional={workspace.regional} />

@@ -5,9 +5,9 @@
   If the network drops before the module arrives, shows a small retry/close dialog.
 -->
 <script lang="ts" generics="T">
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
 
-  import type { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+  import { reloadForNewVersion, staleBuild, type LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -16,17 +16,24 @@
   interface Props {
     chunk: LazyChunk<T>;
     open: boolean;
+    /** False when the open state already has its own route entry (e.g. a board card URL). */
+    backEntry?: boolean;
     children: Snippet<[T]>;
   }
 
-  let { chunk, open = $bindable(), children }: Props = $props();
+  let { chunk, open = $bindable(), backEntry = true, children }: Props = $props();
 
   $effect.pre(() => {
-    if (open) chunk.ensure();
+    const current = chunk;
+    if (open) {
+      untrack(() => {
+        current.ensure();
+      });
+    }
   });
 
   closeOnBack(
-    () => open && chunk.failed && !chunk.value,
+    () => backEntry && open && chunk.failed && !chunk.value,
     () => {
       open = false;
     },
@@ -37,9 +44,11 @@
   {@render children(chunk.value)}
 {:else if open && chunk.failed}
   <Dialog.Root bind:open>
-    <Dialog.Content class="max-w-sm">
+    <Dialog.Content class="max-w-sm" showCloseButton={false} data-testid="lazy-dialog-fallback">
       <Dialog.Header>
-        <Dialog.Title>{m.app_problem_load()}</Dialog.Title>
+        <Dialog.Title>
+          {staleBuild.detected ? m.app_new_version() : m.app_problem_load()}
+        </Dialog.Title>
       </Dialog.Header>
       <Dialog.Footer>
         <Button
@@ -51,14 +60,27 @@
         >
           {m.ui_close()}
         </Button>
-        <Button
-          class="roomy:min-h-touch"
-          onclick={() => {
-            chunk.ensure();
-          }}
-        >
-          {m.app_retry()}
-        </Button>
+        {#if staleBuild.detected}
+          <Button
+            class="roomy:min-h-touch"
+            onclick={() => {
+              void reloadForNewVersion();
+            }}
+          >
+            {m.app_reload()}
+          </Button>
+        {:else}
+          <Button
+            class={['roomy:min-h-touch', chunk.loading && 'opacity-60']}
+            aria-busy={chunk.loading || undefined}
+            aria-disabled={chunk.loading || undefined}
+            onclick={() => {
+              chunk.retry();
+            }}
+          >
+            {m.app_retry()}
+          </Button>
+        {/if}
       </Dialog.Footer>
     </Dialog.Content>
   </Dialog.Root>

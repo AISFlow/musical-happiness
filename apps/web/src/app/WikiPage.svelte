@@ -30,7 +30,7 @@
     VersionsReading,
   } from '$lib/features/card/body-versions.svelte.ts';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
-  import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.svelte.ts';
+  import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import { bodyReferences } from '$lib/features/card/body-references.ts';
   import CardBacklinks from '$lib/features/card/CardBacklinks.svelte';
   import CardBody from '$lib/features/card/CardBody.svelte';

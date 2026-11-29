@@ -101,10 +101,11 @@ export async function reloadForNewVersion(): Promise<void> {
   location.reload();
 }
 
-/** Reactive wrapper for dynamically imported screen or view components. */
+/** Reactive wrapper for dynamically imported screen, view, or dialog components. */
 export class LazyChunk<T> {
   value = $state.raw<T | undefined>(undefined);
   failed = $state(false);
+  loading = $state(false);
   readonly #load: () => Promise<{ default: T }>;
   #inflight: Promise<void> | undefined;
 
@@ -115,8 +116,20 @@ export class LazyChunk<T> {
   ensure(): void {
     if (this.value || this.#inflight) return;
     this.failed = false;
+    this.#fetch();
+  }
+
+  /** Retries after a failure while keeping `failed` true until resolved so fallback UI does not flicker. */
+  retry(): void {
+    if (this.value || this.#inflight) return;
+    this.#fetch();
+  }
+
+  #fetch(): void {
+    this.loading = true;
     this.#inflight = this.#load()
       .then((mod) => {
+        this.failed = false;
         this.value = mod.default;
       })
       .catch(() => {
@@ -124,6 +137,7 @@ export class LazyChunk<T> {
         void noteChunkFailure();
       })
       .finally(() => {
+        this.loading = false;
         this.#inflight = undefined;
       });
   }

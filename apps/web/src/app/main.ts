@@ -1,4 +1,4 @@
-import { mount } from 'svelte';
+import { mount, type Component } from 'svelte';
 
 import '../styles/app.css';
 import { noteChunkFailure, reloadForNewVersion } from '$lib/chunk-reload.svelte.ts';
@@ -30,10 +30,14 @@ loadFontFaces(locale);
 const router = new Router(readBasePath(document));
 router.listen();
 
-async function renderEntryFailure(appTarget: HTMLElement): Promise<void> {
-  const text = await import('./entry-failure-messages.ts')
-    .then(({ entryFailureText }) => entryFailureText())
-    .catch(() => ({ alert: 'Could not load the app.', retry: 'Try again' }));
+/** Kept inline so an offline or failed entry chunk needs no second network request to tell the reader. */
+const ENTRY_FAILURE_TEXT = {
+  en: { alert: 'Your boards could not be loaded.', retry: 'Try again' },
+  ko: { alert: '보드를 불러오지 못했습니다.', retry: '다시 시도' },
+} as const;
+
+function renderEntryFailure(appTarget: HTMLElement): void {
+  const text = ENTRY_FAILURE_TEXT[locale];
   const main = document.createElement('main');
   main.className = 'grid min-h-dvh place-items-center p-4';
   const box = document.createElement('div');
@@ -55,38 +59,38 @@ async function renderEntryFailure(appTarget: HTMLElement): Promise<void> {
   appTarget.replaceChildren(main);
 }
 
+async function loadEntryComponent(): Promise<Component<{ router: Router }>> {
+  if (router.route.kind === 'passwordReset' || router.route.kind === 'passwordForgot') {
+    return (await import('./ResetPasswordApp.svelte')).default;
+  }
+  if (router.route.kind === 'emailVerify') {
+    return (await import('./VerifyEmailApp.svelte')).default;
+  }
+  if (router.route.kind === 'emailConfirm') {
+    return (await import('./ConfirmEmailApp.svelte')).default;
+  }
+  if (router.route.kind === 'emailRevert') {
+    return (await import('./RevertEmailApp.svelte')).default;
+  }
+  if (isSharedRoute(router.route)) {
+    return (await import('./SharedApp.svelte')).default;
+  }
+  return (await import('./App.svelte')).default;
+}
+
 async function mountEntry(appTarget: HTMLElement): Promise<Record<string, unknown>> {
+  let Entry: Component<{ router: Router }>;
   try {
-    if (router.route.kind === 'passwordReset' || router.route.kind === 'passwordForgot') {
-      const { default: ResetPasswordApp } = await import('./ResetPasswordApp.svelte');
-      return mount(ResetPasswordApp, { target: appTarget, props: { router } });
-    }
-    if (router.route.kind === 'emailVerify') {
-      const { default: VerifyEmailApp } = await import('./VerifyEmailApp.svelte');
-      return mount(VerifyEmailApp, { target: appTarget, props: { router } });
-    }
-    if (router.route.kind === 'emailConfirm') {
-      const { default: ConfirmEmailApp } = await import('./ConfirmEmailApp.svelte');
-      return mount(ConfirmEmailApp, { target: appTarget, props: { router } });
-    }
-    if (router.route.kind === 'emailRevert') {
-      const { default: RevertEmailApp } = await import('./RevertEmailApp.svelte');
-      return mount(RevertEmailApp, { target: appTarget, props: { router } });
-    }
-    if (isSharedRoute(router.route)) {
-      const { default: SharedApp } = await import('./SharedApp.svelte');
-      return mount(SharedApp, { target: appTarget, props: { router } });
-    }
-    const { default: App } = await import('./App.svelte');
-    return mount(App, { target: appTarget, props: { router } });
+    Entry = await loadEntryComponent();
   } catch {
     if (await noteChunkFailure()) {
       await reloadForNewVersion();
       return {};
     }
-    await renderEntryFailure(appTarget);
+    renderEntryFailure(appTarget);
     return {};
   }
+  return mount(Entry, { target: appTarget, props: { router } });
 }
 
 export default mountEntry(target);

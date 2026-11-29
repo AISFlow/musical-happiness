@@ -7,7 +7,7 @@
 <script lang="ts">
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { MOOD_FACES } from '$lib/features/diary/moods.ts';
-  import { trashDialogChunk } from '$lib/features/shell/dialog-chunks.svelte.ts';
+  import { trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { parseCalendarDate } from '$lib/logic/dates.ts';
   import { displayDayWithYear } from '$lib/logic/format.ts';

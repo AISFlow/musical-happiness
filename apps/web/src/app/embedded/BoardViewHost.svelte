@@ -25,9 +25,10 @@
 <script lang="ts">
   import { getAllContexts, mount, onDestroy, unmount } from 'svelte';
 
-  import { noteChunkFailure } from '$lib/chunk-reload.svelte.ts';
+  import { noteChunkFailure, reloadForNewVersion, staleBuild } from '$lib/chunk-reload.svelte.ts';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
+  import { m } from '$lib/i18n/paraglide/messages.js';
   import { boardViewAt } from '$lib/logic/reference-address.ts';
   import type { BoardView } from '$lib/logic/wire.ts';
   import {
@@ -38,13 +39,15 @@
   } from '$lib/state/index.ts';
 
   import { workspaceIdOf, type Router } from '../router.svelte.ts';
+  import type EmbeddedView from './EmbeddedView.svelte';
 
   interface Props {
     workspace: Workspace;
     router: Router;
+    loadEmbeddedView?: (() => Promise<{ default: typeof EmbeddedView }>) | undefined;
   }
 
-  let { workspace, router }: Props = $props();
+  let { workspace, router, loadEmbeddedView }: Props = $props();
 
   const context = getAllContexts();
 
@@ -82,26 +85,66 @@
     tell?.(viewId);
   }
 
+  function drawLoadFailure(
+    place: HTMLElement,
+    isStopped: () => boolean,
+    onRetry: () => void,
+  ): void {
+    const doc = place.ownerDocument;
+    const row = doc.createElement('p');
+    row.className = 'doc-board-view-unseen flex flex-wrap items-center gap-2';
+    row.setAttribute('role', 'alert');
+    const said = doc.createElement('span');
+    said.textContent = staleBuild.detected ? m.app_new_version() : m.board_view_failed();
+    const retry = doc.createElement('button');
+    retry.type = 'button';
+    retry.className =
+      'rounded-md border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted roomy:min-h-touch';
+    retry.textContent = staleBuild.detected ? m.app_reload() : m.app_retry();
+    retry.addEventListener('click', () => {
+      if (staleBuild.detected) void reloadForNewVersion();
+      else onRetry();
+    });
+    row.append(said, retry);
+    place.replaceChildren(row);
+    void noteChunkFailure().then((stale) => {
+      if (!stale || isStopped()) return;
+      said.textContent = m.app_new_version();
+      retry.textContent = m.app_reload();
+    });
+  }
+
   function hostOf(shown: Workspace): BoardViewHost {
     return {
       mount: (place, viewId) => {
         let stopped = false;
         let drawn: Record<string, unknown> | undefined;
-        void import('./EmbeddedView.svelte')
-          .then(({ default: EmbeddedView }) => {
-            if (stopped) return;
-            drawn = mount(EmbeddedView, {
-              target: place,
-              props: { workspace: shown, router, viewId, onOpenCard: openCard },
-              context,
-            });
-          })
-          .catch(() => {
-            void noteChunkFailure();
-          });
+        const load = loadEmbeddedView ?? (() => import('./EmbeddedView.svelte'));
+        const attempt = (): void => {
+          place.replaceChildren();
+          // Two-argument `.then` catches chunk fetch rejections alone so synchronous
+          // errors inside `mount(...)` propagate instead of masquerading as chunk failures.
+          void load().then(
+            ({ default: EmbeddedView }) => {
+              if (stopped) return;
+              place.replaceChildren();
+              drawn = mount(EmbeddedView, {
+                target: place,
+                props: { workspace: shown, router, viewId, onOpenCard: openCard },
+                context,
+              });
+            },
+            () => {
+              if (stopped) return;
+              drawLoadFailure(place, () => stopped, attempt);
+            },
+          );
+        };
+        attempt();
         return () => {
           stopped = true;
           if (drawn) void unmount(drawn);
+          else place.replaceChildren();
         };
       },
       choose: () =>

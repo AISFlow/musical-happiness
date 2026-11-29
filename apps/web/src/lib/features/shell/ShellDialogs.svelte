@@ -24,7 +24,7 @@
     devReadoutChunk,
     settingsDialogChunk,
     templatePickerChunk,
-  } from './dialog-chunks.svelte.ts';
+  } from './dialog-chunks.ts';
   import { shownSpaceName } from './space-names.ts';
   import Transfers from './Transfers.svelte';
 

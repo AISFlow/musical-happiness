@@ -82,6 +82,34 @@
   $effect(() => {
     if (board) boardPresence(board).setCard(routeCardId);
   });
+
+  // Deep-linked cards start fetching the card dialog immediately; otherwise warm it once the
+  // board is ready and the browser is idle so the first card press does not wait on the network.
+  $effect(() => {
+    if (routeCardId !== undefined) {
+      untrack(() => {
+        boardCardDialogChunk.ensure();
+      });
+      return undefined;
+    }
+    if (board?.status !== 'ready' || board.missing || boardCardDialogChunk.value) {
+      return undefined;
+    }
+    if (typeof requestIdleCallback === 'function') {
+      const handle = requestIdleCallback(() => {
+        boardCardDialogChunk.ensure();
+      });
+      return () => {
+        cancelIdleCallback(handle);
+      };
+    }
+    const timer = setTimeout(() => {
+      boardCardDialogChunk.ensure();
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+    };
+  });
   $effect(() => {
     const shown = board;
     if (shown?.status === 'ready' && !shown.missing) {
@@ -278,6 +306,7 @@
   </div>
   <LazyDialog
     chunk={boardCardDialogChunk}
+    backEntry={false}
     bind:open={
       () => routeCardId !== undefined,
       (open: boolean) => {

@@ -8,7 +8,7 @@
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import ChapterNameDialog from '$lib/features/course/ChapterNameDialog.svelte';
   import CourseSettingsDialog from '$lib/features/course/CourseSettingsDialog.svelte';
-  import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.svelte.ts';
+  import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import MovePageDialog from '$lib/features/wiki/MovePageDialog.svelte';
   import { COURSE_MOVE_LABELS } from '$lib/features/wiki/tree-actions.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
