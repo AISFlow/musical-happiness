@@ -693,7 +693,8 @@ fn config_error_and_request_json_members() {
         json!({
             "allowPublicLinks": true,
             "nameDisplay": "username", "featureFlags": {}, "maxFileBytes": 7,
-            "maxImportBytes": 9, "searchEnabled": false, "trashRetentionDays": 0
+            "maxImportBytes": 9, "searchEnabled": false, "trashRetentionDays": 0,
+            "termsUrl": null, "privacyUrl": null, "allowHwpViewer": false
         })
     );
 

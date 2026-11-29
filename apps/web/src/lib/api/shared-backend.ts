@@ -47,6 +47,7 @@ import {
   type Schemas,
 } from './convert.ts';
 import { unitDetailOf, unitOf } from './courses.ts';
+import { ClientConfig } from './content-search.ts';
 import { Http, type ApiPath } from './http.ts';
 import { SHARED_UNIT_REVIEWS } from './unit-reviews.ts';
 import { pageDetailOf, pageOf } from './wikis.ts';
@@ -223,6 +224,8 @@ export class SharedBackend implements Backend {
     },
   };
   readonly #http: Http;
+  /** The server's settings for clients, which it gives to anybody (`getClientConfig`). */
+  readonly #config: ClientConfig;
   readonly #containerId: string;
   readonly #readToken: string;
   readonly #settings: AccountSettings;
@@ -241,10 +244,16 @@ export class SharedBackend implements Backend {
     settings: AccountSettings = DEFAULT_ACCOUNT_SETTINGS,
   ) {
     this.#http = new Http(basePath, 'omit');
+    this.#config = new ClientConfig(this.#http);
     this.presence = new SharedPresence(basePath, containerId, readToken);
     this.#containerId = containerId;
     this.#readToken = readToken;
     this.#settings = settings;
+  }
+
+  /** Whether Hangul documents are opened (`allowHwpViewer`), for a reader by the link too. */
+  async allowsHwpViewer(): Promise<boolean> {
+    return (await this.#config.read()).allowHwpViewer;
   }
 
   /** Every address of the reader's is made here: the board's, with the token. */

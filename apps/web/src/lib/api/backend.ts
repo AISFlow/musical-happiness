@@ -4,6 +4,7 @@
  */
 import type { CardPreview } from '../editor/card-preview.ts';
 import type { DocNode } from '../editor/schema.ts';
+import { legalLinksOf, type LegalLinks } from '../logic/legal-links.ts';
 import type {
   BlockPatch,
   BoardView,
@@ -228,6 +229,13 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   }
   async trashRetentionDays(): Promise<number> {
     return (await this.#config.read()).trashRetentionDays;
+  }
+  async legalLinks(): Promise<LegalLinks> {
+    return legalLinksOf(await this.#config.read());
+  }
+  /** Whether Hangul documents are opened (`allowHwpViewer`). */
+  async allowsHwpViewer(): Promise<boolean> {
+    return (await this.#config.read()).allowHwpViewer;
   }
   myPermissions(containerId: string): Promise<ContainerPermissions> {
     return this.#containers.myPermissions(containerId);

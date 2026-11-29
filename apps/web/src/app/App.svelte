@@ -149,7 +149,7 @@
           made.report('load', error);
         },
       );
-      setViewedFileSource(files);
+      setViewedFileSource(files, started.hangul);
       workspace = made;
       const dev = (window as unknown as { fvociDev?: object }).fvociDev;
       if (dev) Object.assign(dev, { workspace: made });
@@ -351,6 +351,7 @@
           location.reload();
         }}
         homeHref={router.href({})}
+        legalOf={() => accounts.legalLinks()}
       />
     {/snippet}
   </LazyView>

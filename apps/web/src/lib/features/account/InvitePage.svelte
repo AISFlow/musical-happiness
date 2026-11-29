@@ -13,6 +13,10 @@
   An organization that takes no password lets in no session but one of its
   single sign-on: the page says so and offers the way through it, which comes back
   to this page.
+
+  Where the server names the pages of its terms, they are linked at the foot of
+  the page, and a new account is made only with the box checked that says its
+  person is 14 or older and agrees to them (`TermsConsent.svelte`).
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -32,9 +36,13 @@
 
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import { forgetInviteToken } from '$lib/fragment-token.ts';
+  import type { LegalLinks as Links } from '$lib/logic/legal-links.ts';
   import AccountFields from './AccountFields.svelte';
   import CheckMailPage from './CheckMailPage.svelte';
+  import LegalLinks from './LegalLinks.svelte';
   import ResendLink from './ResendLink.svelte';
+  import TermsConsent from './TermsConsent.svelte';
+  import { TermsAgreement } from './terms-agreement.svelte.ts';
   import {
     accountFieldsUnder,
     formProblemsOf,
@@ -64,6 +72,8 @@
     onSso: (orgId: string) => Promise<void>;
     /** The address of the app's first page, for a link that lets nobody in. */
     homeHref: string;
+    /** The pages of the server's terms (`Account.legalLinks`); none without it. */
+    legalOf?: () => Promise<Links>;
   }
 
   let {
@@ -77,7 +87,11 @@
     onSessionEnded,
     onSso,
     homeHref,
+    legalOf,
   }: Props = $props();
+
+  /** What a new account agrees to, where the server names its terms. */
+  const terms = new TermsAgreement(() => legalOf?.());
 
   /** What the link shows; `undefined` for one that lets nobody in. */
   const shown = $derived(
@@ -185,6 +199,7 @@
     event.preventDefault();
     if (mode === 'register') {
       return run('register', async () => {
+        if (!(await terms.check())) return;
         const name = username.trim();
         const accepted = await accept(token, {
           username: name,
@@ -229,6 +244,7 @@
 
   function switchTo(next: 'register' | 'signIn'): void {
     mode = next;
+    terms.problem = undefined;
     signedIn = false;
     problem = undefined;
     fieldProblems = {};
@@ -379,6 +395,7 @@
                 bind:password
                 problems={fieldProblems}
               />
+              <TermsConsent {terms} />
             {:else}
               <div class="grid gap-1.5">
                 <Label for="account-login">{m.account_login()}</Label>
@@ -448,6 +465,7 @@
           </form>
         {/if}
       {/await}
+      <LegalLinks links={terms.links} class="mt-2" />
     </div>
   </main>
 {/if}
