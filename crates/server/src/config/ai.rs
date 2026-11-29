@@ -30,10 +30,15 @@ const SECRET_KEYS: [&str; 1] = ["anthropic_api_key"];
 /// The Anthropic API's own address.
 pub const DEFAULT_ANTHROPIC_API_URL: &str = "https://api.anthropic.com";
 
-/// How long a request to the Anthropic API may take, its answer streamed whole: an
+/// How long a request to the Anthropic API may take, its answer streamed whole. An
 /// answer of the most tokens the assistant asks for (`fvoci_model::AI_MAX_OUTPUT_TOKENS`)
-/// comes in well under a minute; two leave room for a slow start.
-const REQUEST_TIMEOUT: Duration = Duration::from_mins(2);
+/// usually comes in a minute or two, as it is written; this bounds a model that is slow
+/// but still writing. One that stopped is caught sooner, by [`IDLE_TIMEOUT`].
+const REQUEST_TIMEOUT: Duration = Duration::from_mins(10);
+
+/// How long the Anthropic API may say nothing: before its answer starts, and between two
+/// pieces of it. The streamed answer sends a piece, or a ping, every few seconds.
+const IDLE_TIMEOUT: Duration = Duration::from_mins(1);
 
 /// How long the connection to the Anthropic API may take to be made.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -132,6 +137,8 @@ pub struct AiService {
     pub per_org_hour: Option<u32>,
     /// How long a request may take, its answer streamed whole.
     pub timeout: Duration,
+    /// How long the API may say nothing, before its answer and between its pieces.
+    pub idle_timeout: Duration,
     /// How long making the connection may take.
     pub connect_timeout: Duration,
 }
@@ -172,6 +179,7 @@ impl AiSettings {
             per_org_hour: (self.ai_requests_per_org_hour > 0)
                 .then_some(self.ai_requests_per_org_hour),
             timeout: self.timeout,
+            idle_timeout: IDLE_TIMEOUT.min(self.timeout),
             connect_timeout: CONNECT_TIMEOUT,
         })
     }

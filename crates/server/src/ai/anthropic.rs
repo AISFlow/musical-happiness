@@ -95,7 +95,10 @@ impl Anthropic {
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .connect_timeout(service.connect_timeout)
+            // The whole of a streamed answer, and each silence in it: a long answer that
+            // keeps coming is not cut, one that stopped is not waited for.
             .timeout(service.timeout)
+            .read_timeout(service.idle_timeout)
             .build()?;
         Ok(Self {
             http,
