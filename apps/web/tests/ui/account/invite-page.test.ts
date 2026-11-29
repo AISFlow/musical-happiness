@@ -253,10 +253,30 @@ describe('the page of an invitation', () => {
     expect(await screen.findByTestId('invite-sso')).toHaveTextContent('Ada invited you to Acme');
     expect(screen.queryByTestId('invite-register-form')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    // Nobody is signed in another way yet: only what the organization takes is said.
+    const said = screen.getByTestId('invite-sso').textContent;
+    expect(said).toContain(
+      'opens only for its own single sign-on. Continue with single sign-on to join.',
+    );
+    expect(said).not.toContain('signed in another way');
     expect(accept).not.toHaveBeenCalled();
     await fireEvent.click(screen.getByTestId('invite-sso-continue'));
     expect(onSso).toHaveBeenCalledExactlyOnceWith('org-a');
     expect(onSignIn).not.toHaveBeenCalled();
+  });
+
+  it('says the same in Korean, with no word of a sign-in that is another', async () => {
+    try {
+      void setLocale('ko', { reload: false });
+      mount({
+        preview: () => Promise.resolve({ ...OPEN, ssoRequired: true, organizationId: 'org-a' }),
+      });
+      const said = (await screen.findByTestId('invite-sso')).textContent;
+      expect(said).toContain('SSO로 로그인해야만 들어올 수 있습니다');
+      expect(said).not.toContain('다른 방법으로 로그인');
+    } finally {
+      void setLocale('en', { reload: false });
+    }
   });
 
   it('keeps the press to join for who is signed in, which the server refuses for the provider when it must', async () => {

@@ -98,6 +98,15 @@ test('an administrator configures SSO without exposing its secret or locking out
       await expect(guest.getByTestId('invite-sso-continue')).toBeEnabled();
       await expect(guest.getByTestId('invite-register-form')).toHaveCount(0);
       await expect(guest.getByTestId('invite-summary')).toContainText(`invited you to ${ORG_NAME}`);
+      // Nobody is signed in another way here: the page says only what the organization takes.
+      await expect(guest.getByTestId('invite-sso')).toContainText(
+        'opens only for its own single sign-on',
+      );
+      await expect(guest.getByTestId('invite-sso')).not.toContainText('signed in another way');
+      // The address given to the organization's people: the sign-in page, with the button for its provider.
+      await guest.goto(`/login?org=${orgId}`);
+      await expect(guest.getByTestId('oidc-continue')).toBeVisible();
+      await expect(guest.getByTestId('sign-in-form')).toBeVisible();
     } finally {
       await guest.close();
     }

@@ -27,7 +27,7 @@
   import {
     confirmPassword,
     isOwnSpace,
-    syncDeviceTimeZone,
+    followDeviceTimeZone,
     type Workspace,
     type WorkspaceInfo,
   } from '$lib/state/index.ts';
@@ -114,10 +114,8 @@
     if (shown && me && opened) rememberRecent(me.id, shown.id, opened);
   });
 
-  // The device's time zone, for who leaves it to follow the device, once the workspace is ready.
-  $effect(() => {
-    if (workspace.entered === 'ready' && workspace.me) void syncDeviceTimeZone(workspace);
-  });
+  // The device's time zone, for who leaves it to follow the device: told once the workspace is ready, and again where it changes.
+  followDeviceTimeZone(workspace);
 </script>
 
 <!-- What draws and puts in the board views of the bodies shown here. -->

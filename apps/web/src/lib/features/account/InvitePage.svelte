@@ -360,7 +360,10 @@
         {:else if orgId !== undefined}
           <div class="grid gap-4 text-center" data-testid="invite-sso">
             {@render invitedTo(found)}
-            <p class="text-sm text-muted-foreground">{m.account_sso_required_text()}</p>
+            <!-- Told by the link before any sign-in: nobody is signed in another way yet. -->
+            <p class="text-sm text-muted-foreground">
+              {ssoOrg === undefined ? m.invite_sso_required_text() : m.account_sso_required_text()}
+            </p>
             <!-- In the page from the start: a live region that appears with its words is often not read. -->
             <p class="text-sm text-destructive empty:hidden" role="alert">{problem ?? ''}</p>
             <Button

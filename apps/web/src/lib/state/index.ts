@@ -119,6 +119,7 @@ export { LearningTodayStore } from './learning-today.svelte.ts';
 export { TodayHubStore, type TodayBoard, type TodayDiary } from './today-hub.svelte.ts';
 export {
   chooseTimeZone,
+  followDeviceTimeZone,
   followsDeviceTimeZone,
   syncDeviceTimeZone,
 } from './time-zone-sync.svelte.ts';
