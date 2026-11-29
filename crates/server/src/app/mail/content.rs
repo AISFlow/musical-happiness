@@ -1,5 +1,7 @@
 //! Plain-text and HTML messages containing only public links and human-facing text.
 
+use fvoci_model::ContainerKind;
+
 use super::SecretLink;
 use crate::app::language::Language;
 
@@ -261,13 +263,12 @@ impl Invited<'_> {
                 format!("{inviter} invited you to {organization}")
             };
         };
-        use fvoci_model::ContainerKind;
         let title = one_line(place.title, PLACE_LONGEST);
         if korean {
-            let (kind, title) = match (place.kind, title.is_empty()) {
-                (ContainerKind::Wiki, _) => ("위키", title),
-                (ContainerKind::Course, _) => ("학습 과정", title),
-                _ => ("보드", title),
+            let kind = match place.kind {
+                ContainerKind::Wiki => "위키",
+                ContainerKind::Course => "학습 과정",
+                _ => "보드",
             };
             let title = if title.is_empty() {
                 "제목 없음".to_owned()
@@ -736,7 +737,7 @@ mod tests {
             );
             // The mail starts no other header from the text either.
             assert!(
-                !content.plain.contains("\r"),
+                !content.plain.contains('\r'),
                 "no carriage return: {:?}",
                 content.plain
             );
