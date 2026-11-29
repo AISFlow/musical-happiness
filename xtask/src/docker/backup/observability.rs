@@ -10,6 +10,7 @@ use anyhow::{Context as _, Result, ensure};
 use serde_json::Value;
 
 use super::super::{Trial, no_secret_in};
+use super::remove_left;
 use crate::steps::{capture, say};
 
 /// The profile, as compose is given it.
@@ -53,13 +54,21 @@ pub(super) fn scrapes(trial: &Trial) -> Result<()> {
     Ok(())
 }
 
-/// Without a profile, compose has neither service nor their networks.
+/// Without a profile, compose has neither service, nor their networks, nor
+/// Prometheus's volume.
 fn without_the_profiles(trial: &Trial) -> Result<()> {
     let config = config(trial, &[])?;
-    for service in [SERVICE, "offsite"] {
+    let kept = [
+        ("services", SERVICE),
+        ("services", "offsite"),
+        ("networks", "observability"),
+        ("networks", "offsite"),
+        ("volumes", "prometheus-data"),
+    ];
+    for (kind, name) in kept {
         ensure!(
-            config["services"].get(service).is_none() && config["networks"].get(service).is_none(),
-            "without its profile, compose still has {service} or its network"
+            config[kind].get(name).is_none(),
+            "without its profile, compose still has the {kind} {name}"
         );
     }
     let services = config["services"]
@@ -116,25 +125,7 @@ fn check(trial: &Trial, port: u16) -> Result<String> {
     let ready = value_of(&query(port, "fvoci_ready")?)
         .context("Prometheus has no fvoci_ready of fvoci's")?;
 
-    let rules = get(port, "/api/v1/rules")?;
-    let loaded: Vec<(&str, &str)> = rules["data"]["groups"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|group| group["rules"].as_array().into_iter().flatten())
-        .map(|rule| {
-            (
-                rule["name"].as_str().unwrap_or("?"),
-                rule["health"].as_str().unwrap_or("?"),
-            )
-        })
-        .collect();
-    for alert in ALERTS {
-        ensure!(
-            loaded.contains(&(alert, "ok")),
-            "the alert {alert} is not loaded and evaluated: {loaded:?}"
-        );
-    }
+    evaluated(port)?;
 
     let id = trial.compose(&[&PROFILE[..], &["ps", "--quiet", SERVICE]].concat())?;
     let inspect = capture("docker", &["inspect", &id.output])?;
@@ -167,6 +158,46 @@ fn scraped(port: u16) -> Result<String> {
                 targets["data"]["activeTargets"]
             );
         }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Waits, within [`SCRAPED_WITHIN`], until each alert is loaded and has been evaluated
+/// without an error: a rule's health is `unknown` until its group first runs, one
+/// interval (15 s) after Prometheus starts.
+fn evaluated(port: u16) -> Result<()> {
+    let started = Instant::now();
+    loop {
+        let rules = get(port, "/api/v1/rules")?;
+        let loaded: Vec<(String, String)> = rules["data"]["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|group| group["rules"].as_array().into_iter().flatten())
+            .map(|rule| {
+                (
+                    rule["name"].as_str().unwrap_or("?").to_owned(),
+                    rule["health"].as_str().unwrap_or("?").to_owned(),
+                )
+            })
+            .collect();
+        let health = |alert: &str| {
+            loaded
+                .iter()
+                .find(|(name, _)| name == alert)
+                .map(|(_, health)| health.as_str())
+        };
+        ensure!(
+            ALERTS.iter().all(|alert| health(alert) != Some("err")),
+            "an alert fails to evaluate: {rules}"
+        );
+        if ALERTS.iter().all(|alert| health(alert) == Some("ok")) {
+            return Ok(());
+        }
+        ensure!(
+            started.elapsed() <= SCRAPED_WITHIN,
+            "the alerts were not all loaded and evaluated within {SCRAPED_WITHIN:?}: {loaded:?}"
+        );
         std::thread::sleep(Duration::from_secs(2));
     }
 }
@@ -269,10 +300,8 @@ fn remove_prometheus(trial: &Trial) -> Result<()> {
         removed.error
     );
     // Its named volume and its own network are not the container's: `rm` leaves them.
-    let volume = format!("{}_prometheus-data", trial.project);
-    let _ = capture("docker", &["volume", "rm", &volume]);
-    let network = format!("{}_observability", trial.project);
-    let _ = capture("docker", &["network", "rm", &network]);
+    remove_left("volume", &format!("{}_prometheus-data", trial.project))?;
+    remove_left("network", &format!("{}_observability", trial.project))?;
     let ps = ["ps", "--all", "--quiet", SERVICE];
     let left = trial.compose(&[&PROFILE[..], &ps].concat())?;
     ensure!(

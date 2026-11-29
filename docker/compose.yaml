@@ -481,6 +481,11 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: "no"
+    # What it writes is what `fetch` downloads (a dump, the decrypted env): Docker's log
+    # would keep it in a file of the host. It still reaches offsite.sh, which reads the
+    # container's output, not its log.
+    logging:
+      driver: none
     # offsite to reach the object stores outside; backend for the profile s3's.
     networks: [offsite, backend]
     environment:

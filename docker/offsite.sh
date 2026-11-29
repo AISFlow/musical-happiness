@@ -94,6 +94,14 @@ needs_remote() {
     done
 }
 
+# The remote of the env, which must be rclone's crypt: of any other type (an alias, a
+# bucket) it would take the env, which holds every secret, as it is.
+needs_crypt_env() {
+    needs_remote offsite-env
+    [ "$(remote_type "$config" offsite-env)" = crypt ] ||
+        fail "$config's remote [offsite-env] is not of type crypt: the env, which holds every secret, would leave as it is (offsite.conf.example says what it is)"
+}
+
 # The bucket fvoci's files are in, and the prefix of their keys in it, as rclone's path.
 fvoci_bucket() {
     [ "$storage" = s3 ] ||
@@ -152,7 +160,7 @@ restore-files)
     ;;
 backup)
     needs_remote offsite
-    [ "$with_env" = no ] || needs_remote offsite-env
+    [ "$with_env" = no ] || needs_crypt_env
     folder=${argument%/}
     [ -f "$folder/db.dump" ] && [ -f "$folder/made" ] ||
         fail "$folder has no db.dump or no made: not a folder backup.sh made"
@@ -163,10 +171,26 @@ backup)
     status=0
     there=$(run_rclone lsf "$quiet" "offsite:backups/$name" </dev/null) || status=$?
     case $status in
-    0) [ -z "$there" ] || fail "offsite:backups/$name is there already: nothing was copied" ;;
-    3) ;;
+    0 | 3) ;;
     *) fail "rclone cannot list offsite:backups (it said why above): nothing was copied" ;;
     esac
+    if printf '%s\n' "$there" | grep -qx made; then
+        fail "offsite:backups/$name is there already: nothing was copied"
+    elif [ -n "$there" ]; then
+        fail "offsite:backups/$name is a copy that ended halfway (it has no made): remove it from the store (and offsite-env:$name, if it is there), then copy again; nothing was copied"
+    fi
+    # The env's remote opened before anything is copied: a crypt without its password, or
+    # a store it cannot reach, leaves no copy halfway. Its env is never replaced.
+    if [ "$with_env" = yes ]; then
+        status=0
+        envs=$(run_rclone lsf "$quiet" "offsite-env:$name" </dev/null) || status=$?
+        case $status in
+        0 | 3) ;;
+        *) fail "offsite-env does not open (rclone said why above): nothing was copied" ;;
+        esac
+        ! printf '%s\n' "$envs" | grep -qx env ||
+            fail "offsite-env:$name has an env already, of a copy that ended halfway: remove it from the store, then copy again; nothing was copied"
+    fi
     copied=0
     for file in "$folder"/*; do
         base=$(basename -- "$file")
@@ -222,6 +246,7 @@ $listed
 END
     env_said="no env: restore.sh needs the .env it was made with (or --key-not-checked)"
     if has_remote "$config" offsite-env; then
+        needs_crypt_env
         status=0
         envs=$(run_rclone lsf "$quiet" "offsite-env:$name" </dev/null) || status=$?
         case $status in

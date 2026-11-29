@@ -2,11 +2,11 @@
 //! (with its files in the volume, and again as if they were in S3), the volumes taken
 //! away, `restore.sh` into the new ones, and `update.sh`, which refuses an `.env` that
 //! lacks a line before it stops anything, then updates and says how long fvoci was
-//! down. `offsite.sh` is asked only what it refuses before it starts rclone, which
-//! would need a store to copy to; then the profile `observability` scrapes the updated
-//! server.
+//! down. `offsite.sh` copies the backup into the profile `s3`'s `SeaweedFS` and back;
+//! then the profile `observability` scrapes the updated server.
 
 mod observability;
+mod offsite;
 mod update;
 
 pub(super) use update::kept_tags;
@@ -21,7 +21,7 @@ use serde_json::json;
 
 use super::scenario::{self, Client};
 use super::{Trial, no_secret_in, no_values_in, script_output, secrets_file};
-use crate::steps::say;
+use crate::steps::{capture, say};
 
 /// What the tables hold, table by table, as PostgreSQL's superuser counts; but the
 /// queue of changes for the search server, which the restore's new index fills and the
@@ -77,12 +77,13 @@ pub(super) fn round_trip(trial: &Trial, directory: &Path) -> Result<()> {
         "the upload is not in the volume: {files}"
     );
 
-    refuses_offsite_without_its_config(trial, directory)?;
+    offsite::refuses_without_its_config(trial, directory)?;
     let made = run_script(trial, "backup.sh", &["--dir", &backups.to_string_lossy()])?;
     let backup = only_backup(&backups)?;
     check_private(&backups, &backup, trial)?;
     let schema = backup_schema(trial, &backup)?;
     say(&format!("    {}", last_said(&made, "backup")));
+    offsite::round_trips(trial, directory, &backup)?;
     backs_up_no_files_from_s3(trial, directory)?;
     names_a_quoted_project(trial, directory)?;
     reads_the_key_as_compose_does(trial, directory)?;
@@ -173,69 +174,6 @@ fn rows_in(rows: &str, table: &str) -> Option<u64> {
     rows.split(' ')
         .find_map(|counted| counted.strip_prefix(table)?.strip_prefix('='))
         .and_then(|count| count.parse().ok())
-}
-
-/// `backup.sh --offsite` refuses a config it cannot read, or that others may read,
-/// before it makes a backup; `offsite.sh files` refuses an installation that keeps its
-/// files in its volume (each backup has them) before it starts rclone.
-fn refuses_offsite_without_its_config(trial: &Trial, directory: &Path) -> Result<()> {
-    let backups = folder(directory).join("offsite");
-    let config = directory.join("offsite.conf");
-    let missing = directory.join("no-offsite.conf");
-    let backups_text = backups.to_string_lossy().into_owned();
-    let refused = |config: &Path, refusal: &str| -> Result<()> {
-        let (succeeded, said) = script_output(
-            trial.script(
-                "backup.sh",
-                &[
-                    "--dir",
-                    &backups_text,
-                    "--offsite",
-                    "--offsite-config",
-                    &config.to_string_lossy(),
-                ],
-            ),
-            "backup.sh",
-        )?;
-        no_secret_in(trial, "backup.sh", &said)?;
-        ensure!(
-            !succeeded && said.contains(refusal),
-            "backup.sh --offsite did not refuse saying \"{refusal}\": {said}"
-        );
-        ensure!(
-            !backups.exists(),
-            "backup.sh --offsite refused, but made {}",
-            backups.display()
-        );
-        Ok(())
-    };
-    refused(&missing, "cannot be read")?;
-    // Its remotes, and no key: rclone never starts.
-    super::write_private(&config, "[source]\ntype = s3\n\n[offsite]\ntype = s3\n")?;
-    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o640))
-        .context("opening the config to the group")?;
-    let open = refused(&config, "may be read by others than its owner");
-    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o600))
-        .context("closing the config")?;
-    open?;
-    let files = script_output(
-        trial.script(
-            "offsite.sh",
-            &["--config", &config.to_string_lossy(), "files"],
-        ),
-        "offsite.sh",
-    );
-    let _ = std::fs::remove_file(&config);
-    let (succeeded, said) = files?;
-    no_secret_in(trial, "offsite.sh", &said)?;
-    ensure!(
-        !succeeded && said.contains("fvoci keeps its files in its volume"),
-        "offsite.sh files did not refuse the files of the volume: {said}"
-    );
-    say(
-        "    backup.sh --offsite refuses a config missing or open to others, making nothing; offsite.sh files, the volume's files",
-    );
-    Ok(())
 }
 
 /// What is done before one run of `restore.sh` that must be refused.
@@ -792,6 +730,19 @@ fn names_a_quoted_project(trial: &Trial, directory: &Path) -> Result<()> {
         "backup.sh without -p did not take the project 0123 that compose names: {said}"
     );
     say("    without -p, backup.sh takes the project compose names, one its YAML quotes too");
+    Ok(())
+}
+
+/// Removes the volume or network `name` (`kind`) of the trial, which `rm` of its
+/// container leaves; one that is gone already is no failure.
+fn remove_left(kind: &str, name: &str) -> Result<()> {
+    let removed = capture("docker", &[kind, "rm", name])?;
+    let gone = removed.error.contains("no such") || removed.error.contains("not found");
+    ensure!(
+        removed.succeeded || gone,
+        "docker {kind} rm {name} failed: {}",
+        removed.error
+    );
     Ok(())
 }
 

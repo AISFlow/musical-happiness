@@ -317,6 +317,15 @@ has_remote() {
     awk -v want="[$2]" '{ sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, "") } $0 == want { found = 1; exit } END { exit !found }' "$1"
 }
 
+# The type of the remote "$2" in the rclone config "$1" (the value of its line
+# `type = ...`), or nothing.
+remote_type() {
+    awk -v want="[$2]" '
+        { sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, "") }
+        /^\[/ { inside = ($0 == want); next }
+        inside && /^type[ \t]*=/ { sub(/^type[ \t]*=[ \t]*/, ""); print; exit }' "$1"
+}
+
 # Sends "$2 $3" (a method and a path) inside fvoci's container, to its admin socket when
 # "$1" is admin and to its HTTP port (under FVOCI_BASE_PATH) when it is http. Prints the
 # status code on a line, then the body. fvoci's image has no curl; perl is in every

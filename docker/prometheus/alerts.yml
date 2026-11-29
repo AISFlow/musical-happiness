@@ -36,10 +36,11 @@ groups:
         annotations:
           summary: "{{ $value | humanize }} {{ $labels.access }} calls of the database failed in 5 minutes"
           description: More than five calls of one database and access failed in 5 minutes; the log of fvoci says what.
+      # fvoci's label job is exported_job here: Prometheus keeps job for the scrape's own.
       - alert: FvociJobFailing
         expr: increase(fvoci_job_failures_total[1h]) > 0
         labels:
           severity: warning
         annotations:
-          summary: "The background job {{ $labels.job }} could not do all its work in the last hour"
+          summary: "The background job {{ $labels.exported_job }} could not do all its work in the last hour"
           description: The log of fvoci says what.
