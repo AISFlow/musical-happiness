@@ -54,6 +54,7 @@ import type { PresenceOfContainers } from './presence.ts';
 import type { ReactionsOfBackend, WithReactions } from './reaction-types.ts';
 import type { OfBodies } from './references.ts';
 import type { TimeOfBackend } from './time-types.ts';
+import type { AssistantOfBackend } from './assistant.ts';
 import type { TrashReads } from './trash-reads.ts';
 import type { WatchesOfBackend } from './watch-types.ts';
 import type { WikisOfBackend } from './wiki-types.ts';
@@ -98,6 +99,7 @@ export interface Backend
     MarkdownOfBackend,
     ReactionsOfBackend,
     TimeOfBackend,
+    AssistantOfBackend,
     VersionsOfFiles,
     ServerAuthorityOfBackend {
   // The reader and the people around them.

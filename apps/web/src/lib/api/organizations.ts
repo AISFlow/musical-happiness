@@ -17,6 +17,9 @@ import type {
 
 import type { OrgApiTokens } from '../state/api-tokens.ts';
 
+import type { OrgAi } from '../state/assistant.ts';
+
+import { ServerOrgAi } from './ai.ts';
 import { ServerOrgApiTokens } from './api-tokens.ts';
 import { personNameOf, workspaceOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
@@ -29,10 +32,12 @@ const RECENT_RECORDS = { page: 0, perPage: 200 };
 export class ServerOrganizations implements Organizations {
   readonly #http: Http;
   readonly apiTokens: OrgApiTokens;
+  readonly ai: OrgAi;
 
   constructor(http: Http) {
     this.#http = http;
     this.apiTokens = new ServerOrgApiTokens(http);
+    this.ai = new ServerOrgAi(http);
   }
 
   async administered(workspaces: readonly WorkspaceInfo[]): Promise<string | undefined> {

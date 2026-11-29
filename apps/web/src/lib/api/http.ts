@@ -276,16 +276,12 @@ export class Http {
     return response.blob();
   }
 
-  /**
-   * Sends a request and reads the answer: its JSON, or undefined for 204.
-   * Rejects with a `BackendError`: the server's problem details, or status 0
-   * when no answer came.
-   */
-  async request<T>(
+  /** Sends a request and gives back the answer that is a success; rejects as `request` does. */
+  async #sent(
     path: ApiPath,
-    params: Record<string, string> = {},
-    options: RequestOptions = {},
-  ): Promise<T> {
+    params: Record<string, string>,
+    options: RequestOptions,
+  ): Promise<Response> {
     const method = options.method ?? 'GET';
     const headers: Record<string, string> = { Accept: `application/json, ${PROBLEM}` };
     // Every request but a reading one needs it; with it, a page of another
@@ -301,7 +297,7 @@ export class Http {
       body = JSON.stringify(options.json);
     }
     const address = this.url(path, params, options.query);
-    const response = await this.#send(
+    return this.#send(
       () =>
         fetch(address, {
           method,
@@ -314,6 +310,33 @@ export class Http {
       `${method} ${path}: no answer`,
       { rotates: options.rotates, signal: options.signal, rethrowAbort: true },
     );
+  }
+
+  /**
+   * Sends a request and gives back the answer as it comes, for a caller that
+   * reads its body itself (a stream of events, `options.headers` asking for
+   * it). Rejects as `request` does, before any of the body is read.
+   */
+  respond(
+    path: ApiPath,
+    params: Record<string, string> = {},
+    options: RequestOptions = {},
+  ): Promise<Response> {
+    return this.#sent(path, params, options);
+  }
+
+  /**
+   * Sends a request and reads the answer: its JSON, or undefined for 204.
+   * Rejects with a `BackendError`: the server's problem details, or status 0
+   * when no answer came.
+   */
+  async request<T>(
+    path: ApiPath,
+    params: Record<string, string> = {},
+    options: RequestOptions = {},
+  ): Promise<T> {
+    const method = options.method ?? 'GET';
+    const response = await this.#sent(path, params, options);
     // 204 says nothing, and 202 that the work waits for something (an address to
     // be confirmed): neither has a body.
     if (response.status === 204 || response.status === 202) return undefined as T;

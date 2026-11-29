@@ -15,6 +15,7 @@
   letting go of it.
 -->
 <script lang="ts">
+  import type { Editor as TiptapEditor } from '@tiptap/core';
   import { onMount, untrack, type Snippet } from 'svelte';
 
   import { display } from '$lib/display.svelte.ts';
@@ -42,9 +43,12 @@
     onOpenCard?: (cardId: string) => void;
     /** Extra actions in the card header (e.g. personal timer), supplied by the app shell. */
     headerActions?: Snippet<[CardStore]> | undefined;
+    /** The editor of the open card's body was made (for each document). */
+    onBodyEditor?: ((cardId: string, editor: TiptapEditor) => void) | undefined;
   }
 
-  let { board, view, cardId, cardHref, onClose, onOpenCard, headerActions }: Props = $props();
+  let { board, view, cardId, cardHref, onClose, onOpenCard, headerActions, onBodyEditor }: Props =
+    $props();
 
   // The store's open card follows the address. A card that is left sends
   // what was written in its body as it leaves the body's room.
@@ -205,6 +209,7 @@
           onClose={close}
           onOpenCard={(otherId: string) => void openOther(otherId)}
           {headerActions}
+          {onBodyEditor}
         />
       {/key}
     {/if}

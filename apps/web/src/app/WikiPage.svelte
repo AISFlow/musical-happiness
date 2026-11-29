@@ -16,13 +16,17 @@
   page shown (the wiki's presence), as on a board and its card. Below the body
   are the page's comments, the card's (`CardComments`, `CommentComposer`),
   and the page's menu opens the versions of its body, the card's dialog
-  (`BodyVersions`).
+  (`BodyVersions`). Where the organization has the AI assistant, the head
+  offers it (`AiAssist`): a suggestion taken goes to the end of the body
+  through its editor.
 -->
 <script lang="ts">
+  import type { Editor as TiptapEditor } from '@tiptap/core';
   import { untrack } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
+  import AiAssist from '$lib/features/ai/AiAssist.svelte';
   import BodyVersions from '$lib/features/card/BodyVersions.svelte';
   import {
     keepVersion,
@@ -81,6 +85,17 @@
 
   /** The wiki of the address, made anew for another one. */
   const wiki = $derived(wikiId ? new WikiStore(workspace, wikiId) : undefined);
+
+  /** The editor of the shown page's body, once its room's editor is made: not reactive on purpose. */
+  let pageEditor: { pageId: string; editor: TiptapEditor } | undefined;
+
+  /** Puts a suggestion of the assistant at the end of the page's body, as the reader's own change. */
+  async function insertInto(pageId: string, markdown: string): Promise<boolean> {
+    const held = pageEditor;
+    if (held?.pageId !== pageId) return false;
+    const { appendMarkdown } = await import('$lib/editor/append-markdown.ts');
+    return appendMarkdown(held.editor, markdown);
+  }
   nameWindow(() => {
     const shownPage = wiki?.openPage && wiki.page(wiki.openPage.pageId);
     return [
@@ -302,6 +317,9 @@
               references={bodyReferences(wiki, page.pageId)}
               boardViews={embeddedBoards(workspace).host}
               keep={() => keepVersion(pageVersions(page))}
+              onEditor={(editor: TiptapEditor) => {
+                pageEditor = { pageId: page.pageId, editor };
+              }}
             />
           </div>
           {#if page.status === 'ready'}
@@ -338,6 +356,19 @@
         {#snippet pageActions(page: PageStore)}
           {@const shown = wiki.page(page.pageId) ?? page.meta}
           {#if shown}
+            {@const assistant = workspace.backend.assistant}
+            {@const workspaceId = wiki.container?.workspaceId}
+            {#if assistant && workspaceId && workspace.me?.id}
+              {#key page.pageId}
+                <AiAssist
+                  {assistant}
+                  {workspaceId}
+                  target={{ kind: 'page', wikiId: wiki.wikiId, pageId: page.pageId }}
+                  canEdit={wiki.canEdit}
+                  insert={(markdown: string) => insertInto(page.pageId, markdown)}
+                />
+              {/key}
+            {/if}
             <WatchToggle {workspace} blockId={page.pageId} kind="page" />
             {#if !wiki.container?.isTemplate}
               <FavoriteToggle stars={workspaceFavorites(workspace)} targetId={page.pageId} />
