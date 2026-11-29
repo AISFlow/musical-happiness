@@ -5,7 +5,6 @@ import { noteChunkFailure, reloadForNewVersion } from '$lib/chunk-reload.svelte.
 import { watchDisplay } from '$lib/display.svelte.ts';
 import { startCodeLines } from '$lib/editor/code-lines.svelte.ts';
 import { loadFontFaces } from '$lib/fonts.js';
-import { m } from '$lib/i18n/paraglide/messages.js';
 import { watchKeyboard } from '$lib/layout/keyboard.ts';
 import { insets, page } from '$lib/layout/room.svelte.ts';
 import { watchSystemTheme } from '$lib/theme.svelte.js';
@@ -31,7 +30,10 @@ loadFontFaces(locale);
 const router = new Router(readBasePath(document));
 router.listen();
 
-function renderEntryFailure(appTarget: HTMLElement): void {
+async function renderEntryFailure(appTarget: HTMLElement): Promise<void> {
+  const text = await import('./entry-failure-messages.ts')
+    .then(({ entryFailureText }) => entryFailureText())
+    .catch(() => ({ alert: 'Could not load the app.', retry: 'Try again' }));
   const main = document.createElement('main');
   main.className = 'grid min-h-dvh place-items-center p-4';
   const box = document.createElement('div');
@@ -39,12 +41,12 @@ function renderEntryFailure(appTarget: HTMLElement): void {
   const alert = document.createElement('p');
   alert.className = 'text-lg font-medium';
   alert.setAttribute('role', 'alert');
-  alert.textContent = m.app_load_failed();
+  alert.textContent = text.alert;
   const retry = document.createElement('button');
   retry.type = 'button';
   retry.className =
     'mt-4 inline-flex h-9 items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground roomy:min-h-touch';
-  retry.textContent = m.app_retry();
+  retry.textContent = text.retry;
   retry.addEventListener('click', () => {
     location.reload();
   });
@@ -82,7 +84,7 @@ async function mountEntry(appTarget: HTMLElement): Promise<Record<string, unknow
       await reloadForNewVersion();
       return {};
     }
-    renderEntryFailure(appTarget);
+    await renderEntryFailure(appTarget);
     return {};
   }
 }

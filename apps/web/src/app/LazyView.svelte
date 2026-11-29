@@ -11,10 +11,12 @@
 
   interface Props {
     chunk: LazyChunk<T>;
+    /** Full-viewport fallback when rendered directly inside `#app` (`page.attach`). */
+    fullPage?: boolean;
     children: Snippet<[T]>;
   }
 
-  let { chunk, children }: Props = $props();
+  let { chunk, fullPage = false, children }: Props = $props();
 
   $effect.pre(() => {
     chunk.ensure();
@@ -24,7 +26,7 @@
 {#if chunk.value}
   {@render children(chunk.value)}
 {:else if chunk.failed}
-  <div class="grid h-full place-items-center p-6 text-center">
+  <div class={['grid place-items-center p-6 text-center', fullPage ? 'min-h-dvh' : 'h-full']}>
     <div>
       <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
       <Button
@@ -38,7 +40,7 @@
     </div>
   </div>
 {:else}
-  <div class="grid h-full place-items-center p-6">
+  <div class={['grid place-items-center p-6', fullPage ? 'min-h-dvh' : 'h-full']}>
     <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
   </div>
 {/if}

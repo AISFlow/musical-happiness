@@ -14,7 +14,7 @@
 </script>
 
 <script lang="ts">
-  import { tick, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
@@ -49,6 +49,7 @@
 
   interface Props {
     workspace: Workspace;
+    initialSearch?: string | undefined;
     containerId: string | undefined;
     meTime?: boolean;
     timeHref?: string | undefined;
@@ -79,6 +80,7 @@
 
   let {
     workspace,
+    initialSearch,
     containerId,
     meTime = false,
     timeHref,
@@ -106,7 +108,9 @@
     children,
   }: Props = $props();
 
-  devReadout.start(location.search);
+  untrack(() => {
+    devReadout.start(initialSearch ?? location.search);
+  });
 
   const sidebar = new SidebarState();
   const stage = $derived(page.stage);

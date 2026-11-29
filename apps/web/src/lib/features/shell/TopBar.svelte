@@ -54,13 +54,13 @@
 
   import { Button } from '$lib/ui/button/index.js';
 
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import ContainerDescription from './ContainerDescription.svelte';
   import ContainerIcon from './ContainerIcon.svelte';
   import BoardTitle from './BoardTitle.svelte';
-  import ShareDialog from './ShareDialog.svelte';
+  import { shareDialogChunk, trashDialogChunk } from './dialog-chunks.svelte.ts';
   import SpaceBadge from './SpaceBadge.svelte';
   import { namedAs, shownTitle } from './shown-title.ts';
-  import TrashDialog from './TrashDialog.svelte';
 
   interface Props {
     workspace: Workspace;
@@ -434,27 +434,36 @@
 </header>
 
 {#if store && canRestoreCards}
-  <TrashDialog
-    bind:open={trashOpen}
-    {trash}
-    {workspace}
-    title={m.shell_trash_cards()}
-    description={m.shell_trash_cards_retention({ days: workspace.trashRetentionDays })}
-    untitled={m['KanbanCard.untitled']()}
-    testId="card-trash"
-  />
+  <LazyDialog chunk={trashDialogChunk} bind:open={trashOpen}>
+    {#snippet children(TrashDialog)}
+      <TrashDialog
+        bind:open={trashOpen}
+        {trash}
+        {workspace}
+        title={m.shell_trash_cards()}
+        description={m.shell_trash_cards_retention({ days: workspace.trashRetentionDays })}
+        untitled={m['KanbanCard.untitled']()}
+        testId="card-trash"
+      />
+    {/snippet}
+  </LazyDialog>
 {/if}
 
 <!-- Whoever reads the board may see its members; only its admins change them or share it. -->
 {#if store?.board}
-  <ShareDialog
-    bind:open={sharing}
-    {workspace}
-    shareable={store}
-    membersOnly={!canShare}
-    readOnly={!canShare}
-    at={sharingMembers ? 'members' : undefined}
-    linkOf={(readToken: string) =>
-      new URL(sharedHref(store.boardId, readToken), location.href).href}
-  />
+  {@const openStore = store}
+  <LazyDialog chunk={shareDialogChunk} bind:open={sharing}>
+    {#snippet children(ShareDialog)}
+      <ShareDialog
+        bind:open={sharing}
+        {workspace}
+        shareable={openStore}
+        membersOnly={!canShare}
+        readOnly={!canShare}
+        at={sharingMembers ? 'members' : undefined}
+        linkOf={(readToken: string) =>
+          new URL(sharedHref(openStore.boardId, readToken), location.href).href}
+      />
+    {/snippet}
+  </LazyDialog>
 {/if}

@@ -7,6 +7,7 @@
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
+  const boardPageChunk = new LazyChunk(() => import('./BoardPage.svelte'));
   const wikiPageChunk = new LazyChunk(() => import('./WikiPage.svelte'));
   const coursePageChunk = new LazyChunk(() => import('./CoursePage.svelte'));
   const diaryPageChunk = new LazyChunk(() => import('./DiaryPage.svelte'));
@@ -31,7 +32,6 @@
   } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import BoardPage from './BoardPage.svelte';
   import BoardViewHost from './embedded/BoardViewHost.svelte';
   import { lastPlace, rememberPlace, TODAY_PLACE } from './last-workspace.ts';
   import { recentOfRoute, rememberRecent } from './recent-places.ts';
@@ -169,7 +169,11 @@
     <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
   </div>
 {:else if router.route.kind === 'board'}
-  <BoardPage {workspace} {router} />
+  <LazyView chunk={boardPageChunk}>
+    {#snippet children(BoardPage)}
+      <BoardPage {workspace} {router} />
+    {/snippet}
+  </LazyView>
 {:else if router.route.kind === 'wiki'}
   <LazyView chunk={wikiPageChunk}>
     {#snippet children(WikiPage)}

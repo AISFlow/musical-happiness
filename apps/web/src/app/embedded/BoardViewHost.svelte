@@ -15,11 +15,19 @@
   here, in one card's dialog over the page, from the store of the board's
   views, which is held while the card is open.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const pickerChunk = new LazyChunk(() => import('./BoardViewPicker.svelte'));
+  const cardDialogChunk = new LazyChunk(() => import('$lib/features/card/CardDialog.svelte'));
+</script>
+
 <script lang="ts">
   import { getAllContexts, mount, onDestroy, unmount } from 'svelte';
 
+  import { noteChunkFailure } from '$lib/chunk-reload.svelte.ts';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
-  import CardDialog from '$lib/features/card/CardDialog.svelte';
   import { boardViewAt } from '$lib/logic/reference-address.ts';
   import type { BoardView } from '$lib/logic/wire.ts';
   import {
@@ -30,8 +38,6 @@
   } from '$lib/state/index.ts';
 
   import { workspaceIdOf, type Router } from '../router.svelte.ts';
-  import BoardViewPicker from './BoardViewPicker.svelte';
-  import EmbeddedView from './EmbeddedView.svelte';
 
   interface Props {
     workspace: Workspace;
@@ -79,13 +85,23 @@
   function hostOf(shown: Workspace): BoardViewHost {
     return {
       mount: (place, viewId) => {
-        const drawn = mount(EmbeddedView, {
-          target: place,
-          props: { workspace: shown, router, viewId, onOpenCard: openCard },
-          context,
-        });
+        let stopped = false;
+        let drawn: Record<string, unknown> | undefined;
+        void import('./EmbeddedView.svelte')
+          .then(({ default: EmbeddedView }) => {
+            if (stopped) return;
+            drawn = mount(EmbeddedView, {
+              target: place,
+              props: { workspace: shown, router, viewId, onOpenCard: openCard },
+              context,
+            });
+          })
+          .catch(() => {
+            void noteChunkFailure();
+          });
         return () => {
-          void unmount(drawn);
+          stopped = true;
+          if (drawn) void unmount(drawn);
         };
       },
       choose: () =>
@@ -117,36 +133,61 @@
   });
 </script>
 
-<BoardViewPicker
+<LazyDialog
+  chunk={pickerChunk}
   bind:open={
     () => asking !== undefined,
     (open: boolean) => {
       if (!open) answer(undefined);
     }
   }
-  {workspace}
-  onPick={(viewId: string) => {
-    answer(viewId);
-  }}
-/>
+>
+  {#snippet children(BoardViewPicker)}
+    <BoardViewPicker
+      bind:open={
+        () => asking !== undefined,
+        (open: boolean) => {
+          if (!open) answer(undefined);
+        }
+      }
+      {workspace}
+      onPick={(viewId: string) => {
+        answer(viewId);
+      }}
+    />
+  {/snippet}
+</LazyDialog>
 
 {#if opened}
   {@const { store } = opened.held}
-  {@const viewId = opened.view.id}
-  <CardDialog
-    board={store}
-    view={opened.view}
-    cardId={openedCard}
-    cardHref={(cardId: string) =>
-      router.href({
-        workspaceId: workspaceIdOf(router.route),
-        boardId: store.boardId,
-        viewId,
-        cardId,
-      })}
-    onOpenCard={(cardId: string) => {
-      openedCard = cardId;
-    }}
-    onClose={letCardGo}
-  />
+  {@const view = opened.view}
+  {@const viewId = view.id}
+  <LazyDialog
+    chunk={cardDialogChunk}
+    bind:open={
+      () => openedCard !== undefined,
+      (open: boolean) => {
+        if (!open) letCardGo();
+      }
+    }
+  >
+    {#snippet children(CardDialog)}
+      <CardDialog
+        board={store}
+        {view}
+        cardId={openedCard}
+        cardHref={(cardId: string) =>
+          router.href({
+            workspaceId: workspaceIdOf(router.route),
+            boardId: store.boardId,
+            viewId,
+            cardId,
+          })}
+        onOpenCard={(cardId: string) => {
+          openedCard = cardId;
+        }}
+        onClose={letCardGo}
+      />
+    {/snippet}
+  </LazyDialog>
 {/if}

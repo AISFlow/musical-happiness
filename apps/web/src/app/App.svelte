@@ -1,6 +1,7 @@
 <!--
   The app: starts the backend, loads the reader's workspace, and puts the
-  screens together (`AppShell`, `WorkspacePane`, `SignInPage`, `InvitePage`, `OrgHost`).
+  screens together (`WorkspaceShellHost`, `SignInPage`, `InvitePage`, `OrgHost`),
+  each loaded on demand so pre-authentication screens do not fetch the workspace shell.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -10,63 +11,45 @@
   const accountLeavingChunk = new LazyChunk(
     () => import('$lib/features/account/AccountLeaving.svelte'),
   );
+  const signInPageChunk = new LazyChunk(() => import('$lib/features/account/SignInPage.svelte'));
+  const workspaceShellChunk = new LazyChunk(() => import('./WorkspaceShellHost.svelte'));
 </script>
 
 <script lang="ts">
   import { onMount } from 'svelte';
 
-  import FileViewerHost from '$lib/components/file-viewer/FileViewerHost.svelte';
   import { setViewedFileSource, viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
-  import { daysLeft } from '$lib/features/account/account-deletion.ts';
-  import SignInPage from '$lib/features/account/SignInPage.svelte';
-  import NextCardToast from '$lib/features/card/NextCardToast.svelte';
-  import AppShell, { type PaneTools } from '$lib/features/shell/AppShell.svelte';
+  import { forgetInviteToken } from '$lib/fragment-token.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { userDisplayName } from '$lib/logic/users.ts';
+  import { fileSourceOf } from '$lib/state/file-source.ts';
   import {
     isBackendError,
     isOpen,
     isSignedOut,
-    passwordChanged,
     providePeople,
-    startOrganization,
     Workspace,
     type AcceptedInvitation,
     type Account,
-    type LinkedIdentity,
     type NewAccount,
     type Registration,
   } from '$lib/state/index.ts';
-  import { userDisplayName } from '$lib/logic/users.ts';
-  import type { ContainerPlace } from '$lib/logic/urls.ts';
-  import { fileSourceOf } from '$lib/state/file-source.ts';
   import type { Organizations } from '$lib/state/organization.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { acceptedRoute } from './accepted-route.ts';
   import { followAddress } from './address.svelte.ts';
+  import { Administered } from './administered.svelte.ts';
   import { resendLink, startBackend } from './backend.ts';
-  import { forgetInviteToken } from '$lib/fragment-token.ts';
-  import { forgetUnscoped, forgetUser, lastWorkspace } from './last-workspace.ts';
-  import { forgetRecentPlaces } from './recent-places.ts';
-  import {
-    browserLocale,
-    currentLocale,
-    followAccountLanguage,
-    locales,
-    shownLanguage,
-  } from './locale.ts';
+  import { forgetUnscoped, lastWorkspace } from './last-workspace.ts';
   import LazyView from './LazyView.svelte';
-  import { favoritePlaces } from './places.ts';
+  import { currentLocale, followAccountLanguage } from './locale.ts';
   import Problems from './Problems.svelte';
+  import { forgetRecentPlaces } from './recent-places.ts';
   import { keepReturn, resume, takeReturn } from './return-to.ts';
-  import { placeRoute, shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
+  import { shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
   import { completePasswordSignIn } from './sign-in-flow.ts';
   import { signInWays } from './sign-in-organizations.ts';
-  import AccountSettings from './AccountSettings.svelte';
-  import PasswordNoticeHost from './PasswordNoticeHost.svelte';
-  import { Administered } from './administered.svelte.ts';
-  import TopBarTools from './TopBarTools.svelte';
-  import WorkspacePane from './WorkspacePane.svelte';
 
   let { router }: { router: Router } = $props();
 
@@ -85,7 +68,8 @@
   let registered: { username: string; email: string } | undefined;
 
   /** What the address says of a sign-in through a provider that just came back. */
-  const cameBack = new URLSearchParams(location.search);
+  const initialSearch = location.search;
+  const cameBack = new URLSearchParams(initialSearch);
   /** A provider was connected to the account just now: the settings say so, until they close. */
   let justLinked = $state(cameBack.has('oidc_linked'));
   let settingsOpen = $state(cameBack.has('oidc_linked'));
@@ -122,9 +106,6 @@
     keepReturn(location.pathname);
     location.assign(address);
   }
-
-  const unlink = (identity: LinkedIdentity, password: string): Promise<void> =>
-    signedIn(() => account?.unlinkIdentity(identity, password) ?? Promise.resolve());
 
   onMount(() => {
     resume(router, cameBack);
@@ -187,16 +168,6 @@
   }
 
   /**
-   * Saves the language to the account and shows the page in it. A refusal
-   * leaves the page as it is, and says so (`changeSettings`).
-   */
-  async function chooseLanguage(setting: string): Promise<void> {
-    if (!workspace) return;
-    await workspace.changeSettings({ language: setting });
-    if (workspace.settings.language === setting) followAccountLanguage(setting);
-  }
-
-  /**
    * Signs out, and starts the page again at its root: nothing of the
    * account that was signed in stays in memory. When the server does not
    * end the session (no answer, a refusal), the page stays as it is and
@@ -225,13 +196,6 @@
     router.restart({});
   }
 
-  async function askDeletion(username: string, password: string): Promise<void> {
-    const due = await signedIn(async () => account?.requestDeletion(username, password));
-    if (workspace?.me) forgetUser(workspace.me.id);
-    leaveAccount();
-    router.restart({}, { query: `account_leaving=${daysLeft(due ?? 0, Date.now())}` });
-  }
-
   /** The token of the invitation (`/invite/<token>`), already captured & stripped by `Router` (H-8, S10). */
   const invitation = $derived(router.route.kind === 'invite' ? router.invitation : undefined);
 
@@ -246,55 +210,7 @@
       .filter(isOpen)
       .map((one) => ({ ...one, href: router.href({ workspaceId: one.id }) })),
   );
-
-  /** Starts an organization from the switcher, and goes to its workspace. */
-  async function createOrganization(name: string): Promise<void> {
-    const [shown, api] = [workspace, organizations];
-    if (!shown || !api) return;
-    const made = await signedIn(() =>
-      startOrganization(shown, (named) => api.createOrganization(named), name),
-    );
-    administered.started(made.orgId);
-    router.go({ workspaceId: made.id });
-  }
-
-  const openContainer = (container: ContainerPlace): void => {
-    router.openContainer(container);
-  };
-  const openTime = (): void => {
-    router.go({ meTime: true });
-  };
-  const openTodayHub = (): void => {
-    router.go({ todayHub: true });
-  };
-  const openReviewsToday = (): void => {
-    const workspaceId = workspace?.info?.id ?? workspaceIdOf(router.route);
-    if (workspaceId) router.go({ workspaceId, reviewsToday: true });
-  };
-  const openLearningToday = (): void => {
-    const workspaceId = workspace?.info?.id ?? workspaceIdOf(router.route);
-    if (workspaceId) router.go({ workspaceId, learningToday: true });
-  };
 </script>
-
-{#snippet accountSettings()}
-  {#if account && workspace}
-    <AccountSettings
-      {workspace}
-      {account}
-      {router}
-      {signedIn}
-      onLink={(orgId: string, password: string) => signedIn(() => toProvider(orgId, password))}
-      onUnlink={unlink}
-      {justLinked}
-      {linkedAsked}
-      onDelete={askDeletion}
-      onLeft={(orgId: string) => {
-        administered.left(orgId);
-      }}
-    />
-  {/if}
-{/snippet}
 
 <!-- Back by the browser's "back" from a provider the reader left for: nothing is on its way any more. -->
 <svelte:window
@@ -315,7 +231,7 @@
   </main>
 {:else if workspace.status === 'leaving' && account}
   {@const waiting = account}
-  <LazyView chunk={accountLeavingChunk}>
+  <LazyView chunk={accountLeavingChunk} fullPage>
     {#snippet children(AccountLeaving)}
       <AccountLeaving
         read={() => waiting.deletion()}
@@ -333,7 +249,7 @@
 {:else if invitation !== undefined && account}
   {@const signedInAs = workspace.status === 'ready' ? workspace.me : undefined}
   {@const accounts = account}
-  <LazyView chunk={invitePageChunk}>
+  <LazyView chunk={invitePageChunk} fullPage>
     {#snippet children(InvitePage)}
       <InvitePage
         token={invitation}
@@ -356,34 +272,40 @@
     {/snippet}
   </LazyView>
 {:else if workspace.status === 'signedOut' && account}
-  <SignInPage
-    leavingDays={Number(cameBack.get('account_leaving')) || undefined}
-    onSignIn={(login: string, password: string) =>
-      completePasswordSignIn(
-        {
-          account,
-          workspace,
-          router,
-          registered,
-          clearRegistered: () => {
-            registered = undefined;
-          },
-          leaveAccount,
-          followsLanguage,
-        },
-        login,
-        password,
-      )}
-    onRegister={async (registration: Registration) => {
-      const made = (await account?.register(registration, currentLocale())) ?? 'made';
-      if (made === 'made')
-        registered = { username: registration.username, email: registration.email };
-      return made;
-    }}
-    onResend={resendLink}
-    forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
-    {...signInWays(account, (orgId: string) => toProvider(orgId), router.href({}))}
-  />
+  {@const accounts = account}
+  {@const currentWorkspace = workspace}
+  <LazyView chunk={signInPageChunk} fullPage>
+    {#snippet children(SignInPage)}
+      <SignInPage
+        leavingDays={Number(cameBack.get('account_leaving')) || undefined}
+        onSignIn={(login: string, password: string) =>
+          completePasswordSignIn(
+            {
+              account: accounts,
+              workspace: currentWorkspace,
+              router,
+              registered,
+              clearRegistered: () => {
+                registered = undefined;
+              },
+              leaveAccount,
+              followsLanguage,
+            },
+            login,
+            password,
+          )}
+        onRegister={async (registration: Registration) => {
+          const made = await accounts.register(registration, currentLocale());
+          if (made === 'made')
+            registered = { username: registration.username, email: registration.email };
+          return made;
+        }}
+        onResend={resendLink}
+        forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
+        {...signInWays(accounts, (orgId: string) => toProvider(orgId), router.href({}))}
+      />
+    {/snippet}
+  </LazyView>
 {:else if workspace.status !== 'ready'}
   <main class="grid min-h-dvh place-items-center p-4">
     <div class="text-center">
@@ -396,7 +318,7 @@
 {:else if router.route.kind === 'org'}
   {@const orgId = router.route.orgId}
   {@const shownWorkspace = workspace}
-  <LazyView chunk={orgHostChunk}>
+  <LazyView chunk={orgHostChunk} fullPage>
     {#snippet children(OrgHost)}
       <OrgHost
         workspace={shownWorkspace}
@@ -411,86 +333,38 @@
   </LazyView>
   <Problems {workspace} />
 {:else}
-  <AppShell
-    {workspace}
-    orgHref={administered.orgId ? router.href({ orgId: administered.orgId }) : undefined}
-    onSwitchWorkspace={(workspaceId: string) => {
-      router.go({ workspaceId });
-    }}
-    onCreateOrganization={organizations ? createOrganization : undefined}
-    readRecords={organizations
-      ? (workspaceId: string) => organizations?.workspaceRecords(workspaceId) ?? Promise.resolve([])
-      : undefined}
-    containerId={shownContainerId(router.route)}
-    meTime={router.route.kind === 'meTime'}
-    timeHref={workspace.backend.time ? router.href({ meTime: true }) : undefined}
-    onOpenTime={openTime}
-    todayHub={{ active: router.route.kind === 'todayHub', onOpen: openTodayHub }}
-    reviewsToday={workspace.backend.course
-      ? { active: router.route.kind === 'reviewsToday', onOpen: openReviewsToday }
-      : undefined}
-    learningToday={workspace.backend.course
-      ? { active: router.route.kind === 'learningToday', onOpen: openLearningToday }
-      : undefined}
-    containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
-    favoritePlaces={workspace.backend.favorites
-      ? favoritePlaces(router, () => workspace?.info?.id)
-      : undefined}
-    sharedHref={(containerId: string, readToken: string) =>
-      router.href({ boardId: containerId, readToken })}
-    onOpenContainer={openContainer}
-    {locales}
-    language={shownLanguage(workspace.settings.language)}
-    autoLocale={browserLocale()}
-    onChooseLanguage={(setting: string) => void chooseLanguage(setting)}
-    onSignOut={account ? () => void signOut() : undefined}
-    onChangePassword={account
-      ? (oldPassword: string, newPassword: string) =>
-          signedIn(async () => {
-            await account?.changePassword(oldPassword, newPassword);
-            if (workspace) await passwordChanged(workspace, newPassword);
-          })
-      : undefined}
-    accountSettings={account ? accountSettings : undefined}
-    bind:settingsOpen={
-      () => settingsOpen,
-      (open: boolean) => {
-        settingsOpen = open;
-        // Said once, and asked for once: the next opening is the reader's own.
-        if (!open) [justLinked, linkedAsked] = [false, false];
-      }
-    }
-  >
-    {#snippet search(shown: Workspace)}
-      <TopBarTools
-        workspace={shown}
+  {@const shownWorkspace = workspace}
+  <LazyView chunk={workspaceShellChunk} fullPage>
+    {#snippet children(WorkspaceShellHost)}
+      <WorkspaceShellHost
+        workspace={shownWorkspace}
+        {account}
+        {organizations}
+        {administered}
         {router}
+        {initialSearch}
         {openWorkspaces}
-        onOpenLinked={openLinked}
-        onSso={(id: string) => toProvider(id)}
-      />
-    {/snippet}
-    {#snippet children({ workspace: shown, addBoard }: PaneTools)}
-      <WorkspacePane
-        workspace={shown}
-        {router}
         {refused}
-        onAddBoard={addBoard}
-        onGoOn={() => {
+        onClearRefusal={() => {
           refusal = null;
-          router.go({}, { replace: true });
         }}
+        {justLinked}
+        {linkedAsked}
         onOpenLinked={openLinked}
-        {openWorkspaces}
-        onSso={(orgId: string) => toProvider(orgId)}
+        bind:settingsOpen={
+          () => settingsOpen,
+          (open: boolean) => {
+            settingsOpen = open;
+            // Said once, and asked for once: the next opening is the reader's own.
+            if (!open) [justLinked, linkedAsked] = [false, false];
+          }
+        }
+        {signedIn}
+        onProvider={toProvider}
+        onSignOut={() => void signOut()}
+        onLeaveAccount={leaveAccount}
       />
-      <!-- After the pane: drawn at its foot, it comes after it when tabbing too. -->
-      {#if account}
-        <PasswordNoticeHost workspace={shown} {account} onProvider={toProvider} />
-      {/if}
     {/snippet}
-  </AppShell>
+  </LazyView>
   <Problems {workspace} />
-  <NextCardToast {workspace} />
-  <FileViewerHost regional={workspace.regional} />
 {/if}

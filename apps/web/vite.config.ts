@@ -146,15 +146,22 @@ export default defineConfig(({ command }) => ({
         codeSplitting: {
           groups: [
             {
-              name: 'i18n-shared',
-              test: /src\/lib\/i18n\/paraglide\//,
+              name: 'svelte',
+              test: /[\\/]node_modules[\\/]svelte[\\/]/,
               minShareCount: 2,
+              includeDependenciesRecursively: false,
             },
             {
-              name: 'app-shared',
-              test: /src\/lib\/(state|logic|components|ui)\//,
+              name: 'i18n-shared',
+              test: /src\/lib\/i18n\/paraglide\/messages\//,
               minShareCount: 2,
-              maxModuleSize: 4096,
+              includeDependenciesRecursively: false,
+            },
+            {
+              name: 'leaf-constants',
+              test: /src[\\/](?:lib[\\/]state[\\/](?:file-versions|diary-types)|viewer-frame[\\/]yield-thread)\.ts$/,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
             },
           ],
         },
