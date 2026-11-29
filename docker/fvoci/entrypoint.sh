@@ -21,6 +21,7 @@
 #   FVOCI_METRICS_TOKEN        the bearer token of the metrics listener
 #   FVOCI_SMTP_PASSWORD        the password of the mail relay
 #   FVOCI_CLOUDFLARE_API_TOKEN, FVOCI_SES_SECRET_ACCESS_KEY  mail providers' secrets
+#   FVOCI_ANTHROPIC_API_KEY    the operator's key of the AI assistant
 #   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY                 S3 credentials
 set -eu
 
@@ -36,7 +37,8 @@ done
 
 for name in PGPASSWORD FVOCI_SECRET_KEY FVOCI_SEARCH_PASSWORD FVOCI_SEARCH_API_KEY \
     FVOCI_METRICS_TOKEN FVOCI_SMTP_PASSWORD FVOCI_CLOUDFLARE_API_TOKEN \
-    FVOCI_SES_SECRET_ACCESS_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+    FVOCI_SES_SECRET_ACCESS_KEY FVOCI_ANTHROPIC_API_KEY AWS_ACCESS_KEY_ID \
+    AWS_SECRET_ACCESS_KEY; do
     eval "file=\${${name}_FILE:-}"
     [ -n "$file" ] || continue
     eval "given=\${${name}:+set}"

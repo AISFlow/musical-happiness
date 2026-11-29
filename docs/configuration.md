@@ -329,6 +329,18 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 
 공급자로 만든 세션은 그 공급자의 조직과 issuer, 그리고 공급자가 준 subject를 적어 둔다. 공급자를 지우거나 다른 issuer로 바꾸면 그 조직에서 그 issuer로 만든 세션이 모두 끝나고, 계정에서 신원을 끊으면 그 신원(issuer와 subject)으로 만든 그 사람의 세션이 끝난다(끊는 요청을 보낸 세션도 그렇게 만든 것이면 함께). 같은 issuer의 다른 신원으로 만든 세션은 남는다. client ID만 바꾸면 사람의 신원이 바뀌지 않으므로 세션을 끝내지 않는다. 끝난 세션의 WebSocket 연결은 곧바로 닫히고 카드 본문의 방에서도 나간다. 마이그레이션 0028은 공급자가 남은 옛 세션에 issuer를 채우고, 공급자가 없어진 옛 OIDC 세션은 끝낸다. 0029 전에 만든 세션은 subject를 모르므로 그 issuer의 어느 신원을 끊어도 끝난다.
 
+## 키: AI 도우미
+
+카드와 위키 페이지의 AI 도우미(요약, 다듬기, 할 일 목록)는 Anthropic Messages API를 쓴다. 조직이 켜기 전에는 아무것도 보내지 않는다: 조직 관리자가 조직 화면의 AI 절(`PUT /api/v1/org/{orgId}/ai`)에서 켜고, 조직의 API 키를 저장하거나(BYOK, `FVOCI_SECRET_KEY`로 AES-256-GCM 봉인, 없으면 409 `secret-key-required`) 운영자의 키(`anthropic_api_key`)를 쓴다. 조직의 키가 있으면 그것이 먼저다. 둘 다 없으면 503(`ai_not_configured`), 꺼져 있으면 403(`ai_disabled`)이다. 개인 공간에는 조직 관리자가 없으므로 도우미가 없다. 보내는 것은 그 사람이 읽을 수 있는 카드·페이지의 제목과 본문의 평문(6만 자까지)과 그 사람이 적은 요청뿐이고, 개인 일기(그 보드, 항목)는 어떤 식별자로 물어도 404이며 아무것도 보내지 않는다. 답은 제안일 뿐 블록을 바꾸지 않는다. 요청은 리다이렉트를 따르지 않고 프록시 환경 변수를 쓰지 않으며, 2분(연결 10초)까지다. 키는 응답·로그·오류·`Debug`에 나오지 않는다(조직의 키는 끝 네 글자의 표시 `…abcd`만 답한다).
+
+| 키 | 환경 변수 | 형 | 기본값 | 뜻 |
+|---|---|---|---|---|
+| `anthropic_api_key` | `FVOCI_ANTHROPIC_API_KEY` | 문자열 | `""` | 운영자의 Anthropic API 키. 키를 저장하지 않은 조직이 켜면 이것을 쓴다. 비우면 조직의 키만 쓴다. 공백 없는 ASCII 512자까지. Docker에서는 `FVOCI_ANTHROPIC_API_KEY_FILE`(secret)로 준다 |
+| `anthropic_api_url` | `FVOCI_ANTHROPIC_API_URL` | 문자열 | `"https://api.anthropic.com"` | API의 주소(`https://호스트[:포트]`, 경로·질의·자격 없이). `http`는 루프백 IP로 쓴 주소(`127.0.0.1`, `[::1]`)만 받는다 |
+| `anthropic_default_model` | `FVOCI_ANTHROPIC_DEFAULT_MODEL` | 문자열 | `""` | 조직이 모델을 고르지 않았을 때 쓰는 모델. 비우면 `claude-opus-5-5` |
+| `ai_requests_per_user_hour` | `FVOCI_AI_REQUESTS_PER_USER_HOUR` | 정수 | `30` | 한 사람이 한 시간에 할 수 있는 도우미 요청(키 시험 포함, 모든 조직을 합쳐). 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
+| `ai_requests_per_org_hour` | `FVOCI_AI_REQUESTS_PER_ORG_HOUR` | 정수 | `200` | 한 조직의 구성원이 함께 한 시간에 할 수 있는 도우미 요청. `0`이면 한도가 없다 |
+
 ## 명령줄 인자
 
 | 인자 | 기본값 | 뜻 |
@@ -350,7 +362,7 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `FVOCI_BASE_PATH` | 웹앱과 API를 놓을 경로. 비거나 `/boards` 같은 절대 경로여야 한다 |
 | `FVOCI_LOG_LEVEL` | 로그의 수준과 거르개(`tracing`의 `EnvFilter` 문법, 예: `info`, `fvoci_server=debug`). 기본은 `info` |
 | `FVOCI_LOG_FORMAT` | `json`이면 로그를 줄마다 JSON으로 쓴다. 그 밖에는 사람이 읽는 꼴이다 |
-| `FVOCI_SECRET_KEY` | 서버가 DB에 봉인해 두는 값(조직 공급자의 client secret)의 키. 32바이트를 표준 base64로 쓴 것이다(`openssl rand -base64 32`). AES-256-GCM의 키로 쓴다. 환경 변수로만 받는다: 설정 파일에 `secret_key`가 있으면 시작하지 않는다. 꼴이 틀리면 값을 되풀이하지 않는 오류로 시작하지 않는다. 로그와 `Debug` 출력에 나오지 않는다. 없으면 공급자를 저장할 수 없다(409, `secret-key-required`). 바꾸면 저장된 secret이 열리지 않으므로 공급자마다 secret을 다시 저장한다 |
+| `FVOCI_SECRET_KEY` | 서버가 DB에 봉인해 두는 값(조직 공급자의 client secret, 조직의 AI API 키)의 키. 32바이트를 표준 base64로 쓴 것이다(`openssl rand -base64 32`). AES-256-GCM의 키로 쓴다. 환경 변수로만 받는다: 설정 파일에 `secret_key`가 있으면 시작하지 않는다. 꼴이 틀리면 값을 되풀이하지 않는 오류로 시작하지 않는다. 로그와 `Debug` 출력에 나오지 않는다. 없으면 공급자와 조직의 AI 키를 저장할 수 없다(409, `secret-key-required`). 바꾸면 저장된 secret과 키가 열리지 않으므로 다시 저장한다(열리지 않는 조직의 AI 키는 운영자의 키로 대신하지 않고 503 `ai_key_unreadable`) |
 | `FVOCI_BUILD_HASH`, `FVOCI_BUILD_DATE` | 서버를 빌드할 때만 읽는다: 빌드한 커밋과 그 시각. `ping`의 `commit`·`buildDate`가 이것이고, 주지 않으면 빈 글이다. 이미지는 같은 이름의 빌드 인자로 받고 `cargo xtask docker`가 넘긴다(고치지 않은 것이 있는 작업 트리면 커밋 뒤에 `-dirty`) |
 | `AWS_*` | `file_storage_s3.access_key_id`가 비었을 때 S3 클라이언트가 읽는 자격과 설정(위 "S3의 예") |
 

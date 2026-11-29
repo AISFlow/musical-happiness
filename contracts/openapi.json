@@ -303,6 +303,137 @@
         ],
         "type": "object"
       },
+      "AiAction": {
+        "description": "What the assistant is asked to do with a card or a page.",
+        "enum": [
+          "summarize",
+          "improve",
+          "checklist"
+        ],
+        "type": "string"
+      },
+      "AiAssistRequest": {
+        "additionalProperties": false,
+        "description": "What a member asks of the assistant about a card or a page they can read. The\nserver reads the block itself; what it answers is a suggestion, which changes\nnothing until the member takes it.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/AiAction",
+            "description": "What to do with it."
+          },
+          "blockId": {
+            "description": "The card or page.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "containerId": {
+            "description": "The board or wiki the block is in.",
+            "maxLength": 36,
+            "type": "string"
+          },
+          "language": {
+            "description": "The language to answer in (`ko`, `en-US`). Left out, the language of the text.",
+            "maxLength": 35,
+            "type": "string"
+          },
+          "prompt": {
+            "description": "The member's own words of what they want, besides the action.",
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "containerId",
+          "blockId",
+          "action"
+        ],
+        "type": "object"
+      },
+      "AiAssistResult": {
+        "description": "What the assistant suggests. Nothing of the block was changed: the member takes it,\nor leaves it.",
+        "properties": {
+          "model": {
+            "description": "The model that answered.",
+            "type": "string"
+          },
+          "result": {
+            "description": "The suggestion, as text (Markdown for a checklist).",
+            "type": "string"
+          },
+          "usage": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AiUsage",
+                "description": "How many tokens it took, if the provider said."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "model",
+          "result",
+          "usage"
+        ],
+        "type": "object"
+      },
+      "AiKeySource": {
+        "description": "Whose API key the assistant of an organization uses.",
+        "enum": [
+          "org",
+          "operator",
+          "none"
+        ],
+        "type": "string"
+      },
+      "AiStatus": {
+        "description": "Whether a member may use the AI assistant in a workspace.",
+        "properties": {
+          "available": {
+            "description": "Whether the organization turned the assistant on and has a key to use.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "type": "object"
+      },
+      "AiTestOutcome": {
+        "description": "How a try of a key ended.",
+        "enum": [
+          "ok",
+          "key_rejected",
+          "model_not_found",
+          "rate_limited",
+          "unreachable",
+          "no_key"
+        ],
+        "type": "string"
+      },
+      "AiUsage": {
+        "description": "How many tokens a request to the model took.",
+        "properties": {
+          "inputTokens": {
+            "description": "The tokens of what was sent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outputTokens": {
+            "description": "The tokens of the answer.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "inputTokens",
+          "outputTokens"
+        ],
+        "type": "object"
+      },
       "AmountUnit": {
         "description": "Unit of measure for a course unit's study amount.",
         "enum": [
@@ -468,7 +599,8 @@
           "copy_out_enabled",
           "api_tokens_enabled",
           "api_tokens_disabled",
-          "api_token_revoked"
+          "api_token_revoked",
+          "org_ai_updated"
         ],
         "type": "string"
       },
@@ -5740,6 +5872,128 @@
         },
         "type": "object"
       },
+      "OrgAiSettingsChange": {
+        "additionalProperties": false,
+        "description": "What an administrator sets of the organization's AI assistant.",
+        "properties": {
+          "apiKey": {
+            "description": "A new API key of the organization's own, stored sealed. Left out, the stored\none stays.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "clearApiKey": {
+            "description": "`true` removes the organization's key: the operator's is used, if there is one.\nNot together with `apiKey`.",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "Whether the members may use the assistant.",
+            "type": "boolean"
+          },
+          "model": {
+            "description": "The model to ask for; empty for the server's default.",
+            "maxLength": 100,
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "OrgAiSettingsView": {
+        "description": "An organization's settings of the AI assistant, as its administrators read them.",
+        "properties": {
+          "defaultModel": {
+            "description": "The model asked for when `model` is empty: the server's.",
+            "type": "string"
+          },
+          "effectiveSource": {
+            "$ref": "#/components/schemas/AiKeySource",
+            "description": "Whose key a request uses now: the organization's before the operator's."
+          },
+          "enabled": {
+            "description": "Whether the members may use the assistant. Off until an administrator turns it\non: nothing of the organization goes to the provider before.",
+            "type": "boolean"
+          },
+          "hasOrgApiKey": {
+            "description": "Whether the organization stored an API key of its own.",
+            "type": "boolean"
+          },
+          "keyHint": {
+            "description": "What the organization's key is shown by (`…abcd`); empty without one.",
+            "type": "string"
+          },
+          "model": {
+            "description": "The model the organization asks for; empty for `defaultModel`.",
+            "type": "string"
+          },
+          "operatorKeyAvailable": {
+            "description": "Whether the server's operator gives a key the organization may use without one\nof its own.",
+            "type": "boolean"
+          },
+          "provider": {
+            "description": "The provider: `anthropic`.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When the settings were last changed, in milliseconds since the Unix epoch; 0 if\nthey never were.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "defaultModel",
+          "effectiveSource",
+          "enabled",
+          "hasOrgApiKey",
+          "keyHint",
+          "model",
+          "operatorKeyAvailable",
+          "provider",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "OrgAiTestRequest": {
+        "additionalProperties": false,
+        "description": "What an administrator tries: a key before it is stored, or what is stored now.",
+        "properties": {
+          "apiKey": {
+            "description": "A key to try in place of the one a request would use now. Left out, that one\nis tried.",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "model": {
+            "description": "A model to try in place of the organization's. Left out, the organization's\n(or the server's default) is tried.",
+            "maxLength": 100,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "OrgAiTestResult": {
+        "description": "What a try of a key found. The key is not in it.",
+        "properties": {
+          "model": {
+            "description": "The model tried.",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AiTestOutcome",
+            "description": "How it ended."
+          },
+          "source": {
+            "$ref": "#/components/schemas/AiKeySource",
+            "description": "Whose key was tried; `none` for `AiTestOutcome::NoKey`. A key given to try\ncounts as the organization's."
+          }
+        },
+        "required": [
+          "model",
+          "outcome",
+          "source"
+        ],
+        "type": "object"
+      },
       "OrgKind": {
         "description": "What an organization is.",
         "enum": [
@@ -7069,6 +7323,36 @@
             "reason": "too_many_reactions",
             "title": "Too many emoji on the block",
             "type": "/problems/too-many-reactions"
+          },
+          {
+            "reason": "ai_disabled",
+            "title": "AI assistant turned off",
+            "type": "/problems/ai-disabled"
+          },
+          {
+            "reason": "ai_not_configured",
+            "title": "AI assistant not configured",
+            "type": "/problems/ai-not-configured"
+          },
+          {
+            "reason": "ai_key_unreadable",
+            "title": "API key of the organization unreadable",
+            "type": "/problems/ai-key-unreadable"
+          },
+          {
+            "reason": "ai_unavailable",
+            "title": "AI assistant unavailable",
+            "type": "/problems/ai-unavailable"
+          },
+          {
+            "reason": "ai_refused",
+            "title": "AI assistant declined",
+            "type": "/problems/ai-refused"
+          },
+          {
+            "reason": "ai_rate_limited",
+            "title": "Too many requests to the AI assistant",
+            "type": "/problems/ai-rate-limited"
           }
         ]
       },
@@ -11225,6 +11509,153 @@
         ]
       }
     },
+    "/api/v1/org/{orgId}/ai": {
+      "get": {
+        "description": "Whether the organization's members may use the AI assistant, the model it asks for,\nand whose key it uses: the organization's own (`hasOrgApiKey`, shown by `keyHint`)\nbefore the server operator's (`operatorKeyAvailable`). `effectiveSource` says which\na request uses now. An organization that never set it has it off.",
+        "operationId": "getOrgAiSettings",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgAiSettingsView"
+                }
+              }
+            },
+            "description": "The settings."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "The AI assistant of an organization",
+        "tags": [
+          "ai"
+        ]
+      },
+      "put": {
+        "description": "`enabled` turns the assistant on or off for every member; while it is off nothing of\nthe organization is sent to the provider. `model` empty asks for the server's\ndefault. `apiKey` stores a key of the organization's own, sealed with the server's\nkey (409 `secret_key_required` without one) and never answered; left out, the stored\nkey stays; `clearApiKey` true removes it, and the operator's is used if there is one.\nWhat changed is written to the organization's audit log (`org_ai_updated`), by name,\nnever the key.",
+        "operationId": "putOrgAiSettings",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgAiSettingsChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgAiSettingsView"
+                }
+              }
+            },
+            "description": "The settings as stored."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Set the AI assistant of an organization",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/ai/test": {
+      "post": {
+        "description": "Asks the provider for the model with a key, which costs no tokens: `apiKey` to try\none before it is stored, or, left out, the one a request would use now. `model`\nleft out tries the organization's. `outcome` says how it went; the key is not in the\nanswer. A try counts against the hourly limits of the assistant, as a request of the\nadministrator in the organization (429 `ai_rate_limited`).",
+        "operationId": "testOrgAi",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrgAiTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgAiTestResult"
+                }
+              }
+            },
+            "description": "How the try went."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Try a key of the AI assistant",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
     "/api/v1/org/{orgId}/api-tokens": {
       "get": {
         "description": "The tokens of its members that reach a workspace of it and open anything now, the\nnewest first, each with those of its workspaces it reaches. Nothing is told of what\na token opens elsewhere, or where it was used from.",
@@ -14543,6 +14974,107 @@
           "workspaces"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/ai": {
+      "get": {
+        "description": "Whether the members of the workspace's organization may ask the AI assistant: its\nadministrators turned it on, and there is a key to use (the organization's own, or\nthe server operator's). Never in a user's own space. A client shows the assistant\nwhere this is true, and never on a diary.",
+        "operationId": "getAiStatus",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiStatus"
+                }
+              }
+            },
+            "description": "Whether the assistant is available."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Whether the AI assistant is available",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/ai/assist": {
+      "post": {
+        "description": "Sends the title and the plain text of the body (mentions and references left out, up\nto 60,000 characters together) of a card of a board or a page of a wiki that the user\nreads, with what is asked (`action`, and `prompt`, the user's own words), to the\nprovider of the organization's assistant, and answers with its suggestion. Nothing of\nthe block is changed: the user takes the suggestion, or leaves it. A block of\nanother container, a block that is no card and no page, and anything of a diary are\nnot found (404), and nothing is sent; who may see a board but not read it is\nrefused (403). Then the organization's settings are asked: the assistant turned off\nis 403 (`ai_disabled`), no key to use 503 (`ai_not_configured`), a key that does not\nopen 503 (`ai_key_unreadable`); then the hourly limits, 429 (`ai_rate_limited`) with\n`Retry-After`. A provider that does not take the request is 503 (`ai_unavailable`),\na model that declines is 409 (`ai_refused`).\n\nWith `Accept: text/event-stream` the answer streams as server-sent events: `delta`\nevents whose data is `{\"text\": …}`, the text that follows, then one `done` event\nwhose data is the `AiAssistResult`; a stream that breaks off ends with an `error`\nevent whose data is `{\"status\": …, \"reason\": …}` (`ai_unavailable`, `ai_refused`),\nand what came before it is not to be used. Otherwise the answer is the\n`AiAssistResult` as JSON, once it is whole.",
+        "operationId": "aiAssist",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiAssistRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiAssistResult"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The suggestion: whole as JSON, or streamed as server-sent events."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Ask the AI assistant about a card or a page",
+        "tags": [
+          "ai"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/archive/export": {
@@ -28168,6 +28700,10 @@
     {
       "description": "The Model Context Protocol server, by which an agent with a personal API token reads and writes what the token reaches through tools, as the operations above do.",
       "name": "mcp"
+    },
+    {
+      "description": "The AI assistant: an organization's settings of it, for its administrators, and the suggestions it makes about a card or a wiki page its members read. Nothing is sent to the provider until an administrator turns it on, and nothing of a diary ever is.",
+      "name": "ai"
     }
   ]
 }

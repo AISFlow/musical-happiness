@@ -6,6 +6,7 @@
 mod access;
 mod account_deletion;
 mod admin;
+mod ai;
 mod api_tokens;
 mod archive;
 mod attachments;
@@ -49,6 +50,7 @@ mod oidc_held;
 mod onboarding;
 mod org;
 mod org_admin;
+mod org_ai;
 mod organizations;
 mod overview;
 mod page_comments;
@@ -187,6 +189,8 @@ fn routes() -> Routes {
         .merge(onboarding::routes())
         .merge(org::routes())
         .merge(org_admin::routes())
+        .merge(org_ai::routes())
+        .merge(ai::routes())
         .merge(organizations::routes())
         .merge(overview::routes())
         .merge(references::routes())

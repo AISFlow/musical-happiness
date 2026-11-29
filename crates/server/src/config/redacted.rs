@@ -28,6 +28,7 @@ impl std::fmt::Debug for Configuration {
             .field("search", &self.search)
             .field("wiki", &self.wiki)
             .field("legal", &self.legal)
+            .field("ai", &self.ai)
             .field("server_url", &self.server_url)
             .field("port", &self.port)
             .field("database_kind", &self.database_kind)

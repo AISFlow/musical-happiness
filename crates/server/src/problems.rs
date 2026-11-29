@@ -18,7 +18,9 @@ use axum::routing::get;
 use crate::error::{AppError, ErrorKind, PROBLEMS_PATH, Reason, type_reference};
 use crate::error_response::problems_only;
 
+mod ai;
 mod sign_in;
+use ai::describe_ai;
 use sign_in::describe_sign_in;
 
 /// What a kind of problem is the kind of: every error either has a reason, and is the
@@ -248,6 +250,12 @@ fn describe_reason(reason: Reason) -> &'static str {
         | Reason::PasswordSignInRequired
         | Reason::PublicLinksOff
         | Reason::CopyOutDisabled => describe_organization(reason).unwrap_or_default(),
+        Reason::AiDisabled
+        | Reason::AiNotConfigured
+        | Reason::AiKeyUnreadable
+        | Reason::AiUnavailable
+        | Reason::AiRefused
+        | Reason::AiRateLimited => describe_ai(reason).unwrap_or_default(),
         // The rest are the reasons of uploads and archives, of the search of bodies, of
         // the limits of a wiki's tree and of a body edited together, which the functions
         // below name one by one: a reason that is none of theirs fails the tests.

@@ -22,6 +22,7 @@ pub const ENV_PREFIX: &str = "FVOCI_";
 /// the web app that write no body measured below 1 kB.
 pub const DEFAULT_MAX_REQUEST_BYTES: u64 = 12 * 1024 * 1024;
 
+pub mod ai;
 mod check;
 pub mod collab;
 mod defaults;
@@ -317,6 +318,9 @@ pub struct Configuration {
     /// The pages of the server's terms, and whether the web app opens Hangul documents.
     #[serde(flatten)]
     pub legal: legal::LegalSettings,
+    /// The keys `anthropic_*` and `ai_*` (the AI assistant).
+    #[serde(flatten)]
+    pub ai: ai::AiSettings,
     /// Whether to skip importing the built-in templates at startup. Not a configuration
     /// file key; the test harness sets it so a server that does not need templates
     /// starts quickly.
@@ -451,6 +455,7 @@ impl Configuration {
             .chain(search::ENV_KEYS)
             .chain(wiki::ENV_KEYS)
             .chain(legal::ENV_KEYS)
+            .chain(ai::ENV_KEYS)
         {
             let name = env_name(key);
             if let Some(text) = env(&name)
@@ -464,6 +469,7 @@ impl Configuration {
         smtp::check_password_is_text(&keys)?;
         mail::check_secrets_are_text(&keys)?;
         search::check_secrets_are_text(&keys)?;
+        ai::check_secrets_are_text(&keys)?;
         let secret_key = secret_key::read(&keys, &env, is_unset)?;
         let mut config: Self = serde_json::from_value(Value::Object(keys))
             .context("a key has a value of the wrong type")?;

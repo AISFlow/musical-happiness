@@ -70,6 +70,7 @@ impl Configuration {
         self.smtp.check()?;
         self.mail.check(&self.smtp)?;
         self.search.server()?;
+        self.ai.service()?;
         self.wiki.check()?;
         self.metrics_listen_address()?;
         self.check_metrics_token()?;
