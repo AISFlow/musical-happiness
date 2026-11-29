@@ -84,7 +84,7 @@
             shown.report('load', error);
           },
         );
-        setViewedFileSource(files);
+        setViewedFileSource(files, started.hangul);
         workspace = made;
         backend = read;
         await made.load(place);
