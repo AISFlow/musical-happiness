@@ -406,6 +406,13 @@ impl BlockCache {
         self.total_board_views
     }
 
+    /// How many nodes the cached blocks have, the document itself not counted.
+    #[cfg(feature = "test-util")]
+    #[must_use]
+    pub(crate) fn nodes(&self) -> u64 {
+        self.total_nodes
+    }
+
     /// Returns the deduplicated stored file names referenced by `image` and `file` nodes
     /// in exact document order, matching [`Body::file_ids`].
     #[must_use]
