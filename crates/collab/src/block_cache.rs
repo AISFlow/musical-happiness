@@ -11,6 +11,7 @@
 //! memory small.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
 
 use fvoci_model::{BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_NODES, Body, BodyError};
 use serde_json::json;
@@ -75,12 +76,18 @@ pub(crate) struct BlockEntry {
 ///   non-XML countable item).
 /// - `total_nodes`, `total_board_views`, `total_json_bytes`, and `file_ids` match the
 ///   exact sums/entries over `blocks`.
+/// - `file_order`, once read, is the `fileId`s of `file_ids` in document order.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BlockCache {
     blocks: BTreeMap<ID, BlockSummary>,
     /// Sparse map of deduplicated document-order `fileId`s for blocks that contain at
     /// least one `image` or `file` node. Empty for text-only documents (zero allocation).
     file_ids: HashMap<ID, Box<[String]>>,
+    /// The `fileId`s of `file_ids` in document order, deduplicated: read from the root
+    /// the first time they are asked for after a block that holds files is put in,
+    /// taken out or changes what it holds. Nothing moves among the root's children of a
+    /// Y document, so an edit of other blocks leaves the order as it is.
+    file_order: OnceLock<Box<[String]>>,
     total_nodes: u64,
     total_board_views: u64,
     total_json_bytes: u64,
@@ -137,10 +144,16 @@ impl BlockCache {
         self.total_json_bytes = self
             .total_json_bytes
             .saturating_add(u64::from(entry.summary.json_bytes));
-        if entry.file_ids.is_empty() {
-            self.file_ids.remove(&id);
+        let files_changed = if entry.file_ids.is_empty() {
+            self.file_ids.remove(&id).is_some()
+        } else if self.file_ids.get(&id) == Some(&entry.file_ids) {
+            false
         } else {
             self.file_ids.insert(id, entry.file_ids);
+            true
+        };
+        if files_changed {
+            self.file_order.take();
         }
     }
 
@@ -155,7 +168,9 @@ impl BlockCache {
                 .total_json_bytes
                 .saturating_sub(u64::from(old.json_bytes));
         }
-        self.file_ids.remove(id);
+        if self.file_ids.remove(id).is_some() {
+            self.file_order.take();
+        }
     }
 
     /// Removes every cached top-level block belonging to `client` with `clock` in
@@ -414,7 +429,8 @@ impl BlockCache {
     }
 
     /// Returns the deduplicated stored file names referenced by `image` and `file` nodes
-    /// in exact document order, matching [`Body::file_ids`].
+    /// in exact document order, matching [`Body::file_ids`]: in `O(files)` but after a
+    /// block that holds files changed, when the root is walked once to order them.
     #[must_use]
     pub(crate) fn file_ids_in_order(&self, doc: &Doc) -> Vec<String> {
         match self.file_ids.len() {
@@ -424,33 +440,39 @@ impl BlockCache {
                 .values()
                 .next()
                 .map_or_else(Vec::new, |ids| ids.to_vec()),
-            total_file_blocks => {
-                let txn = doc.transact();
-                let Some(root) = txn.get_xml_fragment(FIELD) else {
-                    return Vec::new();
-                };
-                let mut seen: HashSet<&str> = HashSet::new();
-                let mut out: Vec<String> = Vec::new();
-                let mut remaining = total_file_blocks;
-                for child in read::Siblings::of(&txn, &root) {
-                    if let Child::Element(element) = child
-                        && let Some(id) = element_id(&element)
-                        && let Some(ids) = self.file_ids.get(&id)
-                    {
-                        for file_id in ids {
-                            if seen.insert(file_id.as_str()) {
-                                out.push(file_id.clone());
-                            }
-                        }
-                        remaining -= 1;
-                        if remaining == 0 {
-                            break;
-                        }
+            _ => self
+                .file_order
+                .get_or_init(|| self.walk_file_order(doc))
+                .to_vec(),
+        }
+    }
+
+    /// The `fileId`s of `file_ids`, deduplicated, in the order of the root's children.
+    fn walk_file_order(&self, doc: &Doc) -> Box<[String]> {
+        let txn = doc.transact();
+        let Some(root) = txn.get_xml_fragment(FIELD) else {
+            return Box::default();
+        };
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut remaining = self.file_ids.len();
+        for child in read::Siblings::of(&txn, &root) {
+            if let Child::Element(element) = child
+                && let Some(id) = element_id(&element)
+                && let Some(ids) = self.file_ids.get(&id)
+            {
+                for file_id in ids {
+                    if seen.insert(file_id.as_str()) {
+                        out.push(file_id.clone());
                     }
                 }
-                out
+                remaining -= 1;
+                if remaining == 0 {
+                    break;
+                }
             }
         }
+        out.into_boxed_slice()
     }
 }
 
