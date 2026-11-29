@@ -5,8 +5,10 @@
 //! reads that is the server's to ask whenever the stars are listed, and what they do
 //! not read is left out. A star goes when what it is on goes for good
 //! ([`forget_gone_targets`]), when its person leaves the workspace or the organization,
-//! and when their account is erased; it stays while what it is on is in the trash, and
-//! shows again once that comes back.
+//! and when their account is erased; one on an open board they never joined goes when
+//! they become a guest of the workspace, who reads only what they are invited to
+//! ([`forget_user_in_workspace_unjoined`]). It stays while what it is on is in the
+//! trash, and shows again once that comes back.
 
 use fvoci_model::{FavoriteKind, MAX_FAVORITES, WorkspaceRole};
 
@@ -386,10 +388,11 @@ pub(crate) async fn forget_user_in_workspace(
 }
 
 /// Takes the stars of `user_id` in the workspace on the open boards they are not
-/// invited to ([`on_what_a_guest_is_not_invited_to`]): they became a guest of it, as
+/// invited to ([`on_what_a_guest_is_not_invited_to`]): they became a guest of it, made
+/// one or back to one as a joining of it as the organization's administrator ends, as
 /// the rows of their courses there go (`course_cleanup::forget_user_in_workspace_unjoined`).
-/// Those on what they hold a role on stay. The caller holds the boards and their
-/// membership of the workspace, as [`Store::add_favorite`] does that membership.
+/// Those on what they hold a role on stay. The caller holds their membership of the
+/// workspace, as [`Store::add_favorite`] does.
 pub(crate) async fn forget_user_in_workspace_unjoined(
     scope: &mut Scope<'_>,
     workspace_id: &str,

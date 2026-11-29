@@ -9,7 +9,7 @@ use fvoci_model::{
     MAX_FAVORITES, WorkspaceRole, new_id,
 };
 use fvoci_store::{
-    DbType, Departure, Erasing, ErasureStart, FavoriteAdded, MembershipChange, Store,
+    DbType, Departure, Erasing, ErasureStart, FavoriteAdded, Joining, MembershipChange, Store,
     StoredFavorite,
 };
 
@@ -451,6 +451,67 @@ async fn becoming_a_guest_takes_the_stars_on_what_a_guest_is_not_invited_to() {
         FavoriteAdded::Added,
         "a card of the board they are invited to"
     );
+    test.teardown().await;
+}
+
+/// An administrator of the organization who is a guest of a workspace joins it as its
+/// administrator and stars an open board there, and its card: once the joining ends and
+/// they are a guest again, those stars go, as becoming a guest takes them. One who was a
+/// member before keeps theirs, for a member reads the open boards.
+#[tokio::test]
+async fn the_end_of_a_joining_takes_the_stars_of_who_is_a_guest_again() {
+    let test = common::setup().await;
+    let admin = common::user(&test, "admin").await;
+    let ws = test.workspace_id.clone();
+    common::works_in(&test, &ws, &admin).await;
+    let (open, card) = board_and_card(&test, &ws, &admin, ContainerVisibility::Open).await;
+    for (name, prior, kept) in [
+        ("guest", WorkspaceRole::Guest, Vec::new()),
+        (
+            "member",
+            WorkspaceRole::Member,
+            vec![open.clone(), card.clone()],
+        ),
+    ] {
+        // A user of the organization works in its workspace from the start.
+        let joiner = common::user(&test, name).await;
+        test.execute_unchecked(&format!(
+            "UPDATE workspace_members SET role = '{}' \
+             WHERE workspace_id = '{ws}' AND user_id = '{joiner}'",
+            prior.as_str()
+        ))
+        .await
+        .expect("what they are in the workspace");
+        test.execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' WHERE user_id = '{joiner}'"
+        ))
+        .await
+        .expect("an administrator of the organization");
+        assert_eq!(
+            test.join_workspace_as_org_admin(&ws, &joiner)
+                .await
+                .expect("asked"),
+            Joining::Joined,
+            "{name}"
+        );
+        for (target, kind) in [
+            (&open, FavoriteKind::Container),
+            (&card, FavoriteKind::Card),
+        ] {
+            assert_eq!(
+                put(&test, &ws, &joiner, target, kind).await,
+                FavoriteAdded::Added,
+                "{name}"
+            );
+        }
+        assert!(
+            test.leave_workspace_as_org_admin(&ws, &joiner)
+                .await
+                .expect("asked"),
+            "{name} had joined"
+        );
+        assert_eq!(starred(&test, &joiner, &ws).await, kept, "{name}");
+    }
     test.teardown().await;
 }
 
