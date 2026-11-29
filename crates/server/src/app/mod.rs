@@ -406,7 +406,7 @@ impl App {
             |capacity: u32| slots::Slots::new(usize::try_from(capacity).unwrap_or(usize::MAX));
         let exports = slots(config.max_concurrent_exports);
         let imports = slots(config.max_concurrent_imports);
-        let collab = Collab::new(&config.collab)
+        let collab = Collab::with_metrics(&config.collab, &metrics)
             .context("unable to find the executable to start the collab workers from")?;
         let search = Search::from_config(&config.search).context("unable to set up the search")?;
         // From before the first request: what changes is noted for the search server.
@@ -808,6 +808,10 @@ impl App {
         }
         let (exports, imports) = self.archives_running();
         metrics.set_archives_running(exports, imports);
+        // The queues' places are semaphores: what they say is what is queued, to the
+        // message, and no count of ours can drift from it.
+        let unsent = self.unsent_mail();
+        metrics.set_mail_queue(unsent.recovery, unsent.invitations);
         let pool = self.store().pool_status();
         metrics.set_pool(Pool {
             connections: pool.connections,

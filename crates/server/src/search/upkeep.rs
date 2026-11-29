@@ -21,7 +21,7 @@ use super::worker::{self, Stopped};
 use super::{Engine, IndexState, Pause, index};
 use crate::app::App;
 use crate::error::{AppError, Reason};
-use crate::metrics::SearchSent;
+use crate::metrics::{Job, JobOutcome, SearchSent};
 use crate::scheduler::RecurringTask;
 
 /// How often the upkeep of the search runs.
@@ -209,6 +209,13 @@ async fn count(app: &App, pause: &mut Pause, looked_at: Option<usize>) {
 /// sees to the index, and sends what is due of what changed. A search server that
 /// does not take a request is left alone for a while, longer each time. The server
 /// does it by itself while it serves; this is for its tests.
+///
+/// A run that did something is counted as one of the job `search_upkeep`: done if the
+/// list was worked off as far as the run goes, failed if it stopped (the search server
+/// did not take a request, the index is lost or refused, the database could not be
+/// asked) or this process does not hold the lock of the server. A call that finds no
+/// search server to look after, or one left alone after a failure, does nothing and is
+/// no run.
 pub async fn tend(app: &App) {
     let Some(engine) = app.search().engine() else {
         return;
@@ -220,20 +227,24 @@ pub async fn tend(app: &App) {
     let app = app.housekeeping();
     if let Err(error) = app.require_server_lock() {
         tracing::warn!(%error, "the search is not looked after");
+        app.metrics().job_ran(Job::SearchUpkeep, JobOutcome::Failed);
         return;
     }
-    match run(&app, engine).await {
+    let outcome = match run(&app, engine).await {
         Ok(looked_at) => {
             pause.until = None;
             pause.failures = 0;
             pause.last = None;
             count(&app, &mut pause, Some(looked_at)).await;
+            JobOutcome::Done
         }
         Err(error) => {
             stopped(&app, engine, &mut pause, error).await;
             count(&app, &mut pause, None).await;
+            JobOutcome::Failed
         }
-    }
+    };
+    app.metrics().job_ran(Job::SearchUpkeep, outcome);
 }
 
 /// Makes the index again and lists every board to be sent to it, now: the command of

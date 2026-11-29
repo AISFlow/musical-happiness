@@ -36,7 +36,30 @@ groups:
         annotations:
           summary: "{{ $value | humanize }} {{ $labels.access }} calls of the database failed in 5 minutes"
           description: More than five calls of one database and access failed in 5 minutes; the log of fvoci says what.
+      - alert: FvociCollabWorkerStartFailing
+        expr: increase(fvoci_collab_worker_starts_total{outcome="failed"}[10m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: fvoci could not start a collab worker in the last 10 minutes
+          description: Bodies are not edited together while no worker runs; the next request tries again after a wait that grows. docker compose logs fvoci says why.
+      - alert: FvociCollabWorkersDying
+        expr: sum(increase(fvoci_collab_worker_exits_total{reason=~"died|timed_out"}[15m])) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} collab workers died or timed out in 15 minutes"
+          description: A worker that dies takes the documents it held with it, and they are opened again from what is stored. fvoci_collab_worker_exits_total says whether they died or did not answer in time; docker compose logs fvoci says more.
+      - alert: FvociMailGivenUp
+        expr: sum(increase(fvoci_mail_failed_total[1h])) >= 3 and sum(increase(fvoci_mail_failed_total[1h])) > sum(increase(fvoci_mail_sent_total[1h]))
+        labels:
+          severity: warning
+        annotations:
+          summary: fvoci gave up more mail than it sent in the last hour
+          description: At least three messages were refused or never taken in an hour, and more than were sent; fvoci_mail_failed_total says which kind and why (class). A closed way is FvociMailPathDown. docker compose logs fvoci says more.
       # fvoci's label job is exported_job here: Prometheus keeps job for the scrape's own.
+      # search_upkeep runs every second where there is a search server, so a failure of it
+      # is one run among thousands; it alerts like the hourly jobs, once an hour had one.
       - alert: FvociJobFailing
         expr: increase(fvoci_job_failures_total[1h]) > 0
         labels:

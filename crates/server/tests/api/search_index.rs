@@ -387,7 +387,7 @@ async fn the_operator_has_the_index_made_again() {
     fake.remove_index(INDEX);
     fake.put_index(
         INDEX,
-        json!({"mappings": {"_meta": {"fvoci": {"version": 8}}}}),
+        json!({"mappings": {"_meta": {"fvoci": {"version": 9}}}}),
     );
 
     let reindexed = socket_request(&socket, "POST", "/api/v1/admin/search/reindex", "").await;
@@ -531,7 +531,11 @@ async fn an_index_that_went_is_not_made_by_a_write() {
     th.teardown().await;
 
     assert_eq!(lost, None, "nothing was written where no index was");
-    assert_eq!(definition["mappings"]["_meta"]["fvoci"]["version"], 8);
+    assert_eq!(definition["mappings"]["_meta"]["fvoci"]["version"], 9);
+    assert_eq!(
+        definition["settings"]["index"]["number_of_replicas"], 0,
+        "the index is made with no replica: one node cannot place it"
+    );
     let mut both = vec![before.id, after.id];
     both.sort();
     assert_eq!(

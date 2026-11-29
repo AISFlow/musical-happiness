@@ -24,11 +24,14 @@ const SERVICE: &str = "prometheus";
 const NETWORKS: [&str; 2] = ["backend", "observability"];
 
 /// The alerts of `docker/prometheus/alerts.yml`, each of which must be loaded.
-const ALERTS: [&str; 5] = [
+const ALERTS: [&str; 8] = [
     "FvociMetricsUnread",
     "FvociNotReady",
     "FvociMailPathDown",
     "FvociDatabaseCallsFailing",
+    "FvociCollabWorkerStartFailing",
+    "FvociCollabWorkersDying",
+    "FvociMailGivenUp",
     "FvociJobFailing",
 ];
 

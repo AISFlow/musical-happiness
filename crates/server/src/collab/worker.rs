@@ -33,6 +33,7 @@ use crate::collab_worker::wire::DocNumber;
 use crate::collab_worker::wire::{
     Answer, Limits, Refusal, Refused, Request, Response, decode_response,
 };
+use crate::metrics::{Metrics, WorkerExit, WorkerStart};
 
 /// The longest wait before a worker that keeps dying is started again.
 pub const LONGEST_RESTART_WAIT: Duration = Duration::from_secs(10);
@@ -197,6 +198,8 @@ pub struct Worker {
     queue: OnceLock<mpsc::Sender<Job>>,
     /// Cancelled when the worker is to end now, whatever request it is on.
     stopped: CancellationToken,
+    /// Counts the starts of the worker and why it ended.
+    metrics: Metrics,
     /// Where the process is to be stopped, and for how long ([`Worker::stop_at`]).
     #[cfg(feature = "test-util")]
     stops: std::sync::Mutex<Vec<(StopAt, Duration)>>,
@@ -228,16 +231,29 @@ impl Worker {
             settings: Arc::new(settings),
             queue: OnceLock::new(),
             stopped: CancellationToken::new(),
+            metrics: Metrics::none(),
             #[cfg(feature = "test-util")]
             stops: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    /// The same worker, counting its starts and its ends in `metrics`. Call it before
+    /// the worker is first asked something.
+    #[must_use]
+    pub fn with_metrics(self, metrics: Metrics) -> Self {
+        Self { metrics, ..self }
     }
 
     /// The queue of the task, which is begun on first use.
     fn queue(&self) -> &mpsc::Sender<Job> {
         self.queue.get_or_init(|| {
             let (queue, jobs) = mpsc::channel(QUEUE);
-            tokio::spawn(hold(Arc::clone(&self.settings), jobs, self.stopped.clone()));
+            tokio::spawn(hold(
+                Arc::clone(&self.settings),
+                jobs,
+                self.stopped.clone(),
+                self.metrics.clone(),
+            ));
             queue
         })
     }
@@ -382,6 +398,7 @@ struct State {
     settings: Arc<WorkerSettings>,
     /// The worker is to end now ([`Worker::end_now`]).
     stopped: CancellationToken,
+    metrics: Metrics,
     running: Option<Running>,
     /// The generation of the running worker, or of the next one if none runs.
     generation: u64,
@@ -404,10 +421,12 @@ async fn hold(
     settings: Arc<WorkerSettings>,
     mut jobs: mpsc::Receiver<Job>,
     stopped: CancellationToken,
+    metrics: Metrics,
 ) {
     let mut state = State {
         settings,
         stopped,
+        metrics,
         running: None,
         generation: 0,
         deaths: 0,
@@ -535,6 +554,7 @@ impl State {
             Ok(running) => running,
             Err(error) => {
                 self.count_death();
+                self.metrics.collab_worker_started(WorkerStart::Failed);
                 tracing::error!(%error, "cannot start a collab worker");
                 return Err(CallError::Unavailable(error));
             }
@@ -547,12 +567,14 @@ impl State {
         };
         match configured {
             Ok(Ok(Ok(Answer::Done))) => {
+                self.metrics.collab_worker_started(WorkerStart::Ok);
                 tracing::info!(pid = running.child.id(), "started a collab worker");
                 Ok(running)
             }
             other => {
                 let _ = running.child.kill().await;
                 self.count_death();
+                self.metrics.collab_worker_started(WorkerStart::Failed);
                 let error = format!("the worker did not take its limits: {other:?}");
                 tracing::error!(%error, "cannot start a collab worker");
                 Err(CallError::Unavailable(error))
@@ -571,7 +593,21 @@ impl State {
         if let Some(mut running) = self.running.take() {
             let _ = running.child.start_kill();
             let status = running.child.wait().await;
+            self.metrics.collab_worker_exited(self.exit_of(death));
             tracing::warn!(%death, ?status, ?blame, "a collab worker died; the next request starts another");
+        }
+    }
+
+    /// Why a worker ended over `death`: a worker that the server ended
+    /// ([`Worker::end_now`]) is no death of its own, though the request it was on ends
+    /// as one.
+    fn exit_of(&self, death: &Death) -> WorkerExit {
+        if self.stopped.is_cancelled() {
+            return WorkerExit::Stopped;
+        }
+        match death {
+            Death::TimedOut => WorkerExit::TimedOut,
+            Death::Broken(_) => WorkerExit::Died,
         }
     }
 
@@ -584,6 +620,7 @@ impl State {
             if timeout(END_WAIT, running.child.wait()).await.is_err() {
                 let _ = running.child.kill().await;
             }
+            self.metrics.collab_worker_exited(WorkerExit::Stopped);
         }
     }
 

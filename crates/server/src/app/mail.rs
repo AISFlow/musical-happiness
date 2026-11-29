@@ -627,7 +627,10 @@ impl Mailer {
             tried.closed_since = None;
         }
         match outcome {
-            Outcome::Sent => Next::Done(Delivered::Sent),
+            Outcome::Sent => {
+                self.metrics.mail_sent(kind);
+                Next::Done(Delivered::Sent)
+            }
             Outcome::Refused { code } => {
                 tracing::warn!(
                     kind = kind.as_str(),
