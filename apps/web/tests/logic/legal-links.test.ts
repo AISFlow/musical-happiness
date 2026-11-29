@@ -15,6 +15,7 @@ describe('the addresses of the pages of the terms', () => {
       'https://fvoci.com/terms',
       'https://legal.fvoci.com:8443/privacy?lang=ko#s2',
       'https://fvoci.com/%EC%95%BD%EA%B4%80',
+      'https://[2001:db8::1]/terms',
       '/terms',
       '/',
     ]) {
@@ -34,6 +35,9 @@ describe('the addresses of the pages of the terms', () => {
       'HTTPS://fvoci.com/terms',
       'https://',
       'https://user@evil.example/',
+      'https://:secret@evil.example/',
+      'https://user:secret@evil.example/',
+      'https://fvoci.com/{terms}',
       '//evil.example/terms',
       '/\\evil.example',
       'terms',

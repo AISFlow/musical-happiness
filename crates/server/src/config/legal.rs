@@ -164,6 +164,8 @@ mod tests {
             "https://",
             "https:///terms",
             "https://user@evil.example/terms",
+            "https://:secret@evil.example/terms",
+            "https://user:secret@evil.example/terms",
             "https://fvoci.com@evil.example/terms",
             "https://fvoci.com:0/terms",
             "https://999.999.999.999/terms",

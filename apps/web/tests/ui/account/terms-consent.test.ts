@@ -93,7 +93,9 @@ describe('the pages of the terms on the sign-in page', () => {
   it('sends no registration without the box checked: says why beside it, and moves the focus there', async () => {
     const { onRegister, onSignIn } = await registering(() => Promise.resolve(BOTH));
     const box = await screen.findByRole('checkbox', { name: AGREE });
-    expect(box).not.toBeRequired();
+    // Required to a screen reader, without the browser's own bubble.
+    expect(box).toHaveAttribute('aria-required', 'true');
+    expect(box).not.toHaveAttribute('required');
     await fireEvent.submit(screen.getByTestId('register-form'));
     const said = await screen.findByTestId('problem-consent');
     expect(said).toHaveTextContent(REQUIRED);

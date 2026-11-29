@@ -5,7 +5,8 @@
   none.
 
   The box is not `required`: the form checks it as the registration is sent,
-  so that what is said of it is the form's own words, said here, beside it.
+  so that what is said of it is the form's own words, said here, beside it. A
+  screen reader is still told it is required (`aria-required`).
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -35,6 +36,7 @@
         id={CONSENT_ID}
         name="consent"
         type="checkbox"
+        aria-required="true"
         bind:checked={terms.agreed}
         onchange={() => {
           terms.changed();

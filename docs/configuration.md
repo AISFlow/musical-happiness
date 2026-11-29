@@ -1,6 +1,6 @@
 # 서버의 설정
 
-적은 때: 2026-11-11 05:05 KST, 고친 때: 2026-11-29 16:49 KST. 서버(`fvoci-server`)가 읽는 설정의 전부다. 코드는 `crates/server/src/config.rs`다.
+적은 때: 2026-11-11 05:05 KST, 고친 때: 2026-11-29 18:46 KST. 서버(`fvoci-server`)가 읽는 설정의 전부다. 코드는 `crates/server/src/config.rs`다.
 
 키를 더하거나 바꾸면 같은 커밋에서 이 문서를 고친다. 이 문서는 코드와 함께 검사된다. `config.rs`의 테스트 `the_configuration_document_lists_every_key`가 다음을 견준다.
 
@@ -41,7 +41,7 @@
 | `public_link_connections_per_address` | `FVOCI_PUBLIC_LINK_CONNECTIONS_PER_ADDRESS` | 정수(1 이상) | `10` | 위의 연결 가운데 한 주소에서 오는 것의 수. IPv6 주소는 /64로 센다. 주소는 요청 로그와 로그인 제한이 쓰는 것이다(`trusted_proxies` 뒤면 `X-Forwarded-For`). 넘으면 위와 같다. 0은 시작 오류다 |
 | `compress_responses` | `FVOCI_COMPRESS_RESPONSES` | 참·거짓 | `true` | 참이면 API의 JSON 응답을 클라이언트의 `Accept-Encoding`에 따라 zstd, brotli, gzip으로 압축한다(32바이트 미만과 오류 응답은 그대로). 압축하는 프록시나 CDN 뒤라면 거짓으로 둔다. 내보내는 아카이브와 파일은 이것과 관계없이 압축하지 않는다(길이를 그대로 보낸다). 웹앱의 정적 파일은 빌드가 만든 `.zst`, `.br`, `.gz`를 고르므로 이것과 관계없다 |
 | `security_contact` | `FVOCI_SECURITY_CONTACT` | 문자열 | `""` | `GET /.well-known/security.txt`(RFC 9116)의 `Contact`에 실을 보안 제보 연락처(`mailto:security@example.com`, `https://example.com/security`, `tel:+1-555-0100` 꼴). 비어 있으면 `/.well-known/security.txt`는 404다. 값이 있으면 `Expires`는 응답 시각 기준 180일 뒤(UTC RFC 3339)로 내고, `server_url`이 `https://`이면 출처 기준 `Canonical`을 함께 낸다. 옛 경로 `/security.txt`는 언제나 404다. 위 세 스킴의 URI가 아니거나 공백·제어 문자가 있으면 시작하지 않는다 |
-| `terms_url` | `FVOCI_TERMS_URL` | 문자열 또는 `null` | `null` | 서비스의 이용약관이 있는 곳. `https://`로 시작하는 절대 URL(호스트가 있고 사용자 부분 `@`가 없다)이거나, 서버의 출처에서 `/` 하나로 시작하는 경로(`/terms`)다. `getClientConfig`의 `termsUrl`로 웹앱에 가고, 웹앱은 로그인·가입 화면 아래와 계정 설정에 새 탭으로 여는 링크를 둔다. 이것이나 `privacy_url`이 있으면 가입(초대 링크로 하는 가입도)에 "만 14세 이상이며 약관에 동의합니다" 체크 상자가 붙고, 체크하지 않으면 웹앱이 가입을 보내지 않는다(서버가 동의를 따로 받거나 적어 두지는 않는다. 조직의 공급자로 처음 로그인해 생기는 계정도 이 화면을 지나지 않는다). 비거나 `null`이면 링크도 체크 상자도 없다. RFC 3986이 URI에 허락하는 글자로만 쓴다: 공백·제어 문자·`\`가 있거나, 그 밖의 글자(한글 등)를 퍼센트 인코딩하지 않았거나, `http://`·`javascript:`·`data:` 같은 다른 스킴이거나, `//`로 시작하는(다른 사이트를 가리키는) 값이면 시작하지 않는다 |
+| `terms_url` | `FVOCI_TERMS_URL` | 문자열 또는 `null` | `null` | 서비스의 이용약관이 있는 곳. `https://`로 시작하는 절대 URL(호스트가 있고 사용자 부분 `@`가 없다)이거나, 서버의 출처에서 `/` 하나로 시작하는 경로(`/terms`)다. 경로를 쓰면 그 문서는 앞단의 리버스 프록시나 CDN이 그 경로에 내도록 설정해야 한다: fvoci-server는 API와 `/static/` 밖의 모든 경로에 웹앱의 `index.html`을 내므로, 그렇지 않으면 링크가 약관 대신 웹앱을 연다. 그렇게 둘 수 없으면 `https://` 절대 URL을 쓴다. `getClientConfig`의 `termsUrl`로 웹앱에 가고, 웹앱은 로그인·가입 화면 아래와 계정 설정에 새 탭으로 여는 링크를 둔다. 이것이나 `privacy_url`이 있으면 가입(초대 링크로 하는 가입도)에 "만 14세 이상이며 약관에 동의합니다" 체크 상자가 붙고, 체크하지 않으면 웹앱이 가입을 보내지 않는다(서버가 동의를 따로 받거나 적어 두지는 않는다. 조직의 공급자로 처음 로그인해 생기는 계정도 이 화면을 지나지 않는다). 비거나 `null`이면 링크도 체크 상자도 없다. RFC 3986이 URI에 허락하는 글자로만 쓴다: 공백·제어 문자·`\`가 있거나, 그 밖의 글자(한글 등)를 퍼센트 인코딩하지 않았거나, `http://`·`javascript:`·`data:` 같은 다른 스킴이거나, `//`로 시작하는(다른 사이트를 가리키는) 값이면 시작하지 않는다 |
 | `privacy_url` | `FVOCI_PRIVACY_URL` | 문자열 또는 `null` | `null` | 개인정보 처리방침이 있는 곳. 받는 값과 쓰임은 `terms_url`과 같다(`getClientConfig`의 `privacyUrl`) |
 
 ## 키: 데이터베이스

@@ -17,19 +17,26 @@ export interface LegalLinks {
   privacy?: string;
 }
 
-/** What RFC 3986 lets a URI hold: no spaces, controls, backslashes, quotes or brackets. */
+/**
+ * What RFC 3986 lets a URI hold, a character or a `%` and two hex digits: no
+ * spaces, controls, backslashes, quotes, angle or curly brackets, and nothing
+ * outside ASCII. Square brackets are among them, as an IPv6 host is written
+ * (`https://[2001:db8::1]/terms`).
+ */
 const URI = /^(?:[A-Za-z0-9\-._~!$&'()*+,;=:@/?#[\]]|%[0-9A-Fa-f]{2})+$/;
 
-/** The address, if it is one the page may link to: an `https://` URL with a host, or a path of its origin. */
+/**
+ * The address, if it is one the page may link to: an `https://` URL with a host
+ * and no user or password before it, or a path of its origin.
+ */
 export function legalHref(raw: string | null | undefined): string | undefined {
   if (!raw || !URI.test(raw)) return undefined;
   if (raw.startsWith('/')) return raw.startsWith('//') ? undefined : raw;
   if (!raw.startsWith('https://')) return undefined;
   try {
     const url = new URL(raw);
-    return url.protocol === 'https:' && url.hostname !== '' && url.username === ''
-      ? raw
-      : undefined;
+    const named = url.username !== '' || url.password !== '';
+    return url.protocol === 'https:' && url.hostname !== '' && !named ? raw : undefined;
   } catch {
     return undefined;
   }

@@ -833,6 +833,49 @@ fn security_contact_is_read_from_file_and_environment_and_checked() {
 }
 
 #[test]
+fn the_pages_of_the_terms_are_read_from_file_and_environment_and_checked() {
+    let (default, _) = Configuration::parse("{}", no_env)
+        .expect("default")
+        .check()
+        .expect("no page is accepted");
+    assert!(default.legal().terms.is_none() && default.legal().privacy.is_none());
+
+    let env = |name: &str| match name {
+        "FVOCI_TERMS_URL" => Some("https://fvoci.example/terms".to_owned()),
+        "FVOCI_ALLOW_HWP_VIEWER" => Some("off".to_owned()),
+        _ => None,
+    };
+    let config = Configuration::parse(
+        r#"{"terms_url": "/terms-of-old", "privacy_url": "/privacy", "allow_hwp_viewer": true}"#,
+        env,
+    )
+    .expect("from file and env");
+    assert!(
+        !config.legal.allow_hwp_viewer,
+        "the environment's switch wins"
+    );
+    let (settings, _) = config.check().expect("accepted");
+    let page = |url: Option<&LegalUrl>| url.map(LegalUrl::as_str).map(str::to_owned);
+    assert_eq!(
+        page(settings.legal().terms.as_ref()).as_deref(),
+        Some("https://fvoci.example/terms"),
+        "the environment's page wins over the file's"
+    );
+    assert_eq!(
+        page(settings.legal().privacy.as_ref()).as_deref(),
+        Some("/privacy")
+    );
+
+    let invalid = Configuration::parse(r#"{"privacy_url": "//evil.example"}"#, no_env)
+        .expect("parsed as string");
+    let error = invalid.check().expect_err("another site is refused");
+    assert!(
+        error.to_string().contains("privacy_url"),
+        "error names the key: {error}"
+    );
+}
+
+#[test]
 fn body_versions_max_bytes_is_read_from_file_and_environment_and_checked() {
     let default = Configuration::parse("{}", no_env).expect("default");
     assert_eq!(
