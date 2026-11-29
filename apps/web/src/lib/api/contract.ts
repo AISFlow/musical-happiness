@@ -2555,7 +2555,8 @@ export interface paths {
          * @description Whether the members of the workspace's organization may ask the AI assistant: its
          *     administrators turned it on, and there is a key to use (the organization's own, or
          *     the server operator's). Never in a user's own space. A client shows the assistant
-         *     where this is true, and never on a diary.
+         *     where this is true, and never on a diary. A guest of the workspace, who is let onto
+         *     some of its boards alone, is not answered: the workspace is not there for them.
          */
         get: operations["getAiStatus"];
         put?: never;
@@ -2584,7 +2585,8 @@ export interface paths {
          *     the block is changed: the user takes the suggestion, or leaves it. A block of
          *     another container, a block that is no card and no page, and anything of a diary are
          *     not found (404), and nothing is sent; who may see a board but not read it is
-         *     refused (403). Then the organization's settings are asked: the assistant turned off
+         *     refused (403). A guest of the workspace is not answered, as the workspace is not
+         *     there for them (404). Then the organization's settings are asked: the assistant turned off
          *     is 403 (`ai_disabled`), no key to use 503 (`ai_not_configured`), a key that does not
          *     open 503 (`ai_key_unreadable`); then the hourly limits, 429 (`ai_rate_limited`) with
          *     `Retry-After`. A provider that does not take the request is 503 (`ai_unavailable`),
@@ -7581,7 +7583,9 @@ export interface components {
             createdAt: number;
             /**
              * @description The issuer a record of a provider's move names (`oidc_former_provider_…`,
-             *     `oidc_identity_…`); `null` for the others.
+             *     `oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,
+             *     `model`, `key_set`, `key_cleared`, by commas, never a key); `null` for the
+             *     others.
              */
             detail: string | null;
             /** @description The record's identifier. */

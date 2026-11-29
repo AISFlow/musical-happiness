@@ -8,7 +8,6 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use fvoci_model::{AI_MAX_OUTPUT_TOKENS, AiTestOutcome};
-use reqwest::header::HeaderValue;
 use serde_json::json;
 
 use super::events::{Splitter, StreamEvent};
@@ -104,14 +103,12 @@ impl Anthropic {
         })
     }
 
-    /// The headers every request carries: the key, marked sensitive so that no debug
-    /// output of a request shows it, and the version.
+    /// The headers every request carries: the key and the version. The key is the one
+    /// place its text is reached (`ApiKey::expose`); no request is ever written to the
+    /// log, nor its headers (`tests/ai_secret_log.rs` reads the log at every level).
     fn authorized(request: reqwest::RequestBuilder, key: &ApiKey) -> reqwest::RequestBuilder {
-        let mut value =
-            HeaderValue::from_str(key.expose()).unwrap_or_else(|_| HeaderValue::from_static(""));
-        value.set_sensitive(true);
         request
-            .header("x-api-key", value)
+            .header("x-api-key", key.expose())
             .header("anthropic-version", API_VERSION)
     }
 

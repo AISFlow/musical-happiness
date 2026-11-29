@@ -379,7 +379,9 @@ pub struct AuditRecord {
     /// When, in milliseconds since the epoch.
     pub created_at: i64,
     /// The issuer a record of a provider's move names (`oidc_former_provider_…`,
-    /// `oidc_identity_…`); `null` for the others.
+    /// `oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,
+    /// `model`, `key_set`, `key_cleared`, by commas, never a key); `null` for the
+    /// others.
     pub detail: Option<String>,
     /// Who the identity a record of `oidc_identity_bound` or
     /// `oidc_identity_carried_over` tied is: the email address its provider gave, or

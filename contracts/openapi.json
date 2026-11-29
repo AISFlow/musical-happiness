@@ -644,7 +644,7 @@
             "type": "integer"
           },
           "detail": {
-            "description": "The issuer a record of a provider's move names (`oidc_former_provider_…`,\n`oidc_identity_…`); `null` for the others.",
+            "description": "The issuer a record of a provider's move names (`oidc_former_provider_…`,\n`oidc_identity_…`), or what a record of `org_ai_updated` changed (`enabled`,\n`model`, `key_set`, `key_cleared`, by commas, never a key); `null` for the\nothers.",
             "type": [
               "string",
               "null"
@@ -14978,7 +14978,7 @@
     },
     "/api/v1/w/{workspaceId}/ai": {
       "get": {
-        "description": "Whether the members of the workspace's organization may ask the AI assistant: its\nadministrators turned it on, and there is a key to use (the organization's own, or\nthe server operator's). Never in a user's own space. A client shows the assistant\nwhere this is true, and never on a diary.",
+        "description": "Whether the members of the workspace's organization may ask the AI assistant: its\nadministrators turned it on, and there is a key to use (the organization's own, or\nthe server operator's). Never in a user's own space. A client shows the assistant\nwhere this is true, and never on a diary. A guest of the workspace, who is let onto\nsome of its boards alone, is not answered: the workspace is not there for them.",
         "operationId": "getAiStatus",
         "parameters": [
           {
@@ -15021,7 +15021,7 @@
     },
     "/api/v1/w/{workspaceId}/ai/assist": {
       "post": {
-        "description": "Sends the title and the plain text of the body (mentions and references left out, up\nto 60,000 characters together) of a card of a board or a page of a wiki that the user\nreads, with what is asked (`action`, and `prompt`, the user's own words), to the\nprovider of the organization's assistant, and answers with its suggestion. Nothing of\nthe block is changed: the user takes the suggestion, or leaves it. A block of\nanother container, a block that is no card and no page, and anything of a diary are\nnot found (404), and nothing is sent; who may see a board but not read it is\nrefused (403). Then the organization's settings are asked: the assistant turned off\nis 403 (`ai_disabled`), no key to use 503 (`ai_not_configured`), a key that does not\nopen 503 (`ai_key_unreadable`); then the hourly limits, 429 (`ai_rate_limited`) with\n`Retry-After`. A provider that does not take the request is 503 (`ai_unavailable`),\na model that declines is 409 (`ai_refused`).\n\nWith `Accept: text/event-stream` the answer streams as server-sent events: `delta`\nevents whose data is `{\"text\": …}`, the text that follows, then one `done` event\nwhose data is the `AiAssistResult`; a stream that breaks off ends with an `error`\nevent whose data is `{\"status\": …, \"reason\": …}` (`ai_unavailable`, `ai_refused`),\nand what came before it is not to be used. Otherwise the answer is the\n`AiAssistResult` as JSON, once it is whole.",
+        "description": "Sends the title and the plain text of the body (mentions and references left out, up\nto 60,000 characters together) of a card of a board or a page of a wiki that the user\nreads, with what is asked (`action`, and `prompt`, the user's own words), to the\nprovider of the organization's assistant, and answers with its suggestion. Nothing of\nthe block is changed: the user takes the suggestion, or leaves it. A block of\nanother container, a block that is no card and no page, and anything of a diary are\nnot found (404), and nothing is sent; who may see a board but not read it is\nrefused (403). A guest of the workspace is not answered, as the workspace is not\nthere for them (404). Then the organization's settings are asked: the assistant turned off\nis 403 (`ai_disabled`), no key to use 503 (`ai_not_configured`), a key that does not\nopen 503 (`ai_key_unreadable`); then the hourly limits, 429 (`ai_rate_limited`) with\n`Retry-After`. A provider that does not take the request is 503 (`ai_unavailable`),\na model that declines is 409 (`ai_refused`).\n\nWith `Accept: text/event-stream` the answer streams as server-sent events: `delta`\nevents whose data is `{\"text\": …}`, the text that follows, then one `done` event\nwhose data is the `AiAssistResult`; a stream that breaks off ends with an `error`\nevent whose data is `{\"status\": …, \"reason\": …}` (`ai_unavailable`, `ai_refused`),\nand what came before it is not to be used. Otherwise the answer is the\n`AiAssistResult` as JSON, once it is whole.",
         "operationId": "aiAssist",
         "parameters": [
           {

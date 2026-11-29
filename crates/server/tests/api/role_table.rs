@@ -347,6 +347,35 @@ fn holding_ops() -> Vec<Op> {
 /// The reaction 👍 to the container's card, page or unit.
 const REACTION: &str = "/containers/{c}/blocks/{p}/reactions/%F0%9F%91%8D";
 
+/// What the AI assistant is asked about the card or the page: it answers who reads it,
+/// with the assistant turned on.
+fn ai_op() -> Op {
+    op(
+        "ai: assist",
+        Method::POST,
+        "/ai/assist",
+        Body::Json(|things, _| {
+            let (container, block) = (&things.container, &things.block);
+            json!({"containerId": container, "blockId": block, "action": "summarize"})
+        }),
+    )
+}
+
+/// A server for the tables, with the organization's AI assistant on and pointed at a
+/// fake of the provider.
+async fn table_server() -> (TestServer, crate::fake_anthropic::FakeAnthropic) {
+    let fake = crate::fake_anthropic::FakeAnthropic::start().await;
+    let ts = Setup::local_mode()
+        .ai(fake.settings())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = crate::oidc::org_of(&ts).await;
+    crate::ai::set(&ts.client, &org_id, &json!({"enabled": true})).await;
+    (ts, fake)
+}
+
 /// The operations of what a board holds.
 #[expect(
     clippy::too_many_lines,
@@ -355,6 +384,7 @@ const REACTION: &str = "/containers/{c}/blocks/{p}/reactions/%F0%9F%91%8D";
 fn board_ops() -> Vec<Op> {
     use Body::{Json, None};
     vec![
+        ai_op(),
         op("cards: list", Method::GET, "/boards/{c}/cards", None),
         op("cards: get", Method::GET, "/cards/{p}", None),
         op(
@@ -522,6 +552,7 @@ fn board_ops() -> Vec<Op> {
 fn wiki_ops() -> Vec<Op> {
     use Body::{Json, None};
     vec![
+        ai_op(),
         op("pages: tree", Method::GET, "/wikis/{c}/pages", None),
         op("pages: get", Method::GET, "/wikis/{c}/pages/{p}", None),
         op(
@@ -1267,7 +1298,7 @@ fn column(name: &str) -> usize {
 #[tokio::test]
 async fn the_wiki_differs_from_the_board_only_where_an_open_wiki_is_read() {
     // PublicLink is on, as it is by default on a server: its links are among what is asked.
-    let ts = Setup::local_mode().start().await.init_basic().await;
+    let (ts, fake) = table_server().await;
     let people = People::of(&ts).await;
     let board = table(&people, Kind::Board).await;
     let wiki = table(&people, Kind::Wiki).await;
@@ -1299,6 +1330,8 @@ async fn the_wiki_differs_from_the_board_only_where_an_open_wiki_is_read() {
         "pages: versions",
         "pages: comment versions",
         "pages: version",
+        // A suggestion of the assistant changes nothing of the page.
+        "ai: assist",
     ];
     let viewer = column("viewer");
     for row in reads {
@@ -1365,6 +1398,7 @@ async fn the_wiki_differs_from_the_board_only_where_an_open_wiki_is_read() {
         }
     }
     ts.teardown().await;
+    fake.stop();
 }
 
 fn assert_open_unjoined_board_rows(board: &[(&str, Vec<String>)], unjoined: usize, viewer: usize) {
@@ -1379,6 +1413,7 @@ fn assert_open_unjoined_board_rows(board: &[(&str, Vec<String>)], unjoined: usiz
         "views: get",
         "attachments: list",
         "cards: body versions",
+        "ai: assist",
     ] {
         let cells = row_of(board, row);
         assert_eq!(
@@ -1738,7 +1773,7 @@ async fn check_diary_role_matrix(ts: &TestServer, people: &People) {
 /// `unjoined` callers.
 #[tokio::test]
 async fn course_template_and_diary_routes_match_the_role_matrix() {
-    let ts = Setup::local_mode().start().await.init_basic().await;
+    let (ts, fake) = table_server().await;
     let people = People::of(&ts).await;
     let board = table(&people, Kind::Board).await;
     let wiki = table(&people, Kind::Wiki).await;
@@ -1845,4 +1880,5 @@ async fn course_template_and_diary_routes_match_the_role_matrix() {
 
     check_diary_role_matrix(&ts, &people).await;
     ts.teardown().await;
+    fake.stop();
 }

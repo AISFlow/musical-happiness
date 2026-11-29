@@ -101,6 +101,9 @@ pub(crate) const LAYERS: &[Layer] = &[
         name: "logic",
         owns: &[
             "fvoci_server::app",
+            // The client of the AI assistant's provider, as `search` and `webhook` are
+            // of theirs.
+            "fvoci_server::ai",
             "fvoci_server::auth",
             "fvoci_server::collab",
             "fvoci_server::config",
