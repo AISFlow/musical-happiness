@@ -207,7 +207,7 @@ async fn handle_create_board_view(
 ) -> ApiResult {
     let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
     // Asked before the body is read, as every route asks.
-    on.require(ContainerPermission::ManageProperties, CREATE_VIEW_DENIED)?;
+    on.require(ContainerPermission::ManageCards, CREATE_VIEW_DENIED)?;
     let request: NewBoardView = decode_object(&body)?;
     let write = ws.app.create_board_view(&on, &request).await?;
     Ok(created(&write))
@@ -232,7 +232,7 @@ async fn handle_move_board_view(
 ) -> ApiResult {
     let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
     // Asked before the body is read, as every route asks.
-    on.require(ContainerPermission::ManageProperties, MOVE_VIEW_DENIED)?;
+    on.require(ContainerPermission::ManageCards, MOVE_VIEW_DENIED)?;
     let request: BoardViewMove = decode_object(&body)?;
     let write = ws.app.move_board_view(&on, &view_id, &request).await?;
     Ok(json_response(&write))
@@ -259,7 +259,7 @@ async fn handle_duplicate_board_view(
 ) -> ApiResult {
     let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
     // Asked before the body is read, as every route asks.
-    on.require(ContainerPermission::ManageProperties, DUPLICATE_VIEW_DENIED)?;
+    on.require(ContainerPermission::ManageCards, DUPLICATE_VIEW_DENIED)?;
     let request: BoardViewDuplicate = decode_object(&body)?;
     let write = ws
         .app

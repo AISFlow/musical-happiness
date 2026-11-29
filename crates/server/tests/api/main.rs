@@ -34,6 +34,7 @@ mod body_versions_restore;
 mod card_activity;
 mod card_attachments;
 mod card_hierarchy;
+mod card_markdown;
 mod card_numbers;
 mod card_previews;
 mod card_recurrence;
