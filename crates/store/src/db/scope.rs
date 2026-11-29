@@ -1,38 +1,19 @@
-//! What a [`Scope`] holds besides its connection: its clock, the organization it
-//! reaches and the wall around it, whom its writes note, how many versions it keeps,
-//! and the statements it starts.
+//! What a [`Scope`] holds besides its connection and its organization: its clock,
+//! whom its writes note and what they tell, how many versions it keeps, the conditions
+//! that hold rows to one organization, and the statements it starts.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(debug_assertions)]
 use super::locks;
 use super::{
-    ConnRef, Dialect, IntoSql, LockRank, Noting, Param, RowLock, Scope, Sql, SqlFragment,
-    VersionsKept, is_sql_ident,
+    ConnRef, Dialect, IntoSql, LockRank, Noting, RowLock, Scope, Sql, SqlFragment, is_sql_ident,
 };
 use crate::Tenant;
 use crate::clock::Clock;
 use crate::error::StoreError;
 
 impl<'c> Scope<'c> {
-    pub(crate) fn new(conn: ConnRef<'c>, tenant: Tenant, versions_kept: VersionsKept) -> Self {
-        Self {
-            conn,
-            tenant,
-            wall_open: matches!(tenant, Tenant::System),
-            clock: None,
-            wrote: false,
-            writes: None,
-            visibility: None,
-            versions_kept,
-            search_outbox: None,
-            noting: Noting::Named,
-            agent: None,
-            #[cfg(debug_assertions)]
-            locks: Vec::new(),
-        }
-    }
-
     /// Records a lock acquisition at `(rank, key)`, as strong as `lock`, and asserts
     /// global lock ordering in debug and test builds.
     pub(crate) fn record_lock(&mut self, rank: LockRank, key: &str, lock: RowLock) {
@@ -54,18 +35,6 @@ impl<'c> Scope<'c> {
     pub(crate) fn now_millis(&self) -> i64 {
         self.clock
             .map_or_else(crate::clock::system_millis, Clock::now_millis)
-    }
-
-    pub(crate) fn is_wall_open(&self) -> bool {
-        self.wall_open
-    }
-
-    pub(crate) fn open_wall(&mut self) {
-        self.wall_open = true;
-    }
-
-    pub(crate) fn close_wall(&mut self) {
-        self.wall_open = false;
     }
 
     /// The same scope, whose writes of blocks note whom to tell as `noting` says.
@@ -156,82 +125,6 @@ impl<'c> Scope<'c> {
     /// only read has nothing to commit.
     pub(crate) fn wrote(&self) -> bool {
         self.wrote
-    }
-
-    /// The organization whose rows the operation reaches, as a query parameter: for
-    /// the statements that name the organization themselves.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NoOrganization`] if the store's handle names none.
-    pub(crate) fn org(&self) -> Result<Param, StoreError> {
-        if let Tenant::Org(org_id) = self.tenant {
-            Ok(Param::Id(Some(org_id)))
-        } else {
-            Err(StoreError::NoOrganization)
-        }
-    }
-
-    /// The identifier of the organization the operation reaches, if it names one.
-    pub(crate) fn org_id(&self) -> Option<String> {
-        self.tenant.org_id()
-    }
-
-    /// Whether the store's handle names an organization.
-    pub(crate) fn has_org(&self) -> bool {
-        matches!(self.tenant, Tenant::Org(_))
-    }
-
-    /// Runs `operation` as the organization `org_id`, which this transaction makes, in
-    /// place of the one the scope reaches: the scope names it, and on PostgreSQL the
-    /// transaction's wall is moved to it and back, so that the rows `operation` stores
-    /// are the new organization's, and nothing of any other is in its reach meanwhile
-    /// unless the scope has the system's reach, which stays what it was: it is neither
-    /// asked for nor given up here. Only inside a transaction, whose setting the wall
-    /// is. Nothing here knows that the organization is new: the one caller makes its
-    /// identifier (`accounts::make_own_space`), and a test of the sources holds it to
-    /// be the only one.
-    ///
-    /// For an organization nobody read anything of yet: its writes move the revision
-    /// of the scope's own organization, not the new one's, which has no cached read to
-    /// throw away ([`crate::visibility`]).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::InvalidId`] if `org_id` is no identifier, the error of
-    /// `operation`, and [`StoreError::Database`] if the wall cannot be moved. The wall
-    /// is moved back whatever `operation` answered; where that fails after it failed,
-    /// its error is the one returned, and the transaction is one PostgreSQL takes
-    /// nothing more in.
-    pub(crate) async fn in_new_organization<T>(
-        &mut self,
-        org_id: &str,
-        operation: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
-    ) -> Result<T, StoreError> {
-        let within = Tenant::org(org_id)?;
-        let outer = self.tenant;
-        self.move_wall_to(within).await?;
-        self.tenant = within;
-        let result = operation(self).await;
-        self.tenant = outer;
-        let back = self.move_wall_to(outer).await;
-        match (result, back) {
-            (Ok(value), Ok(())) => Ok(value),
-            (Err(error), _) | (Ok(_), Err(error)) => Err(error),
-        }
-    }
-
-    /// Tells the policies of a PostgreSQL transaction which organization's rows it
-    /// reaches from here on: `tenant`'s, or no single one's. SQLite has no wall.
-    async fn move_wall_to(&mut self, tenant: Tenant) -> Result<(), StoreError> {
-        if self.dialect() != Dialect::Postgres {
-            return Ok(());
-        }
-        let mut sql = self.sql(["SELECT set_config('", crate::ORG_SETTING, "', "]);
-        sql.bind(tenant.org_id().unwrap_or_default())
-            .push(", true)");
-        self.fetch_optional(sql).await?;
-        Ok(())
     }
 
     /// The conditions that hold each row of `pairs` to the organization of the row
