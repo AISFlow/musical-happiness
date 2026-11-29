@@ -7,18 +7,18 @@
  * told to the server, and the choice itself is kept apart, in the state the
  * client keeps with the account (`FOLLOWS_DEVICE`): the settings show
  * "Automatic" still, and a device in another zone tells its own once it is
- * entered. A zone picked by hand is kept as it is, wherever the reader is.
+ * entered, and again while the page is open each time the device is found in another
+ * (`followDeviceTimeZone`). A zone picked by hand is kept as it is, wherever the reader is.
  */
 import { SvelteMap } from 'svelte/reactivity';
 
-import { isTimeZone } from '../logic/regional.ts';
-import { browserTimeZone, setRegionalSettings } from '../regional.ts';
+import { deviceTimeZone, setRegionalSettings } from '../regional.ts';
 
+import { reactiveBrowserTimeZone } from './device-time-zone.svelte.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
 /** The entry of the client's state that says the reader follows the device's time zone. */
 export const FOLLOWS_DEVICE = 'timeZoneFollowsDevice';
-const MAX_TIME_ZONE_LEN = 64;
 
 /**
  * Whether the reader follows the device, as last read or chosen here, for each workspace (one for
@@ -26,17 +26,11 @@ const MAX_TIME_ZONE_LEN = 64;
  * or a template runs is not a dependency of that run.
  */
 const follows = new SvelteMap<Workspace, boolean>();
-/** Told once for each `Workspace`: what another device tells meanwhile is not told back. */
-const synced = new WeakSet<Workspace>();
-
-/** The device's zone where the server takes it: an IANA name of at most 64 letters. */
-function deviceZone(): string | undefined {
-  const zone = browserTimeZone().trim();
-  if (zone === '' || zone === 'auto' || zone.length > MAX_TIME_ZONE_LEN || !isTimeZone(zone)) {
-    return undefined;
-  }
-  return zone;
-}
+/**
+ * The device's zone last told for each `Workspace` (undefined: the device said none): the
+ * same zone is told once, so what another device tells meanwhile is not told back.
+ */
+const told = new WeakMap<Workspace, string | undefined>();
 
 /** Whether the reader follows the device's time zone: chosen so, or never set. */
 export function followsDeviceTimeZone(workspace: Workspace): boolean {
@@ -45,18 +39,20 @@ export function followsDeviceTimeZone(workspace: Workspace): boolean {
 
 /**
  * Tells the server the device's zone where the reader follows it (chosen so,
- * or never set: then the choice is kept), once for each `Workspace`. Returns
- * whether the settings were changed.
+ * or never set: then the choice is kept), once for each zone of the device
+ * for each `Workspace`. Returns whether the settings were changed.
  */
 export async function syncDeviceTimeZone(workspace: Workspace): Promise<boolean> {
-  if (synced.has(workspace) || !workspace.me?.id) return false;
-  synced.add(workspace);
+  const zone = deviceTimeZone();
+  if (!workspace.me?.id || (told.has(workspace) && told.get(workspace) === zone)) return false;
+  told.set(workspace, zone);
   const { backend } = workspace;
   try {
     const unset = workspace.settings.timeZone === 'auto';
-    const following = unset || (await backend.screenState())[FOLLOWS_DEVICE] === '1';
+    // Known once read or chosen; the state kept with the account is read for the first time only.
+    const following =
+      unset || (follows.get(workspace) ?? (await backend.screenState())[FOLLOWS_DEVICE] === '1');
     follows.set(workspace, following);
-    const zone = deviceZone();
     if (!following || zone === undefined || zone === workspace.settings.timeZone) return false;
     const saved = await backend.patchSettings({ timeZone: zone });
     if (unset) await backend.patchScreenState({ [FOLLOWS_DEVICE]: '1' });
@@ -70,6 +66,22 @@ export async function syncDeviceTimeZone(workspace: Workspace): Promise<boolean>
 }
 
 /**
+ * While the component that calls it is shown, tells the server the device's zone as soon as the
+ * workspace is ready and again each time the device is found in another (the page shown or
+ * focused after the browser's zone changed): for who follows the device, the zone kept
+ * (`UserSettings.timeZone`, which the server reckons the reader's days in) follows the traveller.
+ * Call it while a component is set up, with the workspace as the component has it now.
+ */
+export function followDeviceTimeZone(workspace: () => Workspace): void {
+  $effect(() => {
+    // Read for the sake of this effect: it runs again where the device's zone is another.
+    reactiveBrowserTimeZone();
+    const current = workspace();
+    if (current.entered === 'ready' && current.me) void syncDeviceTimeZone(current);
+  });
+}
+
+/**
  * The reader picks a time zone: `'auto'` follows the device (its zone is told
  * to the server), another is kept as it is. Shown at once; a change refused
  * goes back and is told, as any change of the settings.
@@ -77,7 +89,7 @@ export async function syncDeviceTimeZone(workspace: Workspace): Promise<boolean>
 export async function chooseTimeZone(workspace: Workspace, timeZone: string): Promise<void> {
   const before = follows.get(workspace) === true;
   const following = timeZone === 'auto';
-  const wanted = following ? (deviceZone() ?? 'auto') : timeZone;
+  const wanted = following ? (deviceTimeZone() ?? 'auto') : timeZone;
   follows.set(workspace, following);
   await workspace.changeSettings({ timeZone: wanted });
   if (workspace.settings.timeZone !== wanted) {

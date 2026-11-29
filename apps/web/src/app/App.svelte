@@ -292,6 +292,8 @@
         }}
         homeHref={router.href({})}
         legalOf={() => accounts.legalLinks()}
+        optionsOf={(orgId: string | undefined) => accounts.loginOptions(orgId)}
+        forgotHref={`${router.href({}).replace(/\/$/, '')}/forgot-password`}
       />
     {/snippet}
   </LazyView>

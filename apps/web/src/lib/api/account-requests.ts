@@ -81,6 +81,10 @@ export class AccountRequests {
         ? { containerTitle: preview.containerTitle }
         : {}),
       ...(preview.containerKind ? { containerKind: preview.containerKind } : {}),
+      ssoRequired: preview.ssoRequired,
+      ...(typeof preview.organizationId === 'string'
+        ? { organizationId: preview.organizationId }
+        : {}),
     };
   }
 

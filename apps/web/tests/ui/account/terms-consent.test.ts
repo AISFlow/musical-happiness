@@ -192,7 +192,8 @@ describe('the pages of the terms on the page of an invitation', () => {
       props: {
         token: 'the-token',
         signedInAs: undefined,
-        preview: () => Promise.resolve({ workspaceName: 'Acme', inviterName: 'Ada' }),
+        preview: () =>
+          Promise.resolve({ workspaceName: 'Acme', inviterName: 'Ada', ssoRequired: false }),
         accept,
         onSignIn: vi.fn(() => Promise.resolve()),
         onJoined,

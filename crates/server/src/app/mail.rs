@@ -25,7 +25,7 @@ use crate::config::mail::{MailSettings, Way, is_loopback_url};
 use crate::config::smtp::SmtpSettings;
 use crate::metrics::{MailFailure, MailKind, Metrics, ResetMailDrop};
 
-pub(super) use content::Content;
+pub(super) use content::{Content, Invited, Place};
 use outbound::{Mailbox, Outbound, Outcome, Outgoing};
 pub(super) use secret_link::{SecretLink, SecretPage};
 pub(super) use share::Organizations;

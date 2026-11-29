@@ -129,6 +129,7 @@ describe('the window title', () => {
             workspaceName: 'Confidential Org',
             containerTitle: 'Confidential Project',
             containerKind: 'board',
+            ssoRequired: false,
           }),
         accept: () => Promise.resolve('waiting'),
         onSignIn: () => Promise.resolve(),
