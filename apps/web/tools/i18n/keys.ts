@@ -65,37 +65,102 @@ export function messageTexts(message: unknown): string[] {
   return [];
 }
 
-/** A placeholder of a text: `{name}`, `{count: number}`, `{#b}`, `{/b}`. */
-const PLACEHOLDER = /\{[^}]+\}/g;
-
-/** The placeholders of a text, once each, in the order they appear. */
-export function placeholdersOf(text: string): string[] {
-  return [...new Set(text.match(PLACEHOLDER) ?? [])];
-}
-
-/** The placeholders of every text of a message, once each. */
-export function messagePlaceholders(message: unknown): string[] {
-  return [...new Set(messageTexts(message).flatMap(placeholdersOf))];
+export interface Placeholders {
+  /** The names of the values put in at run time: `{name}`, `{count: number}`. */
+  values: Set<string>;
+  /** The names of the tags: `{#b}…{/b}`, `{#br/}`. */
+  tags: Set<string>;
+  /** Every placeholder as written, `{...}`: what two locales have to share. */
+  tokens: Set<string>;
+  /** What paraglide cannot read: an escaped, unclosed or stray brace, or a tag that closes nothing. */
+  problems: string[];
 }
 
 /**
- * One line per locale and key whose placeholders differ from the base
- * locale's. Keys only one locale has are a key-set difference, not this one:
- * here both have the key, and the values put in at run time have to match so
- * that neither text leaves a value out or asks for one the other does not.
+ * The placeholders of a text in the inlang message format, and what is not
+ * one. A brace is a placeholder unless it is not closed, closes nothing, or
+ * is escaped: escaping a placeholder is refused because the text then shows
+ * `{name}` as letters and no value is put in, which is almost never wanted.
+ */
+export function placeholdersOf(text: string): Placeholders {
+  const values = new Set<string>();
+  const tags = new Set<string>();
+  const tokens = new Set<string>();
+  const problems: string[] = [];
+  const open: string[] = [];
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (character === '\\') {
+      const escaped = text[index + 1];
+      if (escaped === '{' || escaped === '}') {
+        problems.push(
+          `an escaped brace "\\${escaped}" at ${index}; write it without the backslash`,
+        );
+      }
+      index += 1;
+    } else if (character === '}') {
+      problems.push(`a "}" that closes nothing at ${index}`);
+    } else if (character === '{') {
+      const end = text.indexOf('}', index);
+      const next = text.indexOf('{', index + 1);
+      if (end === -1 || (next !== -1 && next < end)) {
+        problems.push(`a "{" that is not closed at ${index}`);
+        continue;
+      }
+      const inside = text.slice(index + 1, end).trim();
+      tokens.add(`{${inside}}`);
+      index = end;
+      if (inside.startsWith('#')) {
+        const standalone = inside.endsWith('/');
+        const name = inside.slice(1, standalone ? -1 : undefined).trim();
+        tags.add(name);
+        if (!standalone) open.push(name);
+      } else if (inside.startsWith('/')) {
+        const name = inside.slice(1).trim();
+        if (open.pop() !== name) problems.push(`{/${name}} closes no {#${name}}`);
+      } else {
+        values.add(inside.split(/[\s:]/)[0] ?? inside);
+      }
+    }
+  }
+  for (const name of open) problems.push(`{#${name}} is not closed`);
+  return { values, tags, tokens, problems };
+}
+
+/** The placeholders of every text of a message, together. */
+export function messagePlaceholders(message: unknown): Placeholders {
+  const all: Placeholders = { values: new Set(), tags: new Set(), tokens: new Set(), problems: [] };
+  for (const text of messageTexts(message)) {
+    const one = placeholdersOf(text);
+    for (const value of one.values) all.values.add(value);
+    for (const tag of one.tags) all.tags.add(tag);
+    for (const token of one.tokens) all.tokens.add(token);
+    all.problems.push(...one.problems);
+  }
+  return all;
+}
+
+/**
+ * One line per problem a text has, and per locale and key whose placeholders
+ * differ from the base locale's. Keys only one locale has are a key-set
+ * difference, not this one: here both have the key, and the values put in at
+ * run time have to match so that neither text leaves a value out or asks for
+ * one the other does not.
  */
 export function placeholderErrors(
-  base: ReadonlyMap<string, unknown>,
   locales: ReadonlyMap<string, ReadonlyMap<string, unknown>>,
+  baseLocale: string,
 ): string[] {
   const errors: string[] = [];
+  const base = locales.get(baseLocale) ?? new Map<string, unknown>();
   for (const [locale, messages] of locales) {
     for (const [key, message] of messages) {
-      if (!base.has(key)) continue;
+      const own = messagePlaceholders(message);
+      for (const problem of own.problems) errors.push(`${locale} ${key}: ${problem}`);
+      if (locale === baseLocale || !base.has(key)) continue;
       const expected = messagePlaceholders(base.get(key));
-      const found = messagePlaceholders(message);
-      const missing = expected.filter((placeholder) => !found.includes(placeholder));
-      const extra = found.filter((placeholder) => !expected.includes(placeholder));
+      const missing = [...expected.tokens].filter((token) => !own.tokens.has(token));
+      const extra = [...own.tokens].filter((token) => !expected.tokens.has(token));
       if (missing.length > 0) {
         errors.push(`${locale} ${key}: missing ${missing.join(', ')} of the base locale`);
       }
@@ -107,126 +172,197 @@ export function placeholderErrors(
   return errors;
 }
 
+interface Scan {
+  readonly source: string;
+  /** The message names found so far. */
+  readonly names: Set<string>;
+  /** The source with comments and the inside of strings and templates blanked out. */
+  readonly cleaned: string[];
+  /** The last non-space characters written, to know a quote is a message key of `m[`. */
+  tail: string;
+}
+
+/** Write text to the cleaned source, keeping the tail of what was written. */
+function emit(scan: Scan, text: string): void {
+  scan.cleaned.push(text);
+  for (const character of text) {
+    if (!/\s/.test(character)) scan.tail = (scan.tail + character).slice(-8);
+  }
+}
+
 /**
- * The names a source text refers to messages by: `m.name`, `m['name']`,
- * `m["name"]`. Paraglide exports every message under its id, quoted when the
- * id is no identifier (a legacy id with a dot), so both forms name the same
- * message from the source.
+ * Skip a quoted string. A string right after `m[` is the id of a message, so
+ * it is kept as a reference; every other string is blanked out, since a
+ * message named inside one is not a call of it.
+ */
+function scanString(scan: Scan, start: number, quote: string): number {
+  let index = start + 1;
+  while (index < scan.source.length) {
+    const character = scan.source[index];
+    if (character === '\\') index += 2;
+    else if (character === quote) {
+      index += 1;
+      break;
+    } else if (character === '\n') break;
+    else index += 1;
+  }
+  const closed = scan.source[index - 1] === quote;
+  if (scan.tail.endsWith('m[')) {
+    const key = scan.source.slice(start + 1, closed ? index - 1 : index);
+    if (key !== '') scan.names.add(key.replace(/\\(.)/g, '$1'));
+  }
+  emit(scan, ' ');
+  return index;
+}
+
+/**
+ * Skip a quoted markup attribute, keeping the `{...}` expressions inside it:
+ * Svelte writes `aria-label="{name} — {m.key()}"`, where the call is source
+ * even though it sits in an attribute.
+ */
+function scanAttribute(scan: Scan, start: number, quote: string): number {
+  let index = start + 1;
+  emit(scan, ' ');
+  while (index < scan.source.length) {
+    const character = scan.source[index];
+    if (character === quote) {
+      emit(scan, ' ');
+      return index + 1;
+    }
+    if (character === '{') {
+      emit(scan, '{');
+      index = scanExpression(scan, index + 1);
+    } else {
+      index += 1;
+    }
+  }
+  return index;
+}
+
+function scanLineComment(scan: Scan, start: number): number {
+  let index = start + 2;
+  while (index < scan.source.length && scan.source[index] !== '\n') index += 1;
+  emit(scan, ' ');
+  return index;
+}
+
+function scanBlockComment(scan: Scan, start: number): number {
+  const end = scan.source.indexOf('*/', start + 2);
+  const index = end === -1 ? scan.source.length : end + 2;
+  emit(scan, ' ');
+  return index;
+}
+
+function scanHtmlComment(scan: Scan, start: number): number {
+  const end = scan.source.indexOf('-->', start + 4);
+  const index = end === -1 ? scan.source.length : end + 3;
+  emit(scan, ' ');
+  return index;
+}
+
+/**
+ * Scan an expression inside `${...}` of a template, up to its closing brace.
+ * What is in it is source and can call a message, unlike the text around it.
+ */
+function scanExpression(scan: Scan, start: number): number {
+  let index = start;
+  let depth = 1;
+  while (index < scan.source.length) {
+    const character = scan.source[index];
+    const next = scan.source[index + 1];
+    if (character === '/' && next === '/') index = scanLineComment(scan, index);
+    else if (character === '/' && next === '*') index = scanBlockComment(scan, index);
+    else if (character === '"' || character === "'") index = scanString(scan, index, character);
+    else if (character === '`') index = scanTemplate(scan, index);
+    else if (character === '{') {
+      emit(scan, character);
+      depth += 1;
+      index += 1;
+    } else if (character === '}') {
+      depth -= 1;
+      index += 1;
+      if (depth === 0) {
+        emit(scan, ' ');
+        return index;
+      }
+      emit(scan, '}');
+    } else {
+      emit(scan, character ?? '');
+      index += 1;
+    }
+  }
+  return index;
+}
+
+/** Skip a template literal, keeping the expressions its `${...}` parts hold. */
+function scanTemplate(scan: Scan, start: number): number {
+  let index = start + 1;
+  emit(scan, ' ');
+  while (index < scan.source.length) {
+    const character = scan.source[index];
+    if (character === '\\') index += 2;
+    else if (character === '`') {
+      emit(scan, ' ');
+      return index + 1;
+    } else if (character === '$' && scan.source[index + 1] === '{') {
+      emit(scan, '${');
+      index = scanExpression(scan, index + 2);
+    } else index += 1;
+  }
+  return index;
+}
+
+/**
+ * The names a source text refers to messages by: `m.name`, `m['name']`, or
+ * `m["name"]`. Comments (JavaScript, and the HTML comments of Svelte markup),
+ * the inside of strings and the text of template literals are left out first,
+ * so `// m.gone()` or `"m.gone()"` does not keep a message alive. The
+ * expressions of a template's `${...}` are source and are read.
+ *
+ * Paraglide exports every message under its id only: a legacy id with a dot is
+ * reached as `m['ContentBlock.Delete']`, and no shorter generated name exists.
  */
 export function messageReferences(source: string): string[] {
-  const names = new Set<string>();
-  for (const match of source.matchAll(/\bm\.([A-Za-z_$][\w$]*)/g)) names.add(match[1] ?? '');
-  for (const match of source.matchAll(/\bm\[\s*(['"])([^'"\n]+)\1\s*\]/g)) {
-    names.add(match[2] ?? '');
+  const scan: Scan = { source, names: new Set(), cleaned: [], tail: '' };
+  let index = 0;
+  /** Whether the scan is in an HTML/Svelte tag, where quotes delimit attributes. */
+  let inTag = false;
+  while (index < source.length) {
+    const character = source[index];
+    const next = source[index + 1];
+    if (character === '/' && next === '/') index = scanLineComment(scan, index);
+    else if (character === '/' && next === '*') index = scanBlockComment(scan, index);
+    else if (character === '<' && source.startsWith('<!--', index))
+      index = scanHtmlComment(scan, index);
+    else if (character === '<' && /[A-Za-z/]/.test(next ?? '')) {
+      inTag = true;
+      emit(scan, character);
+      index += 1;
+    } else if (character === '>' && inTag) {
+      inTag = false;
+      emit(scan, character);
+      index += 1;
+    } else if (character === '{' && inTag) {
+      emit(scan, character);
+      index = scanExpression(scan, index + 1);
+    } else if (character === '"' || character === "'") {
+      index = inTag ? scanAttribute(scan, index, character) : scanString(scan, index, character);
+    } else if (character === '`') index = scanTemplate(scan, index);
+    else {
+      emit(scan, character ?? '');
+      index += 1;
+    }
   }
-  names.delete('');
-  return [...names];
-}
-
-/** The words a generated name cannot be: JavaScript keywords, and `then`. */
-const RESERVED_NAMES = new Set([
-  'break',
-  'case',
-  'catch',
-  'class',
-  'const',
-  'continue',
-  'debugger',
-  'default',
-  'delete',
-  'do',
-  'else',
-  'export',
-  'extends',
-  'false',
-  'finally',
-  'for',
-  'function',
-  'if',
-  'import',
-  'in',
-  'instanceof',
-  'new',
-  'null',
-  'return',
-  'super',
-  'switch',
-  'this',
-  'throw',
-  'true',
-  'try',
-  'typeof',
-  'var',
-  'void',
-  'while',
-  'with',
-  'let',
-  'static',
-  'yield',
-  'await',
-  'enum',
-  'implements',
-  'interface',
-  'package',
-  'private',
-  'protected',
-  'public',
-  'then',
-]);
-
-/**
- * The name paraglide gives a message: a safe identifier, which is the id
- * itself when it already is one, and otherwise its lowercase form with every
- * character other than a letter, a digit or `_` replaced, followed by the
- * number of capital letters of the id. Mirrors `toSafeModuleId` of
- * `@inlang/paraglide-js`, which names the compiled function.
- */
-export function messageFunctionName(key: string): string {
-  if (/^[a-z_][a-z0-9_]*$/.test(key) && !RESERVED_NAMES.has(key)) return key;
-  const name = key.toLowerCase().replace(/[^a-z0-9_]/g, '_');
-  if (/^[0-9]/.test(name) || RESERVED_NAMES.has(name)) return `_${name}`;
-  let capitals = 0;
-  for (const character of key) if (/[A-Z]/.test(character)) capitals += 1;
-  return capitals > 0 ? `${name}${capitals}` : name;
-}
-
-/**
- * The escaped name paraglide gives a message whose generated name another
- * message already has: `$` and the id with every character other than a
- * lowercase letter, a digit or `_` written as its UTF-16 code in hex between
- * two `$`.
- */
-function escapedFunctionName(key: string): string {
-  return `$${key.replace(/[^a-z0-9_]/g, (character) => `$${character.charCodeAt(0).toString(16)}$`)}`;
-}
-
-/**
- * The generated name of every key. Keys keep the name `messageFunctionName`
- * gives them unless another key has the same one (`calendar.today` and
- * `calendar_today`); then each of those is escaped, and `_index` is escaped
- * too since paraglide keeps it for the module that lists every message.
- */
-export function messageFunctionNames(keys: Iterable<string>): Map<string, string> {
-  const keyList = [...keys];
-  const names = new Map(keyList.map((key) => [key, messageFunctionName(key)]));
-  const counts = new Map<string, number>();
-  for (const name of names.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
-  for (const [key, name] of names) {
-    const shared = key !== name && counts.get(name) !== 1;
-    if (shared || name === '_index') names.set(key, escapedFunctionName(key));
+  for (const match of scan.cleaned.join('').matchAll(/\bm\.([A-Za-z_$][\w$]*)/g)) {
+    if (match[1]) scan.names.add(match[1]);
   }
-  return names;
+  return [...scan.names];
 }
 
-/**
- * The base keys no source text refers to, either by the key itself or by the
- * name paraglide generates for it. These are messages nothing can show.
- */
+/** The base keys no source text refers to. These are messages nothing can show. */
 export function unusedKeys(keys: Iterable<string>, referenced: Iterable<string>): string[] {
-  const keyList = [...keys];
-  const names = messageFunctionNames(keyList);
   const references = new Set(referenced);
-  return keyList.filter((key) => !references.has(key) && !references.has(names.get(key) ?? key));
+  return [...keys].filter((key) => !references.has(key));
 }
 
 /** One line per reason the key sets are not acceptable; none when they are. */

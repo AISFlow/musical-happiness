@@ -11,11 +11,13 @@
  *
  *   - a locale has a key the base locale lacks, or a locale that has to be
  *     complete (Korean) lacks one;
- *   - a key both locales have puts different placeholders in at run time,
- *     which leaves a value out or asks for one there is no value for;
+ *   - a text has a brace paraglide cannot read as a placeholder (an escaped
+ *     `\{`, one that is not closed, one that closes nothing), or has a key
+ *     both locales have but with different placeholders, which leaves a value
+ *     out or asks for one there is no value for;
  *   - a key of the base locale is not referred to by any file of `src/`
- *     (paraglide's generated directory aside), by its id or by the name of
- *     the function paraglide generates for it: nothing can show it.
+ *     (paraglide's generated directory aside), as `m.key` or `m['id']`:
+ *     nothing can show it.
  *
  * The locales and the files are those of `project.inlang/settings.json`.
  */
@@ -85,16 +87,17 @@ for (const locale of settings.locales) {
   if (locale !== settings.baseLocale) differences.set(locale, compareKeys(base, keysOf(locale)));
 }
 
-const baseMessages = messagesOf(settings.baseLocale);
-const otherMessages = new Map(
-  [...differences.keys()].map((locale) => [locale, messagesOf(locale)] as const),
+const allMessages = new Map(
+  [settings.baseLocale, ...differences.keys()].map(
+    (locale) => [locale, messagesOf(locale)] as const,
+  ),
 );
 
 const referenced = new Set(
   sourceFiles(SOURCE_ROOT).flatMap((file) => messageReferences(readFileSync(file, 'utf8'))),
 );
 const unused = unusedKeys(base, referenced);
-const placeholderDifferences = placeholderErrors(baseMessages, otherMessages);
+const placeholderDifferences = placeholderErrors(allMessages, settings.baseLocale);
 
 console.log(`${settings.baseLocale.padEnd(8)} ${String(base.length).padStart(4)} keys`);
 for (const [locale, { missing, extra }] of differences) {
