@@ -178,13 +178,13 @@ async fn verify_card_moves_and_batch_ops(
     done_id: String,
     alice: &str,
 ) {
-    let (moved_view, moved_cards) = test
+    let moved = test
         .move_cards_in_view(
             board_id,
             view_id,
             &CardMovesRequest {
                 card_ids: vec![c2_id.to_owned()],
-                group_property_id: Some(status_id),
+                group_property_id: Some(status_id.clone()),
                 group_value: Some(json!(done_id)),
                 after_card_id: Some(String::new()),
             },
@@ -192,11 +192,38 @@ async fn verify_card_moves_and_batch_ops(
         )
         .await
         .expect("card-moves");
-    assert_eq!(moved_cards.len(), 1, "one card updated");
+    assert_eq!(moved.updated.len(), 1, "one card updated");
     assert_eq!(
-        moved_view.fields.get("cardOrder"),
+        moved.view.fields.get("cardOrder"),
         Some(&json!([c2_id, c1_id])),
         "view cardOrder updated"
+    );
+    // Grouped by the property of the rule of done, the move may complete the card: it
+    // is read as it was, in the move's transaction.
+    let status_of = |card: &Block| {
+        card.fields
+            .get("properties")
+            .and_then(|values| values.get(&status_id))
+            .cloned()
+    };
+    assert_eq!(
+        moved
+            .before
+            .iter()
+            .map(|card| card.id.as_str())
+            .collect::<Vec<_>>(),
+        [c2_id],
+        "the moved card as it was"
+    );
+    assert_ne!(
+        status_of(&moved.before[0]),
+        Some(json!(done_id)),
+        "not done before"
+    );
+    assert_eq!(
+        status_of(&moved.updated[0]),
+        Some(json!(done_id)),
+        "done after"
     );
 
     let ids = [c1_id.to_owned(), c2_id.to_owned()];

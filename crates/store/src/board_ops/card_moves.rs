@@ -18,14 +18,34 @@ use crate::error::StoreError;
 use crate::notification_noting::Telling;
 use crate::{Store, containers};
 
+/// What [`Store::move_cards_in_view`] wrote, and the moved cards as they were before.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct MovedCards {
+    /// The view, with the cards in its `cardOrder` where they were put.
+    pub view: Block,
+    /// The moved cards as they were before the move, read under the board's lock once
+    /// every one of them was found on the board, where the move may complete them: the
+    /// view groups them by the property of the board's rule of done. Empty otherwise,
+    /// for a move that cannot complete a card makes no next card.
+    pub before: Vec<Block>,
+    /// The moved cards as the move left them, in the order of the request; empty where
+    /// it gave them no value (no `groupPropertyId`).
+    pub updated: Vec<Block>,
+}
+
 impl Store {
     /// Atomically moves `1..=200` cards in `view_id` of `board_id`, optionally updating a
     /// grouping property on every moved card (with full property validation and assignee
     /// notifications) and updating `view.fields.cardOrder`.
     ///
+    /// Every identifier is checked to name a live card of the board, under the board's
+    /// lock, before anything of what it names is read: one of another board, of a
+    /// board the caller may not read, and one of nothing are refused alike.
+    ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Refused`] for duplicate/out-of-range `cardIds`, an invalid
+    /// Returns [`StoreError::Refused`] for duplicate/out-of-range `cardIds`, a `cardId`
+    /// that names no live non-template card of the board, an invalid
     /// `groupPropertyId`, or a deleted/foreign `afterCardId`, [`StoreError::NotFound`] if
     /// the board or view does not exist, and [`StoreError::InvalidBlock`] if `groupValue`
     /// fails card property validation.
@@ -35,7 +55,7 @@ impl Store {
         view_id: &str,
         request: &CardMovesRequest,
         user_id: &str,
-    ) -> Result<(Block, Vec<Block>), StoreError> {
+    ) -> Result<MovedCards, StoreError> {
         validate_card_id_batch(&request.card_ids)?;
         self.transaction(async |scope| {
             lock_live_board(scope, board_id).await?;
@@ -49,8 +69,18 @@ impl Store {
             )
             .await?;
             verify_live_board_cards(scope, board_id, &request.card_ids).await?;
+            // The rule of done as the lock holds it: moved to its column, a card that
+            // repeats makes its next one.
+            let completes = board.done_when.as_ref().is_some_and(|rule| {
+                request.group_property_id.as_deref() == Some(rule.property_id.as_str())
+            });
+            let before = if completes {
+                board_cards(scope, board_id, &request.card_ids).await?
+            } else {
+                Vec::new()
+            };
 
-            let updated_cards = update_moved_cards_group(
+            let updated = update_moved_cards_group(
                 scope,
                 &board.card_properties,
                 &request.card_ids,
@@ -73,7 +103,7 @@ impl Store {
                 "cardOrder".to_owned(),
                 Value::Array(next_order.into_iter().map(Value::String).collect()),
             );
-            let updated_view = patch_block(
+            let view = patch_block(
                 scope,
                 view_id,
                 &view_patch,
@@ -82,10 +112,30 @@ impl Store {
                 Telling::Nobody,
             )
             .await?;
-            Ok((updated_view, updated_cards))
+            Ok(MovedCards {
+                view,
+                before,
+                updated,
+            })
         })
         .await
     }
+}
+
+/// The cards of `card_ids` on the board as they are now: asked once
+/// [`verify_live_board_cards`] found each of them there, and of the board alone.
+async fn board_cards(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    card_ids: &[String],
+) -> Result<Vec<Block>, StoreError> {
+    let mut sql = blocks::select_blocks(scope);
+    sql.push_bind(" WHERE container_id = ", Id(board_id))
+        .push(" AND id IN (")
+        .bind_list(card_ids.iter().map(|id| Id(id)))
+        .push(")")
+        .push(OLDEST_FIRST);
+    blocks::fetch_blocks(scope, sql).await
 }
 
 async fn verify_after_card(

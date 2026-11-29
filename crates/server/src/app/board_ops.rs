@@ -12,6 +12,7 @@ use fvoci_model::{
     PAGE_ORDER_FIELD, RestoredCards, ViewType, default_blank_board_scaffolding, is_id, new_id,
     place_view_at,
 };
+use fvoci_store::MovedCards;
 use serde_json::{Value, json};
 
 use super::blocks::{ChangeAction, log_notification};
@@ -139,11 +140,18 @@ impl App {
     /// editors, acquiring the `Collab` structure lock before the database
     /// `lock_container` lock and broadcasting the updated view before the updated cards.
     ///
+    /// Nothing of the cards is read before the store checks them under the board's
+    /// lock (`Store::move_cards_in_view`): an identifier of a card of another board,
+    /// one the caller may not read, and one of nothing are refused alike. The cards
+    /// as they were before, which tell which next cards completing them made, are read
+    /// in the same transaction.
+    ///
     /// # Errors
     ///
     /// Returns [`MOVE_CARDS_DENIED`] as [`Reached::require`] does, 400 for
-    /// duplicate/out-of-range `cardIds`, invalid `groupPropertyId` / `groupValue`, or
-    /// invalid `afterCardId`, and 404 if the view is absent.
+    /// duplicate/out-of-range `cardIds`, a card that is not a live card of the board,
+    /// invalid `groupPropertyId` / `groupValue`, or invalid `afterCardId`, and 404 if
+    /// the view is absent.
     pub async fn move_cards_in_view(
         &self,
         on: &Reached,
@@ -153,31 +161,25 @@ impl App {
     ) -> Result<CardMovesResult, AppError> {
         let container = on.require(ContainerPermission::ManageCards, MOVE_CARDS_DENIED)?;
         let (board_id, user_id) = (on.container_id(), on.user_id());
-        // Moved to the column of done, a card that repeats makes its next one.
-        let completes = container.done_when.as_ref().is_some_and(|rule| {
-            request.group_property_id.as_deref() == Some(rule.property_id.as_str())
-        });
-        let before = if completes {
-            Some(self.store().get_blocks_by_ids(&request.card_ids).await?)
-        } else {
-            None
-        };
-        let (view, updated_blocks) = {
+        let MovedCards {
+            view,
+            before,
+            updated,
+        } = {
             let _structure = self.collab().changing_structure(self, board_id).await;
             self.store_telling(notification)
                 .move_cards_in_view(board_id, view_id, request, user_id)
                 .await?
         };
-        let mut cards = Vec::with_capacity(updated_blocks.len());
-        for block in &updated_blocks {
+        let mut cards = Vec::with_capacity(updated.len());
+        for block in &updated {
             cards.push(self.card_of_block(block).await?);
             log_notification(notification, ChangeAction::Update, &block.id);
         }
         log_notification(notification, ChangeAction::Update, &view.id);
         // The view before the cards it moved, and the next cards after the cards they follow.
-        let made = before
-            .map_or_default(|before| super::blocks::cards_made_after(&before, &updated_blocks));
-        let told = std::iter::once(view.clone()).chain(updated_blocks);
+        let made = super::blocks::cards_made_after(&before, &updated);
+        let told = std::iter::once(view.clone()).chain(updated);
         self.tell(
             Changes::in_workspace(&container.workspace_id)
                 .changed(told)

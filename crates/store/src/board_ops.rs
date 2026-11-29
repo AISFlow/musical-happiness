@@ -21,6 +21,7 @@ use crate::containers;
 use crate::db::Scope;
 use crate::error::StoreError;
 
+pub use card_moves::MovedCards;
 pub use duplicate::PreparedCardDuplicate;
 
 fn validate_card_id_batch(card_ids: &[String]) -> Result<(), Refusals> {
