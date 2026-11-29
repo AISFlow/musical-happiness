@@ -1,6 +1,6 @@
 <!--
-  The address that leads the people of an organization straight to its single
-  sign-on (`/login?org=…`), to be given to them, and a button that copies it.
+  The address of the sign-in page that offers the people of an organization its
+  single sign-on (`/login?org=…`), to be given to them, and a button that copies it.
   What copying came to is told beside it.
 -->
 <script lang="ts">
