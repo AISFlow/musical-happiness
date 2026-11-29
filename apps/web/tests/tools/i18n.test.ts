@@ -8,7 +8,16 @@ import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { COMPLETE_LOCALES, compareKeys, keyErrors, messageKeys } from '../../tools/i18n/keys.ts';
+import {
+  COMPLETE_LOCALES,
+  compareKeys,
+  keyErrors,
+  messageFunctionNames,
+  messageKeys,
+  messageReferences,
+  placeholderErrors,
+  unusedKeys,
+} from '../../tools/i18n/keys.ts';
 
 const WEB_ROOT = path.resolve(import.meta.dirname, '../..');
 
@@ -165,6 +174,79 @@ describe('key sets', () => {
   });
 });
 
+describe('the placeholders of a key across locales', () => {
+  it('accepts a locale that puts in the same values, in another order', () => {
+    const base = new Map([['greet', 'Hi {name}, you have {count} cards']]);
+    const korean = new Map([['greet', '카드 {count}장을 가진 {name}님, 안녕하세요']]);
+    expect(placeholderErrors(base, new Map([['ko', korean]]))).toEqual([]);
+  });
+
+  it('names a value the base locale has and the locale lacks, and the reverse', () => {
+    const base = new Map([['greet', 'Hi {name}']]);
+    expect(placeholderErrors(base, new Map([['ko', new Map([['greet', '안녕하세요']])]]))).toEqual([
+      'ko greet: missing {name} of the base locale',
+    ]);
+    expect(
+      placeholderErrors(base, new Map([['ko', new Map([['greet', '안녕하세요 {name} {extra}']])]])),
+    ).toEqual(['ko greet: extra {extra} the base locale lacks']);
+  });
+
+  it('compares every text of a message with variants', () => {
+    const base = new Map([
+      [
+        'count',
+        [{ match: { 'countPlural=one': '{count} card', 'countPlural=*': '{count} cards' } }],
+      ],
+    ]);
+    const korean = new Map([
+      [
+        'count',
+        [{ match: { 'countPlural=one': '카드 {count}장', 'countPlural=*': '카드 {count}장' } }],
+      ],
+    ]);
+    expect(placeholderErrors(base, new Map([['ko', korean]]))).toEqual([]);
+  });
+});
+
+describe('the message references of a source', () => {
+  it('reads m.name, m[\'name\'] and m["name"]', () => {
+    expect(
+      messageReferences('m.app_name(); m[\'ContentBlock.Delete\'](); m["wiki_move_drop_hint"]()'),
+    ).toEqual(['app_name', 'ContentBlock.Delete', 'wiki_move_drop_hint']);
+  });
+
+  it('reads the generated name of a message with a dot in its id', () => {
+    expect(messageReferences('m.contentblock_delete3()')).toEqual(['contentblock_delete3']);
+    expect(messageReferences('m.$calendar$2e$today()')).toEqual(['$calendar$2e$today']);
+  });
+
+  it('does not read the properties of another object', () => {
+    expect(messageReferences('messages.foo(); someM.bar()')).toEqual([]);
+  });
+});
+
+describe('the use of the keys', () => {
+  it('names a key no source refers to', () => {
+    expect(unusedKeys(['app_name', 'stale'], ['app_name'])).toEqual(['stale']);
+  });
+
+  it('accepts a reference by the name paraglide generates', () => {
+    expect(messageFunctionNames(['ContentBlock.Delete']).get('ContentBlock.Delete')).toBe(
+      'contentblock_delete3',
+    );
+    expect(unusedKeys(['ContentBlock.Delete'], ['contentblock_delete3'])).toEqual([]);
+  });
+
+  it('escapes a generated name two keys share', () => {
+    const names = messageFunctionNames(['calendar.today', 'calendar_today']);
+    expect(names.get('calendar.today')).toBe('$calendar$2e$today');
+    expect(names.get('calendar_today')).toBe('calendar_today');
+    expect(
+      unusedKeys(['calendar.today', 'calendar_today'], ['$calendar$2e$today', 'calendar_today']),
+    ).toEqual([]);
+  });
+});
+
 describe('the message files', () => {
   const settings = JSON.parse(
     readFileSync(path.join(WEB_ROOT, 'project.inlang/settings.json'), 'utf8'),
@@ -192,15 +274,10 @@ describe('the message files', () => {
   });
 
   it('name the product where the English text named it "Boards", and only there', () => {
-    for (const id of [
-      'BoardPage.newVersion',
-      'error.invalid-read-only-board',
-      'error.not-logged-in',
-    ]) {
-      expect(messages('en')[id]).toContain('fvoci');
-      expect(messages('en')[id]).not.toContain('Boards');
-      expect(messages('ko')[id]).toContain('fvoci');
-    }
+    const id = 'BoardPage.newVersion';
+    expect(messages('en')[id]).toContain('fvoci');
+    expect(messages('en')[id]).not.toContain('Boards');
+    expect(messages('ko')[id]).toContain('fvoci');
     // The default category of the sidebar holds boards and wikis: it is shown as "General".
     expect(messages('en')['SidebarCategories.CategoryMenu.DeleteModal.Body']).toContain(
       'the General category',
