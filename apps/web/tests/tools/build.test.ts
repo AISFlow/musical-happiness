@@ -11,6 +11,7 @@ import { acceptsEncoding, chooseEncoding, ENCODINGS } from '../../tools/build/en
 import {
   compressedForms,
   MAX_ZSTD_WINDOW,
+  missingAppChunkEncodings,
   outputSizes,
   precompressDirectory,
   ZSTD_LEVEL,
@@ -172,5 +173,93 @@ describe('the encoding a client is sent', () => {
     expect(chooseEncoding('gzip, br, zstd', only())).toBeUndefined();
     expect(chooseEncoding('identity', all)).toBeUndefined();
     expect(chooseEncoding(undefined, all)).toBeUndefined();
+  });
+});
+
+describe('missingAppChunkEncodings', () => {
+  const outDir = '/repo/apps/web/dist';
+  const srcDir = '/repo/apps/web/src';
+
+  it('flags a src/ JS chunk missing .gz while ignoring vendor, pruned CSS, virtual, and query-shim chunks', () => {
+    const emitted = new Set([
+      `${outDir}/static/App-0123456789abcdef.js`,
+      `${outDir}/static/tiny-leaf-0123456789abcdef.js`,
+      `${outDir}/static/vendor-stub-0123456789abcdef.js`,
+      `${outDir}/static/virtual-helper-0123456789abcdef.js`,
+      `${outDir}/static/diff-worker-0123456789abcdef.js`,
+    ]);
+    const written = new Set([
+      `${outDir}/static/App-0123456789abcdef.js.br`,
+      `${outDir}/static/App-0123456789abcdef.js.zst`,
+      `${outDir}/static/App-0123456789abcdef.js.gz`,
+      `${outDir}/static/tiny-leaf-0123456789abcdef.js.br`,
+      `${outDir}/static/tiny-leaf-0123456789abcdef.js.zst`,
+      `${outDir}/static/vendor-stub-0123456789abcdef.js.br`,
+      `${outDir}/static/virtual-helper-0123456789abcdef.js.br`,
+      `${outDir}/static/diff-worker-0123456789abcdef.js.br`,
+    ]);
+    const chunks = [
+      {
+        fileName: 'static/App-0123456789abcdef.js',
+        moduleIds: [`${srcDir}/app/App.svelte`],
+      },
+      {
+        fileName: 'static/tiny-leaf-0123456789abcdef.js',
+        moduleIds: [`${srcDir}/lib/state/course-types.ts`],
+      },
+      {
+        fileName: 'static/katex-0123456789abcdef.js',
+        moduleIds: [`${srcDir}/styles/katex.css`],
+      },
+      {
+        fileName: 'static/vendor-stub-0123456789abcdef.js',
+        moduleIds: ['/repo/node_modules/mermaid/dist/diagram.js'],
+      },
+      {
+        // `\0` virtual module with no `?` query suffix.
+        fileName: 'static/virtual-helper-0123456789abcdef.js',
+        moduleIds: [`\0${srcDir}/lib/virtual-helper.ts`],
+      },
+      {
+        // `?worker_file` query shim with no leading `\0`.
+        fileName: 'static/diff-worker-0123456789abcdef.js',
+        moduleIds: [`${srcDir}/lib/editor/diff-worker.ts?worker_file&type=module`],
+      },
+    ];
+    expect(missingAppChunkEncodings(chunks, srcDir, outDir, emitted, written)).toEqual([
+      'static/tiny-leaf-0123456789abcdef.js (missing .gz)',
+    ]);
+  });
+
+  it('normalizes Windows backslashes in srcDirectory and moduleIds', () => {
+    const winSrc = 'C:\\repo\\apps\\web\\src';
+    const emitted = new Set([
+      `${outDir}/static/backslash-id-0123456789abcdef.js`,
+      `${outDir}/static/posix-id-0123456789abcdef.js`,
+    ]);
+    const written = new Set([
+      `${outDir}/static/backslash-id-0123456789abcdef.js.br`,
+      `${outDir}/static/backslash-id-0123456789abcdef.js.zst`,
+      `${outDir}/static/posix-id-0123456789abcdef.js.br`,
+      `${outDir}/static/posix-id-0123456789abcdef.js.zst`,
+    ]);
+    const chunks = [
+      {
+        fileName: 'static/backslash-id-0123456789abcdef.js',
+        moduleIds: ['C:\\repo\\apps\\web\\src\\lib\\state\\course-types.ts'],
+      },
+      {
+        fileName: 'static/posix-id-0123456789abcdef.js',
+        moduleIds: ['C:/repo/apps/web/src/lib/state/file-versions.ts'],
+      },
+    ];
+    expect(missingAppChunkEncodings(chunks, winSrc, outDir, emitted, written)).toEqual([
+      'static/backslash-id-0123456789abcdef.js (missing .gz)',
+      'static/posix-id-0123456789abcdef.js (missing .gz)',
+    ]);
+    expect(missingAppChunkEncodings(chunks, `${winSrc}\\`, outDir, emitted, written)).toEqual([
+      'static/backslash-id-0123456789abcdef.js (missing .gz)',
+      'static/posix-id-0123456789abcdef.js (missing .gz)',
+    ]);
   });
 });

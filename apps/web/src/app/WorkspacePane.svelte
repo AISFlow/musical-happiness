@@ -17,6 +17,8 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import OwnSpaceLocked from '$lib/features/account/OwnSpaceLocked.svelte';
   import SignInNotice from '$lib/features/account/SignInNotice.svelte';
   import SsoRequired from '$lib/features/account/SsoRequired.svelte';
@@ -31,12 +33,12 @@
   } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import BoardPage from './BoardPage.svelte';
   import BoardViewHost from './embedded/BoardViewHost.svelte';
   import { lastPlace, rememberPlace, TODAY_PLACE } from './last-workspace.ts';
   import { recentOfRoute, rememberRecent } from './recent-places.ts';
   import LazyView from './LazyView.svelte';
   import NotFound from './NotFound.svelte';
+  import { boardPageChunk } from './page-chunks.ts';
   import { placeRoute, shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
 
   interface Props {
@@ -69,6 +71,15 @@
   );
   const here = $derived(workspace.asked === routeWorkspaceId);
   const placeId = $derived(shownContainerId(router.route));
+
+  // Fetch `BoardPage` as soon as the route targets a board, without waiting for `shown`.
+  $effect.pre(() => {
+    if (router.route.kind === 'board') {
+      untrack(() => {
+        boardPageChunk.ensure();
+      });
+    }
+  });
 
   // Without a container or learning screen in the address: the last place in this workspace, or the first.
   $effect(() => {
@@ -169,7 +180,11 @@
     <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
   </div>
 {:else if router.route.kind === 'board'}
-  <BoardPage {workspace} {router} />
+  <LazyView chunk={boardPageChunk}>
+    {#snippet children(BoardPage)}
+      <BoardPage {workspace} {router} />
+    {/snippet}
+  </LazyView>
 {:else if router.route.kind === 'wiki'}
   <LazyView chunk={wikiPageChunk}>
     {#snippet children(WikiPage)}

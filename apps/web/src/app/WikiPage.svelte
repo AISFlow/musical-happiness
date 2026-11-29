@@ -29,7 +29,8 @@
     pageVersions,
     VersionsReading,
   } from '$lib/features/card/body-versions.svelte.ts';
-  import ShareDialog from '$lib/features/shell/ShareDialog.svelte';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
+  import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import { bodyReferences } from '$lib/features/card/body-references.ts';
   import CardBacklinks from '$lib/features/card/CardBacklinks.svelte';
   import CardBody from '$lib/features/card/CardBody.svelte';
@@ -39,7 +40,6 @@
   import FavoriteToggle from '$lib/components/favorite-toggle/FavoriteToggle.svelte';
   import WatchToggle from '$lib/features/card/WatchToggle.svelte';
   import PageMenu from '$lib/features/wiki/PageMenu.svelte';
-  import TrashDialog from '$lib/features/shell/TrashDialog.svelte';
   import WikiSettingsDialog from '$lib/features/wiki/WikiSettingsDialog.svelte';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import WikiScreen from '$lib/features/wiki/WikiScreen.svelte';
@@ -382,27 +382,36 @@
       )}
   />
   {#if store.canEdit}
-    <TrashDialog
-      bind:open={trashOpen}
-      {trash}
-      {workspace}
-      title={m.wiki_trash()}
-      description={m.wiki_trash_retention({ days: workspace.trashRetentionDays })}
-      untitled={m.wiki_page_untitled()}
-      testId="page-trash"
-    />
+    <LazyDialog chunk={trashDialogChunk} bind:open={trashOpen}>
+      {#snippet children(TrashDialog)}
+        <TrashDialog
+          bind:open={trashOpen}
+          {trash}
+          {workspace}
+          title={m.wiki_trash()}
+          description={m.wiki_trash_retention({ days: workspace.trashRetentionDays })}
+          untitled={m.wiki_page_untitled()}
+          testId="page-trash"
+        />
+      {/snippet}
+    </LazyDialog>
   {/if}
   {#if store.wiki}
+    {@const openStore = store}
     <!-- Whoever reads the wiki sees its members; only its admins change them or share it. -->
-    <ShareDialog
-      bind:open={sharing}
-      {workspace}
-      shareable={store}
-      membersOnly={!store.canManage}
-      readOnly={!store.canManage}
-      linkOf={(readToken: string) =>
-        new URL(router.href({ boardId: store.wikiId, readToken }), location.href).href}
-    />
+    <LazyDialog chunk={shareDialogChunk} bind:open={sharing}>
+      {#snippet children(ShareDialog)}
+        <ShareDialog
+          bind:open={sharing}
+          {workspace}
+          shareable={openStore}
+          membersOnly={!openStore.canManage}
+          readOnly={!openStore.canManage}
+          linkOf={(readToken: string) =>
+            new URL(router.href({ boardId: openStore.wikiId, readToken }), location.href).href}
+        />
+      {/snippet}
+    </LazyDialog>
     <WikiSettingsDialog
       bind:open={settingsOpen}
       wiki={store.wiki}

@@ -15,11 +15,20 @@
   here, in one card's dialog over the page, from the store of the board's
   views, which is held while the card is open.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const pickerChunk = new LazyChunk(() => import('./BoardViewPicker.svelte'));
+  const cardDialogChunk = new LazyChunk(() => import('$lib/features/card/CardDialog.svelte'));
+</script>
+
 <script lang="ts">
   import { getAllContexts, mount, onDestroy, unmount } from 'svelte';
 
+  import { noteChunkFailure, reloadForNewVersion, staleBuild } from '$lib/chunk-reload.svelte.ts';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
-  import CardDialog from '$lib/features/card/CardDialog.svelte';
+  import { m } from '$lib/i18n/paraglide/messages.js';
   import { boardViewAt } from '$lib/logic/reference-address.ts';
   import type { BoardView } from '$lib/logic/wire.ts';
   import {
@@ -30,15 +39,15 @@
   } from '$lib/state/index.ts';
 
   import { workspaceIdOf, type Router } from '../router.svelte.ts';
-  import BoardViewPicker from './BoardViewPicker.svelte';
-  import EmbeddedView from './EmbeddedView.svelte';
+  import type EmbeddedView from './EmbeddedView.svelte';
 
   interface Props {
     workspace: Workspace;
     router: Router;
+    loadEmbeddedView?: (() => Promise<{ default: typeof EmbeddedView }>) | undefined;
   }
 
-  let { workspace, router }: Props = $props();
+  let { workspace, router, loadEmbeddedView }: Props = $props();
 
   const context = getAllContexts();
 
@@ -76,16 +85,66 @@
     tell?.(viewId);
   }
 
+  function drawLoadFailure(
+    place: HTMLElement,
+    isStopped: () => boolean,
+    onRetry: () => void,
+  ): void {
+    const doc = place.ownerDocument;
+    const row = doc.createElement('p');
+    row.className = 'doc-board-view-unseen flex flex-wrap items-center gap-2';
+    row.setAttribute('role', 'alert');
+    const said = doc.createElement('span');
+    said.textContent = staleBuild.detected ? m.app_new_version() : m.board_view_failed();
+    const retry = doc.createElement('button');
+    retry.type = 'button';
+    retry.className =
+      'rounded-md border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted roomy:min-h-touch';
+    retry.textContent = staleBuild.detected ? m.app_reload() : m.app_retry();
+    retry.addEventListener('click', () => {
+      if (staleBuild.detected) void reloadForNewVersion();
+      else onRetry();
+    });
+    row.append(said, retry);
+    place.replaceChildren(row);
+    void noteChunkFailure().then((stale) => {
+      if (!stale || isStopped()) return;
+      said.textContent = m.app_new_version();
+      retry.textContent = m.app_reload();
+    });
+  }
+
   function hostOf(shown: Workspace): BoardViewHost {
     return {
       mount: (place, viewId) => {
-        const drawn = mount(EmbeddedView, {
-          target: place,
-          props: { workspace: shown, router, viewId, onOpenCard: openCard },
-          context,
-        });
+        let stopped = false;
+        let drawn: Record<string, unknown> | undefined;
+        const load = loadEmbeddedView ?? (() => import('./EmbeddedView.svelte'));
+        const attempt = (): void => {
+          place.replaceChildren();
+          // Two-argument `.then` catches chunk fetch rejections alone so synchronous
+          // errors inside `mount(...)` propagate instead of masquerading as chunk failures.
+          void load().then(
+            ({ default: EmbeddedView }) => {
+              if (stopped) return;
+              place.replaceChildren();
+              drawn = mount(EmbeddedView, {
+                target: place,
+                props: { workspace: shown, router, viewId, onOpenCard: openCard },
+                context,
+              });
+            },
+            () => {
+              if (stopped) return;
+              drawLoadFailure(place, () => stopped, attempt);
+            },
+          );
+        };
+        attempt();
         return () => {
-          void unmount(drawn);
+          stopped = true;
+          if (drawn) void unmount(drawn);
+          else place.replaceChildren();
         };
       },
       choose: () =>
@@ -117,36 +176,61 @@
   });
 </script>
 
-<BoardViewPicker
+<LazyDialog
+  chunk={pickerChunk}
   bind:open={
     () => asking !== undefined,
     (open: boolean) => {
       if (!open) answer(undefined);
     }
   }
-  {workspace}
-  onPick={(viewId: string) => {
-    answer(viewId);
-  }}
-/>
+>
+  {#snippet children(BoardViewPicker)}
+    <BoardViewPicker
+      bind:open={
+        () => asking !== undefined,
+        (open: boolean) => {
+          if (!open) answer(undefined);
+        }
+      }
+      {workspace}
+      onPick={(viewId: string) => {
+        answer(viewId);
+      }}
+    />
+  {/snippet}
+</LazyDialog>
 
 {#if opened}
   {@const { store } = opened.held}
-  {@const viewId = opened.view.id}
-  <CardDialog
-    board={store}
-    view={opened.view}
-    cardId={openedCard}
-    cardHref={(cardId: string) =>
-      router.href({
-        workspaceId: workspaceIdOf(router.route),
-        boardId: store.boardId,
-        viewId,
-        cardId,
-      })}
-    onOpenCard={(cardId: string) => {
-      openedCard = cardId;
-    }}
-    onClose={letCardGo}
-  />
+  {@const view = opened.view}
+  {@const viewId = view.id}
+  <LazyDialog
+    chunk={cardDialogChunk}
+    bind:open={
+      () => openedCard !== undefined,
+      (open: boolean) => {
+        if (!open) letCardGo();
+      }
+    }
+  >
+    {#snippet children(CardDialog)}
+      <CardDialog
+        board={store}
+        {view}
+        cardId={openedCard}
+        cardHref={(cardId: string) =>
+          router.href({
+            workspaceId: workspaceIdOf(router.route),
+            boardId: store.boardId,
+            viewId,
+            cardId,
+          })}
+        onOpenCard={(cardId: string) => {
+          openedCard = cardId;
+        }}
+        onClose={letCardGo}
+      />
+    {/snippet}
+  </LazyDialog>
 {/if}

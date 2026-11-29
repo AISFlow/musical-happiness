@@ -144,17 +144,33 @@ export default defineConfig(({ command }) => ({
       output: {
         ...OUTPUT_NAMES,
         codeSplitting: {
+          // Every group sets `includeDependenciesRecursively: false` (Rolldown defaults to
+          // `true`): pulling transitive dependencies into a shared group would attach UI and
+          // state code back onto `index.html`'s `<link rel="modulepreload">` list.
           groups: [
             {
-              name: 'i18n-shared',
-              test: /src\/lib\/i18n\/paraglide\//,
+              // Keep Svelte's client runtime and its legacy-mode flag (`bits-ui`) in one chunk
+              // so no circular edge forms between the runtime and flag modules.
+              name: 'svelte',
+              test: /[\\/]node_modules[\\/]svelte[\\/]/,
               minShareCount: 2,
+              includeDependenciesRecursively: false,
             },
             {
-              name: 'app-shared',
-              test: /src\/lib\/(state|logic|components|ui)\//,
+              // Share compiled message modules used by two or more lazy chunks without matching
+              // `paraglide/runtime.js`, which runs at boot.
+              name: 'i18n-shared',
+              test: /src\/lib\/i18n\/paraglide\/messages\//,
               minShareCount: 2,
-              maxModuleSize: 4096,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // Merge tiny zero-import leaf modules (<150 B minified) so their combined chunk
+              // shrinks under gzip as well as brotli/zstd (`fvoci:precompress` checks all three).
+              name: 'leaf-constants',
+              test: /src[\\/](?:lib[\\/]state[\\/](?:file-versions|diary-types|course-types)|viewer-frame[\\/]yield-thread)\.ts$/,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
             },
           ],
         },

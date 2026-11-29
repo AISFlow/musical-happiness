@@ -5,42 +5,42 @@
 
   The parts are features of their own and meet here (src/lib/README.md):
   `view-header`, the views (`kanban`, `table`, `gallery`, `calendar`, `gantt`), and `card`.
+  All five board views and the card dialog are loaded on demand via `LazyChunk`.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
+  const kanbanChunk = new LazyChunk(() => import('$lib/features/views/kanban/Kanban.svelte'));
   const tableChunk = new LazyChunk(() => import('$lib/features/views/table/Table.svelte'));
   const galleryChunk = new LazyChunk(() => import('$lib/features/views/gallery/Gallery.svelte'));
   const ganttChunk = new LazyChunk(() => import('$lib/features/views/gantt/Gantt.svelte'));
   const calendarChunk = new LazyChunk(() => import('$lib/features/views/calendar/Calendar.svelte'));
+  const managedContainerChunk = new LazyChunk(() => import('./ManagedContainer.svelte'));
+  const boardCardDialogChunk = new LazyChunk(() => import('./BoardCardDialog.svelte'));
 </script>
 
 <script lang="ts">
   import { tick, untrack } from 'svelte';
 
-  import CardDialog from '$lib/features/card/CardDialog.svelte';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
-  import Kanban from '$lib/features/views/kanban/Kanban.svelte';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
+  import { focusAdrift } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pane } from '$lib/layout/room.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
-  import { focusAdrift } from '$lib/focus.ts';
   import { propertiesThatMeetFilterGroup } from '$lib/logic/filter.ts';
   import {
     boardPresence,
     newCardMaker,
     referenceTitles,
     whileHere,
-    type CardStore,
     type Workspace,
   } from '$lib/state/index.ts';
 
   import LazyView from './LazyView.svelte';
-  import ManagedContainer from './ManagedContainer.svelte';
   import { referencePlaces } from './reference-places.ts';
   import { cardIdOf, isSharedRoute, workspaceIdOf, type Router } from './router.svelte.ts';
-  import TimeTargetControl from './TimeTargetControl.svelte';
 
   let { workspace, router }: { workspace: Workspace; router: Router } = $props();
 
@@ -81,6 +81,34 @@
   // The card the reader is on, before the visit starts: the visit is told once, with it.
   $effect(() => {
     if (board) boardPresence(board).setCard(routeCardId);
+  });
+
+  // Deep-linked cards start fetching the card dialog immediately; otherwise warm it once the
+  // board is ready and the browser is idle so the first card press does not wait on the network.
+  $effect(() => {
+    if (routeCardId !== undefined) {
+      untrack(() => {
+        boardCardDialogChunk.ensure();
+      });
+      return undefined;
+    }
+    if (board?.status !== 'ready' || board.missing || boardCardDialogChunk.value) {
+      return undefined;
+    }
+    if (typeof requestIdleCallback === 'function') {
+      const handle = requestIdleCallback(() => {
+        boardCardDialogChunk.ensure();
+      });
+      return () => {
+        cancelIdleCallback(handle);
+      };
+    }
+    const timer = setTimeout(() => {
+      boardCardDialogChunk.ensure();
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+    };
   });
   $effect(() => {
     const shown = board;
@@ -183,20 +211,26 @@
 {:else if board.missing}
   <!-- Not there, or there to be managed only: ManagedContainer tells which. -->
   {@const store = board}
-  <ManagedContainer
-    {workspace}
-    {store}
-    shown={() => workspace.board === store}
-    {router}
-    onJoined={() => {
-      void tick().then(() => page?.focus());
-    }}
-  />
+  <LazyView chunk={managedContainerChunk}>
+    {#snippet children(ManagedContainer)}
+      <ManagedContainer
+        {workspace}
+        {store}
+        shown={() => workspace.board === store}
+        {router}
+        onJoined={() => {
+          void tick().then(() => page?.focus());
+        }}
+      />
+    {/snippet}
+  </LazyView>
 {:else if board.status === 'failed'}
   <div class="grid h-full place-items-center p-6 text-center">
     <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
   </div>
 {:else if view}
+  {@const shownBoard = board}
+  {@const shownView = view}
   <div
     bind:this={page}
     class="relative flex h-full min-h-0 flex-col outline-none"
@@ -226,25 +260,29 @@
     />
     <div class="min-h-0 flex-1">
       {#if view.fields.viewType === 'board'}
-        <Kanban {board} {view} {cards} {cardHref} onOpenCard={openCard} />
+        <LazyView chunk={kanbanChunk}>
+          {#snippet children(Kanban)}
+            <Kanban board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
+          {/snippet}
+        </LazyView>
       {:else if view.fields.viewType === 'table'}
         <LazyView chunk={tableChunk}>
           {#snippet children(Table)}
-            <Table {board} {view} {cards} {cardHref} onOpenCard={openCard} />
+            <Table board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
           {/snippet}
         </LazyView>
       {:else if view.fields.viewType === 'gallery'}
         <LazyView chunk={galleryChunk}>
           {#snippet children(Gallery)}
-            <Gallery {board} {view} {cards} {cardHref} onOpenCard={openCard} />
+            <Gallery board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
           {/snippet}
         </LazyView>
       {:else if view.fields.viewType === 'gantt'}
         <!-- Another Gantt view starts with today in sight: where it is scrolled to is not this one's. -->
         <LazyView chunk={ganttChunk}>
           {#snippet children(Gantt)}
-            {#key view.id}
-              <Gantt {board} {view} {cards} {cardHref} onOpenCard={openCard} />
+            {#key shownView.id}
+              <Gantt board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
             {/key}
           {/snippet}
         </LazyView>
@@ -252,34 +290,40 @@
         <!-- Another calendar view starts at today: its month and day are not this one's. -->
         <LazyView chunk={calendarChunk}>
           {#snippet children(Calendar)}
-            {#key view.id}
-              <Calendar {board} {view} {cards} {cardHref} onOpenCard={openCard} />
+            {#key shownView.id}
+              <Calendar
+                board={shownBoard}
+                view={shownView}
+                {cards}
+                {cardHref}
+                onOpenCard={openCard}
+              />
             {/key}
           {/snippet}
         </LazyView>
       {/if}
     </div>
   </div>
-  <CardDialog
-    {board}
-    {view}
-    {cardHref}
-    cardId={routeCardId}
-    onOpenCard={openCard}
-    onClose={() => {
-      router.closeCard();
-    }}
+  <LazyDialog
+    chunk={boardCardDialogChunk}
+    backEntry={false}
+    bind:open={
+      () => routeCardId !== undefined,
+      (open: boolean) => {
+        if (!open) router.closeCard();
+      }
+    }
   >
-    {#snippet headerActions(card: CardStore)}
-      {#if !isSharedRoute(router.route) && workspace.backend.time && workspace.me?.id && !board.board?.isTemplate && card.summary && !card.summary.fields.isTemplate && !card.missing}
-        <TimeTargetControl
-          {workspace}
-          workspaceId={board.board?.workspaceId}
-          containerId={board.boardId}
-          blockId={card.cardId}
-          defaultKind="work"
-        />
-      {/if}
+    {#snippet children(BoardCardDialog)}
+      <BoardCardDialog
+        {workspace}
+        board={shownBoard}
+        view={shownView}
+        {router}
+        cardId={routeCardId}
+        {cardHref}
+        onOpenCard={openCard}
+      />
     {/snippet}
-  </CardDialog>
+  </LazyDialog>
 {/if}
