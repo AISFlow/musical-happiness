@@ -1707,7 +1707,7 @@
   "wiki_menu": "Menu of the wiki {title}",
   "wiki_delete_page_title": "Delete this page?",
   "wiki_delete_page_alone": "Delete “{title}”? You can restore it from the trash.",
-  "wiki_delete_page_below": "Delete “{title}” and the {count} page(s) below it? You can restore them from the trash.",
+  "wiki_delete_page_below": "Delete “{title}”? The pages below it ({count}) will be deleted with it. You can restore them from the trash.",
   "wiki_body_invalid": "This page’s text cannot be shown.",
   "wiki_body_joining": "Opening the page to edit it together…",
   "wiki_body_receiving": "Receiving the page again…",
