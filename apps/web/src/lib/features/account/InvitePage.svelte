@@ -12,7 +12,12 @@
   right after with what was typed. A refusal is told as `problems.ts` says.
   An organization that takes no password lets in no session but one of its
   single sign-on: the page says so and offers the way through it, which comes back
-  to this page.
+  to this page. For somebody signed out the link says it before any form is shown
+  (`ssoRequired` of the preview); for somebody signed in a password session, the
+  refusal of the join does.
+
+  Where the server mails, the form to sign in with an account that exists leads to
+  the page that resets a forgotten password, as the sign-in page does.
 
   Where the server names the pages of its terms, they are linked at the foot of
   the page, and a new account is made only with the box checked that says its
@@ -28,17 +33,17 @@
     ssoOrgOf,
     type AcceptedInvitation,
     type InvitationPreview,
+    type LoginOptions,
     type NewAccount,
   } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
-  import { Input } from '$lib/ui/input/index.js';
-  import { Label } from '$lib/ui/label/index.js';
 
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import { forgetInviteToken } from '$lib/fragment-token.ts';
   import type { LegalLinks as Links } from '$lib/logic/legal-links.ts';
   import AccountFields from './AccountFields.svelte';
   import CheckMailPage from './CheckMailPage.svelte';
+  import InviteSignInFields from './InviteSignInFields.svelte';
   import LegalLinks from './LegalLinks.svelte';
   import ResendLink from './ResendLink.svelte';
   import TermsConsent from './TermsConsent.svelte';
@@ -74,6 +79,10 @@
     homeHref: string;
     /** The pages of the server's terms (`Account.legalLinks`); none without it. */
     legalOf?: () => Promise<Links>;
+    /** What the server says of itself (`Account.loginOptions`): whether it mails decides the forgotten-password link. */
+    optionsOf?: (orgId: string | undefined) => Promise<LoginOptions>;
+    /** Where "Forgot your password?" leads; the link shows only while the server sends mail. */
+    forgotHref?: string;
   }
 
   let {
@@ -88,10 +97,20 @@
     onSso,
     homeHref,
     legalOf,
+    optionsOf,
+    forgotHref,
   }: Props = $props();
 
   /** What a new account agrees to, where the server names its terms. */
   const terms = new TermsAgreement(() => legalOf?.());
+
+  /** Whether the server mails a link to reset a password; false until it has said so. */
+  const mails = $derived(
+    optionsOf?.(undefined).then(
+      (read) => read.mailEnabled === true,
+      () => false,
+    ),
+  );
 
   /** What the link shows; `undefined` for one that lets nobody in. */
   const shown = $derived(
@@ -130,6 +149,16 @@
   let waitingFor = $state<string | undefined>(undefined);
   /** The organization of the link takes no session but one of its single sign-on. */
   let ssoOrg = $state<string | undefined>(undefined);
+
+  /**
+   * The organization to go on through the provider of: the one a refusal named, or,
+   * for nobody signed in, the one the link says takes no password.
+   */
+  function providerOf(found: InvitationPreview): string | undefined {
+    return (
+      ssoOrg ?? (signedInAs === undefined && found.ssoRequired ? found.organizationId : undefined)
+    );
+  }
 
   /** The field of each form by the member of its request, a JSON Pointer. */
   const FIELDS: Record<'register' | 'signIn', Record<string, AccountField>> = {
@@ -284,19 +313,6 @@
   </p>
 {/snippet}
 
-{#snippet fieldProblem(field: 'login' | 'password')}
-  {#if fieldProblems[field]}
-    <p
-      id="account-{field}-problem"
-      class="text-sm text-destructive"
-      role="alert"
-      data-testid="problem-{field}"
-    >
-      {fieldProblems[field]}
-    </p>
-  {/if}
-{/snippet}
-
 {#snippet unavailable()}
   <div class="grid gap-3 text-center" data-testid="invite-unavailable">
     <h1 class="text-lg font-medium">{m.invite_unavailable_title()}</h1>
@@ -328,6 +344,7 @@
       {#await shown}
         <p class="text-center text-muted-foreground" role="status">{m.app_loading()}</p>
       {:then { found, failed }}
+        {@const orgId = found ? providerOf(found) : undefined}
         {#if gone || (!found && !failed)}
           {@render unavailable()}
         {:else if !found}
@@ -340,8 +357,7 @@
           >
             {m.app_retry()}
           </Button>
-        {:else if ssoOrg !== undefined}
-          {@const orgId = ssoOrg}
+        {:else if orgId !== undefined}
           <div class="grid gap-4 text-center" data-testid="invite-sso">
             {@render invitedTo(found)}
             <p class="text-sm text-muted-foreground">{m.account_sso_required_text()}</p>
@@ -397,41 +413,14 @@
               />
               <TermsConsent {terms} />
             {:else}
-              <div class="grid gap-1.5">
-                <Label for="account-login">{m.account_login()}</Label>
-                <Input
-                  id="account-login"
-                  name="login"
-                  bind:value={login}
-                  oninput={() => {
-                    signedIn = false;
-                  }}
-                  autocomplete="username"
-                  required
-                  aria-invalid={fieldProblems.login ? 'true' : undefined}
-                  aria-describedby={fieldProblems.login ? 'account-login-problem' : undefined}
-                  class="roomy:h-touch roomy:text-base"
-                />
-                {@render fieldProblem('login')}
-              </div>
-              <div class="grid gap-1.5">
-                <Label for="account-password">{m.account_password()}</Label>
-                <Input
-                  id="account-password"
-                  name="password"
-                  type="password"
-                  bind:value={password}
-                  oninput={() => {
-                    signedIn = false;
-                  }}
-                  autocomplete="current-password"
-                  required
-                  aria-invalid={fieldProblems.password ? 'true' : undefined}
-                  aria-describedby={fieldProblems.password ? 'account-password-problem' : undefined}
-                  class="roomy:h-touch roomy:text-base"
-                />
-                {@render fieldProblem('password')}
-              </div>
+              <InviteSignInFields
+                bind:login
+                bind:password
+                problems={fieldProblems}
+                onType={() => {
+                  signedIn = false;
+                }}
+              />
             {/if}
 
             {#if problem}
@@ -449,6 +438,20 @@
                 {mode === 'register' ? m.invite_register() : m.invite_sign_in()}
               {/if}
             </Button>
+
+            {#if mode === 'signIn' && forgotHref}
+              {#await mails then enabled}
+                {#if enabled}
+                  <a
+                    href={forgotHref}
+                    class="text-center text-sm underline underline-offset-4"
+                    data-testid="invite-forgot"
+                  >
+                    {m.reset_forgot()}
+                  </a>
+                {/if}
+              {/await}
+            {/if}
 
             {#if !signedIn}
               <Button

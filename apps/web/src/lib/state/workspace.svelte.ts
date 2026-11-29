@@ -8,7 +8,7 @@ import { DEFAULT_ACCOUNT_SETTINGS } from '../logic/account-settings.ts';
 import { resolveRegional, type Regional } from '../logic/regional.ts';
 import { UndoManager } from '../logic/undo.ts';
 import type { Container } from '../logic/wire.ts';
-import { browserTimeZone, setRegionalSettings } from '../regional.ts';
+import { setRegionalSettings } from '../regional.ts';
 
 import type {
   AccountSettings,
@@ -28,6 +28,7 @@ import type {
 import { BoardStore } from './board.svelte.ts';
 import type { CourseStore } from './course.svelte.ts';
 import type { DiaryStore } from './diary.svelte.ts';
+import { reactiveBrowserTimeZone } from './device-time-zone.svelte.ts';
 import { readerOf } from './memberships.svelte.ts';
 import { hiddenContainersOf, sidebarOf, type SidebarCategory } from './order.ts';
 import { SidebarWrites } from './sidebar-writes.ts';
@@ -98,7 +99,7 @@ export class Workspace {
     hiddenContainersOf(this.categories, this.containers, this.sidebar, this.locale),
   );
   readonly regional = $derived<Regional>(
-    resolveRegional(this.settings, this.locale, browserTimeZone()),
+    resolveRegional(this.settings, this.locale, reactiveBrowserTimeZone()),
   );
   readonly #usersById = $derived<Record<string, User | undefined>>(
     Object.fromEntries(this.users.map((user) => [user.id, user])),

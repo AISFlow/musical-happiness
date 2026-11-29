@@ -1,5 +1,5 @@
 /** A small world and the stores over it, for the tests of the state. */
-import { afterEach } from 'vitest';
+import { afterEach, vi } from 'vitest';
 
 import { loadTemplates, seedWorld, type SeedTemplate } from '$lib/state/memory/seed.ts';
 import { ServerBackend } from '$lib/api/backend.ts';
@@ -136,4 +136,20 @@ export function serverBackend(basePath: string): ServerBackend {
   const backend = new ServerBackend(basePath);
   backend.enter(SERVER_WORKSPACE);
   return backend;
+}
+
+/** What the runtime says of itself, as it was before a test made the browser travel. */
+const RESOLVED_OPTIONS: (this: Intl.DateTimeFormat) => Intl.ResolvedDateTimeFormatOptions =
+  Reflect.get(Intl.DateTimeFormat.prototype, 'resolvedOptions');
+
+/**
+ * The browser says it is in `zone` from now on (`browserTimeZone()`), until the mocks are
+ * restored (`vi.restoreAllMocks()`); said again, the later wins.
+ */
+export function browserTravelsTo(zone: string): void {
+  vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+    this: Intl.DateTimeFormat,
+  ) {
+    return { ...RESOLVED_OPTIONS.call(this), timeZone: zone };
+  });
 }

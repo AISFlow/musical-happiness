@@ -11,14 +11,12 @@
  */
 import { SvelteMap } from 'svelte/reactivity';
 
-import { isTimeZone } from '../logic/regional.ts';
-import { browserTimeZone, setRegionalSettings } from '../regional.ts';
+import { deviceTimeZone, setRegionalSettings } from '../regional.ts';
 
 import type { Workspace } from './workspace.svelte.ts';
 
 /** The entry of the client's state that says the reader follows the device's time zone. */
 export const FOLLOWS_DEVICE = 'timeZoneFollowsDevice';
-const MAX_TIME_ZONE_LEN = 64;
 
 /**
  * Whether the reader follows the device, as last read or chosen here, for each workspace (one for
@@ -28,15 +26,6 @@ const MAX_TIME_ZONE_LEN = 64;
 const follows = new SvelteMap<Workspace, boolean>();
 /** Told once for each `Workspace`: what another device tells meanwhile is not told back. */
 const synced = new WeakSet<Workspace>();
-
-/** The device's zone where the server takes it: an IANA name of at most 64 letters. */
-function deviceZone(): string | undefined {
-  const zone = browserTimeZone().trim();
-  if (zone === '' || zone === 'auto' || zone.length > MAX_TIME_ZONE_LEN || !isTimeZone(zone)) {
-    return undefined;
-  }
-  return zone;
-}
 
 /** Whether the reader follows the device's time zone: chosen so, or never set. */
 export function followsDeviceTimeZone(workspace: Workspace): boolean {
@@ -56,7 +45,7 @@ export async function syncDeviceTimeZone(workspace: Workspace): Promise<boolean>
     const unset = workspace.settings.timeZone === 'auto';
     const following = unset || (await backend.screenState())[FOLLOWS_DEVICE] === '1';
     follows.set(workspace, following);
-    const zone = deviceZone();
+    const zone = deviceTimeZone();
     if (!following || zone === undefined || zone === workspace.settings.timeZone) return false;
     const saved = await backend.patchSettings({ timeZone: zone });
     if (unset) await backend.patchScreenState({ [FOLLOWS_DEVICE]: '1' });
@@ -77,7 +66,7 @@ export async function syncDeviceTimeZone(workspace: Workspace): Promise<boolean>
 export async function chooseTimeZone(workspace: Workspace, timeZone: string): Promise<void> {
   const before = follows.get(workspace) === true;
   const following = timeZone === 'auto';
-  const wanted = following ? (deviceZone() ?? 'auto') : timeZone;
+  const wanted = following ? (deviceTimeZone() ?? 'auto') : timeZone;
   follows.set(workspace, following);
   await workspace.changeSettings({ timeZone: wanted });
   if (workspace.settings.timeZone !== wanted) {

@@ -10,6 +10,7 @@
  */
 import {
   DEFAULT_REGIONAL_SETTINGS,
+  isTimeZone,
   resolveRegional,
   type Regional,
   type RegionalSettings,
@@ -18,6 +19,23 @@ import {
 /** The time zone the browser is set to, as an IANA name. */
 export function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/** The longest name of a time zone the server takes. */
+const MAX_TIME_ZONE_LENGTH = 64;
+
+/**
+ * The device's time zone as the server takes it (an IANA name of at most 64 characters
+ * that this runtime knows), or `undefined` where the browser says none such. What is
+ * told to the server of the device's zone (`X-Fvoci-Time-Zone`, the settings of who
+ * follows the device) is this, never the raw answer.
+ */
+export function deviceTimeZone(): string | undefined {
+  const zone = browserTimeZone().trim();
+  if (zone === '' || zone === 'auto' || zone.length > MAX_TIME_ZONE_LENGTH || !isTimeZone(zone)) {
+    return undefined;
+  }
+  return zone;
 }
 
 let settings: RegionalSettings = DEFAULT_REGIONAL_SETTINGS;

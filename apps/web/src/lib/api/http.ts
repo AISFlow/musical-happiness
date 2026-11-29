@@ -9,6 +9,7 @@
  * other mode writes `Origin: null`, which the server refuses (the contract's
  * preamble, "Requests that change something").
  */
+import { deviceTimeZone } from '../regional.ts';
 import {
   BackendError,
   ERROR_STATUSES,
@@ -25,6 +26,9 @@ export type ApiPath = keyof paths;
 
 /** The media type of the server's error answers (RFC 9457). */
 const PROBLEM = 'application/problem+json';
+
+/** The header that tells the server the time zone of the device (the contract's `X-Fvoci-Time-Zone`). */
+export const TIME_ZONE_HEADER = 'X-Fvoci-Time-Zone';
 
 /** The status an error answer is told by. One the boundary does not know is read as the server's own failure. */
 function errorStatus(status: number): ErrorStatus {
@@ -291,6 +295,11 @@ export class Http {
     // Every request but a reading one needs it; with it, a page of another
     // origin cannot make the browser send one (contract, "Requests that change something").
     if (method !== 'GET') headers['X-Requested-With'] = 'XMLHttpRequest';
+    // Where the reader's settings leave their time zone to the device, the server
+    // reckons the day of what it writes for them (a welcome board, a copy of a template)
+    // in this one: before they have set one, only the request can say.
+    const zone = deviceTimeZone();
+    if (zone !== undefined) headers[TIME_ZONE_HEADER] = zone;
     Object.assign(headers, options.headers);
     let body: string | Blob | undefined;
     if (options.bytes !== undefined) {

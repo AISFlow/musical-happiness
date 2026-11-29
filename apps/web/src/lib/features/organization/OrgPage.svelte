@@ -40,11 +40,22 @@
     homeHref: string;
     workspaceHref: (workspaceId: string) => string;
     onSsoSignIn: () => Promise<void>;
+    /** The address, with its origin, that leads the organization's people to its single sign-on. */
+    ssoSignInAddress?: string;
     /** What is shown of an organization this session does not open. */
     closed?: Snippet;
   }
 
-  let { admin, locale, meId, homeHref, workspaceHref, closed, onSsoSignIn }: Props = $props();
+  let {
+    admin,
+    locale,
+    meId,
+    homeHref,
+    workspaceHref,
+    closed,
+    onSsoSignIn,
+    ssoSignInAddress,
+  }: Props = $props();
 
   const REFUSALS: Record<OrgRefusal, () => string> = {
     name_taken: m.org_refused_name_taken,
@@ -129,6 +140,7 @@
         discard={() => admin.discardOidcPending()}
         endFormer={(createdAt: number) => admin.endOidcFormer(createdAt)}
         onTry={tryPending}
+        signInAddress={ssoSignInAddress}
       />
     {/key}
 
