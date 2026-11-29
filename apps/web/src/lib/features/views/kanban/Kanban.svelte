@@ -449,8 +449,13 @@
     <div data-testid="column-announcer" class="sr-only" aria-live="assertive" aria-atomic="true">
       {columnSort.announcement}
     </div>
+    <p data-testid="selection-status" class="sr-only" role="status">
+      {selectedIds.length > 0 && editable
+        ? m.bulk_selected_count({ count: selectedIds.length })
+        : ''}
+    </p>
     {#if selectedIds.length > 0 && editable}
-      <BulkBar {board} {view} {selection} />
+      <BulkBar {board} {view} {selection} liveCount={false} />
     {/if}
   </div>
 

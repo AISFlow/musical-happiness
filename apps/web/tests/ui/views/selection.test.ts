@@ -33,6 +33,14 @@ describe('the selection of a board', () => {
     selection.toggle('b');
     selection.extendTo('d');
     expect(selection.ids).toEqual(['a', 'c', 'b', 'd']);
+
+    // Once toggling empties the selection completely, the anchor resets as well.
+    const single = new Selection(() => ORDER);
+    single.toggle('a');
+    single.toggle('a');
+    expect(single.ids).toEqual([]);
+    single.extendTo('d');
+    expect(single.ids).toEqual(['d']);
   });
 
   it('from the menu of a card makes a plain press select, until nothing is selected', () => {

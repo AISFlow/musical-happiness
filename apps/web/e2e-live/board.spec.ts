@@ -77,7 +77,7 @@ test('a board of the server is listed and opens with its views, cards and member
 
   const column = (name: string) =>
     page.locator('[data-column]').filter({
-      has: page.locator('h3').filter({ hasText: new RegExp(`^\\s*${name}\\s*$`) }),
+      has: page.locator('h2').filter({ hasText: new RegExp(`^\\s*${name}\\s*$`) }),
     });
   await expect(column('To do').locator('[data-card]')).toHaveCount(2);
   await expect(column('Done').locator('[data-card]')).toHaveCount(1);
