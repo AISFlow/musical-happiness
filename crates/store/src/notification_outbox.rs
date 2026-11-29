@@ -128,7 +128,8 @@ impl Store {
 
     /// Tells the person of `event` at `now`: takes its row off the list and, in the
     /// same transaction, joins it to the line the person has of the same card or page
-    /// and kind, made within [`NotificationLimits::same_within_millis`] (unless that
+    /// and kind in the organization of `event` (never one of another), made within
+    /// [`NotificationLimits::same_within_millis`] (unless that
     /// line counted its doer's doing of its source already), which makes that line
     /// unread and brings it back into the inbox if it was put away, or makes a new line,
     /// unless its doer made [`NotificationLimits::most_made_by_one`] for the person
@@ -151,9 +152,12 @@ impl Store {
             if !take_off(scope, event).await? {
                 return Ok(Told::NotedAgain);
             }
+            // The line of the organization the row was noted in alone: a handle that
+            // reaches every organization joins no line of another to it.
             let mut sql = scope
                 .sql("SELECT org_id, id, doers, counted FROM notifications WHERE recipient_id = ");
             sql.bind(Id(&event.recipient_id))
+                .push_bind(" AND org_id = ", Id(&event.org_id))
                 .push_bind(" AND block_id = ", Id(&event.block_id))
                 .push_bind(" AND kind = ", event.kind.as_str())
                 .push_bind(
