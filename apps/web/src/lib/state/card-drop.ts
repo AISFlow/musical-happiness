@@ -204,8 +204,7 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
     () => undoCardDrop(board, plan, made),
     'moveCard',
   );
-  const checkpoint = board.workspace.undo.currentCheckpoint;
+  const step = board.workspace.undo.currentStep;
   await performing;
-  if (made.size > 0)
-    void nextCardNotices(board.workspace).say(board, [...made.values()], checkpoint);
+  if (made.size > 0) void nextCardNotices(board.workspace).say(board, [...made.values()], step);
 }

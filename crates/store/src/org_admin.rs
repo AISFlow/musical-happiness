@@ -901,6 +901,12 @@ async fn end_joining(
             .await?;
         crate::unit_reviews::forget_user_in_workspace_unjoined(scope, workspace_id, user_id)
             .await?;
+        // A guest again: their stars on the open boards they are not invited to go, as
+        // becoming one takes them. One who works there still reads those boards.
+        if joined.prior == Some(WorkspaceRole::Guest) {
+            crate::favorites::forget_user_in_workspace_unjoined(scope, workspace_id, user_id)
+                .await?;
+        }
     }
     Ok(())
 }

@@ -333,10 +333,10 @@ export async function setCardsProperty(
     },
     'changeProperty',
   );
-  const checkpoint = store.workspace.undo.currentCheckpoint;
+  const step = store.workspace.undo.currentStep;
   await performing;
   if (made.size > 0) {
-    void nextCardNotices(store.workspace).say(store, [...made.values()], checkpoint);
+    void nextCardNotices(store.workspace).say(store, [...made.values()], step);
   }
 }
 

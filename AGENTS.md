@@ -6,6 +6,7 @@ Storybook은 Cloudflare Workers Builds가 지어 올린다(Worker `fvoci-web-sto
 
 - Rust를 쓰거나 고칠 때: `rust-best-practices` (`.agents/skills/rust-best-practices/SKILL.md`), 리뷰할 때: `rust-review` (`.agents/skills/rust-review/SKILL.md`)
 - Svelte(`.svelte`, `.svelte.ts`)를 쓰거나 고칠 때: `svelte-code-writer` (`.agents/skills/svelte-code-writer/SKILL.md`), `svelte-core-bestpractices` (`.agents/skills/svelte-core-bestpractices/SKILL.md`)
+- 데이터베이스 스키마·마이그레이션·인덱스·RLS·쿼리(`crates/store/`)를 쓰거나 리뷰할 때: `supabase-postgres-best-practices` (`.agents/skills/supabase-postgres-best-practices/SKILL.md`), `postgres-database-migration` (`.agents/skills/postgres-database-migration/SKILL.md`). 단 이 저장소는 PostgreSQL ID `uuid`·SQLite ID `TEXT`, 시각 `BIGINT`(밀리초), 서버 계정 `fvoci` 하나(`NOBYPASSRLS`)와 `org_wall`(`(SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)`), `Scope`·`SqlFragment`, `schema/{postgres,sqlite}/`·`steps.rs`·`ORG_TABLES` 대칭을 따른다.
 
 ## 코드 찾기
 

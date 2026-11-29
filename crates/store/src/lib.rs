@@ -136,7 +136,7 @@ pub use audit::{AuditEntry, AuditPlace};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
-pub use board_ops::PreparedCardDuplicate;
+pub use board_ops::{MovedCards, PreparedCardDuplicate};
 pub use body_digest::body_digest;
 pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{

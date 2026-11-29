@@ -976,3 +976,70 @@ async fn purging_a_workspace_forgets_what_was_told_of_its_boards() {
     assert_eq!(events(store).await, [], "waiting outbox row is gone");
     test.teardown().await;
 }
+
+/// The worker's handle reaches every organization: a row of one is joined to a line of
+/// that organization alone, never to the line another (here the person's own space)
+/// keeps of the same card, kind and person, which stays as it was.
+#[tokio::test]
+async fn a_row_joins_no_line_of_another_organization() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let (board_id, writer, named) = board_and_two(store).await;
+    let mut block = card(&board_id, mentioning(&named));
+    store
+        .insert_block(&mut block, &writer)
+        .await
+        .expect("the card is written");
+    let event = events(store).await.remove(0);
+    let system = test.system();
+    // The person's own space, which SQLite keeps beside the organization as well.
+    let other_org = system
+        .texts_unchecked(&format!(
+            "SELECT CAST(id AS TEXT) FROM organizations WHERE owner_id = '{named}'"
+        ))
+        .await
+        .expect("read")
+        .remove(0);
+    let start = 10 * LIMITS.same_within_millis;
+    let theirs = new_id();
+    let (source, block_id, container) = (&event.source_id, &event.block_id, new_id());
+    let before = start - 1;
+    system
+        .for_org(&other_org)
+        .expect("an identifier")
+        .execute_unchecked(&format!(
+            "INSERT INTO notifications (id, org_id, recipient_id, kind, source_id, block_id, \
+             container_id, created_at, updated_at, times, doers, counted, read_at) VALUES \
+             ('{theirs}', '{other_org}', '{named}', 'mention', '{source}', '{block_id}', \
+             '{container}', {before}, {before}, 1, '[]', '[]', 0)"
+        ))
+        .await
+        .expect("a line of the other organization");
+
+    let id = made(system.tell_of(&event, start, LIMITS).await.expect("told"));
+    assert_ne!(id, theirs, "a line of its own organization");
+    let kept = system
+        .texts_unchecked(&format!(
+            "SELECT CAST(times AS TEXT) || ' ' || CAST(updated_at AS TEXT) || ' ' || \
+             CAST(org_id AS TEXT) FROM notifications WHERE id = '{theirs}'"
+        ))
+        .await
+        .expect("read");
+    assert_eq!(
+        kept,
+        [format!("1 {before} {other_org}")],
+        "theirs as it was"
+    );
+    let ours = system
+        .texts_unchecked(&format!(
+            "SELECT CAST(org_id AS TEXT) FROM notifications WHERE id = '{id}'"
+        ))
+        .await
+        .expect("read");
+    assert_eq!(
+        ours,
+        std::slice::from_ref(&event.org_id),
+        "in the organization of the row"
+    );
+    test.teardown().await;
+}

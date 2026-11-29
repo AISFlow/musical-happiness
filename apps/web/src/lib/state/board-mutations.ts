@@ -53,9 +53,9 @@ export async function changeBoardCard(
     cardWrites.keep(cardId, backward),
   );
   // The step is in place as soon as it is performed.
-  const checkpoint = store.workspace.undo.currentCheckpoint;
+  const step = store.workspace.undo.currentStep;
   await performing;
-  if (made) void nextCardNotices(store.workspace).say(store, [made], checkpoint);
+  if (made) void nextCardNotices(store.workspace).say(store, [made], step);
 }
 
 export function createBoardCard(

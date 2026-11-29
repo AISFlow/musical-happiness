@@ -96,8 +96,8 @@ export interface NextCardNotice {
   number: number | undefined;
   /** How many next cards the change made: more than one when several cards were moved at once. */
   count: number;
-  /** The step of the change in the history of undo (`UndoManager.currentCheckpoint`). */
-  checkpoint: number;
+  /** The step of the change in the history of undo (`UndoManager.currentStep`). */
+  step: number;
 }
 
 /** How long a notice is shown. */
@@ -114,8 +114,8 @@ export class NextCardNotices {
     this.#workspace = workspace;
   }
 
-  /** Says that the change at `checkpoint` made `made` on the board of `store`. */
-  async say(store: BoardStore, made: readonly MadeNext[], checkpoint: number): Promise<void> {
+  /** Says that the change at `step` made `made` on the board of `store`. */
+  async say(store: BoardStore, made: readonly MadeNext[], step: number): Promise<void> {
     const first = made[0];
     if (!first) return;
     let number: number | undefined;
@@ -131,7 +131,7 @@ export class NextCardNotices {
     }
     noticeCounter += 1;
     const id = noticeCounter;
-    this.notice = { id, number, count: made.length, checkpoint };
+    this.notice = { id, number, count: made.length, step };
     setTimeout(() => {
       this.dismiss(id);
     }, NOTICE_MS);
@@ -150,7 +150,7 @@ export class NextCardNotices {
     if (!notice) return;
     this.notice = undefined;
     const undo = this.#workspace.undo;
-    if (undo.canUndo && undo.currentCheckpoint === notice.checkpoint) {
+    if (undo.canUndo && undo.currentStep === notice.step) {
       await this.#workspace.undoLast();
     }
   }

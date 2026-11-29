@@ -5,7 +5,7 @@
  * away; a redo makes a next card anew. A drop into the column of done, and a
  * value set on several cards at once, are the same.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { cardProperty, cardRecurredTo, cardRecurrence } from '$lib/logic/wire.ts';
 import { nextCardNotices, setCardsProperty } from '$lib/state/index.ts';
@@ -158,5 +158,30 @@ describe('the next card of a card that repeats, on a board', () => {
     expect(board.card(card.id)?.title).toBe('Water the fern');
     // The next card, still called as the card was, stays.
     expect(await waters()).toHaveLength(1);
+  });
+
+  it('leaves the history alone once a later change came, in the same millisecond', async () => {
+    // A clock that stands still: the two changes share a checkpoint, and only their
+    // steps tell them apart (`UndoManager.currentStep`), as the notice must.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { board, card, waters, notices, workspace } = await chores();
+      await board.setCardProperty(card.id, STATUS, 'done');
+      await settle();
+      const firstStep = workspace.undo.currentStep;
+      const firstCheckpoint = workspace.undo.currentCheckpoint;
+      expect(notices.notice?.step).toBe(firstStep);
+
+      await board.changeCard(card.id, (each) => ({ ...each, title: 'Water the fern' }));
+      expect(workspace.undo.currentCheckpoint).toBe(firstCheckpoint);
+      expect(workspace.undo.currentStep).not.toBe(firstStep);
+
+      await notices.undo();
+      expect(notices.notice).toBeUndefined();
+      expect(board.card(card.id)?.title).toBe('Water the fern');
+      expect(await waters()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
