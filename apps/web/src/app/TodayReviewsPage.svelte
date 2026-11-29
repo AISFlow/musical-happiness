@@ -6,6 +6,8 @@
   import { untrack } from 'svelte';
 
   import TodayReviewsView from '$lib/features/course/TodayReviewsView.svelte';
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { todayReviews, type TodayReviewItem, type Workspace } from '$lib/state/index.ts';
 
   import NotFound from './NotFound.svelte';
@@ -17,6 +19,8 @@
   }
 
   let { workspace, router }: Props = $props();
+
+  nameWindow(() => [m.today_reviews_title()]);
 
   const workspaceId = $derived(workspace.info?.id);
   const store = $derived(

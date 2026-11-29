@@ -17,6 +17,7 @@
   import { setViewedFileSource } from '$lib/components/file-viewer/viewing.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pane } from '$lib/layout/room.svelte.ts';
+  import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { ContainerKind } from '$lib/logic/wire.ts';
   import { fileSourceOf } from '$lib/state/file-source.ts';
   import { isBackendError, Workspace, type Backend } from '$lib/state/index.ts';
@@ -54,6 +55,7 @@
           ? m.course_untitled()
           : m['Sidebar.untitled-board']()),
   );
+  nameWindow(() => [container ? containerTitle : undefined]);
 
   $effect(() => {
     const containerId = sharedContainerId;

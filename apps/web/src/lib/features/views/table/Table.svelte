@@ -356,8 +356,13 @@
     {columnSort.announcement}
   </div>
   <div class="sr-only" role="status" data-testid="table-status">{table.said}</div>
+  <p data-testid="selection-status" class="sr-only" role="status">
+    {selection.ids.length > 0 && table.canEdit
+      ? m.bulk_selected_count({ count: selection.ids.length })
+      : ''}
+  </p>
   {#if selection.ids.length > 0 && table.canEdit}
-    <BulkBar {board} {view} {selection} onLeave={backToGrid} />
+    <BulkBar {board} {view} {selection} liveCount={false} onLeave={backToGrid} />
   {/if}
 </div>
 

@@ -196,7 +196,7 @@
       {:else if hasParent}
         <CardParentBar {board} card={summary} {onOpenCard} />
       {/if}
-      <CardTitle {board} card={summary} autofocus={blank}>
+      <CardTitle {board} card={summary} autofocus={blank} dialogTitle>
         {#snippet meta()}
           {#if !summary.fields.isTemplate && !hasParent}
             <CardParentBar {board} card={summary} {onOpenCard} />

@@ -36,6 +36,7 @@
   import { tick } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import {
     isBackendError,
     type LoginOptions,
@@ -143,6 +144,7 @@
   const terms = new TermsAgreement(() => legalOf?.());
 
   let mode = $state<'signIn' | 'register'>('signIn');
+  nameWindow(() => [mode === 'signIn' ? m.account_sign_in_title() : m.account_register_title()]);
   let login = $state('');
   let organizationName = $state('');
   /** The new account starts an organization, named `organizationName`; on its own otherwise. */

@@ -80,6 +80,9 @@
   const card = $derived(board.openCard?.cardId === cardId ? board.openCard : undefined);
   const frame = $derived(cardFrame(page.stage, display.resolved.cardOpen));
   const title = $derived(card?.summary?.title || m['KanbanCard.untitled']());
+  const hasVisibleTitle = $derived(
+    card !== undefined && !card.missing && card.summary !== undefined && !board.canEdit,
+  );
 
   let content = $state<HTMLElement | null>(null);
   /** The card that was shown last, to give the focus back to where it was opened from. */
@@ -194,7 +197,9 @@
     onCloseAutoFocus={focusOnClose}
     onInteractOutside={keepOverNotice}
   >
-    <Dialog.Title class="sr-only">{title}</Dialog.Title>
+    {#if !hasVisibleTitle}
+      <Dialog.Title class="sr-only">{title}</Dialog.Title>
+    {/if}
     <Dialog.Description class="sr-only">
       {m.card_location({ board: board.board?.title ?? '', view: view?.title ?? '' })}
     </Dialog.Description>
