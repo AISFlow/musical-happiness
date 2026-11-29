@@ -282,6 +282,7 @@ services:
       # The AI assistant: the operator's Anthropic key, for organizations that turn it
       # on without a key of their own (empty: only their own keys).
       FVOCI_ANTHROPIC_API_KEY_FILE: ${FVOCI_ANTHROPIC_API_KEY:+/run/secrets/anthropic_api_key}
+      FVOCI_ANTHROPIC_API_URL:
       FVOCI_ANTHROPIC_DEFAULT_MODEL:
       FVOCI_AI_REQUESTS_PER_USER_HOUR:
       FVOCI_AI_REQUESTS_PER_ORG_HOUR:

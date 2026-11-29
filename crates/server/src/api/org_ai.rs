@@ -12,11 +12,27 @@ use super::contract::tag;
 use super::org::OrgAdmin;
 use super::{ApiResult, decode_object, json_response};
 use crate::app::App;
+use crate::error::AppError;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_org_ai, handle_put_org_ai))
         .routes(routes!(handle_test_org_ai))
+}
+
+/// Decodes a body that may carry a key: what is wrong with it is said without it.
+///
+/// The decoder's own words repeat what they could not take (`invalid type: string
+/// "sk-ant-…", expected a boolean`, or an unknown member by its name), and a key may be
+/// put anywhere in a body by mistake: they are said neither in the answer nor in the
+/// log.
+///
+/// # Errors
+///
+/// Returns a bad request, the same for every body that is not what `T` takes.
+fn decode_keyed<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, AppError> {
+    decode_object(body)
+        .map_err(|_| AppError::bad_request("the request body is not what this operation takes"))
 }
 
 /// The AI assistant of an organization
@@ -57,7 +73,7 @@ async fn handle_get_org_ai(org: OrgAdmin) -> ApiResult {
     responses((status = 200, description = "The settings as stored.", body = OrgAiSettingsView)),
 )]
 async fn handle_put_org_ai(org: OrgAdmin, body: Bytes) -> ApiResult {
-    let change: OrgAiSettingsChange = decode_object(&body)?;
+    let change: OrgAiSettingsChange = decode_keyed(&body)?;
     let settings = org
         .app
         .put_org_ai_settings(&org.org_id, &org.session.user_id, &change)
@@ -86,7 +102,7 @@ async fn handle_test_org_ai(org: OrgAdmin, body: Bytes) -> ApiResult {
     let request: OrgAiTestRequest = if body.is_empty() {
         OrgAiTestRequest::default()
     } else {
-        decode_object(&body)?
+        decode_keyed(&body)?
     };
     let result = org
         .app

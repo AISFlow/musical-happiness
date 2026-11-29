@@ -18,7 +18,7 @@ use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};
 use tokio::time::Instant;
 
 use super::App;
-use crate::ai::{Answering, Ask, Failure, Finished, Piece};
+use crate::ai::{Answering, Ask, CUT_SHORT, Failure, Finished, Piece};
 use crate::config::ai::ApiKey;
 use crate::error::{AppError, OrMissing as _, Reason};
 use crate::permissions::ContainerPermission;
@@ -371,6 +371,9 @@ impl App {
 pub enum Suggesting {
     /// Text that follows what came before.
     Text(String),
+    /// The provider is still there, while the model thinks or between pieces: a stream
+    /// passes it on, so that a proxy in front does not take the quiet for an end.
+    Ping,
     /// The suggestion, whole.
     Done(AiAssistResult),
 }
@@ -398,6 +401,7 @@ impl Assisting {
                 self.result.push_str(&text);
                 Ok(Some(Suggesting::Text(text)))
             }
+            Ok(Some(Piece::Ping)) => Ok(Some(Suggesting::Ping)),
             Ok(Some(Piece::Done(finished))) => Ok(Some(Suggesting::Done(self.result_of(finished)))),
             Ok(None) => Ok(None),
             Err(failure) => Err(ai_failure(&failure)),
@@ -415,7 +419,7 @@ impl Assisting {
                 return Ok(result);
             }
         }
-        Err(ai_failure(&Failure::Broken("stream_cut_short".to_owned())))
+        Err(ai_failure(&Failure::Broken(CUT_SHORT.to_owned())))
     }
 
     fn result_of(&self, finished: Finished) -> AiAssistResult {
@@ -430,6 +434,7 @@ impl Assisting {
             result: self.result.trim().to_owned(),
             model: finished.model.unwrap_or_else(|| self.model.clone()),
             usage,
+            truncated: finished.truncated,
         }
     }
 }

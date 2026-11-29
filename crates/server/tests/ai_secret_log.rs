@@ -169,6 +169,20 @@ async fn use_both_keys(session: &mut Session, fake: &FakeAnthropic, org_id: &str
     let not_a_key = json!({"apiKey": format!("{ORG_KEY} x")});
     let refused = session.ask(put.clone(), &settings, &not_a_key).await;
     assert_eq!(refused.0, StatusCode::BAD_REQUEST, "{}", refused.1);
+    // A key where another member's value goes, or as the name of a member: the
+    // decoder's words would repeat it.
+    for (method, path, misplaced) in [
+        (&put, &settings, json!({"enabled": ORG_KEY})),
+        (
+            &put,
+            &settings,
+            json!({"enabled": true, "clearApiKey": ORG_KEY}),
+        ),
+        (&post, &test, json!({ ORG_KEY: true })),
+    ] {
+        let refused = session.ask(method.clone(), path, &misplaced).await;
+        assert_eq!(refused.0, StatusCode::BAD_REQUEST, "{}", refused.1);
+    }
     let board = json!({"title": "계획", "visibility": "private"});
     let board_id = id_in(
         &session

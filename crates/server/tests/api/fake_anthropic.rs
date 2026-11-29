@@ -3,10 +3,12 @@
 //! `message_stop`), and a model looked up to try a key. It counts and keeps every
 //! request it is sent, with the headers the assistant sets, so that a test can say that
 //! nothing was sent, or what was. A test can make it refuse a key, answer a status,
-//! decline to answer, or break off.
+//! decline to answer, stop at its length, break off, or fall silent; it counts the
+//! silent answers whose connection was closed.
 #![allow(dead_code, reason = "each test uses some of the controls")]
 
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -14,6 +16,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::State as Shared;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt as _;
 use fvoci_server::config::ai::AiSettings;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -41,6 +44,10 @@ pub(crate) enum Mode {
     Refuse,
     /// With a stream that ends in an error event after the first delta.
     BreakOff,
+    /// With a stream that stops at its length (`stop_reason: max_tokens`).
+    Cut,
+    /// With a stream that says nothing more after the first delta, and is never over.
+    Stall,
     /// With this status and an error body.
     Status(u16),
 }
@@ -62,6 +69,8 @@ struct State {
     recorded: Mutex<Vec<Recorded>>,
     mode: Mutex<Mode>,
     rejected_keys: Mutex<Vec<String>>,
+    /// How many silent answers ([`Mode::Stall`]) were let go: their connection closed.
+    stalls_ended: AtomicUsize,
 }
 
 /// The fake, listening on a port of the loopback interface.
@@ -135,6 +144,12 @@ impl FakeAnthropic {
             .push(key.to_owned());
     }
 
+    /// How many silent answers ([`Mode::Stall`]) ended: the assistant closed their
+    /// connection.
+    pub(crate) fn stalls_ended(&self) -> usize {
+        self.state.stalls_ended.load(Ordering::SeqCst)
+    }
+
     pub(crate) fn stop(self) {
         self.serving.abort();
     }
@@ -192,8 +207,37 @@ async fn answer(
     let mode = *state.mode.lock().expect("the fake's lock");
     match mode {
         Mode::Status(status) => error(status, "api_error"),
-        Mode::Answer | Mode::Refuse | Mode::BreakOff => stream(mode),
+        Mode::Stall => stalled(&state),
+        Mode::Answer | Mode::Refuse | Mode::BreakOff | Mode::Cut => stream(mode),
     }
+}
+
+/// Counts a silent answer as ended when it is dropped: the server drops the body of an
+/// answer whose connection closed.
+struct Ending(Arc<State>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.stalls_ended.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// The beginning of an answer, its first delta, and then nothing, until the connection
+/// is closed.
+fn stalled(state: &Arc<State>) -> Response {
+    let ending = Ending(Arc::clone(state));
+    let events = [beginning(), vec![delta(DELTAS[0])]].concat();
+    let chunks = futures_util::stream::iter(events)
+        .chain(futures_util::stream::pending())
+        .map(move |chunk| {
+            let _held = &ending;
+            Ok::<_, Infallible>(chunk)
+        });
+    (
+        [("content-type", "text/event-stream")],
+        Body::from_stream(chunks),
+    )
+        .into_response()
 }
 
 fn error(status: u16, kind: &str) -> Response {
@@ -217,9 +261,9 @@ fn delta(text: &str) -> Bytes {
     )
 }
 
-/// The events of an answer, each a chunk of its own.
-fn stream(mode: Mode) -> Response {
-    let mut events = vec![
+/// The events that begin every answer: the message, its block of text, and a ping.
+fn beginning() -> Vec<Bytes> {
+    vec![
         event(
             "message_start",
             &json!({"type": "message_start", "message": {
@@ -233,8 +277,13 @@ fn stream(mode: Mode) -> Response {
                     "content_block": {"type": "text", "text": ""}}),
         ),
         event("ping", &json!({"type": "ping"})),
-        delta(DELTAS[0]),
-    ];
+    ]
+}
+
+/// The events of an answer, each a chunk of its own.
+fn stream(mode: Mode) -> Response {
+    let mut events = beginning();
+    events.push(delta(DELTAS[0]));
     if mode == Mode::BreakOff {
         events.push(event(
             "error",
@@ -242,10 +291,10 @@ fn stream(mode: Mode) -> Response {
         ));
     } else {
         events.push(delta(DELTAS[1]));
-        let stop_reason = if mode == Mode::Refuse {
-            "refusal"
-        } else {
-            "end_turn"
+        let stop_reason = match mode {
+            Mode::Refuse => "refusal",
+            Mode::Cut => "max_tokens",
+            _ => "end_turn",
         };
         events.extend([
             event(

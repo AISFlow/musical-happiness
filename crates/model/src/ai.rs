@@ -33,8 +33,12 @@ pub const AI_MAX_LANGUAGE_CHARS: usize = 35;
 /// the model at most; a longer body is cut there. About 15,000 tokens of English text.
 pub const AI_MAX_CONTEXT_CHARS: usize = 60_000;
 
-/// The most tokens the model may answer with.
-pub const AI_MAX_OUTPUT_TOKENS: u32 = 4096;
+/// The most tokens the model may answer with. A rewrite of the longest body sent
+/// ([`AI_MAX_CONTEXT_CHARS`], about 15,000 tokens of English and more of Korean) takes
+/// about as many as it, and a model that thinks before it answers spends of the same
+/// count: 4,096 cut such rewrites short. An answer that reaches it says so
+/// ([`AiAssistResult::truncated`]). Only what is written is billed.
+pub const AI_MAX_OUTPUT_TOKENS: u32 = 16_384;
 
 /// Whether `text` is the name of a model as the Anthropic API takes it: lower-case
 /// letters, digits, `-`, `.` and `_`, beginning with a letter, up to
@@ -406,6 +410,10 @@ pub struct AiAssistResult {
     pub model: String,
     /// How many tokens it took, if the provider said.
     pub usage: Option<AiUsage>,
+    /// The answer stopped at its length limit ([`AI_MAX_OUTPUT_TOKENS`], or the model's
+    /// context): what came is a beginning. A rewrite cut short is not to be put in place
+    /// of the body.
+    pub truncated: bool,
 }
 
 #[cfg(test)]

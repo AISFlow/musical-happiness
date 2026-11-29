@@ -2594,7 +2594,9 @@ export interface paths {
          *
          *     With `Accept: text/event-stream` the answer streams as server-sent events: `delta`
          *     events whose data is `{"text": …}`, the text that follows, then one `done` event
-         *     whose data is the `AiAssistResult`; a stream that breaks off ends with an `error`
+         *     whose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its
+         *     length limit: a beginning, and no rewrite to put in place of the body). While the
+         *     model thinks, a comment (`: ping`) comes every few seconds. A stream that breaks off ends with an `error`
          *     event whose data is `{"status": …, "reason": …}` (`ai_unavailable`, `ai_refused`),
          *     and what came before it is not to be used. Otherwise the answer is the
          *     `AiAssistResult` as JSON, once it is whole.
@@ -7453,6 +7455,12 @@ export interface components {
             model: string;
             /** @description The suggestion, as text (Markdown for a checklist). */
             result: string;
+            /**
+             * @description The answer stopped at its length limit (`AI_MAX_OUTPUT_TOKENS`, or the model's
+             *     context): what came is a beginning. A rewrite cut short is not to be put in place
+             *     of the body.
+             */
+            truncated: boolean;
             usage: components["schemas"]["AiUsage"] | null;
         };
         /**

@@ -9,7 +9,9 @@
   one who may edit also has it improved or made a checklist of. The answer
   is shown as it is written, and can be stopped. A suggestion changes nothing:
   it is copied, or, by one who may edit, put at the end of the body
-  (`insert`), as their own change. The panel says what is sent, and to whom.
+  (`insert`), as their own change. An answer cut short at its length limit
+  says so; a rewrite cut short is copied, never put in the body. The panel
+  says what is sent, and to whom.
 -->
 <script lang="ts">
   import CopyIcon from '@lucide/svelte/icons/copy';
@@ -60,6 +62,8 @@
   /** What has come of the answer so far. */
   let text = $state('');
   let suggestion = $state.raw<AiSuggestion>();
+  /** What the answer being shown was asked for. */
+  let answered = $state<AiAction>();
   let problem = $state('');
   let notice = $state('');
   /** The request being answered; aborted by "Stop", by closing the panel, and by going away. */
@@ -73,10 +77,15 @@
   // Going away stops what is being written. Another card or page is another of these (`{#key}`).
   onDestroy(stop);
 
+  /** A rewrite cut short would put half a body after the whole one. */
+  const cutRewrite = $derived(suggestion?.truncated === true && answered === 'improve');
+  const insertable = $derived(canEdit && insert !== undefined && !cutRewrite);
+
   async function ask(action: AiAction): Promise<void> {
     stop();
     const control = new AbortController();
     asking = control;
+    answered = action;
     text = '';
     suggestion = undefined;
     problem = '';
@@ -117,8 +126,13 @@
     if (!suggestion || !insert) return;
     notice = '';
     problem = '';
-    if (await insert(suggestion.result)) notice = m.ai_assist_inserted();
-    else problem = m.ai_assist_insert_failed();
+    try {
+      if (await insert(suggestion.result)) notice = m.ai_assist_inserted();
+      else problem = m.ai_assist_insert_failed();
+    } catch {
+      // The editor's code did not load, or the editor went away meanwhile.
+      problem = m.ai_assist_insert_failed();
+    }
   }
 </script>
 
@@ -211,7 +225,7 @@
               <CopyIcon class="size-3.5" aria-hidden="true" />
               {m.ai_assist_copy()}
             </Button>
-            {#if canEdit && insert}
+            {#if insertable}
               <Button
                 variant="outline"
                 size="sm"
@@ -229,6 +243,12 @@
               </span>
             {/if}
           </div>
+          {#if suggestion.truncated}
+            <p class="text-xs text-muted-foreground" data-testid="ai-assist-truncated">
+              {m.ai_assist_truncated()}
+              {#if cutRewrite && canEdit}{m.ai_assist_truncated_rewrite()}{/if}
+            </p>
+          {/if}
         {/if}
         {#if problem}
           <p class="text-sm text-destructive" role="alert" data-testid="ai-assist-problem">

@@ -33,6 +33,13 @@ const FALLBACK_MODELS: [&str; 5] = [
 /// How long trying a key may take: it asks for one model and reads a small answer.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// The kind of a stream that ended before the message was over.
+pub(crate) const CUT_SHORT: &str = "stream_cut_short";
+
+/// The reasons a message stops at a length, its own or the model's context: what came
+/// is a beginning.
+const STOPPED_AT_A_LENGTH: [&str; 2] = ["max_tokens", "model_context_window_exceeded"];
+
 /// Why the provider gave no answer, or not a whole one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Failure {
@@ -106,12 +113,14 @@ impl Anthropic {
         })
     }
 
-    /// The headers every request carries: the key and the version. The key is the one
-    /// place its text is reached (`ApiKey::expose`); no request is ever written to the
-    /// log, nor its headers (`tests/ai_secret_log.rs` reads the log at every level).
+    /// The headers every request carries: the key and the version. The key goes as a
+    /// value marked sensitive (`ApiKey::header`): `Debug` of the request does not show
+    /// it, and HTTP/2 does not keep it in its table of headers. No request is ever
+    /// written to the log, nor its headers (`tests/ai_secret_log.rs` reads the log at
+    /// every level).
     fn authorized(request: reqwest::RequestBuilder, key: &ApiKey) -> reqwest::RequestBuilder {
         request
-            .header("x-api-key", key.expose())
+            .header("x-api-key", key.header())
             .header("anthropic-version", API_VERSION)
     }
 
@@ -177,6 +186,8 @@ impl Anthropic {
 pub(crate) enum Piece {
     /// Text that follows what came before.
     Text(String),
+    /// The provider says it is still there, while the model thinks or between pieces.
+    Ping,
     /// The answer is whole.
     Done(Finished),
 }
@@ -190,6 +201,8 @@ pub(crate) struct Finished {
     pub(crate) input_tokens: Option<u64>,
     /// The tokens of the answer.
     pub(crate) output_tokens: Option<u64>,
+    /// The answer stopped at a length (`max_tokens`, or the model's context).
+    pub(crate) truncated: bool,
 }
 
 /// An answer that is streamed: read piece by piece with [`Answering::next`].
@@ -239,6 +252,7 @@ impl Answering {
                     self.finished.input_tokens = input_tokens;
                 }
                 StreamEvent::Text(text) => return Ok(Some(Piece::Text(text))),
+                StreamEvent::Ping => return Ok(Some(Piece::Ping)),
                 StreamEvent::Delta {
                     stop_reason,
                     output_tokens,
@@ -248,9 +262,12 @@ impl Answering {
                 }
                 StreamEvent::Stopped => {
                     self.over = true;
-                    if self.stop_reason.as_deref() == Some("refusal") {
+                    let stop_reason = self.stop_reason.as_deref();
+                    if stop_reason == Some("refusal") {
                         return Err(Failure::Refused);
                     }
+                    self.finished.truncated =
+                        stop_reason.is_some_and(|reason| STOPPED_AT_A_LENGTH.contains(&reason));
                     return Ok(Some(Piece::Done(self.finished.clone())));
                 }
                 StreamEvent::Failed(kind) => {
@@ -267,7 +284,7 @@ impl Answering {
             Ok(Some(chunk)) => chunk,
             Ok(None) => {
                 self.over = true;
-                return Err(Failure::Broken("stream_cut_short".to_owned()));
+                return Err(Failure::Broken(CUT_SHORT.to_owned()));
             }
             Err(_) => {
                 self.over = true;

@@ -11,6 +11,8 @@ use fvoci_model::{
 use fvoci_server::config::Configuration;
 use fvoci_server::config::ai::AiSettings;
 use fvoci_store::{ApiKeyChange, OrgAiChange};
+use std::time::Duration;
+
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -155,12 +157,16 @@ pub(crate) async fn set(client: &Client, org_id: &str, change: &Value) -> OrgAiS
         .ok_json()
 }
 
-/// The events of a stream: each name with its data.
+/// The events of a stream: each name with its data. A comment (`: ping`) is no event.
 fn events_of(response: &ApiResponse) -> Vec<(String, Value)> {
-    response
-        .text()
-        .split("\n\n")
+    events_in(&response.text())
+}
+
+/// The events of the text of a stream.
+fn events_in(text: &str) -> Vec<(String, Value)> {
+    text.split("\n\n")
         .filter(|block| !block.trim().is_empty())
+        .filter(|block| !block.lines().all(|line| line.starts_with(':')))
         .map(|block| {
             let name = block
                 .lines()
@@ -398,6 +404,21 @@ async fn the_answer_streams_as_events_and_a_stream_that_breaks_off_says_so() {
     assert_eq!(events[1].1, json!({"text": DELTAS[1]}));
     assert_eq!(events[2].1["result"], the_answer());
     assert_eq!(events[2].1["model"], ANSWERING_MODEL);
+    assert_eq!(events[2].1["truncated"], false);
+    assert!(
+        streamed.text().starts_with(": ping\n\n"),
+        "the provider's ping is passed on, before the first piece: {}",
+        streamed.text()
+    );
+
+    // An answer that stopped at its length is done, and says it is a beginning.
+    fake.set_mode(Mode::Cut);
+    let events = events_of(&assist_streamed(admin, &card, "improve").await);
+    let (name, done) = events.last().expect("an event");
+    assert_eq!((name.as_str(), &done["truncated"]), ("done", &json!(true)));
+    assert_eq!(done["result"], the_answer());
+    let whole: AiAssistResult = assist(admin, &card, "improve").await.ok_json();
+    assert!(whole.truncated, "{whole:?}");
 
     fake.set_mode(Mode::BreakOff);
     let broken = assist_streamed(admin, &card, "improve").await;
@@ -433,6 +454,70 @@ async fn the_answer_streams_as_events_and_a_stream_that_breaks_off_says_so() {
         assert_eq!(failed.error_reason(), "ai_unavailable", "{status}");
         assert!(!failed.text().contains("what the fake says"));
     }
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+#[tokio::test]
+async fn a_provider_that_falls_silent_is_not_waited_for() {
+    let fake = FakeAnthropic::start().await;
+    let (ts, org_id) = server_with(AiSettings {
+        timeout: Duration::from_millis(300),
+        ..fake.settings()
+    })
+    .await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let card = a_card(admin, ROOT_WS).await;
+    fake.set_mode(Mode::Stall);
+    let whole = assist(admin, &card, "summarize").await;
+    whole.check_status(StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(whole.error_reason(), "ai_unavailable");
+    let streamed = assist_streamed(admin, &card, "summarize").await;
+    streamed.check_ok();
+    let events = events_of(&streamed);
+    let names: Vec<&str> = events.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["delta", "error"], "{}", streamed.text());
+    assert_eq!(
+        events[1].1,
+        json!({"status": 503, "reason": "ai_unavailable"})
+    );
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+#[tokio::test]
+async fn a_reader_who_goes_away_closes_the_request_to_the_provider() {
+    let fake = FakeAnthropic::start().await;
+    // A silence of a minute is waited for: only the reader's going away ends this one.
+    let (ts, org_id) = server_with(fake.settings()).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let card = a_card(admin, ROOT_WS).await;
+    fake.set_mode(Mode::Stall);
+    let mut streamed = admin
+        .request(Method::POST, &format!("{}/ai/assist", card.ws))
+        .header("accept", "text/event-stream")
+        .json(&asked(&card, "summarize"))
+        .send()
+        .await
+        .expect("an answer");
+    assert_eq!(streamed.status(), StatusCode::OK);
+    let mut text = String::new();
+    while !text.contains("event: delta") {
+        let chunk = streamed.chunk().await.expect("a chunk").expect("more");
+        text.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    assert_eq!(events_in(&text)[0].1, json!({"text": DELTAS[0]}));
+    assert_eq!(fake.stalls_ended(), 0, "the provider is still asked");
+    drop(streamed);
+    let ended = tokio::time::timeout(Duration::from_secs(10), async {
+        while fake.stalls_ended() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the request to the provider was closed");
     ts.stop().await.expect("the server stops");
     fake.stop();
 }

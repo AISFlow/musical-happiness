@@ -20,11 +20,15 @@ afterEach(cleanup);
 
 const TARGET = { kind: 'card', boardId: 'b1', cardId: 'c1' } as const;
 
-/** An assistant that answers each ask with `pieces`, one by one, or refuses with `refusal` after them. */
+/**
+ * An assistant that answers each ask with `pieces`, one by one, or refuses
+ * with `refusal` after them; `truncated` says the answer stopped at its length.
+ */
 function assistantOf(
   available: boolean,
   pieces: string[] = ['- [ ] 배포 ', '준비'],
   refusal?: BackendError,
+  truncated = false,
 ): Assistant & { asks: AiAsk[] } {
   const asks: AiAsk[] = [];
   return {
@@ -34,7 +38,7 @@ function assistantOf(
       asks.push(ask);
       for (const piece of pieces) onText(piece);
       if (refusal) return Promise.reject(refusal);
-      return Promise.resolve({ result: pieces.join(''), model: 'claude-opus-5-5' });
+      return Promise.resolve({ result: pieces.join(''), model: 'claude-opus-5-5', truncated });
     },
   };
 }
@@ -107,6 +111,48 @@ describe('the AI assistant of a card or a page', () => {
     expect(screen.queryByTestId('ai-assist-result')).toBeNull();
     expect(screen.queryByTestId('ai-assist-copy')).toBeNull();
     expect(screen.queryByTestId('ai-assist-insert')).toBeNull();
+  });
+
+  it('says an answer was cut short, and copies a rewrite cut short but never puts it in the body', async () => {
+    const assistant = assistantOf(true, ['고친 본문의 앞'], undefined, true);
+    render(AiAssist, {
+      props: {
+        assistant,
+        workspaceId: 'w1',
+        target: TARGET,
+        canEdit: true,
+        insert: () => Promise.resolve(true),
+      },
+    });
+    await open();
+    await fireEvent.click(screen.getByTestId('ai-assist-improve'));
+    expect(await screen.findByTestId('ai-assist-truncated')).toHaveTextContent(
+      /length limit.*not put in the body/,
+    );
+    expect(screen.getByTestId('ai-assist-copy')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-assist-insert')).toBeNull();
+
+    // A checklist cut short is a list of fewer tasks: it may still go in the body.
+    await fireEvent.click(screen.getByTestId('ai-assist-checklist'));
+    await screen.findByTestId('ai-assist-insert');
+    expect(screen.getByTestId('ai-assist-truncated')).not.toHaveTextContent(/not put/);
+  });
+
+  it('says so when the suggestion could not be put in the body', async () => {
+    const assistant = assistantOf(true);
+    render(AiAssist, {
+      props: {
+        assistant,
+        workspaceId: 'w1',
+        target: TARGET,
+        canEdit: true,
+        insert: () => Promise.reject(new Error('the editor did not load')),
+      },
+    });
+    await open();
+    await fireEvent.click(screen.getByTestId('ai-assist-summarize'));
+    await fireEvent.click(await screen.findByTestId('ai-assist-insert'));
+    expect(await screen.findByTestId('ai-assist-problem')).toHaveTextContent(/Copy the suggestion/);
   });
 
   it('says what the organization has to do where it has no key', async () => {

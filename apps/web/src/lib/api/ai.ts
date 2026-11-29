@@ -88,7 +88,11 @@ function statusOf(value: unknown): ErrorStatus {
 function suggestionOf(value: unknown): AiSuggestion {
   if (!isRecord(value) || typeof value.result !== 'string')
     throw new BackendError(503, { reason: 'ai_unavailable' });
-  return { result: value.result, model: typeof value.model === 'string' ? value.model : '' };
+  return {
+    result: value.result,
+    model: typeof value.model === 'string' ? value.model : '',
+    truncated: value.truncated === true,
+  };
 }
 
 /** What a request about `ask` sends. */

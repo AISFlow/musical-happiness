@@ -23,6 +23,8 @@ pub(crate) enum StreamEvent {
     },
     /// Text of the answer, following what came before.
     Text(String),
+    /// The API is still there: it sends one every few seconds while nothing else comes.
+    Ping,
     /// The answer ended, or will: why, and its tokens so far.
     Delta {
         /// `end_turn`, `max_tokens`, `refusal`, …
@@ -75,7 +77,7 @@ impl Splitter {
 }
 
 /// The event of one block of `field: value` lines; `None` for one the assistant does
-/// not need (a ping, the start and end of a content block, a comment).
+/// not need (the start and end of a content block, thinking, a comment).
 fn event_of(block: &str) -> Result<Option<StreamEvent>, Malformed> {
     let mut data = String::new();
     for line in block.lines() {
@@ -110,6 +112,7 @@ fn read(value: &Value) -> Option<StreamEvent> {
             output_tokens: count_at("/usage/output_tokens"),
         }),
         "message_stop" => Some(StreamEvent::Stopped),
+        "ping" => Some(StreamEvent::Ping),
         "error" => Some(StreamEvent::Failed(error_kind(text_at("/error/type")))),
         _ => None,
     }
@@ -156,6 +159,7 @@ mod tests {
                 model: Some("claude-opus-5-5".to_owned()),
                 input_tokens: Some(42),
             },
+            StreamEvent::Ping,
             StreamEvent::Text("요약: ".to_owned()),
             StreamEvent::Text("done".to_owned()),
             StreamEvent::Delta {

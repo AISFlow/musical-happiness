@@ -27,6 +27,11 @@ use crate::error::AppError;
 /// The media type of a stream of server-sent events.
 const EVENT_STREAM: &str = "text/event-stream";
 
+/// A comment of a stream, passed on for each ping of the provider: no event to a
+/// client, but bytes that tell a proxy in front the stream is still there while the
+/// model thinks.
+const PING: &[u8] = b": ping\n\n";
+
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_ai_status))
@@ -72,7 +77,9 @@ async fn handle_get_ai_status(InShared(ws): InShared) -> ApiResult {
 ///
 /// With `Accept: text/event-stream` the answer streams as server-sent events: `delta`
 /// events whose data is `{"text": …}`, the text that follows, then one `done` event
-/// whose data is the `AiAssistResult`; a stream that breaks off ends with an `error`
+/// whose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its
+/// length limit: a beginning, and no rewrite to put in place of the body). While the
+/// model thinks, a comment (`: ping`) comes every few seconds. A stream that breaks off ends with an `error`
 /// event whose data is `{"status": …, "reason": …}` (`ai_unavailable`, `ai_refused`),
 /// and what came before it is not to be used. Otherwise the answer is the
 /// `AiAssistResult` as JSON, once it is whole.
@@ -144,6 +151,7 @@ fn event_stream(assisting: Assisting) -> Response {
             Ok(Some(Suggesting::Text(text))) => {
                 (event("delta", &json!({ "text": text })), Some(assisting))
             }
+            Ok(Some(Suggesting::Ping)) => (Bytes::from_static(PING), Some(assisting)),
             Ok(Some(Suggesting::Done(result))) => (done_event(&result), None),
             Ok(None) => return None,
             Err(error) => (error_event(&error), None),

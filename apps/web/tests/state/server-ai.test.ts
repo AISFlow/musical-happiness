@@ -93,7 +93,8 @@ describe('a suggestion of the assistant', () => {
       stream([
         'event: delta\ndata: {"text":"- [ ] 배포 "}\n\n',
         'event: delta\ndata: {"text":"준비"}\n\n',
-        'event: done\ndata: {"result":"- [ ] 배포 준비","model":"claude-opus-5-5","usage":null}\n\n',
+        ': ping\n\n',
+        'event: done\ndata: {"result":"- [ ] 배포 준비","model":"claude-opus-5-5","usage":null,"truncated":false}\n\n',
       ]),
     );
     const heard: string[] = [];
@@ -103,7 +104,11 @@ describe('a suggestion of the assistant', () => {
       (text) => heard.push(text),
     );
     expect(heard).toEqual(['- [ ] 배포 ', '준비']);
-    expect(suggestion).toEqual({ result: '- [ ] 배포 준비', model: 'claude-opus-5-5' });
+    expect(suggestion).toEqual({
+      result: '- [ ] 배포 준비',
+      model: 'claude-opus-5-5',
+      truncated: false,
+    });
     expect(sent).toHaveLength(1);
     expect(sent[0]?.url).toBe('/api/v1/w/w1/ai/assist');
     expect(sent[0]?.method).toBe('POST');
@@ -171,14 +176,14 @@ describe('a suggestion of the assistant', () => {
   });
 
   it('takes the whole answer of a server that sends no stream', async () => {
-    serve(() => json({ result: '요약', model: 'm', usage: null }));
+    serve(() => json({ result: '요약', model: 'm', usage: null, truncated: true }));
     const heard: string[] = [];
     const suggestion = await new ServerAssistant(new Http('')).suggest(
       'w1',
       { target: CARD, action: 'summarize' },
       (text) => heard.push(text),
     );
-    expect(suggestion).toEqual({ result: '요약', model: 'm' });
+    expect(suggestion).toEqual({ result: '요약', model: 'm', truncated: true });
     expect(heard).toEqual(['요약']);
   });
 });

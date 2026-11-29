@@ -44,6 +44,11 @@ export interface AiSuggestion {
   result: string;
   /** The model that answered. */
   model: string;
+  /**
+   * The answer stopped at its length limit: what came is a beginning. A
+   * rewrite cut short is not put in the body.
+   */
+  truncated: boolean;
 }
 
 export interface Assistant {

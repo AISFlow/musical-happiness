@@ -7,7 +7,7 @@ mod events;
 mod limits;
 mod prompt;
 
-pub(crate) use anthropic::{Answering, Anthropic, Failure, Finished, Piece};
+pub(crate) use anthropic::{Answering, Anthropic, CUT_SHORT, Failure, Finished, Piece};
 pub(crate) use limits::HourlyLimits;
 pub(crate) use prompt::Ask;
 

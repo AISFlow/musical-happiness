@@ -2478,5 +2478,7 @@
   "audit_ai_model": "모델",
   "audit_ai_key_set": "키 저장",
   "audit_ai_key_cleared": "키 삭제",
-  "ai_assist_insert_failed": "지금은 본문을 바꿀 수 없습니다. 대신 제안을 복사하세요."
+  "ai_assist_insert_failed": "지금은 본문을 바꿀 수 없습니다. 대신 제안을 복사하세요.",
+  "ai_assist_truncated": "답이 길이 제한에 닿아 중간에 끊겼습니다.",
+  "ai_assist_truncated_rewrite": "끊긴 다듬기는 본문에 넣지 않습니다. 쓸 부분은 복사하세요."
 }
