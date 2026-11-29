@@ -4,13 +4,13 @@
 
 use fvoci_model::{
     AuditAction, AuditRecordActor, Block, BlockType, CompletionChange, Container, ContainerKind,
-    ContainerMember, ContainerVisibility, CourseLimits, LastPositionChange, NewCourseExam, NewUnit,
-    NewUnitNote, NewUnitReview, OrgRole, Subscription, UnitNoteKind, UnitProgressChange,
-    UserOrganization, ValidatedMyExamScore, Workspace, WorkspaceRole, new_id,
+    ContainerMember, ContainerVisibility, CourseLimits, FavoriteKind, LastPositionChange,
+    NewCourseExam, NewUnit, NewUnitNote, NewUnitReview, OrgRole, Subscription, UnitNoteKind,
+    UnitProgressChange, UserOrganization, ValidatedMyExamScore, Workspace, WorkspaceRole, new_id,
 };
 use fvoci_store::{
-    AuditPlace, DbType, Departure, DepartureRefused, Joining, MemberRemoval, NewLink, Paging,
-    RemovalRefused, Store, Tenant,
+    AuditPlace, DbType, Departure, DepartureRefused, FavoriteAdded, Joining, MemberRemoval,
+    NewLink, Paging, RemovalRefused, Store, StoredFavorite, Tenant,
 };
 
 use crate::common::{self, TestStore};
@@ -27,13 +27,14 @@ const EVERY: Paging = Paging {
 
 /// The tables that hold who is where, and what they follow, counted together: what a
 /// refused leaving leaves as it was.
-const PLACES: [&str; 8] = [
+const PLACES: [&str; 9] = [
     "organization_members",
     "workspace_members",
     "container_members",
     "team_members",
     "subscriptions",
     "reactions",
+    "favorites",
     "invitations",
     "audit_log",
 ];
@@ -189,6 +190,22 @@ async fn follow(store: &Store, block_id: &str, user_id: &str) {
         .expect("followed");
 }
 
+/// Puts the star of `user_id` on the container `target_id` of the workspace.
+async fn star(store: &Store, workspace_id: &str, user_id: &str, target_id: &str) {
+    let favorite = StoredFavorite {
+        target_id: target_id.to_owned(),
+        kind: FavoriteKind::Container,
+    };
+    assert_eq!(
+        store
+            .add_favorite(workspace_id, user_id, &favorite, T0)
+            .await
+            .expect("the star is put on"),
+        FavoriteAdded::Added,
+        "{user_id} stars {target_id}"
+    );
+}
+
 /// A link into the workspace made by `user_id`, under the digest.
 async fn link_by(store: &Store, workspace_id: &str, user_id: &str, digest: &str) {
     let link = NewLink {
@@ -274,6 +291,13 @@ async fn places_of(test: &TestStore, org_id: &str, user_id: &str) -> Vec<String>
             ),
         ),
         (
+            "favorites",
+            format!(
+                "user_id = '{user_id}' AND workspace_id IN \
+                 (SELECT id FROM workspaces WHERE org_id = '{org_id}')"
+            ),
+        ),
+        (
             "unit_progress",
             format!("user_id = '{user_id}' AND container_id IN ({of_org_boards})"),
         ),
@@ -352,6 +376,12 @@ async fn placed_everywhere(test: &TestStore) -> Placed {
     .expect("made by the leaver");
     let (theirs, their_card) = board_of(test, &workspace, &leaver).await;
     let (founders, founders_card) = board_of(test, &workspace, &founder).await;
+    // Each stars both boards: the leaver's stars go with them, the founder's stay.
+    for user_id in [&leaver, &founder] {
+        for board in [&theirs, &founders] {
+            star(test, &workspace, user_id, board).await;
+        }
+    }
     follow(test, &their_card, &leaver).await;
     follow(test, &founders_card, &leaver).await;
     test.add_reaction(&founders_card, &leaver, &"👍".parse().expect("an emoji"))
@@ -431,6 +461,19 @@ async fn what_stays(test: &TestStore, placed: &Placed) {
         "1",
         "a board of somebody else's is as it was"
     );
+    let stars = |user_id: &str| {
+        format!(
+            "SELECT CAST(count(*) AS TEXT) FROM favorites \
+             WHERE user_id = '{user_id}' AND workspace_id = '{}'",
+            test.workspace_id
+        )
+    };
+    assert_eq!(one(test, &stars(leaver)).await, "0", "their stars go");
+    assert_eq!(
+        one(test, &stars(founder)).await,
+        "2",
+        "the founder's stars stay"
+    );
 }
 
 /// A member who leaves has no place, role, team, joining, follow or unused link left in
@@ -489,6 +532,7 @@ async fn whoever_leaves_has_nothing_left_in_the_organization_but_what_they_wrote
             "team_members: 0",
             "subscriptions: 0",
             "reactions: 0",
+            "favorites: 0",
             "unit_progress: 0",
             "exam_scores: 0",
             "unit_reviews: 0",
@@ -803,6 +847,7 @@ async fn an_account_without_a_password_cannot_leave_but_can_be_removed() {
             "team_members: 0",
             "subscriptions: 0",
             "reactions: 0",
+            "favorites: 0",
             "unit_progress: 0",
             "exam_scores: 0",
             "unit_reviews: 0",
@@ -870,6 +915,7 @@ async fn an_administrator_removes_a_member_completely_and_records_audit() {
             "team_members: 0",
             "subscriptions: 0",
             "reactions: 0",
+            "favorites: 0",
             "unit_progress: 0",
             "exam_scores: 0",
             "unit_reviews: 0",
