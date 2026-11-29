@@ -378,7 +378,7 @@ test.describe('dragging with a finger', () => {
           return Math.abs(rect.left + rect.width / 2 - middle);
         };
         columns.sort((first, second) => distance(first) - distance(second));
-        return columns[0]?.querySelector('h3')?.textContent.trim() ?? '';
+        return columns[0]?.querySelector('h2')?.textContent.trim() ?? '';
       },
       box.x + box.width / 2,
     );

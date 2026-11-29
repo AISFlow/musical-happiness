@@ -22,6 +22,7 @@
   import { tick } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import {
     isBackendError,
     isSignedOut,
@@ -122,6 +123,7 @@
   let fieldProblems = $state.raw<FieldProblems>({});
   /** The link stopped letting anybody in while the page was open. */
   let gone = $state(false);
+  nameWindow(() => [gone || token === '' ? m.invite_unavailable_title() : m.invite_page_title()]);
   /** Signed in on this page with an account they had: joining is one more step, taken at once. */
   let signedIn = $state(false);
   /** The name or address a sign-in was refused for, as not confirmed yet. */
@@ -264,7 +266,7 @@
 </script>
 
 {#snippet invitedTo(found: InvitationPreview)}
-  <p class="text-lg font-medium" data-testid="invite-summary">
+  <h1 class="text-lg font-medium" data-testid="invite-summary">
     {#if found.containerTitle !== undefined}
       {(found.containerKind === 'wiki'
         ? m.invite_summary_wiki
@@ -281,7 +283,7 @@
         workspace: found.workspaceName || m.invite_workspace_unnamed(),
       })}
     {/if}
-  </p>
+  </h1>
 {/snippet}
 
 {#snippet fieldProblem(field: 'login' | 'password')}
@@ -382,9 +384,9 @@
           >
             <div class="text-center">
               {@render invitedTo(found)}
-              <h1 class="mt-2 text-sm text-muted-foreground">
+              <p class="mt-2 text-sm text-muted-foreground">
                 {mode === 'register' ? m.invite_register_title() : m.invite_sign_in_title()}
-              </h1>
+              </p>
             </div>
 
             {#if mode === 'register'}

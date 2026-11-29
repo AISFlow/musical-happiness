@@ -20,6 +20,7 @@
 
   import AuditList from '$lib/components/audit/AuditList.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { OrgAdmin, OrgRefusal } from '$lib/state/org-admin.svelte.ts';
   import type { OidcSettings } from '$lib/state/oidc.ts';
   import type { OrgMember } from '$lib/state/organization.ts';
@@ -45,6 +46,11 @@
   }
 
   let { admin, locale, meId, homeHref, workspaceHref, closed, onSsoSignIn }: Props = $props();
+
+  nameWindow(() => [
+    admin.status === 'ready' ? admin.organization?.name : undefined,
+    m.org_title(),
+  ]);
 
   const REFUSALS: Record<OrgRefusal, () => string> = {
     name_taken: m.org_refused_name_taken,
@@ -73,7 +79,8 @@
 </script>
 
 <main
-  class="mx-auto flex min-h-dvh w-full max-w-3xl flex-col gap-6 px-4 py-6"
+  tabindex="-1"
+  class="mx-auto flex min-h-dvh w-full max-w-3xl flex-col gap-6 px-4 py-6 outline-none"
   data-testid="org-page"
 >
   <header class="flex items-center gap-2">

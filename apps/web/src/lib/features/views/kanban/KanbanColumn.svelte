@@ -272,13 +272,13 @@
 </script>
 
 {#snippet label()}
-  <h3 id="{panelId}-name" class="flex min-w-0 items-center text-sm font-medium">
+  <h2 id="{panelId}-name" class="flex min-w-0 items-center text-sm font-medium">
     {#if named}
       <OptionChip name={option.label} color={option.color} />
     {:else}
       <span class="truncate" title={name}>{name}</span>
     {/if}
-  </h3>
+  </h2>
   <span class="shrink-0 text-xs text-muted-foreground" data-column-count>
     <span aria-hidden="true">{group.cards.length}</span>
     <span class="sr-only">{m.kanban_card_count({ count: group.cards.length })}</span>

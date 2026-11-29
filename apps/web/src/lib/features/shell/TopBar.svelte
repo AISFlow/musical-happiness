@@ -128,6 +128,13 @@
   });
   /** The container as it is read where it is open, else as the list has it. */
   const container = $derived(store?.board ?? wiki?.wiki ?? course?.course ?? listed);
+  /** Whether an open wiki already renders its own `<h1>` (an open page or its not-found screen). */
+  const wikiHasHeading = $derived(
+    wiki?.openPage !== undefined &&
+      (wiki.openPage.missing ||
+        wiki.page(wiki.openPage.pageId) !== undefined ||
+        wiki.openPage.meta !== undefined),
+  );
   /** Sharing is for the board's admins; a template is shared as it is made, never joined. */
   const canShare = $derived(store?.canShare === true && store.board?.isTemplate !== true);
   /** The trash of cards is for the board's editors, as the server has it. */
@@ -287,25 +294,33 @@
         title={container.title}
         locale={workspace.locale}
       />
-      <h1
-        class="flex min-w-0 shrink text-base font-semibold @columns/pane:text-lg"
-        aria-label={namedAs(container.kind, shownTitle(container))}
-      >
-        {#if store?.canEdit}
-          {#key container.id}
-            <BoardTitle
-              title={container.title}
-              onChange={(title: string) =>
-                void store.changeBoard((current) => ({ ...current, title }), 'changeBoardTitle')}
-            />
-          {/key}
-        {:else}
+      {#if wikiHasHeading}
+        <span class="flex min-w-0 shrink text-base font-semibold @columns/pane:text-lg">
           <span data-testid="board-title-text" class="min-w-0 truncate px-1.5">
-            <!-- The name of a board without one is the same wherever a name is shown; the field's placeholder is the other message. -->
             {shownTitle(container)}
           </span>
-        {/if}
-      </h1>
+        </span>
+      {:else}
+        <h1
+          class="flex min-w-0 shrink text-base font-semibold @columns/pane:text-lg"
+          aria-label={namedAs(container.kind, shownTitle(container))}
+        >
+          {#if store?.canEdit}
+            {#key container.id}
+              <BoardTitle
+                title={container.title}
+                onChange={(title: string) =>
+                  void store.changeBoard((current) => ({ ...current, title }), 'changeBoardTitle')}
+              />
+            {/key}
+          {:else}
+            <span data-testid="board-title-text" class="min-w-0 truncate px-1.5">
+              <!-- The name of a board without one is the same wherever a name is shown; the field's placeholder is the other message. -->
+              {shownTitle(container)}
+            </span>
+          {/if}
+        </h1>
+      {/if}
       {#if starrable}
         <!-- The title keeps the room: in a narrow pane the star is a line of "…", and it has its
              button where a view's header has one row (from 704 pixels); between, the board's line
