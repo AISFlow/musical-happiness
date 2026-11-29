@@ -679,25 +679,38 @@ async fn invitation_mail_names_who_invites_and_to_what_in_the_subject_and_the_te
         .post(&path, &json!({"role":"member"}))
         .await
         .created_json();
-    let mail = |language: &str| json!({"token": link.token, "recipients": ["new@example.test"], "language": language});
+    // One address for each language, to tell the two messages by whom they are for: they
+    // are delivered at once and none of them waits for the other, so which arrives first
+    // is not the order they were asked in.
+    let mail = |recipient: &str, language: &str| json!({"token": link.token, "recipients": [recipient], "language": language});
     th.client
-        .post(&format!("{path}/mail"), &mail("en"))
+        .post(&format!("{path}/mail"), &mail("english@example.test", "en"))
         .await
         .check_no_content();
     th.client
-        .post(&format!("{path}/mail"), &mail("ko"))
+        .post(&format!("{path}/mail"), &mail("korean@example.test", "ko"))
         .await
         .check_no_content();
     let messages = smtp.received(2).await;
     let said = [
-        format!("Ada Lovelace invited you to {ORG_NAME}"),
-        format!("Ada Lovelace 님이 {ORG_NAME}에 초대했습니다"),
+        (
+            "english@example.test",
+            format!("Ada Lovelace invited you to {ORG_NAME}"),
+        ),
+        (
+            "korean@example.test",
+            format!("Ada Lovelace 님이 {ORG_NAME}에 초대했습니다"),
+        ),
     ];
-    for (message, said) in messages.iter().zip(&said) {
-        assert_eq!(&subject_of(message), said, "the subject");
+    for (recipient, said) in &said {
+        let message = messages
+            .iter()
+            .find(|message| message.recipient.eq_ignore_ascii_case(recipient))
+            .unwrap_or_else(|| panic!("a message to {recipient}: {messages:?}"));
+        assert_eq!(&subject_of(message), said, "the subject to {recipient}");
         assert!(
             message.decoded.contains(said.as_str()),
-            "the text leads with it: {}",
+            "the text to {recipient} leads with it: {}",
             message.decoded
         );
         assert!(

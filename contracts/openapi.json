@@ -3980,7 +3980,7 @@
             ]
           },
           "ssoRequired": {
-            "description": "Whether the organization the link leads into takes no session but one made\nthrough its provider: a password signs nobody in there, and a new account is\nmade through the provider (`startOidcLogin` with `organizationId`), not with\nthe link alone.",
+            "description": "Whether the organization the link leads into takes no session but one made\nthrough its provider (`ssoRequired` of its provider). Accepting the link then\nrefuses a signed-in session that was made otherwise, with 401 and the reason\n`sso_required`; and a session a password makes, as a registration with the link\ndoes, opens nothing of the organization. So for a link that lets in, the page leads\nto the provider before any form (`startOidcLogin` with `organizationId`).",
             "type": "boolean"
           },
           "workspaceName": {
@@ -3990,7 +3990,6 @@
         },
         "required": [
           "inviterName",
-          "organizationId",
           "ssoRequired",
           "workspaceName"
         ],

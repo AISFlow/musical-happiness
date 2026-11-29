@@ -131,6 +131,29 @@ describe("the device's time zone", () => {
       stop();
     });
 
+    it('is told too where another reader of the zone read the journey first', async () => {
+      const { workspace, backend } = await entered('auto');
+      workspace.entered = 'ready';
+      browserTravelsTo('Asia/Seoul');
+      const stop = shownFollowingDeviceTimeZone(workspace);
+      await vi.waitFor(async () => {
+        expect((await backend.settings()).timeZone).toBe('Asia/Seoul');
+      });
+
+      // The device is in Lima. Before the page is shown again, a setting of another kind
+      // is changed, and `regional` (a second reader of the zone) is worked out anew: it
+      // reads the new zone first, and the sync, which read the old one, must still be told.
+      browserTravelsTo('America/Lima');
+      workspace.settings = { ...workspace.settings, hourCycle: 'h23' };
+      expect(workspace.regional.hourCycle).toBe('h23');
+      pageIsShown();
+      await vi.waitFor(async () => {
+        expect((await backend.settings()).timeZone).toBe('America/Lima');
+      });
+      expect(workspace.regional.timeZone).toBe('America/Lima');
+      stop();
+    });
+
     it('leaves a zone picked by hand where it is, wherever the device goes', async () => {
       const { workspace, backend } = await entered('Europe/Oslo');
       workspace.entered = 'ready';

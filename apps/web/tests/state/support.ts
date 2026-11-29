@@ -6,6 +6,7 @@ import { ServerBackend } from '$lib/api/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import type { World } from '$lib/state/memory/world.ts';
 import { Workspace, type BoardStore } from '$lib/state/index.ts';
+import { resetDeviceTimeZoneForTests } from '$lib/state/device-time-zone.svelte.ts';
 import type { DocNode } from '$lib/editor/schema.ts';
 
 export const STATUS = 'status';
@@ -101,6 +102,8 @@ export function setup(
   locale: () => string = () => 'en',
 ): Setup {
   const { world, readerId } = seedWorld(templates);
+  // Each test is a page of its own, as far as the device's zone told is concerned.
+  resetDeviceTimeZoneForTests();
   const backend = new MemoryBackend(world, readerId);
   const otherId = [...world.users.keys()].find((id) => id !== readerId);
   if (!otherId) throw new Error('the seed has one person only');

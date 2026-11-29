@@ -367,7 +367,7 @@ const SCHEMAS: &[(&str, Members)] = &[
     ),
     (
         "InvitationPreview",
-        Members::AllBut(&["containerTitle", "containerKind"]),
+        Members::AllBut(&["containerTitle", "containerKind", "organizationId"]),
     ),
     ("LoginOptions", Members::All),
     ("OidcStart", Members::All),

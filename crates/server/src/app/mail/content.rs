@@ -1,6 +1,6 @@
 //! Plain-text and HTML messages containing only public links and human-facing text.
 
-use fvoci_model::ContainerKind;
+use fvoci_model::{ContainerKind, is_invisible_or_control};
 
 use super::SecretLink;
 use crate::app::language::Language;
@@ -245,70 +245,54 @@ impl Invited<'_> {
     /// The sentence that says who invites and to what: the subject of the message and
     /// its first line. It names no "workspace": to who is invited it is the organization.
     fn summary(&self, language: Language) -> String {
-        let korean = language == Language::Korean;
-        let inviter = match one_line(self.inviter, INVITER_LONGEST) {
-            name if !name.is_empty() => name,
-            _ if korean => "누군가".to_owned(),
-            _ => "Someone".to_owned(),
+        let inviter = match (one_line(self.inviter, INVITER_LONGEST), language) {
+            (name, _) if !name.is_empty() => name,
+            (_, Language::Korean) => "누군가".to_owned(),
+            (_, Language::English) => "Someone".to_owned(),
         };
-        let organization = match one_line(self.organization, PLACE_LONGEST) {
-            name if !name.is_empty() => name,
-            _ if korean => "조직".to_owned(),
-            _ => "their organization".to_owned(),
+        let organization = match (one_line(self.organization, PLACE_LONGEST), language) {
+            (name, _) if !name.is_empty() => name,
+            (_, Language::Korean) => "조직".to_owned(),
+            (_, Language::English) => "their organization".to_owned(),
         };
         let Some(place) = self.place else {
-            return if korean {
-                format!("{inviter} 님이 {organization}에 초대했습니다")
-            } else {
-                format!("{inviter} invited you to {organization}")
+            return match language {
+                Language::Korean => format!("{inviter} 님이 {organization}에 초대했습니다"),
+                Language::English => format!("{inviter} invited you to {organization}"),
             };
         };
-        let title = one_line(place.title, PLACE_LONGEST);
-        if korean {
-            let kind = match place.kind {
-                ContainerKind::Wiki => "위키",
-                ContainerKind::Course => "학습 과정",
-                _ => "보드",
-            };
-            let title = if title.is_empty() {
-                "제목 없음".to_owned()
-            } else {
-                title
-            };
-            format!("{inviter} 님이 {organization}의 {kind} “{title}”에 초대했습니다")
-        } else {
-            let kind = match place.kind {
-                ContainerKind::Wiki => "wiki",
-                ContainerKind::Course => "course",
-                _ => "board",
-            };
-            let title = if title.is_empty() {
-                "Untitled".to_owned()
-            } else {
-                title
-            };
-            format!("{inviter} invited you to the {kind} “{title}” of {organization}")
+        let title = match (one_line(place.title, PLACE_LONGEST), language) {
+            (title, _) if !title.is_empty() => title,
+            (_, Language::Korean) => "제목 없음".to_owned(),
+            (_, Language::English) => "Untitled".to_owned(),
+        };
+        match language {
+            Language::Korean => {
+                let kind = match place.kind {
+                    ContainerKind::Board => "보드",
+                    ContainerKind::Wiki => "위키",
+                    ContainerKind::Course => "학습 과정",
+                    ContainerKind::Diary => "일기",
+                };
+                format!("{inviter} 님이 {organization}의 {kind} “{title}”에 초대했습니다")
+            }
+            Language::English => {
+                let kind = match place.kind {
+                    ContainerKind::Board => "board",
+                    ContainerKind::Wiki => "wiki",
+                    ContainerKind::Course => "course",
+                    ContainerKind::Diary => "diary",
+                };
+                format!("{inviter} invited you to the {kind} “{title}” of {organization}")
+            }
         }
     }
 }
 
-/// Whether `c` is one of the invisible marks that reorder or hide text: the zero-width
-/// characters, the bidirectional embeddings, overrides and isolates, and the byte-order
-/// mark. None of them has a place in a name shown in a message.
-fn is_invisible_mark(c: char) -> bool {
-    matches!(
-        c,
-        '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{FEFF}'
-    )
-}
-
 /// `name` made one plain line: white space (a line or paragraph break, a tab) and the
 /// other control characters become one space, the invisible marks
-/// ([`is_invisible_mark`]) go, the ends are trimmed, and what is longer than `longest`
+/// ([`is_invisible_or_control`]: those a display name refuses, with the tag characters) go,
+/// the ends are trimmed, and what is longer than `longest`
 /// characters is cut with an ellipsis. Empty for a name that had nothing else in it.
 fn one_line(name: &str, longest: usize) -> String {
     let mut line = String::with_capacity(name.len().min(longest * 4));
@@ -319,7 +303,7 @@ fn one_line(name: &str, longest: usize) -> String {
                 line.push(' ');
                 spaced = true;
             }
-        } else if !is_invisible_mark(c) {
+        } else if !is_invisible_or_control(c) {
             line.push(c);
             spaced = false;
         }
@@ -694,6 +678,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_title_of_marks_that_show_nothing_is_no_title_and_the_kind_is_named_in_each_language() {
+        for (kind, english, korean) in [
+            (ContainerKind::Board, "board", "보드"),
+            (ContainerKind::Wiki, "wiki", "위키"),
+            (ContainerKind::Course, "course", "학습 과정"),
+        ] {
+            for (title, kept) in [
+                // The Hangul filler is a letter that shows nothing: the title is none.
+                ("\u{3164}", None),
+                ("\u{FFA0}\u{2800}\u{00AD}", None),
+                // The Arabic letter mark goes, what is beside it stays.
+                ("Plan\u{061C}ning", Some("Planning")),
+            ] {
+                let invited = Invited {
+                    inviter: "Ada",
+                    organization: "The Firm",
+                    place: Some(Place { kind, title }),
+                };
+                let subject = |language| {
+                    Content::invitation(
+                        "https://example.test/invite/t",
+                        language,
+                        WorkspaceRole::Guest,
+                        &invited,
+                    )
+                    .subject
+                };
+                assert_eq!(
+                    subject(Language::English),
+                    format!(
+                        "Ada invited you to the {english} “{}” of The Firm",
+                        kept.unwrap_or("Untitled")
+                    )
+                );
+                assert_eq!(
+                    subject(Language::Korean),
+                    format!(
+                        "Ada 님이 The Firm의 {korean} “{}”에 초대했습니다",
+                        kept.unwrap_or("제목 없음")
+                    )
+                );
+            }
+        }
+    }
+
     /// What a person can write as a name, to make a message say what they like.
     const MALLORY: &str =
         "Mallory\r\nBcc: victim@example.test\u{202E}\0 <script>alert(1)</script> & \"co\" 'op'";
@@ -787,6 +817,17 @@ mod tests {
             one_line("abcd  fgh", 6),
             "abcd…",
             "a space is not left before the dots"
+        );
+        // What a display name refuses shows nothing here either (a Hangul filler, the
+        // Arabic letter mark, a soft hyphen, the blank Braille pattern) and so do the tags.
+        assert_eq!(
+            one_line("a\u{3164}b\u{061C}c\u{00AD}d\u{2800}e\u{FFA0}f", 40),
+            "abcdef"
+        );
+        assert_eq!(one_line("\u{3164}", 40), "", "a filler alone is no name");
+        assert_eq!(
+            one_line("flag 🏴\u{E0067}\u{E0062}\u{E007F}", 40),
+            "flag 🏴"
         );
         let long = "가".repeat(500);
         assert_eq!(one_line(&long, 40).chars().count(), 40);

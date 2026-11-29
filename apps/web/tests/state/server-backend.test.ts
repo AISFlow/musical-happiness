@@ -91,6 +91,31 @@ describe('the server backend', () => {
     }
   });
 
+  it('sends the request all the same where the browser cannot tell its zone', async () => {
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(() => {
+      throw new RangeError('no zone');
+    });
+    const sent = serve(undefined, 204);
+    await serverBackend('/base').signIn('ann', 'secret pass');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.headers[TIME_ZONE_HEADER]).toBeUndefined();
+    expect(sent[0]?.headers['X-Requested-With']).toBe('XMLHttpRequest');
+    vi.restoreAllMocks();
+  });
+
+  it('looks a zone up once while it stays the same', async () => {
+    const created = vi.spyOn(Intl, 'DateTimeFormat');
+    const sent = serve(undefined, 204);
+    const backend = serverBackend('/base');
+    await backend.signIn('ann', 'secret pass');
+    const first = created.mock.calls.length;
+    await backend.signIn('ann', 'secret pass');
+    await backend.signIn('ann', 'secret pass');
+    expect(sent).toHaveLength(3);
+    expect(created.mock.calls.length - first, 'one read of the zone for each request').toBe(2);
+    vi.restoreAllMocks();
+  });
+
   it('lists the shared organizations the reader is a member of', async () => {
     const listed = [{ id: 'org-1', name: 'Acme', role: 'admin' }];
     const sent = serve(listed);

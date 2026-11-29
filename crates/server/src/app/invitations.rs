@@ -667,8 +667,6 @@ impl App {
     }
 }
 
-/// Whether `invitation` was mailed to the address `email`, which its mailbox proves: a
-/// link made for one recipient of a mailed guest link.
 /// The name somebody is shown by in an invitation: the one they have set, or else their
 /// login name.
 fn name_shown(user: User) -> String {
@@ -679,6 +677,8 @@ fn name_shown(user: User) -> String {
     }
 }
 
+/// Whether `invitation` was mailed to the address `email`, which its mailbox proves: a
+/// link made for one recipient of a mailed guest link.
 fn mailed_to(invitation: &Invitation, email: &str) -> bool {
     // Addresses are ASCII (`fvoci_model::is_email_valid`), and folded as `lower()` folds.
     invitation

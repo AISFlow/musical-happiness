@@ -9232,12 +9232,14 @@ export interface components {
              * @description The organization the link leads into, named only where it takes no session
              *     but one of its provider's (`ssoRequired`): the `org` of `startOidcLogin`.
              */
-            organizationId: string | null;
+            organizationId?: string | null;
             /**
              * @description Whether the organization the link leads into takes no session but one made
-             *     through its provider: a password signs nobody in there, and a new account is
-             *     made through the provider (`startOidcLogin` with `organizationId`), not with
-             *     the link alone.
+             *     through its provider (`ssoRequired` of its provider). Accepting the link then
+             *     refuses a signed-in session that was made otherwise, with 401 and the reason
+             *     `sso_required`; and a session a password makes, as a registration with the link
+             *     does, opens nothing of the organization. So for a link that lets in, the page leads
+             *     to the provider before any form (`startOidcLogin` with `organizationId`).
              */
             ssoRequired: boolean;
             /** @description The name of the workspace the link leads into; empty if it was given none. */
