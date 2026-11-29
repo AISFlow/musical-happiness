@@ -13,7 +13,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import AiAssist from '$lib/features/ai/AiAssist.svelte';
-import type { AiAsk, Assistant } from '$lib/state/assistant.ts';
+import { offersAssistant, type AiAsk, type Assistant } from '$lib/state/assistant.ts';
 import { BackendError } from '$lib/state/index.ts';
 
 afterEach(cleanup);
@@ -115,6 +115,17 @@ describe('the AI assistant of a card or a page', () => {
     await open();
     await fireEvent.click(screen.getByTestId('ai-assist-summarize'));
     expect(await screen.findByTestId('ai-assist-problem')).toHaveTextContent(/administrator/);
+  });
+});
+
+describe('where the assistant is offered at all', () => {
+  it('is a workspace of an organization, to all but its guests', () => {
+    const shared = { id: 'w1', title: 'Team', orgId: 'o1', kind: 'shared' } as const;
+    expect(offersAssistant({ ...shared, role: 'admin' })).toBe(true);
+    expect(offersAssistant({ ...shared, role: 'member' })).toBe(true);
+    expect(offersAssistant({ ...shared, role: 'guest' })).toBe(false);
+    expect(offersAssistant({ ...shared, kind: 'personal', role: 'admin' })).toBe(false);
+    expect(offersAssistant(undefined)).toBe(false);
   });
 });
 

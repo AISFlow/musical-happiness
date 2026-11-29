@@ -56,7 +56,10 @@
     return m.org_ai_failed();
   }
 
-  async function run(work: () => Promise<void>): Promise<void> {
+  async function run(
+    work: () => Promise<void>,
+    said: (error: unknown) => string = problemOf,
+  ): Promise<void> {
     if (busy) return;
     busy = true;
     problem = '';
@@ -64,16 +67,20 @@
     try {
       await work();
     } catch (error) {
-      problem = problemOf(error);
+      problem = said(error);
     } finally {
       busy = false;
     }
   }
 
   onMount(() => {
-    void run(async () => {
-      accept(await read());
-    });
+    void run(
+      async () => {
+        accept(await read());
+      },
+      (error) =>
+        isBackendError(error) && error.status === 404 ? m.org_missing() : m.app_problem_load(),
+    );
   });
 
   function submit(event: SubmitEvent): void {

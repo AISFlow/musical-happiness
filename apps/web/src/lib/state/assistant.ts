@@ -9,6 +9,16 @@
  * reader copies it, or one who may edit puts it at the end of the body.
  */
 
+import type { WorkspaceInfo } from './workspace-types.ts';
+
+/**
+ * Whether the reader may be offered the assistant in a workspace at all: one of
+ * an organization's, where they are no guest. A guest is refused it, and the
+ * reader's own space never has it; whether this one has it is `available`.
+ */
+export const offersAssistant = (info: WorkspaceInfo | undefined): boolean =>
+  info !== undefined && info.kind !== 'personal' && info.role !== 'guest';
+
 /** What the assistant is asked to do. */
 export type AiAction = 'summarize' | 'improve' | 'checklist';
 

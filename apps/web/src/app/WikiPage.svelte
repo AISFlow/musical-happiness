@@ -65,6 +65,7 @@
     workspaceFavorites,
   } from '$lib/state/index.ts';
 
+  import { offersAssistant } from '$lib/state/assistant.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import ManagedContainer from './ManagedContainer.svelte';
@@ -358,7 +359,7 @@
           {#if shown}
             {@const assistant = workspace.backend.assistant}
             {@const workspaceId = wiki.container?.workspaceId}
-            {#if assistant && workspaceId && workspace.me?.id}
+            {#if assistant && workspaceId && offersAssistant(workspace.info) && workspace.me?.id}
               {#key page.pageId}
                 <AiAssist
                   {assistant}

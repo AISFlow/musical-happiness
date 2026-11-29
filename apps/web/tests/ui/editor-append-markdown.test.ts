@@ -43,6 +43,13 @@ describe('a suggestion put at the end of a body', () => {
     expect(blocks(editor)).toEqual(['paragraph']);
   });
 
+  it('keeps a line that starts with a date as Korean writes it as text', () => {
+    const editor = create();
+    expect(appendMarkdown(editor, '2026. 11. 30. 배포 회의\n- [ ] 준비')).toBe(true);
+    expect(blocks(editor)).toEqual(['paragraph', 'paragraph', 'taskList']);
+    expect(editor.getText()).toContain('2026. 11. 30. 배포 회의');
+  });
+
   it('is refused by a body that only reads, and by nothing to put', () => {
     expect(appendMarkdown(create(false), '- [ ] 배포')).toBe(false);
     const editor = create();

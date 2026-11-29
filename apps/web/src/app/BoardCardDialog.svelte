@@ -11,6 +11,7 @@
   import AiAssist from '$lib/features/ai/AiAssist.svelte';
   import CardDialog from '$lib/features/card/CardDialog.svelte';
   import type { BoardView } from '$lib/logic/wire.ts';
+  import { offersAssistant } from '$lib/state/assistant.ts';
   import type { BoardStore, CardStore, Workspace } from '$lib/state/index.ts';
 
   import { isSharedRoute, type Router } from './router.svelte.ts';
@@ -65,7 +66,7 @@
     {/if}
     {@const assistant = workspace.backend.assistant}
     {@const workspaceId = board.board?.workspaceId}
-    {#if assistant && workspaceId && !isSharedRoute(router.route) && workspace.me?.id && card.summary && !card.missing}
+    {#if assistant && workspaceId && offersAssistant(workspace.info) && !isSharedRoute(router.route) && workspace.me?.id && card.summary && !card.missing}
       {#key card.cardId}
         <AiAssist
           {assistant}
