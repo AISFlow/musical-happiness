@@ -14,11 +14,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BodyEditor from '$lib/editor/BodyEditor.svelte';
 import BodyView from '$lib/editor/BodyView.svelte';
 import { setFileSource, type FileSource } from '$lib/editor/files.ts';
+import { MAX_IMAGE_ALT, setImageAlt } from '$lib/editor/image-alt.ts';
 import { toStoredDoc, type DocNode } from '$lib/editor/schema.ts';
 import type { BodyDoc, BodyDocHears } from '$lib/state/backend.ts';
 
 import { setup } from '../state/support.ts';
-import { doc, image } from '../support/body-docs.ts';
+import { doc, image, paragraph, text } from '../support/body-docs.ts';
 
 vi.mock('$lib/editor/diagram.ts', () => ({
   drawDiagram: () => Promise.resolve({ ok: false, reason: 'failed' }),
@@ -236,5 +237,77 @@ describe('editing an image alt description in the body editor', () => {
     await vi.waitFor(() => {
       expect(stored(theirs)).toEqual(doc(image(fileId, 'Architecture overview diagram')));
     });
+  });
+
+  it('closes without overwriting a neighbouring image when a collaborator deletes the edited image', async () => {
+    const { world, backend, other } = setup();
+    const card = [...world.blocks.values()].find((block) => block.type === 'card' && block.body);
+    if (!card) throw new Error('seed has no card with a body');
+    for (const fileId of ['img-a', 'img-b']) {
+      world.files.set(fileId, {
+        fileId,
+        containerId: card.containerId,
+        name: `${fileId}.png`,
+        size: 12,
+        contentType: 'image/png',
+      });
+    }
+    card.body = doc(image('img-a', 'First'), image('img-b', 'Second'));
+
+    const hears = (): BodyDocHears => ({ state: () => undefined, discarded: () => undefined });
+    const rooms = [backend, other].map((reader) =>
+      reader.openDoc('w', card.containerId, card.id, hears()),
+    );
+    openedRooms.push(...rooms);
+    await vi.waitFor(() => {
+      for (const room of rooms) expect(room.state.status).toBe('joined');
+    });
+
+    const [mine, theirs] = rooms.map((room) => {
+      const { container } = render(BodyEditor, { doc: null, collab: room.state.doc });
+      return editorIn(container);
+    });
+    if (!mine || !theirs) throw new Error('missing collaborative editors');
+
+    // Select the first image (`img-a`) and begin typing a new alt draft.
+    mine.view.dom.focus();
+    mine.view.dispatch(mine.state.tr.setSelection(NodeSelection.create(mine.state.doc, 0)));
+    await tick();
+    const altBtn = tool('alt');
+    if (!altBtn) throw new Error('missing alt button');
+    await fireEvent.click(altBtn);
+    const input = altInput();
+    if (!input) throw new Error('missing alt input');
+    await fireEvent.input(input, { target: { value: 'Draft intended for img-a' } });
+
+    // Collaborator deletes `img-a` (first node, size 1).
+    theirs.view.dispatch(theirs.state.tr.delete(0, 1));
+
+    await vi.waitFor(() => {
+      expect(altInput()).toBeNull();
+      expect(stored(mine)).toEqual(doc(image('img-b', 'Second')));
+    });
+  });
+
+  it('truncates astral characters without leaving lone surrogates and resets describing when selection leaves the image', async () => {
+    const editor = await selectFirstImage(doc(image('pic'), paragraph(text('Paragraph'))));
+    // `'🎨'` is a surrogate pair across indices 999..1000 when preceded by 999 BMP chars.
+    setImageAlt(editor, `${'a'.repeat(MAX_IMAGE_ALT - 1)}🎨`);
+    const saved = editor.state.doc.nodeAt(0)?.attrs.alt as string;
+    expect(saved).toBe('a'.repeat(MAX_IMAGE_ALT - 1));
+
+    const altBtn = tool('alt');
+    if (!altBtn) throw new Error('missing alt button');
+    await fireEvent.click(altBtn);
+    expect(altInput()).not.toBeNull();
+
+    // Moving selection away from the image closes the alt field so re-selecting shows toolbar buttons.
+    editor.commands.setTextSelection(2);
+    await tick();
+    expect(altInput()).toBeNull();
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)));
+    await tick();
+    expect(altInput()).toBeNull();
+    expect(tool('alt')).not.toBeNull();
   });
 });

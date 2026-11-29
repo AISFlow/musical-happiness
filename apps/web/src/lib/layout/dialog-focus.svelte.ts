@@ -12,6 +12,7 @@ import { createContext } from 'svelte';
 import {
   bindDialogSurfaceOpener,
   claimDialogOpener,
+  initDialogPointerTracking,
   restoreDialogFocus,
   type CapturedDialogOpener,
 } from '$lib/focus.ts';
@@ -32,17 +33,15 @@ const [getDialogFocus, setDialogFocus, hasDialogFocus] = createContext<DialogFoc
  * Captures the opener on `LazyDialog` as soon as `open` becomes `true`, before
  * its lazy dialog module finishes loading, and hands it once to the child `Dialog`.
  */
-export function provideLazyDialogOpener(isOpen: () => boolean): DialogFocusHandle {
+export function provideLazyDialogOpener(isOpen: () => boolean): void {
+  initDialogPointerTracking();
   let held: CapturedDialogOpener | undefined;
-  let fallback: CapturedDialogOpener | undefined;
   let wasOpen = false;
 
   $effect.pre(() => {
     const now = isOpen();
     if (now && !wasOpen) {
-      const captured = claimDialogOpener();
-      held = captured;
-      fallback = captured;
+      held = claimDialogOpener();
     } else if (!now) {
       held = undefined;
     }
@@ -56,15 +55,6 @@ export function provideLazyDialogOpener(isOpen: () => boolean): DialogFocusHandl
       return taken;
     },
   });
-
-  return {
-    bindSurface: (surface) => {
-      bindDialogSurfaceOpener(surface, fallback);
-    },
-    restore: (event, closingSurface) => {
-      restoreDialogFocus(event, fallback, closingSurface);
-    },
-  };
 }
 
 /**
@@ -72,6 +62,7 @@ export function provideLazyDialogOpener(isOpen: () => boolean): DialogFocusHandl
  * claiming any pre-captured opener from an enclosing `LazyDialog` first.
  */
 export function provideDialogFocus(isOpen: () => boolean): DialogFocusHandle {
+  initDialogPointerTracking();
   const lazy = hasLazySlot() ? getLazySlot() : undefined;
   let opener: CapturedDialogOpener | undefined;
   let surfaceRef: HTMLElement | null = null;
@@ -88,11 +79,22 @@ export function provideDialogFocus(isOpen: () => boolean): DialogFocusHandle {
 
   const handle: DialogFocusHandle = {
     bindSurface: (surface) => {
-      surfaceRef = surface;
-      bindDialogSurfaceOpener(surface, opener);
+      if (surface) {
+        surfaceRef = surface;
+        bindDialogSurfaceOpener(surface, opener);
+        return;
+      }
+      queueMicrotask(() => {
+        if (!wasOpen) {
+          opener = undefined;
+          surfaceRef = null;
+        }
+      });
     },
     restore: (event, closingSurface) => {
       restoreDialogFocus(event, opener, closingSurface ?? surfaceRef);
+      opener = undefined;
+      surfaceRef = null;
     },
   };
   return setDialogFocus(handle);

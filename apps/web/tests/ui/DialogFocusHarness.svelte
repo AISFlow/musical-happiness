@@ -32,9 +32,25 @@
   let chainSecondOpen = $state(false);
   let unmountingOpen = $state(false);
   let mainFallbackOpen = $state(false);
+  let disabledFallbackOpen = $state(false);
+  let hiddenFallbackOpen = $state(false);
+  let parentWithConfirmOpen = $state(false);
+  let nestedConfirmOpen = $state(false);
 
   let showAncestorButton = $state(true);
   let showMainOnlyButton = $state(true);
+  let triggerDisabled = $state(false);
+  let triggerAriaHidden = $state(false);
+
+  const nestedMenuActions = $derived<MenuAction[]>([
+    {
+      id: 'delete-from-parent',
+      label: 'Delete from parent',
+      run: () => {
+        nestedConfirmOpen = true;
+      },
+    },
+  ]);
 
   const menuActions = $derived<MenuAction[]>([
     {
@@ -138,6 +154,39 @@
       </button>
     {/if}
   </div>
+
+  <button
+    type="button"
+    data-testid="disabling-trigger"
+    disabled={triggerDisabled}
+    onclick={() => {
+      disabledFallbackOpen = true;
+    }}
+  >
+    Disabling row
+  </button>
+
+  <div aria-hidden={triggerAriaHidden ? 'true' : undefined}>
+    <button
+      type="button"
+      data-testid="hiding-trigger"
+      onclick={() => {
+        hiddenFallbackOpen = true;
+      }}
+    >
+      Hiding row
+    </button>
+  </div>
+
+  <button
+    type="button"
+    data-testid="parent-confirm-trigger"
+    onclick={() => {
+      parentWithConfirmOpen = true;
+    }}
+  >
+    Manage item
+  </button>
 </main>
 
 <NameDialog bind:open={directOpen} title="Rename workspace" initial="Acme" onSubmit={noop} />
@@ -239,3 +288,63 @@
     </button>
   </Dialog.Content>
 </Dialog.Root>
+
+<Dialog.Root bind:open={disabledFallbackOpen}>
+  <Dialog.Content data-testid="disabled-fallback-dialog">
+    <Dialog.Header>
+      <Dialog.Title>Disabled trigger dialog</Dialog.Title>
+    </Dialog.Header>
+    <button
+      type="button"
+      data-testid="disable-trigger-and-close"
+      onclick={() => {
+        triggerDisabled = true;
+        disabledFallbackOpen = false;
+      }}
+    >
+      Disable & close
+    </button>
+  </Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root bind:open={hiddenFallbackOpen}>
+  <Dialog.Content data-testid="hidden-fallback-dialog">
+    <Dialog.Header>
+      <Dialog.Title>Hidden trigger dialog</Dialog.Title>
+    </Dialog.Header>
+    <button
+      type="button"
+      data-testid="hide-trigger-and-close"
+      onclick={() => {
+        triggerAriaHidden = true;
+        hiddenFallbackOpen = false;
+      }}
+    >
+      Hide & close
+    </button>
+  </Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root bind:open={parentWithConfirmOpen}>
+  <Dialog.Content data-testid="parent-with-confirm-dialog">
+    <Dialog.Header>
+      <Dialog.Title>Parent dialog</Dialog.Title>
+    </Dialog.Header>
+    <ActionMenu title="Parent actions" actions={nestedMenuActions}>
+      {#snippet trigger(props: Record<string, unknown>)}
+        <button {...props} type="button" data-testid="parent-menu-trigger">Parent actions</button>
+      {/snippet}
+    </ActionMenu>
+  </Dialog.Content>
+</Dialog.Root>
+
+<ConfirmDialog
+  bind:open={nestedConfirmOpen}
+  title="Delete item?"
+  description="Closes both dialogs in one tick"
+  confirmLabel="Delete"
+  destructive
+  onConfirm={() => {
+    parentWithConfirmOpen = false;
+  }}
+/>

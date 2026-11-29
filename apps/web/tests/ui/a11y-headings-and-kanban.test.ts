@@ -21,7 +21,9 @@ import InvitePage from '$lib/features/account/InvitePage.svelte';
 import CardDialog from '$lib/features/card/CardDialog.svelte';
 import AppShell from '$lib/features/shell/AppShell.svelte';
 import TopBar from '$lib/features/shell/TopBar.svelte';
+import Gallery from '$lib/features/views/gallery/Gallery.svelte';
 import Kanban from '$lib/features/views/kanban/Kanban.svelte';
+import Table from '$lib/features/views/table/Table.svelte';
 import PageView from '$lib/features/wiki/PageView.svelte';
 import type { ContainerPlace } from '$lib/logic/urls.ts';
 import { boardPresence, WikiStore, Workspace, type PageStore } from '$lib/state/index.ts';
@@ -81,11 +83,11 @@ describe('skip-to-main-content link in AppShell', () => {
 
     // Skip link precedes any sidebar strip or navigation landmark in DOM order.
     const firstLandmark = container.querySelector('aside, nav, header');
-    if (firstLandmark) {
-      expect(
-        skip.compareDocumentPosition(firstLandmark) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    }
+    expect(firstLandmark).not.toBeNull();
+    if (!firstLandmark) throw new Error('missing landmark');
+    expect(
+      skip.compareDocumentPosition(firstLandmark) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
 
     await fireEvent.click(skip);
     expect(document.activeElement).toBe(main);
@@ -162,12 +164,55 @@ describe('Kanban card accessible name, persistent selection status, and column h
       const otherName = [...world.users.values()].find(
         (u) => u.id !== board.workspace.me?.id,
       )?.displayName;
-      if (otherName) {
-        expect(alphaLink).toHaveAccessibleName(new RegExp(otherName));
-      }
+      expect(otherName).toBeTruthy();
+      if (!otherName) throw new Error('missing other member display name');
+      expect(alphaLink).toHaveAccessibleName(new RegExp(otherName));
     } finally {
       stopPresence();
     }
+  });
+
+  it('keeps persistent selection-status role="status" nodes mounted across Gallery and Table views', async () => {
+    const { board } = await openFirstBoard();
+    const view = board.orderedViews[0];
+    if (!view) throw new Error('missing board view');
+
+    const gallery = render(Gallery, {
+      props: {
+        board,
+        view,
+        cards: board.cards,
+        cardHref: (id) => `/c/${id}`,
+        onOpenCard: vi.fn(),
+      },
+    });
+    const galleryStatus = screen.getByTestId('selection-status');
+    expect(galleryStatus).toHaveAttribute('role', 'status');
+    expect(galleryStatus).toHaveTextContent(/^$/);
+    await fireEvent.click(screen.getByRole('link', { name: /Alpha/ }), { ctrlKey: true });
+    await tick();
+    expect(screen.getByTestId('selection-status')).toBe(galleryStatus);
+    expect(galleryStatus).toHaveTextContent('1 selected');
+    gallery.unmount();
+
+    render(Table, {
+      props: {
+        board,
+        view,
+        cards: board.cards,
+        cardHref: (id) => `/c/${id}`,
+        onOpenCard: vi.fn(),
+      },
+    });
+    const tableStatus = screen.getByTestId('selection-status');
+    expect(tableStatus).toHaveAttribute('role', 'status');
+    expect(tableStatus).toHaveTextContent(/^$/);
+    const firstRowBox = screen.getAllByRole('checkbox')[1];
+    if (!firstRowBox) throw new Error('missing first row selection checkbox');
+    await fireEvent.click(firstRowBox);
+    await tick();
+    expect(screen.getByTestId('selection-status')).toBe(tableStatus);
+    expect(tableStatus).toHaveTextContent('1 selected');
   });
 });
 

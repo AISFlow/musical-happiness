@@ -8,15 +8,19 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import MyTimePage from '../../../src/app/MyTimePage.svelte';
 import NotFound from '../../../src/app/NotFound.svelte';
 import type { Router } from '../../../src/app/router.svelte.ts';
 import InvitePage from '$lib/features/account/InvitePage.svelte';
 import SignInPage from '$lib/features/account/SignInPage.svelte';
 import OrgPage from '$lib/features/organization/OrgPage.svelte';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import { windowTitle } from '$lib/layout/window-title.svelte.ts';
+import { BackendError } from '$lib/state/index.ts';
 import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
 import type { Organizations } from '$lib/state/organization.ts';
 
+import { setup } from '../../state/support.ts';
 import { mountTitleHost } from './window-title-host.svelte.ts';
 
 afterEach(() => {
@@ -59,6 +63,32 @@ describe('the window title', () => {
     outer.destroy();
     await tick();
     expect(document.title).toBe('fvoci');
+  });
+
+  it('lets a child screen win when parent and child mount in the same flush, and restores the parent when the child unmounts', async () => {
+    const { workspace } = setup();
+    const router = {
+      href: () => '/',
+      go: vi.fn(),
+    } as unknown as Router;
+
+    try {
+      // Before `workspace.load()`, `workspace.me` is undefined so `MyTimePage` mounts `<NotFound>` in the same flush.
+      const view = render(MyTimePage, { props: { workspace, router } });
+      await tick();
+      expect(document.title).toBe('Page not found — fvoci');
+
+      // Loading the workspace unmounts `<NotFound>` and reveals `MyTimeScreen`, restoring `MyTimePage`'s title.
+      await workspace.load();
+      await waitFor(() => {
+        expect(document.title).toBe(`${m.time_title()} — fvoci`);
+      });
+
+      view.unmount();
+      expect(document.title).toBe('fvoci');
+    } finally {
+      workspace.close();
+    }
   });
 
   it('names NotFound, SignInPage, InvitePage, and OrgPage without leaking tokens', async () => {
@@ -114,6 +144,25 @@ describe('the window title', () => {
     expect(document.title).not.toContain(secretToken);
     expect(document.title).not.toContain('Confidential Project');
     invite.unmount();
+    expect(document.title).toBe('fvoci');
+
+    const unavailableInvite = render(InvitePage, {
+      props: {
+        token: secretToken,
+        signedInAs: undefined,
+        preview: () => Promise.reject(new BackendError(404, { reason: 'invitation_unavailable' })),
+        accept: () => Promise.resolve('waiting'),
+        onSignIn: () => Promise.resolve(),
+        onJoined: vi.fn(),
+        onSessionEnded: vi.fn(),
+        onSso: () => Promise.resolve(),
+        homeHref: '/',
+      },
+    });
+    await waitFor(() => {
+      expect(document.title).toBe(`${m.invite_unavailable_title()} — fvoci`);
+    });
+    unavailableInvite.unmount();
     expect(document.title).toBe('fvoci');
 
     const orgApi = {

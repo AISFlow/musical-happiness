@@ -4,6 +4,8 @@ const FOCUSABLE_CONTROL =
   'button, a[href], input, select, textarea, summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
 const DIALOG_SURFACE =
   '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="sheet-content"]';
+const CLOSING_DIALOG_SURFACE =
+  '[data-slot="dialog-content"][data-state="closed"], [data-slot="alert-dialog-content"][data-state="closed"], [data-slot="sheet-content"][data-state="closed"]';
 const MENU_SURFACE = '[role="menu"], [data-slot="dropdown-menu-content"]';
 
 /**
@@ -21,7 +23,7 @@ let pendingOpener: CapturedDialogOpener | undefined;
 let lastPressed: { element: HTMLElement; at: number } | undefined;
 let trackingPointers = false;
 
-function ensurePointerTracking(): void {
+export function initDialogPointerTracking(): void {
   if (trackingPointers || typeof document === 'undefined') return;
   trackingPointers = true;
   document.addEventListener(
@@ -131,7 +133,7 @@ export function snapshotDialogOpener(
  * opener for any dialog whose `open` state flips to `true` during `fn`.
  */
 export function withDialogOpener<T>(trigger: HTMLElement | null | undefined, fn: () => T): T {
-  ensurePointerTracking();
+  initDialogPointerTracking();
   if (trigger) pendingOpener = snapshotDialogOpener(trigger);
   try {
     return fn();
@@ -144,7 +146,7 @@ export function withDialogOpener<T>(trigger: HTMLElement | null | undefined, fn:
 }
 
 function candidateOpenerElement(): HTMLElement | null {
-  ensurePointerTracking();
+  initDialogPointerTracking();
   const active = focusedElement();
   if (active) {
     if (active.closest(MENU_SURFACE)) {
@@ -181,6 +183,7 @@ export function bindDialogSurfaceOpener(
 
 function isVisibleConnected(element: HTMLElement): boolean {
   if (!element.isConnected) return false;
+  if (element.closest(CLOSING_DIALOG_SURFACE)) return false;
   if (element.closest('[inert], [hidden], [aria-hidden="true"]')) return false;
   for (
     let cur: HTMLElement | null = element;
@@ -208,11 +211,21 @@ function isFocusableTarget(element: HTMLElement): boolean {
   return element.hasAttribute('tabindex') || element.matches(FOCUSABLE_CONTROL);
 }
 
+function closingParentDialogOf(opener: CapturedDialogOpener | undefined): HTMLElement | null {
+  const parent = opener?.parentDialog;
+  if (parent && (!parent.isConnected || parent.getAttribute('data-state') === 'closed')) {
+    return parent;
+  }
+  return opener?.trigger?.closest<HTMLElement>(CLOSING_DIALOG_SURFACE) ?? null;
+}
+
 /** Resolves the best connected element to receive focus when a dialog closes. */
 export function resolveDialogRestoreTarget(
   opener: CapturedDialogOpener | undefined,
 ): HTMLElement | null {
+  const closingParent = closingParentDialogOf(opener);
   if (
+    !closingParent &&
     opener?.trigger &&
     isVisibleConnected(opener.trigger) &&
     !isDisabledControl(opener.trigger) &&
@@ -220,8 +233,8 @@ export function resolveDialogRestoreTarget(
   ) {
     return opener.trigger;
   }
-  if (opener?.parentDialog && !opener.parentDialog.isConnected) {
-    const chained = surfaceOpeners.get(opener.parentDialog);
+  if (closingParent) {
+    const chained = surfaceOpeners.get(closingParent);
     if (chained) return resolveDialogRestoreTarget(chained);
   }
   for (const ancestor of opener?.ancestors ?? []) {
@@ -251,7 +264,7 @@ export function resolveDialogRestoreTarget(
 
 /**
  * Restores focus when a dialog closes, unless `event` was already handled or
- * focus has already moved to another live element outside `closingSurface`.
+ * focus has already moved to another live element outside closing dialogs.
  */
 export function restoreDialogFocus(
   event: Event,
@@ -260,7 +273,12 @@ export function restoreDialogFocus(
 ): void {
   if (event.defaultPrevented) return;
   const active = focusedElement();
-  if (active && !closingSurface?.contains(active)) {
+  if (
+    active &&
+    !closingSurface?.contains(active) &&
+    isVisibleConnected(active) &&
+    !isDisabledControl(active)
+  ) {
     event.preventDefault();
     return;
   }

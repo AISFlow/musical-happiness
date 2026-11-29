@@ -192,7 +192,7 @@
     }}
   >
     {#if kind === 'image'}
-      {#if describing && editable}
+      {#if describing && editable && imageState.selected}
         <ImageAltField {editor} ondone={() => (describing = false)} />
       {:else}
         {#if imageState.zoomable}

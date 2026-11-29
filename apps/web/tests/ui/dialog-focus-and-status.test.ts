@@ -9,6 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import PickList from '$lib/components/pick-list/PickList.svelte';
 import InviteEmail from '$lib/features/shell/InviteEmail.svelte';
+import {
+  bindDialogSurfaceOpener,
+  resolveDialogRestoreTarget,
+  snapshotDialogOpener,
+} from '$lib/focus.ts';
 
 import DialogFocusHarness from './DialogFocusHarness.svelte';
 
@@ -21,27 +26,26 @@ const itemRow = createRawSnippet<[{ id: string }]>((item) => ({
 }));
 
 describe('focus restoration when open-bound dialogs close', () => {
-  it('returns focus to a focused button trigger and to a pointer-pressed Safari button trigger', async () => {
+  it('returns focus on a fresh page when the very first dialog opens via Safari pointerdown without focusing its button, and also for focused triggers', async () => {
     render(DialogFocusHarness);
     const trigger = screen.getByTestId('direct-trigger');
+
+    // First-ever open via pointerdown + click while activeElement is still body.
+    expect(document.activeElement).toBe(document.body);
+    await fireEvent.pointerDown(trigger);
+    await fireEvent.click(trigger);
+    const firstOpened = await screen.findByTestId('name-dialog');
+    await fireEvent.click(within(firstOpened).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('name-dialog')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    });
 
     // Keyboard / focused button activation.
     trigger.focus();
     await fireEvent.click(trigger);
     const dialog = await screen.findByTestId('name-dialog');
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => {
-      expect(screen.queryByTestId('name-dialog')).toBeNull();
-      expect(document.activeElement).toBe(trigger);
-    });
-
-    // Safari mouse/touch activation where pointerdown happens without focusing the button first.
-    trigger.blur();
-    expect(document.activeElement).toBe(document.body);
-    await fireEvent.pointerDown(trigger);
-    await fireEvent.click(trigger);
-    const reopened = await screen.findByTestId('name-dialog');
-    await fireEvent.click(within(reopened).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => {
       expect(screen.queryByTestId('name-dialog')).toBeNull();
       expect(document.activeElement).toBe(trigger);
@@ -58,6 +62,9 @@ describe('focus restoration when open-bound dialogs close', () => {
     const menu1 = await screen.findByRole('menu');
     await fireEvent.click(within(menu1).getByText('Open via run'));
     const confirmDialog = await screen.findByRole('alertdialog');
+    await waitFor(() => {
+      expect(confirmDialog.contains(document.activeElement)).toBe(true);
+    });
     await fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => {
       expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -130,9 +137,30 @@ describe('focus restoration when open-bound dialogs close', () => {
       expect(screen.queryByTestId('chain-second-dialog')).toBeNull();
       expect(document.activeElement).toBe(chainTrigger);
     });
+
+    // ConfirmDialog opened from an ActionMenu inside a parent Dialog closing BOTH in the same tick.
+    const parentTrigger = screen.getByTestId('parent-confirm-trigger');
+    parentTrigger.focus();
+    await fireEvent.click(parentTrigger);
+    await screen.findByTestId('parent-with-confirm-dialog');
+    const parentMenuTrigger = screen.getByTestId('parent-menu-trigger');
+    parentMenuTrigger.focus();
+    await fireEvent.click(parentMenuTrigger);
+    const parentMenu = await screen.findByRole('menu');
+    await fireEvent.click(within(parentMenu).getByText('Delete from parent'));
+    const nestedConfirm = await screen.findByRole('alertdialog');
+    await waitFor(() => {
+      expect(nestedConfirm.contains(document.activeElement)).toBe(true);
+    });
+    await fireEvent.click(within(nestedConfirm).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(screen.queryByTestId('parent-with-confirm-dialog')).toBeNull();
+      expect(document.activeElement).toBe(parentTrigger);
+    });
   });
 
-  it('falls back to the nearest connected focusable ancestor or <main> when the trigger unmounts', async () => {
+  it('falls back to the nearest connected focusable ancestor or <main> when the trigger unmounts, disables, or hides', async () => {
     render(DialogFocusHarness);
 
     // Nearest live focusable ancestor (`tabindex="0"`).
@@ -158,6 +186,48 @@ describe('focus restoration when open-bound dialogs close', () => {
       expect(screen.queryByTestId('main-fallback-dialog')).toBeNull();
       expect(document.activeElement).toBe(main);
     });
+
+    // Skips a `disabled` trigger and falls back to `<main>`.
+    const disablingTrigger = screen.getByTestId('disabling-trigger');
+    disablingTrigger.focus();
+    await fireEvent.click(disablingTrigger);
+    const disabledDialog = await screen.findByTestId('disabled-fallback-dialog');
+    await waitFor(() => {
+      expect(disabledDialog.contains(document.activeElement)).toBe(true);
+    });
+    await fireEvent.click(screen.getByTestId('disable-trigger-and-close'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('disabled-fallback-dialog')).toBeNull();
+      expect(document.activeElement).toBe(main);
+    });
+
+    // Skips an `aria-hidden="true"` trigger and falls back to `<main>`.
+    const hidingTrigger = screen.getByTestId('hiding-trigger');
+    hidingTrigger.focus();
+    await fireEvent.click(hidingTrigger);
+    const hiddenDialog = await screen.findByTestId('hidden-fallback-dialog');
+    await waitFor(() => {
+      expect(hiddenDialog.contains(document.activeElement)).toBe(true);
+    });
+    await fireEvent.click(screen.getByTestId('hide-trigger-and-close'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('hidden-fallback-dialog')).toBeNull();
+      expect(document.activeElement).toBe(main);
+    });
+
+    // Skips a trigger inside a parent dialog that is still connected with `data-state="closed"`.
+    const outerBtn = document.createElement('button');
+    const parentDialog = document.createElement('div');
+    parentDialog.setAttribute('data-slot', 'dialog-content');
+    parentDialog.setAttribute('data-state', 'closed');
+    const innerBtn = document.createElement('button');
+    parentDialog.append(innerBtn);
+    document.body.append(outerBtn, parentDialog);
+    bindDialogSurfaceOpener(parentDialog, snapshotDialogOpener(outerBtn));
+    const innerOpener = snapshotDialogOpener(innerBtn);
+    expect(resolveDialogRestoreTarget(innerOpener)).toBe(outerBtn);
+    outerBtn.remove();
+    parentDialog.remove();
   });
 });
 

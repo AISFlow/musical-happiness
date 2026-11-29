@@ -10,10 +10,20 @@
  */
 export const APP_TITLE = 'fvoci';
 
-const activeTitles: { title: string }[] = [];
+interface TitleEntry {
+  readonly order: number;
+  title: string;
+}
+
+let nextOrder = 0;
+const activeTitles: TitleEntry[] = [];
 
 function syncDocumentTitle(): void {
-  document.title = activeTitles.at(-1)?.title ?? APP_TITLE;
+  let top: TitleEntry | undefined;
+  for (const entry of activeTitles) {
+    if (!top || entry.order > top.order) top = entry;
+  }
+  document.title = top?.title ?? APP_TITLE;
 }
 
 /** The title of `parts`, the empty ones left out. */
@@ -24,7 +34,7 @@ export function windowTitle(parts: readonly (string | undefined)[]): string {
 
 /** Names the window after what `parts` reads, while the component that calls it is shown. */
 export function nameWindow(parts: () => readonly (string | undefined)[]): void {
-  const entry = { title: APP_TITLE };
+  const entry: TitleEntry = { order: nextOrder++, title: APP_TITLE };
   $effect(() => {
     if (!activeTitles.includes(entry)) activeTitles.push(entry);
     entry.title = windowTitle(parts());

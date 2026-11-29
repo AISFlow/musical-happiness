@@ -94,14 +94,21 @@
   /** What a new account agrees to, where the server names its terms. */
   const terms = new TermsAgreement(() => legalOf?.());
 
+  /** Whether `preview(token)` reported that the invitation link is unavailable. */
+  let previewUnavailable = $state(false);
+
   /** What the link shows; `undefined` for one that lets nobody in. */
   const shown = $derived(
     token === ''
       ? Promise.resolve({ found: undefined, failed: false })
       : preview(token).then(
-          (found) => ({ found, failed: false }),
+          (found) => {
+            previewUnavailable = false;
+            return { found, failed: false };
+          },
           (error: unknown) => {
             const unavailable = isBackendError(error) && error.reason === 'invitation_unavailable';
+            previewUnavailable = unavailable;
             if (unavailable) forgetInviteToken();
             return {
               found: undefined,
@@ -123,7 +130,11 @@
   let fieldProblems = $state.raw<FieldProblems>({});
   /** The link stopped letting anybody in while the page was open. */
   let gone = $state(false);
-  nameWindow(() => [gone || token === '' ? m.invite_unavailable_title() : m.invite_page_title()]);
+  nameWindow(() => [
+    gone || previewUnavailable || token === ''
+      ? m.invite_unavailable_title()
+      : m.invite_page_title(),
+  ]);
   /** Signed in on this page with an account they had: joining is one more step, taken at once. */
   let signedIn = $state(false);
   /** The name or address a sign-in was refused for, as not confirmed yet. */

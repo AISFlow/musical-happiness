@@ -260,7 +260,12 @@
       {/if}
     </ul>
   </div>
+  <p data-testid="selection-status" class="sr-only" role="status">
+    {selection.ids.length > 0 && board.canEdit
+      ? m.bulk_selected_count({ count: selection.ids.length })
+      : ''}
+  </p>
   {#if selection.ids.length > 0 && board.canEdit}
-    <BulkBar {board} {view} {selection} />
+    <BulkBar {board} {view} {selection} liveCount={false} />
   {/if}
 </div>

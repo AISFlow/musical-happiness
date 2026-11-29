@@ -694,7 +694,7 @@ test.describe('the menu of a column', () => {
 
     await columnMenu(page, 'Waiting', 'color');
     await page.getByRole('radio', { name: 'Purple' }).click();
-    await expect(column(page, 'Waiting').locator('h3 [data-slot="option-chip"]')).toHaveAttribute(
+    await expect(column(page, 'Waiting').locator('h2 [data-slot="option-chip"]')).toHaveAttribute(
       'data-color',
       'purple',
     );
