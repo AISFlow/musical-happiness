@@ -18,6 +18,7 @@ use crate::content_search::{new_card, search};
 use crate::fake_search::FakeSearch;
 use crate::fake_smtp::FakeSmtp;
 use crate::metrics::{sample, scrape, scrape_until};
+use crate::notifications::{board_with_owner, card_with, comment_on, give, mentioning};
 
 const JOBS: [&str; 6] = [
     "purge_trash",
@@ -660,29 +661,39 @@ async fn a_row_of_whom_to_tell_that_cannot_be_settled_makes_every_run_a_failed_o
         .await
         .init_basic()
         .await;
-    // A row whose organization is no identifier: the store did not make it, so it is a
-    // fault, not a person that went. It is due and cannot be settled, and the store
-    // cannot note it for a later try either, so it stays due: the next run meets it too.
-    th.app
-        .store()
-        .execute_unchecked(
-            "INSERT INTO notification_outbox (org_id, recipient_id, kind, source_id, \
-             block_id, container_id, actor_id, seq, due_at) \
-             VALUES ('not-an-identifier', 'someone', 'comment', 'source', 'block', \
-             'container', NULL, 1, 0)",
-        )
+    // A person who reads a card is mentioned in a comment on it: a row of the list that
+    // is due, and is to be told.
+    let b = th.client2.me().await;
+    let board = board_with_owner(&th, ContainerVisibility::Private).await;
+    give(&th, &board.id, &b.id, "editor").await;
+    let card = card_with(&th.client, &board.id, &Value::Null).await;
+    comment_on(&th.client, &card, &mentioning(&[&b.id])).await;
+    let queued = waiting(&th).await;
+    assert!(queued > 0, "the mention is in the list");
+
+    // Telling takes the store's table of what people were told, which is gone: the row
+    // cannot be settled, and is noted for a later try, which the test brings forward so
+    // that the next run meets it too. This is how a database that fails looks, on
+    // SQLite and on PostgreSQL alike, with no row the store would refuse.
+    let store = th.app.store();
+    store
+        .execute_unchecked("ALTER TABLE notifications RENAME TO notifications_gone")
         .await
-        .expect("the row is put in the list");
+        .expect("the table is put aside");
     tend_notifications(&th.app).await;
     let first = scrape(&th).await;
+    let kept_first = waiting(&th).await;
+    store
+        .execute_unchecked("UPDATE notification_outbox SET due_at = 0")
+        .await
+        .expect("the row is due again");
     tend_notifications(&th.app).await;
     let second = scrape(&th).await;
-    let kept = th
-        .app
-        .store()
-        .waiting_notification_events()
+    let kept_second = waiting(&th).await;
+    store
+        .execute_unchecked("ALTER TABLE notifications_gone RENAME TO notifications")
         .await
-        .expect("the list is counted");
+        .expect("the table is put back");
     th.teardown().await;
 
     let counted = |body: &str, name: &str| job(body, name, "tell_people");
@@ -699,5 +710,18 @@ async fn a_row_of_whom_to_tell_that_cannot_be_settled_makes_every_run_a_failed_o
             "no run did all its work: {body}"
         );
     }
-    assert_eq!(kept, 1, "the row stays, to be tried again");
+    assert_eq!(
+        (kept_first, kept_second),
+        (1, 1),
+        "the row stays, to be tried again; the rows that tell nobody went"
+    );
+}
+
+/// How many rows the list of whom to tell has.
+async fn waiting(th: &TestServer) -> i64 {
+    th.app
+        .store()
+        .waiting_notification_events()
+        .await
+        .expect("the list is counted")
 }
