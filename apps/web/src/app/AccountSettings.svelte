@@ -154,5 +154,5 @@
 {/if}
 <!-- Pages that cannot be read are not linked: nothing here depends on them. -->
 {#await account.legalLinks().catch(() => ({})) then links}
-  <LegalLinks {links} class="justify-start border-t pt-4" />
+  <LegalLinks {links} align="start" class="border-t pt-4" />
 {/await}

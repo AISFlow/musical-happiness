@@ -12,10 +12,13 @@
 
   interface Props {
     links: LegalLinks;
+    /** Under a form, centred; in the settings, at the start of the line. */
+    align?: 'center' | 'start';
+    /** The space around the links. */
     class?: ClassValue;
   }
 
-  let { links, class: className }: Props = $props();
+  let { links, align = 'center', class: className }: Props = $props();
 </script>
 
 {#snippet link(href: string, label: string, testid: string)}
@@ -34,7 +37,8 @@
   <nav
     aria-label={m.legal_links_label()}
     class={[
-      'flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm text-muted-foreground',
+      'flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground',
+      align === 'center' ? 'justify-center' : 'justify-start',
       className,
     ]}
     data-testid="legal-links"
