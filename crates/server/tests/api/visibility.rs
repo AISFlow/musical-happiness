@@ -281,6 +281,11 @@ fn board_cases() -> Vec<Case> {
             |h, i| format!("{TEST_WS}/containers/{}/archive/export", h.board[i]),
             no_body,
         ),
+        case(
+            Method::GET,
+            |h, i| format!("{TEST_WS}/containers/{}/markdown/export", h.board[i]),
+            no_body,
+        ),
         // Its members.
         case(
             Method::GET,
@@ -470,8 +475,9 @@ fn content_cases() -> Vec<Case> {
             |h, i| format!("{TEST_WS}/subscriptions/{}/{}", h.card[i], h.owner[i]),
             no_body,
         ),
-        // A star put on the board and on its card. (Taking one off is 204 whatever it
-        // was on, there or not: `favorites.rs`.)
+        // A star put on the board and on its card, and taken off them: the outsider has
+        // none there to take off, and is told so (404) as of an identifier of nothing,
+        // whatever the identifier names (`favorites.rs`).
         case(
             Method::PUT,
             |h, i| format!("{TEST_WS}/favorites/{}", h.board[i]),
@@ -481,6 +487,23 @@ fn content_cases() -> Vec<Case> {
             Method::PUT,
             |h, i| format!("{TEST_WS}/favorites/{}", h.card[i]),
             no_body,
+        ),
+        case(
+            Method::DELETE,
+            |h, i| format!("{TEST_WS}/favorites/{}", h.board[i]),
+            no_body,
+        ),
+        case(
+            Method::DELETE,
+            |h, i| format!("{TEST_WS}/favorites/{}", h.card[i]),
+            no_body,
+        ),
+        // Markdown added to its card's body, asked before the request is read: one
+        // that is no request (no `markdown`) is not there either.
+        case(
+            Method::POST,
+            |h, i| format!("{TEST_WS}/cards/{}/body/markdown", h.card[i]),
+            |_, _| json!({}),
         ),
         // The owner's category.
         case(
@@ -544,6 +567,32 @@ fn view_and_attachment_cases() -> Vec<Case> {
                 )
             },
             no_body,
+        ),
+        case(
+            Method::POST,
+            |h, i| format!("{TEST_WS}/boards/{}/views/{}/move", h.board[i], h.card[i]),
+            |_, _| json!({"after": ""}),
+        ),
+        case(
+            Method::POST,
+            |h, i| {
+                format!(
+                    "{TEST_WS}/boards/{}/views/{}/duplicate",
+                    h.board[i], h.card[i]
+                )
+            },
+            |_, _| json!({}),
+        ),
+        // Its card moved in a view of it.
+        case(
+            Method::POST,
+            |h, i| {
+                format!(
+                    "{TEST_WS}/boards/{}/views/{}/card-moves",
+                    h.board[i], h.card[i]
+                )
+            },
+            |h, i| json!({"cardIds": [h.card[i]]}),
         ),
         case(
             Method::GET,

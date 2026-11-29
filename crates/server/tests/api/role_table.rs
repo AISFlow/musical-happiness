@@ -121,6 +121,8 @@ enum Prepare {
     DeleteView,
     /// The attachment of the board's card is in the trash.
     DeleteAttachment,
+    /// The board's card is in the trash.
+    DeleteCard,
 }
 
 const fn op(row: &'static str, method: Method, path: &'static str, body: Body) -> Op {
@@ -376,12 +378,69 @@ fn board_ops() -> Vec<Op> {
             ),
         ),
         op(
+            "cards: duplicate",
+            Method::POST,
+            "/boards/{c}/cards/{p}/duplicate",
+            None,
+        ),
+        op(
+            "cards: move in view",
+            Method::POST,
+            "/boards/{c}/views/{second}/card-moves",
+            Json(|things, _| json!({"cardIds": [things.block]})),
+        ),
+        op(
+            "cards: batch delete",
+            Method::POST,
+            "/boards/{c}/cards/batch-delete",
+            Json(|things, _| json!({"cardIds": [things.block]})),
+        ),
+        Op {
+            prepare: Prepare::DeleteCard,
+            ..op(
+                "cards: batch restore",
+                Method::POST,
+                "/boards/{c}/cards/batch-restore",
+                Json(|things, _| json!({"cardIds": [things.block]})),
+            )
+        },
+        op(
+            "cards: append Markdown",
+            Method::POST,
+            "/cards/{p}/body/markdown",
+            Json(|_, _| json!({"markdown": "added"})),
+        ),
+        op(
+            "attachments: create",
+            Method::POST,
+            "/boards/{c}/cards/{p}/attachments",
+            Json(|things, _| json!({"fileId": things.file})),
+        ),
+        op(
             "attachments: list",
             Method::GET,
             "/boards/{c}/cards/{p}/attachments",
             None,
         ),
         op("views: list", Method::GET, "/boards/{c}/views", None),
+        op(
+            "views: create",
+            Method::POST,
+            "/boards/{c}/views",
+            Json(|_, _| json!({"title": "made", "viewType": "table"})),
+        ),
+        op(
+            "views: move",
+            Method::POST,
+            "/boards/{c}/views/{second}/move",
+            Json(|_, _| json!({"after": ""})),
+        ),
+        op(
+            "views: duplicate",
+            Method::POST,
+            "/boards/{c}/views/{second}/duplicate",
+            Json(|_, _| json!({})),
+        ),
         op(
             "views: patch",
             Method::PATCH,
@@ -923,6 +982,14 @@ async fn prepare(people: &People, op: &Op, things: &Things) {
             );
             done(&owner.delete(&attachment).await);
         }
+        Prepare::DeleteCard => {
+            let deleted = format!("{TEST_WS}/boards/{}/cards/batch-delete", things.container);
+            done(
+                &owner
+                    .post(&deleted, &json!({"cardIds": [things.block]}))
+                    .await,
+            );
+        }
     }
 }
 
@@ -1038,6 +1105,12 @@ fn course_ops() -> Vec<Op> {
             Method::PATCH,
             "/courses/{c}/units/{p}",
             Json(|_, _| json!({"title": "changed"})),
+        ),
+        op(
+            "units: move",
+            Method::POST,
+            "/courses/{c}/units/{p}/move",
+            Json(|things, _| json!({"after": things.second})),
         ),
         op(
             "units: comments",
@@ -1686,6 +1759,7 @@ async fn course_template_and_diary_routes_match_the_role_matrix() {
         ("units: get", "pages: get"),
         ("units: create", "pages: create"),
         ("units: patch", "pages: patch"),
+        ("units: move", "pages: move"),
         ("units: comments", "pages: comments"),
         ("units: comment", "pages: comment"),
     ] {
