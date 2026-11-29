@@ -1117,8 +1117,8 @@ fn middle() {
                 },
             );
             // What the worker reads after the take: once after the document is opened
-            // (when the order of its files is read from the root), and again after the
-            // next letter, which leaves the order as it was.
+            // (whose cache keeps the order of its files from then on), and again after
+            // the next letter, which leaves the order as it was.
             let opened_then_taken = || {
                 let held = BodyDoc::from_state(&state, &LIMITS).expect("opened").doc;
                 held.take_in_place(None, changes, update, &LIMITS)
