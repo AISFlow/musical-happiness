@@ -11,7 +11,6 @@
 //! memory small.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::OnceLock;
 
 use fvoci_model::{BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_NODES, Body, BodyError};
 use serde_json::json;
@@ -76,18 +75,19 @@ pub(crate) struct BlockEntry {
 ///   non-XML countable item).
 /// - `total_nodes`, `total_board_views`, `total_json_bytes`, and `file_ids` match the
 ///   exact sums/entries over `blocks`.
-/// - `file_order`, once read, is the `fileId`s of `file_ids` in document order.
+/// - `file_order`, when `Some`, is the `fileId`s of `file_ids` in document order.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BlockCache {
     blocks: BTreeMap<ID, BlockSummary>,
     /// Sparse map of deduplicated document-order `fileId`s for blocks that contain at
     /// least one `image` or `file` node. Empty for text-only documents (zero allocation).
     file_ids: HashMap<ID, Box<[String]>>,
-    /// The `fileId`s of `file_ids` in document order, deduplicated: read from the root
-    /// the first time they are asked for after a block that holds files is put in,
-    /// taken out or changes what it holds. Nothing moves among the root's children of a
-    /// Y document, so an edit of other blocks leaves the order as it is.
-    file_order: OnceLock<Box<[String]>>,
+    /// The `fileId`s of `file_ids` in document order, deduplicated, when two or more
+    /// blocks hold files: read from the root at the end of [`Self::build`] and of
+    /// [`Self::apply_delta`] when it is not there, and dropped when a block that holds
+    /// files is put in, taken out or changes what it holds. Nothing moves among the
+    /// root's children of a Y document, so an edit of other blocks keeps it.
+    file_order: Option<Box<[String]>>,
     total_nodes: u64,
     total_board_views: u64,
     total_json_bytes: u64,
@@ -311,6 +311,7 @@ impl BlockCache {
             }
         }
         cache.check_whole_limits()?;
+        cache.order_files(&txn, &root);
         Ok(cache)
     }
 
@@ -340,6 +341,7 @@ impl BlockCache {
         {
             return Err(dirty);
         }
+        self.order_files(&txn, &root);
         Ok(())
     }
 
@@ -429,34 +431,41 @@ impl BlockCache {
     }
 
     /// Returns the deduplicated stored file names referenced by `image` and `file` nodes
-    /// in exact document order, matching [`Body::file_ids`]: in `O(files)` but after a
-    /// block that holds files changed, when the root is walked once to order them.
+    /// in exact document order, matching [`Body::file_ids`]: in `O(files)`, or by a walk
+    /// of the root where two or more blocks hold files and their order is not kept.
     #[must_use]
     pub(crate) fn file_ids_in_order(&self, doc: &Doc) -> Vec<String> {
-        match self.file_ids.len() {
-            0 => Vec::new(),
-            1 => self
+        match (self.file_ids.len(), &self.file_order) {
+            (0, _) => Vec::new(),
+            (1, _) => self
                 .file_ids
                 .values()
                 .next()
                 .map_or_else(Vec::new, |ids| ids.to_vec()),
-            _ => self
-                .file_order
-                .get_or_init(|| self.walk_file_order(doc))
-                .to_vec(),
+            (_, Some(order)) => order.to_vec(),
+            (_, None) => {
+                let txn = doc.transact();
+                txn.get_xml_fragment(FIELD).map_or_else(Vec::new, |root| {
+                    self.walk_file_order(&txn, &root).into_vec()
+                })
+            }
+        }
+    }
+
+    /// Keeps the order of the files of the blocks, read from `root`, where two or more
+    /// blocks hold files and it is not kept already.
+    fn order_files<T: ReadTxn>(&mut self, txn: &T, root: &XmlFragmentRef) {
+        if self.file_ids.len() >= 2 && self.file_order.is_none() {
+            self.file_order = Some(self.walk_file_order(txn, root));
         }
     }
 
     /// The `fileId`s of `file_ids`, deduplicated, in the order of the root's children.
-    fn walk_file_order(&self, doc: &Doc) -> Box<[String]> {
-        let txn = doc.transact();
-        let Some(root) = txn.get_xml_fragment(FIELD) else {
-            return Box::default();
-        };
+    fn walk_file_order<T: ReadTxn>(&self, txn: &T, root: &XmlFragmentRef) -> Box<[String]> {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut out: Vec<String> = Vec::new();
         let mut remaining = self.file_ids.len();
-        for child in read::Siblings::of(&txn, &root) {
+        for child in read::Siblings::of(txn, root) {
             if let Child::Element(element) = child
                 && let Some(id) = element_id(&element)
                 && let Some(ids) = self.file_ids.get(&id)
