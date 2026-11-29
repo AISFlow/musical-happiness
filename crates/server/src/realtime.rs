@@ -39,16 +39,16 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use fvoci_model::{
-    Category, ClientConfig, Container, ContainerCategoryWebsocketData, ContainerMember,
-    LoginOrigin, Session,
+    Block, BlockType, Category, ClientConfig, Container, ContainerCategoryWebsocketData,
+    ContainerMember, LoginOrigin, Session,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::app::{Audience, SessionKept, SessionMade};
-use crate::auth::Authenticator;
 use crate::auth::limiter::AddressKey;
+use crate::auth::{Authenticator, now_millis};
 use crate::metrics::{Disconnect, Metrics};
 
 /// Whose connection a websocket is: the session its handshake came with, and the token
@@ -500,6 +500,76 @@ impl Hub {
     #[must_use]
     pub fn has_workspace_listeners(&self, workspace_id: &str) -> bool {
         self.listeners().by_workspace.contains_key(workspace_id)
+    }
+
+    // -- broadcasts -------------------------------------------------------------------
+
+    /// Tells the board's members in the workspace, and the listeners of the block and of its
+    /// parent, that a block changed.
+    ///
+    /// A read-token subscription receives no user identifiers ([`Block::hide_people`])
+    /// and no identifier of what a body names outside the board
+    /// ([`Block::clear_references_but`]), as over public HTTP, unless its connection's
+    /// user sees the board as its member.
+    pub async fn broadcast_block_change(&self, workspace_id: &str, block: &Block) {
+        let followers = self.block_followers(block);
+        // Most changes happen with nobody listening; do not ask the store then.
+        if followers.is_empty() && !self.listeners().by_workspace.contains_key(workspace_id) {
+            return;
+        }
+        let recipients = self.workspace_listeners(workspace_id);
+        // On the heap: a card's message holds a copy of its block, which would make
+        // every future that tells of a block the larger.
+        let message = Box::new(UpdateBlockMessage::new(workspace_id, block));
+        self.send(
+            &recipients,
+            &*message,
+            Access::Members {
+                workspace: workspace_id,
+                readers: Readers::Now(&block.container_id),
+                also: None,
+            },
+        )
+        .await;
+        let by_token: Vec<_> = followers.into_iter().map(|(id, _)| id).collect();
+        self.send_public_block(&by_token, &message).await;
+    }
+
+    /// The connections that follow the block or its parent by `subscribeBlocks`, with
+    /// their users (empty for a connection without a session).
+    fn block_followers(&self, block: &Block) -> Vec<(ListenerId, String)> {
+        let listeners = self.listeners();
+        [&block.id, &block.parent_id]
+            .into_iter()
+            .flat_map(|block_id| listeners.by_block.get(block_id).into_iter().flatten())
+            .filter_map(|id| {
+                listeners
+                    .by_id
+                    .get(id)
+                    .map(|listener| (*id, listener.user_id.clone()))
+            })
+            .collect()
+    }
+
+    /// Tells the same listeners that a block was deleted. The message is a block change
+    /// whose block has its identifiers, its type, and the deletion time.
+    pub async fn broadcast_block_delete(
+        &self,
+        workspace_id: &str,
+        block_id: &str,
+        container_id: &str,
+        block_type: BlockType,
+    ) {
+        let now = now_millis();
+        let block = Block {
+            id: block_id.to_owned(),
+            container_id: container_id.to_owned(),
+            block_type,
+            updated_at: now,
+            deleted_at: Some(now),
+            ..Block::default()
+        };
+        self.broadcast_block_change(workspace_id, &block).await;
     }
 
     fn workspace_listeners(&self, workspace_id: &str) -> Vec<ListenerId> {

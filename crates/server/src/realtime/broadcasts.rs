@@ -1,5 +1,8 @@
-//! Telling the connections of a change as it happens: to blocks and boards, to
-//! memberships, to people's names, to the client configuration and to the sidebar.
+//! Telling the connections of a change as it happens: to boards and the blocks of a
+//! deleted one, to memberships, to people's names, to the client configuration and to
+//! the sidebar. The change of a block is told in `realtime.rs`
+//! (`Hub::broadcast_block_change`): a test of the sources (`app/changes/tests.rs`)
+//! holds it to that file and `app/changes.rs`.
 
 use fvoci_model::{
     Block, BlockType, Category, ClientConfig, Container, ContainerCategoryWebsocketData,
@@ -16,76 +19,6 @@ use crate::auth::now_millis;
 use crate::permissions::ContainerScope;
 
 impl Hub {
-    // -- broadcasts -------------------------------------------------------------------
-
-    /// Tells the board's members in the workspace, and the listeners of the block and of its
-    /// parent, that a block changed.
-    ///
-    /// A read-token subscription receives no user identifiers ([`Block::hide_people`])
-    /// and no identifier of what a body names outside the board
-    /// ([`Block::clear_references_but`]), as over public HTTP, unless its connection's
-    /// user sees the board as its member.
-    pub async fn broadcast_block_change(&self, workspace_id: &str, block: &Block) {
-        let followers = self.block_followers(block);
-        // Most changes happen with nobody listening; do not ask the store then.
-        if followers.is_empty() && !self.listeners().by_workspace.contains_key(workspace_id) {
-            return;
-        }
-        let recipients = self.workspace_listeners(workspace_id);
-        // On the heap: a card's message holds a copy of its block, which would make
-        // every future that tells of a block the larger.
-        let message = Box::new(UpdateBlockMessage::new(workspace_id, block));
-        self.send(
-            &recipients,
-            &*message,
-            Access::Members {
-                workspace: workspace_id,
-                readers: Readers::Now(&block.container_id),
-                also: None,
-            },
-        )
-        .await;
-        let by_token: Vec<_> = followers.into_iter().map(|(id, _)| id).collect();
-        self.send_public_block(&by_token, &message).await;
-    }
-
-    /// The connections that follow the block or its parent by `subscribeBlocks`, with
-    /// their users (empty for a connection without a session).
-    fn block_followers(&self, block: &Block) -> Vec<(ListenerId, String)> {
-        let listeners = self.listeners();
-        [&block.id, &block.parent_id]
-            .into_iter()
-            .flat_map(|block_id| listeners.by_block.get(block_id).into_iter().flatten())
-            .filter_map(|id| {
-                listeners
-                    .by_id
-                    .get(id)
-                    .map(|listener| (*id, listener.user_id.clone()))
-            })
-            .collect()
-    }
-
-    /// Tells the same listeners that a block was deleted. The message is a block change
-    /// whose block has its identifiers, its type, and the deletion time.
-    pub async fn broadcast_block_delete(
-        &self,
-        workspace_id: &str,
-        block_id: &str,
-        container_id: &str,
-        block_type: BlockType,
-    ) {
-        let now = now_millis();
-        let block = Block {
-            id: block_id.to_owned(),
-            container_id: container_id.to_owned(),
-            block_type,
-            updated_at: now,
-            deleted_at: Some(now),
-            ..Block::default()
-        };
-        self.broadcast_block_change(workspace_id, &block).await;
-    }
-
     /// Tells those who read a board that is deleted by now that one of its blocks was
     /// deleted, with the message of [`Self::broadcast_block_delete`].
     ///
