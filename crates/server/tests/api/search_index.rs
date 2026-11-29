@@ -533,8 +533,8 @@ async fn an_index_that_went_is_not_made_by_a_write() {
     assert_eq!(lost, None, "nothing was written where no index was");
     assert_eq!(definition["mappings"]["_meta"]["fvoci"]["version"], 9);
     assert_eq!(
-        definition["settings"]["index"]["number_of_replicas"], 0,
-        "the index is made with no replica: one node cannot place it"
+        definition["settings"]["index"]["auto_expand_replicas"], "0-1",
+        "the replicas expand to the nodes there are: none on a search server alone"
     );
     let mut both = vec![before.id, after.id];
     both.sort();

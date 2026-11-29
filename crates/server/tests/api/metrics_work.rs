@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use fvoci_model::{ContainerVisibility, SearchHit};
+use fvoci_server::app::tend_notifications;
 use fvoci_server::collab::worker::WorkerCommand;
 use fvoci_server::search::tend;
 use reqwest::StatusCode;
@@ -18,12 +19,13 @@ use crate::fake_search::FakeSearch;
 use crate::fake_smtp::FakeSmtp;
 use crate::metrics::{sample, scrape, scrape_until};
 
-const JOBS: [&str; 5] = [
+const JOBS: [&str; 6] = [
     "purge_trash",
     "clean_up_uploads",
     "clean_up_sessions",
     "restock_templates",
     "search_upkeep",
+    "tell_people",
 ];
 
 const MAIL_KINDS: [&str; 4] = [
@@ -32,6 +34,31 @@ const MAIL_KINDS: [&str; 4] = [
     "email_verification",
     "email_change",
 ];
+
+/// The job ran once, and did all its work.
+fn assert_one_done_run(body: &str, name_of_job: &str) {
+    assert_eq!(
+        job(body, "fvoci_job_runs_total", name_of_job),
+        Some(1.0),
+        "{name_of_job}: {body}"
+    );
+    assert_eq!(
+        job(body, "fvoci_job_failures_total", name_of_job),
+        Some(0.0),
+        "{name_of_job}: {body}"
+    );
+    let last = job(body, "fvoci_job_last_run_timestamp_seconds", name_of_job).unwrap_or_default();
+    assert!(last > 1.7e9, "{name_of_job} ran just now: {body}");
+    assert_eq!(
+        job(
+            body,
+            "fvoci_job_last_success_timestamp_seconds",
+            name_of_job
+        ),
+        Some(last),
+        "{name_of_job} did all its work: {body}"
+    );
+}
 
 fn paragraphs(texts: &[&str]) -> Value {
     let content: Vec<Value> = texts
@@ -133,7 +160,7 @@ async fn every_metric_of_the_work_beside_the_requests_is_described_and_at_zero_f
         ),
         None
     );
-    // One series of each metric of a job for each of the five jobs, and no other.
+    // One series of each metric of a job for each of the jobs, and no other.
     for name in [
         "fvoci_job_runs_total",
         "fvoci_job_failures_total",
@@ -335,7 +362,8 @@ async fn mail_the_way_took_is_counted_and_the_queues_are_measured() {
 }
 
 #[tokio::test]
-async fn the_jobs_of_a_server_without_a_search_server_are_five_and_the_search_one_never_runs() {
+async fn the_six_jobs_of_a_server_without_a_search_server_count_when_they_run_and_the_search_one_never_does()
+ {
     let th = Setup::native()
         .metrics_at("127.0.0.1:0")
         .start()
@@ -372,9 +400,10 @@ async fn the_jobs_of_a_server_without_a_search_server_are_five_and_the_search_on
             "{name_of_job} did all its work: {body}"
         );
     }
-    // Neither of these has run: the templates are looked at every minute, and the
-    // search has no server to look after, which is no failure of it.
-    for name_of_job in ["restock_templates", "search_upkeep"] {
+    // None of these has run: the templates are looked at every minute, the search has
+    // no server to look after (which is no failure of it), and the tests work off whom
+    // to tell by hand, so the task of it is not started.
+    for name_of_job in ["restock_templates", "search_upkeep", "tell_people"] {
         for name in [
             "fvoci_job_runs_total",
             "fvoci_job_failures_total",
@@ -391,31 +420,11 @@ async fn the_jobs_of_a_server_without_a_search_server_are_five_and_the_search_on
     // What the task of the templates does, once: nothing is owed, so it is all done.
     assert!(th.app.restock_templates().await);
     tend(&th.app).await;
+    // And what the task of whom to tell does: nothing is due, so it is all done.
+    tend_notifications(&th.app).await;
     let body = scrape(&th).await;
-    assert_eq!(
-        job(&body, "fvoci_job_runs_total", "restock_templates"),
-        Some(1.0),
-        "{body}"
-    );
-    assert_eq!(
-        job(&body, "fvoci_job_failures_total", "restock_templates"),
-        Some(0.0)
-    );
-    let last = job(
-        &body,
-        "fvoci_job_last_run_timestamp_seconds",
-        "restock_templates",
-    )
-    .unwrap_or_default();
-    assert!(last > 1.7e9, "{body}");
-    assert_eq!(
-        job(
-            &body,
-            "fvoci_job_last_success_timestamp_seconds",
-            "restock_templates"
-        ),
-        Some(last)
-    );
+    assert_one_done_run(&body, "restock_templates");
+    assert_one_done_run(&body, "tell_people");
     assert_eq!(
         job(&body, "fvoci_job_runs_total", "search_upkeep"),
         Some(0.0),
@@ -590,4 +599,105 @@ async fn a_search_server_that_went_away_makes_failed_runs_and_unavailable_search
         "{down}"
     );
     th.teardown().await;
+}
+
+#[tokio::test]
+async fn a_search_server_that_cannot_hold_the_index_is_a_failed_run_at_every_call() {
+    let fake = FakeSearch::start().await;
+    fake.without_nori();
+    let th = Setup::native()
+        .search(fake.settings())
+        .metrics_at("127.0.0.1:0")
+        .start()
+        .await
+        .init_basic()
+        .await;
+    // The first call finds the index cannot be made, and the search is refused for as
+    // long as the server runs; the calls after it have nothing to look after. They are
+    // failed runs all the same: were they not counted, the failures of the last hour
+    // would be none an hour on, and the alert on them would clear with the search down.
+    tend(&th.app).await;
+    let first = scrape(&th).await;
+    for _ in 0..3 {
+        tend(&th.app).await;
+    }
+    let later = scrape(&th).await;
+    th.teardown().await;
+
+    let counted = |body: &str, name: &str| job(body, name, "search_upkeep");
+    assert_eq!(
+        counted(&first, "fvoci_job_runs_total"),
+        Some(1.0),
+        "{first}"
+    );
+    assert_eq!(
+        counted(&first, "fvoci_job_failures_total"),
+        Some(1.0),
+        "{first}"
+    );
+    assert_eq!(
+        counted(&later, "fvoci_job_runs_total"),
+        Some(4.0),
+        "{later}"
+    );
+    assert_eq!(
+        counted(&later, "fvoci_job_failures_total"),
+        Some(4.0),
+        "still failing: {later}"
+    );
+    assert_eq!(
+        counted(&later, "fvoci_job_last_success_timestamp_seconds"),
+        Some(0.0),
+        "it never did its work: {later}"
+    );
+}
+
+#[tokio::test]
+async fn a_row_of_whom_to_tell_that_cannot_be_settled_makes_every_run_a_failed_one() {
+    let th = Setup::native()
+        .metrics_at("127.0.0.1:0")
+        .start()
+        .await
+        .init_basic()
+        .await;
+    // A row whose organization is no identifier: the store did not make it, so it is a
+    // fault, not a person that went. It is due and cannot be settled, and the store
+    // cannot note it for a later try either, so it stays due: the next run meets it too.
+    th.app
+        .store()
+        .execute_unchecked(
+            "INSERT INTO notification_outbox (org_id, recipient_id, kind, source_id, \
+             block_id, container_id, actor_id, seq, due_at) \
+             VALUES ('not-an-identifier', 'someone', 'comment', 'source', 'block', \
+             'container', NULL, 1, 0)",
+        )
+        .await
+        .expect("the row is put in the list");
+    tend_notifications(&th.app).await;
+    let first = scrape(&th).await;
+    tend_notifications(&th.app).await;
+    let second = scrape(&th).await;
+    let kept = th
+        .app
+        .store()
+        .waiting_notification_events()
+        .await
+        .expect("the list is counted");
+    th.teardown().await;
+
+    let counted = |body: &str, name: &str| job(body, name, "tell_people");
+    for (body, runs) in [(&first, 1.0), (&second, 2.0)] {
+        assert_eq!(counted(body, "fvoci_job_runs_total"), Some(runs), "{body}");
+        assert_eq!(
+            counted(body, "fvoci_job_failures_total"),
+            Some(runs),
+            "every run met the row, and failed: {body}"
+        );
+        assert_eq!(
+            counted(body, "fvoci_job_last_success_timestamp_seconds"),
+            Some(0.0),
+            "no run did all its work: {body}"
+        );
+    }
+    assert_eq!(kept, 1, "the row stays, to be tried again");
 }

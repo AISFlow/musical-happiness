@@ -15,10 +15,11 @@ use serde_json::{Value, json};
 /// highlighter reads a whole body; 4: no card that is a template of its board; 5:
 /// documents are written with versions of their own, kept in `sent`, and removals are
 /// remembered longer; 6: the highlighter reads a body of 4 MiB; 7: a card's number on
-/// its board, `number`; 8: the highlighter reads a body of 8 MiB; 9: no replica, so that
-/// the one node of a search server that runs alone is green: an index made from an
-/// older definition is made again at the next start, as with every change of the
-/// definition, and an install that was yellow because of its replica turns green then).
+/// its board, `number`; 8: the highlighter reads a body of 8 MiB; 9: replicas that
+/// expand to the nodes there are, so that the one node of a search server that runs
+/// alone is green: an index made from an older definition is made again at the next
+/// start, as with every change of the definition, and an install that was yellow
+/// because of its replica turns green then).
 pub(crate) const VERSION: i64 = 9;
 
 /// How long the search server remembers the version of a document it removed: a put
@@ -33,16 +34,20 @@ const REMOVALS_KEPT: &str = "10m";
 /// read a million by default, and fail the whole search over a longer text.
 const HIGHLIGHTED_CHARS: u32 = 10_000_000;
 
-/// How many copies of each shard the index keeps besides the shard itself: none. The
-/// search server this server is shipped with runs alone (`docker/search`), where a
-/// replica has no other node to be placed on, stays unassigned, and holds the cluster
-/// at yellow for good. The index is made from the database, so a copy is of no use as a
-/// backup either. Where the search server is a cluster of several nodes, raise it once
-/// the index is made: `PUT /{index}/_settings` with `{"index": {"number_of_replicas": N}}`
-/// is a setting that can change while the index is open. An index template does not
-/// raise it: what this definition says wins over a template's. An index that is made
-/// again, by a new [`VERSION`] or by `reindex`, starts at none again.
-const REPLICAS: u32 = 0;
+/// How many copies of each shard the index keeps besides the shard itself, as the
+/// search server's `index.auto_expand_replicas`: from none to one, as many as there
+/// are other data nodes to place them on. The search server this server is shipped
+/// with runs alone (`docker/search`), where a replica would have no node to be placed
+/// on, stay unassigned, and hold the cluster at yellow for good: it keeps none and is
+/// green. On a cluster of two nodes or more it keeps one, also after the index is made
+/// again by a new [`VERSION`] or a `reindex`, where a fixed count of none would lose
+/// the copy an operator had added. A fixed
+/// `number_of_replicas` is not set beside it: the search server overrides it. An
+/// operator who wants more copies changes `auto_expand_replicas` of the index with
+/// `PUT /{index}/_settings`, which works while the index is open; an index template
+/// does not, as the settings of the request that makes the index win over its. A
+/// remake starts from this again.
+const AUTO_EXPAND_REPLICAS: &str = "0-1";
 
 /// The name of the analyser of Korean text.
 const KOREAN: &str = "fvoci_korean";
@@ -70,7 +75,7 @@ pub(crate) fn definition() -> Value {
     json!({
         "settings": {
             "index": {
-                "number_of_replicas": REPLICAS,
+                "auto_expand_replicas": AUTO_EXPAND_REPLICAS,
                 "highlight": {"max_analyzed_offset": HIGHLIGHTED_CHARS},
                 "gc_deletes": REMOVALS_KEPT,
             },
@@ -140,12 +145,17 @@ mod tests {
     }
 
     #[test]
-    fn the_index_keeps_no_replica_for_a_search_server_that_runs_alone() {
-        let definition = definition();
+    fn the_replicas_expand_from_none_to_one_with_the_nodes_there_are() {
+        let index = &definition()["settings"]["index"];
         assert_eq!(
-            definition["settings"]["index"]["number_of_replicas"],
-            json!(0),
-            "a replica of the one node is never placed, and the cluster stays yellow"
+            index["auto_expand_replicas"],
+            json!("0-1"),
+            "none on the one node of a search server that runs alone, one on a cluster"
+        );
+        assert_eq!(
+            index.get("number_of_replicas"),
+            None,
+            "a fixed count is overridden by the expansion, and would only mislead"
         );
     }
 

@@ -215,9 +215,14 @@ async fn count(app: &App, pause: &mut Pause, looked_at: Option<usize>) {
 /// did not take a request, the index is lost or refused, the database could not be
 /// asked) or this process does not hold the lock of the server. A call that finds no
 /// search server to look after, or one left alone after a failure, does nothing and is
-/// no run.
+/// no run. A search server that cannot hold the index (it is refused for as long as the
+/// server runs) is a failed run at every call: the upkeep cannot do its work, and
+/// stopping to count would let the alert on failed runs clear while it is still so.
 pub async fn tend(app: &App) {
     let Some(engine) = app.search().engine() else {
+        if app.search().configured() {
+            app.metrics().job_ran(Job::SearchUpkeep, JobOutcome::Failed);
+        }
         return;
     };
     let mut pause = engine.upkeep.lock().await;

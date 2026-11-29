@@ -58,8 +58,11 @@ groups:
           summary: fvoci gave up more mail than it sent in the last hour
           description: At least three messages were refused or never taken in an hour, and more than were sent; fvoci_mail_failed_total says which kind and why (class). A closed way is FvociMailPathDown. docker compose logs fvoci says more.
       # fvoci's label job is exported_job here: Prometheus keeps job for the scrape's own.
-      # search_upkeep runs every second where there is a search server, so a failure of it
-      # is one run among thousands; it alerts like the hourly jobs, once an hour had one.
+      # search_upkeep and tell_people run every second, so a failure of one is a run among
+      # thousands; they alert like the hourly jobs, once an hour had one. A search server
+      # that cannot hold the index (refused until fvoci is started again) is counted as a
+      # failed run of search_upkeep at every second, so that this does not clear an hour
+      # after the first failure while the search is still down.
       - alert: FvociJobFailing
         expr: increase(fvoci_job_failures_total[1h]) > 0
         labels:

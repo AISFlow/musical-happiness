@@ -23,15 +23,19 @@ pub(crate) enum Job {
     /// Seeing to the index on the search server and sending it what changed, every
     /// second. Not a job of a server without a search server.
     SearchUpkeep,
+    /// Working off whom the changes are to be told to (the notifications), every
+    /// second. Not a job of a server that does it only when it is called.
+    TellPeople,
 }
 
 impl Job {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::PurgeTrash,
         Self::CleanUpUploads,
         Self::CleanUpSessions,
         Self::RestockTemplates,
         Self::SearchUpkeep,
+        Self::TellPeople,
     ];
 
     /// The value of the `job` label.
@@ -42,6 +46,7 @@ impl Job {
             Self::CleanUpSessions => "clean_up_sessions",
             Self::RestockTemplates => "restock_templates",
             Self::SearchUpkeep => "search_upkeep",
+            Self::TellPeople => "tell_people",
         }
     }
 }
@@ -52,8 +57,8 @@ pub(crate) enum JobOutcome {
     /// It did all its work.
     Done,
     /// It could not do some or all of it: the store could not be read, or a file or
-    /// an upload session could not be removed, or the search server did not take a
-    /// request. The log says what.
+    /// an upload session could not be removed, the search server did not take a
+    /// request, or a person could not be told of a change. The log says what.
     Failed,
 }
 
@@ -144,8 +149,10 @@ impl BackgroundMetrics {
              sessions and registrations that ended, at the start and every interval), \
              restock_templates (the built-in templates that are owed, every minute), \
              search_upkeep (the index of the search and what is sent to it, every second \
-             but while the search server is left alone after a failure; no runs on a \
-             server without a search server).",
+             but while the search server is left alone after a failure; a search server \
+             that cannot hold the index is a failed run every second; no runs on a \
+             server without a search server), \
+             tell_people (whom the changes are told to, every second).",
         )?;
         let failures = jobs(
             "job_failures_total",
