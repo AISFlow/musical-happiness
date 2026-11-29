@@ -76,7 +76,10 @@ mod server_lock;
 mod slots;
 mod snapshots;
 
-pub use board_ops::BoardStart;
+pub use board_ops::{
+    BoardStart, DELETE_CARDS_DENIED, DUPLICATE_CARD_DENIED, MOVE_CARDS_DENIED, PATCH_CARDS_DENIED,
+    RESTORE_CARDS_DENIED,
+};
 pub use board_parts::{
     ATTACH_DENIED, ATTACHMENTS_DENIED, CREATE_VIEW_DENIED, DUPLICATE_VIEW_DENIED, MOVE_VIEW_DENIED,
     VIEWS_DENIED,

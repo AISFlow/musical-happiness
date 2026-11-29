@@ -19,7 +19,9 @@ use crate::error::AppError;
 pub(crate) enum Deletion {
     /// A block and its descendants, at any depth.
     Block(String),
-    /// Multiple blocks on one container and their descendants, at any depth.
+    /// Multiple blocks on one container and their descendants, at any depth. Of the
+    /// identifiers, only those of blocks on `container_id` are taken: one of another
+    /// container is the store's to refuse.
     Blocks {
         container_id: String,
         block_ids: Vec<String>,
@@ -469,19 +471,30 @@ impl Deletion {
                         .map(|block| block.id),
                 );
             }
-            Self::Blocks { block_ids, .. } => {
+            Self::Blocks {
+                container_id,
+                block_ids,
+            } => {
                 for id in block_ids {
                     let root = match app.store().get_block(id).await {
                         Ok(root) => root,
                         Err(error) if error.is_not_found() => continue,
                         Err(error) => return Err(error.into()),
                     };
+                    // A block of another container is none of this deletion's, which
+                    // refuses it: its documents are under that container's gate, which
+                    // is not held, and nothing of them is written or closed.
+                    if root.container_id != *container_id {
+                        continue;
+                    }
                     let mut blocks = app.store().get_blocks_below(id).await?;
                     blocks.push(root);
                     cards.extend(
                         blocks
                             .into_iter()
-                            .filter(|block| block.block_type.has_room())
+                            .filter(|block| {
+                                block.container_id == *container_id && block.block_type.has_room()
+                            })
                             .map(|block| block.id),
                     );
                 }

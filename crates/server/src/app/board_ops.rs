@@ -27,27 +27,44 @@ use crate::collab::Deletion;
 use crate::error::{AppError, OrMissing};
 use crate::permissions::ContainerPermission;
 
+/// What who may not edit the board is refused copying a card with.
+pub const DUPLICATE_CARD_DENIED: &str = "access denied to duplicate card";
+/// What who may not edit the board is refused moving cards in a view with.
+pub const MOVE_CARDS_DENIED: &str = "access denied to move cards";
+/// What who may not edit the board is refused changing cards alike with.
+pub const PATCH_CARDS_DENIED: &str = "access denied to patch cards";
+/// What who may not edit the board is refused deleting cards in a batch with.
+pub const DELETE_CARDS_DENIED: &str = "access denied to delete cards";
+/// What who may not edit the board is refused bringing cards back in a batch with.
+pub const RESTORE_CARDS_DENIED: &str = "access denied to restore cards";
+
 impl App {
-    /// Atomically duplicates `card_id` on `board_id`, pre-copying referenced storage
-    /// files under `loose_objects` marks first and then committing `files` records,
-    /// cloned blocks (with remapped file IDs), and initial `body_versions` in a single
-    /// database transaction.
+    /// Atomically duplicates `card_id` on the board `on` reached, for its editors,
+    /// pre-copying referenced storage files under `loose_objects` marks first and then
+    /// committing `files` records, cloned blocks (with remapped file IDs), and initial
+    /// `body_versions` in a single database transaction.
     ///
-    /// If copying any file in storage fails, all newly written objects are given up and
-    /// an error is returned without committing any block rows.
+    /// The card is found on the board before any of its documents is written: one of
+    /// another board, or a block of another type, is not there, and nothing of it is
+    /// touched. If copying any file in storage fails, all newly written objects are
+    /// given up and an error is returned without committing any block rows.
     ///
     /// # Errors
     ///
-    /// Returns 404 if the board or card does not exist, 413 (`storage_full`) if copying
-    /// files would exceed `max_org_storage_bytes`, and 500 if storage copy fails.
+    /// Returns [`DUPLICATE_CARD_DENIED`] as [`Reached::require`] does, 404 if the card is
+    /// not a card of the board, 413 (`storage_full`) if copying files would exceed
+    /// `max_org_storage_bytes`, and 500 if storage copy fails.
     pub async fn duplicate_card(
         &self,
-        board_id: &str,
+        on: &Reached,
         card_id: &str,
-        user_id: &str,
         duplicate_as: DuplicateAs,
     ) -> Result<Card, AppError> {
-        let container = self.container(board_id).await?;
+        let container = on.require(ContainerPermission::ManageCards, DUPLICATE_CARD_DENIED)?;
+        let (board_id, user_id) = (on.container_id(), on.user_id());
+        // Before its documents, or those of the cards below it, are written.
+        self.block_of_board(board_id, card_id, BlockType::Card)
+            .await?;
         let mut sources = vec![card_id.to_owned()];
         sources.extend(
             self.blocks_below(card_id)
@@ -118,23 +135,24 @@ impl App {
         self.card_of_block(&root).await
     }
 
-    /// Atomically moves `1..=200` cards in `view_id` of `board_id`, acquiring the
-    /// `Collab` structure lock before the database `lock_container` lock and broadcasting
-    /// the updated view before the updated cards.
+    /// Atomically moves `1..=200` cards in `view_id` of the board `on` reached, for its
+    /// editors, acquiring the `Collab` structure lock before the database
+    /// `lock_container` lock and broadcasting the updated view before the updated cards.
     ///
     /// # Errors
     ///
-    /// Returns 400 for duplicate/out-of-range `cardIds`, invalid `groupPropertyId` /
-    /// `groupValue`, or invalid `afterCardId`, and 404 if the board or view is absent.
+    /// Returns [`MOVE_CARDS_DENIED`] as [`Reached::require`] does, 400 for
+    /// duplicate/out-of-range `cardIds`, invalid `groupPropertyId` / `groupValue`, or
+    /// invalid `afterCardId`, and 404 if the view is absent.
     pub async fn move_cards_in_view(
         &self,
-        board_id: &str,
+        on: &Reached,
         view_id: &str,
         request: &CardMovesRequest,
-        user_id: &str,
         notification: ChangeNotification,
     ) -> Result<CardMovesResult, AppError> {
-        let container = self.container(board_id).await?;
+        let container = on.require(ContainerPermission::ManageCards, MOVE_CARDS_DENIED)?;
+        let (board_id, user_id) = (on.container_id(), on.user_id());
         // Moved to the column of done, a card that repeats makes its next one.
         let completes = container.done_when.as_ref().is_some_and(|rule| {
             request.group_property_id.as_deref() == Some(rule.property_id.as_str())
@@ -168,21 +186,24 @@ impl App {
         Ok(CardMovesResult { view, cards })
     }
 
-    /// Atomically deletes `1..=200` cards on `board_id` as individually restorable
-    /// deletion families, acquiring the `Collab` container gate before the database lock.
+    /// Atomically deletes `1..=200` cards on the board `on` reached, for its editors, as
+    /// individually restorable deletion families, acquiring the `Collab` container gate
+    /// before the database lock. Only the documents of the board's own cards are written
+    /// before it (`Deletion::Blocks`).
     ///
     /// # Errors
     ///
-    /// Returns 400 for invalid/duplicate `card_ids` or non-card blocks, and 404 if the
-    /// board or any requested card does not exist.
+    /// Returns [`DELETE_CARDS_DENIED`] as [`Reached::require`] does, 400 for
+    /// invalid/duplicate `card_ids` or non-card blocks, and 404 if any requested card is
+    /// not on the board.
     pub async fn batch_delete_cards(
         &self,
-        board_id: &str,
+        on: &Reached,
         card_ids: &[String],
-        user_id: &str,
         notification: ChangeNotification,
     ) -> Result<(), AppError> {
-        let container = self.container(board_id).await?;
+        let container = on.require(ContainerPermission::ManageCards, DELETE_CARDS_DENIED)?;
+        let (board_id, user_id) = (on.container_id(), on.user_id());
         let owned_board = board_id.to_owned();
         let owned_ids = card_ids.to_vec();
         let owned_user = user_id.to_owned();
@@ -212,25 +233,27 @@ impl App {
         Ok(())
     }
 
-    /// Changes the property values of the cards of `batch` on `board_id` alike, all or
-    /// none in one transaction, each as `App::patch_card` changes one: the values and
-    /// what the board allows of them are checked alike, and whom a card is newly given
-    /// to is told as `notification` says. Returns the cards as they are now, in the
-    /// order of `batch`; listeners and webhooks are told in the background.
+    /// Changes the property values of the cards of `batch` on the board `on` reached
+    /// alike, for its editors, all or none in one transaction, each as
+    /// `App::patch_card` changes one: the values and what the board allows of them are
+    /// checked alike, and whom a card is newly given to is told as `notification` says.
+    /// Returns the cards as they are now, in the order of `batch`; listeners and
+    /// webhooks are told in the background.
     ///
     /// # Errors
     ///
-    /// Returns a not-found error for a card that is not on the board (also one of
-    /// another board, or a block of another type), a bad request for a template of the
-    /// board's cards, and the errors of `App::patch_blocks`.
+    /// Returns [`PATCH_CARDS_DENIED`] as [`Reached::require`] does, a not-found error for
+    /// a card that is not on the board (also one of another board, or a block of another
+    /// type), a bad request for a template of the board's cards, and the errors of
+    /// `App::patch_blocks`.
     pub async fn patch_cards(
         &self,
-        board_id: &str,
+        on: &Reached,
         batch: &CardBatchPatch,
-        user_id: &str,
         notification: ChangeNotification,
     ) -> Result<Vec<Card>, AppError> {
-        let container = self.container(board_id).await?;
+        let container = on.require(ContainerPermission::ManageCards, PATCH_CARDS_DENIED)?;
+        let (board_id, user_id) = (on.container_id(), on.user_id());
         let cards = self.cards_of_board(board_id, &batch.card_ids).await?;
         if let Some(index) = cards.iter().position(Block::is_template) {
             return Err(AppError::bad_request(
@@ -281,20 +304,22 @@ impl App {
             .collect()
     }
 
-    /// Atomically restores `1..=200` deleted cards on `board_id`, acquiring the `Collab`
-    /// structure lock before the database lock and returning the restored cards.
+    /// Atomically restores `1..=200` deleted cards on the board `on` reached, for its
+    /// editors, acquiring the `Collab` structure lock before the database lock and
+    /// returning the restored cards.
     ///
     /// # Errors
     ///
-    /// Returns 400 for invalid/duplicate `card_ids`, 404 if the board or any requested
-    /// card is not in the board's trash, and 409 if a card cannot be restored.
+    /// Returns [`RESTORE_CARDS_DENIED`] as [`Reached::require`] does, 400 for
+    /// invalid/duplicate `card_ids`, 404 if any requested card is not in the board's
+    /// trash, and 409 if a card cannot be restored.
     pub async fn batch_restore_cards(
         &self,
-        board_id: &str,
+        on: &Reached,
         card_ids: &[String],
-        user_id: &str,
     ) -> Result<RestoredCards, AppError> {
-        let container = self.container(board_id).await?;
+        let container = on.require(ContainerPermission::ManageCards, RESTORE_CARDS_DENIED)?;
+        let (board_id, user_id) = (on.container_id(), on.user_id());
         let restored = {
             let _structure = self.collab().changing_structure(self, board_id).await;
             self.store()
@@ -316,8 +341,9 @@ impl App {
         Ok(RestoredCards { cards })
     }
 
-    /// Creates a fractional-indexed view on the board `on` reached, for who may change
-    /// its properties.
+    /// Creates a fractional-indexed view on the board `on` reached, for its editors, as
+    /// a view is changed, deleted and brought back ([`App::patch_view`]): who only
+    /// manages the board is told that it is not there.
     ///
     /// # Errors
     ///
@@ -328,7 +354,7 @@ impl App {
         on: &Reached,
         new: &NewBoardView,
     ) -> Result<BoardViewWrite, AppError> {
-        let container = on.require(ContainerPermission::ManageProperties, CREATE_VIEW_DENIED)?;
+        let container = on.require(ContainerPermission::ManageCards, CREATE_VIEW_DENIED)?;
         let (board_id, user_id) = (on.container_id(), on.user_id());
         let write = {
             let _structure = self.collab().changing_structure(self, board_id).await;
@@ -341,7 +367,7 @@ impl App {
     }
 
     /// Moves `view_id` on the board `on` reached using server-side fractional indexing,
-    /// for who may change its properties.
+    /// for its editors, as [`App::create_board_view`] makes one.
     ///
     /// # Errors
     ///
@@ -353,7 +379,7 @@ impl App {
         view_id: &str,
         mv: &BoardViewMove,
     ) -> Result<BoardViewWrite, AppError> {
-        let container = on.require(ContainerPermission::ManageProperties, MOVE_VIEW_DENIED)?;
+        let container = on.require(ContainerPermission::ManageCards, MOVE_VIEW_DENIED)?;
         let (board_id, user_id) = (on.container_id(), on.user_id());
         let write = {
             let _structure = self.collab().changing_structure(self, board_id).await;
@@ -366,7 +392,7 @@ impl App {
     }
 
     /// Duplicates `view_id` on the board `on` reached using server-side fractional
-    /// indexing, for who may change its properties.
+    /// indexing, for its editors, as [`App::create_board_view`] makes one.
     ///
     /// # Errors
     ///
@@ -380,7 +406,7 @@ impl App {
         accept_language: Option<&str>,
     ) -> Result<BoardViewWrite, AppError> {
         let denial = DUPLICATE_VIEW_DENIED;
-        let container = on.require(ContainerPermission::ManageProperties, denial)?;
+        let container = on.require(ContainerPermission::ManageCards, denial)?;
         let (board_id, user_id) = (on.container_id(), on.user_id());
         let language = self.language_for(user_id, accept_language).await?;
         let titles = titles_in(language, ContainerKind::Board);

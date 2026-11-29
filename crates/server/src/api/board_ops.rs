@@ -16,12 +16,12 @@ use super::contract::params::{
 use super::contract::tag;
 use super::query::{AsTemplateQuery, DisableNotifyQuery, QueryParams};
 use super::workspace::InWorkspace;
-use super::{
-    ApiResult, BLOCK_FIELDS, created, decode_object, json_response, no_content,
-    require_container_permission,
-};
+use super::{ApiResult, BLOCK_FIELDS, created, decode_object, json_response, no_content};
 use super::{Delegated, Write};
-use crate::app::{App, ChangeNotification};
+use crate::app::{
+    App, ChangeNotification, DELETE_CARDS_DENIED, MOVE_CARDS_DENIED, PATCH_CARDS_DENIED,
+    RESTORE_CARDS_DENIED, Reached,
+};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
@@ -53,18 +53,10 @@ async fn handle_duplicate_card(
     Path((_, board_id, card_id)): Path<(String, String, String)>,
     QueryParams(query): QueryParams<AsTemplateQuery>,
 ) -> ApiResult {
-    let user_id = ws.caller.user_id.as_str();
-    require_container_permission(
-        &ws.app,
-        user_id,
-        &board_id,
-        ContainerPermission::ManageCards,
-        "access denied to duplicate card",
-    )
-    .await?;
+    let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
     let card = ws
         .app
-        .duplicate_card(&board_id, &card_id, user_id, query.duplicate_as())
+        .duplicate_card(&on, &card_id, query.duplicate_as())
         .await?;
     Ok(created(&card))
 }
@@ -89,19 +81,13 @@ async fn handle_move_view_cards(
     QueryParams(query): QueryParams<DisableNotifyQuery>,
     body: Bytes,
 ) -> ApiResult {
-    let user_id = ws.caller.user_id.as_str();
-    require_container_permission(
-        &ws.app,
-        user_id,
-        &board_id,
-        ContainerPermission::ManageCards,
-        "access denied to move cards",
-    )
-    .await?;
+    let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
+    // Asked before the body is read, as every route asks.
+    on.require(ContainerPermission::ManageCards, MOVE_CARDS_DENIED)?;
     let request: CardMovesRequest = decode_object(&body)?;
     let result = ws
         .app
-        .move_cards_in_view(&board_id, &view_id, &request, user_id, query.notification())
+        .move_cards_in_view(&on, &view_id, &request, query.notification())
         .await?;
     Ok(json_response(&result))
 }
@@ -146,9 +132,9 @@ async fn batch_patch_cards_from(
     notification: ChangeNotification,
 ) -> Result<Vec<Card>, AppError> {
     // Asked before the body is read, as every route asks.
-    may_patch_cards(ws, board_id).await?;
+    let on = may_patch_cards(ws, board_id).await?;
     let batch: CardBatchPatch = decode_object(body)?;
-    patch_cards_asked(ws, board_id, &batch, notification).await
+    patch_cards_asked(ws, &on, &batch, notification).await
 }
 
 /// Patches the cards `batch` names on the board `board_id`, as `batchPatchCards` does
@@ -164,25 +150,21 @@ pub(super) async fn batch_patch_cards_with(
     batch: &CardBatchPatch,
     notification: ChangeNotification,
 ) -> Result<Vec<Card>, AppError> {
-    may_patch_cards(ws, board_id).await?;
-    patch_cards_asked(ws, board_id, batch, notification).await
+    let on = may_patch_cards(ws, board_id).await?;
+    patch_cards_asked(ws, &on, batch, notification).await
 }
 
-async fn may_patch_cards(ws: &InWorkspace, board_id: &str) -> Result<(), AppError> {
-    require_container_permission(
-        &ws.app,
-        &ws.caller.user_id,
-        board_id,
-        ContainerPermission::ManageCards,
-        "access denied to patch cards",
-    )
-    .await
+/// The board `board_id` as the caller reached it, once they may patch its cards.
+async fn may_patch_cards(ws: &InWorkspace, board_id: &str) -> Result<Reached, AppError> {
+    let on = ws.app.reach(&ws.caller.user_id, board_id).await?;
+    on.require(ContainerPermission::ManageCards, PATCH_CARDS_DENIED)?;
+    Ok(on)
 }
 
-/// [`batch_patch_cards_with`] once its caller may patch the board's cards.
+/// [`batch_patch_cards_with`] once its caller may patch the cards of the board `on`.
 async fn patch_cards_asked(
     ws: &InWorkspace,
-    board_id: &str,
+    on: &Reached,
     batch: &CardBatchPatch,
     notification: ChangeNotification,
 ) -> Result<Vec<Card>, AppError> {
@@ -197,7 +179,7 @@ async fn patch_cards_asked(
     // The store names what it refuses as a block has it; the batch has it under another
     // name, as `patchCard` does.
     ws.app
-        .patch_cards(board_id, batch, &ws.caller.user_id, notification)
+        .patch_cards(on, batch, notification)
         .await
         .map_err(|error| error.moved(BLOCK_FIELDS, "/updatedProperties"))
 }
@@ -221,18 +203,12 @@ async fn handle_batch_delete_cards(
     QueryParams(query): QueryParams<DisableNotifyQuery>,
     body: Bytes,
 ) -> ApiResult {
-    let user_id = ws.caller.user_id.as_str();
-    require_container_permission(
-        &ws.app,
-        user_id,
-        &board_id,
-        ContainerPermission::ManageCards,
-        "access denied to delete cards",
-    )
-    .await?;
+    let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
+    // Asked before the body is read, as every route asks.
+    on.require(ContainerPermission::ManageCards, DELETE_CARDS_DENIED)?;
     let batch: CardBatchIds = decode_object(&body)?;
     ws.app
-        .batch_delete_cards(&board_id, &batch.card_ids, user_id, query.notification())
+        .batch_delete_cards(&on, &batch.card_ids, query.notification())
         .await?;
     Ok(no_content())
 }
@@ -255,19 +231,10 @@ async fn handle_batch_restore_cards(
     Path((_, board_id)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    let user_id = ws.caller.user_id.as_str();
-    require_container_permission(
-        &ws.app,
-        user_id,
-        &board_id,
-        ContainerPermission::ManageCards,
-        "access denied to restore cards",
-    )
-    .await?;
+    let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
+    // Asked before the body is read, as every route asks.
+    on.require(ContainerPermission::ManageCards, RESTORE_CARDS_DENIED)?;
     let batch: CardBatchIds = decode_object(&body)?;
-    let restored = ws
-        .app
-        .batch_restore_cards(&board_id, &batch.card_ids, user_id)
-        .await?;
+    let restored = ws.app.batch_restore_cards(&on, &batch.card_ids).await?;
     Ok(json_response(&restored))
 }
