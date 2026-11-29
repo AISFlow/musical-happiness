@@ -32,6 +32,9 @@ pub enum FavoriteAdded {
     AlreadyThere,
     /// The person has [`MAX_FAVORITES`] stars in the workspace already: nothing changed.
     Full,
+    /// The person is no member of the workspace (left it, or was taken out, since the
+    /// caller asked): nothing is put, for nothing would take the star away.
+    NotAMember,
 }
 
 impl FromRow for StoredFavorite {
@@ -79,8 +82,11 @@ impl Store {
     /// Puts a star of `user_id` on `target_id` in the workspace, after their others; one
     /// that is there stays as it is. Past [`MAX_FAVORITES`] in the workspace nothing is
     /// put. What the target is, and whether the user reads it, is for the caller to have
-    /// asked. Two put at once are put one after the other (`hold_stars_of`), so that
-    /// neither is put twice nor past the limit.
+    /// asked; that the user is still a member of the workspace is asked here, under the
+    /// hold of their membership: a star put once they are out would outlive their
+    /// leaving, which takes their stars (`forget_user_in_workspace`). Two put at once
+    /// are put one after the other (`hold_stars_of`), so that neither is put twice nor
+    /// past the limit.
     ///
     /// # Errors
     ///
@@ -94,6 +100,9 @@ impl Store {
     ) -> Result<FavoriteAdded, StoreError> {
         self.transaction(async |scope| {
             hold_stars_of(scope, workspace_id, user_id).await?;
+            if !is_member(scope, workspace_id, user_id).await? {
+                return Ok(FavoriteAdded::NotAMember);
+            }
             let mut sql = scope.sql("SELECT workspace_id FROM favorites WHERE user_id = ");
             sql.bind(Id(user_id))
                 .push_bind(" AND target_id = ", Id(&favorite.target_id));
@@ -212,6 +221,20 @@ async fn hold_stars_of(
             RowLock::NoKeyUpdate,
         )
         .await
+}
+
+/// Whether `user_id` is a member of the workspace: asked after [`hold_stars_of`], so that
+/// on PostgreSQL a leaving that took them out first is seen, and one that comes after
+/// waits for the star and takes it.
+async fn is_member(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    user_id: &str,
+) -> Result<bool, StoreError> {
+    let mut sql = scope.sql("SELECT 1 FROM workspace_members WHERE workspace_id = ");
+    sql.bind(Id(workspace_id))
+        .push_bind(" AND user_id = ", Id(user_id));
+    scope.exists(sql).await
 }
 
 /// Takes the stars that are on what is gone for good: no block nor container is there

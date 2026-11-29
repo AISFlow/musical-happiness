@@ -748,7 +748,7 @@ async fn heir_in(
 
 /// Removes what the user still has in the scope's organization once they are out of
 /// its workspaces: a role left on a board of a workspace they had left before, what
-/// they follow there, their reactions there, the membership of the organization, and the links they made
+/// they follow there, their reactions and stars there, the membership of the organization, and the links they made
 /// that nobody used. A link another was made like stays, and so do those made like it
 /// that were used and the registrations made by them, which the schema would take
 /// along: such a link lets nobody in, for its maker is no member of the organization.
@@ -788,6 +788,9 @@ pub(crate) async fn leave_organization<'c>(
     crate::users::hold_user_for_cleanup(scope, user_id).await?;
     crate::reactions::forget_user_in_organization(scope, user_id).await?;
     crate::unit_reviews::forget_user_in_organization(scope, user_id).await?;
+    // Their stars on every workspace of it, as soon as they leave it: not only once
+    // the account is erased for good (`PERSONAL_DELETES`).
+    crate::favorites::forget_user_in_organization(scope, user_id).await?;
     let mut due_sql = scope.sql("DELETE FROM card_due_notices WHERE user_id = ");
     due_sql
         .bind(Id(user_id))
