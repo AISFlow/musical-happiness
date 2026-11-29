@@ -10,6 +10,7 @@
   import { reloadForNewVersion, staleBuild, type LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
+  import { provideLazyDialogOpener } from '$lib/layout/dialog-focus.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
@@ -22,6 +23,8 @@
   }
 
   let { chunk, open = $bindable(), backEntry = true, children }: Props = $props();
+
+  provideLazyDialogOpener(() => open);
 
   $effect.pre(() => {
     const current = chunk;

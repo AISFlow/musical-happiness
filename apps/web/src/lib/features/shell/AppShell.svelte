@@ -119,8 +119,17 @@
 
   let shell = $state<HTMLElement | null>(null);
   let panel = $state<HTMLElement | null>(null);
+  let mainPane = $state<HTMLElement | null>(null);
   let recordsOpen = $state(false);
   const worksHere = $derived(workspace.workspaces.some((one) => one.id === workspace.info?.id));
+
+  function skipToMain(event: MouseEvent): void {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    focusRevealed(mainPane, { preventScroll: true });
+  }
 
   $effect(() => {
     if (!layout.drawer) sidebar.drawerOpen = false;
@@ -261,6 +270,16 @@
   data-sidebar={layout.list === 'beside' ? 'fixed' : drawerOut ? 'drawer' : 'closed'}
   class="flex h-[calc(100dvh-var(--safe-top))] min-h-0 overflow-hidden"
 >
+  <a
+    href="#main-content"
+    data-testid="skip-to-main"
+    inert={drawerOut || paneCovered() || undefined}
+    class="sr-only focus:not-sr-only focus:fixed focus:top-[calc(var(--safe-top)+0.5rem)] focus:left-[calc(var(--safe-left)+0.5rem)] focus:z-50 focus:inline-flex focus:items-center focus:rounded-md focus:border focus:border-border focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-md focus:ring-2 focus:ring-ring focus:outline-none roomy:focus:min-h-touch"
+    onclick={skipToMain}
+  >
+    {m.shell_skip_to_main()}
+  </a>
+
   <SidebarStrip
     {workspace}
     {containerId}
@@ -336,6 +355,8 @@
   </div>
 
   <main
+    bind:this={mainPane}
+    id="main-content"
     class="@container/pane flex min-w-0 flex-1 flex-col outline-none"
     tabindex="-1"
     inert={drawerOut}

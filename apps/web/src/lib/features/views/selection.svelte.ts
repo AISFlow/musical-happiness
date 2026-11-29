@@ -115,8 +115,9 @@ export class Selection {
 
   /** Takes a card in, or out when it was in. */
   toggle(cardId: string): void {
-    this.#set(toggled(this.ids, cardId));
-    this.#anchor = cardId;
+    const next = toggled(this.ids, cardId);
+    this.#set(next);
+    this.#anchor = next.length === 0 ? undefined : cardId;
   }
 
   /** Takes in every card from the one pressed last to this one. */
