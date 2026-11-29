@@ -391,6 +391,13 @@ impl BodyDoc {
         self.doc.transact().state_vector().len()
     }
 
+    /// The block cache the document carries, `None` where it carries none: what this
+    /// crate's tests hold against a fresh projection.
+    #[cfg(feature = "test-util")]
+    pub(crate) fn blocks(&self) -> Option<&crate::block_cache::BlockCache> {
+        self.cache.as_deref().map(|cache| &cache.blocks)
+    }
+
     /// The state vector of the document: what it has of each client.
     pub(crate) fn state_vector_of_doc(&self) -> StateVector {
         self.doc.transact().state_vector()
