@@ -70,13 +70,14 @@ export async function syncDeviceTimeZone(workspace: Workspace): Promise<boolean>
  * workspace is ready and again each time the device is found in another (the page shown or
  * focused after the browser's zone changed): for who follows the device, the zone kept
  * (`UserSettings.timeZone`, which the server reckons the reader's days in) follows the traveller.
- * Call it while a component is set up.
+ * Call it while a component is set up, with the workspace as the component has it now.
  */
-export function followDeviceTimeZone(workspace: Workspace): void {
+export function followDeviceTimeZone(workspace: () => Workspace): void {
   $effect(() => {
     // Read for the sake of this effect: it runs again where the device's zone is another.
     reactiveBrowserTimeZone();
-    if (workspace.entered === 'ready' && workspace.me) void syncDeviceTimeZone(workspace);
+    const current = workspace();
+    if (current.entered === 'ready' && current.me) void syncDeviceTimeZone(current);
   });
 }
 

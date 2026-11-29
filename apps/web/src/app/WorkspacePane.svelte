@@ -115,7 +115,7 @@
   });
 
   // The device's time zone, for who leaves it to follow the device: told once the workspace is ready, and again where it changes.
-  followDeviceTimeZone(workspace);
+  followDeviceTimeZone(() => workspace);
 </script>
 
 <!-- What draws and puts in the board views of the bodies shown here. -->
