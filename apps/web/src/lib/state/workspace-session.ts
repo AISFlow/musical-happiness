@@ -22,7 +22,7 @@ export class WorkspaceSession {
   readonly #takeSettings: (settings: AccountSettings) => void;
   readonly #applyChange: (change: Change) => void;
   readonly caches: WorkspaceCaches<BoardStore>;
-  readonly visit: WorkspaceVisitHost<BoardStore>;
+  readonly #visit: WorkspaceVisitHost<BoardStore>;
 
   #stopWatching: (() => void) | undefined;
   readonly #disposers = new Set<() => void>();
@@ -50,7 +50,7 @@ export class WorkspaceSession {
     this.#takeSettings = takeSettings;
     this.#applyChange = applyChange;
     this.caches = new WorkspaceCaches<BoardStore>(cacheLimits);
-    this.visit = buildVisitHost(store, this.caches, sidebarWrites, {
+    this.#visit = buildVisitHost(store, this.caches, sidebarWrites, {
       sessionGen: () => this.#sessionGen,
       nextEntering: () => ++this.#entering,
       currentEntering: () => this.#entering,
@@ -73,7 +73,7 @@ export class WorkspaceSession {
   }
 
   refresh(): Promise<void> {
-    return refreshVisitSidebar(this.visit);
+    return refreshVisitSidebar(this.#visit);
   }
 
   async load(workspaceId?: string, leaves?: (settings: AccountSettings) => boolean): Promise<void> {
@@ -102,7 +102,7 @@ export class WorkspaceSession {
       this.#stopWatching = store.backend.watchSelf(this.#applyChange);
       const chosen = workspaceId ?? store.firstChoice();
       if (chosen === undefined) this.leave(undefined, false);
-      else await enterWorkspaceVisit(this.visit, chosen, true);
+      else await enterWorkspaceVisit(this.#visit, chosen, true);
       if (session === this.#sessionGen) store.status = 'ready';
     } catch (error) {
       if (session !== this.#sessionGen) return;
@@ -121,7 +121,7 @@ export class WorkspaceSession {
     if (!again && store.asked === workspaceId && store.entered !== 'failed') return;
     const [turn, session] = [this.#entering + 1, this.#sessionGen];
     try {
-      await enterWorkspaceVisit(this.visit, workspaceId, again);
+      await enterWorkspaceVisit(this.#visit, workspaceId, again);
     } catch (error) {
       if (session !== this.#sessionGen || this.ends(error, true) || turn !== this.#entering) return;
       store.entered = 'failed';
@@ -144,7 +144,7 @@ export class WorkspaceSession {
   leave(asked: string | undefined, cache = false): void {
     const store = this.#store;
     if (cache) {
-      rememberVisit(this.visit);
+      rememberVisit(this.#visit);
       this.closeBoard();
     } else {
       this.#dropActiveContainers();

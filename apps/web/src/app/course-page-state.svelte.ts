@@ -81,8 +81,7 @@ export class CoursePageState {
       [false, false, false, false, false];
   }
 
-  syncShownUnit(shown: CourseStore, id: string | undefined): void {
-    const target = id && shown.unit(id)?.kind === 'chapter' ? undefined : id;
+  syncShownUnit(shown: CourseStore, id: string | undefined, target: string | undefined): void {
     if (this.versions && this.versions.unitId !== id) {
       [this.versions, this.versionsOpen] = [undefined, false];
     }

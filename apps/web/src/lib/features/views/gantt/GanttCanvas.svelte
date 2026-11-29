@@ -21,7 +21,7 @@
   import type { GanttChart } from './chart.svelte.ts';
   import GroupRow from './GroupRow.svelte';
 
-  export interface DraggedBar {
+  interface DraggedBar {
     id: string;
     first: string;
     box: BarBox;

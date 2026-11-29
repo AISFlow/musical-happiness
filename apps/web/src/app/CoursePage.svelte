@@ -169,8 +169,9 @@
     const shown = course;
     const id = unitId;
     if (shown?.status !== 'ready') return;
+    const target = id && shown.unit(id)?.kind === 'chapter' ? undefined : id;
     untrack(() => {
-      page.syncShownUnit(shown, id);
+      page.syncShownUnit(shown, id, target);
     });
   });
 
