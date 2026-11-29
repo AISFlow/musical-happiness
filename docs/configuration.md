@@ -1,6 +1,6 @@
 # 서버의 설정
 
-적은 때: 2026-11-11 05:05 KST, 고친 때: 2026-11-28 03:40 KST. 서버(`fvoci-server`)가 읽는 설정의 전부다. 코드는 `crates/server/src/config.rs`다.
+적은 때: 2026-11-11 05:05 KST, 고친 때: 2026-11-29 16:49 KST. 서버(`fvoci-server`)가 읽는 설정의 전부다. 코드는 `crates/server/src/config.rs`다.
 
 키를 더하거나 바꾸면 같은 커밋에서 이 문서를 고친다. 이 문서는 코드와 함께 검사된다. `config.rs`의 테스트 `the_configuration_document_lists_every_key`가 다음을 견준다.
 
@@ -41,6 +41,8 @@
 | `public_link_connections_per_address` | `FVOCI_PUBLIC_LINK_CONNECTIONS_PER_ADDRESS` | 정수(1 이상) | `10` | 위의 연결 가운데 한 주소에서 오는 것의 수. IPv6 주소는 /64로 센다. 주소는 요청 로그와 로그인 제한이 쓰는 것이다(`trusted_proxies` 뒤면 `X-Forwarded-For`). 넘으면 위와 같다. 0은 시작 오류다 |
 | `compress_responses` | `FVOCI_COMPRESS_RESPONSES` | 참·거짓 | `true` | 참이면 API의 JSON 응답을 클라이언트의 `Accept-Encoding`에 따라 zstd, brotli, gzip으로 압축한다(32바이트 미만과 오류 응답은 그대로). 압축하는 프록시나 CDN 뒤라면 거짓으로 둔다. 내보내는 아카이브와 파일은 이것과 관계없이 압축하지 않는다(길이를 그대로 보낸다). 웹앱의 정적 파일은 빌드가 만든 `.zst`, `.br`, `.gz`를 고르므로 이것과 관계없다 |
 | `security_contact` | `FVOCI_SECURITY_CONTACT` | 문자열 | `""` | `GET /.well-known/security.txt`(RFC 9116)의 `Contact`에 실을 보안 제보 연락처(`mailto:security@example.com`, `https://example.com/security`, `tel:+1-555-0100` 꼴). 비어 있으면 `/.well-known/security.txt`는 404다. 값이 있으면 `Expires`는 응답 시각 기준 180일 뒤(UTC RFC 3339)로 내고, `server_url`이 `https://`이면 출처 기준 `Canonical`을 함께 낸다. 옛 경로 `/security.txt`는 언제나 404다. 위 세 스킴의 URI가 아니거나 공백·제어 문자가 있으면 시작하지 않는다 |
+| `terms_url` | `FVOCI_TERMS_URL` | 문자열 또는 `null` | `null` | 서비스의 이용약관이 있는 곳. `https://`로 시작하는 절대 URL(호스트가 있고 사용자 부분 `@`가 없다)이거나, 서버의 출처에서 `/` 하나로 시작하는 경로(`/terms`)다. `getClientConfig`의 `termsUrl`로 웹앱에 가고, 웹앱은 로그인·가입 화면 아래와 계정 설정에 새 탭으로 여는 링크를 둔다. 이것이나 `privacy_url`이 있으면 가입(초대 링크로 하는 가입도)에 "만 14세 이상이며 약관에 동의합니다" 체크 상자가 붙고, 체크하지 않으면 웹앱이 가입을 보내지 않는다(서버가 동의를 따로 받거나 적어 두지는 않는다. 조직의 공급자로 처음 로그인해 생기는 계정도 이 화면을 지나지 않는다). 비거나 `null`이면 링크도 체크 상자도 없다. RFC 3986이 URI에 허락하는 글자로만 쓴다: 공백·제어 문자·`\`가 있거나, 그 밖의 글자(한글 등)를 퍼센트 인코딩하지 않았거나, `http://`·`javascript:`·`data:` 같은 다른 스킴이거나, `//`로 시작하는(다른 사이트를 가리키는) 값이면 시작하지 않는다 |
+| `privacy_url` | `FVOCI_PRIVACY_URL` | 문자열 또는 `null` | `null` | 개인정보 처리방침이 있는 곳. 받는 값과 쓰임은 `terms_url`과 같다(`getClientConfig`의 `privacyUrl`) |
 
 ## 키: 데이터베이스
 
@@ -234,6 +236,7 @@ Cloudflare R2는 같은 규칙이 기본으로 7일이다. 다른 S3 호환 저�
 | `feature_flags` | — | 문자열에서 문자열로의 객체 | `{}` | 웹앱에 넘기는 기능 표시(`getClientConfig`의 `featureFlags`) |
 | `name_display` | `FVOCI_NAME_DISPLAY` | 문자열 | `"username"` | 웹앱이 다른 사용자의 이름을 보이는 방식(`getClientConfig`의 `nameDisplay`) |
 | `show_email_addresses` | `FVOCI_SHOW_EMAIL_ADDRESSES` | 참·거짓 | `false` | 사용자 목록에 이메일을 싣는지 |
+| `allow_hwp_viewer` | `FVOCI_ALLOW_HWP_VIEWER` | 참·거짓 | `true` | 웹앱이 한글(HWP·HWPX) 문서를 보기 창에서 보여 주고 편집기(rhwp)로 고치게 하는지(`getClientConfig`의 `allowHwpViewer`). 거짓이면 카드의 첨부와 본문의 파일 블록에서 한글 문서는 다운로드로만 내준다: 보기 창은 그렇다고 말하고 다운로드 단추만 두며, rhwp의 엔진(WebAssembly)과 편집기는 받지도 띄우지도 않고 "편집"도 없다. 파일 이름이 아니라 내용으로 가리므로 이름을 바꾼 한글 문서도 같다. 이미 올라간 파일과 그 판은 그대로다 |
 
 ## 키: 관리자 소켓과 웹훅
 

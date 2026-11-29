@@ -8060,6 +8060,12 @@ export interface components {
         /** @description The part of the server configuration that the web client needs. */
         ClientConfig: {
             /**
+             * @description Whether Hangul (HWP, HWPX) documents are opened in the client, to be read or
+             *     edited (`allow_hwp_viewer`, on unless the server is configured otherwise). Off, a
+             *     client offers them as downloads only.
+             */
+            allowHwpViewer: boolean;
+            /**
              * @description Whether boards and wikis may be shared publicly through a read token: the
              *     setting `allow_public_links`.
              */
@@ -8083,12 +8089,24 @@ export interface components {
             /** @description How other users' names are displayed: the setting `name_display`. */
             nameDisplay: string;
             /**
+             * @description Where the server's privacy policy is read (`privacy_url`), as `termsUrl` is; `null`
+             *     for none.
+             */
+            privacyUrl: string | null;
+            /**
              * @description Whether what cards and pages say can be searched (`searchWorkspaceContent`):
              *     always, on this server. It searches its search server, or its database where none
              *     is configured; a search server that does not answer, or cannot hold the index,
              *     answers each search 503 (`search_unavailable`).
              */
             searchEnabled: boolean;
+            /**
+             * @description Where the server's terms of service are read (`terms_url`): an `https://` URL, or a
+             *     path of the server's own origin that starts with a single `/`; `null` for none.
+             *     With it or `privacyUrl`, a registration agrees to them, and says its person is 14
+             *     or older.
+             */
+            termsUrl: string | null;
             /**
              * Format: int32
              * @description How many whole days deleted items stay in the trash before housekeeping purges

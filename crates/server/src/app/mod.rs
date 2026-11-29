@@ -193,7 +193,7 @@ use crate::auth::hash_queue::HashQueue;
 use crate::auth::limiter::{Limits, LoginLimiter};
 use crate::auth::oidc::fetch::{Addresses, Fetcher};
 use crate::collab::Collab;
-use crate::config::{Configuration, Settings};
+use crate::config::{Configuration, LegalUrl, Settings};
 use crate::error::{AppError, Reason};
 use crate::metrics::{Metrics, OpenUploads, Pool};
 use crate::realtime::Hub;
@@ -852,6 +852,8 @@ impl App {
     pub fn client_config(&self) -> ClientConfig {
         let config = self.config();
         let limits = self.limits();
+        let legal = self.settings().legal();
+        let link = |url: Option<&LegalUrl>| url.map(|url| url.as_str().to_owned());
         ClientConfig {
             allow_public_links: config.allow_public_links,
             name_display: config.name_display.clone(),
@@ -862,6 +864,9 @@ impl App {
             // Every server searches bodies: on its search server, or on its database
             // where none is configured. One that cannot hold the index answers 503.
             search_enabled: true,
+            terms_url: link(legal.terms.as_ref()),
+            privacy_url: link(legal.privacy.as_ref()),
+            allow_hwp_viewer: config.legal.allow_hwp_viewer,
         }
     }
 

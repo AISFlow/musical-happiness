@@ -25,6 +25,7 @@ pub const DEFAULT_MAX_REQUEST_BYTES: u64 = 12 * 1024 * 1024;
 pub mod collab;
 mod environment;
 mod keys;
+pub mod legal;
 pub mod mail;
 mod oidc_trust;
 mod scrapes;
@@ -40,6 +41,7 @@ pub mod wiki;
 use environment::{ENV_KEYS, EnvKind, env_value};
 pub use scrapes::{MetricsAddress, MetricsHost, MetricsToken};
 pub use secret_key::{ENV_ONLY, SECRET_KEY_ENV};
+pub use legal::{LegalLinks, LegalUrl};
 pub use security::SecurityContact;
 pub use settings::{OrgCreation, ServerUrl, Settings};
 pub use trusted_proxies::TrustedProxies;
@@ -325,6 +327,9 @@ pub struct Configuration {
     /// The keys `wiki_*` (the limits of a wiki's tree).
     #[serde(flatten)]
     pub wiki: wiki::WikiSettings,
+    /// The pages of the server's terms, and whether the web app opens Hangul documents.
+    #[serde(flatten)]
+    pub legal: legal::LegalSettings,
     /// Whether to skip importing the built-in templates at startup. Not a configuration
     /// file key; the test harness sets it so a server that does not need templates
     /// starts quickly.
@@ -420,6 +425,7 @@ impl Default for Configuration {
             mail: mail::MailSettings::default(),
             search: search::SearchSettings::default(),
             wiki: wiki::WikiSettings::default(),
+            legal: legal::LegalSettings::default(),
             skip_template_init: false,
             skip_websocket_pings: false,
             notifications_by_hand: false,
@@ -437,6 +443,7 @@ impl std::fmt::Debug for Configuration {
             .field("mail", &self.mail)
             .field("search", &self.search)
             .field("wiki", &self.wiki)
+            .field("legal", &self.legal)
             .field("server_url", &self.server_url)
             .field("port", &self.port)
             .field("database_kind", &self.database_kind)
@@ -651,6 +658,7 @@ impl Configuration {
             .chain(mail::ENV_KEYS)
             .chain(search::ENV_KEYS)
             .chain(wiki::ENV_KEYS)
+            .chain(legal::ENV_KEYS)
         {
             let name = env_name(key);
             if let Some(text) = env(&name)
@@ -761,7 +769,7 @@ impl Configuration {
     /// Returns an error naming the first setting this server cannot honor: an unknown
     /// `org_creation` or `database_kind`, a metrics address that is no `host:port`, a
     /// `server_url` that is no URL, port 0, a limit of zero, a ping period out of its
-    /// range, or an unknown file backend.
+    /// range, an unknown file backend, or a page of the terms that is no [`LegalUrl`].
     pub fn check(self) -> anyhow::Result<(Settings, Vec<String>)> {
         let org_creation: OrgCreation = self.org_creation.parse()?;
         let database_kind: fvoci_store::DbType = self.database_kind.parse()?;
@@ -814,6 +822,7 @@ impl Configuration {
         self.metrics_listen_address()?;
         self.check_metrics_token()?;
         self.security_contact()?;
+        let legal = self.legal.links()?;
         if !["local", "s3"].contains(&self.file_storage.as_str()) {
             bail!(
                 "file_storage {:?} is not supported; use \"local\" or \"s3\"",
@@ -830,6 +839,7 @@ impl Configuration {
             trusted_proxies,
             largest_file: largest.file,
             largest_import: largest.import,
+            legal,
         };
         Ok((Settings::new(self, read), warnings))
     }

@@ -1659,6 +1659,10 @@
       "ClientConfig": {
         "description": "The part of the server configuration that the web client needs.",
         "properties": {
+          "allowHwpViewer": {
+            "description": "Whether Hangul (HWP, HWPX) documents are opened in the client, to be read or\nedited (`allow_hwp_viewer`, on unless the server is configured otherwise). Off, a\nclient offers them as downloads only.",
+            "type": "boolean"
+          },
           "allowPublicLinks": {
             "description": "Whether boards and wikis may be shared publicly through a read token: the\nsetting `allow_public_links`.",
             "type": "boolean"
@@ -1687,9 +1691,23 @@
             "description": "How other users' names are displayed: the setting `name_display`.",
             "type": "string"
           },
+          "privacyUrl": {
+            "description": "Where the server's privacy policy is read (`privacy_url`), as `termsUrl` is; `null`\nfor none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "searchEnabled": {
             "description": "Whether what cards and pages say can be searched (`searchWorkspaceContent`):\nalways, on this server. It searches its search server, or its database where none\nis configured; a search server that does not answer, or cannot hold the index,\nanswers each search 503 (`search_unavailable`).",
             "type": "boolean"
+          },
+          "termsUrl": {
+            "description": "Where the server's terms of service are read (`terms_url`): an `https://` URL, or a\npath of the server's own origin that starts with a single `/`; `null` for none.\nWith it or `privacyUrl`, a registration agrees to them, and says its person is 14\nor older.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "trashRetentionDays": {
             "description": "How many whole days deleted items stay in the trash before housekeeping purges\nthem (`trash_retention_days`, default 30).",
@@ -1699,12 +1717,15 @@
           }
         },
         "required": [
+          "allowHwpViewer",
           "allowPublicLinks",
           "featureFlags",
           "maxFileBytes",
           "maxImportBytes",
           "nameDisplay",
+          "privacyUrl",
           "searchEnabled",
+          "termsUrl",
           "trashRetentionDays"
         ],
         "type": "object"
