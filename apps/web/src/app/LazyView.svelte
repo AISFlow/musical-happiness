@@ -34,27 +34,17 @@
       <p class="text-muted-foreground" role="alert">
         {staleBuild.detected ? m.app_new_version() : m.app_problem_load()}
       </p>
-      {#if staleBuild.detected}
-        <Button
-          class="mt-4 roomy:min-h-touch"
-          onclick={() => {
-            void reloadForNewVersion();
-          }}
-        >
-          {m.app_reload()}
-        </Button>
-      {:else}
-        <Button
-          class={['mt-4 roomy:min-h-touch', chunk.loading && 'opacity-60']}
-          aria-busy={chunk.loading || undefined}
-          aria-disabled={chunk.loading || undefined}
-          onclick={() => {
-            chunk.retry();
-          }}
-        >
-          {m.app_retry()}
-        </Button>
-      {/if}
+      <Button
+        class={['mt-4 roomy:min-h-touch', !staleBuild.detected && chunk.loading && 'opacity-60']}
+        aria-busy={!staleBuild.detected && chunk.loading ? true : undefined}
+        aria-disabled={!staleBuild.detected && chunk.loading ? true : undefined}
+        onclick={() => {
+          if (staleBuild.detected) void reloadForNewVersion();
+          else chunk.retry();
+        }}
+      >
+        {staleBuild.detected ? m.app_reload() : m.app_retry()}
+      </Button>
     </div>
   </div>
 {:else}

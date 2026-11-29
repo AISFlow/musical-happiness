@@ -60,27 +60,17 @@
         >
           {m.ui_close()}
         </Button>
-        {#if staleBuild.detected}
-          <Button
-            class="roomy:min-h-touch"
-            onclick={() => {
-              void reloadForNewVersion();
-            }}
-          >
-            {m.app_reload()}
-          </Button>
-        {:else}
-          <Button
-            class={['roomy:min-h-touch', chunk.loading && 'opacity-60']}
-            aria-busy={chunk.loading || undefined}
-            aria-disabled={chunk.loading || undefined}
-            onclick={() => {
-              chunk.retry();
-            }}
-          >
-            {m.app_retry()}
-          </Button>
-        {/if}
+        <Button
+          class={['roomy:min-h-touch', !staleBuild.detected && chunk.loading && 'opacity-60']}
+          aria-busy={!staleBuild.detected && chunk.loading ? true : undefined}
+          aria-disabled={!staleBuild.detected && chunk.loading ? true : undefined}
+          onclick={() => {
+            if (staleBuild.detected) void reloadForNewVersion();
+            else chunk.retry();
+          }}
+        >
+          {staleBuild.detected ? m.app_reload() : m.app_retry()}
+        </Button>
       </Dialog.Footer>
     </Dialog.Content>
   </Dialog.Root>

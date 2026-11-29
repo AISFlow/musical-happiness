@@ -217,16 +217,18 @@ export function missingAppChunkEncodings(
   emittedFiles: ReadonlySet<string>,
   written: ReadonlySet<string>,
 ): string[] {
-  const srcPrefix = srcDirectory.endsWith(path.sep) ? srcDirectory : srcDirectory + path.sep;
+  const normalizedSrc = srcDirectory.replaceAll('\\', '/');
+  const srcPrefix = normalizedSrc.endsWith('/') ? normalizedSrc : `${normalizedSrc}/`;
   const problems: string[] = [];
   for (const chunk of chunks) {
     if (!chunk.fileName.endsWith('.js')) continue;
     const fullPath = path.join(outputDir, chunk.fileName);
     // Vite removes empty CSS-only `.js` chunks (e.g. dynamic `.css` imports) before writing files.
     if (!emittedFiles.has(fullPath)) continue;
-    const fromAppSrc = chunk.moduleIds.some(
-      (id) => !id.startsWith('\0') && !id.includes('?') && id.startsWith(srcPrefix),
-    );
+    const fromAppSrc = chunk.moduleIds.some((rawId) => {
+      if (rawId.startsWith('\0') || rawId.includes('?')) return false;
+      return rawId.replaceAll('\\', '/').startsWith(srcPrefix);
+    });
     if (!fromAppSrc) continue;
     const missing = ENCODINGS.map((encoding) => encoding.extension).filter(
       (extension) => !written.has(fullPath + extension),

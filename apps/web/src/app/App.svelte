@@ -41,6 +41,7 @@
   import { followAddress } from './address.svelte.ts';
   import { Administered } from './administered.svelte.ts';
   import { resendLink, startBackend } from './backend.ts';
+  import { earlyChunksForRoute } from './early-chunks.ts';
   import { forgetUnscoped, lastWorkspace } from './last-workspace.ts';
   import LazyView from './LazyView.svelte';
   import { currentLocale, followAccountLanguage } from './locale.ts';
@@ -201,23 +202,24 @@
   const invitation = $derived(router.route.kind === 'invite' ? router.invitation : undefined);
 
   // Fetch the signed-in shell (and `BoardPage` on board routes) in parallel with workspace visit
-  // loading once `me()` (or the in-memory backend) confirms a signed-in session; pre-auth screens
-  // (`/login`, `/invite/…`, 401 `signedOut`) never trigger shell or board chunk requests.
+  // loading once `me()` (or the in-memory backend) confirms a signed-in session; pre-auth and
+  // ended-session screens (`signedOut`, `leaving`, `/invite/…`) never fetch shell or board chunks.
   $effect.pre(() => {
-    if (!workspace || invitation !== undefined) return;
-    const signedInOrMemory =
-      workspace.me !== undefined || (!account && workspace.status === 'loading');
-    if (!signedInOrMemory) return;
-    const kind = router.route.kind;
-    if (kind === 'org') {
-      untrack(() => {
-        orgHostChunk.ensure();
-      });
-      return;
-    }
+    const plan = earlyChunksForRoute({
+      status: workspace?.status,
+      hasMe: workspace?.me !== undefined,
+      hasAccount: account !== undefined,
+      hasInvitation: invitation !== undefined,
+      routeKind: router.route.kind,
+    });
+    if (plan === 'none') return;
     untrack(() => {
+      if (plan === 'org') {
+        orgHostChunk.ensure();
+        return;
+      }
       workspaceShellChunk.ensure();
-      if (kind === 'board') boardPageChunk.ensure();
+      if (plan === 'shell-and-board') boardPageChunk.ensure();
     });
   });
 

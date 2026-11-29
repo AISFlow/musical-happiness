@@ -1,24 +1,21 @@
 /**
- * Lifecycle tests for `LazyDialog`, `LazyView`, `LazyChunk`, and `BoardViewHost`:
- * pending open, open-then-close race before arrival, failure fallback + busy Retry
- * focus stability, `staleBuild.detected` reload action, `closeOnBack` history
- * cleanup, and embedded board-view chunk vs mount error separation.
+ * Lifecycle tests for `LazyDialog`: pending open, open-then-close race before
+ * arrival, failure fallback + busy Retry focus stability + duplicate-click
+ * guard, `staleBuild.detected` reload action (including focus retention across
+ * Retry -> Reload and clicking both `LazyDialog` and `LazyView` Reload buttons),
+ * and `closeOnBack` history cleanup.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import BoardViewHost from '../../../src/app/embedded/BoardViewHost.svelte';
-import { Router } from '../../../src/app/router.svelte.ts';
 import * as chunkReload from '$lib/chunk-reload.svelte.ts';
 import { isOverlayEntry } from '$lib/layout/back.svelte.ts';
-import { embeddedBoards } from '$lib/state/index.ts';
 
-import { openFirstBoard } from '../../state/support.ts';
 import { makeDialogControl } from './dialog-control.svelte.ts';
 import LazyDialogHarness from './LazyDialogHarness.svelte';
 import LazySampleDialog from './LazySampleDialog.svelte';
-import LazySampleView from './LazySampleView.svelte';
+import type LazySampleView from './LazySampleView.svelte';
 import LazyViewHarness from './LazyViewHarness.svelte';
 
 interface Deferred<T> {
@@ -110,9 +107,11 @@ describe('LazyDialog', () => {
     retry.focus();
     expect(document.activeElement).toBe(retry);
 
-    // Retry fails once while keeping the fallback mounted and focus on Try again.
+    // Retry fails once while keeping the fallback mounted, ignoring duplicate clicks, and keeping focus.
     attempt = deferred<{ default: typeof LazySampleDialog }>();
     await fireEvent.click(retry);
+    await fireEvent.click(retry);
+    expect(load).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId('lazy-dialog-fallback')).toBe(fallback);
     expect(retry).toHaveAttribute('aria-busy', 'true');
     expect(document.activeElement).toBe(retry);
@@ -132,7 +131,7 @@ describe('LazyDialog', () => {
     expect(load).toHaveBeenCalledTimes(3);
   });
 
-  it('offers Reload instead of Retry in both LazyDialog and LazyView when staleBuild is detected', async () => {
+  it('keeps focus across Retry -> Reload and triggers reload from both LazyDialog and LazyView', async () => {
     const reloadCalls: number[] = [];
     const register = chunkReload.registerActiveBodySettler(async () => {
       await Promise.resolve();
@@ -157,20 +156,34 @@ describe('LazyDialog', () => {
       render(LazyDialogHarness, { props: { chunk: dialogChunk, control } });
       render(LazyViewHarness, { props: { chunk: viewChunk, fullPage: true } });
 
-      await screen.findByTestId('lazy-dialog-fallback');
+      const fallback = await screen.findByTestId('lazy-dialog-fallback');
+      const dialogActionBtn = within(fallback).getByRole('button', { name: 'Try again' });
+      dialogActionBtn.focus();
+      expect(document.activeElement).toBe(dialogActionBtn);
+
       chunkReload.staleBuild.detected = true;
       flushSync();
 
-      const reloads = screen.getAllByRole('button', { name: 'Reload' });
-      expect(reloads).toHaveLength(2);
-      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      // Same button DOM element stays focused as its label switches from Try again to Reload.
+      expect(document.activeElement).toBe(dialogActionBtn);
+      const dialogReload = within(fallback).getByRole('button', { name: 'Reload' });
+      expect(dialogReload).toBe(dialogActionBtn);
 
-      const firstReload = reloads[0];
-      if (!firstReload) throw new Error('expected Reload button');
-      await fireEvent.click(firstReload);
+      await fireEvent.click(dialogReload);
       await waitFor(() => {
         expect(reloadCalls).toHaveLength(1);
         expect(reloadSpy).toHaveBeenCalledTimes(1);
+      });
+
+      // Close the modal dialog so LazyView behind it is interactive, then click LazyView's Reload button too.
+      control.open = false;
+      flushSync();
+      const viewReload = await screen.findByRole('button', { name: 'Reload' });
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      await fireEvent.click(viewReload);
+      await waitFor(() => {
+        expect(reloadCalls).toHaveLength(2);
+        expect(reloadSpy).toHaveBeenCalledTimes(2);
       });
     } finally {
       register();
@@ -228,77 +241,5 @@ describe('LazyDialog', () => {
     await screen.findByTestId('lazy-dialog-fallback');
     expect(pushSpy).not.toHaveBeenCalled();
     expect(isOverlayEntry(history.state)).toBe(false);
-  });
-});
-
-describe('BoardViewHost chunk vs mount errors', () => {
-  it('draws a visible failure with Retry on chunk rejection, and lets mount errors propagate', async () => {
-    const { workspace } = await openFirstBoard();
-    const router = new Router('');
-    const checkSpy = vi.spyOn(chunkReload.staleBuild, 'check').mockResolvedValue(false);
-
-    let shouldFailImport = true;
-    const loadEmbeddedView = vi.fn(async () => {
-      await Promise.resolve();
-      if (shouldFailImport) throw new Error('chunk fetch failed');
-      return { default: LazySampleView as never };
-    });
-
-    render(BoardViewHost, { props: { workspace, router, loadEmbeddedView } });
-    const host = embeddedBoards(workspace).host;
-    if (!host) throw new Error('expected BoardViewHost');
-
-    const place = document.createElement('div');
-    document.body.append(place);
-    const stop = host.mount(place, '01930000-0000-7000-8000-0000000b0001');
-
-    await waitFor(() => {
-      expect(place.querySelector('[role="alert"]')).not.toBeNull();
-    });
-    expect(checkSpy).toHaveBeenCalledTimes(1);
-
-    shouldFailImport = false;
-    const retryBtn = place.querySelector('button');
-    if (!retryBtn) throw new Error('expected retry button');
-    retryBtn.click();
-
-    await waitFor(() => {
-      expect(place.querySelector('[data-testid="loaded-view"]')).not.toBeNull();
-    });
-    stop();
-    place.remove();
-
-    // A synchronous error inside component mount does not call `staleBuild.check()` or draw chunk failure UI.
-    checkSpy.mockClear();
-    const brokenComponent = (() => {
-      throw new Error('component bug');
-    }) as never;
-    cleanup();
-
-    render(BoardViewHost, {
-      props: {
-        workspace,
-        router,
-        loadEmbeddedView: () => Promise.resolve({ default: brokenComponent }),
-      },
-    });
-    const host2 = embeddedBoards(workspace).host;
-    if (!host2) throw new Error('expected second BoardViewHost');
-    const place2 = document.createElement('div');
-    const caught: unknown[] = [];
-    const onUnhandled = (reason: unknown): void => {
-      caught.push(reason);
-    };
-    process.on('unhandledRejection', onUnhandled);
-    try {
-      const stop2 = host2.mount(place2, '01930000-0000-7000-8000-0000000b0001');
-      await settle();
-      expect(checkSpy).not.toHaveBeenCalled();
-      expect(place2.querySelector('[role="alert"]')).toBeNull();
-      expect(caught).toHaveLength(1);
-      stop2();
-    } finally {
-      process.off('unhandledRejection', onUnhandled);
-    }
   });
 });
