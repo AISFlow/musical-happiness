@@ -189,16 +189,25 @@ impl App {
             size: asked.limit.saturating_mul(asked_for),
             by: Instant::now() + search.timeout,
         };
+        let started = Instant::now();
         let found = match way {
             Way::Engine(engine) => self.search_engine(engine, &mut check, asked, &pages).await,
             Way::Database => self.search_database(&mut check, asked, &pages).await,
         };
+        let took = started.elapsed();
         let found = found.inspect_err(|error| {
             if error.reason() == Some(Reason::SearchUnavailable) {
                 self.metrics().search_asked(SearchAsked::Unavailable);
+                self.metrics().search_took(SearchAsked::Unavailable, took);
             }
         })?;
         self.metrics().search_asked(SearchAsked::Answered);
+        self.metrics().search_took(SearchAsked::Answered, took);
+        // Of the searches asked: one with no words, or of a user who reads nothing, is
+        // answered above without being asked of anyone, and counted nowhere.
+        if found.is_empty() {
+            self.metrics().search_found_nothing();
+        }
         Ok(found)
     }
 

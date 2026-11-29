@@ -27,7 +27,7 @@ use super::sso::Asker;
 use super::{App, ListPage};
 use crate::auth::now_millis;
 use crate::error::AppError;
-use crate::metrics::NotificationSettled;
+use crate::metrics::{Job, JobOutcome, NotificationSettled};
 use crate::permissions::ContainerPermission;
 use crate::scheduler::RecurringTask;
 
@@ -642,8 +642,10 @@ async fn settle(app: &App, event: &NotificationEvent) -> Result<(), AppError> {
 }
 
 /// Works off the rows that are due, a few rounds of them. A row that fails is tried
-/// again later and later, and the others are worked off all the same.
-async fn work_off(app: &App) -> Result<(), AppError> {
+/// again later and later, and the others are worked off all the same. Says whether
+/// every row that was due was settled.
+async fn work_off(app: &App) -> Result<JobOutcome, AppError> {
+    let mut outcome = JobOutcome::Done;
     for _ in 0..ROUNDS_A_RUN {
         let now = now_millis();
         let events = app.store().due_notification_events(now, ROUND).await?;
@@ -660,25 +662,33 @@ async fn work_off(app: &App) -> Result<(), AppError> {
                 app.store()
                     .notification_event_failed(event, retry_at(now, event.attempts))
                     .await?;
+                outcome = JobOutcome::Failed;
             }
         }
     }
-    Ok(())
+    Ok(outcome)
 }
 
 /// Works off whom the changes so far may be told to, once, now: what the server's
 /// task does every interval, for a server that holds the lock. One run at a time: a
 /// second one waits for the first. The server does it by itself while it serves;
 /// this is for its tests.
+///
+/// Every call is counted as a run of the job `tell_people`: failed if this process does
+/// not hold the lock of the server, if the list could not be read or written, or if a
+/// row that was due could not be settled (it is tried again later).
 pub async fn tend(app: &App) {
     let _turn = app.inner.telling.lock().await;
     let app = app.housekeeping();
-    if !app.holds_server_lock() {
-        return;
-    }
-    if let Err(error) = work_off(&app).await {
-        tracing::error!(%error, "the list of whom to tell could not be worked off");
-    }
+    let outcome = if app.holds_server_lock() {
+        work_off(&app).await.unwrap_or_else(|error| {
+            tracing::error!(%error, "the list of whom to tell could not be worked off");
+            JobOutcome::Failed
+        })
+    } else {
+        JobOutcome::Failed
+    };
+    app.metrics().job_ran(Job::TellPeople, outcome);
 }
 
 /// Starts the task that works off whom to tell ([`tend`]); `None` where it is worked
