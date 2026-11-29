@@ -8,8 +8,8 @@
 //! The file is as the web writes the CSV of a view (`logic/csv.ts`): RFC 4180, after a
 //! byte order mark, without which a spreadsheet reads Korean as another code page; and a
 //! text a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, a tab or a carriage
-//! return, also after spaces and invisible marks, or in full width) is written after an
-//! apostrophe. A plain number stays a number.
+//! return, also after spaces and invisible marks, or as NFKC folds its first letters) is
+//! written after an apostrophe. A plain number stays a number.
 
 use std::collections::HashMap;
 
@@ -160,23 +160,53 @@ fn guarded(text: &str) -> String {
     }
 }
 
-/// Whether a spreadsheet could run `text` as a formula, read as it reads it.
+/// Whether a spreadsheet could run `text` as a formula, read as it reads it: as the web
+/// reads it (`logic/csv.ts`), which folds the text to NFKC before it passes by what a
+/// spreadsheet passes by.
 fn runs_as_formula(text: &str) -> bool {
     if text.starts_with(['\t', '\r']) {
         return true;
     }
-    // Full-width forms are read as their ASCII ones (`＝` as `=`), as NFKC folds them.
     let head: String = text
         .chars()
+        .map(folded)
         .skip_while(|character| {
             character.is_whitespace() || character.is_control() || is_format(*character)
         })
-        .map(|character| match u32::from(character) {
-            code @ 0xFF01..=0xFF5E => char::from_u32(code - 0xFEE0).unwrap_or(character),
-            _ => character,
-        })
         .collect();
     head.starts_with(['=', '+', '-', '@']) && !is_plain_number(&head)
+}
+
+/// `character` as NFKC folds it, where the fold is a letter a formula is read by (`=`,
+/// `+`, `-`, `@`) or a digit; as it is otherwise. The full width forms, the small forms
+/// and the superscripts and subscripts are what NFKC folds that a plain `0xFF01..=0xFF5E`
+/// mapping misses, and the web's `normalize('NFKC')` folds them all.
+fn folded(character: char) -> char {
+    match character {
+        // Full width forms: `＝` is `=`, `＋` is `+`, `－` is `-`, `＠` is `@`, `１` is `1`.
+        '\u{FF01}'..='\u{FF5E}' => {
+            char::from_u32(u32::from(character) - 0xFEE0).unwrap_or(character)
+        }
+        // The small forms (`﹢` `﹣` `﹦` `﹫`), the Hebrew alternative plus sign and the
+        // superscript and subscript signs `⁺` `⁻` `⁼` `₊` `₋` `₌`.
+        '\u{FE62}' | '\u{FB29}' | '\u{207A}' | '\u{208A}' => '+',
+        '\u{FE63}' | '\u{207B}' | '\u{208B}' => '-',
+        '\u{FE66}' | '\u{207C}' | '\u{208C}' => '=',
+        '\u{FE6B}' => '@',
+        // The digits the superscripts (`⁰` `¹` `²` `³` `⁴`..`⁹`) and subscripts (`₀`..`₉`)
+        // write.
+        '\u{2070}' | '\u{2080}' => '0',
+        '\u{00B9}' | '\u{2081}' => '1',
+        '\u{00B2}' | '\u{2082}' => '2',
+        '\u{00B3}' | '\u{2083}' => '3',
+        '\u{2074}' | '\u{2084}' => '4',
+        '\u{2075}' | '\u{2085}' => '5',
+        '\u{2076}' | '\u{2086}' => '6',
+        '\u{2077}' | '\u{2087}' => '7',
+        '\u{2078}' | '\u{2088}' => '8',
+        '\u{2079}' | '\u{2089}' => '9',
+        _ => character,
+    }
 }
 
 /// Whether `text` is a number as a spreadsheet reads one, with its sign.
@@ -207,10 +237,18 @@ mod tests {
             " \u{200b}=x",
             "\tx",
             "＝SUM(A1)",
+            // What NFKC folds beyond the full width: the web's vectors (`logic/csv.ts`),
+            // the same here.
+            "⁺1+1",
+            "﹦SUM(A1)",
+            "﹣a",
+            "﹫me",
+            "₌2",
         ] {
             assert!(runs_as_formula(text), "{text:?}");
         }
-        for text in ["-5", "+3.5", "1e3", "plain", ""] {
+        // `₊1` is `+1` as NFKC folds it: a plain number, as `-5` is.
+        for text in ["-5", "+3.5", "1e3", "plain", "", "₊1"] {
             assert!(!runs_as_formula(text), "{text:?}");
         }
     }
