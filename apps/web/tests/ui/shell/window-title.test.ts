@@ -192,4 +192,101 @@ describe('the window title', () => {
     org.unmount();
     expect(document.title).toBe('fvoci');
   });
+
+  it('ignores out-of-order InvitePage preview completions when token changes', async () => {
+    let rejectA: ((reason: unknown) => void) | undefined;
+    let resolveC: ((found: unknown) => void) | undefined;
+
+    const preview = vi.fn((tok: string) => {
+      if (tok === 'tok-a') {
+        return new Promise<never>((_resolve, reject) => {
+          rejectA = reject;
+        });
+      }
+      if (tok === 'tok-b') {
+        return Promise.resolve({
+          inviterName: 'Ada',
+          workspaceName: 'Acme',
+          ssoRequired: false,
+        });
+      }
+      if (tok === 'tok-c') {
+        return new Promise((resolve) => {
+          resolveC = resolve;
+        });
+      }
+      return Promise.reject(new BackendError(404, { reason: 'invitation_unavailable' }));
+    });
+
+    const view = render(InvitePage, {
+      props: {
+        token: 'tok-a',
+        signedInAs: undefined,
+        preview: preview as never,
+        accept: () => Promise.resolve('waiting'),
+        onSignIn: () => Promise.resolve(),
+        onJoined: vi.fn(),
+        onSessionEnded: vi.fn(),
+        onSso: () => Promise.resolve(),
+        homeHref: '/',
+      },
+    });
+
+    // Navigate from slow unavailable `tok-a` to valid `tok-b`.
+    await view.rerender({
+      token: 'tok-b',
+      signedInAs: undefined,
+      preview: preview as never,
+      accept: () => Promise.resolve('waiting'),
+      onSignIn: () => Promise.resolve(),
+      onJoined: vi.fn(),
+      onSessionEnded: vi.fn(),
+      onSso: () => Promise.resolve(),
+      homeHref: '/',
+    });
+    await waitFor(() => {
+      expect(document.title).toBe(`${m.invite_page_title()} — fvoci`);
+    });
+
+    // Stale `tok-a` fails with `invitation_unavailable` AFTER `tok-b` succeeded — title stays `Invitation`.
+    rejectA?.(new BackendError(404, { reason: 'invitation_unavailable' }));
+    await Promise.resolve();
+    await tick();
+    expect(document.title).toBe(`${m.invite_page_title()} — fvoci`);
+
+    // Reverse race: slow valid `tok-c` followed by fast unavailable `tok-d`.
+    await view.rerender({
+      token: 'tok-c',
+      signedInAs: undefined,
+      preview: preview as never,
+      accept: () => Promise.resolve('waiting'),
+      onSignIn: () => Promise.resolve(),
+      onJoined: vi.fn(),
+      onSessionEnded: vi.fn(),
+      onSso: () => Promise.resolve(),
+      homeHref: '/',
+    });
+    await view.rerender({
+      token: 'tok-d',
+      signedInAs: undefined,
+      preview: preview as never,
+      accept: () => Promise.resolve('waiting'),
+      onSignIn: () => Promise.resolve(),
+      onJoined: vi.fn(),
+      onSessionEnded: vi.fn(),
+      onSso: () => Promise.resolve(),
+      homeHref: '/',
+    });
+    await waitFor(() => {
+      expect(document.title).toBe(`${m.invite_unavailable_title()} — fvoci`);
+    });
+
+    // Stale `tok-c` resolves AFTER `tok-d` failed — title stays unavailable.
+    resolveC?.({ inviterName: 'Ada', workspaceName: 'Acme', ssoRequired: false });
+    await Promise.resolve();
+    await tick();
+    expect(document.title).toBe(`${m.invite_unavailable_title()} — fvoci`);
+
+    view.unmount();
+  });
 });

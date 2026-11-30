@@ -113,30 +113,29 @@
     ),
   );
 
-  /** Whether `preview(token)` reported that the invitation link is unavailable. */
-  let previewUnavailable = $state(false);
+  /** Token whose `preview(token)` reported `invitation_unavailable`. */
+  let unavailableToken = $state<string | undefined>(undefined);
 
   /** What the link shows; `undefined` for one that lets nobody in. */
-  const shown = $derived(
-    token === ''
-      ? Promise.resolve({ found: undefined, failed: false })
-      : preview(token).then(
-          (found) => {
-            previewUnavailable = false;
-            return { found, failed: false };
-          },
-          (error: unknown) => {
-            const unavailable = isBackendError(error) && error.reason === 'invitation_unavailable';
-            previewUnavailable = unavailable;
-            if (unavailable) forgetInviteToken();
-            return {
-              found: undefined,
-              // Anything but "no such link" may pass: the page offers to try again.
-              failed: !unavailable,
-            };
-          },
-        ),
-  );
+  const shown = $derived.by(() => {
+    const requested = token;
+    if (requested === '') return Promise.resolve({ found: undefined, failed: false });
+    return preview(requested).then(
+      (found) => {
+        if (requested === token && unavailableToken === requested) unavailableToken = undefined;
+        return { found, failed: false };
+      },
+      (error: unknown) => {
+        const unavailable = isBackendError(error) && error.reason === 'invitation_unavailable';
+        if (requested === token) {
+          unavailableToken = unavailable ? requested : undefined;
+          if (unavailable) forgetInviteToken();
+        }
+        // Anything but "no such link" may pass: the page offers to try again.
+        return { found: undefined, failed: !unavailable };
+      },
+    );
+  });
 
   let mode = $state<'register' | 'signIn'>('register');
   let login = $state('');
@@ -147,10 +146,11 @@
   let working = $state(false);
   let problem = $state<string | undefined>(undefined);
   let fieldProblems = $state.raw<FieldProblems>({});
-  /** The link stopped letting anybody in while the page was open. */
-  let gone = $state(false);
+  /** Token that stopped letting anybody in while the page was open. */
+  let goneToken = $state<string | undefined>(undefined);
+  const gone = $derived(token !== '' && goneToken === token);
   nameWindow(() => [
-    gone || previewUnavailable || token === ''
+    gone || (token !== '' && unavailableToken === token) || token === ''
       ? m.invite_unavailable_title()
       : m.invite_page_title(),
   ]);
@@ -181,22 +181,25 @@
 
   async function run(
     form: 'register' | 'signIn' | undefined,
-    step: () => Promise<void>,
+    step: (acceptedToken: string) => Promise<void>,
   ): Promise<void> {
     if (working) return;
+    const acceptedToken = token;
     working = true;
     problem = undefined;
     unconfirmed = undefined;
     fieldProblems = {};
     try {
-      await step();
+      await step(acceptedToken);
     } catch (error) {
       if (form === 'signIn' && isBackendError(error) && error.reason === 'email_unverified') {
         unconfirmed = login.trim();
       }
       if (isBackendError(error) && error.reason === 'invitation_unavailable') {
-        forgetInviteToken();
-        gone = true;
+        if (acceptedToken === token) {
+          forgetInviteToken();
+          goneToken = acceptedToken;
+        }
         return;
       }
       // Not the name or the password: the session is good, and not one it takes.
@@ -225,9 +228,9 @@
 
   /** Joins as whoever is signed in. */
   function join(): Promise<void> {
-    return run(undefined, async () => {
+    return run(undefined, async (acceptedToken) => {
       try {
-        letIn(await accept(token));
+        letIn(await accept(acceptedToken));
       } catch (error) {
         // The session ended meanwhile: there is nobody to join as, and nothing
         // on this form of the page to sign in with.
@@ -240,10 +243,10 @@
   function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (mode === 'register') {
-      return run('register', async () => {
+      return run('register', async (acceptedToken) => {
         if (!(await terms.check())) return;
         const name = username.trim();
-        const accepted = await accept(token, {
+        const accepted = await accept(acceptedToken, {
           username: name,
           // Trimmed by the server, as it counts white space.
           displayName,
@@ -264,10 +267,10 @@
         onJoined(accepted);
       });
     }
-    return run('signIn', async () => {
+    return run('signIn', async (acceptedToken) => {
       if (!signedIn) await onSignIn(login.trim(), password);
       signedIn = true;
-      letIn(await accept(token));
+      letIn(await accept(acceptedToken));
     });
   }
 

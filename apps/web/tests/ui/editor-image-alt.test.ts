@@ -287,6 +287,27 @@ describe('editing an image alt description in the body editor', () => {
       expect(altInput()).toBeNull();
       expect(stored(mine)).toEqual(doc(image('img-b', 'Second')));
     });
+
+    // Even when two adjacent images share the exact same `fileId`, deleting the first never overwrites the second.
+    theirs.commands.setContent(doc(image('img-a', 'Twin 1'), image('img-a', 'Twin 2')));
+    await vi.waitFor(() => {
+      expect(stored(mine)).toEqual(doc(image('img-a', 'Twin 1'), image('img-a', 'Twin 2')));
+    });
+    mine.view.dom.focus();
+    mine.view.dispatch(mine.state.tr.setSelection(NodeSelection.create(mine.state.doc, 0)));
+    await tick();
+    const twinAltBtn = tool('alt');
+    if (!twinAltBtn) throw new Error('missing twin alt button');
+    await fireEvent.click(twinAltBtn);
+    const twinInput = altInput();
+    if (!twinInput) throw new Error('missing twin alt input');
+    await fireEvent.input(twinInput, { target: { value: 'Draft for Twin 1 only' } });
+
+    theirs.view.dispatch(theirs.state.tr.delete(0, 1));
+    await vi.waitFor(() => {
+      expect(altInput()).toBeNull();
+      expect(stored(mine)).toEqual(doc(image('img-a', 'Twin 2')));
+    });
   });
 
   it('truncates astral characters without leaving lone surrogates and resets describing when selection leaves the image', async () => {

@@ -24,6 +24,7 @@
   import {
     AI_MAX_PROMPT_CHARS,
     type AiAction,
+    type AiAvailability,
     type AiSuggestion,
     type AiTarget,
     type Assistant,
@@ -47,7 +48,6 @@
   let { assistant, workspaceId, target, canEdit, insert }: Props = $props();
 
   const uid = $props.id();
-  const availability = $derived(assistant.available(workspaceId));
   const actions = $derived<AiAction[]>(
     canEdit ? ['summarize', 'improve', 'checklist'] : ['summarize'],
   );
@@ -57,7 +57,68 @@
     checklist: m.ai_assist_checklist,
   };
 
-  let open = $state(false);
+  class AvailabilityView {
+    state = $state<'checking' | 'retrying' | AiAvailability>('checking');
+    open = $state(false);
+  }
+
+  let checkingFailed = false;
+  let openAfterRetry = false;
+  let checkSeq = 0;
+  let disposed = false;
+
+  function runAvailabilityCheck(
+    view: AvailabilityView,
+    client: Assistant,
+    wsId: string,
+    retrying: boolean,
+  ): void {
+    const seq = ++checkSeq;
+    if (retrying) view.state = 'retrying';
+    const query = client.availability
+      ? client.availability(wsId)
+      : client
+          .available(wsId)
+          .then((ok): AiAvailability => (ok ? 'available' : 'unavailable'))
+          .catch((): AiAvailability => 'failed');
+    void query.then((state) => {
+      if (
+        disposed ||
+        seq !== checkSeq ||
+        availability !== view ||
+        client !== assistant ||
+        wsId !== workspaceId
+      ) {
+        return;
+      }
+      checkingFailed = state === 'failed';
+      view.state = state;
+      if (state === 'available' && openAfterRetry) {
+        openAfterRetry = false;
+        view.open = true;
+      } else {
+        openAfterRetry = false;
+      }
+    });
+  }
+
+  const availability = $derived.by(() => {
+    const client = assistant;
+    const wsId = workspaceId;
+    checkingFailed = false;
+    openAfterRetry = false;
+    const view = new AvailabilityView();
+    runAvailabilityCheck(view, client, wsId, false);
+    return view;
+  });
+
+  function retryAvailability(andOpen = false): void {
+    if (!checkingFailed) return;
+    checkingFailed = false;
+    openAfterRetry = andOpen;
+    runAvailabilityCheck(availability, assistant, workspaceId, true);
+  }
+
   let prompt = $state('');
   /** What has come of the answer so far. */
   let text = $state('');
@@ -68,6 +129,7 @@
   let notice = $state('');
   /** The request being answered; aborted by "Stop", by closing the panel, and by going away. */
   let asking = $state.raw<AbortController>();
+  let askGeneration = 0;
 
   function stop(): void {
     asking?.abort();
@@ -75,7 +137,10 @@
   }
 
   // Going away stops what is being written. Another card or page is another of these (`{#key}`).
-  onDestroy(stop);
+  onDestroy(() => {
+    disposed = true;
+    stop();
+  });
 
   /** A rewrite cut short would put half a body after the whole one. */
   const cutRewrite = $derived(suggestion?.truncated === true && answered === 'improve');
@@ -83,6 +148,7 @@
 
   async function ask(action: AiAction): Promise<void> {
     stop();
+    askGeneration += 1;
     const control = new AbortController();
     asking = control;
     answered = action;
@@ -114,150 +180,187 @@
 
   async function copy(): Promise<void> {
     if (!suggestion) return;
+    const generation = askGeneration;
     try {
       await navigator.clipboard.writeText(suggestion.result);
-      notice = m.ai_assist_copied();
+      if (generation === askGeneration) notice = m.ai_assist_copied();
     } catch {
-      problem = m.ai_refused_failed();
+      if (generation === askGeneration) problem = m.ai_refused_failed();
     }
   }
 
   async function put(): Promise<void> {
     if (!suggestion || !insert) return;
+    const generation = askGeneration;
     notice = '';
     problem = '';
     try {
-      if (await insert(suggestion.result)) notice = m.ai_assist_inserted();
+      const inserted = await insert(suggestion.result);
+      if (generation !== askGeneration) return;
+      if (inserted) notice = m.ai_assist_inserted();
       else problem = m.ai_assist_insert_failed();
     } catch {
       // The editor's code did not load, or the editor went away meanwhile.
-      problem = m.ai_assist_insert_failed();
+      if (generation === askGeneration) problem = m.ai_assist_insert_failed();
     }
   }
 </script>
 
-{#await availability then available}
-  {#if available}
-    <Popover.Root
-      bind:open={
-        () => open,
-        (next: boolean) => {
-          open = next;
-          if (!next) stop();
-        }
+<svelte:window
+  onfocus={() => {
+    retryAvailability(false);
+  }}
+  ononline={() => {
+    retryAvailability(false);
+  }}
+/>
+<svelte:document
+  onvisibilitychange={() => {
+    if (document.visibilityState === 'visible') retryAvailability(false);
+  }}
+/>
+
+{#if availability.state === 'available'}
+  <Popover.Root
+    bind:open={
+      () => availability.open,
+      (next: boolean) => {
+        availability.open = next;
+        if (!next) stop();
       }
+    }
+  >
+    <Popover.Trigger>
+      {#snippet child({ props }: { props: Record<string, unknown> })}
+        <Button
+          {...props}
+          variant="outline"
+          size="sm"
+          class="h-8 gap-1.5 px-2 text-xs sm:px-2.5 roomy:min-h-touch"
+          data-testid="ai-assist"
+        >
+          <SparklesIcon class="size-3.5" aria-hidden="true" />
+          <span class="hidden sm:inline">{m.ai_assist()}</span>
+          <span class="sr-only sm:hidden">{m.ai_assist()}</span>
+        </Button>
+      {/snippet}
+    </Popover.Trigger>
+    <Popover.Content
+      align="end"
+      role="dialog"
+      aria-labelledby="{uid}-title"
+      data-testid="ai-assist-panel"
+      class="flex max-h-[min(36rem,calc(100dvh-4rem))] w-[min(28rem,calc(100vw-1rem-var(--safe-left)-var(--safe-right)))] flex-col gap-3 overflow-y-auto"
     >
-      <Popover.Trigger>
-        {#snippet child({ props }: { props: Record<string, unknown> })}
+      <div>
+        <h2 id="{uid}-title" class="font-semibold">{m.ai_assist()}</h2>
+        <p class="text-xs text-muted-foreground">{m.ai_assist_note()}</p>
+      </div>
+      <label class="grid gap-1 text-sm">
+        {m.ai_assist_prompt()}
+        <Textarea
+          bind:value={prompt}
+          rows={2}
+          maxlength={AI_MAX_PROMPT_CHARS}
+          disabled={asking !== undefined}
+          class="min-h-12"
+          data-testid="ai-assist-prompt"
+        />
+      </label>
+      <div class="flex flex-wrap gap-2">
+        {#each actions as action (action)}
           <Button
-            {...props}
+            variant="secondary"
+            size="sm"
+            class="roomy:min-h-touch"
+            disabled={asking !== undefined}
+            data-testid="ai-assist-{action}"
+            onclick={() => void ask(action)}
+          >
+            {LABELS[action]()}
+          </Button>
+        {/each}
+      </div>
+      {#if asking !== undefined || text !== ''}
+        <div
+          class="max-h-64 overflow-y-auto rounded-md border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap"
+          aria-live="polite"
+          aria-busy={asking !== undefined}
+          data-testid="ai-assist-result"
+        >
+          {text === '' ? m.ai_assist_working() : text}
+        </div>
+      {/if}
+      {#if asking}
+        <Button variant="outline" size="sm" class="self-start roomy:min-h-touch" onclick={stop}>
+          <SquareIcon class="size-3 fill-current" aria-hidden="true" />
+          {m.ai_assist_stop()}
+        </Button>
+      {:else if suggestion}
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
             variant="outline"
             size="sm"
-            class="h-8 gap-1.5 px-2 text-xs sm:px-2.5 roomy:min-h-touch"
-            data-testid="ai-assist"
+            class="roomy:min-h-touch"
+            data-testid="ai-assist-copy"
+            onclick={() => void copy()}
           >
-            <SparklesIcon class="size-3.5" aria-hidden="true" />
-            <span class="hidden sm:inline">{m.ai_assist()}</span>
-            <span class="sr-only sm:hidden">{m.ai_assist()}</span>
+            <CopyIcon class="size-3.5" aria-hidden="true" />
+            {m.ai_assist_copy()}
           </Button>
-        {/snippet}
-      </Popover.Trigger>
-      <Popover.Content
-        align="end"
-        role="dialog"
-        aria-labelledby="{uid}-title"
-        data-testid="ai-assist-panel"
-        class="flex max-h-[min(36rem,calc(100dvh-4rem))] w-[min(28rem,calc(100vw-1rem-var(--safe-left)-var(--safe-right)))] flex-col gap-3 overflow-y-auto"
-      >
-        <div>
-          <h2 id="{uid}-title" class="font-semibold">{m.ai_assist()}</h2>
-          <p class="text-xs text-muted-foreground">{m.ai_assist_note()}</p>
-        </div>
-        <label class="grid gap-1 text-sm">
-          {m.ai_assist_prompt()}
-          <Textarea
-            bind:value={prompt}
-            rows={2}
-            maxlength={AI_MAX_PROMPT_CHARS}
-            disabled={asking !== undefined}
-            class="min-h-12"
-            data-testid="ai-assist-prompt"
-          />
-        </label>
-        <div class="flex flex-wrap gap-2">
-          {#each actions as action (action)}
-            <Button
-              variant="secondary"
-              size="sm"
-              class="roomy:min-h-touch"
-              disabled={asking !== undefined}
-              data-testid="ai-assist-{action}"
-              onclick={() => void ask(action)}
-            >
-              {LABELS[action]()}
-            </Button>
-          {/each}
-        </div>
-        {#if asking !== undefined || text !== ''}
-          <div
-            class="max-h-64 overflow-y-auto rounded-md border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap"
-            aria-live="polite"
-            aria-busy={asking !== undefined}
-            data-testid="ai-assist-result"
-          >
-            {text === '' ? m.ai_assist_working() : text}
-          </div>
-        {/if}
-        {#if asking}
-          <Button variant="outline" size="sm" class="self-start roomy:min-h-touch" onclick={stop}>
-            <SquareIcon class="size-3 fill-current" aria-hidden="true" />
-            {m.ai_assist_stop()}
-          </Button>
-        {:else if suggestion}
-          <div class="flex flex-wrap items-center gap-2">
+          {#if insertable}
             <Button
               variant="outline"
               size="sm"
               class="roomy:min-h-touch"
-              data-testid="ai-assist-copy"
-              onclick={() => void copy()}
+              data-testid="ai-assist-insert"
+              onclick={() => void put()}
             >
-              <CopyIcon class="size-3.5" aria-hidden="true" />
-              {m.ai_assist_copy()}
+              <ListPlusIcon class="size-3.5" aria-hidden="true" />
+              {m.ai_assist_insert()}
             </Button>
-            {#if insertable}
-              <Button
-                variant="outline"
-                size="sm"
-                class="roomy:min-h-touch"
-                data-testid="ai-assist-insert"
-                onclick={() => void put()}
-              >
-                <ListPlusIcon class="size-3.5" aria-hidden="true" />
-                {m.ai_assist_insert()}
-              </Button>
-            {/if}
-            {#if suggestion.model}
-              <span class="text-xs text-muted-foreground">
-                {m.ai_assist_model({ model: suggestion.model })}
-              </span>
-            {/if}
-          </div>
-          {#if suggestion.truncated}
-            <p class="text-xs text-muted-foreground" data-testid="ai-assist-truncated">
-              {m.ai_assist_truncated()}
-              {#if cutRewrite && canEdit}{m.ai_assist_truncated_rewrite()}{/if}
-            </p>
           {/if}
-        {/if}
-        {#if problem}
-          <p class="text-sm text-destructive" role="alert" data-testid="ai-assist-problem">
-            {problem}
+          {#if suggestion.model}
+            <span class="text-xs text-muted-foreground">
+              {m.ai_assist_model({ model: suggestion.model })}
+            </span>
+          {/if}
+        </div>
+        {#if suggestion.truncated}
+          <p class="text-xs text-muted-foreground" data-testid="ai-assist-truncated">
+            {m.ai_assist_truncated()}
+            {#if cutRewrite && canEdit}{m.ai_assist_truncated_rewrite()}{/if}
           </p>
-        {:else if notice}
-          <p class="text-sm text-muted-foreground" role="status">{notice}</p>
         {/if}
-      </Popover.Content>
-    </Popover.Root>
-  {/if}
-{/await}
+      {/if}
+      {#if problem}
+        <p class="text-sm text-destructive" role="alert" data-testid="ai-assist-problem">
+          {problem}
+        </p>
+      {:else if notice}
+        <p class="text-sm text-muted-foreground" role="status">{notice}</p>
+      {/if}
+    </Popover.Content>
+  </Popover.Root>
+{:else if availability.state === 'failed' || availability.state === 'retrying'}
+  {@const retrying = availability.state === 'retrying'}
+  <Button
+    variant="outline"
+    size="sm"
+    class={[
+      'h-8 gap-1.5 px-2 text-xs sm:px-2.5 roomy:min-h-touch',
+      retrying && 'pointer-events-none opacity-60',
+    ]}
+    data-testid="ai-assist-retry"
+    aria-label="{m.ai_assist()} — {retrying ? m.app_loading() : m.app_retry()}"
+    aria-busy={retrying ? true : undefined}
+    aria-disabled={retrying ? true : undefined}
+    onclick={() => {
+      retryAvailability(true);
+    }}
+  >
+    <SparklesIcon class="size-3.5" aria-hidden="true" />
+    <span class="hidden sm:inline">{retrying ? m.app_loading() : m.app_retry()}</span>
+  </Button>
+  <span class="sr-only" role="status">{retrying ? m.app_loading() : ''}</span>
+{/if}

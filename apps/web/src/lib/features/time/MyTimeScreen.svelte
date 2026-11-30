@@ -68,6 +68,7 @@
 
   let filterKind = $state<TimeEntryKind | 'all'>('all');
   let entries = $state.raw<TimeEntry[]>([]);
+  let loadedFrom = $state<number | undefined>(undefined);
   let summary = $state.raw<TimeEntrySummary>(EMPTY_SUMMARY);
   let status = $state<'loading' | 'ready' | 'failed'>('loading');
   let loadingMore = $state(false);
@@ -81,13 +82,15 @@
   let deletingEntry = $state.raw<TimeEntry | undefined>(undefined);
 
   const bounds = $derived(periodBounds(anchor, period, reg.timeZone, reg.weekStart));
+  // Once `now` crosses into `bounds.from`, the server includes an active timer in `entries` and `count`.
+  const windowBegun = $derived(tracker.now > bounds.from);
   const heading = $derived(
     formatPeriodHeading(bounds.firstDay, bounds.lastDay, period, locale, reg.timeZone),
   );
   const displayedSummary = $derived(
     liveSummary(summary, tracker.active, tracker.now, bounds, filterKind),
   );
-  const grouped = $derived(groupEntriesByDay(entries, reg.timeZone, bounds.from));
+  const grouped = $derived(groupEntriesByDay(entries, reg.timeZone, loadedFrom ?? bounds.from));
   const hasMore = $derived(entries.length < summary.count);
 
   let fetchSeq = 0;
@@ -103,6 +106,7 @@
       const result = await tracker.listEntries({ from, to, kind, page: 0, perPage: PAGE_SIZE });
       if (seq !== fetchSeq) return;
       entries = result.entries;
+      loadedFrom = from;
       summary = result.summary;
       pageIndex = 0;
       status = 'ready';
@@ -115,8 +119,9 @@
     const from = bounds.from;
     const to = bounds.to;
     const kind = filterKind === 'all' ? undefined : filterKind;
-    // Re-read whenever any time mutation or cross-tab sync increments `tracker.version`.
+    // Re-read whenever any time mutation, cross-tab sync, or crossing into `bounds.from` changes server inclusion.
     const _version = tracker.version;
+    const _windowBegun = windowBegun;
     void loadFirstPage(from, to, kind);
     return () => {
       fetchSeq += 1;
@@ -124,7 +129,7 @@
   });
 
   async function loadMore(): Promise<void> {
-    if (loadingMore || !hasMore) return;
+    if (status !== 'ready' || loadingMore || !hasMore) return;
     loadingMore = true;
     const nextPage = pageIndex + 1;
     const seq = fetchSeq;
@@ -381,7 +386,7 @@
           <Button
             variant="outline"
             size="sm"
-            disabled={loadingMore}
+            disabled={loadingMore || status !== 'ready'}
             data-testid="time-load-more"
             class="roomy:min-h-touch"
             onclick={() => void loadMore()}

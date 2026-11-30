@@ -62,6 +62,7 @@ const json = (value: unknown, status = 200): Response =>
 const CARD = { kind: 'card', boardId: 'b1', cardId: 'c1' } as const;
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -190,7 +191,12 @@ describe('a suggestion of the assistant', () => {
 
 describe('whether a workspace has the assistant', () => {
   it('is read once for a while, and asked again after a failure', async () => {
-    let answers = [json({ title: 'down', status: 503 }, 503), json({ available: true })];
+    let answers = [
+      json({ title: 'down', status: 503 }, 503),
+      json({ title: 'down', status: 503 }, 503),
+      json({ available: true }),
+      json({ available: false }),
+    ];
     const sent = serve(() => {
       const [first, ...rest] = answers;
       answers = rest;
@@ -198,9 +204,49 @@ describe('whether a workspace has the assistant', () => {
     });
     const assistant = new ServerAssistant(new Http(''));
     expect(await assistant.available('w1')).toBe(false);
+    expect(await assistant.availability('w1')).toBe('failed');
     expect(await assistant.available('w1')).toBe(true);
     expect(await assistant.available('w1')).toBe(true);
-    expect(sent.map((one) => one.url)).toEqual(['/api/v1/w/w1/ai', '/api/v1/w/w1/ai']);
+    expect(await assistant.availability('w2')).toBe('unavailable');
+    expect(await assistant.availability('w2')).toBe('unavailable');
+    expect(sent.map((one) => one.url)).toEqual([
+      '/api/v1/w/w1/ai',
+      '/api/v1/w/w1/ai',
+      '/api/v1/w/w1/ai',
+      '/api/v1/w/w2/ai',
+    ]);
+  });
+
+  it('does not evict a newer cached availability answer when an expired earlier fetch fails late', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    let rejectFirst: ((reason: unknown) => void) | undefined;
+    const sent: string[] = [];
+    let call = 0;
+    vi.stubGlobal('fetch', (url: string) => {
+      sent.push(url);
+      call += 1;
+      if (call === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      return Promise.resolve(json({ available: true }));
+    });
+
+    const assistant = new ServerAssistant(new Http(''));
+    const first = assistant.availability('w1');
+
+    // Advance past the 60s TTL and issue a fresh request that succeeds and populates the cache.
+    vi.setSystemTime(1_061_000);
+    expect(await assistant.availability('w1')).toBe('available');
+    expect(sent).toHaveLength(2);
+
+    // Now the stale first request rejects with a network failure — must NOT evict request #2's cache entry.
+    rejectFirst?.(new TypeError('network down'));
+    expect(await first).toBe('failed');
+
+    expect(await assistant.availability('w1')).toBe('available');
+    expect(sent).toHaveLength(2);
   });
 });
 

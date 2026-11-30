@@ -23,8 +23,29 @@ export const FAKE_ANSWER = ['- [ ] 배포 ', '준비'] as const;
 /** How long the fake waits between two events of an answer, in milliseconds. */
 const PAUSE = 50;
 
-/** How long the second piece of the answer is held back, in milliseconds. */
+/** How long the second piece of the answer is held back when no explicit gate is armed, in ms. */
 const HOLD = 1500;
+
+/** Safety ceiling on an explicit `/_fake/hold` gate so an aborted test never hangs forever, in ms. */
+const HOLD_TIMEOUT = 30_000;
+
+interface StreamGate {
+  wait: Promise<void>;
+  release: () => void;
+}
+
+function makeGate(): StreamGate {
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, HOLD_TIMEOUT);
+    timer.unref();
+    release = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+  });
+  return { wait, release };
+}
 
 interface Kept {
   method: string;
@@ -60,7 +81,7 @@ function answerJson(response: ServerResponse, status: number, value: unknown): v
 const event = (name: string, data: unknown): string =>
   `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
 
-async function stream(response: ServerResponse, model: string): Promise<void> {
+async function stream(response: ServerResponse, model: string, gate?: StreamGate): Promise<void> {
   response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
   const events = [
     event('message_start', {
@@ -96,8 +117,9 @@ async function stream(response: ServerResponse, model: string): Promise<void> {
   ];
   for (const [at, one] of events.entries()) {
     response.write(one);
-    // The first piece is the third event.
-    await new Promise((resolve) => setTimeout(resolve, at === 2 ? HOLD : PAUSE));
+    // The first piece is the third event (`at === 2`).
+    if (at === 2 && gate) await gate.wait;
+    else await new Promise((resolve) => setTimeout(resolve, at === 2 ? HOLD : PAUSE));
   }
   response.end();
 }
@@ -105,11 +127,28 @@ async function stream(response: ServerResponse, model: string): Promise<void> {
 /** Starts the fake; its address (`http://127.0.0.1:<port>`), and how to stop it. */
 export async function startFakeAnthropic(): Promise<{ url: string; close: () => void }> {
   const kept: Kept[] = [];
+  let armedGate: StreamGate | undefined;
+  let activeGate: StreamGate | undefined;
   const server = createServer((request, response) => {
     void (async () => {
       const path = new URL(request.url ?? '/', 'http://fake').pathname;
       if (request.method === 'GET' && path === '/_fake/requests') {
         answerJson(response, 200, kept);
+        return;
+      }
+      if (request.method === 'POST' && path === '/_fake/hold') {
+        activeGate?.release();
+        armedGate?.release();
+        armedGate = makeGate();
+        answerJson(response, 200, { held: true });
+        return;
+      }
+      if (request.method === 'POST' && path === '/_fake/release') {
+        activeGate?.release();
+        armedGate?.release();
+        activeGate = undefined;
+        armedGate = undefined;
+        answerJson(response, 200, { released: true });
         return;
       }
       const text = await read(request);
@@ -121,7 +160,14 @@ export async function startFakeAnthropic(): Promise<{ url: string; close: () => 
         answerJson(response, 200, { type: 'model', id: path.slice('/v1/models/'.length) });
       } else if (request.method === 'POST' && path === '/v1/messages') {
         const asked = body as { model?: unknown } | null;
-        await stream(response, typeof asked?.model === 'string' ? asked.model : '');
+        const gate = armedGate;
+        armedGate = undefined;
+        activeGate = gate;
+        try {
+          await stream(response, typeof asked?.model === 'string' ? asked.model : '', gate);
+        } finally {
+          if (activeGate === gate) activeGate = undefined;
+        }
       } else {
         answerJson(response, 404, { type: 'error', error: { type: 'not_found_error' } });
       }
@@ -133,7 +179,12 @@ export async function startFakeAnthropic(): Promise<{ url: string; close: () => 
   return {
     url: `http://127.0.0.1:${String(address.port)}`,
     close: () => {
+      activeGate?.release();
+      armedGate?.release();
+      activeGate = undefined;
+      armedGate = undefined;
       server.close();
+      server.closeAllConnections();
     },
   };
 }

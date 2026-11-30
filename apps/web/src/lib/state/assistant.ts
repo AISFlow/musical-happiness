@@ -51,12 +51,19 @@ export interface AiSuggestion {
   truncated: boolean;
 }
 
+export type AiAvailability = 'available' | 'unavailable' | 'failed';
+
 export interface Assistant {
   /**
    * Whether the members of the workspace's organization may ask it: turned on,
    * with a key to use. Never in a user's own space.
    */
   available(workspaceId: string): Promise<boolean>;
+  /**
+   * Detailed workspace availability: `'unavailable'` when genuinely turned off or
+   * disallowed, `'failed'` when a transient error prevented checking so the UI can retry.
+   */
+  availability?(workspaceId: string): Promise<AiAvailability>;
   /**
    * Asks the assistant: `onText` hears each piece as it comes, and the whole
    * suggestion is what it resolves with. Rejects with a `BackendError`: 403

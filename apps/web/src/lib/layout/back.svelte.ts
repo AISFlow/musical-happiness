@@ -12,11 +12,19 @@
  * the address they were made on, so the router sees no change in them.
  */
 
+import { createContext } from 'svelte';
+
 /** One thing that is open: how it is closed, and whether its entry is in the history yet. */
 interface Open {
   close: () => void;
   entered: boolean;
 }
+
+interface LazyBackSlot {
+  claim: (close: () => void) => Open | undefined;
+}
+
+const [getLazyBack, setLazyBack, hasLazyBack] = createContext<LazyBackSlot>();
 
 const opened: Open[] = [];
 /**
@@ -112,31 +120,132 @@ function onPopState(): void {
   opened.pop()?.close();
 }
 
+function pushOpenEntry(close: () => void): Open {
+  ensureListening();
+  const mine: Open = { close, entered: false };
+  opened.push(mine);
+  afterOwnSteps(() => {
+    // Closed, or let go of by the router, before its turn came: there is nothing to add.
+    const at = opened.indexOf(mine);
+    if (at === -1) return;
+    history.pushState({ ...(history.state as object | null), [MARK]: at + 1 }, '');
+    mine.entered = true;
+  });
+  return mine;
+}
+
+function removeOpenEntry(mine: Open): void {
+  const at = opened.indexOf(mine);
+  // Not in the list: the back button took it out, and the entry with it.
+  if (at === -1) return;
+  opened.splice(at, 1);
+  // Closed before its entry was added: there is none to take back.
+  if (!mine.entered) return;
+  stepBack();
+}
+
+/**
+ * Registers a back-history entry on `LazyDialog` whenever `isOpen()` is `true`
+ * (while the chunk is loading/failed and on every opening of handler-less dialogs),
+ * handing that single entry to a child dialog's `closeOnBack` when present without
+ * duplicating history entries or firing `history.back()`.
+ */
+export function provideLazyCloseOnBack(
+  isOpen: () => boolean,
+  hasLoaded: () => boolean,
+  close: () => void,
+): void {
+  let held: Open | undefined;
+  let claimable = false;
+  let claimedByChild = false;
+  let wasOpen = false;
+  let claimEpoch = 0;
+
+  $effect.pre(() => {
+    const openNow = isOpen();
+    const loadedNow = hasLoaded();
+    if (!openNow) {
+      wasOpen = false;
+      claimable = false;
+      claimedByChild = false;
+      claimEpoch += 1;
+      if (held) {
+        const mine = held;
+        held = undefined;
+        removeOpenEntry(mine);
+      }
+      return;
+    }
+    wasOpen = true;
+    if (!loadedNow) {
+      claimable = false;
+      held ??= pushOpenEntry(close);
+      return;
+    }
+    if (!claimedByChild) {
+      held ??= pushOpenEntry(close);
+      claimable = true;
+      const epoch = ++claimEpoch;
+      queueMicrotask(() => {
+        if (epoch !== claimEpoch) return;
+        claimable = false;
+        if (!claimedByChild && wasOpen && held && !opened.includes(held)) {
+          held = pushOpenEntry(close);
+        }
+      });
+    }
+  });
+
+  $effect.pre(() => () => {
+    claimEpoch += 1;
+    claimable = false;
+    claimedByChild = false;
+    if (held) {
+      const mine = held;
+      held = undefined;
+      removeOpenEntry(mine);
+    }
+  });
+
+  setLazyBack({
+    claim: (childClose) => {
+      if (!claimable || !held) return undefined;
+      if (!opened.includes(held)) {
+        held = undefined;
+        claimable = false;
+        claimedByChild = true;
+        return undefined;
+      }
+      const mine = held;
+      held = undefined;
+      claimable = false;
+      claimedByChild = true;
+      mine.close = childClose;
+      return mine;
+    },
+  });
+}
+
+function currentLazyBack(): LazyBackSlot | undefined {
+  try {
+    return hasLazyBack() ? getLazyBack() : undefined;
+  } catch {
+    // Called inside a headless `$effect.root` outside any component initialization.
+    return undefined;
+  }
+}
+
 /** Call while a component is being set up. */
 export function closeOnBack(isOpen: () => boolean, close: () => void): void {
+  const lazy = currentLazyBack();
   // `pre`: such effects run from the outside in. When a card and a sheet over
   // it are both open from the start, the card is entered first and the sheet
   // is what "back" closes first.
   $effect.pre(() => {
     if (!isOpen()) return;
-    ensureListening();
-    const mine: Open = { close, entered: false };
-    opened.push(mine);
-    afterOwnSteps(() => {
-      // Closed, or let go of by the router, before its turn came: there is nothing to add.
-      const at = opened.indexOf(mine);
-      if (at === -1) return;
-      history.pushState({ ...(history.state as object | null), [MARK]: at + 1 }, '');
-      mine.entered = true;
-    });
+    const mine = lazy?.claim(close) ?? pushOpenEntry(close);
     return () => {
-      const at = opened.indexOf(mine);
-      // Not in the list: the back button took it out, and the entry with it.
-      if (at === -1) return;
-      opened.splice(at, 1);
-      // Closed before its entry was added: there is none to take back.
-      if (!mine.entered) return;
-      stepBack();
+      removeOpenEntry(mine);
     };
   });
 }

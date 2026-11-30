@@ -12,6 +12,7 @@ import {
   chooseTimeZone,
   followsDeviceTimeZone,
   syncDeviceTimeZone,
+  Workspace,
 } from '$lib/state/index.ts';
 import { FOLLOWS_DEVICE } from '$lib/state/time-zone-sync.svelte.ts';
 
@@ -168,6 +169,150 @@ describe("the device's time zone", () => {
       expect((await backend.settings()).timeZone).toBe('Europe/Oslo');
       expect(workspace.regional.timeZone).toBe('Europe/Oslo');
       stop();
+    });
+
+    it('serializes A -> B -> A bounce while patchSettings(B) is in flight so settings settle back on A', async () => {
+      const { workspace, backend } = await entered('Asia/Seoul', true);
+      browserTravelsTo('Asia/Seoul');
+      expect(await syncDeviceTimeZone(workspace)).toBe(false);
+
+      const origPatch = backend.patchSettings.bind(backend);
+      let releaseB: (() => void) | undefined;
+      vi.spyOn(backend, 'patchSettings').mockImplementation(async (patch) => {
+        if (patch.timeZone === 'America/Lima' && !releaseB) {
+          await new Promise<void>((resolve) => {
+            releaseB = resolve;
+          });
+        }
+        return origPatch(patch);
+      });
+
+      // Travel A -> B: auto-sync starts `patchSettings({ timeZone: 'America/Lima' })`.
+      browserTravelsTo('America/Lima');
+      const firstSync = syncDeviceTimeZone(workspace);
+      await vi.waitFor(() => {
+        expect(releaseB).toBeDefined();
+      });
+
+      // Bounce back B -> A before B's response arrives.
+      browserTravelsTo('Asia/Seoul');
+      const secondSync = syncDeviceTimeZone(workspace);
+
+      // Now let B finish; serialized follow-up must re-sync back to 'Asia/Seoul'.
+      releaseB?.();
+      await Promise.all([firstSync, secondSync]);
+
+      expect(workspace.settings.timeZone).toBe('Asia/Seoul');
+      expect(workspace.regional.timeZone).toBe('Asia/Seoul');
+      expect((await backend.settings()).timeZone).toBe('Asia/Seoul');
+    });
+
+    it('serializes manual choice behind an in-flight auto-sync PATCH so the server ends up with the manual zone', async () => {
+      const { workspace, backend } = await entered('Asia/Seoul', true);
+      browserTravelsTo('America/Lima');
+
+      const origPatch = backend.patchSettings.bind(backend);
+      const patchOrder: (string | null | undefined)[] = [];
+      let releaseAutoPatch: (() => void) | undefined;
+      let autoIntercepted = false;
+      vi.spyOn(backend, 'patchSettings').mockImplementation(async (patch) => {
+        patchOrder.push(patch.timeZone);
+        if (patch.timeZone === 'America/Lima' && !autoIntercepted) {
+          autoIntercepted = true;
+          await new Promise<void>((resolve) => {
+            releaseAutoPatch = resolve;
+          });
+        }
+        return origPatch(patch);
+      });
+
+      const inFlightAuto = syncDeviceTimeZone(workspace);
+      await vi.waitFor(() => {
+        expect(releaseAutoPatch).toBeDefined();
+      });
+
+      // User manually picks 'Europe/Oslo' while auto-sync to 'America/Lima' is still in flight.
+      const manualChoice = chooseTimeZone(workspace, 'Europe/Oslo');
+      // Optimistic state updates immediately, before the manual PATCH is sent.
+      expect(workspace.settings.timeZone).toBe('Europe/Oslo');
+      expect(workspace.regional.timeZone).toBe('Europe/Oslo');
+      expect(followsDeviceTimeZone(workspace)).toBe(false);
+      expect(patchOrder).toEqual(['America/Lima']);
+
+      // Delayed auto-sync PATCH completes on the server first; manual PATCH runs right after.
+      releaseAutoPatch?.();
+      expect(await inFlightAuto).toBe(false);
+      await manualChoice;
+
+      expect(patchOrder).toEqual(['America/Lima', 'Europe/Oslo']);
+      expect(workspace.settings.timeZone).toBe('Europe/Oslo');
+      expect(workspace.regional.timeZone).toBe('Europe/Oslo');
+      expect((await backend.settings()).timeZone).toBe('Europe/Oslo');
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBeUndefined();
+      expect(followsDeviceTimeZone(workspace)).toBe(false);
+    });
+
+    it('clears persisted FOLLOWS_DEVICE across rapid consecutive manual picks so a later session keeps the latest manual zone', async () => {
+      const { workspace, backend } = await entered('Asia/Seoul', true);
+      browserTravelsTo('Asia/Seoul');
+      await syncDeviceTimeZone(workspace);
+      expect(followsDeviceTimeZone(workspace)).toBe(true);
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBe('1');
+
+      // Two rapid manual picks without awaiting the first: Oslo -> Lima.
+      const firstPick = chooseTimeZone(workspace, 'Europe/Oslo');
+      const secondPick = chooseTimeZone(workspace, 'America/Lima');
+      await Promise.all([firstPick, secondPick]);
+
+      expect(followsDeviceTimeZone(workspace)).toBe(false);
+      expect(workspace.settings.timeZone).toBe('America/Lima');
+      expect((await backend.settings()).timeZone).toBe('America/Lima');
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBeUndefined();
+
+      // Subsequent session on a fresh Workspace instance must NOT overwrite 'America/Lima'.
+      browserTravelsTo('Asia/Seoul');
+      const nextSession = new Workspace({ backend, locale: () => 'en' });
+      await nextSession.load();
+      expect(await syncDeviceTimeZone(nextSession)).toBe(false);
+      expect(nextSession.settings.timeZone).toBe('America/Lima');
+      expect(followsDeviceTimeZone(nextSession)).toBe(false);
+      nextSession.close();
+    });
+
+    it('restores follows and re-triggers syncDeviceTimeZone when a manual pick fails while following the device', async () => {
+      const { workspace, backend } = await entered('Asia/Seoul', true);
+      browserTravelsTo('Asia/Seoul');
+      await syncDeviceTimeZone(workspace);
+      expect(followsDeviceTimeZone(workspace)).toBe(true);
+
+      // Device travels to Lima right before/during a manual pick to Oslo that the server refuses.
+      browserTravelsTo('America/Lima');
+      backend.failNext('patchSettings', new BackendError(500));
+      await chooseTimeZone(workspace, 'Europe/Oslo');
+
+      expect(followsDeviceTimeZone(workspace)).toBe(true);
+      await vi.waitFor(async () => {
+        expect((await backend.settings()).timeZone).toBe('America/Lima');
+      });
+      expect(workspace.settings.timeZone).toBe('America/Lima');
+      expect(workspace.regional.timeZone).toBe('America/Lima');
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBe('1');
+    });
+
+    it('caps auto-sync loop iterations when the device zone mutates on every read', async () => {
+      const { workspace, backend } = await entered('Asia/Seoul', true);
+      let counter = 0;
+      const zones = ['America/Lima', 'Europe/Oslo', 'Pacific/Auckland', 'America/New_York'];
+      const origPatch = backend.patchSettings.bind(backend);
+      const patchSpy = vi.spyOn(backend, 'patchSettings').mockImplementation(async (patch) => {
+        counter += 1;
+        browserTravelsTo(zones[counter % zones.length] ?? 'UTC');
+        return origPatch(patch);
+      });
+
+      browserTravelsTo('America/Lima');
+      await syncDeviceTimeZone(workspace);
+      expect(patchSpy.mock.calls.length).toBeLessThanOrEqual(5);
     });
   });
 });
