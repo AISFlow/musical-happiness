@@ -4,6 +4,7 @@
 
 use serde_json::Value;
 
+use crate::card_order::is_card_order_value;
 use crate::course_schedule::{
     UNIT_AMOUNT_FIELD, UNIT_AMOUNT_UNIT_FIELD, UNIT_SCHEDULED_DATE_FIELD, is_amount_unit_value,
     is_unit_amount_value,
@@ -92,7 +93,11 @@ pub(super) const CARD_FIELD_KINDS: [FieldKind; 6] = [
         "a card number",
         is_recurred_to_number_value,
     ),
-    (PAGE_ORDER_FIELD, "an order the server made", is_order_value),
+    (
+        PAGE_ORDER_FIELD,
+        "an order the server made, of at most 255 characters",
+        is_card_order_value,
+    ),
 ];
 
 /// Whether `value` may be the value of the card field `field` ([`CARD_FIELD_KINDS`]).

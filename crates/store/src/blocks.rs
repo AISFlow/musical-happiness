@@ -429,7 +429,8 @@ impl Store {
         .await
     }
 
-    /// Applies each patch of `batch` to the block at the same position, all or none.
+    /// Applies each patch of `batch` to the block at the same position, all or none. The
+    /// cards the patches' relation values name are checked once every patch is applied.
     ///
     /// # Errors
     ///
@@ -446,15 +447,19 @@ impl Store {
             // A block that does not exist is reported where it is patched, below.
             let container_ids = find_container_ids(scope, &batch.block_ids).await?;
             containers::lock_containers(scope, container_ids.iter().map(String::as_str)).await?;
+            let mut named = Vec::new();
             for (index, block_id) in batch.block_ids.iter().enumerate() {
                 let patch = batch
                     .block_patches
                     .get(index)
                     .ok_or(fvoci_model::ContainersAndBlocksError::BlockIdsAndPatchesMismatch)?;
                 let telling = Telling::of(scope);
-                patch_block(scope, block_id, patch, user_id, BodyWrite::Whole, telling).await?;
+                let (_, cards_named) =
+                    patch_block_naming(scope, block_id, patch, user_id, BodyWrite::Whole, telling)
+                        .await?;
+                named.extend(cards_named);
             }
-            Ok(())
+            card_values::check_named_cards(scope, &named).await
         })
         .await
     }
@@ -892,7 +897,7 @@ async fn insert_block_inner(
         rooms.take(scope, block).await?;
     }
     if let Some(existing) = existing {
-        write::update_existing_block_row(scope, &existing, block, user_id, now, how).await?;
+        write::update_existing_block_row(scope, &existing, block, user_id, now, how, rooms).await?;
     } else {
         user_id.clone_into(&mut block.created_by);
         block.created_at = now;
@@ -911,7 +916,9 @@ mod listed;
 mod previews;
 mod write;
 use write::{BodyColumns, push_body};
-pub(crate) use write::{insert_block_row, insert_blocks, parents_first, patch_block};
+pub(crate) use write::{
+    insert_block_row, insert_blocks, parents_first, patch_block, patch_block_naming,
+};
 
 #[cfg(test)]
 mod tests;

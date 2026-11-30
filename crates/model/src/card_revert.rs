@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::JsonMap;
 use crate::board_ops::MAX_CARD_BATCH;
 use crate::card::Card;
+use crate::card_order::{CARD_ORDER_STORED_MAX_CHARS, is_card_order};
 use crate::card_property::check_card_property_values;
-use crate::page::is_order;
 use crate::recurrence::Recurrence;
 use crate::refusal::{RefusalReason, Refusals};
 
@@ -93,12 +93,15 @@ impl CardRevertBatch {
             if item
                 .order
                 .as_deref()
-                .is_some_and(|order| !order.is_empty() && !is_order(order))
+                .is_some_and(|order| !order.is_empty() && !is_card_order(order))
             {
                 refused.refuse_at(
                     format!("/cards/{index}/order"),
                     RefusalReason::Invalid,
-                    "an order the server made, or empty for none",
+                    format!(
+                        "an order the server made, of at most {CARD_ORDER_STORED_MAX_CHARS} \
+                         characters, or empty for none"
+                    ),
                 );
             }
             let member = format!("cards/{index}/updatedProperties");

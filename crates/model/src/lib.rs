@@ -139,7 +139,8 @@ pub use card::{
 };
 pub use card_event::{CardChange, CardEvent, CardEventKind, ParseCardEventKindError, card_changes};
 pub use card_order::{
-    CARD_ORDER_MAX_CHARS, CardPlacing, PlacedCard, card_order_of, place_cards_at, sort_placed,
+    CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS, CardPlacing, PlacedCard, card_order_of,
+    is_card_order, place_cards_at, sort_placed,
 };
 pub use card_property::{
     CardPropertyDefinition, CardPropertyError, DATE_PROPERTY_TYPE, ParsePropertyColorError,

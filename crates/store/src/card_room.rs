@@ -9,18 +9,21 @@
 //! and counts the cards it adds itself.
 //!
 //! A card's place (`order`) is the server's: a new card that comes without one goes
-//! last, after the greatest order of the board; a change of a card keeps the place it
-//! has ([`keep_stored_order`]), which only the operations that move cards change.
+//! last, after the greatest order of the board, or without a place where the board has
+//! cards without one, which come after every placed card; a change of a card keeps the
+//! place it has ([`keep_stored_order`]), which only the operations that move cards
+//! change.
 
 use std::collections::HashMap;
 
 use fvoci_model::{
-    Block, BlockError, BlockType, CARDS_PER_BOARD, PAGE_ORDER_FIELD, PlacedCard, TEMPLATE_FIELD,
-    card_order_of, is_order, order_between, sort_placed,
+    Block, BlockError, BlockType, CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS,
+    CARDS_PER_BOARD, PAGE_ORDER_FIELD, PlacedCard, TEMPLATE_FIELD, card_order_of, is_card_order,
+    order_between, place_cards_at, sort_placed,
 };
 use serde_json::Value;
 
-use crate::db::{Dialect, Id, Scope, Sql};
+use crate::db::{Dialect, Id, Scope, Sql, SqlFragment};
 use crate::error::StoreError;
 
 /// Whether the write of `block`, stored before as `stored` (`None` for a new block),
@@ -31,15 +34,16 @@ pub(crate) fn adds_card(block: &Block, stored: Option<&Block>) -> bool {
 }
 
 /// Gives a card that is changed the place it is stored with, whatever the write sent:
-/// the order is the server's, which moves cards by their own operations.
+/// the order is the server's, which moves cards by their own operations. A stored value
+/// that is no card's place ([`is_card_order`]) is let go: the card has none.
 pub(crate) fn keep_stored_order(block: &mut Block, stored: &Block) {
     if block.block_type != BlockType::Card {
         return;
     }
-    match stored.fields.get(PAGE_ORDER_FIELD) {
+    match card_order_of(&stored.fields) {
         Some(order) => block
             .fields
-            .insert(PAGE_ORDER_FIELD.to_owned(), order.clone()),
+            .insert(PAGE_ORDER_FIELD.to_owned(), Value::from(order)),
         None => block.fields.remove(PAGE_ORDER_FIELD),
     };
 }
@@ -59,6 +63,8 @@ fn too_many(block_id: &str) -> StoreError {
 struct Room {
     /// Its ordinary cards, with those the write added.
     count: u64,
+    /// Those of them that have a place.
+    placed: u64,
     /// The greatest order among them.
     last: Option<String>,
 }
@@ -71,7 +77,11 @@ pub(crate) struct CardRooms {
 
 impl CardRooms {
     /// Takes room on its board for `block`, a card the write adds ([`adds_card`]), and
-    /// places it last where it comes without a place. Its board is held.
+    /// places it last where it comes without a place: after the greatest order of the
+    /// board, or numbering the board anew where that order would grow past
+    /// [`CARD_ORDER_MAX_CHARS`]. On a board with cards without a place it stays without
+    /// one: those come after every placed card, by when they were made, and it is the
+    /// last made. Its board is held, and the cards the write added before it are stored.
     ///
     /// # Errors
     ///
@@ -82,29 +92,57 @@ impl CardRooms {
         scope: &mut Scope<'_>,
         block: &mut Block,
     ) -> Result<(), StoreError> {
-        if !self.rooms.contains_key(&block.container_id) {
-            let room = read_room(scope, &block.container_id).await?;
-            self.rooms.insert(block.container_id.clone(), room);
+        let board_id = block.container_id.clone();
+        if !self.rooms.contains_key(&board_id) {
+            let room = read_room(scope, &board_id).await?;
+            self.rooms.insert(board_id.clone(), room);
         }
-        let Some(room) = self.rooms.get_mut(&block.container_id) else {
+        let Some(room) = self.rooms.get_mut(&board_id) else {
             return Ok(());
         };
         if room.count >= u64::from(CARDS_PER_BOARD) {
             return Err(too_many(&block.id));
         }
+        let unplaced_before = room.placed < room.count;
         room.count += 1;
         if let Some(order) = card_order_of(&block.fields) {
+            room.placed += 1;
             if room.last.as_deref().is_none_or(|last| order > last) {
                 room.last = Some(order.to_owned());
             }
-        } else if let Ok(order) = order_between(room.last.as_deref(), None) {
-            block
-                .fields
-                .insert(PAGE_ORDER_FIELD.to_owned(), Value::from(order.as_str()));
-            room.last = Some(order);
+            return Ok(());
         }
+        block.fields.remove(PAGE_ORDER_FIELD);
+        if unplaced_before {
+            return Ok(());
+        }
+        let order = match order_between(room.last.as_deref(), None) {
+            Ok(order) if order.len() <= CARD_ORDER_MAX_CHARS => order,
+            // Too long, or after an order that takes none after it: the board anew.
+            _ => last_numbering_anew(scope, &board_id).await?,
+        };
+        block
+            .fields
+            .insert(PAGE_ORDER_FIELD.to_owned(), Value::from(order.as_str()));
+        room.placed += 1;
+        room.last = Some(order);
         Ok(())
     }
+
+    /// Forgets the room read of `board_id`: a card was added to it by another way than
+    /// [`Self::take`] (the next card of one that repeats), and it is read again.
+    pub(crate) fn forget(&mut self, board_id: &str) {
+        self.rooms.remove(board_id);
+    }
+}
+
+/// Numbers the cards of `board_id` anew, evenly, and returns the place after the last of
+/// them, for a card that goes last.
+async fn last_numbering_anew(scope: &mut Scope<'_>, board_id: &str) -> Result<String, StoreError> {
+    let places = board_places(scope, board_id).await?;
+    let mut placing = place_cards_at(&places, places.len(), 1);
+    write_orders(scope, board_id, &placing.renumbered).await?;
+    placing.orders.pop().ok_or(StoreError::NoRows)
 }
 
 /// Refuses `adding` ordinary cards that come back to `board_id` from the trash where
@@ -140,11 +178,14 @@ pub(crate) async fn check_room(
     Ok(())
 }
 
-/// The ordinary cards of a board, `count`, and the greatest of their orders, `last`.
+/// The ordinary cards of a board, `count`, those of them with an order, `placed`, and the
+/// greatest of their orders, `last`.
 async fn read_room(scope: &mut Scope<'_>, board_id: &str) -> Result<Room, StoreError> {
     let order = scope.json_text("fields", PAGE_ORDER_FIELD);
-    let mut sql = scope.sql("SELECT COUNT(*), MAX(");
-    sql.push(&order);
+    let mut sql = scope.sql("SELECT COUNT(*), COUNT(");
+    push_place(&mut sql, &order);
+    sql.push("), MAX(");
+    push_place(&mut sql, &order);
     if scope.dialect() == Dialect::Postgres {
         // The greatest by byte, as orders compare.
         sql.push(" COLLATE \"C\"");
@@ -153,16 +194,37 @@ async fn read_room(scope: &mut Scope<'_>, board_id: &str) -> Result<Room, StoreE
     push_ordinary_cards_of(scope, &mut sql, board_id);
     let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
     let count = u64::try_from(row.int(0)?).unwrap_or(0);
-    let mut last = row.opt_text(1)?;
-    if last.as_deref().is_some_and(|last| !is_order(last)) {
-        // A value that is no order is no place: the greatest of those that are.
-        last = board_places(scope, board_id)
+    let mut placed = u64::try_from(row.int(1)?).unwrap_or(0);
+    let mut last = row.opt_text(2)?;
+    if last.as_deref().is_some_and(|last| !is_card_order(last)) {
+        // A value that is no card's place is no place: those that are, read one by one.
+        let orders: Vec<String> = board_places(scope, board_id)
             .await?
             .into_iter()
             .filter_map(|card| card.order)
-            .max();
+            .collect();
+        placed = u64::try_from(orders.len()).unwrap_or(0);
+        last = orders.into_iter().max();
     }
-    Ok(Room { count, last })
+    Ok(Room {
+        count,
+        placed,
+        last,
+    })
+}
+
+/// Appends `order` where it may be a card's place by its length, and `NULL` where not:
+/// one longer than [`CARD_ORDER_STORED_MAX_CHARS`], stored before the bound, is none.
+fn push_place(sql: &mut Sql, order: &SqlFragment) {
+    sql.push("CASE WHEN LENGTH(")
+        .push(order)
+        .push_bind(
+            ") BETWEEN 1 AND ",
+            i64::try_from(CARD_ORDER_STORED_MAX_CHARS).unwrap_or(i64::MAX),
+        )
+        .push(" THEN ")
+        .push(order)
+        .push(" END");
 }
 
 /// Appends the condition of the ordinary cards of `board_id`: of the board, cards, and
@@ -188,7 +250,7 @@ pub(crate) async fn board_places(
     for row in scope.fetch_all(sql).await? {
         cards.push(PlacedCard {
             id: row.id(0)?,
-            order: row.opt_text(1)?.filter(|order| is_order(order)),
+            order: row.opt_text(1)?.filter(|order| is_card_order(order)),
             created_at: row.int(2)?,
         });
     }
@@ -196,37 +258,65 @@ pub(crate) async fn board_places(
     Ok(cards)
 }
 
-/// Stores the places of cards (`fields.order`), by identifier, and nothing else of
-/// them: who changed them last stays, and their `updatedAt` moves on so that whoever
-/// holds them takes the change. An empty order takes the place away.
+/// How many cards [`write_orders`] sets in one statement: three parameters a card (its
+/// identifier twice, its order), well within what either database binds in one.
+const ORDERS_PER_STATEMENT: usize = 500;
+
+/// Stores the places of cards of `board_id` (`fields.order`), by identifier, and nothing
+/// else of them: who changed them last stays, and their `updatedAt` moves on so that
+/// whoever holds them takes the change. An empty order takes the place away. A board
+/// numbered anew sets its cards [`ORDERS_PER_STATEMENT`] in one statement; an identifier
+/// of no card of the board sets nothing.
 pub(crate) async fn write_orders(
     scope: &mut Scope<'_>,
+    board_id: &str,
     orders: &[(String, String)],
 ) -> Result<(), StoreError> {
-    for (card_id, order) in orders {
-        let mut sql = if order.is_empty() {
-            unplace(scope)
-        } else {
-            crate::pages::set_order(scope, order.clone())
+    let (placed, unplaced): (Vec<_>, Vec<_>) =
+        orders.iter().partition(|(_, order)| !order.is_empty());
+    for chunk in placed.chunks(ORDERS_PER_STATEMENT) {
+        let set = scope.json_text_set("fields", PAGE_ORDER_FIELD);
+        let mut sql = scope.sql("UPDATE blocks SET fields = ");
+        sql.push(&set.open).push("CASE id");
+        for (card_id, order) in chunk {
+            sql.push_bind(" WHEN ", Id(card_id))
+                .push_bind(" THEN ", order.as_str());
+        }
+        sql.push(" END").push(&set.close);
+        push_moved_on(scope, &mut sql);
+        push_cards_named(&mut sql, board_id, chunk.iter().map(|(card_id, _)| card_id));
+        scope.execute(sql).await?;
+    }
+    for chunk in unplaced.chunks(ORDERS_PER_STATEMENT) {
+        let mut sql = scope.sql("UPDATE blocks SET fields = ");
+        match scope.dialect() {
+            Dialect::Sqlite => sql.push("json_remove(fields, '$.order')"),
+            Dialect::Postgres => sql.push("(fields::jsonb - 'order')::json"),
         };
-        sql.push_bind(" WHERE id = ", Id(card_id))
-            .push_bind(" AND type = ", BlockType::Card.as_str());
+        push_moved_on(scope, &mut sql);
+        push_cards_named(&mut sql, board_id, chunk.iter().map(|(card_id, _)| card_id));
         scope.execute(sql).await?;
     }
     Ok(())
 }
 
-/// The start of the statement that takes the place of cards away, as
-/// [`crate::pages::set_order`] gives one.
-fn unplace(scope: &Scope<'_>) -> Sql {
-    let mut sql = scope.sql("UPDATE blocks SET fields = ");
-    match scope.dialect() {
-        Dialect::Sqlite => sql.push("json_remove(fields, '$.order')"),
-        Dialect::Postgres => sql.push("(fields::jsonb - 'order')::json"),
-    };
+/// Appends the `updatedAt` of a change of cards' places: now, and past what it was.
+fn push_moved_on(scope: &Scope<'_>, sql: &mut Sql) {
     sql.push(", updated_at = ")
         .push(&scope.greatest_open())
         .bind(scope.now_millis())
         .push(", updated_at + 1)");
-    sql
+}
+
+/// Appends the condition of the cards of `board_id` named by `card_ids`.
+fn push_cards_named<'a>(
+    sql: &mut Sql,
+    board_id: &str,
+    card_ids: impl IntoIterator<Item = &'a String>,
+) {
+    sql.push_bind(" WHERE container_id = ", Id(board_id))
+        .push_bind(" AND type = ", BlockType::Card.as_str())
+        .push(" AND id IN (")
+        .bind_list(card_ids.into_iter().map(|card_id| Id(card_id)))
+        .push(")");
 }

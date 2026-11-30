@@ -10,9 +10,10 @@ use fvoci_model::{
 use serde_json::Value;
 
 use super::{blocks_in_order, lock_live_board};
-use crate::blocks::{self, patch_block};
+use crate::blocks::{self, patch_block, patch_block_naming};
 use crate::body_versions::BodyWrite;
 use crate::card_room;
+use crate::card_values;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
@@ -60,6 +61,7 @@ impl Store {
             let live = live_cards(scope, board_id, &batch.cards).await?;
             let mut reverted = RevertedCardBlocks::default();
             let mut placed: Vec<(String, String)> = Vec::new();
+            let mut named = Vec::new();
             let telling = Telling::of(scope);
             for (index, item) in batch.cards.iter().enumerate() {
                 let Some(existing) = live.get(&item.card_id) else {
@@ -77,7 +79,7 @@ impl Store {
                 .await?;
                 let patch = patch_of(item, repeats);
                 if patch != BlockPatch::default() {
-                    patch_block(
+                    let (_, cards_named) = patch_block_naming(
                         scope,
                         &item.card_id,
                         &patch,
@@ -86,12 +88,16 @@ impl Store {
                         telling,
                     )
                     .await?;
+                    named.extend(cards_named);
                 }
                 if let Some(order) = &item.order {
                     placed.push((item.card_id.clone(), order.clone()));
                 }
             }
-            card_room::write_orders(scope, &placed).await?;
+            card_room::write_orders(scope, board_id, &placed).await?;
+            // Against the cards as the whole batch left them: a dependency two of them
+            // turn around is no cycle.
+            card_values::check_named_cards(scope, &named).await?;
             let ids: Vec<String> = batch
                 .cards
                 .iter()

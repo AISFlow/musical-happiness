@@ -8,6 +8,9 @@ use super::{
     notification_noting,
 };
 
+/// Stores the change of `existing` to `block`. Where the change completes a card that
+/// repeats, its next card is stored on the board too, by another way than `rooms`, which
+/// then reads the board's room again.
 pub(super) async fn update_existing_block_row(
     scope: &mut Scope<'_>,
     existing: &Block,
@@ -15,6 +18,7 @@ pub(super) async fn update_existing_block_row(
     user_id: &str,
     now: i64,
     how: Written<'_>,
+    rooms: &mut CardRooms,
 ) -> Result<(), StoreError> {
     // Every change of a block moves its `updatedAt` on, also within one millisecond
     // and when the clock steps back: a writer that read the block before this
@@ -57,6 +61,7 @@ pub(super) async fn update_existing_block_row(
             scope, block, next, user_id,
         ))
         .await?;
+        rooms.forget(&block.container_id);
     }
     notification_noting::note_named(scope, block, Some(existing), user_id, how.telling).await
 }
@@ -222,6 +227,24 @@ pub(crate) async fn patch_block(
     body_write: BodyWrite<'_>,
     telling: Telling,
 ) -> Result<Block, StoreError> {
+    let (block, named) =
+        patch_block_naming(scope, block_id, patch, user_id, body_write, telling).await?;
+    card_values::check_named_cards(scope, &named).await?;
+    Ok(block)
+}
+
+/// Applies a patch to a block as [`patch_block`] does, and returns with it the cards its
+/// relation values newly name, unchecked: a write of several cards checks them once
+/// every card is written ([`card_values::check_named_cards`]), so that a Gantt
+/// dependency turned around by two of its cards closes no cycle between the two.
+pub(crate) async fn patch_block_naming(
+    scope: &mut Scope<'_>,
+    block_id: &str,
+    patch: &BlockPatch,
+    user_id: &str,
+    body_write: BodyWrite<'_>,
+    telling: Telling,
+) -> Result<(Block, Vec<card_values::NamedCards>), StoreError> {
     let container_id = find_container_id(scope, block_id)
         .await?
         .ok_or_else(|| StoreError::not_found(format_args!("block ID={block_id}")))?;
@@ -265,6 +288,5 @@ pub(crate) async fn patch_block(
         &mut CardRooms::default(),
     )
     .await?;
-    card_values::check_named_cards(scope, &named).await?;
-    Ok(block)
+    Ok((block, named))
 }

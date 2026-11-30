@@ -16,18 +16,36 @@ use crate::JsonMap;
 use crate::page::{OrderError, PAGE_ORDER_FIELD, is_order, order_between};
 use crate::view_fields::spread_view_orders;
 
-/// The longest `order` the server gives a card where it places one between two others:
-/// longer, the cards of the board are numbered anew, evenly.
+/// The longest `order` the server gives a card where it places one between two others,
+/// or after the last: longer, the cards of the board are numbered anew, evenly.
 pub const CARD_ORDER_MAX_CHARS: usize = 32;
 
+/// The longest `order` a card may be stored with, whoever sends it (an import, an undo):
+/// longer is refused. Past [`CARD_ORDER_MAX_CHARS`] the server places no card, but an
+/// order it made may grow a little past it before the board is numbered anew, and an
+/// archive may hold one another server made.
+pub const CARD_ORDER_STORED_MAX_CHARS: usize = 255;
+
+/// Whether `order` may be a card's place: an order [`order_between`] takes, of at most
+/// [`CARD_ORDER_STORED_MAX_CHARS`] characters.
+#[must_use]
+pub fn is_card_order(order: &str) -> bool {
+    order.len() <= CARD_ORDER_STORED_MAX_CHARS && is_order(order)
+}
+
+/// Whether a value may be the `order` of a card ([`is_card_order`]).
+pub(crate) fn is_card_order_value(value: &Value) -> bool {
+    value.as_str().is_some_and(is_card_order)
+}
+
 /// The place of a card among the cards of its board (`order`), where its fields hold
-/// one [`order_between`] takes; `None` for a card the order does not place.
+/// one ([`is_card_order`]); `None` for a card the order does not place.
 #[must_use]
 pub fn card_order_of(fields: &JsonMap) -> Option<&str> {
     fields
         .get(PAGE_ORDER_FIELD)
         .and_then(Value::as_str)
-        .filter(|order| is_order(order))
+        .filter(|order| is_card_order(order))
 }
 
 /// A card of a board as its manual order knows it.

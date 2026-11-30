@@ -194,8 +194,11 @@ impl Store {
 
 /// Gives the copies of ordinary cards among `blocks` places right after
 /// `source_card_id`, in the order of `blocks` (the copy of the card first), and stores
-/// the places of the other cards numbered anew to leave room, which it returns. A copy
-/// whose source has no place goes last ([`crate::card_room`]).
+/// the places of the other cards numbered anew to leave room, which it returns. Where
+/// the source has no place, every card of the board is numbered anew, those without one
+/// in the order they come in after the others ([`place_cards_at`]), so that the copies
+/// still come right after it. A source that is no ordinary card of the board leaves the
+/// copies to go last ([`crate::card_room`]).
 async fn place_after_source(
     scope: &mut Scope<'_>,
     board_id: &str,
@@ -212,11 +215,7 @@ async fn place_after_source(
         return Ok(Vec::new());
     }
     let places = card_room::board_places(scope, board_id).await?;
-    let Some(source) = places
-        .iter()
-        .position(|card| card.id == source_card_id)
-        .filter(|index| places[*index].order.is_some())
-    else {
+    let Some(source) = places.iter().position(|card| card.id == source_card_id) else {
         return Ok(Vec::new());
     };
     let placing = place_cards_at(&places, source + 1, copies.len());
@@ -225,7 +224,7 @@ async fn place_after_source(
             .fields
             .insert(fvoci_model::PAGE_ORDER_FIELD.to_owned(), Value::from(order));
     }
-    card_room::write_orders(scope, &placing.renumbered).await?;
+    card_room::write_orders(scope, board_id, &placing.renumbered).await?;
     Ok(placing.renumbered)
 }
 

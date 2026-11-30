@@ -142,7 +142,7 @@ async fn place_moved_cards(
         .map(|(id, _)| id.clone())
         .collect();
     orders.extend(placing.renumbered);
-    card_room::write_orders(scope, &orders).await?;
+    card_room::write_orders(scope, board_id, &orders).await?;
     Ok(renumbered)
 }
 

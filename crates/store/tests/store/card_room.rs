@@ -1,11 +1,14 @@
 //! The room of a board for cards (`CARDS_PER_BOARD`), the cards' own manual order
 //! (`order`), and cards set back as they were (`revert_cards`).
 
+use std::time::Duration;
+
 use fvoci_model::{
-    Block, BlockError, BlockPatch, BlockType, CARD_ORDER_MAX_CHARS, CARDS_PER_BOARD,
-    CardMovesRequest, CardPropertyDefinition, CardRevertBatch, CardRevertItem, Container,
-    ContainerVisibility, DoneWhen, DuplicateAs, PropertyColor, PropertyOption, PropertyType,
-    Recurrence, TakeBackNext, card_order_of, is_order, new_id,
+    Block, BlockError, BlockPatch, BlockType, CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS,
+    CARDS_PER_BOARD, CardMovesRequest, CardPropertyDefinition, CardRevertBatch, CardRevertItem,
+    Container, ContainerVisibility, DoneWhen, DuplicateAs, PlacedCard, PropertyColor,
+    PropertyOption, PropertyType, Recurrence, TakeBackNext, card_order_of, is_order, new_id,
+    sort_placed,
 };
 use fvoci_store::{DbType, StoreError};
 use serde_json::json;
@@ -412,7 +415,7 @@ async fn a_template_or_a_card_of_no_board_of_these_is_not_set_back() {
 }
 
 #[tokio::test]
-async fn cards_go_last_past_the_longest_place_and_a_place_between_them_numbers_the_board_anew() {
+async fn a_card_going_last_or_between_two_past_the_longest_place_numbers_the_board_anew() {
     let test = common::setup().await;
     let user = common::user(&test, "appender").await;
     let board_id = a_board(&test, &user).await;
@@ -435,9 +438,13 @@ async fn cards_go_last_past_the_longest_place_and_a_place_between_them_numbers_t
         "a new card keeps a place it comes with"
     );
 
-    // A new card still goes last: above the greatest place there is only a longer one.
+    // A new card still goes last: above the greatest place there is only a longer one,
+    // so the board is numbered anew, as short as it can be, and the card after it.
     let after = card(&test, &board_id, "after", &user).await;
-    assert!(order_of(&after) > longest);
+    let chore_now = order_of(&test.get_block(&chore.id).await.expect("the chore"));
+    assert_ne!(chore_now, longest, "the board is numbered anew");
+    assert!(order_of(&after) > chore_now, "after the chore");
+    assert!(order_of(&after).len() <= CARD_ORDER_MAX_CHARS);
 
     // So does the next card of one that repeats.
     let mut done = BlockPatch::default();
@@ -482,4 +489,193 @@ async fn cards_go_last_past_the_longest_place_and_a_place_between_them_numbers_t
         "{places:?}"
     );
     test.teardown().await;
+}
+
+/// The cards of `board_id` in its manual order, read anew: ordered by place, and those
+/// without one after them by when they were made.
+async fn in_manual_order(test: &TestStore, ids: &[&str]) -> Vec<String> {
+    let mut cards = Vec::new();
+    for id in ids {
+        let block = test.get_block(id).await.expect("a card");
+        cards.push(PlacedCard {
+            order: card_order_of(&block.fields).map(str::to_owned),
+            created_at: block.created_at,
+            id: block.id,
+        });
+    }
+    sort_placed(&mut cards);
+    cards.into_iter().map(|card| card.id).collect()
+}
+
+/// A card made after the last of a board's cards, a millisecond on at least.
+async fn card_after(test: &TestStore, board_id: &str, title: &str, user_id: &str) -> Block {
+    tokio::time::sleep(Duration::from_millis(2)).await;
+    card(test, board_id, title, user_id).await
+}
+
+#[tokio::test]
+async fn on_a_board_of_cards_without_places_a_new_card_goes_last_and_a_copy_after_its_card() {
+    let test = common::setup().await;
+    let user = common::user(&test, "importer").await;
+    let board_id = a_board(&test, &user).await;
+    let first = card(&test, &board_id, "first", &user).await;
+    let second = card_after(&test, &board_id, "second", &user).await;
+    // As an archive of cards without places leaves them: set back to none.
+    let unplace = |card_id: &str| CardRevertItem {
+        card_id: card_id.to_owned(),
+        order: Some(String::new()),
+        ..CardRevertItem::default()
+    };
+    let batch = CardRevertBatch {
+        cards: vec![unplace(&first.id), unplace(&second.id)],
+    };
+    test.revert_cards(&board_id, &batch, &user)
+        .await
+        .expect("the places taken away");
+
+    // Placed, it would come before them; without a place it comes after, the last made.
+    let third = card_after(&test, &board_id, "third", &user).await;
+    assert_eq!(card_order_of(&third.fields), None, "no place of its own");
+    let ids = [first.id.as_str(), second.id.as_str(), third.id.as_str()];
+    assert_eq!(
+        in_manual_order(&test, &ids).await,
+        [first.id.clone(), second.id.clone(), third.id.clone()],
+        "the new card last"
+    );
+
+    // A copy of a card without a place comes right after it: the board is numbered.
+    let copies = common::duplicate_card(&test, &board_id, &first.id, &user, DuplicateAs::Copy)
+        .await
+        .expect("copied");
+    let all = [ids[0], copies[0].id.as_str(), ids[1], ids[2]];
+    for id in all {
+        let block = test.get_block(id).await.expect("a card");
+        assert!(card_order_of(&block.fields).is_some(), "{id} has a place");
+    }
+    assert_eq!(
+        in_manual_order(&test, &all).await,
+        all.map(str::to_owned),
+        "first, its copy, second, third"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_place_longer_than_a_card_may_be_stored_with_is_refused_or_let_go() {
+    let test = common::setup().await;
+    let user = common::user(&test, "sender").await;
+    let board_id = a_board(&test, &user).await;
+    let too_long = "z".repeat(CARD_ORDER_STORED_MAX_CHARS + 1);
+    let mut sent = a_card(&board_id, "sent");
+    sent.fields.insert("order".to_owned(), json!(too_long));
+    assert!(
+        matches!(
+            test.insert_block(&mut sent, &user).await,
+            Err(StoreError::InvalidBlock { .. })
+        ),
+        "a new card with a place too long is refused"
+    );
+    let kept = card(&test, &board_id, "kept", &user).await;
+    let batch = CardRevertBatch {
+        cards: vec![CardRevertItem {
+            card_id: kept.id.clone(),
+            order: Some(too_long.clone()),
+            ..CardRevertItem::default()
+        }],
+    };
+    assert!(
+        matches!(
+            test.revert_cards(&board_id, &batch, &user).await,
+            Err(StoreError::Refused(_))
+        ),
+        "so is one set back to it"
+    );
+    assert_eq!(
+        order_of(&test.get_block(&kept.id).await.expect("kept")),
+        order_of(&kept)
+    );
+
+    // One stored before (as a database of before the bound may hold) is no place: a
+    // change of the card lets it go, and a new card is placed as on a board of cards
+    // without places.
+    let set_old_place = match db_type() {
+        DbType::Sqlite => format!("json_set(fields, '$.order', '{too_long}')"),
+        DbType::Postgres => {
+            format!("jsonb_set(fields::jsonb, '{{order}}', '\"{too_long}\"')::json")
+        }
+    };
+    test.execute_unchecked(&format!(
+        "UPDATE blocks SET fields = {set_old_place} WHERE id = '{}'",
+        kept.id
+    ))
+    .await
+    .expect("the old place stored");
+    let after = card_after(&test, &board_id, "after", &user).await;
+    assert_eq!(
+        card_order_of(&after.fields),
+        None,
+        "after one without a place"
+    );
+    let retitled = BlockPatch {
+        title: Some("kept, changed".to_owned()),
+        ..BlockPatch::default()
+    };
+    let changed = test
+        .patch_block(&kept.id, &retitled, &user)
+        .await
+        .expect("a card with a place too long is changed");
+    assert_eq!(changed.fields.get("order"), None, "its place let go");
+    test.teardown().await;
+}
+
+/// A batch that turns a Gantt dependency around (A on B, where B was on A) closes no
+/// cycle: the dependencies are checked once every card of it is set back, in either
+/// order of the batch. A batch that leaves a cycle is refused.
+#[tokio::test]
+async fn cards_set_back_turn_a_dependency_around_in_either_order() {
+    use crate::restored_dependencies::{board_with_dependencies, card, depends};
+    for a_first in [true, false] {
+        let test = common::setup().await;
+        let alice = common::user(&test, "alice").await;
+        let (board_id, dep_id, _) = board_with_dependencies(&test, &alice).await;
+        let a = card(&test, &board_id, "a", &alice).await;
+        let b = card(&test, &board_id, "b", &alice).await;
+        depends(&test, &b, &dep_id, &a, &alice).await;
+        let on_b = CardRevertItem {
+            card_id: a.clone(),
+            updated_properties: [(dep_id.clone(), json!([{ "card": b }]))]
+                .into_iter()
+                .collect(),
+            ..CardRevertItem::default()
+        };
+        let on_nothing = CardRevertItem {
+            card_id: b.clone(),
+            deleted_properties: vec![dep_id.clone()],
+            ..CardRevertItem::default()
+        };
+        let cycle = CardRevertBatch {
+            cards: vec![on_b.clone()],
+        };
+        assert!(
+            test.revert_cards(&board_id, &cycle, &alice).await.is_err(),
+            "a on b while b is on a"
+        );
+        let cards = if a_first {
+            vec![on_b, on_nothing]
+        } else {
+            vec![on_nothing, on_b]
+        };
+        test.revert_cards(&board_id, &CardRevertBatch { cards }, &alice)
+            .await
+            .unwrap_or_else(|error| panic!("a first: {a_first}: {error:?}"));
+        let a_now = test.get_block(&a).await.expect("a");
+        let b_now = test.get_block(&b).await.expect("b");
+        assert_eq!(
+            a_now.fields["properties"][&dep_id][0]["card"],
+            json!(b),
+            "a on b"
+        );
+        assert_eq!(b_now.fields["properties"].get(&dep_id), None);
+        test.teardown().await;
+    }
 }
