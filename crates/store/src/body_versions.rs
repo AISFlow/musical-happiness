@@ -267,19 +267,10 @@ impl Store {
         user_id: &str,
         agent: ByAgent<'_>,
     ) -> Result<Block, StoreError> {
-        self.transaction(async |scope| {
-            let telling = Telling::of(scope);
-            blocks::patch_block(
-                scope,
-                block_id,
-                patch,
-                user_id,
-                BodyWrite::ByAgent(agent),
-                telling,
-            )
-            .await
-        })
-        .await
+        let (block, _) = self
+            .patch_block_renumbering(block_id, patch, user_id, Some(agent))
+            .await?;
+        Ok(block)
     }
 
     /// Writes the body of a version to a card again, as [`Store::patch_block`] writes

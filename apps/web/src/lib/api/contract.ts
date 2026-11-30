@@ -1615,7 +1615,8 @@ export interface paths {
          * The blocks of a shared board
          * @description Live blocks of the board, read with its read token as `getSharedContainer` is: one
          *     (`blockId`), a page of the comments or the attachments right below a block
-         *     (`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the
+         *     (`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage` of at
+         *     most 100: more is 400 with the `limit`), or the
          *     board's views (`type=view`). Any other request is refused (400), the sub-cards below
          *     a card too: the link reads no more than that at once, and the cards, sub-cards among
          *     them, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or
@@ -1634,6 +1635,29 @@ export interface paths {
          *     first; the blocks that one request made come in the order that request had them in.
          */
         get: operations["getSharedBlocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shared/{containerId}/card-previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a gallery shows of the cards of a shared board
+         * @description What `getBoardCardPreviews` gives of the board, read with its read token as
+         *     `getSharedContainer` is; a wiki's or a course's token reads none (404). The text has
+         *     no mentions in it, and the image `getSharedFile` gives. Oldest first, all of them at
+         *     once.
+         */
+        get: operations["getSharedCardPreviews"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2827,6 +2851,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-previews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a gallery shows of the cards of a board
+         * @description For whoever reads the board: of each card that is no template and whose body has an
+         *     image or text, what `getCards` with `preview=true` gives as its `preview` (the file of
+         *     the body's first image, which `getFile` gives, and the beginning of its text), and
+         *     nothing else of the card. A card without either is left out. Oldest first, all of
+         *     them at once: read from what was worked out of each body when it was stored, without
+         *     reading a body.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getBoardCardPreviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards/{boardId}/cards": {
         parameters: {
             query?: never;
@@ -2862,6 +2913,12 @@ export interface paths {
          *     `dueDatePropertyId`: elsewhere 400 at `/recurrence` with reason
          *     `recurrence_needs_board_rules`.
          *     A template keeps its recurrence and makes no next card.
+         *
+         *     A board has at most 10000 cards that are no templates (sub-cards counted, those in
+         *     the trash not): one more is 400 with the reason `too_many_cards` and the `limit`, as
+         *     is the completion of a card that repeats whose next card would be one more. A template
+         *     is not counted, so a full board still takes one. A new card that comes without an
+         *     `order` goes last in the board's manual order.
          *
          *     The value of a card relation property (of the `type` `relation`) is `null` or a list
          *     of relation link objects (`{"card": "<cardId>", "kind": "fs" | "ss" | "ff" | "sf",
@@ -2947,9 +3004,45 @@ export interface paths {
         /**
          * Restore multiple deleted cards atomically
          * @description Restores `1..=200` distinct deleted cards on `boardId` in one transaction and returns
-         *     all restored cards (including restored sub-cards).
+         *     all restored cards (including restored sub-cards). Where the board would have more
+         *     than 10000 cards that are no templates, none comes back: 400 with the reason
+         *     `too_many_cards` and the `limit`.
          */
         post: operations["batchRestoreCards"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/cards/batch-revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set cards back as they were
+         * @description What an undo of a change of several cards sends, in one request: each of `1..=200`
+         *     distinct cards of the board gets values back (`updatedProperties`), loses values
+         *     (`deletedProperties`), takes a place in the board's order back (`order`, as the server
+         *     made it, `""` for none), and, where the change completed a card that repeats, takes
+         *     back the next card the server made then (`takeBackNext`), all or none in one
+         *     transaction under the board's lock.
+         *
+         *     A card in the board's trash is passed over, as an undo passes over what was deleted
+         *     since; one that is no card of the board, or a template, is 400. A next card is taken
+         *     back only where the card names it as `recurredTo` (400 otherwise): it goes to the
+         *     trash, with what is below it, and the card repeats again as `takeBackNext.recurrence`
+         *     says; one gone already leaves the card repeating again, and one that made a next card
+         *     of its own since stays, with the card that made it, which then does not repeat
+         *     again. Values are checked as `patchCard` checks them, the Gantt dependencies too.
+         *     More cards are 400 with the `limit`. For the board's editors.
+         */
+        post: operations["revertCards"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3185,7 +3278,11 @@ export interface paths {
          * @description Pre-copies referenced storage files under `loose_objects` marks and commits the
          *     duplicated card, sub-cards, attachment blocks, `files` records, and initial
          *     `body_versions` in a single database transaction. If any storage file copy fails, no
-         *     cloned blocks or dangling `fileId` references are stored.
+         *     cloned blocks or dangling `fileId` references are stored. The copy, and the copies of
+         *     the cards below it, come right after the card in the board's order (`Card.order`).
+         *     Where the board would have more than 10000 cards that are no templates, the copy is
+         *     400 with the reason `too_many_cards` and the `limit`; a copy as a template is not
+         *     counted.
          */
         post: operations["duplicateCard"];
         delete?: never;
@@ -3339,9 +3436,14 @@ export interface paths {
         put?: never;
         /**
          * Move one or more cards within a board view
-         * @description Updates `cardOrder` on `viewId` and optionally assigns `groupValue` to
-         *     `groupPropertyId` on `1..=200` distinct cards in a single database transaction,
-         *     validating card property types/options and emitting assignee notifications.
+         * @description Places `1..=200` distinct cards, in the order they are named, right after
+         *     `afterCardId` in the board's manual order (`Card.order`; `""` at its start, none
+         *     leaves every card where it is), and optionally assigns `groupValue` to
+         *     `groupPropertyId` on each, in a single database transaction, validating card
+         *     property types/options and emitting assignee notifications. The other cards of the
+         *     board keep their places unless the moved ones have no room between their new
+         *     neighbours: then the board is numbered anew, and those that changed come back as
+         *     `companionCards`. The view is not written: it only has to belong to the board.
          */
         post: operations["moveViewCards"];
         delete?: never;
@@ -7759,7 +7861,7 @@ export interface components {
             /** @description The new title. */
             title?: string | null;
             /**
-             * @description Fields to set (`viewType`, `filter`, `sortOptions`, `cardOrder`, ...), each
+             * @description Fields to set (`viewType`, `filter`, `sort`, `groupBy`, ...), each
              *     replacing the view's value under the same key.
              */
             updatedFields?: {
@@ -7927,6 +8029,15 @@ export interface components {
              */
             number: number | null;
             /**
+             * @description The card's place in its board's manual order: a view without sort options lists
+             *     the cards by it as strings compare (by code unit, not by a locale), and by `id`
+             *     where two have the same; the cards without one (`""`) come after them, oldest
+             *     first. The server gives it: a new card that comes without one goes last, a copy
+             *     right after the card it copies, and `moveViewCards` moves cards. Empty for a
+             *     template.
+             */
+            order: string;
+            /**
              * @description The identifier of the parent card on the same board; empty for a top-level card
              *     (depth 1). A card template has no parent.
              */
@@ -7950,6 +8061,12 @@ export interface components {
              *     writes it: what a request sends here is ignored.
              */
             recurredTo?: string;
+            /**
+             * Format: int32
+             * @description With `recurredTo`: the number of the card it names (`Card.number`), so that it can
+             *     be shown as `#12` without reading that card. The server writes it.
+             */
+            recurredToNumber?: number;
             /**
              * @description How the card repeats: when it is completed, the server makes the next card
              *     (`recurredTo`). Only on a board with a rule of done (`doneWhen`) and a due date
@@ -8069,8 +8186,8 @@ export interface components {
         CardMovesRequest: {
             /**
              * @description Optional live card on the same board after which `cardIds` are placed in the
-             *     view's `cardOrder`; `""` places them at the start, omitted/`null` appends or
-             *     preserves relative placement when none is specified.
+             *     board's manual order (`Card.order`), in the order they are listed in: `""` places
+             *     them at the start, omitted or `null` leaves every card where it is.
              */
             afterCardId?: string | null;
             /** @description Ordered card identifiers to move (`1..=200`, no duplicates). */
@@ -8082,10 +8199,17 @@ export interface components {
         };
         /** @description Response returned by `POST /w/{ws}/boards/{boardId}/views/{viewId}/card-moves`. */
         CardMovesResult: {
-            /** @description Updated cards when `groupPropertyId` modified their properties. */
+            /**
+             * @description The moved cards as the move left them, in the order of the request: with their
+             *     new `order` where `afterCardId` placed them, and their new value where
+             *     `groupPropertyId` gave them one. Empty where the move changed nothing of them.
+             */
             cards: components["schemas"]["Card"][];
-            /** @description Updated view block carrying the new `cardOrder`. */
-            view: components["schemas"]["Block"];
+            /**
+             * @description The other cards of the board whose `order` the move made anew to leave room (a
+             *     card that had none, or orders that grew too long): left out when there are none.
+             */
+            companionCards?: components["schemas"]["Card"][];
         };
         /**
          * @description Where a card opens.
@@ -8152,6 +8276,19 @@ export interface components {
              */
             text: string;
         };
+        /**
+         * @description What a gallery shows of the body of one card of a board
+         *     (`getBoardCardPreviews`, `getSharedCardPreviews`): only of a card whose body has an
+         *     image or text.
+         */
+        CardPreviewEntry: {
+            /** @description The card's identifier. */
+            id: string;
+            /** @description As `CardPreview::image_file_id`: empty if the body has no image. */
+            imageFileId: string;
+            /** @description As `CardPreview::text`: empty for a body without text. */
+            text: string;
+        };
         /** @description A property definition of a board's cards (`Container::card_properties`). */
         CardPropertyDefinition: {
             /** @description The property's identifier on its board; non-empty and unique on the board. */
@@ -8162,6 +8299,32 @@ export interface components {
             options: components["schemas"]["PropertyOption"][];
             /** @description The kind of values cards hold for this property. Left out in a request, `text`. */
             type: components["schemas"]["PropertyType"];
+        };
+        /** @description `1..=200` cards of a board set back at once, all or none (`revertCards`). */
+        CardRevertBatch: {
+            /** @description The cards, each named once. */
+            cards: components["schemas"]["CardRevertItem"][];
+        };
+        /** @description One card of a `CardRevertBatch`, and what it gets back. */
+        CardRevertItem: {
+            /**
+             * @description The card: a card of the board that is no template. One that is gone is passed
+             *     over, as an undo passes over what was deleted since.
+             */
+            cardId: string;
+            /** @description Identifiers of properties whose value the card is to lose. */
+            deletedProperties?: string[];
+            /**
+             * @description The place to give the card back in its board's order (`Card.order`), as the
+             *     server made it; `""` for none, which puts the card among those without one.
+             *     Left out, the card stays where it is.
+             */
+            order?: string | null;
+            takeBackNext?: components["schemas"]["TakeBackNext"] | null;
+            /** @description Property values to set back, by property identifier, as `patchCard` sets them. */
+            updatedProperties?: {
+                [key: string]: unknown;
+            };
         };
         /** @description A card as `getCard` reads it, and the reactions to it. */
         CardWithReactions: components["schemas"]["Card"] & {
@@ -8382,6 +8545,8 @@ export interface components {
              * @description The card's number on its board (`Card.number`).
              */
             number: number | null;
+            /** @description The card's place in its board's manual order, as `Card.order`. */
+            order: string;
             /** @description The identifier of the parent card; empty for a top-level card. */
             parentId: string;
             /** @description Property values keyed by property identifier, as `Card.properties`. */
@@ -11153,6 +11318,16 @@ export interface components {
             /** @description The secret from the fragment of the link mailed with the notice of a change. */
             token: string;
         };
+        /** @description What `revertCards` wrote. */
+        RevertedCards: {
+            /**
+             * @description The cards as they were set back, in the order of the request; a card that was
+             *     gone is not among them.
+             */
+            cards: components["schemas"]["Card"][];
+            /** @description The next cards taken back, now in the trash. */
+            deletedNextIds: string[];
+        };
         /** @description What became of the address of an account a link was used for. */
         RevertedEmailChange: {
             /**
@@ -11348,6 +11523,16 @@ export interface components {
             notifiedAt: number;
             /** @description The identifier of the subscribed user. */
             userId: string;
+        };
+        /**
+         * @description The next card a completion made, to take back: it goes to the trash and the card it
+         *     follows repeats again as `recurrence` says.
+         */
+        TakeBackNext: {
+            /** @description The next card: the one the card names as `recurredTo`, and no other. */
+            nextId: string;
+            /** @description How the card repeats again once the next card is gone. */
+            recurrence: components["schemas"]["Recurrence"];
         };
         /** @description A named group of people within a workspace. */
         Team: {
@@ -14412,6 +14597,41 @@ export interface operations {
             };
         };
     };
+    getSharedCardPreviews: {
+        parameters: {
+            query: {
+                /** @description The read token of the board, as `getPublicLink` answers it while the board's public link is enabled. */
+                readToken: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the board, the wiki, the diary or the course. */
+                containerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The previews of the board's cards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardPreviewEntry"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getSharedCards: {
         parameters: {
             query: {
@@ -16110,6 +16330,40 @@ export interface operations {
             };
         };
     };
+    getBoardCardPreviews: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The previews of the board's cards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardPreviewEntry"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getCards: {
         parameters: {
             query?: {
@@ -16313,6 +16567,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoredCards"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revertCards: {
+        parameters: {
+            query?: {
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                disableNotify?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardRevertBatch"];
+            };
+        };
+        responses: {
+            /** @description The cards as they were set back, and the next cards taken back. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevertedCards"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
@@ -17120,7 +17415,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated view and modified cards. */
+            /** @description The moved cards and the cards numbered anew. */
             200: {
                 headers: {
                     [name: string]: unknown;

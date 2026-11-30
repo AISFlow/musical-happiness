@@ -15,7 +15,10 @@ use crate::common::{self, TestStore};
 
 /// A board with a relation `dep` and, if `gantt`, a Gantt view that makes it the
 /// board's dependencies. Returns the board, the relation and the view.
-async fn board_with_dependencies(test: &TestStore, alice: &str) -> (String, String, String) {
+pub(crate) async fn board_with_dependencies(
+    test: &TestStore,
+    alice: &str,
+) -> (String, String, String) {
     let boards = common::create_test_boards(test, &test.workspace_id, alice, 1).await;
     let board_id = boards[0].id.clone();
     let dep_id = new_id();
@@ -51,7 +54,7 @@ async fn board_with_dependencies(test: &TestStore, alice: &str) -> (String, Stri
     (board_id, dep_id, view.view.id)
 }
 
-async fn card(test: &TestStore, board_id: &str, title: &str, alice: &str) -> String {
+pub(crate) async fn card(test: &TestStore, board_id: &str, title: &str, alice: &str) -> String {
     let mut card = Block {
         id: new_id(),
         container_id: board_id.to_owned(),
@@ -66,7 +69,7 @@ async fn card(test: &TestStore, board_id: &str, title: &str, alice: &str) -> Str
 }
 
 /// Writes that `card_id` depends on `on`.
-async fn depends(test: &TestStore, card_id: &str, dep_id: &str, on: &str, alice: &str) {
+pub(crate) async fn depends(test: &TestStore, card_id: &str, dep_id: &str, on: &str, alice: &str) {
     let mut updated = JsonMap::new();
     updated.insert(dep_id.to_owned(), json!([{ "card": on }]));
     test.patch_block(

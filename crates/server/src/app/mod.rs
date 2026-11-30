@@ -18,6 +18,7 @@ mod body_markdown;
 mod body_versions;
 mod caller;
 mod card_filters;
+mod card_reverts;
 mod card_writes;
 mod cards;
 mod category;
@@ -86,6 +87,7 @@ pub use board_parts::{
     ATTACH_DENIED, ATTACHMENTS_DENIED, CREATE_VIEW_DENIED, DUPLICATE_VIEW_DENIED, MOVE_VIEW_DENIED,
     VIEWS_DENIED,
 };
+pub use card_reverts::REVERT_CARDS_DENIED;
 pub use card_writes::{CREATE_CARD_DENIED, NewCardRequest, PATCH_CARD_DENIED};
 pub(crate) use changes::Changes;
 pub use comments::is_comment_on;

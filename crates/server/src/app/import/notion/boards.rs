@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, ContainerVisibility, JsonMap, new_id,
+    spread_view_orders,
 };
-use fvoci_model::{CARD_VALUES_FIELD, CONTENT_ORDER_FIELD};
+use fvoci_model::{CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, PAGE_ORDER_FIELD};
 use serde_json::{Value, json};
 
 use super::super::notion_csv::ParsedCsvDatabase;
@@ -33,15 +34,17 @@ pub(super) async fn build_board_container(
         &board_id,
         parsed.first_select.as_ref(),
         &parsed.all_property_ids,
-        card_ids,
     );
     blocks.push(view);
 
-    for ((row, card_id), matched_md) in parsed
+    // The cards' places on the board, in the order of the rows.
+    let orders = spread_view_orders(card_ids.len());
+    for (((row, card_id), matched_md), order) in parsed
         .rows
         .into_iter()
         .zip(card_ids.iter())
         .zip(row_mds.iter())
+        .zip(orders)
     {
         let body = if let Some(md_path) = matched_md
             && let Some(entry) = lookup.by_logical.get(md_path.as_str())
@@ -76,6 +79,7 @@ pub(super) async fn build_board_container(
         let mut fields = JsonMap::new();
         fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(row.properties));
         fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
+        fields.insert(PAGE_ORDER_FIELD.to_owned(), Value::String(order));
         blocks.push(Block {
             id: card_id.clone(),
             container_id: board_id.clone(),
@@ -106,7 +110,6 @@ fn build_csv_view(
     board_id: &str,
     first_select: Option<&(String, Vec<String>)>,
     all_property_ids: &[String],
-    card_ids: &[String],
 ) -> Block {
     let (title, fields) = match first_select {
         Some((group_id, option_ids)) => {
@@ -123,7 +126,6 @@ fn build_csv_view(
                     "hiddenGroups": [],
                     "collapsedGroups": [],
                     "shownProperties": shown_props,
-                    "cardOrder": card_ids,
                     "sort": [],
                     "filter": {"operation": "and", "filters": []},
                     "columnWidths": {},
@@ -141,7 +143,6 @@ fn build_csv_view(
                 "hiddenGroups": [],
                 "collapsedGroups": [],
                 "shownProperties": all_property_ids,
-                "cardOrder": card_ids,
                 "sort": [],
                 "filter": {"operation": "and", "filters": []},
                 "columnWidths": {},

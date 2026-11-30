@@ -420,6 +420,18 @@ fn board_ops() -> Vec<Op> {
             Json(|things, _| json!({"cardIds": [things.block]})),
         ),
         op(
+            "cards: batch revert",
+            Method::POST,
+            "/boards/{c}/cards/batch-revert",
+            Json(|things, _| json!({"cards": [{"cardId": things.block}]})),
+        ),
+        op(
+            "cards: previews",
+            Method::GET,
+            "/boards/{c}/card-previews",
+            None,
+        ),
+        op(
             "cards: batch delete",
             Method::POST,
             "/boards/{c}/cards/batch-delete",
@@ -1409,6 +1421,7 @@ fn assert_open_unjoined_board_rows(board: &[(&str, Vec<String>)], unjoined: usiz
         "references: to",
         "cards: list",
         "cards: get",
+        "cards: previews",
         "views: list",
         "views: get",
         "attachments: list",

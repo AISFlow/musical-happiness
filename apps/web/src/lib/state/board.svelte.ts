@@ -214,6 +214,10 @@ export class BoardStore {
   receiveCard(card: CardSummary): void {
     this.#runtime.receiveCard(card);
   }
+  /** Takes in the cards of one answer, the board's cards changed once for all of them. */
+  receiveCards(cards: readonly CardSummary[]): void {
+    this.#runtime.receiveCards(cards);
+  }
   inOneStep<T>(gesture: (groupId: string) => Promise<T>, placedAtOnce = false): Promise<T> {
     return this.workspace.undo.group(gesture, placedAtOnce);
   }

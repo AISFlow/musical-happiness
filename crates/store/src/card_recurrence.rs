@@ -25,19 +25,19 @@
 
 use fvoci_model::{
     Block, BlockError, BlockType, Container, JsonMap, PropertyType, RECURRED_TO_FIELD,
-    RECURRENCE_FIELD, Recurrence, TimeZone, is_card_done, new_id, not_done_value,
-    with_tasks_unchecked,
+    RECURRED_TO_NUMBER_FIELD, RECURRENCE_FIELD, Recurrence, TimeZone, is_card_done, new_id,
+    not_done_value, with_tasks_unchecked,
 };
 use fvoci_model::{CARD_ICON_FIELD, CARD_VALUES_FIELD};
 use serde_json::Value;
 
 use crate::blocks::{self, Written};
 use crate::body_versions::BodyWrite;
-use crate::db::{Id, Scope};
+use crate::db::{Id, Param, Scope};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
-use crate::{card_values, containers};
+use crate::{card_room, card_values, containers};
 
 /// The next card a write that completes a card makes, as [`settle_change`] plans it.
 #[derive(Debug)]
@@ -102,7 +102,7 @@ pub(crate) async fn settle_new(
     if block.block_type != BlockType::Card {
         return Ok(());
     }
-    block.fields.remove(RECURRED_TO_FIELD);
+    forget_next(block);
     if Recurrence::of_fields(&block.fields).is_none() {
         block.fields.remove(RECURRENCE_FIELD);
         return Ok(());
@@ -130,12 +130,12 @@ pub(crate) async fn settle_change(
     if block.block_type != BlockType::Card {
         return Ok(None);
     }
-    match existing.fields.get(RECURRED_TO_FIELD) {
-        Some(next) => block
-            .fields
-            .insert(RECURRED_TO_FIELD.to_owned(), next.clone()),
-        None => block.fields.remove(RECURRED_TO_FIELD),
-    };
+    for field in [RECURRED_TO_FIELD, RECURRED_TO_NUMBER_FIELD] {
+        match existing.fields.get(field) {
+            Some(next) => block.fields.insert(field.to_owned(), next.clone()),
+            None => block.fields.remove(field),
+        };
+    }
     let Some(recurrence) = Recurrence::of_fields(&block.fields) else {
         block.fields.remove(RECURRENCE_FIELD);
         return Ok(None);
@@ -148,7 +148,7 @@ pub(crate) async fn settle_change(
             return Ok(None);
         }
         // Set again, it repeats anew: whatever card it made before is another's.
-        block.fields.remove(RECURRED_TO_FIELD);
+        forget_next(block);
     }
     let due_changed = board
         .effective_due_date_property_id()
@@ -181,6 +181,7 @@ pub(crate) async fn settle_change(
         .and_then(|rule| values_of(existing).get(&rule.property_id).cloned());
     let id = new_id();
     block.fields.remove(RECURRENCE_FIELD);
+    block.fields.remove(RECURRED_TO_NUMBER_FIELD);
     block
         .fields
         .insert(RECURRED_TO_FIELD.to_owned(), Value::from(id.as_str()));
@@ -190,6 +191,12 @@ pub(crate) async fn settle_change(
         before,
         board,
     }))
+}
+
+/// Takes away the next card a card names: its identifier and its number.
+pub(crate) fn forget_next(block: &mut Block) {
+    block.fields.remove(RECURRED_TO_FIELD);
+    block.fields.remove(RECURRED_TO_NUMBER_FIELD);
 }
 
 /// How a card whose due date stays repeats (`sent`), as for the first date of its
@@ -208,14 +215,16 @@ fn chained(had: Option<Recurrence>, sent: Recurrence) -> Recurrence {
 }
 
 /// Makes the card that follows `completed`, as [`settle_change`] planned it, by
-/// `user_id`, once `completed` is stored.
+/// `user_id`, once `completed` is stored, and stores the number the next card got on
+/// `completed` (`recurredToNumber`), in the row and in `completed`.
 ///
 /// # Errors
 ///
-/// Returns the store's error; the write of the completed card fails with it.
+/// Returns the store's error; the write of the completed card fails with it, as it does
+/// where the board has no room for the next card.
 pub(crate) async fn make_next(
     scope: &mut Scope<'_>,
-    completed: &Block,
+    completed: &mut Block,
     next: NextCard,
     user_id: &str,
 ) -> Result<(), StoreError> {
@@ -273,6 +282,21 @@ pub(crate) async fn make_next(
         telling: Telling::Nobody,
     };
     blocks::insert_block_at(scope, &mut card, user_id, None, how).await?;
+    // Going last, the next card may have numbered the board anew, `completed` with it:
+    // its fields are written below as they are stored now.
+    card_room::refresh_renumbered(scope, std::slice::from_mut(completed)).await?;
+    if let Some(number) = card.number {
+        completed
+            .fields
+            .insert(RECURRED_TO_NUMBER_FIELD.to_owned(), Value::from(number));
+        // The row was written by this write: its time stays what the change, or the
+        // board numbered anew, made it.
+        let mut sql = scope.sql("UPDATE blocks SET fields = ");
+        sql.bind(Param::json(&completed.fields)?)
+            .push_bind(" WHERE id = ", Id(&completed.id))
+            .push_bind(" AND container_id = ", Id(&completed.container_id));
+        scope.execute(sql).await?;
+    }
     Ok(())
 }
 

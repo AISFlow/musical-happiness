@@ -29,6 +29,7 @@ mod card_events;
 mod card_hierarchy;
 mod card_numbers;
 mod card_recurrence;
+mod card_room;
 mod card_values;
 mod categories;
 mod category_containers;
@@ -137,7 +138,7 @@ pub use audit::{AuditEntry, AuditPlace};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
-pub use board_ops::{MovedCards, PreparedCardDuplicate};
+pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use body_digest::body_digest;
 pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{

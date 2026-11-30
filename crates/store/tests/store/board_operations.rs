@@ -193,10 +193,17 @@ async fn verify_card_moves_and_batch_ops(
         .await
         .expect("card-moves");
     assert_eq!(moved.updated.len(), 1, "one card updated");
-    assert_eq!(
-        moved.view.fields.get("cardOrder"),
-        Some(&json!([c2_id, c1_id])),
-        "view cardOrder updated"
+    let order_of = |card: &Block| fvoci_model::card_order_of(&card.fields).map(str::to_owned);
+    let c1 = test.get_block(c1_id).await.expect("c1");
+    assert!(
+        order_of(&moved.updated[0]) < order_of(&c1) && order_of(&moved.updated[0]).is_some(),
+        "c2 is placed before c1, in the cards' own order"
+    );
+    assert!(moved.companions.is_empty(), "nothing numbered anew");
+    let view = test.get_block(view_id).await.expect("the view");
+    assert!(
+        view.fields.get("cardOrder").is_none(),
+        "the view is not written"
     );
     // Grouped by the property of the rule of done, the move may complete the card: it
     // is read as it was, in the move's transaction.

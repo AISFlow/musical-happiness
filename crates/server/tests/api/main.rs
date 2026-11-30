@@ -41,6 +41,7 @@ mod card_moves;
 mod card_numbers;
 mod card_previews;
 mod card_recurrence;
+mod card_room;
 mod cards;
 mod cards_batch_patch;
 mod collab;

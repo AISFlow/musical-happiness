@@ -300,6 +300,13 @@ fn describe_diary(reason: Reason) -> Option<&'static str> {
              tells (2000; units in the trash and chapters are not counted): when a unit is \
              made, restored or imported. Nothing was changed. Deleting units makes room."
         }
+        Reason::TooManyCards => {
+            "Status 400. The board would have more cards than a board may, which `limit` \
+             tells (10000; templates and cards in the trash are not counted, sub-cards are): \
+             when a card is made, copied, restored, imported, made from a template, or made \
+             as the next card of one that repeats. Nothing was changed. Deleting cards makes \
+             room; a template can still be made."
+        }
         Reason::TooManyChapters => {
             "Status 400. The course would have more chapters than a course may, which `limit` \
              tells (200; chapters in the trash are not counted): when a chapter is made, \

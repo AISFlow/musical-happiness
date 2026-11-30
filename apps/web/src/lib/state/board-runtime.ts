@@ -16,6 +16,7 @@ import {
   applyBoardChange,
   performBoardAction,
   receiveBoardCard,
+  receiveBoardCards,
   refreshBoard,
   type BoardSyncInternals,
 } from './board-sync.ts';
@@ -100,6 +101,9 @@ export class BoardRuntime {
       },
       receiveCard: (card) => {
         receiveBoardCard(store, this.lastComments, this.cardWrites, card);
+      },
+      receiveCards: (cards) => {
+        receiveBoardCards(store, this.lastComments, this.cardWrites, cards);
       },
       receiveView: (view) => {
         receiveView(store, this.viewWrites, view);
@@ -222,6 +226,10 @@ export class BoardRuntime {
 
   receiveCard(card: CardSummary): void {
     receiveBoardCard(this.store, this.lastComments, this.cardWrites, card);
+  }
+
+  receiveCards(cards: readonly CardSummary[]): void {
+    receiveBoardCards(this.store, this.lastComments, this.cardWrites, cards);
   }
 
   async moveProperty(propertyId: string, step: -1 | 1, among?: readonly string[]): Promise<void> {

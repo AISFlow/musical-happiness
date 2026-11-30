@@ -598,6 +598,7 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     "getUnreadNotifications",
     "getSharedBlocks",
     "getSharedContainer",
+    "getSharedCardPreviews",
     "getSharedCards",
     "getSharedFile",
     "getSharedFileRecord",

@@ -1,6 +1,6 @@
 //! Trash snapshots include pending edits, and no document work crosses deletion.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 
@@ -235,12 +235,48 @@ impl Collab {
         W: FnOnce(App) -> F + Send + 'static,
         F: Future<Output = Result<T, AppError>> + Send + 'static,
     {
-        let (collab, scoped) = (self.clone(), app.clone());
-        app.spawn_tracked(async move { collab.remove_held(&scoped, deletion, remove).await })
+        self.remove_as_told(app, deletion, remove, None).await
+    }
+
+    /// [`Self::remove`] for a deletion whose store write may keep some of its cards, as
+    /// it finds them under the board's lock: `deleted` gives, of what `remove` returns,
+    /// every block it did delete (the cards below those it names among them), and only
+    /// their rooms are closed. The others keep their editors; what their documents held
+    /// is written to them before, as to every card of the deletion.
+    pub(crate) async fn remove_some<T, W, F>(
+        &self,
+        app: &App,
+        deletion: Deletion,
+        remove: W,
+        deleted: fn(&T) -> HashSet<&str>,
+    ) -> Result<T, AppError>
+    where
+        T: Send + 'static,
+        W: FnOnce(App) -> F + Send + 'static,
+        F: Future<Output = Result<T, AppError>> + Send + 'static,
+    {
+        self.remove_as_told(app, deletion, remove, Some(deleted))
             .await
-            .map_err(|error| {
-                AppError::internal(format_args!("the document deletion ended: {error}"))
-            })?
+    }
+
+    async fn remove_as_told<T, W, F>(
+        &self,
+        app: &App,
+        deletion: Deletion,
+        remove: W,
+        deleted: Option<fn(&T) -> HashSet<&str>>,
+    ) -> Result<T, AppError>
+    where
+        T: Send + 'static,
+        W: FnOnce(App) -> F + Send + 'static,
+        F: Future<Output = Result<T, AppError>> + Send + 'static,
+    {
+        let (collab, scoped) = (self.clone(), app.clone());
+        app.spawn_tracked(
+            async move { collab.remove_held(&scoped, deletion, remove, deleted).await },
+        )
+        .await
+        .map_err(|error| AppError::internal(format_args!("the document deletion ended: {error}")))?
     }
 
     /// Pauses the next deletion at `stage` until the second is notified; the first is
@@ -297,6 +333,7 @@ impl Collab {
         app: &App,
         deletion: Deletion,
         remove: W,
+        deleted: Option<fn(&T) -> HashSet<&str>>,
     ) -> Result<T, AppError>
     where
         W: FnOnce(App) -> F,
@@ -340,6 +377,17 @@ impl Collab {
         #[cfg(feature = "test-util")]
         self.paused_at(DeletionStage::BeforeRemoving).await;
         let result = remove(app.clone()).await?;
+        // Only the rooms of the cards the write deleted: one it kept keeps its editors.
+        let card_ids: Vec<String> = match deleted {
+            Some(deleted) => {
+                let gone = deleted(&result);
+                card_ids
+                    .into_iter()
+                    .filter(|id| gone.contains(id.as_str()))
+                    .collect()
+            }
+            None => card_ids,
+        };
         // Mark and detach the old rooms before new document work can begin. A restored
         // card may open a new room while the old connections are still being told.
         let rooms = self.detach_deleted_rooms(app, &card_ids);

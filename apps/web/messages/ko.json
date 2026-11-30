@@ -1741,6 +1741,7 @@
   "wiki_outline_unfold": "목차를 옆에 펼치기",
   "app_problem_page_too_deep": "페이지는 {limit}단계까지만 들어갈 수 있습니다. 아무것도 바뀌지 않았습니다.",
   "app_problem_too_many_pages": "위키 하나에는 페이지를 {limit}개까지 둘 수 있습니다. 아무것도 바뀌지 않았습니다.",
+  "app_problem_too_many_cards": "보드 하나에는 템플릿을 빼고 카드를 {limit}개까지 둘 수 있습니다. 아무것도 바뀌지 않았습니다.",
   "wiki_moved_to": "“{title}” 옮김: {level}단계, {count}개 가운데 {position}번째",
   "wiki_move_target": "{title}, {level}단계",
   "wiki_duplicate_page": "복제",

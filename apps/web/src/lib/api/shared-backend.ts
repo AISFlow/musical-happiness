@@ -42,15 +42,19 @@ import {
   cardOf,
   cardOfBlock,
   commentOf,
-  previewsOf,
+  previewEntriesOf,
   viewOf,
   type Schemas,
 } from './convert.ts';
 import { unitDetailOf, unitOf } from './courses.ts';
 import { ClientConfig } from './content-search.ts';
+import { pagesInTurn } from './pages-in-turn.ts';
 import { Http, type ApiPath } from './http.ts';
 import { SHARED_UNIT_REVIEWS } from './unit-reviews.ts';
 import { pageDetailOf, pageOf } from './wikis.ts';
+
+/** The most comments or attachments below a card a page of the link holds. */
+export const SHARED_CHILDREN_PER_PAGE = 100;
 
 /** The place the shared board is shown in: no workspace of anybody's. */
 export const SHARED_PLACE = 'shared';
@@ -337,10 +341,7 @@ export class SharedBackend implements Backend {
 
   async cardPreviews(boardId: string): Promise<Map<string, CardPreview>> {
     this.#only(boardId);
-    const cards = await pagesTogether((paging) =>
-      this.#read<Schemas['Card'][]>('/cards', {}, { ...paging, preview: 'true' }),
-    );
-    return previewsOf(cards);
+    return previewEntriesOf(await this.#read<Schemas['CardPreviewEntry'][]>('/card-previews'));
   }
 
   /** A card with its body: its block, which carries the body a list of cards does not. */
@@ -365,15 +366,16 @@ export class SharedBackend implements Backend {
     return (await this.#children(boardId, cardId, 'attachment')).map(attachmentOf);
   }
 
-  /** The comments or the attachments below a card, which the link gives a page at a time. */
+  /** The comments or the attachments below a card, which the link gives in pages of 100. */
   #children(
     boardId: string,
     parentId: string,
     type: 'comment' | 'attachment',
   ): Promise<Schemas['Block'][]> {
     this.#only(boardId);
-    return pagesTogether((paging) =>
-      this.#read<Schemas['Block'][]>('/blocks', {}, { parentId, type, ...paging }),
+    return pagesInTurn(
+      (paging) => this.#read<Schemas['Block'][]>('/blocks', {}, { parentId, type, ...paging }),
+      SHARED_CHILDREN_PER_PAGE,
     );
   }
 
@@ -473,6 +475,7 @@ export class SharedBackend implements Backend {
   duplicateCard: Backend['duplicateCard'] = refused;
   moveViewCards: Backend['moveViewCards'] = refused;
   batchPatchCards: Backend['batchPatchCards'] = refused;
+  revertCards: Backend['revertCards'] = refused;
   batchDeleteCards: Backend['batchDeleteCards'] = refused;
   batchRestoreCards: Backend['batchRestoreCards'] = refused;
   patchCard: Backend['patchCard'] = refused;

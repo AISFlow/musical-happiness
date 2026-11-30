@@ -95,6 +95,9 @@ pub(crate) struct Scope<'c> {
     noting: Noting,
     /// The agent whose writes these are ([`crate::Store::by_agent`]).
     agent: Option<std::sync::Arc<crate::body_versions::AgentOfHandle>>,
+    /// The cards this scope gave places anew to make room for a card it added last
+    /// ([`crate::card_room`]).
+    renumbered: std::collections::BTreeSet<String>,
     /// The locks taken in this scope, for debug lock-order assertions.
     #[cfg(debug_assertions)]
     locks: Vec<locks::TakenLock>,
@@ -151,6 +154,7 @@ impl<'c> Scope<'c> {
             search_outbox: None,
             noting: Noting::Named,
             agent: None,
+            renumbered: std::collections::BTreeSet::new(),
             #[cfg(debug_assertions)]
             locks: Vec::new(),
         }

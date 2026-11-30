@@ -20,7 +20,7 @@ mod field_kinds;
 mod fields;
 
 pub use fields::{
-    ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BlockFields, CARD_ORDER_FIELD, CARD_VALUES_FIELD,
+    ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BlockFields, CARD_VALUES_FIELD,
     CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD, TEMPLATE_FIELD,
     VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, drop_attachments,
 };
@@ -438,6 +438,13 @@ pub enum BlockError {
         /// The most units the course may have.
         limit: u32,
     },
+    /// The board would have more cards than it may ([`crate::CARDS_PER_BOARD`]): its
+    /// cards that are no templates, those in the trash not counted.
+    #[error("the board would have more than {limit} cards")]
+    TooManyCards {
+        /// The most cards the board may have.
+        limit: u32,
+    },
     /// The parent of a card is no ordinary card of its board.
     #[error("the parent of a card is a card of its board")]
     CardNotBelowCard,
@@ -615,14 +622,18 @@ impl Block {
     }
 
     /// The block as it leaves the server: without a number it does not take now
-    /// ([`Self::takes_number`]). A card template keeps its number in storage, to have it
-    /// again once it is a card again; no response, broadcast, webhook or archive shows
-    /// it until then. Asked where a block leaves, not where it is read.
+    /// ([`Self::takes_number`]), nor a field a block of its type may not have now
+    /// ([`Self::drop_malformed_fields`]: a view's member that no view has any more, as a
+    /// board stored before may hold, or a card's place too long). A card template keeps
+    /// its number in storage, to have it again once it is a card again; no response,
+    /// broadcast, webhook or archive shows it until then, and an archive the server
+    /// writes is one it reads back. Asked where a block leaves, not where it is read.
     #[must_use]
     pub fn outward(mut self) -> Self {
         if !self.takes_number() {
             self.number = None;
         }
+        self.drop_malformed_fields();
         self
     }
 
