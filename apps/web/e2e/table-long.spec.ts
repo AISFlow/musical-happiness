@@ -4,8 +4,9 @@
  * the row being edited and a drag, and a blank for every run of the others.
  * The headings stay at the top and the totals at the bottom, a row does not
  * move when the window does, a screen reader is told how many rows there are
- * and where each stands, the arrows go from row to row past the window, a
- * title being typed survives being scrolled away, a dragged row is carried
+ * and where each stands, the arrows go from row to row past the window and
+ * from the first and last rows to rows not drawn, a title being typed
+ * survives being scrolled away, a dragged row is carried
  * past the window to where its gap is, and a range is selected across rows
  * that are not drawn.
  */
@@ -206,6 +207,33 @@ test.describe('a table of more rows than it draws', () => {
     await expect(focused.locator('xpath=..')).toHaveAttribute('aria-rowindex', '122');
     await expect(focused).toBeInViewport();
     expect(await scrollTop(page)).toBeGreaterThan(3000);
+  });
+
+  test('from the middle, the first and last rows and the arrows on from them come to rows not drawn', async ({
+    page,
+  }) => {
+    await openLong(page);
+    await scrollBy(page, 4500);
+    await titleCell(page, await rowInSight(page)).focus();
+    const focusedRow = page.locator('[data-nav-row]:has(:focus)');
+    await expect(table(page).locator('[aria-rowindex="2"]')).toHaveCount(0);
+
+    await page.keyboard.press('ControlOrMeta+Home');
+    await expect(focusedRow).toHaveAttribute('data-row', 'header');
+    await page.keyboard.press('ArrowDown');
+    await expect(focusedRow).toHaveAttribute('aria-rowindex', '2');
+    await expect(page.locator(':focus')).toBeInViewport();
+    await page.keyboard.press('ArrowDown');
+    await expect(focusedRow).toHaveAttribute('aria-rowindex', '3');
+    expect(await scrollTop(page)).toBeLessThan(200);
+
+    await page.keyboard.press('ControlOrMeta+End');
+    await expect(focusedRow).toHaveAttribute('data-row', 'calculations');
+    await page.keyboard.press('ArrowUp');
+    await expect(focusedRow).toHaveAttribute('data-row', /^add:/);
+    await page.keyboard.press('ArrowUp');
+    await expect(focusedRow).toHaveAttribute('aria-rowindex', String(ALL + 1));
+    await expect(page.locator(':focus')).toBeInViewport();
   });
 
   test('a title being typed keeps its text while the table is scrolled away and back', async ({

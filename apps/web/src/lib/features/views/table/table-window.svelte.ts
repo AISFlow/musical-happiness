@@ -80,6 +80,24 @@ export class TableWindow {
   /** The table draws only some of its rows. */
   readonly windowed = $derived(this.count > WINDOW_FROM);
 
+  /**
+   * Every row the keys move through, drawn or not, by its `data-row`, in
+   * order: the heading, each group's heading, rows and row that adds a card,
+   * the row that adds a card to no group, and the totals. The keys move by
+   * it where the rows they lead to may not be drawn (grid-focus.ts).
+   */
+  readonly rowIds: readonly string[] = $derived.by(() => {
+    const ids = ['header'];
+    for (const list of this.#source.lists()) {
+      if (list.group) ids.push(`group:${list.group.option.id}`);
+      for (const row of list.rows) ids.push(row.card.id);
+      if (!list.collapsed && this.#source.canAddTo(list)) ids.push(`add:${list.id}`);
+    }
+    if (this.#source.looseAdd()) ids.push('add:');
+    ids.push('calculations');
+    return ids;
+  });
+
   readonly layout: TableLayout = $derived.by(() => {
     const windowed = this.windowed;
     const band = this.#band ?? bandFor(undefined, 0, 0);
@@ -154,6 +172,14 @@ export class TableWindow {
   /** The card opened last stays drawn once it is closed. */
   keepOpened(cardId: string | undefined): void {
     if (cardId !== undefined) this.#openedLast = cardId;
+  }
+
+  /**
+   * Draws the row of `cardId` where it is, as the row the focus is going to:
+   * a key led to it, and it is focused once drawn.
+   */
+  reach(cardId: string): void {
+    this.#focusId = cardId;
   }
 
   /**

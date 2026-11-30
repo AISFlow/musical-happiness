@@ -19,7 +19,7 @@
   reader how many rows there are and where each drawn one stands.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
 
   import { isComposing, isLetterKey, primaryModifier } from '$lib/keys.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -34,7 +34,7 @@
   import CalculationCell from './CalculationCell.svelte';
   import { calculationOf, calculationOptions, calculationResult } from './calculation-names.ts';
   import { gridTemplate, sortDirection } from './columns.ts';
-  import { isMoveKey } from './grid-focus.ts';
+  import { isMoveKey, movesAcross, rowTo, type MoveKey } from './grid-focus.ts';
   import GroupHeader from './GroupHeader.svelte';
   import HeaderCell from './HeaderCell.svelte';
   import { CELL_FOCUS, DROP_LINE_ROW, ROW, ROW_HEIGHT } from './host.ts';
@@ -120,6 +120,29 @@
     if (cell) grid.focus(cell);
   }
 
+  /**
+   * Moves the focus from `cell` as `key` says. Up and down a table drawn in
+   * part, by every row it has: a row not drawn is drawn first where it is,
+   * and focused once it is.
+   */
+  async function move(cell: HTMLElement, key: MoveKey, whole: boolean): Promise<void> {
+    const from = grid.rowOf(cell);
+    if (!windowed || !movesAcross(key, whole) || from === undefined) {
+      const next = grid.next(cell, key, whole);
+      if (next && next !== cell) grid.focus(next);
+      return;
+    }
+    const to = rowTo(win.rowIds, from, key);
+    if (to === undefined || to === from) return;
+    if (!grid.row(to)) {
+      win.reach(to);
+      await tick();
+    }
+    const row = grid.row(to);
+    const next = row && grid.cellIn(row, cell, key);
+    if (next) grid.focus(next);
+  }
+
   /** Enter on a cell does what a press on it does. */
   function activate(cell: HTMLElement): void {
     (cell.querySelector<HTMLElement>('[data-activate]') ?? cell).click();
@@ -152,8 +175,7 @@
     if ((event.ctrlKey || event.metaKey) && !primary) return;
     if (isMoveKey(event.key)) {
       event.preventDefault();
-      const next = grid.next(cell, event.key, primary);
-      if (next && next !== cell) grid.focus(next);
+      void move(cell, event.key, primary);
     } else if (primary) {
       return;
     } else if (isLetterKey(event, 'x') && table.canEdit) {
