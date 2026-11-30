@@ -13,7 +13,7 @@
 use fvoci_model::{FavoriteKind, MAX_FAVORITES, WorkspaceRole};
 
 use crate::Store;
-use crate::db::{Dialect, FromRow, Id, LockRank, Row, RowLock, Scope, SqlFragment};
+use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope, SqlFragment};
 use crate::error::StoreError;
 use crate::workspace_membership::role_from;
 
@@ -294,18 +294,16 @@ fn on_what_a_guest_is_not_invited_to(scope: &Scope<'_>) -> SqlFragment {
         .push_fragment(&scope.same_organization(&[("cm", "c")]))
         .push(")");
     let mut unjoined_in_trash = SqlFragment::of(&[" AND c.workspace_id = favorites.workspace_id"]);
-    unjoined_in_trash.push(match scope.dialect() {
-        Dialect::Sqlite => {
-            " AND json_extract(c.container, '$.visibility') = 'open' AND NOT EXISTS (\
-             SELECT 1 FROM json_each(c.members) AS member \
-             WHERE json_extract(member.value, '$.userId') = favorites.user_id)"
-        }
-        Dialect::Postgres => {
-            " AND c.container->>'visibility' = 'open' AND NOT EXISTS (\
-             SELECT 1 FROM json_array_elements(c.members) AS member \
-             WHERE member->>'userId' = CAST(favorites.user_id AS TEXT))"
-        }
-    });
+    unjoined_in_trash
+        .push(" AND ")
+        .push_fragment(&scope.json_text("c.container", "visibility"))
+        .push(" = 'open' AND NOT EXISTS (SELECT 1 FROM ")
+        .push_fragment(&scope.json_elements("c.members", "member"))
+        .push(" WHERE ")
+        .push_fragment(&scope.json_element_text("member", "userId"))
+        .push(" = ")
+        .push_fragment(&scope.id_as_text("favorites.user_id"))
+        .push(")");
     // Each table of boards, with those its cards, pages and units are in: a board in the
     // trash has its blocks there too.
     let tables: [(&'static str, &SqlFragment, &[&'static str]); 2] = [

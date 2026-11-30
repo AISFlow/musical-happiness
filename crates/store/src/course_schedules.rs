@@ -533,23 +533,14 @@ async fn execute_scheduled_date_batch(
     user_id: &str,
     batch: &[(String, String, i64)],
 ) -> Result<(), StoreError> {
-    let mut sql = match scope.dialect() {
-        Dialect::Sqlite => scope.sql(
-            "UPDATE blocks SET fields = json_set(COALESCE(fields, '{}'), '$.scheduledDate', CASE id",
-        ),
-        Dialect::Postgres => scope.sql(
-            "UPDATE blocks SET fields = jsonb_set(COALESCE(fields::jsonb, '{}'::jsonb), '{scheduledDate}', to_jsonb((CASE id",
-        ),
-    };
-    sql.changing_no_access();
+    let set = scope.json_text_set("fields", UNIT_SCHEDULED_DATE_FIELD);
+    let mut sql = scope.sql("UPDATE blocks SET fields = ");
+    sql.changing_no_access().push(&set.open).push("(CASE id");
     for (id, new_date, _) in batch {
         sql.push_bind(" WHEN ", Id(id))
             .push_bind(" THEN ", new_date.as_str());
     }
-    match scope.dialect() {
-        Dialect::Sqlite => sql.push(" END)"),
-        Dialect::Postgres => sql.push(" END)::text), true)::json"),
-    };
+    sql.push(" END)").push(&set.close);
     sql.push_bind(", modified_by = ", OptId(user_id))
         .push(", updated_at = CASE id");
     for (id, _, updated_at) in batch {
@@ -574,18 +565,9 @@ async fn upsert_planned_date_row(
     planned_date: Option<String>,
     now: i64,
 ) -> Result<UnitProgress, StoreError> {
-    let (conflict_target, updated_expr, org_guard) = match scope.dialect() {
-        Dialect::Postgres => (
-            "(unit_id, org_id, user_id)",
-            "GREATEST(unit_progress.updated_at, excluded.updated_at)",
-            "",
-        ),
-        Dialect::Sqlite => (
-            "(unit_id, user_id)",
-            "MAX(unit_progress.updated_at, excluded.updated_at)",
-            " WHERE unit_progress.org_id = excluded.org_id",
-        ),
-    };
+    let conflict_target = scope.tenant_conflict(&["unit_id", "user_id"]);
+    let updated_expr = scope.greatest_of("unit_progress.updated_at", "excluded.updated_at");
+    let org_guard = scope.tenant_update_guard("unit_progress");
     let mut sql = scope.sql(
         "INSERT INTO unit_progress \
          (unit_id, container_id, user_id, completed_at, planned_date, last_position, \
@@ -601,14 +583,14 @@ async fn upsert_planned_date_row(
         .push_bind(", ", now)
         .push_bind(", ", org)
         .push(") ON CONFLICT ")
-        .push(conflict_target)
+        .push(&conflict_target)
         .push(
             " DO UPDATE SET container_id = excluded.container_id, \
              planned_date = excluded.planned_date, \
              updated_at = ",
         )
-        .push(updated_expr)
-        .push(org_guard)
+        .push(&updated_expr)
+        .push(&org_guard)
         .push(" RETURNING unit_id, completed_at, planned_date, last_position, updated_at");
     scope.first(sql).await?.ok_or(StoreError::NoRows)
 }
@@ -627,16 +609,8 @@ async fn upsert_personal_planned_dates_if_incomplete(
     if assignments.is_empty() {
         return Ok(());
     }
-    let (conflict_target, updated_expr) = match scope.dialect() {
-        Dialect::Postgres => (
-            "(unit_id, org_id, user_id)",
-            "GREATEST(unit_progress.updated_at, excluded.updated_at)",
-        ),
-        Dialect::Sqlite => (
-            "(unit_id, user_id)",
-            "MAX(unit_progress.updated_at, excluded.updated_at)",
-        ),
-    };
+    let conflict_target = scope.tenant_conflict(&["unit_id", "user_id"]);
+    let updated_expr = scope.greatest_of("unit_progress.updated_at", "excluded.updated_at");
     for batch in assignments.chunks(REDISTRIBUTE_BATCH_SIZE) {
         let mut sql = scope.sql(
             "INSERT INTO unit_progress \
@@ -660,13 +634,13 @@ async fn upsert_personal_planned_dates_if_incomplete(
                 .push(")");
         }
         sql.push(" ON CONFLICT ")
-            .push(conflict_target)
+            .push(&conflict_target)
             .push(
                 " DO UPDATE SET container_id = excluded.container_id, \
                  planned_date = excluded.planned_date, \
                  updated_at = ",
             )
-            .push(updated_expr)
+            .push(&updated_expr)
             .push(
                 " WHERE unit_progress.completed_at IS NULL \
                  AND unit_progress.org_id = excluded.org_id",

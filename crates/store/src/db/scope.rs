@@ -154,6 +154,60 @@ impl<'c> Scope<'c> {
         out
     }
 
+    /// The opening of the greatest of the arguments that follow it, which the caller
+    /// closes with `)`: `GREATEST(` on PostgreSQL, `MAX(` on SQLite, whose `MAX` of two
+    /// or more arguments is the greatest of them. For arguments that are bound; see
+    /// [`Self::greatest_of`] for two columns.
+    pub(crate) fn greatest_open(&self) -> SqlFragment {
+        greatest_open(self.dialect())
+    }
+
+    /// The greatest of the columns `first` and `second` (`unit_progress.updated_at`,
+    /// `excluded.updated_at`), as [`Self::greatest_open`] says it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if either is no column.
+    pub(crate) fn greatest_of(&self, first: &'static str, second: &'static str) -> SqlFragment {
+        greatest_of(self.dialect(), first, second)
+    }
+
+    /// The target of an `ON CONFLICT` on a table whose rows carry their organization,
+    /// by the columns of its key besides `org_id`: on PostgreSQL the key holds the
+    /// organization too, and `org_id` is put after `columns` (an `ON CONFLICT` target
+    /// names the columns of a key in any order); on SQLite, of one organization, it
+    /// does not. `(unit_id, user_id)` and `(unit_id, user_id, org_id)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `columns` is empty or a column is no plain name.
+    pub(crate) fn tenant_conflict(&self, columns: &[&'static str]) -> SqlFragment {
+        tenant_conflict(self.dialect(), columns)
+    }
+
+    /// The condition of the `DO UPDATE` of an [`Self::tenant_conflict`] that leaves a
+    /// row of another organization as it is: ` WHERE table.org_id = excluded.org_id` on
+    /// SQLite, whose key does not hold the organization, and nothing on PostgreSQL,
+    /// whose key does.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `table` is no plain name.
+    pub(crate) fn tenant_update_guard(&self, table: &'static str) -> SqlFragment {
+        tenant_update_guard(self.dialect(), table)
+    }
+
+    /// The identifier in `column` as text, to compare with a text of JSON:
+    /// `CAST(column AS TEXT)` on PostgreSQL, where it is a `uuid`, and the column on
+    /// SQLite, where it is the text already.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `column` is no column.
+    pub(crate) fn id_as_text(&self, column: &'static str) -> SqlFragment {
+        id_as_text(self.dialect(), column)
+    }
+
     /// How many earlier versions of a comment are kept, at least one.
     pub(crate) fn comment_versions_kept(&self) -> usize {
         usize::try_from(self.versions_kept.of_comments).unwrap_or(usize::MAX)
@@ -200,5 +254,160 @@ impl<'c> Scope<'c> {
             changes_no_access: false,
             may_lock: true,
         }
+    }
+}
+
+/// Asserts that `column` is a column, or one of a table of the statement.
+fn assert_column(column: &'static str) {
+    assert!(
+        column.split('.').all(is_sql_ident),
+        "invalid SQL column: {column:?}"
+    );
+}
+
+/// See [`Scope::greatest_open`].
+fn greatest_open(dialect: Dialect) -> SqlFragment {
+    SqlFragment::of(&[match dialect {
+        Dialect::Sqlite => "MAX(",
+        Dialect::Postgres => "GREATEST(",
+    }])
+}
+
+/// See [`Scope::greatest_of`].
+fn greatest_of(dialect: Dialect, first: &'static str, second: &'static str) -> SqlFragment {
+    assert_column(first);
+    assert_column(second);
+    let mut greatest = greatest_open(dialect);
+    greatest.push(first).push(", ").push(second).push(")");
+    greatest
+}
+
+/// See [`Scope::tenant_conflict`].
+fn tenant_conflict(dialect: Dialect, columns: &[&'static str]) -> SqlFragment {
+    assert!(!columns.is_empty(), "a key has a column");
+    let mut target = SqlFragment::of(&["("]);
+    for (at, column) in columns.iter().enumerate() {
+        assert!(is_sql_ident(column), "invalid SQL column: {column:?}");
+        if at > 0 {
+            target.push(", ");
+        }
+        target.push(column);
+    }
+    if dialect == Dialect::Postgres {
+        target.push(", org_id");
+    }
+    target.push(")");
+    target
+}
+
+/// See [`Scope::tenant_update_guard`].
+fn tenant_update_guard(dialect: Dialect, table: &'static str) -> SqlFragment {
+    assert!(is_sql_ident(table), "invalid SQL table: {table:?}");
+    match dialect {
+        Dialect::Sqlite => SqlFragment::of(&[" WHERE ", table, ".org_id = excluded.org_id"]),
+        Dialect::Postgres => SqlFragment::new(),
+    }
+}
+
+/// See [`Scope::id_as_text`].
+fn id_as_text(dialect: Dialect, column: &'static str) -> SqlFragment {
+    assert_column(column);
+    match dialect {
+        Dialect::Sqlite => SqlFragment::of(&[column]),
+        Dialect::Postgres => SqlFragment::of(&["CAST(", column, " AS TEXT)"]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::IntoSql as _;
+    use super::{
+        Dialect, greatest_of, greatest_open, id_as_text, tenant_conflict, tenant_update_guard,
+    };
+
+    fn text(fragment: &super::SqlFragment) -> String {
+        fragment.into_sql_string()
+    }
+
+    #[test]
+    fn the_greatest_is_said_as_each_dialect_said_it() {
+        assert_eq!(text(&greatest_open(Dialect::Sqlite)), "MAX(");
+        assert_eq!(text(&greatest_open(Dialect::Postgres)), "GREATEST(");
+        assert_eq!(
+            text(&greatest_of(
+                Dialect::Sqlite,
+                "unit_progress.updated_at",
+                "excluded.updated_at"
+            )),
+            "MAX(unit_progress.updated_at, excluded.updated_at)"
+        );
+        assert_eq!(
+            text(&greatest_of(
+                Dialect::Postgres,
+                "subscriptions.notified_at",
+                "EXCLUDED.notified_at"
+            )),
+            "GREATEST(subscriptions.notified_at, EXCLUDED.notified_at)"
+        );
+    }
+
+    #[test]
+    fn a_key_of_an_organization_holds_it_on_postgres_alone() {
+        assert_eq!(
+            text(&tenant_conflict(
+                Dialect::Sqlite,
+                &["user_id", "container_id"]
+            )),
+            "(user_id, container_id)"
+        );
+        assert_eq!(
+            text(&tenant_conflict(
+                Dialect::Postgres,
+                &["user_id", "container_id"]
+            )),
+            "(user_id, container_id, org_id)"
+        );
+        assert_eq!(
+            text(&tenant_conflict(Dialect::Postgres, &["unit_id", "user_id"])),
+            "(unit_id, user_id, org_id)"
+        );
+        assert_eq!(
+            text(&tenant_update_guard(Dialect::Sqlite, "unit_progress")),
+            " WHERE unit_progress.org_id = excluded.org_id"
+        );
+        assert_eq!(
+            text(&tenant_update_guard(Dialect::Postgres, "unit_progress")),
+            ""
+        );
+    }
+
+    #[test]
+    fn an_identifier_is_text_on_both() {
+        assert_eq!(
+            text(&id_as_text(Dialect::Postgres, "favorites.user_id")),
+            "CAST(favorites.user_id AS TEXT)"
+        );
+        assert_eq!(
+            text(&id_as_text(Dialect::Sqlite, "favorites.user_id")),
+            "favorites.user_id"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid SQL column")]
+    fn an_expression_is_no_column_of_the_greatest() {
+        greatest_of(Dialect::Postgres, "updated_at + 1", "excluded.updated_at");
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid SQL column")]
+    fn a_column_of_a_key_is_a_plain_name() {
+        tenant_conflict(Dialect::Sqlite, &["unit_id) DO NOTHING; --"]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a key has a column")]
+    fn a_key_without_columns_is_refused() {
+        tenant_conflict(Dialect::Postgres, &[]);
     }
 }

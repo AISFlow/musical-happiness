@@ -161,28 +161,21 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<String>, StoreError> {
         self.with_conn(async |scope| {
-            let (trashed_path, trashed_files) = match scope.dialect() {
-                Dialect::Sqlite => ("json_extract(f.value, '$.path')", "json_each(d.files) AS f"),
-                Dialect::Postgres => (
-                    "f.value ->> 'path'",
-                    "json_array_elements(d.files) AS f(value)",
-                ),
-            };
+            let trashed_path = scope.json_element_text("f", "path");
+            let trashed_files = scope.json_elements("d.files", "f");
             // Each side takes its own page first, so that the live records are read a
             // page at a time by their index; the trash has none to read by.
             let mut sql =
                 scope.sql("SELECT path FROM (SELECT * FROM (SELECT path FROM files WHERE path > ");
             sql.bind(after)
                 .push_bind(" ORDER BY path LIMIT ", limit)
-                .push([
-                    ") AS live UNION SELECT * FROM (SELECT ",
-                    trashed_path,
-                    " AS path FROM deleted_containers AS d, ",
-                    trashed_files,
-                    " WHERE ",
-                    trashed_path,
-                    " > ",
-                ])
+                .push(") AS live UNION SELECT * FROM (SELECT ")
+                .push(&trashed_path)
+                .push(" AS path FROM deleted_containers AS d, ")
+                .push(&trashed_files)
+                .push(" WHERE ")
+                .push(&trashed_path)
+                .push(" > ")
                 .bind(after)
                 .push_bind(" ORDER BY 1 LIMIT ", limit)
                 // The bytes of the versions before a file's newest, which no record names.
@@ -211,42 +204,27 @@ pub(crate) fn check_new_path(path: &str) -> Result<(), StoreError> {
 /// The places that rows name otherwise than the one way: those that a rough condition
 /// finds, checked with [`fvoci_model::is_storage_path`].
 pub(crate) async fn other_spellings(scope: &mut Scope<'_>) -> Result<Vec<String>, StoreError> {
-    let (trashed_path, trashed_files, bs_fn, bs_arg) = match scope.dialect() {
-        Dialect::Sqlite => (
-            "json_extract(f.value, '$.path')",
-            "json_each(d.files) AS f",
-            "instr(",
-            ", char(92)) > 0",
-        ),
-        Dialect::Postgres => (
-            "f.value ->> 'path'",
-            "json_array_elements(d.files) AS f(value)",
-            "strpos(",
-            ", chr(92)) > 0",
-        ),
+    let trashed_path = scope.json_element_text("f", "path");
+    let trashed_files = scope.json_elements("d.files", "f");
+    let (bs_fn, bs_arg) = match scope.dialect() {
+        Dialect::Sqlite => ("instr(", ", char(92)) > 0"),
+        Dialect::Postgres => ("strpos(", ", chr(92)) > 0"),
     };
-    let rough = |p: &'static str| -> SqlFragment {
-        SqlFragment::of(&[
-            p,
-            " <> '' AND (",
-            p,
-            " LIKE '%//%' OR ",
-            p,
-            " LIKE '/%' OR ",
-            p,
-            " LIKE '%/' OR ",
-            p,
-            " LIKE '.%' OR ",
-            p,
-            " LIKE '%/.%' OR ",
-            bs_fn,
-            p,
-            bs_arg,
-            ")",
-        ])
+    let rough = |p: &SqlFragment| -> SqlFragment {
+        let mut rough = SqlFragment::new();
+        rough.push_fragment(p).push(" <> '' AND (");
+        for pattern in ["'%//%'", "'/%'", "'%/'", "'.%'", "'%/.%'"] {
+            rough
+                .push_fragment(p)
+                .push(" LIKE ")
+                .push(pattern)
+                .push(" OR ");
+        }
+        rough.push(bs_fn).push_fragment(p).push(bs_arg).push(")");
+        rough
     };
-    let rough_path = rough("path");
-    let rough_trashed = rough(trashed_path);
+    let rough_path = rough(&SqlFragment::of(&["path"]));
+    let rough_trashed = rough(&trashed_path);
     let mut statement = SqlFragment::of(&["SELECT path FROM files WHERE "]);
     statement
         .push_fragment(&rough_path)
@@ -257,9 +235,9 @@ pub(crate) async fn other_spellings(scope: &mut Scope<'_>) -> Result<Vec<String>
         .push(" UNION SELECT path FROM file_versions WHERE ")
         .push_fragment(&rough_path)
         .push(" UNION SELECT ")
-        .push(trashed_path)
+        .push_fragment(&trashed_path)
         .push(" FROM deleted_containers AS d, ")
-        .push(trashed_files)
+        .push_fragment(&trashed_files)
         .push(" WHERE ")
         .push_fragment(&rough_trashed);
     let sql = scope.sql(&statement);
