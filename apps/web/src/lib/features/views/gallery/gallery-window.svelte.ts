@@ -49,7 +49,11 @@ export class GalleryWindow {
   #sized = false;
   /** The card that had the focus last. */
   #focusId = $state<string | undefined>(undefined);
-  #openedLast = $state<string | undefined>(undefined);
+  /**
+   * The card opened last, read when the card is closed and the window drawn
+   * anew for it: no state of its own, as KanbanColumn keeps it.
+   */
+  #openedLast: string | undefined;
   #scroller: HTMLElement | undefined;
   #gridElement: HTMLElement | undefined;
   /** The reader is scrolled to the very end. */

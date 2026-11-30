@@ -53,7 +53,11 @@ export class TableWindow {
   #sized = false;
   /** The card of the row that had the focus last. */
   #focusId = $state<string | undefined>(undefined);
-  #openedLast = $state<string | undefined>(undefined);
+  /**
+   * The card opened last, read when the card is closed and the window drawn
+   * anew for it: no state of its own, as KanbanColumn keeps it.
+   */
+  #openedLast: string | undefined;
   #scroller: HTMLElement | undefined;
   /** The reader is scrolled to the very end. */
   #atEnd = false;

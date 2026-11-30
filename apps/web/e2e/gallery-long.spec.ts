@@ -6,7 +6,8 @@
  * stays in its column and where it is while the window moves, a screen
  * reader is told where each card stands among all of them, Tab goes from
  * card to card past the window, a menu stays open while its card is scrolled
- * out of sight, and a range is selected across rows that are not drawn.
+ * out of sight, a card opened far from what is in sight is drawn, in sight,
+ * once it is closed, and a range is selected across rows that are not drawn.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -43,8 +44,8 @@ async function go(page: Page, address: string): Promise<void> {
   }, address);
 }
 
-/** Makes the 240 cards while another board is shown, then shows the gallery. */
-async function openLong(page: Page): Promise<void> {
+/** Makes the 240 cards while another board is shown, then shows the gallery; their ids. */
+async function openLong(page: Page): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/');
@@ -71,19 +72,25 @@ async function openLong(page: Page): Promise<void> {
       ),
     )
     .toBe(found.elsewhere);
-  await page.evaluate(
+  const made = await page.evaluate(
     async ({ boardId, many }) => {
       const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
       backend.latency = 0;
+      const ids: string[] = [];
       for (let at = 0; at < many; at += 1) {
-        await backend.createCard(boardId, { title: `Tile ${String(at + 1).padStart(3, '0')}` });
+        const card = await backend.createCard(boardId, {
+          title: `Tile ${String(at + 1).padStart(3, '0')}`,
+        });
+        ids.push(card.id);
       }
+      return ids;
     },
     { boardId: found.boardId, many: MORE },
   );
   await go(page, boardPath(found.boardId, found.viewId));
   await expect(items(page).first()).toHaveAttribute('aria-setsize', String(ALL));
   expect(errors).toEqual([]);
+  return made;
 }
 
 /** The card in the middle of what is in sight, once one is drawn there. */
@@ -188,6 +195,23 @@ test.describe('a gallery of more cards than it draws', () => {
     await expect(menu).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
+  });
+
+  test('a card opened by its address is drawn, with the focus, in sight once it is closed', async ({
+    page,
+  }) => {
+    const made = await openLong(page);
+    const cardId = made[200] ?? '';
+    await expect(itemOf(page, cardId)).toHaveCount(0);
+    await page.evaluate((id) => {
+      history.pushState(null, '', `${location.pathname}/${encodeURIComponent(id)}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, cardId);
+    await expect(page.getByTestId('card-dialog')).toContainText('Tile 201');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('card-dialog')).toBeHidden();
+    await expect(page.locator(`[data-card="${cardId}"]`)).toBeFocused();
+    await expect(itemOf(page, cardId)).toBeInViewport();
   });
 
   test('a range is selected across rows that are not drawn', async ({ page }) => {
