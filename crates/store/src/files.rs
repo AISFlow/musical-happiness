@@ -4,7 +4,9 @@
 //! and the record ties that name to the board, to the place in the file storage and to
 //! the name the file was uploaded with.
 
-use fvoci_model::FileRecord;
+use std::collections::HashSet;
+
+use fvoci_model::{Block, FileRecord};
 
 use crate::Store;
 use crate::db::{Dialect, FromRow, Id, LockRank, OptId, Row, RowLock, Scope, SqlFragment};
@@ -16,7 +18,30 @@ pub(crate) const FILE_COLUMNS: &str =
 /// How many columns [`FILE_COLUMNS`] names: the index of a column read after them.
 pub(crate) const FILE_COLUMN_COUNT: usize = 10;
 
+/// How many stored names one lookup of [`recorded_names`] binds.
+const NAME_LOOKUP_CHUNK: usize = 500;
+
 impl Store {
+    /// Leaves out of `blocks`, the copies to be of blocks of the board `container_id`,
+    /// each attachment whose file the board has no record of, as
+    /// [`fvoci_model::drop_attachments`] does: the copy has no file to give it, and an
+    /// attachment of the empty name is one of nothing. One that names no file stays as
+    /// it is. Returns the identifiers of the attachments left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the records cannot be read.
+    pub async fn drop_attachments_of_no_record(
+        &self,
+        container_id: &str,
+        blocks: &mut Vec<Block>,
+    ) -> Result<HashSet<String>, StoreError> {
+        self.with_conn(async |scope| {
+            drop_attachments_of_no_record(scope, container_id, blocks).await
+        })
+        .await
+    }
+
     /// Returns the record of the file a board has under a stored name.
     ///
     /// # Errors
@@ -278,6 +303,44 @@ pub(crate) async fn save_file_record(
         .await
         .map_err(|error| error.missing_reference("board"))?;
     Ok(())
+}
+
+/// See [`Store::drop_attachments_of_no_record`]: in the transaction of the copy.
+pub(crate) async fn drop_attachments_of_no_record(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    blocks: &mut Vec<Block>,
+) -> Result<HashSet<String>, StoreError> {
+    let named: Vec<&str> = blocks.iter().filter_map(Block::attachment_file).collect();
+    if named.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let recorded = recorded_names(scope, container_id, &named).await?;
+    Ok(fvoci_model::drop_attachments(blocks, |file| {
+        file.is_none_or(|file| recorded.contains(file))
+    }))
+}
+
+/// Which of `names` the board `container_id` has a file record of, by the board's unique
+/// `(container_id, name)`. Read without a lock: a copy reads the board it copies, and a
+/// built-in template's records are only read by an organization (`org_templates`).
+async fn recorded_names(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    names: &[&str],
+) -> Result<HashSet<String>, StoreError> {
+    let mut recorded = HashSet::new();
+    for chunk in names.chunks(NAME_LOOKUP_CHUNK) {
+        let mut sql = scope.sql("SELECT name FROM files WHERE container_id = ");
+        sql.bind(Id(container_id))
+            .push(" AND name IN (")
+            .bind_list(chunk.iter().copied())
+            .push(")");
+        for row in scope.fetch_all(sql).await? {
+            recorded.insert(row.text(0)?);
+        }
+    }
+    Ok(recorded)
 }
 
 /// The records of every file of a board, oldest first, held on PostgreSQL until the

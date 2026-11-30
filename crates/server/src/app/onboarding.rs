@@ -251,6 +251,10 @@ impl App {
             .into_iter()
             .filter(|block| block.block_type != BlockType::Comment)
             .collect();
+        // An attachment of no file of the template would be copied as one of nothing.
+        self.store()
+            .drop_attachments_of_no_record(template_id, &mut blocks)
+            .await?;
         let dates = date_property_ids(&template.card_properties);
         for block in &mut blocks {
             move_dates(&mut block.fields, &dates, changes.days_later);

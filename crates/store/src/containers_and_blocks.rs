@@ -585,6 +585,7 @@ pub(crate) async fn duplicate_container(
         .into_iter()
         .filter(|block| block.block_type != BlockType::Comment)
         .collect();
+    files::drop_attachments_of_no_record(scope, container_id, &mut blocks).await?;
     card_values::clear_copied_values(&mut blocks, &container.card_properties);
     let dates = fvoci_model::date_property_ids(&container.card_properties);
     for block in &mut blocks {

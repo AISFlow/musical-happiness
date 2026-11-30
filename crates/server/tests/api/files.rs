@@ -1138,6 +1138,133 @@ async fn duplicating_a_board_with_an_empty_file_reference_works() {
     ts.teardown().await;
 }
 
+/// Stores `blocks` (identifier, parent, type, fields) on `board_id` as an older server
+/// wrote them: without asking for the records of the files their attachments name.
+async fn stored_unchecked(
+    ts: &TestServer,
+    board_id: &str,
+    blocks: Vec<(String, String, BlockType, JsonMap)>,
+) {
+    let user_id = ts.client.me().await.id;
+    for (id, parent_id, block_type, fields) in blocks {
+        let mut block = Block {
+            id,
+            parent_id,
+            container_id: board_id.to_owned(),
+            block_type,
+            fields,
+            created_at: 1,
+            updated_at: 1,
+            ..Block::default()
+        };
+        ts.app
+            .insert_block_unchecked(
+                &mut block,
+                &user_id,
+                fvoci_server::app::ChangeNotification::Suppress,
+            )
+            .await
+            .expect("the block is stored");
+    }
+}
+
+/// Checks the copies `blocks` of a card with three attachments, of the board's file
+/// `file_id`, of a name of no record and of the empty name, as `seen` (answered or
+/// stored): two are left, the first with a file of its own, and the card lists them.
+fn check_copied_attachments(seen: &str, blocks: &[Block], file_id: &str) {
+    let attachments: Vec<&Block> = blocks
+        .iter()
+        .filter(|block| block.block_type == BlockType::Attachment)
+        .collect();
+    let files: Vec<&Value> = attachments
+        .iter()
+        .map(|block| &block.fields["fileId"])
+        .collect();
+    assert_eq!(
+        files.len(),
+        2,
+        "{seen}: the attachment of no record is left out: {files:?}"
+    );
+    let copied_file = files
+        .iter()
+        .find_map(|file| file.as_str().filter(|name| !name.is_empty()))
+        .expect("the attachment of the board's file is copied");
+    assert_ne!(copied_file, file_id, "{seen}: with a file of its own");
+    assert!(
+        files.contains(&&json!("")),
+        "{seen}: the one that named no file stays: {files:?}"
+    );
+    let card = blocks
+        .iter()
+        .find(|block| block.block_type == BlockType::Card)
+        .expect("the card is copied");
+    let order: Vec<&str> = card
+        .fields
+        .get("contentOrder")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("{seen}: the card's order: {:?}", card.fields))
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let ids: Vec<&str> = attachments.iter().map(|block| block.id.as_str()).collect();
+    assert_eq!(
+        order, ids,
+        "{seen}: the card lists what is left, in its order"
+    );
+}
+
+/// A copy of a board leaves out an attachment whose file the board has no record of,
+/// and its place in its card's `contentOrder`: it once stayed, naming the empty file
+/// `""`, an attachment of nothing. One whose file is the board's is copied with a copy
+/// of the file, and one that named no file before stays as it was.
+#[tokio::test]
+async fn a_board_copy_leaves_out_an_attachment_whose_file_the_board_has_no_record_of() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let file_id = uploaded_id(&upload(&ts.client, &board.id, "kept.png", b"kept").await);
+    let named = |name: &str| {
+        let mut fields = JsonMap::new();
+        fields.insert("fileId".to_owned(), Value::String(name.to_owned()));
+        fields
+    };
+    let [card, kept, gone, empty] = [new_id(), new_id(), new_id(), new_id()];
+    let mut card_fields = JsonMap::new();
+    card_fields.insert("contentOrder".to_owned(), json!([kept, gone, empty]));
+    let attachment = BlockType::Attachment;
+    let blocks = vec![
+        (card.clone(), String::new(), BlockType::Card, card_fields),
+        (kept, card.clone(), attachment, named(&file_id)),
+        (gone, card.clone(), attachment, named("0197a5a0-gone.png")),
+        (empty, card, attachment, named("")),
+    ];
+    stored_unchecked(&ts, &board.id, blocks).await;
+
+    let duplicate = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/containers/{}/duplicate", board.id),
+            &json!({}),
+        )
+        .await
+        .created_json::<Value>();
+    let copy_id = duplicate["containers"][0]["id"]
+        .as_str()
+        .expect("the copy's identifier");
+    let answered: Vec<Block> =
+        serde_json::from_value(duplicate["blocks"].clone()).expect("the copied blocks");
+    check_copied_attachments("answered", &answered, &file_id);
+    // As stored: the board's listing answers a card as a card, without its order.
+    let stored = ts
+        .app
+        .blocks_for_container(copy_id)
+        .await
+        .expect("the copy's blocks");
+    check_copied_attachments("stored", &stored, &file_id);
+    ts.teardown().await;
+}
+
 /// Uploading a file with a multi-byte UTF-8 leading character to a template board stores
 /// it under a generated name while preserving the upload name in its metadata record.
 #[tokio::test]
