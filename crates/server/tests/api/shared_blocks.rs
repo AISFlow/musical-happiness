@@ -370,5 +370,12 @@ async fn a_link_reads_the_comments_of_a_card_a_page_at_a_time() {
             .await
             .check_status(StatusCode::BAD_REQUEST);
     }
+    // A link reads no more than a hundred at once.
+    let hundred: Vec<Block> = anonymous.get(&page("perPage=100&")).await.ok_json();
+    assert_eq!(ids(hundred), written, "a page of a hundred");
+    let over = anonymous.get(&page("perPage=101&")).await;
+    over.check_status(StatusCode::BAD_REQUEST);
+    let problem: serde_json::Value = over.json();
+    assert_eq!(problem["limit"], serde_json::json!(100), "{problem}");
     th.teardown().await;
 }

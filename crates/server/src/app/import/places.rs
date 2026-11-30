@@ -555,6 +555,34 @@ mod tests {
     }
 
     #[test]
+    fn a_board_of_more_cards_than_its_room_is_refused_before_anything_is_stored() {
+        let most = usize::try_from(CARDS_PER_BOARD).expect("a count");
+        let ids: Vec<String> = (0..=most).map(|index| format!("c{index}")).collect();
+        let mut archive = of("b", ContainerKind::Board, &[]);
+        archive.blocks = ids
+            .iter()
+            .map(|id| Block {
+                id: id.clone(),
+                container_id: "b".to_owned(),
+                block_type: BlockType::Card,
+                ..Block::default()
+            })
+            .collect();
+        let refused = check(&archive, LIMITS)
+            .err()
+            .map_or_default(|e| e.to_string());
+        let too_many = BlockError::TooManyCards {
+            limit: CARDS_PER_BOARD,
+        };
+        assert!(refused.contains(&too_many.to_string()), "{refused}");
+        // A template is not counted.
+        if let Some(last) = archive.blocks.last_mut() {
+            last.fields.insert("isTemplate".to_owned(), true.into());
+        }
+        assert!(check(&archive, LIMITS).is_ok());
+    }
+
+    #[test]
     fn what_the_store_refuses_of_a_board_is_refused_and_what_nothing_leads_to_is_left() {
         let cases: [(Blocks<'_>, BlockError); 5] = [
             (&[("p", "", BlockType::Page)], BlockError::PageOffWiki),
