@@ -8,10 +8,10 @@
 
 use std::path::Path;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result, bail, ensure};
 
 use super::{Authority, Trial, Work};
-use crate::steps::say;
+use crate::steps::{capture, say};
 
 /// Where fvoci finds the authority's certificate.
 const CA_IN_THE_CONTAINER: &str = "/opt/fvoci/oidc-ca/ca.pem";
@@ -37,15 +37,40 @@ impl<'a> Wired<'a> {
         Ok(wired)
     }
 
-    /// Makes fvoci anew with the authority trusted for the provider as well.
+    /// Makes fvoci anew with the authority trusted for the provider as well, after
+    /// looking in the fvoci that is about to go for a secret.
     ///
     /// # Errors
     ///
-    /// Fails if fvoci does not become healthy with the settings, saying what it logged.
-    pub(super) fn trust(&self, work: &Work, authority: &Authority) -> Result<()> {
+    /// Fails if that fvoci shows a secret, or the new one does not become healthy with
+    /// the settings, saying what it logged.
+    pub(super) fn trust(&self, work: &Work, authority: &Authority, also: &[&str]) -> Result<()> {
+        self.shows_no_secret(also)?;
         self.apply(work, Some(&authority.ca_file()))?;
         say("    fvoci trusts the trial's authority for its provider");
         Ok(())
+    }
+
+    /// Fails if fvoci, as it runs now, shows a secret of the trial or one of `also` in
+    /// its description or its log: looked at before the container is replaced, as the
+    /// log of the next one holds nothing of this one.
+    ///
+    /// # Errors
+    ///
+    /// Fails if fvoci cannot be read, or shows a secret (never saying which).
+    fn shows_no_secret(&self, also: &[&str]) -> Result<()> {
+        let id = self.trial.compose(&["ps", "--quiet", "fvoci"])?;
+        ensure!(id.succeeded && !id.output.is_empty(), "no running fvoci");
+        let inspect = capture("docker", &["inspect", &id.output])?;
+        let logs = self.trial.compose(&["logs", "--no-color", "fvoci"])?;
+        ensure!(
+            inspect.succeeded && logs.succeeded,
+            "fvoci cannot be read: {} {}",
+            inspect.error,
+            logs.error
+        );
+        let text = format!("{}\n{}\n{}", inspect.output, logs.output, logs.error);
+        super::holds_no_secret(self.trial, "fvoci's description or log", also, &text)
     }
 
     /// Writes the step's file for compose, with `ca` mounted if there is one, and makes
@@ -57,10 +82,13 @@ impl<'a> Wired<'a> {
         recreate(self.trial, &["--file", &file]).context("fvoci with the step's settings")
     }
 
-    /// Makes fvoci as the trial made it, and says whether that went well.
-    pub(super) fn finish(mut self) -> Result<()> {
+    /// Looks in fvoci for a secret, and makes it as the trial made it all the same, and
+    /// says whether both went well.
+    pub(super) fn finish(mut self, also: &[&str]) -> Result<()> {
         self.done = true;
-        recreate(self.trial, &[]).context("putting fvoci back as it was")
+        let seen = self.shows_no_secret(also);
+        let restored = recreate(self.trial, &[]).context("putting fvoci back as it was");
+        super::both(seen, restored)
     }
 }
 

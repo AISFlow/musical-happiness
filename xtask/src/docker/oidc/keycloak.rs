@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::{Value, json};
 
 use super::browser::Route;
@@ -142,24 +142,31 @@ impl<'a> Keycloak<'a> {
             let issuer = self.issuer(realm);
             let url = format!("{issuer}/.well-known/openid-configuration");
             loop {
-                let ready = probe.get(&url).ok().filter(|reply| reply.status == 200);
-                if let Some(reply) = ready {
-                    ensure!(
-                        reply.json()?["issuer"] == issuer.as_str(),
-                        "keycloak names an issuer other than {issuer}"
-                    );
-                    break;
-                }
+                // What the try came to, for the message of a wait that ends badly.
+                let last = match probe.get(&url) {
+                    Ok(reply) if reply.status == 200 => {
+                        ensure!(
+                            reply.json()?["issuer"] == issuer.as_str(),
+                            "keycloak names an issuer other than {issuer}"
+                        );
+                        break;
+                    }
+                    Ok(reply) => format!("status {}", reply.status),
+                    Err(error) => format!("{error:#}"),
+                };
                 let running = capture(
                     "docker",
                     &["inspect", "--format", "{{.State.Running}}", &self.name],
                 )?;
                 if running.output != "true" {
-                    bail!("keycloak stopped:\n{}", self.log_tail());
+                    bail!("keycloak stopped (last try: {last}):\n{}", self.log_tail());
                 }
-                if since.elapsed() > READY_WITHIN || interrupted() {
+                if interrupted() {
+                    bail!("interrupted while keycloak was starting (last try: {last})");
+                }
+                if since.elapsed() > READY_WITHIN {
                     bail!(
-                        "keycloak did not answer within {READY_WITHIN:?}:\n{}",
+                        "keycloak did not answer within {READY_WITHIN:?} (last try: {last}):\n{}",
                         self.log_tail()
                     );
                 }
@@ -180,11 +187,13 @@ impl<'a> Keycloak<'a> {
     }
 
     /// Checks what the installation's own checks look at, of this container: its ports
-    /// are published on the loopback alone, and no process of it is root's.
+    /// are published on the loopback alone, no process of it is root's, and Docker has
+    /// it with every capability dropped and without the means to gain privileges.
     ///
     /// # Errors
     ///
-    /// Fails for a port on another address, or a process of user ID 0.
+    /// Fails for a port on another address, a process of user ID 0, or a container that
+    /// keeps a capability or may gain privileges.
     pub(super) fn contained(&self) -> Result<()> {
         let ports = capture(
             "docker",
@@ -221,11 +230,46 @@ impl<'a> Keycloak<'a> {
             .filter(|row| row.split_whitespace().nth(1) == Some("0"))
             .collect();
         ensure!(root.is_empty(), "keycloak runs as root: {root:?}");
+        let hardened = capture(
+            "docker",
+            &[
+                "inspect",
+                "--format",
+                "{{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}",
+                &self.name,
+            ],
+        )?;
+        ensure!(
+            hardened.succeeded,
+            "keycloak cannot be inspected: {}",
+            hardened.error
+        );
+        hardened_as_asked(&hardened.output)?;
         say(&format!(
-            "    keycloak: published on 127.0.0.1 only ({} port), no process as root",
+            "    keycloak: published on 127.0.0.1 only ({} port), no process as root, \
+             every capability dropped, no new privileges",
             published.len()
         ));
         Ok(())
+    }
+
+    /// Fails if Keycloak's description or its log shows a secret of the trial, or one of
+    /// `also`: looked at before the container is removed, as nothing is of it after.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the container cannot be read, or shows a secret (never saying which).
+    pub(super) fn shows_no_secret(&self, also: &[&str]) -> Result<()> {
+        let inspect = capture("docker", &["inspect", &self.name])?;
+        let logs = capture("docker", &["logs", &self.name])?;
+        ensure!(
+            inspect.succeeded && logs.succeeded,
+            "keycloak cannot be read: {} {}",
+            inspect.error,
+            logs.error
+        );
+        let text = format!("{}\n{}\n{}", inspect.output, logs.output, logs.error);
+        super::holds_no_secret(self.trial, "keycloak's description or log", also, &text)
     }
 
     /// Removes the container and says whether any is left.
@@ -242,6 +286,37 @@ impl Drop for Keycloak<'_> {
             let _ = remove(self.trial);
         }
     }
+}
+
+/// Reads what `docker inspect` printed for `CapDrop` and `SecurityOpt` (two JSON values):
+/// `ALL` is dropped and `no-new-privileges` is on.
+fn hardened_as_asked(output: &str) -> Result<()> {
+    let mut values = serde_json::Deserializer::from_str(output).into_iter::<Value>();
+    let dropped = values
+        .next()
+        .with_context(|| format!("no capabilities in {output:?}"))??;
+    let options = values
+        .next()
+        .with_context(|| format!("no security options in {output:?}"))??;
+    let names = |value: &Value| -> Vec<String> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    };
+    ensure!(
+        names(&dropped).iter().any(|name| name == "ALL"),
+        "keycloak keeps capabilities: {dropped}"
+    );
+    ensure!(
+        names(&options)
+            .iter()
+            .any(|option| option == "no-new-privileges" || option == "no-new-privileges:true"),
+        "keycloak may gain privileges: {options}"
+    );
+    Ok(())
 }
 
 fn container_name(trial: &Trial) -> String {
@@ -327,6 +402,28 @@ mod tests {
         let hex = digest.strip_prefix("sha256:").expect("a SHA-256");
         assert_eq!(hex.len(), 64);
         assert!(hex.bytes().all(|byte| byte.is_ascii_hexdigit()), "{hex}");
+    }
+
+    #[test]
+    fn dropped_capabilities_and_no_new_privileges_are_read_back_from_docker() {
+        assert!(hardened_as_asked(r#"["ALL"] ["no-new-privileges:true"]"#).is_ok());
+        assert!(hardened_as_asked(r#"["ALL"] ["label=x","no-new-privileges"]"#).is_ok());
+        for (output, why) in [
+            (
+                r#"null ["no-new-privileges:true"]"#,
+                "no capability dropped",
+            ),
+            (
+                r#"["NET_RAW"] ["no-new-privileges:true"]"#,
+                "not all dropped",
+            ),
+            (r#"["ALL"] null"#, "no security option"),
+            (r#"["ALL"] ["seccomp=unconfined"]"#, "no no-new-privileges"),
+            (r#"["ALL"]"#, "one value only"),
+            ("", "nothing"),
+        ] {
+            assert!(hardened_as_asked(output).is_err(), "{why}");
+        }
     }
 
     #[test]

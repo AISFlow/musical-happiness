@@ -147,6 +147,16 @@ impl Browser {
         Ok(browser)
     }
 
+    /// Another browser with this one's cookies as they are now, for a request that must
+    /// be made as this one could have made it at this moment: a cookie that a server
+    /// clears in its answer is still in the copy.
+    pub(super) fn copy(&self, work: &Work, name: &str) -> Result<Self> {
+        let copy = Self::new(work, name, &self.base, &self.route)?;
+        std::fs::copy(&self.jar, &copy.jar)
+            .with_context(|| format!("copying the cookies of a browser to {name}'s"))?;
+        Ok(copy)
+    }
+
     /// The address of the server this browser signs in to.
     pub(super) fn base(&self) -> &str {
         &self.base
@@ -329,6 +339,25 @@ pub(super) fn with_parameter(url: &str, name: &str, value: &str) -> String {
     format!("{path}?{}", replaced.join("&"))
 }
 
+/// `url` without the member `name` of its query, the others as written.
+pub(super) fn without_parameter(url: &str, name: &str) -> String {
+    let Some((path, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| {
+            !pair.is_empty()
+                && form_decoded(pair.split_once('=').map_or(*pair, |(key, _)| key)) != name
+        })
+        .collect();
+    if kept.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{}", kept.join("&"))
+    }
+}
+
 /// Where the sign-in form of a page of the provider is sent to: the `action` of the
 /// form, its `&amp;` read as `&`.
 pub(super) fn form_action(page: &str) -> Option<String> {
@@ -398,6 +427,47 @@ mod tests {
             with_parameter("http://h/cb", "iss", "a b"),
             "http://h/cb?iss=a%20b"
         );
+    }
+
+    #[test]
+    fn a_member_is_taken_out_of_a_query_and_the_others_stay_as_written() {
+        let url = "http://h/cb?state=a%20b&iss=https%3A%2F%2Fidp.test&code=x";
+        assert_eq!(
+            without_parameter(url, "iss"),
+            "http://h/cb?state=a%20b&code=x"
+        );
+        assert_eq!(without_parameter("http://h/cb?iss=a", "iss"), "http://h/cb");
+        assert_eq!(without_parameter("http://h/cb", "iss"), "http://h/cb");
+        assert_eq!(without_parameter(url, "missing"), url);
+    }
+
+    #[test]
+    fn a_copy_has_the_cookies_of_the_moment_and_goes_its_own_way() {
+        let directory =
+            std::env::temp_dir().join(format!("fvoci-xtask-copy-{}", std::process::id()));
+        let work = Work::new(&directory).expect("a folder for the step");
+        let route = Route::new(PathBuf::from("/none/ca.pem"), 1);
+        let browser = Browser::new(&work, "first", "http://localhost:1", &route).expect("a jar");
+        std::fs::write(&browser.jar, "localhost\tFALSE\t/\tFALSE\t0\tcookie\tone\n")
+            .expect("a cookie");
+        let copy = browser.copy(&work, "second").expect("a copy");
+        assert_eq!(
+            std::fs::read_to_string(&copy.jar).expect("the copy's jar"),
+            std::fs::read_to_string(&browser.jar).expect("the first jar")
+        );
+        std::fs::write(&browser.jar, "").expect("the first browser loses its cookies");
+        assert!(
+            std::fs::read_to_string(&copy.jar)
+                .expect("the copy's jar")
+                .contains("cookie"),
+            "the copy keeps what the first browser lost"
+        );
+        drop(work);
+        assert!(
+            !directory.join("oidc").exists(),
+            "the step's folder is gone with it"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

@@ -7,19 +7,23 @@
 //! 2. The account links the provider with its password, and a new browser signs in
 //!    through it: PKCE with S256, a `state` and a `nonce`, the issuer of RFC 9207 in the
 //!    answer, the code exchanged and the ID token checked against the provider's keys.
+//!    The answer is then repeated from a copy of the browser that still holds the
+//!    sign-in's cookie, and three others are changed (another issuer, no issuer,
+//!    another `state`): each is refused as `oidc-state-invalid`, and signs nobody in.
 //! 3. The organization stops taking passwords: a session made through the provider
 //!    switches that on, and every other is answered `sso_required`.
 //! 4. The provider moves to the second realm through pending settings, tried by a
 //!    sign-in there that ends the sessions of the first.
 
+use std::cell::RefCell;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result, ensure};
 use serde_json::{Value, json};
 
-use super::browser::{Browser, Route, with_parameter};
+use super::browser::{Browser, Route, with_parameter, without_parameter};
 use super::keycloak::Keycloak;
-use super::signin::{self, Landing, Started};
+use super::signin::{self, Distinct, Landing, STATE_INVALID, Started};
 use super::{EMAIL, Trial, Work};
 use crate::docker::scenario::text;
 use crate::steps::say;
@@ -86,6 +90,11 @@ impl Account {
         })
     }
 
+    /// The password of the account: a secret that must be found nowhere in the installation.
+    pub(super) fn password(&self) -> &str {
+        &self.password
+    }
+
     /// The address the provider sends people back to, which the realms' clients take.
     pub(super) fn redirect_uri(&self, trial: &Trial) -> String {
         format!("{}/api/v1/auth/oidc/callback/{}", trial.base, self.org_id)
@@ -104,11 +113,32 @@ impl Account {
 /// What the journey has to go on.
 #[derive(Debug)]
 pub(super) struct Rig<'a> {
-    pub(super) trial: &'a Trial,
-    pub(super) work: &'a Work,
-    pub(super) route: &'a Route,
-    pub(super) keycloak: &'a Keycloak<'a>,
-    pub(super) account: &'a Account,
+    trial: &'a Trial,
+    work: &'a Work,
+    route: &'a Route,
+    keycloak: &'a Keycloak<'a>,
+    account: &'a Account,
+    /// The `state` and `nonce` of the sign-ins started so far.
+    distinct: RefCell<Distinct>,
+}
+
+impl<'a> Rig<'a> {
+    pub(super) fn new(
+        trial: &'a Trial,
+        work: &'a Work,
+        route: &'a Route,
+        keycloak: &'a Keycloak<'a>,
+        account: &'a Account,
+    ) -> Self {
+        Self {
+            trial,
+            work,
+            route,
+            keycloak,
+            account,
+            distinct: RefCell::default(),
+        }
+    }
 }
 
 impl Rig<'_> {
@@ -132,10 +162,27 @@ impl Rig<'_> {
     /// Starts a sign-in of `browser` through the organization's provider.
     fn start(&self, browser: &Browser, body: Option<&Value>) -> Result<Started> {
         let path = format!("/api/v1/auth/oidc/start?org={}", self.account.org_id);
-        Started::of(
+        self.remember(Started::of(
             &browser
                 .api("POST", &path, body)?
                 .expect(200, "the start of a sign-in")?,
+        )?)
+    }
+
+    /// Takes note of the `state` and `nonce` of a sign-in that was started: each is its
+    /// own, and none was in an earlier request.
+    fn remember(&self, started: Started) -> Result<Started> {
+        self.distinct.borrow_mut().note(&started)?;
+        Ok(started)
+    }
+
+    /// Checks the authorization request of `started` against the realm's issuer, client
+    /// and the address fvoci sends people back to.
+    fn check_request(&self, started: &Started, realm: &super::Realm) -> Result<()> {
+        started.check(
+            &self.keycloak.issuer(realm),
+            realm.client_id,
+            &self.redirect_uri(),
         )
     }
 
@@ -148,7 +195,7 @@ impl Rig<'_> {
         started: &Started,
         realm: &super::Realm,
     ) -> Result<(String, Landing)> {
-        started.check(self.keycloak, realm, &self.redirect_uri())?;
+        self.check_request(started, realm)?;
         let callback = signin::at_provider(browser, &started.authorization_url, realm)?;
         signin::check_coming_back(
             &callback,
@@ -317,6 +364,9 @@ fn sign_in(rig: &Rig<'_>) -> Result<Browser> {
     // A new browser, with no session, signs in through the provider.
     let sso = rig.browser("sso")?;
     let started = rig.start(&sso, None)?;
+    // The browser as it is before it comes back: fvoci clears the sign-in's cookie in its
+    // answer, and a repeat must still have it, to be refused for the state alone.
+    let replayer = sso.copy(rig.work, "replay")?;
     let (callback, landing) = rig.through(&sso, &started, first)?;
     landing.succeeded()?;
     ensure!(
@@ -328,30 +378,77 @@ fn sign_in(rig: &Rig<'_>) -> Result<Browser> {
             && rig.provider_of(&account.browser)?["canRequireSso"] == false,
         "only the session made through the provider proves that it lets people in"
     );
-    // The same answer of the provider is no sign-in a second time.
-    let again = Landing::of(&sso.get(&callback)?)?;
+    // The same answer of the provider, from a browser that still has the cookie of the
+    // sign-in, is none a second time: the sign-in was taken once, and its state is used.
+    let again = Landing::of(&replayer.get(&callback)?)?;
     ensure!(
-        again.error().is_some(),
-        "an answer that was used signed in again"
+        again.error().as_deref() == Some(STATE_INVALID),
+        "an answer that was used ended in {:?}, not in {STATE_INVALID}",
+        again.error()
     );
+    replayer
+        .api("GET", "/api/v1/users/me", None)?
+        .expect(401, "the account of a repeated answer")?;
     ensure!(
         Rig::who(&sso)? == USERNAME,
         "the repeated answer ended the session"
     );
-    // An answer that names another issuer (RFC 9207) is refused before its code is used.
-    let forged = rig.browser("forged-issuer")?;
-    let started = rig.start(&forged, None)?;
-    let callback = signin::at_provider(&forged, &started.authorization_url, first)?;
-    let landing =
-        Landing::of(&forged.get(&with_parameter(&callback, "iss", "https://evil.example"))?)?;
-    ensure!(
-        landing.error().is_some(),
-        "an answer of another issuer signed in"
-    );
-    forged
-        .api("GET", "/api/v1/users/me", None)?
-        .expect(401, "the account of a refused sign-in")?;
+    // Answers that are not the provider's, of sign-ins of their own, are refused before
+    // their codes are used (RFC 9207 for the issuer).
+    refused_answer(rig, first, "forged-issuer", |callback| {
+        with_parameter(callback, "iss", "https://evil.example")
+    })?;
+    refused_answer(rig, first, "another-state", |callback| {
+        with_parameter(callback, "state", "another-state-of-the-same-length")
+    })?;
+    if promises_the_issuer(rig, first)? {
+        refused_answer(rig, first, "no-issuer", |callback| {
+            without_parameter(callback, "iss")
+        })?;
+    } else {
+        say("    the provider does not promise an issuer in its answers: none without is tried");
+    }
     Ok(sso)
+}
+
+/// Whether the provider's discovery document says that each answer carries its issuer
+/// (RFC 9207), which fvoci then requires.
+fn promises_the_issuer(rig: &Rig<'_>, realm: &super::Realm) -> Result<bool> {
+    let url = format!(
+        "{}/.well-known/openid-configuration",
+        rig.keycloak.issuer(realm)
+    );
+    let document = rig
+        .browser("discovery")?
+        .get(&url)?
+        .expect(200, "the provider's discovery document")?
+        .json()?;
+    Ok(document["authorization_response_iss_parameter_supported"] == true)
+}
+
+/// A sign-in of a browser of its own, whose answer from the provider is changed by
+/// `tamper` before it reaches fvoci: fvoci refuses it as no answer to a sign-in it
+/// started (`oidc-state-invalid`, not after the provider was asked for anything) and
+/// makes no session.
+fn refused_answer(
+    rig: &Rig<'_>,
+    realm: &super::Realm,
+    name: &str,
+    tamper: impl FnOnce(&str) -> String,
+) -> Result<()> {
+    let browser = rig.browser(name)?;
+    let started = rig.start(&browser, None)?;
+    let callback = signin::at_provider(&browser, &started.authorization_url, realm)?;
+    let landing = Landing::of(&browser.get(&tamper(&callback))?)?;
+    ensure!(
+        landing.error().as_deref() == Some(STATE_INVALID),
+        "an answer {name} ended in {:?}, not in {STATE_INVALID}",
+        landing.error()
+    );
+    browser
+        .api("GET", "/api/v1/users/me", None)?
+        .expect(401, "the account of a refused answer")?;
+    Ok(())
 }
 
 /// Part 3: the organization takes no password from the next request; the session of the
@@ -404,9 +501,14 @@ fn require_sso(rig: &Rig<'_>, sso: &Browser) -> Result<()> {
         .api("GET", "/api/v1/users/me/workspaces", None)?
         .expect(200, "the workspaces of a password session")?
         .json()?;
+    let mine = listed
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|workspace| workspace["id"] == account.workspace.as_str());
     ensure!(
-        listed.to_string().contains("\"ssoRequired\":true"),
-        "the workspaces do not say the organization is closed: {listed}"
+        mine.is_some_and(|workspace| workspace["ssoRequired"] == true),
+        "the organization's workspace is not listed as closed to this session: {listed}"
     );
     sso.api("GET", &wall, None)?
         .expect(200, "the provider's session")?;
@@ -447,14 +549,14 @@ fn move_provider(rig: &Rig<'_>, old: &Browser) -> Result<()> {
     );
     // Nobody is moved yet: a sign-in still goes to the first realm.
     let unmoved = rig.start(&rig.browser("unmoved")?, None)?;
-    unmoved.check(rig.keycloak, first, &rig.redirect_uri())?;
+    rig.check_request(&unmoved, first)?;
 
     let trial_path = format!("{path}/pending/sign-in");
-    let started = Started::of(
+    let started = rig.remember(Started::of(
         &recent
             .api("POST", &trial_path, None)?
             .expect(200, "the trial")?,
-    )?;
+    )?)?;
     let (_, landing) = rig.through(&recent, &started, second)?;
     let landing = landing.succeeded()?;
     ensure!(
@@ -485,7 +587,7 @@ fn move_provider(rig: &Rig<'_>, old: &Browser) -> Result<()> {
         .expect_problem(401, "sso_required", "the password session after the move")?;
     // People sign in through the second realm now, to the same account.
     let after = rig.start(&rig.browser("after")?, None)?;
-    after.check(rig.keycloak, second, &rig.redirect_uri())?;
+    rig.check_request(&after, second)?;
     let newcomer = rig.signed_in("second-realm", second)?;
     ensure!(
         Rig::who(&newcomer)? == USERNAME,

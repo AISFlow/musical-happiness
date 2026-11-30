@@ -1,9 +1,12 @@
 //! The certificate authority of the trial, and the certificate it gives Keycloak.
 //!
 //! `openssl` runs in the image of the database, which the trial pulls anyway, as the
-//! owner of the folder, with no network and no capability. The authority's key is
-//! removed by the script that made it: it never reaches the host, and nothing but this
-//! trial's fvoci trusts the certificate.
+//! owner of the folder, with no network and no capability. It works in a folder of the
+//! container's memory, and only what is kept is copied to the host's folder: the
+//! authority's certificate, Keycloak's certificate and Keycloak's key. The authority's
+//! key is never in the host's folder, not even for the time of the script, and goes with
+//! the container when a command of the script fails; nothing but this trial's fvoci
+//! trusts the certificate.
 
 use std::path::PathBuf;
 
@@ -13,12 +16,15 @@ use super::Work;
 use super::keycloak::HOST;
 use crate::steps::capture;
 
+/// Where the script works, in the container's memory.
+const MEMORY_FOLDER: &str = "type=tmpfs,destination=/ca";
+
 /// Makes the authority (valid for a day), a key and a certificate for [`HOST`] signed by
-/// it, and removes the authority's key and what only the signing needed. The host's
-/// name is its only name, and the certificate may serve a server and nothing else.
+/// it, in [`MEMORY_FOLDER`], and copies out what is kept. The host's name is the
+/// certificate's only name, and it may serve a server and nothing else.
 const SCRIPT: &str = r#"set -eu
 umask 077
-cd /work
+cd /ca
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=fvoci trial authority" \
   -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
   -addext "keyUsage=critical,keyCertSign,cRLSign" \
@@ -27,9 +33,8 @@ openssl req -newkey rsa:2048 -nodes -subj "/CN=$HOST" -keyout server.key -out se
 printf 'subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' "$HOST" > extensions.cnf
 openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 \
   -extfile extensions.cnf -out server.pem
-rm -f ca.key ca.srl server.csr extensions.cnf
-chmod 644 ca.pem server.pem
-chmod "$KEY_MODE" server.key
+install -m 644 ca.pem server.pem /work/
+install -m "$KEY_MODE" server.key /work/
 "#;
 
 /// The files of the authority and of Keycloak's certificate, in the step's folder.
@@ -65,6 +70,9 @@ impl Authority {
                 "no-new-privileges:true",
                 "--mount",
                 &mount,
+                // Where the authority's key is made, and stays.
+                "--mount",
+                MEMORY_FOLDER,
                 // Over the image's volume, which would otherwise be left anonymous.
                 "--mount",
                 "type=tmpfs,destination=/var/lib/postgresql",
@@ -121,8 +129,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_script_names_the_host_and_never_keeps_the_authority_key() {
-        assert!(SCRIPT.contains("rm -f ca.key"), "the key is removed");
+    fn the_script_makes_the_authority_key_in_memory_and_copies_it_nowhere() {
+        assert!(MEMORY_FOLDER.ends_with("destination=/ca"));
+        assert!(
+            SCRIPT.contains("\ncd /ca\n"),
+            "it works in the memory folder"
+        );
+        assert!(
+            !SCRIPT.contains("/work/ca"),
+            "nothing of the authority is written to the host"
+        );
+        assert!(
+            !SCRIPT.contains("cd /work"),
+            "it never works in the host's folder"
+        );
+        let copied: Vec<&str> = SCRIPT
+            .lines()
+            .filter(|line| line.starts_with("install "))
+            .collect();
+        assert_eq!(copied.len(), 2, "the certificates, and Keycloak's key");
+        assert!(
+            copied.iter().all(|line| !line.contains("ca.key")),
+            "the authority's key is not among what is copied: {copied:?}"
+        );
+    }
+
+    #[test]
+    fn the_script_names_the_host_and_makes_a_certificate_that_serves_and_nothing_else() {
         assert!(
             SCRIPT.contains("subjectAltName=DNS:%s"),
             "the host is the certificate's name"

@@ -3,11 +3,17 @@
 //! for the person's name and password, and the browser comes back to fvoci with the
 //! code. Each address is read as it is sent, none is followed for the browser.
 
+use std::collections::HashSet;
+
 use anyhow::{Context as _, Result, bail, ensure};
 
 use super::Realm;
 use super::browser::{Browser, Reply, form_action, parameter, query_of};
-use super::keycloak::Keycloak;
+
+/// The name fvoci gives a return it does not take for the one of a sign-in it started:
+/// a `state` that is used, unknown or another browser's, an issuer that is not the
+/// provider's, or none where the provider's discovery promises one.
+pub(super) const STATE_INVALID: &str = "oidc-state-invalid";
 
 /// How many pages of the provider a browser is sent through before the code: the sign-in
 /// form, and a redirect or two.
@@ -30,20 +36,16 @@ impl Started {
     }
 
     /// What of the authorization request is the provider's to enforce or fvoci's to
-    /// send: the code flow with PKCE (S256), a `state` and a `nonce` of their own, the
-    /// client, and the address to come back to.
+    /// send: the code flow with PKCE (S256) at the authorization endpoint of `issuer`, a
+    /// `state` and a `nonce` long enough to be a secret, the client, and the address to
+    /// come back to.
     ///
     /// # Errors
     ///
     /// Fails naming what is wrong with the address.
-    pub(super) fn check(
-        &self,
-        keycloak: &Keycloak<'_>,
-        realm: &Realm,
-        redirect_uri: &str,
-    ) -> Result<()> {
+    pub(super) fn check(&self, issuer: &str, client_id: &str, redirect_uri: &str) -> Result<()> {
         let url = &self.authorization_url;
-        let endpoint = format!("{}/protocol/openid-connect/auth?", keycloak.issuer(realm));
+        let endpoint = format!("{issuer}/protocol/openid-connect/auth?");
         ensure!(
             url.starts_with(&endpoint),
             "the browser is sent to {} and not to {endpoint}",
@@ -57,7 +59,7 @@ impl Started {
             Ok::<(), anyhow::Error>(())
         };
         wanted("response_type", "code")?;
-        wanted("client_id", realm.client_id)?;
+        wanted("client_id", client_id)?;
         wanted("redirect_uri", redirect_uri)?;
         wanted("code_challenge_method", "S256")?;
         let longer = |name: &str, least: usize| {
@@ -84,6 +86,39 @@ impl Started {
     /// The `state` of the request.
     pub(super) fn state(&self) -> String {
         parameter(&self.authorization_url, "state").unwrap_or_default()
+    }
+
+    /// The `nonce` of the request.
+    fn nonce(&self) -> String {
+        parameter(&self.authorization_url, "nonce").unwrap_or_default()
+    }
+}
+
+/// The `state` and `nonce` of the sign-ins so far: each is its own, and none is another's.
+#[derive(Debug, Default)]
+pub(super) struct Distinct {
+    seen: HashSet<String>,
+}
+
+impl Distinct {
+    /// Takes note of the `state` and the `nonce` of `started`.
+    ///
+    /// # Errors
+    ///
+    /// Fails if they are one value, or either was in the request of an earlier sign-in.
+    pub(super) fn note(&mut self, started: &Started) -> Result<()> {
+        let (state, nonce) = (started.state(), started.nonce());
+        ensure!(
+            !state.is_empty() && state != nonce,
+            "a sign-in's state and nonce are the same, or the state is empty"
+        );
+        for value in [state, nonce] {
+            ensure!(
+                self.seen.insert(value),
+                "the state or the nonce of an earlier sign-in is sent again"
+            );
+        }
+        Ok(())
     }
 }
 
@@ -202,17 +237,24 @@ impl Landing {
             .or_else(|| parameter(&self.location, "oidc_pending_error"))
     }
 
-    /// Fails if the sign-in went wrong, naming how.
+    /// Fails if the sign-in went wrong, naming how, or was held: sent to the login page
+    /// to ask whether the person means to bring an account along, with no session made.
     pub(super) fn succeeded(self) -> Result<Self> {
         if let Some(error) = self.error() {
             bail!("the sign-in ended in {error}");
         }
+        ensure!(
+            parameter(&self.location, "oidc_held").is_none(),
+            "the sign-in was held for the person to decide (oidc_held), and made no session: {}",
+            self.location.split('?').next().unwrap_or_default()
+        );
         Ok(self)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::browser::{form_encoded, with_parameter, without_parameter};
     use super::*;
 
     #[test]
@@ -230,6 +272,139 @@ mod tests {
             location: "http://localhost:1/org/o?oidc_pending_error=oidc-trial-stale".to_owned(),
         };
         assert_eq!(pending.error().as_deref(), Some("oidc-trial-stale"));
+    }
+
+    const ISSUER: &str = "https://idp.test/realms/r";
+    const REDIRECT: &str = "http://h/cb/o";
+
+    /// The authorization request of a sign-in as fvoci sends it.
+    fn request() -> Started {
+        Started {
+            authorization_url: format!(
+                "{ISSUER}/protocol/openid-connect/auth?response_type=code&client_id=client-a\
+                 &redirect_uri=http%3A%2F%2Fh%2Fcb%2Fo&scope=openid%20profile\
+                 &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM\
+                 &code_challenge_method=S256&state=abcdefghijklmnop&nonce=ponmlkjihgfedcba"
+            ),
+        }
+    }
+
+    #[test]
+    fn a_request_without_pkce_state_nonce_or_the_right_address_is_refused() {
+        let good = request();
+        good.check(ISSUER, "client-a", REDIRECT).expect("as sent");
+        let url = &good.authorization_url;
+        let changed = |name: &str, value: Option<&str>| Started {
+            authorization_url: match value {
+                Some(value) => with_parameter(url, name, value),
+                None => without_parameter(url, name),
+            },
+        };
+        let refused = |started: Started, why: &str| {
+            assert!(
+                started.check(ISSUER, "client-a", REDIRECT).is_err(),
+                "{why}"
+            );
+        };
+        refused(
+            changed("code_challenge_method", Some("plain")),
+            "plain PKCE",
+        );
+        refused(changed("code_challenge_method", None), "no PKCE method");
+        refused(
+            changed("code_challenge", Some("short")),
+            "a short challenge",
+        );
+        refused(changed("state", Some("short")), "a short state");
+        refused(changed("state", None), "no state");
+        refused(changed("nonce", Some("short")), "a short nonce");
+        refused(changed("nonce", None), "no nonce");
+        refused(changed("scope", Some("profile")), "no openid scope");
+        refused(changed("response_type", Some("token")), "not the code flow");
+        refused(changed("client_id", Some("client-b")), "another client");
+        refused(
+            changed("redirect_uri", Some("http://evil.test/cb")),
+            "another address to come back to",
+        );
+        assert!(
+            good.check("https://idp.test/realms/other", "client-a", REDIRECT)
+                .is_err(),
+            "another realm's endpoint"
+        );
+    }
+
+    #[test]
+    fn an_answer_without_its_issuer_state_or_code_is_refused() {
+        let started = request();
+        let answer = |state: &str, issuer: Option<&str>, code: &str| {
+            let mut url = format!("{REDIRECT}?state={state}&code={code}");
+            if let Some(issuer) = issuer {
+                url = format!("{url}&iss={}", form_encoded(issuer));
+            }
+            check_coming_back(&url, &started, ISSUER, REDIRECT)
+        };
+        assert!(answer("abcdefghijklmnop", Some(ISSUER), "code").is_ok());
+        assert!(
+            answer("abcdefghijklmnop", None, "code").is_err(),
+            "no issuer"
+        );
+        assert!(
+            answer("abcdefghijklmnop", Some("https://evil.test"), "code").is_err(),
+            "another issuer"
+        );
+        assert!(
+            answer("zzzzzzzzzzzzzzzz", Some(ISSUER), "code").is_err(),
+            "another state"
+        );
+        assert!(
+            answer("abcdefghijklmnop", Some(ISSUER), "").is_err(),
+            "no code"
+        );
+        let elsewhere = format!(
+            "http://evil.test/cb?state=abcdefghijklmnop&code=c&iss={}",
+            form_encoded(ISSUER)
+        );
+        assert!(
+            check_coming_back(&elsewhere, &started, ISSUER, REDIRECT).is_err(),
+            "sent to another address"
+        );
+    }
+
+    #[test]
+    fn a_state_or_nonce_that_comes_again_or_is_one_value_is_refused() {
+        let with = |state: &str, nonce: &str| Started {
+            authorization_url: format!("{ISSUER}/auth?state={state}&nonce={nonce}"),
+        };
+        let mut distinct = Distinct::default();
+        distinct
+            .note(&with("state-one", "nonce-one"))
+            .expect("the first");
+        distinct
+            .note(&with("state-two", "nonce-two"))
+            .expect("the second");
+        assert!(
+            distinct.note(&with("state-one", "nonce-3")).is_err(),
+            "a state again"
+        );
+        assert!(
+            distinct.note(&with("state-3", "nonce-two")).is_err(),
+            "a nonce again"
+        );
+        assert!(
+            distinct.note(&with("same", "same")).is_err(),
+            "one value for both"
+        );
+        assert!(distinct.note(&with("", "nonce-4")).is_err(), "no state");
+    }
+
+    #[test]
+    fn a_held_sign_in_is_no_success() {
+        let held = Landing {
+            location: "http://localhost:1/login?org=o&oidc_held=1".to_owned(),
+        };
+        assert!(held.error().is_none());
+        let refused = held.succeeded().expect_err("held, so no session");
+        assert!(format!("{refused:#}").contains("oidc_held"), "{refused:#}");
     }
 
     #[test]

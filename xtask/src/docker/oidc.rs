@@ -183,10 +183,15 @@ impl Work {
         }
     }
 
-    /// The mode of a file only Keycloak's user may read: the owner's, or anyone's where
-    /// the owner is root and Keycloak is not.
+    /// The mode of a file only Keycloak's user may read: the owner's; where the owner is
+    /// root, the group's too, which Keycloak is in (`1000:0`) when root's group is 0, and
+    /// anyone's when it is not.
     fn secret_mode(&self) -> u32 {
-        if self.uid == 0 { 0o644 } else { 0o600 }
+        match (self.uid, self.gid) {
+            (0, 0) => 0o640,
+            (0, _) => 0o644,
+            _ => 0o600,
+        }
     }
 
     /// Writes a file Keycloak reads and the others of the machine do not, as far as
@@ -206,6 +211,36 @@ impl Work {
     }
 }
 
+impl Drop for Work {
+    /// The files of the step go with it: the key, the realms with their secrets, the
+    /// cookies. What a killed run leaves is found by [`clean_leftovers`].
+    ///
+    /// [`clean_leftovers`]: super::clean_leftovers
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Fails if `text` shows a secret of the trial or one of `also`, saying whose text it was
+/// and never the secret.
+///
+/// # Errors
+///
+/// Fails if `text` holds one of them, whole or in part.
+fn holds_no_secret(trial: &Trial, whose: &str, also: &[&str], text: &str) -> Result<()> {
+    super::no_secret_in(trial, whose, text)?;
+    super::no_values_in(also, whose, text)
+}
+
+/// The result of two things that were both done, whatever the first came to: the first
+/// error, with the second's said beside it if there is one.
+fn both(first: Result<()>, second: Result<()>) -> Result<()> {
+    match (first, second) {
+        (Err(first), Err(second)) => Err(anyhow::anyhow!("{first:#}; and then: {second:#}")),
+        (first, second) => first.and(second),
+    }
+}
+
 /// Runs the journey against Keycloak, and puts everything back.
 ///
 /// # Errors
@@ -215,6 +250,8 @@ impl Work {
 /// removed, all the same.
 pub(super) fn single_sign_on(trial: &Trial, directory: &Path) -> Result<()> {
     let started = Instant::now();
+    // First, so that it goes last: its files stay until Keycloak is gone and fvoci is
+    // as it was.
     let work = Work::new(directory)?;
     let authority = Authority::make(&work)?;
     let route = Route::new(authority.ca_file(), super::free_port()?);
@@ -223,23 +260,28 @@ pub(super) fn single_sign_on(trial: &Trial, directory: &Path) -> Result<()> {
     let keycloak = Keycloak::start(trial, &work, &authority, &route, &redirect_uri)?;
     keycloak.contained()?;
     let wired = Wired::start(trial, &work)?;
-    let rig = journey::Rig {
-        trial,
-        work: &work,
-        route: &route,
-        keycloak: &keycloak,
-        account: &account,
-    };
+    let rig = journey::Rig::new(trial, &work, &route, &keycloak, &account);
+    // The account's own secret, which the trial's list does not hold.
+    let also = [account.password()];
     let journey = journey::untrusted(&rig)
-        .and_then(|()| wired.trust(&work, &authority))
+        .and_then(|()| wired.trust(&work, &authority, &also))
         .and_then(|()| journey::run(&rig));
-    let restored = wired.finish();
+    // Each is looked into before it goes: the checks of the trial come two steps later.
+    let restored = wired.finish(&also);
+    let seen = keycloak.shows_no_secret(&also);
     let removed = keycloak.finish();
+    // The journey's error is the one returned; what failed after it is said, not lost.
+    for error in [&restored, &seen, &removed]
+        .into_iter()
+        .filter_map(|result| result.as_ref().err())
+    {
+        say(&format!("    the clean-up failed: {error:#}"));
+    }
     say(&format!(
         "    the journey and its clean-up took {:.0}s",
         started.elapsed().as_secs_f64()
     ));
-    journey.and(restored).and(removed)
+    journey.and(restored).and(seen).and(removed)
 }
 
 #[cfg(test)]
@@ -261,15 +303,82 @@ mod tests {
     }
 
     #[test]
-    fn keycloak_never_runs_as_root() {
-        let work = |uid| Work {
-            root: PathBuf::from("/work"),
+    fn keycloak_never_runs_as_root_and_its_files_are_as_closed_as_their_owner_allows() {
+        // A folder that is not there, which the drop of a `Work` removes.
+        let work = |uid, gid| Work {
+            root: std::env::temp_dir().join("fvoci-xtask-no-such-work/oidc"),
             uid,
-            gid: 0,
+            gid,
         };
-        assert_eq!(work(1001).keycloak_user(), "1001:0");
-        assert_eq!(work(0).keycloak_user(), "1000:0");
-        assert_eq!(work(1001).secret_mode(), 0o600);
-        assert_eq!(work(0).secret_mode(), 0o644);
+        assert_eq!(work(1001, 1001).keycloak_user(), "1001:0");
+        assert_eq!(work(0, 0).keycloak_user(), "1000:0");
+        assert_eq!(work(1001, 1001).secret_mode(), 0o600);
+        assert_eq!(
+            work(0, 0).secret_mode(),
+            0o640,
+            "root's group, which Keycloak is in"
+        );
+        assert_eq!(
+            work(0, 5).secret_mode(),
+            0o644,
+            "a group that Keycloak is not in"
+        );
+    }
+
+    #[test]
+    fn the_files_of_the_step_go_with_its_work() {
+        let directory =
+            std::env::temp_dir().join(format!("fvoci-xtask-work-{}", std::process::id()));
+        let work = Work::new(&directory).expect("a folder for the step");
+        fs::write(work.pki().join("server.key"), "a key").expect("a key");
+        assert!(folder(&directory).join("pki/server.key").exists());
+        drop(work);
+        assert!(
+            !folder(&directory).exists(),
+            "the folder goes with the work"
+        );
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn two_things_done_say_both_what_went_wrong_in_them() {
+        let failed = |what: &str| -> Result<()> { Err(anyhow::anyhow!("{what} failed")) };
+        assert!(both(Ok(()), Ok(())).is_ok());
+        let first = both(failed("the first"), Ok(())).expect_err("the first");
+        assert_eq!(format!("{first:#}"), "the first failed");
+        let second = both(Ok(()), failed("the second")).expect_err("the second");
+        assert_eq!(format!("{second:#}"), "the second failed");
+        let both_failed = both(failed("the first"), failed("the second")).expect_err("both");
+        let said = format!("{both_failed:#}");
+        assert!(
+            said.contains("the first failed") && said.contains("the second failed"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_secret_of_the_trial_or_of_the_account_in_a_text_is_found_without_being_named() {
+        let secret = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00";
+        let trial = Trial {
+            root: PathBuf::from("/work"),
+            project: "fvoci-smoke-0".to_owned(),
+            env_file: PathBuf::from("/work/smoke.env"),
+            env_names: Vec::new(),
+            base: "http://localhost:1".to_owned(),
+            secrets: vec![secret.to_owned()],
+            role_password: "unused".to_owned(),
+            images: crate::docker::images::Names::for_tests(),
+            mail: crate::docker::mail::Keys::for_tests(),
+            oidc: Credentials::for_tests(),
+        };
+        let found = holds_no_secret(&trial, "a log", &[], &format!("a line\nand {secret} in it"))
+            .expect_err("a secret of the trial");
+        assert!(
+            !format!("{found:#}").contains(secret),
+            "the secret is not named"
+        );
+        let password = "an-account-password-0123456789";
+        assert!(holds_no_secret(&trial, "a log", &[password], &format!("x {password} y")).is_err());
+        assert!(holds_no_secret(&trial, "a log", &[password], "nothing of them").is_ok());
     }
 }
