@@ -45,8 +45,10 @@ impl App {
         } else {
             let (owned_board, owned_batch, owned_user) =
                 (board_id.to_owned(), batch.clone(), user_id.to_owned());
+            // The store finds, under the board's lock, which next cards still go: one
+            // completed since stays, and so does its room.
             self.collab()
-                .remove(
+                .remove_some(
                     self,
                     Deletion::Blocks {
                         container_id: board_id.to_owned(),
@@ -58,6 +60,7 @@ impl App {
                             .revert_cards(&owned_board, &owned_batch, &owned_user)
                             .await?)
                     },
+                    |reverted| &reverted.deleted_next_ids,
                 )
                 .await?
         };
@@ -89,8 +92,9 @@ impl App {
     /// The next cards `batch` would take back as the board is now: each one a card of
     /// the batch names as the one it made (`recurredTo`), a live card of the board that
     /// is no template and has made none of its own. Only their documents are written
-    /// and let go before the store's transaction; one that stays (the store, under the
-    /// board's lock, finds otherwise) keeps its editors.
+    /// before the store's transaction, and only those of them the store did delete are
+    /// let go after it; one that stays (the store, under the board's lock, finds
+    /// otherwise) keeps its editors.
     async fn next_cards_taken_back(
         &self,
         board_id: &str,

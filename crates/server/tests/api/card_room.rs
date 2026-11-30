@@ -1,7 +1,8 @@
-//! The room of a board for cards (10000 that are no templates, `too_many_cards`), and
-//! cards set back in one request (`revertCards`).
+//! The room of a board for cards (10000 that are no templates, `too_many_cards`), the
+//! places cards may have (`order`), and cards set back in one request (`revertCards`).
 
-use fvoci_model::Card;
+use fvoci_model::{BlockPatch, CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS, Card};
+use fvoci_server::collab::DeletionStage;
 use fvoci_store::DbType;
 use fvoci_store::testing::db_type_of_the_tests;
 use reqwest::StatusCode;
@@ -9,7 +10,8 @@ use serde_json::{Value, json};
 
 use crate::card_recurrence::{DUE, STATUS, chores, weekly};
 use crate::cards::cards_path;
-use crate::common::{ApiResponse, Setup, TEST_WS, TestServer};
+use crate::common::{ApiResponse, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::rooms::Peer;
 
 /// Clones the card `seed_id` `count` times on its board, each with a number and a place
 /// of its own, as fast as the database copies rows.
@@ -215,5 +217,142 @@ async fn cards_are_set_back_in_one_request_with_the_next_card_taken_back() {
         .get(&format!("{TEST_WS}/cards/{next_id}"))
         .await
         .check_not_found();
+    th.teardown().await;
+}
+
+/// A place longer than a card may be stored with is refused, whoever sends it; one as
+/// long as it may be is taken, and the board still takes cards after it, at places as
+/// short as the server makes them: after the greatest place there is (all `z`) only a
+/// longer one, so the board is numbered anew.
+#[tokio::test]
+async fn a_place_too_long_is_refused_and_the_longest_leaves_room_after_it() {
+    let th = Setup::native().start().await.init_basic().await;
+    let client = &th.client;
+    let board_id = chores(client).await;
+    let cards = cards_path(&board_id);
+    let revert = format!("{TEST_WS}/boards/{board_id}/cards/batch-revert");
+    let too_long = format!("V{}", "x".repeat(CARD_ORDER_STORED_MAX_CHARS));
+    client
+        .post(&cards, &json!({"title": "too long", "order": too_long}))
+        .await
+        .check_bad_request();
+    let kept: Card = client
+        .post(&cards, &json!({"title": "kept"}))
+        .await
+        .created_json();
+    client
+        .post(
+            &revert,
+            &json!({"cards": [{"cardId": kept.id, "order": too_long}]}),
+        )
+        .await
+        .check_bad_request();
+
+    let longest = "z".repeat(CARD_ORDER_STORED_MAX_CHARS);
+    let reverted: Value = client
+        .post(
+            &revert,
+            &json!({"cards": [{"cardId": kept.id, "order": longest}]}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(reverted["cards"][0]["order"], json!(longest));
+    let mut previous = longest;
+    for title in ["after", "after that"] {
+        let after: Card = client
+            .post(&cards, &json!({"title": title}))
+            .await
+            .created_json();
+        assert!(
+            after.order.len() <= CARD_ORDER_MAX_CHARS,
+            "{title}: {}",
+            after.order
+        );
+        let kept_now: Card = client
+            .get(&format!("{TEST_WS}/cards/{}", kept.id))
+            .await
+            .ok_json();
+        assert!(kept_now.order < after.order, "{title} goes last");
+        assert!(
+            kept_now.order.len() <= CARD_ORDER_MAX_CHARS,
+            "numbered anew"
+        );
+        assert_ne!(after.order, previous);
+        previous = after.order;
+    }
+    th.teardown().await;
+}
+
+/// A next card that made a next card of its own while its document was written for
+/// the revert is kept by the store, and its room with it: whoever edits it goes on.
+#[tokio::test]
+async fn a_next_card_the_revert_keeps_keeps_its_room() {
+    let th = Setup::native().start().await.init_basic().await;
+    let client = &th.client;
+    let board_id = chores(client).await;
+    let cards = cards_path(&board_id);
+    let chore: Card = client
+        .post(
+            &cards,
+            &json!({"title": "chore", "recurrence": weekly(),
+                "properties": {STATUS: "todo", DUE: {"from": "2099-01-15"}}}),
+        )
+        .await
+        .created_json();
+    let completed: Value = client
+        .patch(
+            &format!("{TEST_WS}/cards/{}", chore.id),
+            &json!({"updatedProperties": {STATUS: "done"}}),
+        )
+        .await
+        .ok_json();
+    let next_id = completed["recurredTo"]
+        .as_str()
+        .expect("the next card")
+        .to_owned();
+    let mut editor = Peer::connect(client, 701).await;
+    editor.joined(TEST_WORKSPACE_ID, &next_id).await;
+    editor.write_acked("typed in the next card").await;
+
+    let (waiting, go) = th
+        .app
+        .collab()
+        .pause_next_deletion(DeletionStage::BeforeRemoving);
+    let reverting = tokio::spawn({
+        let (client, chore_id, next_id) = (client.clone(), chore.id.clone(), next_id.clone());
+        let revert = format!("{TEST_WS}/boards/{board_id}/cards/batch-revert");
+        async move {
+            client
+                .post(
+                    &revert,
+                    &json!({"cards": [{"cardId": chore_id,
+                        "updatedProperties": {STATUS: "todo"},
+                        "takeBackNext": {"nextId": next_id, "recurrence": weekly()}}]}),
+                )
+                .await
+        }
+    });
+    waiting.notified().await;
+    // The next card is completed in the meantime: it made one of its own.
+    let me = client.me().await.id;
+    let mut done = BlockPatch::default();
+    done.property_changes
+        .updated
+        .insert(STATUS.to_owned(), json!("done"));
+    th.app
+        .store()
+        .patch_block(&next_id, &done, &me)
+        .await
+        .expect("the next card completed");
+    go.notify_one();
+    let reverted: Value = reverting.await.expect("the revert").ok_json();
+    assert_eq!(reverted["deletedNextIds"], json!([]), "the next card stays");
+
+    editor.write_acked("still in its room").await;
+    assert_eq!(th.app.collab().room_members(&th.app, &next_id).await, 1);
+    client
+        .get(&format!("{TEST_WS}/cards/{next_id}"))
+        .await
+        .check_ok();
     th.teardown().await;
 }
