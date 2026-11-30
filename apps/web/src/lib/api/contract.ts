@@ -1615,7 +1615,8 @@ export interface paths {
          * The blocks of a shared board
          * @description Live blocks of the board, read with its read token as `getSharedContainer` is: one
          *     (`blockId`), a page of the comments or the attachments right below a block
-         *     (`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the
+         *     (`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage` of at
+         *     most 100: more is 400 with the `limit`), or the
          *     board's views (`type=view`). Any other request is refused (400), the sub-cards below
          *     a card too: the link reads no more than that at once, and the cards, sub-cards among
          *     them, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or
@@ -1653,7 +1654,8 @@ export interface paths {
          * What a gallery shows of the cards of a shared board
          * @description What `getBoardCardPreviews` gives of the board, read with its read token as
          *     `getSharedContainer` is; a wiki's or a course's token reads none (404). The text has
-         *     no mentions in it, and the image `getSharedFile` gives.
+         *     no mentions in it, and the image `getSharedFile` gives. Oldest first, all of them at
+         *     once.
          */
         get: operations["getSharedCardPreviews"];
         put?: never;
@@ -2864,6 +2866,8 @@ export interface paths {
          *     nothing else of the card. A card without either is left out. Oldest first, all of
          *     them at once: read from what was worked out of each body when it was stored, without
          *     reading a body.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
          */
         get: operations["getBoardCardPreviews"];
         put?: never;

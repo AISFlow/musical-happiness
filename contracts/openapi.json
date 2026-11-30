@@ -13194,7 +13194,7 @@
     },
     "/api/v1/shared/{containerId}/blocks": {
       "get": {
-        "description": "Live blocks of the board, read with its read token as `getSharedContainer` is: one\n(`blockId`), a page of the comments or the attachments right below a block\n(`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the\nboard's views (`type=view`). Any other request is refused (400), the sub-cards below\na card too: the link reads no more than that at once, and the cards, sub-cards among\nthem, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or\na course's token reads no blocks (404). No block names a\nuser: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in\na body, and so is each user that\nthe board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)\nname in a card's `fields.properties` and in the clauses of a view's `fields.filter`;\na list keeps its length, so how many people a card has still shows. A card's values\nof properties the board does not define are left out, and a view grouped by a person\nproperty keeps of `visibleGroups`, `hiddenGroups`, `collapsedGroups` and\n`groupCalculations` only the group of the cards without a value (`\"\"`). A reference\nin a body keeps its `id` if it names a card of this board, and has an empty one for\nanything else: of what is elsewhere in the workspace nothing is told, nor whether\nthere is anything. Oldest\nfirst; the blocks that one request made come in the order that request had them in.",
+        "description": "Live blocks of the board, read with its read token as `getSharedContainer` is: one\n(`blockId`), a page of the comments or the attachments right below a block\n(`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage` of at\nmost 100: more is 400 with the `limit`), or the\nboard's views (`type=view`). Any other request is refused (400), the sub-cards below\na card too: the link reads no more than that at once, and the cards, sub-cards among\nthem, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or\na course's token reads no blocks (404). No block names a\nuser: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in\na body, and so is each user that\nthe board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)\nname in a card's `fields.properties` and in the clauses of a view's `fields.filter`;\na list keeps its length, so how many people a card has still shows. A card's values\nof properties the board does not define are left out, and a view grouped by a person\nproperty keeps of `visibleGroups`, `hiddenGroups`, `collapsedGroups` and\n`groupCalculations` only the group of the cards without a value (`\"\"`). A reference\nin a body keeps its `id` if it names a card of this board, and has an empty one for\nanything else: of what is elsewhere in the workspace nothing is told, nor whether\nthere is anything. Oldest\nfirst; the blocks that one request made come in the order that request had them in.",
         "operationId": "getSharedBlocks",
         "parameters": [
           {
@@ -13302,7 +13302,7 @@
     },
     "/api/v1/shared/{containerId}/card-previews": {
       "get": {
-        "description": "What `getBoardCardPreviews` gives of the board, read with its read token as\n`getSharedContainer` is; a wiki's or a course's token reads none (404). The text has\nno mentions in it, and the image `getSharedFile` gives.",
+        "description": "What `getBoardCardPreviews` gives of the board, read with its read token as\n`getSharedContainer` is; a wiki's or a course's token reads none (404). The text has\nno mentions in it, and the image `getSharedFile` gives. Oldest first, all of them at\nonce.",
         "operationId": "getSharedCardPreviews",
         "parameters": [
           {
@@ -15784,7 +15784,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/card-previews": {
       "get": {
-        "description": "For whoever reads the board: of each card that is no template and whose body has an\nimage or text, what `getCards` with `preview=true` gives as its `preview` (the file of\nthe body's first image, which `getFile` gives, and the beginning of its text), and\nnothing else of the card. A card without either is left out. Oldest first, all of\nthem at once: read from what was worked out of each body when it was stored, without\nreading a body.",
+        "description": "For whoever reads the board: of each card that is no template and whose body has an\nimage or text, what `getCards` with `preview=true` gives as its `preview` (the file of\nthe body's first image, which `getFile` gives, and the beginning of its text), and\nnothing else of the card. A card without either is left out. Oldest first, all of\nthem at once: read from what was worked out of each body when it was stored, without\nreading a body.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getBoardCardPreviews",
         "parameters": [
           {
@@ -15834,7 +15834,8 @@
         "summary": "What a gallery shows of the cards of a board",
         "tags": [
           "cards"
-        ]
+        ],
+        "x-fvoci-api-token": "read"
       }
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/cards": {

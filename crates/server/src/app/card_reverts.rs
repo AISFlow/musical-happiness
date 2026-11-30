@@ -1,7 +1,10 @@
 //! Cards of a board set back as they were, all at once (`revertCards`): what an undo of
 //! a change of several cards sends, as one write in place of one request a card.
 
-use fvoci_model::{Block, BlockType, CardRevertBatch, RevertedCards};
+use std::collections::HashMap;
+
+use fvoci_model::{Block, BlockType, CardRevertBatch, RECURRED_TO_FIELD, RevertedCards};
+use serde_json::Value;
 
 use super::blocks::{ChangeAction, log_notification};
 use super::changes::Changes;
@@ -33,12 +36,7 @@ impl App {
     ) -> Result<RevertedCards, AppError> {
         let container = on.require(ContainerPermission::ManageCards, REVERT_CARDS_DENIED)?;
         let (board_id, user_id) = (on.container_id(), on.user_id());
-        let next_ids: Vec<String> = batch
-            .cards
-            .iter()
-            .filter_map(|item| item.take_back_next.as_ref())
-            .map(|take| take.next_id.clone())
-            .collect();
+        let next_ids = self.next_cards_taken_back(board_id, batch).await?;
         let reverted = if next_ids.is_empty() {
             let _structure = self.collab().changing_structure(self, board_id).await;
             self.store_telling(notification)
@@ -86,5 +84,53 @@ impl App {
             cards,
             deleted_next_ids: reverted.deleted_next_ids,
         })
+    }
+
+    /// The next cards `batch` would take back as the board is now: each one a card of
+    /// the batch names as the one it made (`recurredTo`), a live card of the board that
+    /// is no template and has made none of its own. Only their documents are written
+    /// and let go before the store's transaction; one that stays (the store, under the
+    /// board's lock, finds otherwise) keeps its editors.
+    async fn next_cards_taken_back(
+        &self,
+        board_id: &str,
+        batch: &CardRevertBatch,
+    ) -> Result<Vec<String>, AppError> {
+        let named: Vec<(&str, &str)> = batch
+            .cards
+            .iter()
+            .filter_map(|item| {
+                let take = item.take_back_next.as_ref()?;
+                Some((item.card_id.as_str(), take.next_id.as_str()))
+            })
+            .collect();
+        if named.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<String> = named
+            .iter()
+            .flat_map(|(card, next)| [(*card).to_owned(), (*next).to_owned()])
+            .collect();
+        let found: HashMap<String, Block> = self
+            .store()
+            .get_blocks_by_ids(&ids)
+            .await?
+            .into_iter()
+            .filter(|block| block.container_id == board_id && block.block_type == BlockType::Card)
+            .map(|block| (block.id.clone(), block))
+            .collect();
+        Ok(named
+            .into_iter()
+            .filter(|(card, next)| {
+                let names_it = found.get(*card).is_some_and(|card| {
+                    card.fields.get(RECURRED_TO_FIELD).and_then(Value::as_str) == Some(*next)
+                });
+                let goes = found.get(*next).is_some_and(|next| {
+                    !next.is_template() && !next.fields.contains_key(RECURRED_TO_FIELD)
+                });
+                names_it && goes
+            })
+            .map(|(_, next)| next.to_owned())
+            .collect())
     }
 }

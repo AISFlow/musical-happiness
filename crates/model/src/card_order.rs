@@ -210,7 +210,7 @@ mod tests {
         let high = format!("V{}2", "0".repeat(CARD_ORDER_MAX_CHARS));
         let others = [card("a", Some(&low), 1), card("b", Some(&high), 2)];
         let placing = place_cards_at(&others, 1, 1);
-        assert!(!placing.renumbered.is_empty());
+        assert_ne!(placing.renumbered, Vec::<(String, String)>::new());
         assert!(placing.orders[0].len() <= CARD_ORDER_MAX_CHARS);
     }
 
@@ -218,7 +218,7 @@ mod tests {
     fn cards_without_a_place_after_the_place_are_left_alone() {
         let others = [card("a", Some("V"), 1), card("b", None, 2)];
         let placing = place_cards_at(&others, 1, 2);
-        assert!(placing.renumbered.is_empty());
+        assert_eq!(placing.renumbered, Vec::<(String, String)>::new());
         assert!(ascending(&placing.orders));
         assert!(placing.orders[0].as_str() > "V");
     }

@@ -65,7 +65,7 @@ impl Store {
                 let Some(existing) = live.get(&item.card_id) else {
                     continue;
                 };
-                let repeats_again = take_back_next(
+                let repeats = take_back_next(
                     scope,
                     board_id,
                     existing,
@@ -75,7 +75,7 @@ impl Store {
                     &mut reverted,
                 )
                 .await?;
-                let patch = patch_of(item, repeats_again);
+                let patch = patch_of(item, repeats);
                 if patch != BlockPatch::default() {
                     patch_block(
                         scope,
@@ -155,9 +155,9 @@ async fn live_cards(
 }
 
 /// Takes back the next card `item` names, where it does: `existing` must name it as the
-/// card it made (`recurredTo`). Returns whether the card repeats again: its next card
-/// went to the trash now, or was gone already; not where it made a next card of its
-/// own since, which keeps the chain.
+/// card it made (`recurredTo`). Returns how the card repeats again, where it does: its
+/// next card went to the trash now, or was gone already; not where that card made a
+/// next card of its own since, which keeps the chain.
 async fn take_back_next(
     scope: &mut Scope<'_>,
     board_id: &str,
@@ -166,9 +166,9 @@ async fn take_back_next(
     index: usize,
     user_id: &str,
     reverted: &mut RevertedCardBlocks,
-) -> Result<bool, StoreError> {
+) -> Result<Option<Value>, StoreError> {
     let Some(take) = &item.take_back_next else {
-        return Ok(false);
+        return Ok(None);
     };
     let named = existing
         .fields
@@ -185,12 +185,16 @@ async fn take_back_next(
     }
     let next = blocks::find_block(scope, &take.next_id)
         .await?
-        .filter(|next| next.container_id == board_id && next.block_type == BlockType::Card);
+        .filter(|next| {
+            next.container_id == board_id
+                && next.block_type == BlockType::Card
+                && !next.is_template()
+        });
     let Some(next) = next else {
-        return Ok(true);
+        return Ok(Some(take.recurrence.to_value()));
     };
     if next.fields.contains_key(RECURRED_TO_FIELD) {
-        return Ok(false);
+        return Ok(None);
     }
     let unrepeated = BlockPatch {
         deleted_fields: vec![RECURRENCE_FIELD.to_owned()],
@@ -210,12 +214,12 @@ async fn take_back_next(
         .deleted
         .extend(trash::delete_block(scope, &next.id, user_id).await?);
     reverted.deleted_next_ids.push(next.id);
-    Ok(true)
+    Ok(Some(take.recurrence.to_value()))
 }
 
-/// The patch that sets `item` back: its values, and how it repeats where it repeats
+/// The patch that sets `item` back: its values, and how it `repeats` where it repeats
 /// again.
-fn patch_of(item: &CardRevertItem, repeats_again: bool) -> BlockPatch {
+fn patch_of(item: &CardRevertItem, repeats: Option<Value>) -> BlockPatch {
     let mut patch = BlockPatch {
         property_changes: PropertyChanges {
             updated: item.updated_properties.clone(),
@@ -223,10 +227,10 @@ fn patch_of(item: &CardRevertItem, repeats_again: bool) -> BlockPatch {
         },
         ..BlockPatch::default()
     };
-    if let Some(take) = item.take_back_next.as_ref().filter(|_| repeats_again) {
+    if let Some(recurrence) = repeats {
         patch
             .updated_fields
-            .insert(RECURRENCE_FIELD.to_owned(), take.recurrence.to_value());
+            .insert(RECURRENCE_FIELD.to_owned(), recurrence);
     }
     patch
 }

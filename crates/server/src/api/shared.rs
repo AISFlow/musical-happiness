@@ -348,7 +348,8 @@ async fn handle_get_shared_cards(
 ///
 /// What `getBoardCardPreviews` gives of the board, read with its read token as
 /// `getSharedContainer` is; a wiki's or a course's token reads none (404). The text has
-/// no mentions in it, and the image `getSharedFile` gives.
+/// no mentions in it, and the image `getSharedFile` gives. Oldest first, all of them at
+/// once.
 #[utoipa::path(
     get,
     path = "/shared/{containerId}/card-previews",

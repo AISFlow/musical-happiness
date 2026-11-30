@@ -1050,3 +1050,28 @@ fn references<'b>(node: &'b Value, named: &mut Vec<&'b str>) {
         references(child, named);
     }
 }
+
+/// The cards of each template file are in the order of the file, as the server spreads
+/// orders (`spread_view_orders`): the web's seeds are the same files, and its spread the
+/// same function.
+#[test]
+fn the_cards_of_the_template_files_are_spread_in_their_order() {
+    for template in template_files() {
+        let ordinary: Vec<&Value> = template["cards"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|card| card["fields"]["isTemplate"] != json!(true))
+            .collect();
+        let orders: Vec<&str> = ordinary
+            .iter()
+            .map(|card| card["fields"]["order"].as_str().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            orders,
+            fvoci_model::spread_view_orders(ordinary.len()),
+            "{}",
+            template["key"]
+        );
+    }
+}
