@@ -142,6 +142,8 @@ describe('the next card of a card that repeats, on a board', () => {
     calls.length = 0;
     await workspace.undoLast();
     expect(calls).toEqual([`revert ${nextId}`]);
+    // The server kept it: it stays on the board.
+    expect(board.card(nextId)).toBeDefined();
     const undone = board.card(card.id);
     expect(undone && cardProperty(undone, STATUS)).toBe('todo');
     expect(undone && cardRecurrence(undone)).toBeUndefined();

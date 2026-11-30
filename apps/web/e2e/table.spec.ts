@@ -1639,9 +1639,10 @@ test.describe('five hundred rows', () => {
         const started = performance.now();
         history.pushState(null, '', to);
         window.dispatchEvent(new PopStateEvent('popstate'));
-        const rows = (): number =>
-          document.querySelectorAll('[data-testid="table"] [data-kind="title"]').length;
-        while (rows() < 500) await new Promise((resolve) => setTimeout(resolve, 0));
+        // The table draws a window of its rows (table-window.ts): it is drawn once it counts them all.
+        const counted = (): number =>
+          Number(document.querySelector('[data-testid="table"]')?.getAttribute('aria-rowcount'));
+        while (!(counted() >= 503)) await new Promise((resolve) => setTimeout(resolve, 0));
         const drawn = performance.now();
         // Two frames: the rows are laid out and painted.
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -1649,7 +1650,8 @@ test.describe('five hundred rows', () => {
       },
       boardPath(target.board, target.view),
     );
-    await expect(cardRows(page)).toHaveCount(500);
+    // The headings, 500 rows, the row that adds one and the totals.
+    await expect(table(page)).toHaveAttribute('aria-rowcount', '503');
 
     const nodes = await table(page).evaluate((element) => element.querySelectorAll('*').length);
     const scroll = await table(page).evaluate(async (element) => {
@@ -1670,11 +1672,12 @@ test.describe('five hundred rows', () => {
         worst: frames.at(-1),
       };
     });
-    // One cell edited among five hundred rows.
+    // One cell edited among five hundred rows: one of those drawn, half way down them.
     const edit = await page.evaluate(async () => {
-      const cell = document.querySelector<HTMLElement>(
-        '[data-testid="table"] [data-nav-row]:nth-of-type(250) [data-kind="value"]',
+      const cells = document.querySelectorAll<HTMLElement>(
+        '[data-testid="table"] [data-nav-row][data-card] [data-kind="value"]',
       );
+      const cell = cells[Math.floor(cells.length / 2)];
       const started = performance.now();
       cell?.click();
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));

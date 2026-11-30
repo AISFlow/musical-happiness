@@ -2,10 +2,10 @@
 //! (`order`), and cards set back as they were (`revert_cards`).
 
 use fvoci_model::{
-    Block, BlockError, BlockPatch, BlockType, CARDS_PER_BOARD, CardMovesRequest,
-    CardPropertyDefinition, CardRevertBatch, CardRevertItem, Container, ContainerVisibility,
-    DoneWhen, DuplicateAs, PropertyColor, PropertyOption, PropertyType, Recurrence, TakeBackNext,
-    card_order_of, is_order, new_id,
+    Block, BlockError, BlockPatch, BlockType, CARD_ORDER_MAX_CHARS, CARDS_PER_BOARD,
+    CardMovesRequest, CardPropertyDefinition, CardRevertBatch, CardRevertItem, Container,
+    ContainerVisibility, DoneWhen, DuplicateAs, PropertyColor, PropertyOption, PropertyType,
+    Recurrence, TakeBackNext, card_order_of, is_order, new_id,
 };
 use fvoci_store::{DbType, StoreError};
 use serde_json::json;
@@ -402,5 +402,78 @@ async fn cards_set_back_take_their_values_places_and_next_cards_back() {
             Err(StoreError::Refused(_))
         ));
     }
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn cards_go_last_past_the_longest_place_and_a_place_between_them_numbers_the_board_anew() {
+    let test = common::setup().await;
+    let user = common::user(&test, "appender").await;
+    let board_id = a_board(&test, &user).await;
+    // The board's last place is as long as a place between two cards may be.
+    let longest = "z".repeat(CARD_ORDER_MAX_CHARS);
+    let mut chore = a_card(&board_id, "chore");
+    chore.fields.insert("order".to_owned(), json!(longest));
+    chore.fields.insert(
+        "properties".to_owned(),
+        json!({STATUS: TODO, DUE: {"from": "2027-01-15"}}),
+    );
+    chore.fields.insert(
+        "recurrence".to_owned(),
+        json!({"every": 1, "unit": "week", "anchor": "due"}),
+    );
+    test.insert_block(&mut chore, &user).await.expect("stored");
+    assert_eq!(
+        order_of(&chore),
+        longest,
+        "a new card keeps a place it comes with"
+    );
+
+    // A new card still goes last: above the greatest place there is only a longer one.
+    let after = card(&test, &board_id, "after", &user).await;
+    assert!(order_of(&after) > longest);
+
+    // So does the next card of one that repeats.
+    let mut done = BlockPatch::default();
+    done.property_changes
+        .updated
+        .insert(STATUS.to_owned(), json!(DONE));
+    let completed = test
+        .patch_block(&chore.id, &done, &user)
+        .await
+        .expect("completed");
+    let next_id = completed.fields["recurredTo"]
+        .as_str()
+        .expect("next")
+        .to_owned();
+    let next = test.get_block(&next_id).await.expect("the next card");
+    assert!(order_of(&next) > order_of(&after));
+
+    // A card that comes back from the trash keeps its place.
+    test.delete_block(&after.id, &user).await.expect("deleted");
+    let restored = test
+        .undelete_block(&after.id, &user)
+        .await
+        .expect("restored");
+    assert_eq!(order_of(&restored), order_of(&after));
+
+    // A copy between two of those places would be longer still: the board is numbered anew.
+    let copies = common::duplicate_card(&test, &board_id, &chore.id, &user, DuplicateAs::Copy)
+        .await
+        .expect("copied");
+    let mut places = Vec::new();
+    for id in [&chore.id, &copies[0].id, &after.id, &next_id] {
+        places.push(order_of(&test.get_block(id).await.expect("a card")));
+    }
+    assert!(
+        places.windows(2).all(|pair| pair[0] < pair[1]),
+        "chore, its copy, after, next: {places:?}"
+    );
+    assert!(
+        places
+            .iter()
+            .all(|place| place.len() <= CARD_ORDER_MAX_CHARS),
+        "{places:?}"
+    );
     test.teardown().await;
 }
