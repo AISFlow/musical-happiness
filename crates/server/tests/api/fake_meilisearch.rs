@@ -624,7 +624,9 @@ fn search(state: &State, name: &str, request: &Value) -> Response {
         request["highlightPreTag"].as_str().unwrap_or("<em>"),
         request["highlightPostTag"].as_str().unwrap_or("</em>"),
     );
-    let highlight = request["attributesToHighlight"].is_array();
+    let highlighted: Vec<&str> = request["attributesToHighlight"]
+        .as_array()
+        .map_or_default(|attributes| attributes.iter().filter_map(Value::as_str).collect());
     let mut found: Vec<&Value> = index
         .documents
         .values()
@@ -667,9 +669,16 @@ fn search(state: &State, name: &str, request: &Value) -> Response {
         )
         .map(|document| {
             let mut hit = json!({"id": document["id"], "digest": document["digest"]});
-            if highlight {
-                let body = document["body"].as_str().unwrap_or_default();
-                hit["_formatted"] = json!({"body": marked(body, &words, start, end)});
+            if !highlighted.is_empty() {
+                let mut formatted = serde_json::Map::new();
+                for attribute in &highlighted {
+                    let text = document[*attribute].as_str().unwrap_or_default();
+                    formatted.insert(
+                        (*attribute).to_owned(),
+                        json!(marked(text, &words, start, end)),
+                    );
+                }
+                hit["_formatted"] = Value::Object(formatted);
             }
             hit
         })

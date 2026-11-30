@@ -194,8 +194,9 @@ impl SearchSettings {
     /// no engine, if the address is not `https://host[:port]` (or plain `http` to a
     /// loopback address), if both ways of signing in are given or one of a user and a
     /// password is missing, if a user or a password is given for Meilisearch, if the
-    /// index has a name the search servers do not take, or if a key of the search
-    /// server is set without `search_url`.
+    /// index has a name the search servers do not take, if Meilisearch is given no key
+    /// at an address that is not a loopback one, or if a key of the search server is set
+    /// without `search_url`.
     pub fn server(&self) -> anyhow::Result<Option<SearchServer>> {
         let engine = SearchEngine::parse(&self.search_engine)?;
         if !self.enabled() {
@@ -217,10 +218,22 @@ impl SearchSettings {
         }
         let ca_file =
             (!self.search_ca_file.trim().is_empty()).then(|| self.search_ca_file.trim().to_owned());
+        let (url, loopback) = self.url()?;
+        let credentials = self.credentials(engine)?;
+        if engine == SearchEngine::Meilisearch
+            && credentials == SearchCredentials::None
+            && !loopback
+        {
+            bail!(
+                "search_api_key is not given for search_engine \"{MEILISEARCH}\": a \
+                 Meilisearch without a key is taken only on this machine, at a loopback \
+                 address such as 127.0.0.1"
+            );
+        }
         Ok(Some(SearchServer {
             engine,
-            url: self.url()?,
-            credentials: self.credentials(engine)?,
+            url,
+            credentials,
             index: self.index()?,
             ca_file,
         }))
@@ -228,8 +241,8 @@ impl SearchSettings {
 
     /// `search_url`, checked as `mail_api_endpoint` is: the requests carry the
     /// server's credentials and what cards and pages say, so plain `http` goes to a loopback
-    /// address only, written as one.
-    fn url(&self) -> anyhow::Result<String> {
+    /// address only, written as one. Returns it, and whether it is a loopback address.
+    fn url(&self) -> anyhow::Result<(String, bool)> {
         let refused = || {
             anyhow!(
                 "search_url must be https://host[:port] (http only to a loopback address \
@@ -237,7 +250,8 @@ impl SearchSettings {
             )
         };
         let url = reqwest::Url::parse(&self.search_url).map_err(|_| refused())?;
-        let plain_to_here = url.scheme() == "http" && loopback_address(&url).is_some();
+        let loopback = loopback_address(&url).is_some();
+        let plain_to_here = url.scheme() == "http" && loopback;
         if !(url.scheme() == "https" || plain_to_here)
             || url.path() != "/"
             || url.query().is_some()
@@ -248,7 +262,7 @@ impl SearchSettings {
         {
             return Err(refused());
         }
-        Ok(url.as_str().trim_end_matches('/').to_owned())
+        Ok((url.as_str().trim_end_matches('/').to_owned(), loopback))
     }
 
     fn credentials(&self, engine: SearchEngine) -> anyhow::Result<SearchCredentials> {
@@ -505,6 +519,7 @@ mod tests {
         let engine = |name: &str| {
             SearchSettings {
                 search_engine: name.to_owned(),
+                search_api_key: "secret-key".to_owned(),
                 ..settings("https://search.example.test")
             }
             .server()
@@ -557,6 +572,43 @@ mod tests {
             .map_err(|error| error.to_string())
         };
         assert_eq!(with("", "", ""), Ok(SearchCredentials::None));
+        // Without a key, a Meilisearch is taken at a loopback address only.
+        let at = |url: &str, api_key: &str| {
+            SearchSettings {
+                search_engine: "meilisearch".to_owned(),
+                search_api_key: api_key.to_owned(),
+                ..settings(url)
+            }
+            .server()
+            .map(|server| server.expect("a server").credentials)
+            .map_err(|error| error.to_string())
+        };
+        for loopback in [
+            "http://127.0.0.1:7700",
+            "http://[::1]:7700",
+            "https://127.0.0.1:7700",
+        ] {
+            assert_eq!(at(loopback, ""), Ok(SearchCredentials::None), "{loopback}");
+        }
+        for elsewhere in ["https://search.example.test", "https://203.0.113.7:7700"] {
+            let error = at(elsewhere, "").expect_err(elsewhere);
+            assert!(error.contains("search_api_key"), "{error}");
+            assert!(error.contains("loopback"), "{error}");
+            assert_eq!(
+                at(elsewhere, "secret-key"),
+                Ok(SearchCredentials::Bearer("secret-key".to_owned())),
+                "{elsewhere}"
+            );
+        }
+        // OpenSearch and Elasticsearch are as they were: no key and no user is taken.
+        assert_eq!(
+            settings("https://search.example.test")
+                .server()
+                .expect("checked")
+                .expect("a server")
+                .credentials,
+            SearchCredentials::None
+        );
         assert_eq!(
             with("", "", "secret-key"),
             Ok(SearchCredentials::Bearer("secret-key".to_owned()))

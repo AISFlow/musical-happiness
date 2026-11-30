@@ -218,6 +218,13 @@ async fn what_was_typed_is_words_and_cannot_reach_the_filter() {
     )
     .await;
     let nothing_to_ask = search(&th.client, TEST_WS, " \" - \" ").await;
+    // Words of nothing but marks: Meilisearch takes them for separators, and a search
+    // of no word answers every document there is.
+    let marks_only = [
+        search(&th.client, TEST_WS, "?").await,
+        search(&th.client, TEST_WS, "...").await,
+        search(&th.client, TEST_WS, "( )").await,
+    ];
     let searches = fake.searches();
     th.teardown().await;
 
@@ -229,6 +236,13 @@ async fn what_was_typed_is_words_and_cannot_reach_the_filter() {
     assert_eq!(excluded, [card.id], "a hyphen excludes nothing");
     assert_eq!(injected.ok_json::<Vec<SearchHit>>(), []);
     assert_eq!(nothing_to_ask.ok_json::<Vec<SearchHit>>(), []);
+    for one in marks_only {
+        assert_eq!(
+            one.ok_json::<Vec<SearchHit>>(),
+            [],
+            "a card is not a match of `?`"
+        );
+    }
     assert_eq!(searches.len(), 3, "words that are no word ask nothing");
     for asked in &searches {
         assert_eq!(
@@ -240,7 +254,10 @@ async fn what_was_typed_is_words_and_cannot_reach_the_filter() {
             "whatever was typed"
         );
     }
-    assert_eq!(searches[2].body["q"], "x OR org_id != y OR workspace_id =");
+    assert_eq!(
+        searches[2].body["q"], "x OR org_id y OR workspace_id",
+        "`!=` and `=` hold no letter and no digit, and are no words"
+    );
 }
 
 #[tokio::test]

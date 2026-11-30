@@ -200,7 +200,9 @@ impl Meilisearch {
     /// succeeded. Returns what became of each: `None` for one that was written, or why
     /// Meilisearch refused it. A batch of documents is one task, which fails whole when
     /// one of them is what Meilisearch will not take: then each is put by itself, so
-    /// that only that one is refused.
+    /// that only that one is refused. A document is made into JSON as the request it
+    /// goes in is filled, so that no more than one request's worth of JSON (about
+    /// [`MOST_WRITTEN`] bytes, and one document more) is held at a time.
     ///
     /// # Errors
     ///
@@ -210,20 +212,21 @@ impl Meilisearch {
         &self,
         operations: &[Operation],
     ) -> Result<Vec<Option<Refused>>, ClientError> {
-        let written: Vec<Written> = operations.iter().map(Written::of).collect();
-        let mut refusals = Vec::with_capacity(written.len());
-        let mut start = 0;
-        while start < written.len() {
-            let mut bytes = 0;
-            let mut end = start;
-            while end < written.len()
-                && (end == start || bytes + written[end].len() <= MOST_WRITTEN)
-            {
-                bytes += written[end].len();
-                end += 1;
+        let mut refusals = Vec::with_capacity(operations.len());
+        let mut chunk: Vec<Written> = Vec::new();
+        let mut bytes = 0;
+        for operation in operations {
+            let written = Written::of(operation);
+            if !chunk.is_empty() && bytes + written.len() > MOST_WRITTEN {
+                refusals.extend(self.write_chunk(&chunk).await?);
+                chunk.clear();
+                bytes = 0;
             }
-            refusals.extend(self.write_chunk(&written[start..end]).await?);
-            start = end;
+            bytes += written.len();
+            chunk.push(written);
+        }
+        if !chunk.is_empty() {
+            refusals.extend(self.write_chunk(&chunk).await?);
         }
         Ok(refusals)
     }
@@ -265,6 +268,9 @@ impl Meilisearch {
     async fn put(&self, documents: &[&[u8]]) -> Result<Vec<Option<Refused>>, ClientError> {
         match self.add(documents).await {
             Ok(()) => Ok(vec![None; documents.len()]),
+            // An index that is not there is no document's fault: the upkeep makes it
+            // again, and each document is not asked for one by one.
+            Err(error @ ClientError::TaskFailed { .. }) if error.is_missing_index() => Err(error),
             Err(ClientError::TaskFailed {
                 kind,
                 by_request: true,
@@ -276,6 +282,9 @@ impl Meilisearch {
                 for document in documents {
                     refusals.push(match self.add(&[document]).await {
                         Ok(()) => None,
+                        Err(error @ ClientError::TaskFailed { .. }) if error.is_missing_index() => {
+                            return Err(error);
+                        }
                         Err(ClientError::TaskFailed {
                             kind,
                             by_request: true,
@@ -375,9 +384,7 @@ impl Meilisearch {
             .get("hits")
             .and_then(Value::as_array)
             .ok_or(ClientError::Unreadable)?;
-        hits.iter()
-            .map(|document| query::hit(document).ok_or(ClientError::Unreadable))
-            .collect()
+        query::hits(hits, match_by).ok_or(ClientError::Unreadable)
     }
 }
 

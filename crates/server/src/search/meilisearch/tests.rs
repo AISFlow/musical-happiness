@@ -461,6 +461,108 @@ async fn a_task_that_failed_for_the_search_server_and_not_for_a_document_refuses
 }
 
 #[tokio::test]
+async fn an_index_that_is_not_there_is_no_document_refused_and_none_is_put_by_itself() {
+    let fake = Fake::start(Outcome::Fails {
+        code: "index_not_found",
+        when: None,
+    })
+    .await;
+    let backend = fake.backend("");
+    let lost = ClientError::TaskFailed {
+        kind: "index_not_found".to_owned(),
+        by_request: true,
+    };
+    assert!(lost.is_missing_index());
+    // A document by itself, and a batch: the whole call fails, and it is the upkeep's
+    // to make the index again; a batch is not put again one by one.
+    assert_eq!(backend.write(&puts(&["하나"])).await, Err(lost.clone()));
+    assert_eq!(
+        backend.write(&puts(&["하나", "둘", "셋"])).await,
+        Err(lost.clone())
+    );
+    assert_eq!(
+        fake.bodies_at("/indexes/fvoci/documents").len(),
+        2,
+        "one task for each call, and none for each document"
+    );
+    // Where only a document put by itself is found to have no index to go to (the
+    // batch failed for a document, and the index was removed before the next task).
+    *fake.outcome.lock().expect("the outcome") = Outcome::Fails {
+        code: "index_not_found",
+        when: Some("poison"),
+    };
+    assert_eq!(
+        backend.write(&puts(&["하나", "poison"])).await,
+        Err(lost),
+        "no refusal of a document for what is the index's"
+    );
+}
+
+/// A card whose body is about `bytes` bytes of short words.
+fn big(id: &str, bytes: usize) -> Operation {
+    Operation::Put {
+        document: SearchDocument {
+            text: "word ".repeat(bytes / 5),
+            ..document(id, "큰 카드")
+        },
+        version: Versions::default().next(),
+    }
+}
+
+#[tokio::test]
+async fn documents_are_made_into_requests_of_about_the_most_written_in_their_order() {
+    let fake = Fake::start(Outcome::Succeeds).await;
+    let operations = [
+        big("c0", 7_000_000),
+        big("c1", 7_000_000),
+        big("c2", 7_000_000),
+        Operation::Remove {
+            id: "gone".to_owned(),
+            version: Versions::default().next(),
+        },
+    ];
+    let refusals = fake.backend("").write(&operations).await.expect("written");
+    assert_eq!(refusals, vec![None; 4]);
+    let ids = |path: &str| -> Vec<Vec<String>> {
+        fake.bodies_at(path)
+            .iter()
+            .map(|request| {
+                request
+                    .as_array()
+                    .expect("a list")
+                    .iter()
+                    .map(|document| match document {
+                        Value::String(id) => id.clone(),
+                        document => document["id"].as_str().expect("an id").to_owned(),
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    assert_eq!(
+        ids("/indexes/fvoci/documents"),
+        [vec!["c0", "c1"], vec!["c2"]],
+        "two documents fill a request, and the third goes in the next"
+    );
+    assert_eq!(ids("/indexes/fvoci/documents/delete-batch"), [vec!["gone"]]);
+    let order: Vec<String> = fake
+        .requests()
+        .into_iter()
+        .filter(|(method, path)| method == "POST" && path.starts_with("/indexes/fvoci/documents"))
+        .map(|(_, path)| path)
+        .collect();
+    assert_eq!(
+        order,
+        [
+            "/indexes/fvoci/documents",
+            "/indexes/fvoci/documents",
+            "/indexes/fvoci/documents/delete-batch"
+        ],
+        "a removal after the puts it was asked after"
+    );
+}
+
+#[tokio::test]
 async fn puts_and_removals_keep_their_order_and_a_removal_is_a_batch_of_identifiers() {
     let fake = Fake::start(Outcome::Succeeds).await;
     let version = Versions::default().next();
@@ -599,15 +701,22 @@ async fn a_search_answers_hits_and_a_missing_index_is_a_refusal_that_says_so() {
         json!({"hits": [
             {"id": "c1", "digest": "d1", "_formatted": {"body": format!("a {MATCH_START}환불{MATCH_END}")}},
             {"id": "c2", "digest": "d2"},
-        ], "estimatedTotalHits": 2}),
+            {"id": "c3", "digest": "d3", "_formatted": {"title": format!("{MATCH_START}환불{MATCH_END}"), "body": "본문"}},
+            {"id": "c4", "digest": "d4", "_formatted": {"title": "제목", "body": "본문"}},
+        ], "estimatedTotalHits": 4}),
     );
     let hits = asked().await.expect("found");
     assert_eq!(
         hits.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(),
-        ["c1", "c2"]
+        ["c1", "c3"],
+        "a document with no mark in its title or body is not one the words found"
     );
     assert_eq!(hits[0].snippet.len(), 2);
-    assert_eq!(hits[1].snippet, Vec::new());
+    assert_eq!(
+        hits[1].snippet.len(),
+        1,
+        "the body, with nothing of it marked"
+    );
     fake.answer(
         "POST",
         "/indexes/fvoci/search",
@@ -622,7 +731,7 @@ async fn a_search_answers_hits_and_a_missing_index_is_a_refusal_that_says_so() {
     let none = backend
         .search(
             &scope,
-            MatchBy::Text(" \"-\" "),
+            MatchBy::Text(" \"-\" ? ... "),
             0,
             10,
             Duration::from_secs(2),

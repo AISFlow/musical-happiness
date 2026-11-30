@@ -111,7 +111,7 @@ enum Expect {
 }
 
 /// The questions: what is typed, what it is to find, and what it tries.
-const QUESTIONS: [(&str, Expect, &str); 32] = [
+const QUESTIONS: [(&str, Expect, &str); 34] = [
     (
         "환불 규정",
         Expect::Required("고객 응대 안내"),
@@ -216,6 +216,12 @@ const QUESTIONS: [(&str, Expect, &str); 32] = [
     ),
     ("환급", Expect::Nothing, "글자가 비슷한 다른 낱말"),
     ("배", Expect::Nothing, "낱말의 첫 글자"),
+    (
+        "?",
+        Expect::Nothing,
+        "낱말 없이 부호뿐: 낱말이 없는 질의는 모든 문서를 돌려주면 안 된다",
+    ),
+    ("...", Expect::Nothing, "낱말 없이 부호뿐(여럿)"),
 ];
 
 fn env(name: &str) -> Option<String> {
