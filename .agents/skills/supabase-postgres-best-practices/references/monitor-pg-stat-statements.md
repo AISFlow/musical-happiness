@@ -19,7 +19,11 @@ pg_stat_statements tracks execution statistics for all queries, helping identify
 **Correct (enable and query pg_stat_statements):**
 
 ```sql
--- Enable the extension
+-- The module must be loaded at server start before the extension is any use
+-- (skip this where `show shared_preload_libraries` already lists it):
+--   shared_preload_libraries = 'pg_stat_statements'   (postgresql.conf, or -c)
+--   compute_query_id = auto                            (the default; not off)
+-- then restart the server, and in each database to be looked at:
 create extension if not exists pg_stat_statements;
 
 -- Find slowest queries by total time

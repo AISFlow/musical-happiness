@@ -28,17 +28,23 @@ alter table orders enable row level security;
 -- Create policy for users to see only their orders
 create policy orders_user_policy on orders
   for all
-  using (user_id = current_setting('app.current_user_id')::bigint);
+  -- NULLIF: once a local setting ends, the setting reads '' rather than nothing
+  using (user_id = (select nullif(current_setting('app.current_user_id', true), ''))::bigint);
 
 -- Force RLS even for table owners
 alter table orders force row level security;
 
--- Set user context and query
-set app.current_user_id = '123';
+-- Set user context and query: for this transaction only, at the start of every
+-- request, so that a pooled connection never keeps the last request's user
+begin;
+select set_config('app.current_user_id', '123', true);  -- like SET LOCAL
 select * from orders;  -- Only returns orders for user 123
+commit;
 ```
 
-Policy for authenticated role:
+A setting is no proof of who the caller is: any role that runs SQL can set it. Such a policy holds only where no untrusted caller runs SQL of its own (the server alone connects, and binds every value), or where the identity comes from something the caller cannot change, as `auth.uid()` below. fvoci's policy, `org_wall`, works this way with `fvoci.org`, which only its store sets, per transaction.
+
+Policy for authenticated role (Supabase, whose `auth.uid()` reads the verified JWT):
 
 ```sql
 create policy orders_user_policy on orders

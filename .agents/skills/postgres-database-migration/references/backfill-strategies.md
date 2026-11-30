@@ -5,11 +5,11 @@ Backfilling (updating existing rows to populate a new column) on large tables mu
 ## Batch by Primary Key
 
 ```sql
--- Backfill in chunks of 10,000 rows
--- Run this repeatedly until 0 rows affected
+-- Backfill in chunks of 10,000 rows, each its own transaction.
+-- A row whose source is NULL stays NULL: leave it out, or it is picked again forever.
 WITH batch AS (
     SELECT id FROM orders
-    WHERE amount_new IS NULL
+    WHERE amount_new IS NULL AND amount IS NOT NULL
     ORDER BY id
     LIMIT 10000
     FOR UPDATE SKIP LOCKED
@@ -17,6 +17,14 @@ WITH batch AS (
 UPDATE orders
 SET amount_new = amount::NUMERIC(12,2)
 WHERE id IN (SELECT id FROM batch);
+```
+
+`SKIP LOCKED` passes over the rows another transaction holds, so a batch of 0 rows does not mean the backfill is done: the last rows may only have been locked. After a batch of 0, look without skipping, and run more batches (after a pause) while it finds a row:
+
+```sql
+SELECT EXISTS (
+    SELECT 1 FROM orders WHERE amount_new IS NULL AND amount IS NOT NULL
+) AS rows_left;
 ```
 
 ## Batch with Progress Tracking
@@ -33,26 +41,31 @@ CREATE TABLE migration_progress (
 
 INSERT INTO migration_progress (migration_name) VALUES ('backfill_amount_new');
 
--- Run in a loop (from application code or script):
+-- Run outside any transaction block (a DO block commits between batches only
+-- when it is not inside one). Each batch takes the next ids that exist, so a
+-- gap in the ids, or a range of rows already done, does not end the loop early.
 DO $$
 DECLARE
     v_batch_size CONSTANT INTEGER := 10000;
     v_last_id BIGINT;
+    v_next_id BIGINT;
     v_rows INTEGER;
 BEGIN
     SELECT last_processed_id INTO v_last_id
     FROM migration_progress WHERE migration_name = 'backfill_amount_new';
 
     LOOP
+        SELECT max(id) INTO v_next_id
+        FROM (SELECT id FROM orders WHERE id > v_last_id ORDER BY id LIMIT v_batch_size) AS ids;
+        EXIT WHEN v_next_id IS NULL;  -- no row after the last one done
+
         UPDATE orders
         SET amount_new = amount::NUMERIC(12,2)
-        WHERE id > v_last_id AND id <= v_last_id + v_batch_size
-          AND amount_new IS NULL;
+        WHERE id > v_last_id AND id <= v_next_id
+          AND amount_new IS NULL AND amount IS NOT NULL;
 
         GET DIAGNOSTICS v_rows = ROW_COUNT;
-        EXIT WHEN v_rows = 0;
-
-        v_last_id := v_last_id + v_batch_size;
+        v_last_id := v_next_id;
 
         UPDATE migration_progress
         SET last_processed_id = v_last_id,

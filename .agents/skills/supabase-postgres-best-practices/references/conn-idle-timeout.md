@@ -39,8 +39,10 @@ For pooled connections, configure at the pooler level:
 
 ```ini
 # pgbouncer.ini
-server_idle_timeout = 60
-client_idle_timeout = 300
+server_idle_timeout = 60   # closes server connections idle in the pool
+client_idle_timeout = 300  # closes the CLIENT's connection, see below
 ```
+
+`client_idle_timeout` is not a way to reclaim idle server connections: it closes a client connection that sent nothing for that long, even one in the middle of a transaction, which is then rolled back. PgBouncer's documentation keeps it for network problems: set it above the lifetime the application's own pool gives its connections, and check the workload (long batch jobs, transactions that wait on users) and the client pool's settings before setting it at all.
 
 Reference: [Connection Timeouts](https://www.postgresql.org/docs/current/runtime-config-client.html#GUC-IDLE-IN-TRANSACTION-SESSION-TIMEOUT)

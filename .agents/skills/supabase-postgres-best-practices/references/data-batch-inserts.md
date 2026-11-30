@@ -35,7 +35,7 @@ insert into events (user_id, action) values
 -- One round trip for 1000 rows
 ```
 
-For large imports, use COPY:
+For large imports into a table without row-level security, use COPY. A table with row-level security refuses `COPY FROM` for a role its policies hold: there, insert in multi-row batches as above. (In fvoci that is every table behind `org_wall`, for the `fvoci` role, which has `NOBYPASSRLS`.)
 
 ```sql
 -- COPY is fastest for bulk loading

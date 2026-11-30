@@ -24,7 +24,9 @@ select email, name, created_at from users where email = 'user@example.com';
 -- Include non-searchable columns in the index
 create index users_email_idx on users (email) include (name, created_at);
 
--- All columns served from index, no table access needed
+-- All columns served from the index: an index-only scan, which still reads the
+-- table for each page the visibility map does not mark all-visible (VACUUM keeps
+-- it up to date; see "Heap Fetches" in EXPLAIN ANALYZE)
 select email, name, created_at from users where email = 'user@example.com';
 ```
 

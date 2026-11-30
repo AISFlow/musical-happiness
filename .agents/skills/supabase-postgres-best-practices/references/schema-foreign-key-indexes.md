@@ -44,16 +44,22 @@ delete from customers where id = 123;          -- Uses index, fast cascade
 Find missing FK indexes:
 
 ```sql
-select
-  conrelid::regclass as table_name,
-  a.attname as fk_column
+-- A key is served by an index whose first key columns are the key's columns, in any
+-- order: not by a column further along, nor an INCLUDE column, nor an index that is
+-- partial, invalid (a failed CONCURRENTLY build) or not live.
+select c.conrelid::regclass as table_name, c.conname as foreign_key
 from pg_constraint c
-join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
 where c.contype = 'f'
   and not exists (
     select 1 from pg_index i
-    where i.indrelid = c.conrelid and a.attnum = any(i.indkey)
+    where i.indrelid = c.conrelid
+      and i.indisvalid and i.indislive
+      and i.indpred is null
+      and (i.indkey::int2[])[0:cardinality(c.conkey) - 1] @> c.conkey
+      and cardinality(c.conkey) <= i.indnkeyatts
   );
 ```
+
+(fvoci's `crates/store/tests/store/foreign_key_indexes.rs` holds every key of both databases to this, and counts a partial index whose condition is that a key column is not null, and an index that begins with the key's columns that alone name one parent row.)
 
 Reference: [Foreign Keys](https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-FK)

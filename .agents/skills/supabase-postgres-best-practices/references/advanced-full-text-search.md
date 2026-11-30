@@ -7,12 +7,12 @@ tags: full-text-search, tsvector, gin, search
 
 ## Use tsvector for Full-Text Search
 
-LIKE with wildcards can't use indexes. Full-text search with tsvector is orders of magnitude faster.
+A `LIKE` with a leading wildcard (`'%term%'`) can use no B-tree index. A prefix pattern (`'term%'`) can, with a `text_pattern_ops` index or under the C collation, and a `pg_trgm` GIN or GiST index serves `'%term%'` too. To search for words, full-text search with tsvector is orders of magnitude faster, and ranks what it finds.
 
 **Incorrect (LIKE pattern matching):**
 
 ```sql
--- Cannot use index, scans all rows
+-- A leading wildcard: no B-tree index helps, every row is scanned
 select * from articles where content like '%postgresql%';
 
 -- Case-insensitive makes it worse
@@ -42,14 +42,17 @@ order by rank desc;
 Search multiple terms:
 
 ```sql
+-- Name the configuration of the indexed tsvector ('english' above); without it
+-- the query takes the session's default_text_search_config, and may not match.
+
 -- AND: both terms required
-to_tsquery('postgresql & performance')
+to_tsquery('english', 'postgresql & performance')
 
 -- OR: either term
-to_tsquery('postgresql | mysql')
+to_tsquery('english', 'postgresql | mysql')
 
 -- Prefix matching
-to_tsquery('post:*')
+to_tsquery('english', 'post:*')
 ```
 
 Reference: [Full Text Search](https://supabase.com/docs/guides/database/full-text-search)

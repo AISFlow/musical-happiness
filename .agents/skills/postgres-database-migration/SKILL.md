@@ -16,11 +16,21 @@ description: |
   **Keywords:** migration, schema change, ALTER TABLE, add column, drop column, rename column, change type, zero downtime, lock, AccessExclusiveLock, concurrent index, forking, rollback, backfill, deploy
 
   Covers: lock-level reference for every common DDL operation, safe migration patterns, fork-based testing, zero-downtime column changes, index creation, constraint addition, backfill strategies, pre/post-migration validation, and rollback planning.
+license: Apache-2.0
 ---
 
 # PostgreSQL Database Migrations
 
 A schema migration that works on an empty dev database can fail, lock, or corrupt data on a production table with millions of rows. This guide covers how to assess risk, test against real data, and execute migrations safely.
+
+## In fvoci
+
+This repository's migrations are sqlx's (`crates/store/src/schema/steps.rs`): forward only, each file applied in one transaction, by `fvoci-server --migrate` under the server's lock while no server serves the database. What follows from that comes before this guide:
+
+- A migration file holds no `CREATE INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY` (neither runs in a transaction), no `COMMIT` between batches, and no down or rollback script: a mistake is undone by the next migration, and the "Rollback Planning" and "Transaction Strategy" sections below are for work an operator does by hand, not for a file.
+- A migration that has been released is never edited: its checksum is recorded, and a database whose record differs is refused.
+- The online patterns of this guide (`NOT VALID` then `VALIDATE`, a backfill in batches, `CONCURRENTLY`) are for a table too large to change in one transaction while the server is stopped: there they become several migrations, each one transaction, or an operator's step outside them.
+- Every change is written twice, for PostgreSQL (`schema/postgres/`) and SQLite (`schema/sqlite/`, `STRICT` tables), and keeps what the store's tests hold: the same tables, columns and indexes, `org_wall` on each table of `ORG_TABLES`, keys between an organization's tables that begin with `org_id`, and an index for every foreign key.
 
 ## DDL Lock Reference
 
@@ -40,8 +50,9 @@ These complete in milliseconds regardless of table size. They only hold a brief 
 | `DROP INDEX CONCURRENTLY` | `ShareUpdateExclusiveLock` | **Non-blocking.** Waits for queries using the index to finish, then drops. No table-level exclusive lock. |
 | `RENAME COLUMN` | `AccessExclusiveLock` (brief) | Metadata change only. Fast. |
 | `RENAME TABLE` | `AccessExclusiveLock` (brief) | Metadata change only. Fast. |
-| `ADD CONSTRAINT ... NOT VALID` | `ShareUpdateExclusiveLock` | Adds constraint for new rows only. Does not scan existing data. |
-| `VALIDATE CONSTRAINT` | `ShareUpdateExclusiveLock` | Scans existing rows but allows concurrent reads and writes. |
+| `ADD CONSTRAINT ... CHECK (...) NOT VALID` | `AccessExclusiveLock` (brief) | Checks new and updated rows only. Does not scan existing data, but waits for every transaction on the table. |
+| `ADD CONSTRAINT ... FOREIGN KEY ... NOT VALID` | `ShareRowExclusiveLock` (brief), on the table and the referenced table | Checks new and updated rows only. Blocks writes to both tables while it is taken. |
+| `VALIDATE CONSTRAINT` | `ShareUpdateExclusiveLock` (and `RowShareLock` on a foreign key's referenced table) | Scans existing rows but allows concurrent reads and writes. |
 | `CREATE/DROP TRIGGER` | `ShareRowExclusiveLock` | Brief catalog update. |
 
 ### Slow or Blocking Operations
@@ -50,7 +61,7 @@ These rewrite the table or scan all rows. On large tables, they can lock out all
 
 | Operation | Lock Level | Why It's Slow |
 |-----------|-----------|---------------|
-| `ADD COLUMN ... DEFAULT x` (volatile, e.g. `now()`, `gen_random_uuid()`) | `AccessExclusiveLock` | Full table rewrite. Every row gets the computed value. |
+| `ADD COLUMN ... DEFAULT x` (volatile, e.g. `clock_timestamp()`, `random()`, `gen_random_uuid()`) | `AccessExclusiveLock` | Full table rewrite. Every row gets the computed value. (`now()` is stable, not volatile: it is evaluated once, stored in the catalog, and every existing row gets the time of the `ALTER`.) |
 | `ALTER COLUMN TYPE` (most type changes) | `AccessExclusiveLock` | Full table rewrite to convert stored data. |
 | `SET NOT NULL` (PG < 12, or without existing CHECK) | `AccessExclusiveLock` | Full table scan to verify no NULLs. See safe pattern below. |
 | `ADD CONSTRAINT ... CHECK/UNIQUE/FK` (validated) | `AccessExclusiveLock` or `ShareRowExclusiveLock` | Scans all rows to verify, blocks writes. |
@@ -72,12 +83,15 @@ ALTER TABLE orders ADD COLUMN tracking_number TEXT;
 ALTER TABLE orders ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;
 
 -- UNSAFE: column with volatile default — full table rewrite
--- DON'T: ALTER TABLE orders ADD COLUMN created_at TIMESTAMPTZ DEFAULT now();
--- DO: add nullable, then backfill, then set default + NOT NULL
-ALTER TABLE orders ADD COLUMN created_at TIMESTAMPTZ;
--- Backfill in batches (see Backfill section)
-ALTER TABLE orders ALTER COLUMN created_at SET DEFAULT now();
-ALTER TABLE orders ALTER COLUMN created_at SET NOT NULL;  -- only if PG12+ or CHECK exists
+-- DON'T: ALTER TABLE orders ADD COLUMN public_id UUID NOT NULL DEFAULT gen_random_uuid();
+-- DO: add nullable, set the default for new rows, backfill, then prove and set NOT NULL
+ALTER TABLE orders ADD COLUMN public_id UUID;
+ALTER TABLE orders ALTER COLUMN public_id SET DEFAULT gen_random_uuid();  -- new rows only
+-- Backfill the existing rows in batches (see Backfill section)
+ALTER TABLE orders ADD CONSTRAINT orders_public_id_nn CHECK (public_id IS NOT NULL) NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_public_id_nn;  -- scans, allows reads and writes
+ALTER TABLE orders ALTER COLUMN public_id SET NOT NULL;  -- PG12+: the valid CHECK skips the scan
+ALTER TABLE orders DROP CONSTRAINT orders_public_id_nn;
 ```
 
 ### Drop a Column
@@ -118,13 +132,29 @@ Most type changes rewrite the entire table. Safe alternatives:
 -- SAFE: use a new column + backfill
 ALTER TABLE orders ADD COLUMN amount_new NUMERIC(12,2);
 
+-- Keep it in step with writes made meanwhile, before the backfill starts
+-- (or have the application write both columns):
+CREATE FUNCTION orders_amount_sync() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.amount_new := NEW.amount;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER orders_amount_sync BEFORE INSERT OR UPDATE OF amount ON orders
+    FOR EACH ROW EXECUTE FUNCTION orders_amount_sync();
+
 -- Backfill in batches (see Backfill section below)
-UPDATE orders SET amount_new = amount WHERE id BETWEEN 1 AND 10000;
+UPDATE orders SET amount_new = amount
+WHERE id BETWEEN 1 AND 10000 AND amount_new IS DISTINCT FROM amount;
 -- ... continue in batches ...
 
--- Swap columns
+-- Check that nothing differs, then swap in one short transaction
+SELECT count(*) FROM orders WHERE amount_new IS DISTINCT FROM amount::NUMERIC(12,2);  -- expect 0
+BEGIN;
+DROP TRIGGER orders_amount_sync ON orders;
 ALTER TABLE orders DROP COLUMN amount;
 ALTER TABLE orders RENAME COLUMN amount_new TO amount;
+COMMIT;
+DROP FUNCTION orders_amount_sync();
 ```
 
 **Exception:** Some casts don't require a rewrite and are fast:
@@ -140,9 +170,9 @@ ALTER TABLE orders RENAME COLUMN amount_new TO amount;
 ### Add a NOT NULL Constraint
 
 ```sql
--- PG 18+: simplified two-step pattern
-ALTER TABLE orders ALTER COLUMN order_status SET NOT NULL NOT VALID;
-ALTER TABLE orders VALIDATE NOT NULL ON order_status;
+-- PG 18+: a NOT NULL constraint of its own, added NOT VALID, then validated
+ALTER TABLE orders ADD CONSTRAINT orders_status_not_null NOT NULL order_status NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_status_not_null;
 
 -- PG 12–17: fast if a valid CHECK constraint already exists
 -- Step 1: add CHECK (non-blocking scan)
@@ -297,8 +327,10 @@ BEGIN;
 
 ALTER TABLE orders ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN tags TEXT[] NOT NULL DEFAULT '{}';
-CREATE INDEX ON orders USING GIN (tags);
 ALTER TABLE orders DROP COLUMN old_priority;
+-- No index build here: it would hold the AccessExclusiveLock above for its
+-- whole duration. Build it after COMMIT, on its own:
+--   CREATE INDEX CONCURRENTLY orders_tags_idx ON orders USING GIN (tags);
 
 -- Verify before committing
 SELECT column_name, data_type

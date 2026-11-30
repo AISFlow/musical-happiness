@@ -39,10 +39,12 @@ select * from products where attributes->>'brand' = 'Nike';
 Choose the right operator class:
 
 ```sql
--- jsonb_ops (default): supports all operators, larger index
+-- jsonb_ops (default): @>, @?, @@ and the key tests ?, ?|, ?&; larger index
 create index idx1 on products using gin (attributes);
 
--- jsonb_path_ops: only @> operator, but 2-3x smaller index
+-- jsonb_path_ops: @>, @? and @@ only (no key tests), but 2-3x smaller index.
+-- A jsonpath (@?, @@) is served only for the parts of it the index can test:
+-- equality of a path to a constant, as in @? '$.tags[*] ? (@ == "sale")'.
 create index idx2 on products using gin (attributes jsonb_path_ops);
 ```
 
