@@ -10188,7 +10188,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -10562,7 +10562,7 @@
         "operationId": "completeEmailVerification",
         "parameters": [
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -10693,7 +10693,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -11403,7 +11403,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -12906,7 +12906,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -14892,8 +14892,19 @@
     },
     "/api/v1/users/me/today": {
       "get": {
-        "description": "Aggregates incomplete cards assigned to the caller that are due today, due soon, or\noverdue across every workspace opened by the current session, together with scheduled\nunits on enrolled courses, pending spaced-repetition reviews due today or earlier, and\nupcoming study meetings within 48 hours. Workspaces locked behind an unfulfilled SSO\nprovider or personal-space password confirmation are omitted and counted in\n`lockedWorkspaceCount`.",
+        "description": "Aggregates incomplete cards assigned to the caller that are due today, due soon, or\noverdue across every workspace opened by the current session, together with scheduled\nunits on enrolled courses, pending spaced-repetition reviews due today or earlier, and\nupcoming study meetings within 48 hours. Workspaces locked behind an unfulfilled SSO\nprovider or personal-space password confirmation are omitted and counted in\n`lockedWorkspaceCount`. Today is the day in the caller's time zone: that of their\nsettings, or where those say `auto` the device's (`X-Fvoci-Time-Zone`), else UTC.",
         "operationId": "getAccountToday",
+        "parameters": [
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -19266,7 +19277,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -19364,7 +19375,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -22005,7 +22016,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -22441,6 +22452,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -22548,7 +22568,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -22608,7 +22628,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -22679,7 +22699,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -24180,6 +24200,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -25674,7 +25703,7 @@
     },
     "/api/v1/w/{workspaceId}/learning/reviews/today": {
       "get": {
-        "description": "Returns the caller's own pending reviews whose `scheduledDate` is on or before today\n(in the caller's configured time zone, or UTC) across all live courses of the\nworkspace in which the caller is an active member. Ordered by `scheduledDate`\nascending, then `createdAt` ascending, then `id` ascending. Other users' reviews are\nnever returned.",
+        "description": "Returns the caller's own pending reviews whose `scheduledDate` is on or before today\n(in the caller's time zone: that of their settings, or where those say `auto` the\ndevice's, `X-Fvoci-Time-Zone`, else UTC) across all live courses of the\nworkspace in which the caller is an active member. Ordered by `scheduledDate`\nascending, then `createdAt` ascending, then `id` ascending. Other users' reviews are\nnever returned.",
         "operationId": "getWorkspaceTodayReviews",
         "parameters": [
           {
@@ -25682,6 +25711,15 @@
             "in": "path",
             "name": "workspaceId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -25733,7 +25771,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -25946,7 +25984,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule or the learning of today counts as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -26871,7 +26909,7 @@
     },
     "/api/v1/w/{workspaceId}/today": {
       "get": {
-        "description": "Returns the caller's due/overdue incomplete cards, scheduled course units, due\nreviews, and upcoming study meetings inside `workspaceId`. 404 for guests and\nnon-members.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Returns the caller's due/overdue incomplete cards, scheduled course units, due\nreviews, and upcoming study meetings inside `workspaceId`, on the day it is in the\ncaller's time zone as `getAccountToday` reads it. 404 for guests and non-members.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getWorkspaceToday",
         "parameters": [
           {
@@ -26879,6 +26917,15 @@
             "in": "path",
             "name": "workspaceId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
             "schema": {
               "type": "string"
             }

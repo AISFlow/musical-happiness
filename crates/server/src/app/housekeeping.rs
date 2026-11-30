@@ -10,7 +10,7 @@ use fvoci_model::{ContainerKinds, TimeZone, add_days, day_at};
 use fvoci_store::{DueSoonCardCandidate, Tenant};
 use tokio::fs;
 
-use super::App;
+use super::{App, Device};
 use crate::auth::now_millis;
 use crate::error::AppError;
 use crate::storage::WRITING_DIR;
@@ -221,7 +221,10 @@ impl App {
                 let user_today = if let Some(day) = user_days.get(&candidate.user_id) {
                     day.as_str()
                 } else {
-                    let computed = app.user_today(&candidate.user_id, now).await?;
+                    // No device: the day of the zone of the settings, UTC for auto.
+                    let computed = app
+                        .user_today(&candidate.user_id, now, &Device::default())
+                        .await?;
                     user_days
                         .entry(candidate.user_id.clone())
                         .or_insert(computed)

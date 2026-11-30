@@ -13,7 +13,6 @@ use fvoci_model::{
     today_in_time_zone,
 };
 
-use super::accept_language::time_zone_of;
 use super::{App, Changes, Device};
 use crate::error::AppError;
 use crate::metrics::ScheduleRedistributionScope;
@@ -42,10 +41,9 @@ impl App {
         user_id: &str,
         device: &Device,
     ) -> Result<DiaryDate, AppError> {
-        let settings = self.user_settings(user_id).await?;
         Ok(today_in_time_zone(
             self.schedule_now_millis(),
-            &time_zone_of(&settings, device),
+            &self.user_time_zone(user_id, device).await?,
         ))
     }
 
