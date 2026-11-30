@@ -5,7 +5,7 @@
  *
  * The band moves only every half screen of scrolling (`bandFor`), so a
  * scroll does not draw the table anew on every frame. Each row drawn is
- * measured (column-window.ts, `CardHeights`); one that grows or shrinks
+ * measured (../window-heights.ts); one that grows or shrinks
  * above what is in sight scrolls the table by as much, so nothing seems to
  * move, and no browser is let anchor the scroll as well (`overflow-anchor`).
  *
@@ -18,7 +18,7 @@
 import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 
-import { CardHeights } from '../kanban/column-window.ts';
+import { WindowHeights } from '../window-heights.ts';
 
 import type { RowList } from './row-lists.ts';
 import { bandFor, tableLayout, WINDOW_FROM, type TableLayout } from './table-window.ts';
@@ -57,10 +57,11 @@ export class TableWindow {
   #scroller: HTMLElement | undefined;
   /** The reader is scrolled to the very end. */
   #atEnd = false;
-  readonly #heights = new CardHeights(
+  // The scroll it makes for a row is followed by the scroll event that comes of it.
+  readonly #heights = new WindowHeights(
     () => this.#typical,
-    (scrollTop) => {
-      this.#follow(this.#keepEnd() ?? scrollTop);
+    () => {
+      this.#keepEnd();
     },
   );
 
@@ -103,11 +104,9 @@ export class TableWindow {
    * down to what is left, and the anchoring of the rows above would then
    * take the reader away from the end. A reader at the end stays there.
    */
-  #keepEnd(): number | undefined {
+  #keepEnd(): void {
     const scroller = this.#scroller;
-    if (!this.#atEnd || !scroller) return undefined;
-    scroller.scrollTop = scroller.scrollHeight;
-    return scroller.scrollTop;
+    if (this.#atEnd && scroller) scroller.scrollTop = scroller.scrollHeight;
   }
 
   #follow(scrollTop: number): void {

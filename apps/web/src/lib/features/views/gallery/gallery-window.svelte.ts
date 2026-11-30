@@ -6,7 +6,7 @@
  *
  * A row is measured by its first card: the cards of a row are as high as the
  * row. A row that grows or shrinks above what is in sight scrolls the gallery
- * by as much (column-window.ts, `CardHeights`), and no browser is let anchor
+ * by as much (../window-heights.ts), and no browser is let anchor
  * the scroll as well. A row not drawn yet is taken to be as high as the first
  * row drawn. Another number of columns makes other rows: every row is
  * measured again.
@@ -14,7 +14,7 @@
 import { untrack } from 'svelte';
 import type { Attachment } from 'svelte/attachments';
 
-import { CardHeights } from '../kanban/column-window.ts';
+import { WindowHeights } from '../window-heights.ts';
 import { bandFor } from '../table/table-window.ts';
 
 import {
@@ -51,12 +51,14 @@ export class GalleryWindow {
   #focusId = $state<string | undefined>(undefined);
   #openedLast = $state<string | undefined>(undefined);
   #scroller: HTMLElement | undefined;
+  #gridElement: HTMLElement | undefined;
   /** The reader is scrolled to the very end. */
   #atEnd = false;
-  readonly #heights = new CardHeights(
+  // The scroll it makes for a row is followed by the scroll event that comes of it.
+  readonly #heights = new WindowHeights(
     () => this.#typical,
-    (scrollTop) => {
-      this.#follow(this.#keepEnd() ?? scrollTop);
+    () => {
+      this.#keepEnd();
     },
   );
 
@@ -102,11 +104,9 @@ export class GalleryWindow {
    * down to what is left, and the anchoring of the rows above would then
    * take the reader away from the end. A reader at the end stays there.
    */
-  #keepEnd(): number | undefined {
+  #keepEnd(): void {
     const scroller = this.#scroller;
-    if (!this.#atEnd || !scroller) return undefined;
-    scroller.scrollTop = scroller.scrollHeight;
-    return scroller.scrollTop;
+    if (this.#atEnd && scroller) scroller.scrollTop = scroller.scrollHeight;
   }
 
   #follow(scrollTop: number): void {
@@ -127,8 +127,14 @@ export class GalleryWindow {
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
     scroller.addEventListener('focusin', onFocusIn);
+    // The box changes size with the pane, and the grid's columns, gap and padding with it.
     const resized =
-      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(onScroll);
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver(() => {
+            this.#readGrid();
+            onScroll();
+          });
     resized?.observe(scroller);
     const unwatch = this.#heights.watch(scroller);
     untrack(onScroll);
@@ -141,23 +147,32 @@ export class GalleryWindow {
     };
   };
 
-  /** For `{@attach}` on the grid: how many columns it has, how far apart its rows are. */
+  /**
+   * For `{@attach}` on the grid: how many columns it has, how far apart its
+   * rows are. It is read again when the box that scrolls changes size, not
+   * when the grid does: the grid grows and shrinks as rows are drawn and
+   * measured, and an observer of it would be told so within the observer
+   * of the rows, which a browser reports as a loop.
+   */
   readonly attachGrid: Attachment<HTMLElement> = (grid) => {
-    const read = (): void => {
-      const next = gridOf(getComputedStyle(grid));
-      const now = untrack(() => this.#grid);
-      if (next.columns === now.columns && next.gap === now.gap && next.top === now.top) return;
-      if (next.columns !== now.columns) this.#heights.clear();
-      this.#grid = next;
-    };
-    read();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(read);
-    observer.observe(grid);
+    this.#gridElement = grid;
+    untrack(() => {
+      this.#readGrid();
+    });
     return () => {
-      observer.disconnect();
+      this.#gridElement = undefined;
     };
   };
+
+  #readGrid(): void {
+    const grid = this.#gridElement;
+    if (!grid) return;
+    const next = gridOf(getComputedStyle(grid));
+    const now = this.#grid;
+    if (next.columns === now.columns && next.gap === now.gap && next.top === now.top) return;
+    if (next.columns !== now.columns) this.#heights.clear();
+    this.#grid = next;
+  }
 
   /** The card opened last stays drawn once it is closed. */
   keepOpened(cardId: string | undefined): void {
