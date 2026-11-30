@@ -55,10 +55,12 @@ export class TableWindow {
   #focusId = $state<string | undefined>(undefined);
   #openedLast = $state<string | undefined>(undefined);
   #scroller: HTMLElement | undefined;
+  /** The reader is scrolled to the very end. */
+  #atEnd = false;
   readonly #heights = new CardHeights(
     () => this.#typical,
     (scrollTop) => {
-      this.#follow(scrollTop);
+      this.#follow(this.#keepEnd() ?? scrollTop);
     },
   );
 
@@ -95,6 +97,19 @@ export class TableWindow {
     });
   });
 
+  /**
+   * Rows drawn at the end come in at their own height where the blank took
+   * them to be another: the box shrinks or grows, a browser cuts the scroll
+   * down to what is left, and the anchoring of the rows above would then
+   * take the reader away from the end. A reader at the end stays there.
+   */
+  #keepEnd(): number | undefined {
+    const scroller = this.#scroller;
+    if (!this.#atEnd || !scroller) return undefined;
+    scroller.scrollTop = scroller.scrollHeight;
+    return scroller.scrollTop;
+  }
+
   #follow(scrollTop: number): void {
     this.#band = bandFor(this.#band, scrollTop, this.#scroller?.clientHeight ?? 0);
   }
@@ -107,6 +122,7 @@ export class TableWindow {
   readonly attach: Attachment<HTMLElement> = (scroller) => {
     this.#scroller = scroller;
     const onScroll = (): void => {
+      this.#atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
       this.#follow(scroller.scrollTop);
     };
     const onFocusIn = (event: FocusEvent): void => {
