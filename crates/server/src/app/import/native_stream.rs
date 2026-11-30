@@ -14,8 +14,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader};
 
 use fvoci_model::{
-    ATTACHMENT_FILE_FIELD, CARD_ORDER_FIELD, CARD_VALUES_FIELD, CONTENT_ORDER_FIELD,
-    DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD,
+    ATTACHMENT_FILE_FIELD, CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD,
+    OLD_ATTACHMENT_FILE_FIELD,
 };
 use fvoci_model::{
     BODY_MAX_BYTES, Block, BlockError, BlockType, Body, CardPropertyDefinition, Container,
@@ -730,13 +730,9 @@ fn may_expand_fields_on_rewrite(block: &Block, container: Pass1Container) -> boo
         && [ATTACHMENT_FILE_FIELD, OLD_ATTACHMENT_FILE_FIELD]
             .iter()
             .any(|field| block.fields.contains_key(*field));
-    let has_rewritten_field = [
-        CARD_ORDER_FIELD,
-        CONTENT_ORDER_FIELD,
-        DEFAULT_TEMPLATE_FIELD,
-    ]
-    .iter()
-    .any(|field| block.fields.contains_key(*field))
+    let has_rewritten_field = [CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD]
+        .iter()
+        .any(|field| block.fields.contains_key(*field))
         || has_attachment_file
         || (has_card_relations && block.fields.contains_key(CARD_VALUES_FIELD));
     if !has_rewritten_field {

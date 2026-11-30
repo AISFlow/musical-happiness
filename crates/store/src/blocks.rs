@@ -19,6 +19,7 @@ use crate::block_derived::{self, Before};
 use crate::body_versions::{self, BodyWrite};
 use crate::card_hierarchy::{self, ParentInfo};
 use crate::card_numbers;
+use crate::card_room::{self, CardRooms};
 use crate::card_values::{self, NamedCards};
 use crate::comment_places;
 use crate::comment_versions::{self, EDITED_AT_COLUMN};
@@ -811,7 +812,21 @@ pub(crate) async fn insert_block_at(
     at: Option<i64>,
     how: Written<'_>,
 ) -> Result<Vec<NamedCards>, StoreError> {
-    insert_block_inner(scope, block, user_id, at, how, None).await
+    let mut rooms = CardRooms::default();
+    insert_block_inner(scope, block, user_id, at, how, None, &mut rooms).await
+}
+
+/// Stores a block as [`insert_block_at`] does, one of many blocks of one write: the room
+/// of a board for the cards they add is read once, in `rooms`.
+pub(crate) async fn insert_block_among(
+    scope: &mut Scope<'_>,
+    block: &mut Block,
+    user_id: &str,
+    at: Option<i64>,
+    how: Written<'_>,
+    rooms: &mut CardRooms,
+) -> Result<Vec<NamedCards>, StoreError> {
+    insert_block_inner(scope, block, user_id, at, how, None, rooms).await
 }
 
 async fn insert_block_inner(
@@ -821,6 +836,7 @@ async fn insert_block_inner(
     at: Option<i64>,
     how: Written<'_>,
     preloaded: Option<(ContainerKind, Block)>,
+    rooms: &mut CardRooms,
 ) -> Result<Vec<NamedCards>, StoreError> {
     let invalid = |block: &Block, source| StoreError::InvalidBlock {
         id: block.id.clone(),
@@ -869,6 +885,12 @@ async fn insert_block_inner(
     card_hierarchy::check_write(scope, block, kind, parent.as_ref(), existing.as_ref()).await?;
     let named = card_values::check_written(scope, block, existing.as_ref()).await?;
     card_numbers::number_written(scope, block, existing.as_ref()).await?;
+    if let Some(stored) = &existing {
+        card_room::keep_stored_order(block, stored);
+    }
+    if card_room::adds_card(block, existing.as_ref()) {
+        rooms.take(scope, block).await?;
+    }
     if let Some(existing) = existing {
         write::update_existing_block_row(scope, &existing, block, user_id, now, how).await?;
     } else {
@@ -886,6 +908,7 @@ async fn insert_block_inner(
 
 mod last_comments;
 mod listed;
+mod previews;
 mod write;
 use write::{BodyColumns, push_body};
 pub(crate) use write::{insert_block_row, insert_blocks, parents_first, patch_block};

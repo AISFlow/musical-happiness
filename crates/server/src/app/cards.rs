@@ -3,7 +3,9 @@
 //! A card has no storage of its own. It is created, read and patched as its block, so
 //! every change is announced the way block changes are.
 
-use fvoci_model::{Block, BlockType, Card, CardError, CardEvent, CardPatch, new_id};
+use fvoci_model::{
+    Block, BlockType, Card, CardError, CardEvent, CardPatch, CardPreview, CardPreviewEntry, new_id,
+};
 use fvoci_store::{BlockFilter, ByAgent, Previews};
 
 use super::list_page::ListPage;
@@ -100,6 +102,31 @@ impl App {
             .iter()
             .map(|listed| Self::card_of_listed(listed, now))
             .collect()
+    }
+
+    /// What a gallery shows of the bodies of the board's cards that are no templates,
+    /// oldest first, as `getCards` with `preview=true` gives each card its `preview`:
+    /// only of a card whose body has an image or text, and nothing else of the cards.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if the board's cards cannot be read.
+    pub async fn card_previews(&self, board_id: &str) -> Result<Vec<CardPreviewEntry>, AppError> {
+        let previews = self.store().card_previews(board_id).await?;
+        Ok(previews
+            .into_iter()
+            .filter_map(|(id, preview)| {
+                let shown =
+                    CardPreview::new(preview.first_image.unwrap_or_default(), &preview.text);
+                (!shown.image_file_id.is_empty() || !shown.text.is_empty()).then(|| {
+                    CardPreviewEntry {
+                        id,
+                        image_file_id: shown.image_file_id,
+                        text: shown.text,
+                    }
+                })
+            })
+            .collect())
     }
 
     /// Applies a patch to a card and returns the patched card; listeners are told as

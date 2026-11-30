@@ -22,8 +22,8 @@ use axum::extract::{FromRequestParts, Path, RawPathParams};
 use axum::http::HeaderMap;
 use axum::http::request::Parts;
 use fvoci_model::{
-    Block, BlockType, Card, Container, ContainerKind, FileRecord, Page, PageNode, PersonProperties,
-    Unit, UnitNode,
+    Block, BlockType, Card, CardPreviewEntry, Container, ContainerKind, FileRecord, Page, PageNode,
+    PersonProperties, Unit, UnitNode,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -74,6 +74,11 @@ struct SharedCardsQuery {
 /// The path parameter that names the shared board.
 const CONTAINER_ID: &str = "containerId";
 
+/// The most comments or attachments below a card a page of `getSharedBlocks` holds:
+/// whoever holds the link reads them without a session, so a page is smaller than a
+/// member's.
+pub(super) const SHARED_CHILDREN_PER_PAGE: u32 = 100;
+
 /// The query parameter that carries the read token.
 const READ_TOKEN: &str = "readToken";
 
@@ -82,6 +87,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_get_shared_container))
         .routes(routes!(handle_get_shared_blocks))
         .routes(routes!(handle_get_shared_cards))
+        .routes(routes!(handle_get_shared_card_previews))
         .routes(routes!(handle_get_shared_file))
         .routes(routes!(handle_get_shared_file_record))
         .routes(routes!(handle_get_shared_page_tree))
@@ -193,7 +199,8 @@ async fn handle_get_shared_container(
 ///
 /// Live blocks of the board, read with its read token as `getSharedContainer` is: one
 /// (`blockId`), a page of the comments or the attachments right below a block
-/// (`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the
+/// (`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage` of at
+/// most 100: more is 400 with the `limit`), or the
 /// board's views (`type=view`). Any other request is refused (400), the sub-cards below
 /// a card too: the link reads no more than that at once, and the cards, sub-cards among
 /// them, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or
@@ -276,6 +283,13 @@ async fn asked_blocks(
     match (non_empty_opt(&query.parent_id), block_type) {
         // What a card has below it but its sub-cards, whose bodies come one by one.
         (Some(parent_id), Some(kind @ (BlockType::Comment | BlockType::Attachment))) => {
+            if page.per_page.get() > SHARED_CHILDREN_PER_PAGE {
+                return Err(AppError::bad_request(format_args!(
+                    "invalid `perPage` parameter: above {SHARED_CHILDREN_PER_PAGE}"
+                ))
+                .with_parameter("perPage")
+                .with_limit(u64::from(SHARED_CHILDREN_PER_PAGE)));
+            }
             app.child_blocks_page(container_id, &parent_id, kind, page)
                 .await
         }
@@ -328,6 +342,29 @@ async fn handle_get_shared_cards(
         card.hide_people(&people);
     }
     Ok(json_response(&cards))
+}
+
+/// What a gallery shows of the cards of a shared board
+///
+/// What `getBoardCardPreviews` gives of the board, read with its read token as
+/// `getSharedContainer` is; a wiki's or a course's token reads none (404). The text has
+/// no mentions in it, and the image `getSharedFile` gives.
+#[utoipa::path(
+    get,
+    path = "/shared/{containerId}/card-previews",
+    operation_id = "getSharedCardPreviews",
+    tag = tag::PUBLIC_LINKS,
+    params(ContainerId, SharedReadToken),
+    security(()),
+    responses((status = 200, description = "The previews of the board's cards.", body = Vec<CardPreviewEntry>)),
+)]
+async fn handle_get_shared_card_previews(
+    shared: InSharedContainer,
+    QueryParams(_): QueryParams<SharedTokenQuery>,
+) -> ApiResult {
+    shared.require_kind(ContainerKind::Board)?;
+    let previews = shared.app.card_previews(&shared.container_id).await?;
+    Ok(json_response(&previews))
 }
 
 /// A file of a shared board, wiki or course

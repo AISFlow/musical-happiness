@@ -8,8 +8,8 @@
 use std::collections::{HashMap, HashSet};
 
 use fvoci_model::{
-    BlockError, BlockType, CHAPTERS_PER_COURSE, COURSE_DEPTH, Container, ContainerKind,
-    ContainersAndBlocks, DiaryDate, MAX_CARD_DEPTH, PageLimits, PageNode, PageTree,
+    BlockError, BlockType, CARDS_PER_BOARD, CHAPTERS_PER_COURSE, COURSE_DEPTH, Container,
+    ContainerKind, ContainersAndBlocks, DiaryDate, MAX_CARD_DEPTH, PageLimits, PageNode, PageTree,
     UNITS_PER_COURSE,
 };
 use fvoci_store::StoreError;
@@ -342,7 +342,8 @@ fn check_tree(
 }
 
 /// Checks that the cards of a board in an archive have unique identifiers, no parent
-/// cycles, and stay within [`MAX_CARD_DEPTH`] levels.
+/// cycles, stay within [`MAX_CARD_DEPTH`] levels, and are at most [`CARDS_PER_BOARD`]
+/// that are no templates.
 fn check_board_cards(board_id: &str, blocks: &[BlockPlace<'_>]) -> Result<(), AppError> {
     let mut ids = HashSet::with_capacity(blocks.len());
     if let Some(twice) = blocks.iter().find(|block| !ids.insert(block.id)) {
@@ -357,6 +358,16 @@ fn check_board_cards(board_id: &str, blocks: &[BlockPlace<'_>]) -> Result<(), Ap
         .filter(|block| *block.block_type == BlockType::Card)
         .map(|block| (block.id, block))
         .collect();
+    let ordinary = cards.values().filter(|card| !card.is_template).count();
+    if usize::try_from(CARDS_PER_BOARD).is_ok_and(|most| ordinary > most) {
+        return Err(StoreError::InvalidBlock {
+            id: board_id.to_owned(),
+            source: BlockError::TooManyCards {
+                limit: CARDS_PER_BOARD,
+            },
+        }
+        .into());
+    }
     let max_depth = usize::try_from(MAX_CARD_DEPTH).unwrap_or(usize::MAX);
     for &block in blocks {
         if *block.block_type != BlockType::Card || block.parent_id.is_empty() {

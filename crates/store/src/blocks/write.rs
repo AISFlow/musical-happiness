@@ -2,9 +2,9 @@
 
 use super::{
     BLOCK_COLUMNS, BODY_SUMMARY_COLUMNS, BODY_VERSION, Before, Block, BlockPatch, Body, BodyWrite,
-    HashSet, Id, NewBodyFiles, OptId, Param, Scope, Sql, StoreError, Telling, Written,
+    CardRooms, HashSet, Id, NewBodyFiles, OptId, Param, Scope, Sql, StoreError, Telling, Written,
     block_derived, body_versions, card_hierarchy, card_numbers, card_values, comment_versions,
-    containers, find_container_id, get_block, insert_block_at, insert_block_inner,
+    containers, find_container_id, get_block, insert_block_among, insert_block_inner,
     notification_noting,
 };
 
@@ -154,10 +154,11 @@ pub(crate) async fn insert_blocks(
     .await?;
     let now = scope.now_millis();
     let mut named = Vec::new();
+    let mut rooms = CardRooms::default();
     for index in parents_first(blocks) {
         let block = &mut blocks[index];
         named.extend(
-            insert_block_at(
+            insert_block_among(
                 scope,
                 block,
                 user_id,
@@ -167,6 +168,7 @@ pub(crate) async fn insert_blocks(
                     body_write: BodyWrite::Whole,
                     telling,
                 },
+                &mut rooms,
             )
             .await?,
         );
@@ -260,6 +262,7 @@ pub(crate) async fn patch_block(
         None,
         how,
         Some((kind, existing)),
+        &mut CardRooms::default(),
     )
     .await?;
     card_values::check_named_cards(scope, &named).await?;

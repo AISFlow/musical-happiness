@@ -6,12 +6,13 @@ use std::collections::{BTreeSet, HashSet};
 
 use fvoci_model::{
     Block, BlockType, ContainerKind, DuplicateAs, FileRecord, RelationProperties,
-    UnmatchedRelation, renew_block_ids,
+    UnmatchedRelation, place_cards_at, renew_block_ids,
 };
 use serde_json::Value;
 
 use crate::blocks::{BLOCK_COLUMNS, OLDEST_FIRST, fetch_blocks, insert_blocks};
 use crate::body_versions;
+use crate::card_room;
 use crate::comment_versions::EDITED_AT_COLUMN;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
@@ -121,16 +122,21 @@ impl Store {
 
     /// Commits pre-copied `staged_files`, duplicated card `blocks` (with remapped file
     /// IDs), and initial `body_versions` for copied cards in a single database
-    /// transaction.
+    /// transaction. The copy of a card, and the copies of the cards below it, come
+    /// right after `source_card_id` in the board's manual order; a template copy has
+    /// no place. Returns the copies, the copy of the card first, and after them the
+    /// other cards of the board whose place was made anew to leave room.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::InvalidPath`] for an invalid storage path,
     /// [`StoreError::NotFound`] if the board or a staged file's writing mark is gone, or
-    /// [`StoreError::InvalidBlock`] if a copied block fails validation.
+    /// [`StoreError::InvalidBlock`] if a copied block fails validation or the board has
+    /// no room for the copies ([`fvoci_model::BlockError::TooManyCards`]).
     pub async fn commit_card_duplicate(
         &self,
         board_id: &str,
+        source_card_id: &str,
         mut blocks: Vec<Block>,
         staged_files: &[FileRecord],
         user_id: &str,
@@ -157,6 +163,8 @@ impl Store {
                     )));
                 }
             }
+            let renumbered =
+                place_after_source(scope, board_id, source_card_id, &mut blocks).await?;
             insert_blocks(
                 scope,
                 &mut blocks,
@@ -168,10 +176,57 @@ impl Store {
             for block in &blocks {
                 body_versions::keep_copied_body(scope, block, user_id).await?;
             }
+            if !renumbered.is_empty() {
+                let ids: Vec<String> = renumbered.into_iter().map(|(id, _)| id).collect();
+                let mut sql = crate::blocks::select_blocks(scope);
+                sql.push_bind(" WHERE container_id = ", Id(board_id))
+                    .push(" AND id IN (")
+                    .bind_list(ids.iter().map(|id| Id(id)))
+                    .push(")")
+                    .push(OLDEST_FIRST);
+                blocks.extend(fetch_blocks(scope, sql).await?);
+            }
             Ok(blocks)
         })
         .await
     }
+}
+
+/// Gives the copies of ordinary cards among `blocks` places right after
+/// `source_card_id`, in the order of `blocks` (the copy of the card first), and stores
+/// the places of the other cards numbered anew to leave room, which it returns. A copy
+/// whose source has no place goes last ([`crate::card_room`]).
+async fn place_after_source(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    source_card_id: &str,
+    blocks: &mut [Block],
+) -> Result<Vec<(String, String)>, StoreError> {
+    for block in blocks.iter_mut() {
+        block.fields.remove(fvoci_model::PAGE_ORDER_FIELD);
+    }
+    let copies: Vec<usize> = (0..blocks.len())
+        .filter(|index| blocks[*index].takes_number())
+        .collect();
+    if copies.is_empty() {
+        return Ok(Vec::new());
+    }
+    let places = card_room::board_places(scope, board_id).await?;
+    let Some(source) = places
+        .iter()
+        .position(|card| card.id == source_card_id)
+        .filter(|index| places[*index].order.is_some())
+    else {
+        return Ok(Vec::new());
+    };
+    let placing = place_cards_at(&places, source + 1, copies.len());
+    for (index, order) in copies.into_iter().zip(placing.orders) {
+        blocks[index]
+            .fields
+            .insert(fvoci_model::PAGE_ORDER_FIELD.to_owned(), Value::from(order));
+    }
+    card_room::write_orders(scope, &placing.renumbered).await?;
+    Ok(placing.renumbered)
 }
 
 fn reachable_card_descendants(

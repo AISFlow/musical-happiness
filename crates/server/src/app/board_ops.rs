@@ -2,15 +2,15 @@
 //! batch card delete/restore, fractional-indexed board views, verified card attachments,
 //! and blank board scaffolding.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use fvoci_model::DuplicateAs;
 use fvoci_model::{
     BlankBoardScaffolding, Block, BlockPatchBatch, BlockType, BoardLocale, BoardViewDuplicate,
     BoardViewMove, BoardViewWrite, Card, CardBatchPatch, CardMovesRequest, CardMovesResult,
     Container, ContainerKind, ContainersAndBlocks, JsonMap, NewBoardView, NewCardAttachment,
-    PAGE_ORDER_FIELD, RestoredCards, ViewType, default_blank_board_scaffolding, is_id, new_id,
-    place_view_at,
+    PAGE_ORDER_FIELD, RestoredCards, ViewType, default_blank_board_scaffolding, drop_attachments,
+    is_id, new_id, place_view_at,
 };
 use fvoci_store::MovedCards;
 use serde_json::{Value, json};
@@ -109,7 +109,7 @@ impl App {
         let committed = {
             let _structure = self.collab().changing_structure(self, board_id).await;
             self.store()
-                .commit_card_duplicate(board_id, blocks, &staged_files, user_id)
+                .commit_card_duplicate(board_id, card_id, blocks, &staged_files, user_id)
                 .await
         };
         let stored = match committed {
@@ -138,7 +138,8 @@ impl App {
 
     /// Atomically moves `1..=200` cards in `view_id` of the board `on` reached, for its
     /// editors, acquiring the `Collab` structure lock before the database
-    /// `lock_container` lock and broadcasting the updated view before the updated cards.
+    /// `lock_container` lock and broadcasting the moved cards and the cards numbered
+    /// anew to leave them room.
     ///
     /// Nothing of the cards is read before the store checks them under the board's
     /// lock (`Store::move_cards_in_view`): an identifier of a card of another board,
@@ -162,9 +163,9 @@ impl App {
         let container = on.require(ContainerPermission::ManageCards, MOVE_CARDS_DENIED)?;
         let (board_id, user_id) = (on.container_id(), on.user_id());
         let MovedCards {
-            view,
             before,
             updated,
+            companions,
         } = {
             let _structure = self.collab().changing_structure(self, board_id).await;
             self.store_telling(notification)
@@ -174,19 +175,23 @@ impl App {
         let cards = self
             .cards_of_blocks(&updated.iter().collect::<Vec<_>>())
             .await?;
-        for block in &updated {
+        let companion_cards = self
+            .cards_of_blocks(&companions.iter().collect::<Vec<_>>())
+            .await?;
+        for block in updated.iter().chain(&companions) {
             log_notification(notification, ChangeAction::Update, &block.id);
         }
-        log_notification(notification, ChangeAction::Update, &view.id);
-        // The view before the cards it moved, and the next cards after the cards they follow.
+        // The next cards after the cards they follow.
         let made = super::blocks::cards_made_after(&before, &updated);
-        let told = std::iter::once(view.clone()).chain(updated);
         self.tell(
             Changes::in_workspace(&container.workspace_id)
-                .changed(told)
+                .changed(updated.into_iter().chain(companions))
                 .reread(made),
         );
-        Ok(CardMovesResult { view, cards })
+        Ok(CardMovesResult {
+            cards,
+            companion_cards,
+        })
     }
 
     /// Atomically deletes `1..=200` cards on the board `on` reached, for its editors, as
@@ -624,22 +629,10 @@ pub(super) fn remap_copied_block_files(
     blocks: &mut Vec<Block>,
     file_map: &HashMap<String, String>,
 ) -> Result<(), AppError> {
-    let mut dropped = HashSet::new();
-    blocks.retain(|block| {
-        let unmapped = block
-            .attachment_file()
-            .is_some_and(|file| !file_map.contains_key(file));
-        if unmapped {
-            dropped.insert(block.id.clone());
-        }
-        !unmapped
+    drop_attachments(blocks, |file| {
+        file.is_none_or(|file| file_map.contains_key(file))
     });
     for block in blocks.iter_mut() {
-        if !dropped.is_empty()
-            && let Some(Value::Array(order)) = block.fields.get_mut("contentOrder")
-        {
-            order.retain(|item| item.as_str().is_none_or(|id| !dropped.contains(id)));
-        }
         if block
             .body
             .as_ref()

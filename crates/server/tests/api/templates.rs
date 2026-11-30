@@ -431,8 +431,8 @@ async fn the_built_in_templates_are_the_template_files() {
     ts.teardown().await;
 }
 
-/// What the blocks of templates held between them: bodies, dates, cards that a view
-/// orders, and files that a body shows.
+/// What the blocks of templates held between them: bodies, dates, cards that have their
+/// place on the board, and files that a body shows.
 #[derive(Default)]
 struct Seen {
     bodies: usize,
@@ -444,7 +444,7 @@ struct Seen {
 
 impl Seen {
     /// Counts the blocks of `board` in, reading each file a body shows and holding each
-    /// card a view orders to the cards of the board.
+    /// card that is no template to a place on the board, and no view to an order of cards.
     async fn read(&mut self, ts: &crate::common::TestServer, board: &Container) {
         if board.kind == ContainerKind::Course {
             let nodes = ts
@@ -479,11 +479,6 @@ impl Seen {
                 .iter()
                 .map(|block| serde_json::to_value(block).expect("a block as JSON"))
                 .collect();
-        let cards: Vec<&Value> = blocks
-            .iter()
-            .filter(|block| block["type"] == json!("card"))
-            .map(|block| &block["id"])
-            .collect();
         for block in &blocks {
             if block["body"].is_object() {
                 self.bodies += 1;
@@ -512,18 +507,28 @@ impl Seen {
                 .flat_map(serde_json::Map::values)
                 .filter(|value| value.is_object())
                 .count();
-            for card in block["fields"]["cardOrder"]
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                assert!(
-                    cards.contains(&card),
-                    "{card} in the order of {}",
-                    block["title"]
-                );
-                self.ordered += 1;
+            if block["type"] == json!("card") {
+                let order = block["fields"]["order"].as_str();
+                if block["fields"]["isTemplate"] == json!(true) {
+                    assert_eq!(
+                        order, None,
+                        "{} is a template without a place",
+                        block["title"]
+                    );
+                } else {
+                    assert!(
+                        order.is_some_and(fvoci_model::is_order),
+                        "{} has its place on the board",
+                        block["title"]
+                    );
+                    self.ordered += 1;
+                }
             }
+            assert!(
+                block["fields"].get("cardOrder").is_none(),
+                "{} orders no cards",
+                block["title"]
+            );
         }
     }
 }
@@ -583,7 +588,7 @@ async fn the_templates_listed_are_the_files_of(ts: &crate::common::TestServer, l
         dates, files_dates,
         "{language}: the dates of the templates, in the new shape"
     );
-    assert!(ordered > 0, "{language}: the views have card orders");
+    assert!(ordered > 0, "{language}: the cards have their places");
     let named: usize = files
         .iter()
         .map(|template| template["files"].as_array().map_or(0, Vec::len))

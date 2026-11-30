@@ -13,6 +13,7 @@ use tokio::sync::mpsc::Receiver;
 use crate::Store;
 use crate::blocks::{self, BlockFilter, CopyChanges, CopyTitles, Written};
 use crate::body_versions::BodyWrite;
+use crate::card_room::CardRooms;
 use crate::card_values;
 use crate::container_membership;
 use crate::containers;
@@ -405,6 +406,8 @@ async fn stream_block_batches_in_tx<E>(
     let now = scope.now_millis();
     let mut named = Vec::new();
     let mut finished = false;
+    // The boards are new: their room is read once, and the cards counted as they come.
+    let mut rooms = CardRooms::default();
     while let Some(next) = batches.recv().await {
         let mut batch = match next {
             StreamBatch::Batch(batch) => batch,
@@ -431,7 +434,7 @@ async fn stream_block_batches_in_tx<E>(
         for index in blocks::parents_first(&batch) {
             let block = &mut batch[index];
             named.extend(
-                blocks::insert_block_at(
+                blocks::insert_block_among(
                     scope,
                     block,
                     user_id,
@@ -441,6 +444,7 @@ async fn stream_block_batches_in_tx<E>(
                         body_write: BodyWrite::Whole,
                         telling: Telling::Nobody,
                     },
+                    &mut rooms,
                 )
                 .await?,
             );

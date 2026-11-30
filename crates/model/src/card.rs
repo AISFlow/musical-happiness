@@ -11,9 +11,10 @@ use crate::block::{
 };
 use crate::body::{Body, BodyChange, BodySummary};
 use crate::body_markdown::ComplexBlock;
+use crate::card_order::card_order_of;
 use crate::card_property::{PersonProperties, check_card_property_values};
 use crate::id::new_id;
-use crate::page::{PAGE_ORDER_FIELD, is_order};
+use crate::page::PAGE_ORDER_FIELD;
 use crate::recurrence::{
     RECURRED_TO_FIELD, RECURRED_TO_NUMBER_FIELD, RECURRENCE_FIELD, Recurrence,
 };
@@ -32,21 +33,6 @@ pub const MAX_CARD_DEPTH: u32 = 3;
 /// template made a card) is refused with [`crate::BlockError::TooManyCards`]. Templates
 /// are not counted: a full board still takes new ones.
 pub const CARDS_PER_BOARD: u32 = 10_000;
-
-/// The longest `order` the server gives a card where it places one between two others
-/// ([`crate::order_between`]): longer, the cards of the board are numbered anew, evenly
-/// ([`crate::spread_view_orders`]).
-pub const CARD_ORDER_MAX_CHARS: usize = 32;
-
-/// The place of a card among the cards of its board (`order`), where its fields hold
-/// one [`crate::order_between`] takes; `None` for a card the order does not place.
-#[must_use]
-pub fn card_order_of(fields: &JsonMap) -> Option<&str> {
-    fields
-        .get(PAGE_ORDER_FIELD)
-        .and_then(Value::as_str)
-        .filter(|order| is_order(order))
-}
 
 /// Errors from validating cards and converting them to and from blocks.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

@@ -20,6 +20,7 @@ mod body_markdown;
 mod body_version;
 mod card;
 mod card_event;
+mod card_order;
 mod card_property;
 mod card_revert;
 mod category;
@@ -133,11 +134,13 @@ pub use body_version::{
     ParseBodyVersionCauseError,
 };
 pub use card::{
-    CARD_ICON_FIELD, CARD_ORDER_MAX_CHARS, CARD_PREVIEW_TEXT_LENGTH, CARDS_PER_BOARD, Card,
-    CardError, CardPatch, CardPreview, CardPreviewEntry, CompactCard, MAX_CARD_DEPTH,
-    card_order_of,
+    CARD_ICON_FIELD, CARD_PREVIEW_TEXT_LENGTH, CARDS_PER_BOARD, Card, CardError, CardPatch,
+    CardPreview, CardPreviewEntry, CompactCard, MAX_CARD_DEPTH,
 };
 pub use card_event::{CardChange, CardEvent, CardEventKind, ParseCardEventKindError, card_changes};
+pub use card_order::{
+    CARD_ORDER_MAX_CHARS, CardPlacing, PlacedCard, card_order_of, place_cards_at, sort_placed,
+};
 pub use card_property::{
     CardPropertyDefinition, CardPropertyError, DATE_PROPERTY_TYPE, ParsePropertyColorError,
     ParsePropertyTypeError, PersonProperties, PropertyColor, PropertyOption, PropertyType,
@@ -238,7 +241,7 @@ pub use organization::{
 pub use overview::{OverviewContainer, OverviewPerson, OverviewWorkspace, WorkspaceOverview};
 pub use page::{
     DeletedPage, NewPage, OrderError, PAGE_ICON_FIELD, PAGE_ORDER_FIELD, Page, PageDuplicate,
-    PageMove, PageNode, PagePatch, order_between, sort_pages,
+    PageMove, PageNode, PagePatch, is_order, order_between, sort_pages,
 };
 pub use page_tree::{DEFAULT_PAGE_DEPTH, DEFAULT_WIKI_PAGES, PageLimits, PageTree, Place};
 pub use person_name::{

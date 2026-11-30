@@ -979,3 +979,67 @@ async fn course_duplication_cross_org_isolation_and_builtin_templates() {
     assert_eq!(sched.units.len(), 5, "org 2 built-in five units copied");
     ts.teardown().await;
 }
+
+/// The built-in course template copied to another workspace (`copyContainerToWorkspace`)
+/// is a course of the copier's today, as a copy in its own workspace is: its schedule
+/// starts on the day it was copied in the copier's time zone, and carries no mark of a
+/// template.
+#[tokio::test]
+async fn the_builtin_course_template_copied_to_another_workspace_starts_on_the_day_it_was_copied() {
+    let ts = Setup::native()
+        .with_templates()
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let client = &ts.client;
+    let own_id = own_workspace(client).await.id;
+    let builtin = client
+        .get(&format!("{TEST_WS}/templates"))
+        .await
+        .ok_json::<Vec<Container>>()
+        .into_iter()
+        .find(|c| c.is_builtin && c.kind == ContainerKind::Course)
+        .expect("the built-in course template");
+    let today_utc = || {
+        fvoci_model::DiaryDate::of_utc_millis(fvoci_server::auth::now_millis())
+            .expect("today")
+            .to_string()
+    };
+    let before = today_utc();
+    let copied: Value = client
+        .post(
+            &format!("{TEST_WS}/containers/{}/copy-to-workspace", builtin.id),
+            &json!({"targetWorkspaceId": own_id}),
+        )
+        .await
+        .created_json();
+    let after = today_utc();
+    let copy: Container = serde_json::from_value(copied["container"].clone()).expect("the copy");
+    assert_eq!(copy.kind, ContainerKind::Course, "a course");
+    assert!(!copy.is_template && !copy.is_builtin, "no template");
+    for mark in TEMPLATE_MARKS {
+        assert!(!copy.properties.contains_key(mark), "mark {mark} stripped");
+    }
+    let schedule: CourseScheduleView = client
+        .get(&format!("/w/{own_id}/courses/{}/schedule", copy.id))
+        .await
+        .ok_json();
+    let started = schedule
+        .schedule
+        .expect("the template's schedule, moved to today")
+        .start_date;
+    assert!(
+        started == before || started == after,
+        "starts today ({before}), not on {started}"
+    );
+    assert_eq!(
+        schedule
+            .units
+            .first()
+            .and_then(|unit| unit.scheduled_date.as_deref()),
+        Some(started.as_str()),
+        "its first unit is of the day it starts"
+    );
+    ts.teardown().await;
+}
