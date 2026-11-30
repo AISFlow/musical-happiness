@@ -47,9 +47,10 @@ export class PermissionsGate {
   }
 
   pendingAfter(seq: number): Promise<PermissionSettleOutcome> | undefined {
-    const floor = Math.max(seq, this.#appliedSeq);
-    if (this.#hasPendingAfter(floor)) return this.#settleAfter(seq);
-    if (this.#failedSeq > floor) return Promise.resolve('failed');
+    const settledFloor = Math.max(seq, this.#appliedSeq, this.#failedSeq);
+    if (this.#hasPendingAfter(settledFloor) || this.#failedSeq > Math.max(seq, this.#appliedSeq)) {
+      return this.#settleAfter(seq);
+    }
     return undefined;
   }
 
@@ -75,7 +76,7 @@ export class PermissionsGate {
   }
 
   async #settleAfter(seq: number): Promise<PermissionSettleOutcome> {
-    while (this.#hasPendingAfter(Math.max(seq, this.#appliedSeq))) {
+    while (this.#hasPendingAfter(Math.max(seq, this.#appliedSeq, this.#failedSeq))) {
       await this.#waitChange();
     }
     if (this.#failedSeq > Math.max(seq, this.#appliedSeq)) {

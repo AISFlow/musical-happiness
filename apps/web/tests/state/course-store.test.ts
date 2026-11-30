@@ -1098,6 +1098,64 @@ describe('an open course', () => {
       expect(store.status).toBe('ready');
       expect(store.permissions).toEqual(READ_ONLY_PERMISSIONS);
       expect(store.canEdit).toBe(false);
+
+      // 3. Stalled older refresh A (`seq` superseded) must NOT keep `load()` stuck in `'loading'` once newer refresh B fails.
+      permSpy.mockReset();
+      let releaseUnits3 = (): void => undefined;
+      vi.spyOn(made.other.course, 'units').mockReturnValueOnce(
+        new Promise<CourseUnit[]>((resolve) => {
+          releaseUnits3 = () => {
+            resolve([]);
+          };
+        }),
+      );
+      await made.backend.setMemberRole(made.courseId, made.other.userId, 'editor');
+      await settle();
+
+      let permCall3 = 0;
+      let resolveStalledA: ((perms: ContainerPermissions) => void) | undefined;
+      let rejectNewerB: ((err: Error) => void) | undefined;
+      permSpy.mockImplementation((id) => {
+        permCall3 += 1;
+        // Call 1: `loading3`'s `myPermissions` (`canEdit: true`).
+        if (permCall3 === 2) {
+          // Stalled older refresh A: never resolves before `loading3` finishes.
+          return new Promise<ContainerPermissions>((resolve) => {
+            resolveStalledA = resolve;
+          });
+        }
+        if (permCall3 === 3) {
+          // Newer refresh B: fails with 500, superseding stalled A.
+          return new Promise<ContainerPermissions>((_, reject) => {
+            rejectNewerB = reject;
+          });
+        }
+        return realPerms(id);
+      });
+
+      const loading3 = store.load();
+      await settle();
+
+      // Trigger refresh A (`permCall3 === 2`) then refresh B (`permCall3 === 3`), release `units()`, and fail B while A stays stalled.
+      await made.backend.setMemberRole(made.courseId, made.other.userId, 'commenter');
+      await made.backend.setMemberRole(made.courseId, made.other.userId, 'viewer');
+      await settle();
+      releaseUnits3();
+      await settle();
+      expect(store.status).toBe('loading');
+
+      rejectNewerB?.(new BackendError(500, { detail: 'newer refresh failed' }));
+      await loading3;
+
+      expect(store.status).toBe('ready');
+      expect(store.permissions).toEqual(READ_ONLY_PERMISSIONS);
+      expect(store.canEdit).toBe(false);
+
+      // Even when stalled A eventually resolves with `canEdit: true`, `#failedSeq` rejects it.
+      resolveStalledA?.({ ...READ_ONLY_PERMISSIONS, canEdit: true, canComment: true });
+      await settle();
+      expect(store.permissions).toEqual(READ_ONLY_PERMISSIONS);
+      expect(store.canEdit).toBe(false);
     } finally {
       store.close();
       made.store.close();

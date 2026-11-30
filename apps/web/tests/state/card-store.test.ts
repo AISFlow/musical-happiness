@@ -589,6 +589,56 @@ describe('deleted and brought back', () => {
     expect(board.card(cardId)).toBeUndefined();
     card.close();
   });
+
+  it('restarts full initialization to status === ready when deleted during initial load() and then restored', async () => {
+    const { backend, other, board, cardId } = await openAlpha();
+    board.closeCard();
+    const beforeBody = await backend.card(board.boardId, cardId);
+    await backend.writeCardBody(board.boardId, cardId, {
+      body: text('Restorable Body'),
+      readAt: beforeBody.updatedAt,
+    });
+    const comment = await other.createComment(board.boardId, cardId, text('Restorable Comment'));
+
+    const initialSnapshot = await backend.card(board.boardId, cardId);
+    let releaseInitialRead: ((detail: typeof initialSnapshot) => void) | undefined;
+    const realCard = backend.card.bind(backend);
+    vi.spyOn(backend, 'card')
+      .mockImplementationOnce(
+        () =>
+          new Promise<typeof initialSnapshot>((resolve) => {
+            releaseInitialRead = resolve;
+          }),
+      )
+      .mockImplementation((boardId, id) => realCard(boardId, id));
+
+    const opening = board.showCard(cardId);
+    const card = board.openCard;
+    if (!card) throw new Error('expected open card');
+    expect(card.status).toBe('loading');
+
+    // Live deletion arrives while initial `load()` is still pending.
+    await other.batchDeleteCards(board.boardId, [cardId]);
+    await settle();
+    expect([card.missing, card.status]).toEqual([true, 'failed']);
+
+    // Stale initial `load()` resolves after deletion -> must stay discarded without resurrecting the card.
+    releaseInitialRead?.(initialSnapshot);
+    await opening;
+    await settle();
+    expect([card.missing, card.status, board.card(cardId)]).toEqual([true, 'failed', undefined]);
+
+    // Authoritative live restoration arrives (`batchRestoreCards` -> `cardChanged`) -> restarts full `load()` to `'ready'`.
+    await other.batchRestoreCards(board.boardId, [cardId]);
+    await settle();
+
+    expect(card.missing).toBe(false);
+    expect(card.status).toBe('ready');
+    expect(card.body).toEqual(text('Restorable Body'));
+    expect(card.comments.map((c) => c.id)).toContain(comment.id);
+    expect(board.card(cardId)?.id).toBe(cardId);
+    card.close();
+  });
 });
 
 describe('who deletes a comment', () => {

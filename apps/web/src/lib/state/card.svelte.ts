@@ -35,6 +35,7 @@ export class CardStore {
   readonly cardId: string;
 
   status = $state<LoadStatus>('idle');
+  #loading = 0;
   #refreshing = 0;
   #deletions = 0;
   missing = $state(false);
@@ -69,10 +70,15 @@ export class CardStore {
       skipProbeWhileLoading: () => this.status === 'loading',
       probeStillThere: () => this.#backend.card(this.#boardId, this.cardId),
       onGone: () => {
+        this.#loading += 1;
         this.#refreshing += 1;
         this.#deletions += 1;
         this.#news = undefined;
         this.missing = true;
+        if (this.status === 'loading') {
+          this.status = 'failed';
+          this.closeBody();
+        }
         this.#readBoardAgain();
       },
       onDocReleased: () => {
@@ -153,8 +159,10 @@ export class CardStore {
   }
 
   async load(): Promise<void> {
+    this.#loading += 1;
+    const loading = this.#loading;
     this.status = 'loading';
-    this.openBody();
+    if (!this.missing) this.openBody();
     const deletionGen = this.#deletions;
     const mark = this.#commentThread.reactionsMark();
     try {
@@ -163,16 +171,18 @@ export class CardStore {
         this.#backend.comments(this.#boardId, this.cardId),
         this.#backend.attachments(this.#boardId, this.cardId),
       ]);
-      if (this.#closed || deletionGen !== this.#deletions) return;
+      if (this.#closed || loading !== this.#loading || deletionGen !== this.#deletions) return;
       this.#takeDetail(read);
       this.#commentThread.takeReactions(read.reactions, mark);
       void this.board.workspace.learnUsers(authorIds([read, ...comments]));
       this.#commentThread.setInitial(comments, mark);
       this.#attachments = attachments;
       this.status = 'ready';
+      this.openBody();
       this.#collab.probeIfNotFound();
+      this.#catchUp();
     } catch (error) {
-      if (this.#closed || deletionGen !== this.#deletions) return;
+      if (this.#closed || loading !== this.#loading || deletionGen !== this.#deletions) return;
       this.status = 'failed';
       this.closeBody();
       if (isBackendError(error) && error.status === 404) this.missing = true;
@@ -227,11 +237,17 @@ export class CardStore {
   applyRestored(detail: CardDetail): void {
     if (this.#closed) return;
     this.#takeDetail(detail);
+    if (this.status !== 'ready') void this.load();
   }
 
   cardChanged(card: CardSummary): void {
     const back = this.missing;
     if (card.id !== this.cardId || (!back && card.updatedAt <= this.#readAt)) return;
+    if (this.status !== 'ready') {
+      if (back && this.status !== 'loading') void this.load();
+      else this.#news = card;
+      return;
+    }
     if (this.#busy() && !back) {
       this.#news = card;
       return;
@@ -317,10 +333,15 @@ export class CardStore {
 
   forget(blockIds: readonly string[]): void {
     if (blockIds.includes(this.cardId)) {
+      this.#loading += 1;
       this.#refreshing += 1;
       this.#deletions += 1;
       this.#news = undefined;
       this.missing = true;
+      if (this.status === 'loading') {
+        this.status = 'failed';
+        this.closeBody();
+      }
     }
     this.#commentThread.forget(blockIds);
     this.#attachments = this.#attachments.filter((attachment) => !blockIds.includes(attachment.id));
