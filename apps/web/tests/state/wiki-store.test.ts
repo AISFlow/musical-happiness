@@ -124,6 +124,47 @@ describe('an open wiki', () => {
     made.store.close();
   });
 
+  it('keeps missing and failed status when a private wiki receives containerDeleted during an in-flight load()', async () => {
+    const made = await openWiki('private');
+    await made.backend.addMember(made.wikiId, made.other.userId, 'editor');
+    const page = await made.backend.wiki.createPage(made.wikiId, { title: 'Internal' });
+
+    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
+    await otherWorkspace.load();
+    const store = new WikiStore(otherWorkspace, made.wikiId);
+    await store.load();
+    expect(store.wiki?.visibility).toBe('private');
+
+    let releasePages = (): void => undefined;
+    const pagesGate = new Promise<WikiPage[]>((resolve) => {
+      releasePages = () => {
+        resolve([page]);
+      };
+    });
+    vi.spyOn(made.other.wiki, 'pages').mockReturnValueOnce(pagesGate);
+
+    const reloading = store.load({ pageId: page.id, speculative: true });
+    expect(store.speculativePageId).toBe(page.id);
+    await settle();
+
+    await made.backend.deleteContainer(made.wikiId);
+    await settle();
+    expect([store.missing, store.status, store.openPage, store.speculativePageId]).toEqual([
+      true,
+      'failed',
+      undefined,
+      undefined,
+    ]);
+
+    releasePages();
+    await reloading;
+    await settle();
+    expect([store.missing, store.status, store.pagesReady]).toEqual([true, 'failed', false]);
+
+    store.close();
+    made.store.close();
+  });
+
   it('drops pages deleted on the server while access was revoked once re-invited and reloaded', async () => {
     const made = await openWiki('private');
     await made.backend.addMember(made.wikiId, made.other.userId, 'editor');

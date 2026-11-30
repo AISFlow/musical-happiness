@@ -29,6 +29,7 @@ import { joinedPermissions, JoinOnWrite, joinsOnWrite, listOpened } from './join
 import { MemberWrites, type Shareable } from './member-writes.ts';
 import { noteMembership } from './memberships.svelte.ts';
 import { orderMembers } from './order.ts';
+import { PermissionsGate } from './permissions-gate.ts';
 import { memberId } from './user-names.ts';
 import type { LoadStatus, Workspace } from './workspace.svelte.ts';
 import { reread } from './write.ts';
@@ -81,6 +82,8 @@ export abstract class TreeContainer<
   status = $state<LoadStatus>('idle');
   missing = $state(false);
   joining = $state(false);
+  /** Holds `joinable` across early WS `members` until `joinContainer` hands off to `reload()`. */
+  #awaitingJoin = $state(false);
   speculativeItemId = $state<string | undefined>(undefined);
   container = $state.raw<Container | undefined>(undefined);
   protected items = $state.raw<TNode[]>([]);
@@ -110,7 +113,9 @@ export abstract class TreeContainer<
     roleOf(this.members.find((member) => member.userId === this.workspace.me?.id)),
   );
   readonly joinable = $derived(
-    this.status === 'ready' && this.container?.visibility === 'open' && this.role === '',
+    this.status === 'ready' &&
+      this.container?.visibility === 'open' &&
+      (this.role === '' || (this.joining && this.#awaitingJoin)),
   );
   readonly joinsOnWrite = $derived.by(
     () =>
@@ -132,6 +137,7 @@ export abstract class TreeContainer<
   readonly presence: ContainerPresence;
   protected readonly writes: HierarchyWriteQueue<TNode, TDetail, TDraft>;
   protected readonly people: MemberWrites;
+  protected readonly permGate: PermissionsGate;
   readonly #joinOnWrite: JoinOnWrite | undefined;
   readonly #joinsByWrite: boolean;
   readonly #changeStep: 'changeWiki' | 'changeCourse';
@@ -139,7 +145,6 @@ export abstract class TreeContainer<
   #stopWatching: (() => void) | undefined;
   #closed = false;
   #readings = 0;
-  #permissionsGeneration = 0;
 
   constructor(init: TreeContainerInit) {
     this.workspace = init.workspace;
@@ -148,6 +153,14 @@ export abstract class TreeContainer<
     this.#changeStep = init.changeStep;
     this.presence = new ContainerPresence(init);
     this.people = new MemberWrites(this);
+    this.permGate = new PermissionsGate({
+      read: () => this.workspace.backend.myPermissions(this.containerId),
+      isClosed: () => this.#closed,
+      currentReading: () => this.#readings,
+      apply: (permissions) => {
+        this.permissions = permissions;
+      },
+    });
     this.#joinOnWrite = init.joinsByWrite
       ? new JoinOnWrite(this, () => this.refreshPermissions())
       : undefined;
@@ -207,14 +220,6 @@ export abstract class TreeContainer<
     return this.#readings;
   }
 
-  protected permissionsMark(): number {
-    return this.#permissionsGeneration;
-  }
-
-  protected takePermissions(permissions: ContainerPermissions, mark: number): void {
-    if (mark === this.#permissionsGeneration) this.permissions = permissions;
-  }
-
   protected beginWatch(onChange: (change: Change) => void): void {
     this.#stopWatching?.();
     this.#stopWatching = this.workspace.backend.watchContainer(this.containerId, onChange);
@@ -267,12 +272,12 @@ export abstract class TreeContainer<
     members: ContainerMember[],
     permissions: ContainerPermissions,
     membersTold: number,
-    permissionsMark: number,
+    permSeq: number,
   ): void {
     void this.workspace.learnUsers(members.map(memberId), { members: true });
     this.takeContainer(loaded);
     listOpened(this.workspace, loaded);
-    this.takePermissions(permissions, permissionsMark);
+    this.permGate.take(permissions, permSeq);
     if (membersTold === this.people.told) this.members = members;
   }
 
@@ -325,22 +330,17 @@ export abstract class TreeContainer<
     }
   }
 
-  protected async refreshPermissions(): Promise<void> {
-    this.#permissionsGeneration += 1;
-    const generation = this.#permissionsGeneration;
-    const reading = this.#readings;
-    try {
-      const permissions = await this.workspace.backend.myPermissions(this.containerId);
-      if (
-        !this.#closed &&
-        reading === this.#readings &&
-        generation === this.#permissionsGeneration
-      ) {
-        this.permissions = permissions;
-      }
-    } catch {
-      // Handled on next load/refresh if access ended.
-    }
+  protected refreshPermissions(): Promise<void> {
+    return this.permGate.refresh();
+  }
+
+  #markMissingContainer(): void {
+    this.nextReading();
+    this.speculativeItemId = undefined;
+    this.openItem?.close();
+    this.openItem = undefined;
+    this.workspace.evictContainer(this.containerId);
+    [this.missing, this.status] = [true, 'failed'];
   }
 
   protected applyCommonChange(change: Change, options: CommonChangeOptions): boolean {
@@ -356,10 +356,7 @@ export abstract class TreeContainer<
         if (this.container?.visibility === 'open' && !this.#closed) {
           options.reload();
         } else {
-          this.workspace.evictContainer(this.containerId);
-          this.openItem?.close();
-          this.openItem = undefined;
-          [this.missing, this.status] = [true, 'failed'];
+          this.#markMissingContainer();
         }
         return true;
       case 'blocks':
@@ -400,24 +397,22 @@ export abstract class TreeContainer<
   protected async joinContainer(reload: () => Promise<void>): Promise<boolean> {
     if (this.joining) return false;
     this.joining = true;
+    this.#awaitingJoin = true;
     try {
-      await this.workspace.backend.joinContainer(this.containerId);
-    } catch (error) {
-      if (isBackendError(error) && error.status === 404) {
-        this.nextReading();
-        this.speculativeItemId = undefined;
-        this.openItem?.close();
-        this.openItem = undefined;
-        this.workspace.evictContainer(this.containerId);
-        [this.missing, this.status] = [true, 'failed'];
-      } else this.workspace.report('save', error);
-      return false;
+      try {
+        await this.workspace.backend.joinContainer(this.containerId);
+      } catch (error) {
+        if (isBackendError(error) && error.status === 404) this.#markMissingContainer();
+        else this.workspace.report('save', error);
+        return false;
+      } finally {
+        this.#awaitingJoin = false;
+      }
+      if (!this.#closed) await reload();
+      return this.status === 'ready';
     } finally {
       this.joining = false;
     }
-    if (this.#closed) return false;
-    await reload();
-    return this.status === 'ready';
   }
 
   /** Sends `write`, joining first only when `joinsByWrite` is enabled (`WikiStore`). */

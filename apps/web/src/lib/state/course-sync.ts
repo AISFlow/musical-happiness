@@ -16,6 +16,7 @@ import type {
 import type { CourseStore, CourseStoreTab } from './course.svelte.ts';
 import type { HierarchyWriteQueue } from './hierarchy-writes.ts';
 import type { MemberWrites } from './member-writes.ts';
+import type { PermissionsGate } from './permissions-gate.ts';
 import { memberId } from './user-names.ts';
 
 export interface CourseSyncHost {
@@ -23,12 +24,11 @@ export interface CourseSyncHost {
   readonly courses: () => Courses;
   readonly writes: HierarchyWriteQueue<CourseUnit, CourseUnitDetail, UnitDraft>;
   readonly people: MemberWrites;
+  readonly permGate: PermissionsGate;
   activeTab(): CourseStoreTab;
   isClosed(): boolean;
   nextReading(): number;
   currentReading(): number;
-  permissionsMark(): number;
-  takePermissions(permissions: ContainerPermissions, mark: number): void;
   clearWatchingCache(): void;
   takeCourse(course: Container): void;
   applyCommonChange(
@@ -87,7 +87,7 @@ export async function refreshCourse(host: CourseSyncHost): Promise<void> {
   const before = store.units.map((unit) => unit.id);
   const mark = writes.forgettings;
   const membersTold = people.told;
-  const permissionsMark = host.permissionsMark();
+  const permSeq = host.permGate.nextSeq();
   const progressMark = store.progress.writeVersion;
   const scheduleMark = store.schedule.writeVersion;
   host.clearWatchingCache();
@@ -112,8 +112,13 @@ export async function refreshCourse(host: CourseSyncHost): Promise<void> {
       courses.schedule(store.courseId, workspaceId),
     ]);
     if (host.isClosed() || reading !== host.currentReading()) return;
+    host.permGate.take(permissions, permSeq);
+    const pendingPermissions = host.permGate.pendingAfter(permSeq);
+    if (pendingPermissions) {
+      await pendingPermissions;
+      if (host.isClosed() || reading !== host.currentReading()) return;
+    }
     host.takeCourse(course);
-    host.takePermissions(permissions, permissionsMark);
     if (membersTold === people.told) store.members = members;
     store.progress.take(progress, summary, progressMark);
     store.schedule.take(schedule, scheduleMark);
