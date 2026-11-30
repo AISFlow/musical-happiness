@@ -274,7 +274,7 @@ impl App {
         user_id: &str,
         custom_title: Option<&str>,
         device: &Device,
-        snapshot: SourceSnapshot,
+        mut snapshot: SourceSnapshot,
     ) -> Result<CopiedContainerResult, AppError> {
         let now = now_millis();
         let reader = target_app.reader_at(user_id, device, now).await?;
@@ -286,11 +286,7 @@ impl App {
         if kind == ContainerKind::Wiki {
             check_wiki_copy_limits(target_app, &snapshot.blocks)?;
         }
-        let (schedules, unit_days) = copied_schedules(
-            &snapshot.container,
-            snapshot.schedule.as_ref(),
-            changes.days_later,
-        );
+        let schedules = copied_schedule_and_days(&mut snapshot, changes.days_later);
         let prepared = build_copied_container(
             snapshot.container,
             target_ws_id,
@@ -321,9 +317,6 @@ impl App {
             .count();
         // The bodies name the copies already: renewing the identifiers renamed them.
         let copies: HashSet<String> = all_copies.into_values().collect();
-        let card_properties = &containers[0].card_properties;
-        let days = changes.days_later;
-        fvoci_model::move_copied_days(&mut blocks, card_properties, days, unit_days);
         if let Err(error) = sanitize_copied_blocks(
             &mut blocks,
             &containers[0],
@@ -489,14 +482,16 @@ async fn finish_workspace_copy(
 }
 
 /// The shared schedule of a course's copy, as the commit stores it (by the index of the
-/// copied container), and the days the copy's units move by
-/// ([`Container::copied_schedule`]); what of the source's it does not take is logged.
-fn copied_schedules(
-    source: &Container,
-    stored: Option<&CourseSchedule>,
+/// copied container), with the days of the snapshot's blocks moved for the copy: the
+/// cards' and views' by `days_later`, the units' by the schedule's
+/// ([`Container::copied_schedule`], [`fvoci_model::move_copied_days`]). What of the
+/// source's schedule the copy does not take is logged.
+fn copied_schedule_and_days(
+    snapshot: &mut SourceSnapshot,
     days_later: i64,
-) -> (Vec<(usize, ValidatedCourseSchedule)>, i64) {
-    let schedule = source.copied_schedule(stored, days_later);
+) -> Vec<(usize, ValidatedCourseSchedule)> {
+    let source = &snapshot.container;
+    let schedule = source.copied_schedule(snapshot.schedule.as_ref(), days_later);
     if let Some(note) = &schedule.note {
         tracing::warn!(
             container_id = %source.id,
@@ -505,12 +500,18 @@ fn copied_schedules(
             "the course is copied without its schedule as it stands"
         );
     }
-    let schedules = schedule
+    let (days, unit_days) = (days_later, schedule.unit_days);
+    fvoci_model::move_copied_days(
+        &mut snapshot.blocks,
+        &source.card_properties,
+        days,
+        unit_days,
+    );
+    schedule
         .schedule
         .map(|copied| (0, copied))
         .into_iter()
-        .collect();
-    (schedules, schedule.unit_days)
+        .collect()
 }
 
 fn build_copied_container(

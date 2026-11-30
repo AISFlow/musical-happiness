@@ -49,7 +49,7 @@ const DOCUMENT_COLUMNS: &str = "b.id, w.org_id, bo.workspace_id, b.container_id,
 /// a template of its board's cards). What is in the trash is no block, and has none. More `AND` conditions on `b` may follow.
 pub(crate) fn select_documents(scope: &Scope<'_>, columns: &'static str) -> Sql {
     // Only the JSON `true`, as `block_derived` reads it: not `1`, nor `"true"`.
-    let no_template = scope.json_is_not_true("b.fields", "isTemplate");
+    let no_template = scope.json_is_not_true("b.fields", fvoci_model::TEMPLATE_FIELD);
     let mut sql = scope.sql([
         "SELECT ",
         columns,

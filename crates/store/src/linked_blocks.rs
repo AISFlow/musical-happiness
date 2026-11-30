@@ -51,7 +51,7 @@ fn select_named_on(scope: &Scope<'_>, columns: &'static str, container_ids: &[&s
 /// (not `1` nor `"true"`).
 fn push_not_template(sql: &mut Sql, scope: &Scope<'_>) {
     sql.push(" AND ")
-        .push(&scope.json_is_not_true("fields", "isTemplate"));
+        .push(&scope.json_is_not_true("fields", fvoci_model::TEMPLATE_FIELD));
 }
 
 /// Appends an ASCII case-insensitive literal substring filter (`instr`/`strpos`, never
