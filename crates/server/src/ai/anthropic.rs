@@ -492,12 +492,12 @@ mod tests {
 
     /// The headers of the answer come after three quarters of the idle time, and nothing
     /// follows them: the wait for the first piece is the rest of the one idle time, not a
-    /// new one after the headers. The times are real, as the server's are, so the margin
-    /// is twice the idle time, not the old sum of two of them.
+    /// new one after the headers.
     #[tokio::test]
     async fn one_idle_time_bounds_the_headers_and_the_first_piece_together() {
         let idle = Duration::from_secs(2);
-        let (url, serving) = answering(Duration::from_millis(1500), Vec::new()).await;
+        let after = Duration::from_millis(1500);
+        let (url, serving) = answering(after, Vec::new()).await;
         let anthropic =
             Anthropic::new(&service(url, idle, Duration::from_mins(10))).expect("a client");
         let asked = Instant::now();
@@ -510,8 +510,40 @@ mod tests {
         assert_eq!(failure, Failure::Unreachable);
         assert!(took >= idle, "the silence is waited for: {took:?}");
         assert!(
-            took < idle * 2,
-            "one idle time from the request's start, not one per phase: {took:?}"
+            took < idle + after,
+            "one idle time from the request's start, not a fresh idle after headers: {took:?}"
+        );
+        serving.abort();
+    }
+
+    /// Pins both halves of the idle deadline deterministically: the first deadline stays
+    /// anchored to the request's start even after slow headers, and reading a body chunk
+    /// renews the deadline for the next silence.
+    #[tokio::test]
+    async fn the_idle_deadline_spans_headers_and_renews_after_each_chunk() {
+        let idle = Duration::from_secs(60);
+        let after = Duration::from_secs(1);
+        let (url, serving) = answering(after, beginning()).await;
+        let anthropic =
+            Anthropic::new(&service(url, idle, Duration::from_mins(10))).expect("a client");
+        let asked = Instant::now();
+        let mut answer = anthropic
+            .ask(&key(), "claude-opus-5-5", &question())
+            .await
+            .expect("the answer begins");
+        let first = answer.deadline;
+        assert!(
+            first < asked + idle + after / 2,
+            "first deadline must be anchored to request start, not reset after headers: \
+             delta {:?}",
+            first.saturating_duration_since(asked + idle)
+        );
+        let piece = answer.next().await.expect("the first piece");
+        assert_eq!(piece, Some(Piece::Text("배포 ".to_owned())));
+        assert!(
+            answer.deadline > first,
+            "reading a body chunk must renew the idle deadline: {first:?} -> {:?}",
+            answer.deadline
         );
         serving.abort();
     }

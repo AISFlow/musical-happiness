@@ -380,21 +380,52 @@ mod tests {
         );
     }
 
+    /// A private temporary directory rooted directly under `std::env::temp_dir()`:
+    /// removes any stale path first, then creates the root non-recursively with mode
+    /// `0700` so no pre-existing symlink or looser directory can be reused.
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            use std::os::unix::fs::DirBuilderExt as _;
+
+            let root =
+                std::env::temp_dir().join(format!("fvoci-xtask-{label}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&root)
+                .expect("a private temp root");
+            Self(root)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn mode_of(path: &Path) -> u32 {
+        fs::metadata(path).expect("a path").permissions().mode() & 0o777
+    }
+
     #[test]
     fn the_folders_of_the_step_are_walkable_by_the_user_keycloak_runs_as() {
-        let directory =
-            std::env::temp_dir().join(format!("fvoci-xtask-folders-{}", std::process::id()));
+        let dir = TestDir::new("folders");
         let folders = |root: &Path| {
             let mut folders = vec![root.to_path_buf()];
             folders.extend(["pki", "import", "browsers"].map(|name| root.join(name)));
             folders
         };
-        let mode_of =
-            |path: &Path| fs::metadata(path).expect("a folder").permissions().mode() & 0o777;
         // A umask of 077 leaves every folder of a root's run 0700, and one of 022 leaves
         // it 0755: either way the folders end as the step needs them.
         for left in [0o700, 0o755] {
-            let root = directory.join(format!("root-{left:o}"));
+            let root = dir.path().join(format!("root-{left:o}"));
             for folder in folders(&root) {
                 fs::create_dir_all(&folder).expect("a folder");
                 fs::set_permissions(&folder, fs::Permissions::from_mode(left)).expect("a mode");
@@ -416,7 +447,7 @@ mod tests {
             }
         }
         // Run as anyone else, Keycloak is that user, and the folders stay their own.
-        let root = directory.join("user");
+        let root = dir.path().join("user");
         for folder in folders(&root) {
             fs::create_dir_all(&folder).expect("a folder");
             fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("a mode");
@@ -435,57 +466,87 @@ mod tests {
                 folder.display()
             );
         }
-        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn work_new_sets_every_step_folder_to_its_folder_mode() {
+        let dir = TestDir::new("work-new");
+        let root = folder(dir.path());
+        for path in [
+            root.clone(),
+            root.join("pki"),
+            root.join("import"),
+            root.join("browsers"),
+        ] {
+            fs::create_dir_all(&path).expect("a folder");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o711)).expect("a mode");
+        }
+        let work = Work::new(dir.path()).expect("a folder for the step");
+        let expected = work.folder_mode();
+        for path in [
+            work.root.clone(),
+            work.pki(),
+            work.import(),
+            work.browsers(),
+        ] {
+            assert_eq!(
+                mode_of(&path),
+                expected,
+                "{} must be set to {:o}, got {:o}",
+                path.display(),
+                expected,
+                mode_of(&path)
+            );
+        }
     }
 
     #[test]
     fn a_file_keycloak_reads_has_its_mode_whatever_the_umask_left() {
-        let directory =
-            std::env::temp_dir().join(format!("fvoci-xtask-modes-{}", std::process::id()));
-        fs::create_dir_all(&directory).expect("a folder");
+        let dir = TestDir::new("modes");
         // As root with root's group, Keycloak's user (1000:0) reads by the group, though
         // a umask of 077 left the file closed.
+        let root_dir = dir.path().join("root");
+        fs::create_dir(&root_dir).expect("a folder");
         let root = Work {
-            root: directory.clone(),
+            root: root_dir.clone(),
             uid: 0,
             gid: 0,
         };
         for left in [0o600, 0o644] {
-            let path = directory.join(format!("realm-{left:o}.json"));
+            let path = root_dir.join(format!("realm-{left:o}.json"));
             fs::write(&path, "").expect("a file");
             fs::set_permissions(&path, fs::Permissions::from_mode(left)).expect("a mode");
             root.write_for_keycloak(&path, "{}").expect("a realm");
-            let mode = fs::metadata(&path).expect("a file").permissions().mode() & 0o777;
+            let mode = mode_of(&path);
             assert_eq!(mode, 0o640, "left {left:o}: {mode:o}");
         }
         // As another user, the file stays closed, as Keycloak's user is that user.
+        let user_dir = dir.path().join("user");
+        fs::create_dir(&user_dir).expect("a folder");
         let user = Work {
-            root: directory.clone(),
+            root: user_dir.clone(),
             uid: 1001,
             gid: 1001,
         };
-        let path = directory.join("server.key");
+        let path = user_dir.join("server.key");
         fs::write(&path, "").expect("a file");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("a mode");
         user.write_for_keycloak(&path, "a key").expect("a key");
-        let mode = fs::metadata(&path).expect("a file").permissions().mode() & 0o777;
+        let mode = mode_of(&path);
         assert_eq!(mode, 0o600, "closed to others: {mode:o}");
-        let _ = fs::remove_dir_all(&directory);
     }
 
     #[test]
     fn the_files_of_the_step_go_with_its_work() {
-        let directory =
-            std::env::temp_dir().join(format!("fvoci-xtask-work-{}", std::process::id()));
-        let work = Work::new(&directory).expect("a folder for the step");
+        let dir = TestDir::new("work");
+        let work = Work::new(dir.path()).expect("a folder for the step");
         fs::write(work.pki().join("server.key"), "a key").expect("a key");
-        assert!(folder(&directory).join("pki/server.key").exists());
+        assert!(folder(dir.path()).join("pki/server.key").exists());
         drop(work);
         assert!(
-            !folder(&directory).exists(),
+            !folder(dir.path()).exists(),
             "the folder goes with the work"
         );
-        let _ = fs::remove_dir_all(&directory);
     }
 
     #[test]

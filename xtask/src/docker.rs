@@ -592,6 +592,21 @@ fn secrets_file(directory: &Path, name: &str) -> Result<PathBuf> {
     Ok(folder.join(name))
 }
 
+/// Builds `curl` arguments with `--disable` first, as curl requires, so a `~/.curlrc`
+/// on the machine (such as `fail`) cannot alter the trial's HTTP probes.
+fn curl_args<'a>(arguments: &[&'a str]) -> Vec<&'a str> {
+    let mut full = Vec::with_capacity(arguments.len() + 1);
+    full.push("--disable");
+    full.extend_from_slice(arguments);
+    full
+}
+
+/// Runs `curl` with `--disable` as its first argument.
+fn curl(arguments: &[&str]) -> Result<Captured> {
+    let full = curl_args(arguments);
+    capture("curl", &full)
+}
+
 /// A port of the loopback interface that nothing listens on now.
 fn free_port() -> Result<u16> {
     let listener =
@@ -792,6 +807,22 @@ mod tests {
     #[test]
     fn hex_writes_two_digits_a_byte() {
         assert_eq!(hex(&[0, 0xab, 0x10]), "00ab10");
+    }
+
+    #[test]
+    fn curl_places_disable_first() {
+        let args = curl_args(&["--silent", "--show-error", "http://localhost:1/ping"]);
+        assert_eq!(args.first().copied(), Some("--disable"));
+        assert_eq!(
+            args,
+            [
+                "--disable",
+                "--silent",
+                "--show-error",
+                "http://localhost:1/ping"
+            ]
+        );
+        assert_eq!(curl_args(&[]), ["--disable"]);
     }
 
     struct TempDir(PathBuf);

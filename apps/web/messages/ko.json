@@ -2478,6 +2478,7 @@
   "ai_refused_unavailable": "도우미가 답하지 않았습니다. 나중에 다시 시도하세요.",
   "ai_refused_refused": "모델이 답하기를 거절했습니다.",
   "ai_refused_rate_limited": "지난 한 시간 동안 도우미에게 요청이 너무 많았습니다. 나중에 다시 시도하세요.",
+  "ai_refused_too_long": "이 문서는 전체를 다듬기에는 너무 깁니다. 대신 요약을 사용해 보세요.",
   "ai_refused_failed": "제안을 받지 못했습니다.",
   "audit_org_ai_updated": "{actor} 님이 AI 도우미를 바꿨습니다: {changes}",
   "audit_ai_enabled": "켜기·끄기",

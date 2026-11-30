@@ -11,7 +11,6 @@ use serde_json::Value;
 
 use super::Work;
 use super::keycloak::HOST;
-use crate::steps::capture;
 
 /// How long one request may take, in seconds: the provider's first answer of a realm
 /// makes its keys.
@@ -226,9 +225,6 @@ impl Browser {
         let ca = self.route.ca.to_string_lossy();
         let resolve = format!("{HOST}:{}:127.0.0.1", self.route.port);
         let mut arguments = vec![
-            // First, as curl asks: no `~/.curlrc` of the machine, whose `fail` would
-            // turn the answer a probe expects (a 401) into a curl failure.
-            "--disable",
             "--silent",
             "--show-error",
             "--include",
@@ -251,7 +247,7 @@ impl Browser {
         ];
         arguments.extend_from_slice(extra);
         arguments.push(url);
-        let answer = capture("curl", &arguments)?;
+        let answer = super::super::curl(&arguments)?;
         if !answer.succeeded {
             bail!(
                 "{method} {}: curl failed: {}",

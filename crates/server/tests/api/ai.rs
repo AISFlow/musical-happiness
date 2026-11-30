@@ -808,3 +808,71 @@ async fn nothing_of_a_diary_is_ever_sent() {
     ts.stop().await.expect("the server stops");
     fake.stop();
 }
+
+#[tokio::test]
+async fn an_improve_of_a_card_too_long_to_hold_is_refused_without_taking_a_turn() {
+    let fake = FakeAnthropic::start().await;
+    let settings = AiSettings {
+        ai_requests_per_user_hour: 2,
+        ai_requests_per_org_hour: 5,
+        ..fake.settings()
+    };
+    let (ts, org_id) = server_with(settings).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let board: Value = admin
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({"title": "긴 글", "visibility": "private"}),
+        )
+        .await
+        .created_json();
+    let container = id_of(&board);
+    let long = "가".repeat(fvoci_model::AI_MAX_CONTEXT_CHARS + 100);
+    let card: Value = admin
+        .post(
+            &format!("{ROOT_WS}/boards/{container}/cards"),
+            &json!({"title": "긴 카드", "body": body_of(&long)}),
+        )
+        .await
+        .created_json();
+    let place = Place {
+        ws: ROOT_WS.to_owned(),
+        container,
+        block: id_of(&card),
+    };
+
+    // More refused `improve` requests than the per-user limit: each returns 400
+    // `application/problem+json` at `/blockId` (`too_long`), sends nothing to the
+    // provider, and consumes zero turns.
+    for refused in [
+        assist(admin, &place, "improve").await,
+        assist_streamed(admin, &place, "improve").await,
+        assist(admin, &place, "improve").await,
+    ] {
+        refused.check_bad_request();
+        assert_eq!(refused.header("content-type"), "application/problem+json");
+        let problem = refused.value();
+        let errors = problem["errors"].as_array().expect("errors list");
+        assert_eq!(errors.len(), 1, "{problem}");
+        assert_eq!(errors[0]["pointer"], "/blockId");
+        assert_eq!(errors[0]["reason"], "too_long");
+    }
+    assert_eq!(fake.count(), 0, "a refused rewrite sends nothing");
+
+    // Summarizing the same oversized card still works for the full per-user allowance.
+    for _ in 0..2 {
+        let answered: AiAssistResult = assist(admin, &place, "summarize").await.ok_json();
+        assert_eq!(answered.result, the_answer());
+    }
+    assert_eq!(fake.count(), 2);
+
+    // Only the real per-user limit triggers 429.
+    let limited = assist(admin, &place, "summarize").await;
+    limited.check_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(limited.error_reason(), "ai_rate_limited");
+    assert_eq!(fake.count(), 2);
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}

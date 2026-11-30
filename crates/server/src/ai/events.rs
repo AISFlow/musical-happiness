@@ -54,8 +54,8 @@ pub(crate) struct Malformed;
 #[derive(Debug, Default)]
 pub(crate) struct Splitter {
     pending: Vec<u8>,
-    /// The byte before was a CR: the next one says whether it was half of a CR LF,
-    /// which ends one line, or a line ending of its own.
+    /// The byte before was a CR, already pushed as an LF: one immediately following LF
+    /// is the second half of a CR LF and is skipped.
     after_cr: bool,
 }
 
@@ -68,40 +68,57 @@ impl Splitter {
     /// or carries data that is not JSON.
     pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<Vec<StreamEvent>, Malformed> {
         // A line ends in CR LF, LF, or, as the spec says, a CR alone: each ends one line,
-        // so each becomes one LF. A CR at the end of a chunk may be the first half of a
-        // CR LF, and is held until the next byte says which.
+        // so a CR becomes an LF at once and one immediately following LF is skipped, even
+        // across a chunk boundary.
         for &byte in chunk {
-            if self.after_cr {
-                self.after_cr = false;
-                self.pending.push(b'\n');
-                if byte == b'\n' {
-                    continue;
-                }
+            if std::mem::take(&mut self.after_cr) && byte == b'\n' {
+                continue;
             }
             if byte == b'\r' {
                 self.after_cr = true;
+                self.pending.push(b'\n');
             } else {
                 self.pending.push(byte);
             }
         }
         let mut events = Vec::new();
-        while let Some(end) = self.pending.windows(2).position(|pair| pair == b"\n\n") {
-            // A frame whole in the buffer is held to the limit of one still coming, so
-            // that a chunk of many small frames passes while one huge frame does not.
-            if end > MOST_PENDING {
-                return Err(Malformed);
-            }
-            let block: Vec<u8> = self.pending.drain(..end + 2).collect();
-            let text = std::str::from_utf8(&block[..end]).map_err(|_| Malformed)?;
-            if let Some(event) = event_of(text)? {
-                events.push(event);
-            }
+        let (consumed, parsed) = extract_frames(&self.pending, &mut events);
+        if consumed > 0 {
+            self.pending.drain(..consumed);
         }
+        parsed?;
         if self.pending.len() > MOST_PENDING {
             return Err(Malformed);
         }
         Ok(events)
     }
+}
+
+/// Parses every complete frame in `pending`, returning how many bytes were consumed and
+/// any malformed-frame error encountered.
+fn extract_frames(pending: &[u8], events: &mut Vec<StreamEvent>) -> (usize, Result<(), Malformed>) {
+    let mut consumed = 0;
+    while let Some(end) = pending[consumed..]
+        .windows(2)
+        .position(|pair| pair == b"\n\n")
+    {
+        // A frame whole in the buffer is held to the limit of one still coming, so
+        // that a chunk of many small frames passes while one huge frame does not.
+        if end > MOST_PENDING {
+            return (consumed, Err(Malformed));
+        }
+        let frame = &pending[consumed..consumed + end];
+        consumed += end + 2;
+        let Ok(text) = std::str::from_utf8(frame) else {
+            return (consumed, Err(Malformed));
+        };
+        match event_of(text) {
+            Ok(Some(event)) => events.push(event),
+            Ok(None) => {}
+            Err(error) => return (consumed, Err(error)),
+        }
+    }
+    (consumed, Ok(()))
 }
 
 /// The event of one block of `field: value` lines; `None` for one the assistant does
@@ -205,17 +222,21 @@ mod tests {
 
     #[test]
     fn a_lone_cr_ends_a_line_and_a_cr_lf_split_across_chunks_ends_one() {
-        // A CR alone is a line ending of its own, as the spec says; the CR that ends the
-        // chunk is held until the next byte says whether an LF follows it.
+        // A CR alone ends a line at once, as the spec says, so a CR-only frame completes
+        // without waiting for a following byte.
         let mut splitter = Splitter::default();
         assert_eq!(
-            splitter.push(b"event: ping\rdata: {\"type\":\"ping\"}\r\r "),
+            splitter.push(b"event: ping\rdata: {\"type\":\"ping\"}\r\r"),
             Ok(vec![StreamEvent::Ping])
         );
         // A CR LF whose two halves come in two chunks is one line ending, not two.
         let mut splitter = Splitter::default();
         assert_eq!(splitter.push(b"event: ping\r"), Ok(Vec::new()));
-        assert!(splitter.after_cr, "the CR waits for the next byte");
+        assert!(splitter.after_cr, "an immediately following LF is skipped");
+        assert_eq!(
+            splitter.pending, b"event: ping\n",
+            "the CR ends the line at once"
+        );
         assert_eq!(splitter.push(b"\n"), Ok(Vec::new()));
         assert_eq!(
             splitter.pending, b"event: ping\n",
@@ -225,6 +246,39 @@ mod tests {
             splitter.push(b"data: {\"type\":\"ping\"}\r\n\r\n"),
             Ok(vec![StreamEvent::Ping])
         );
+    }
+
+    #[test]
+    fn a_cr_only_stream_ends_at_message_stop_without_trailing_bytes() {
+        let cr_stream = STREAM.replace("\r\n", "\r").replace('\n', "\r");
+        assert!(
+            cr_stream.ends_with("data: {\"type\":\"message_stop\"}\r\r"),
+            "{cr_stream:?}"
+        );
+        let mut splitter = Splitter::default();
+        assert_eq!(splitter.push(cr_stream.as_bytes()), Ok(expected()));
+        assert_eq!(splitter.pending, b"", "no trailing bytes left");
+
+        // Byte-by-byte delivery emits `Stopped` on the final CR with no further bytes.
+        let mut splitter = Splitter::default();
+        let mut events = Vec::new();
+        for byte in cr_stream.as_bytes() {
+            events.extend(splitter.push(std::slice::from_ref(byte)).expect("events"));
+        }
+        assert_eq!(events, expected());
+        assert_eq!(events.last(), Some(&StreamEvent::Stopped));
+
+        // A split CR LF at the end of a frame still swallows its LF and leaves nothing
+        // buffered.
+        let mut splitter = Splitter::default();
+        assert_eq!(splitter.push(b"event: message_stop\r"), Ok(Vec::new()));
+        assert_eq!(
+            splitter.push(b"\ndata: {\"type\":\"message_stop\"}\r"),
+            Ok(Vec::new())
+        );
+        assert_eq!(splitter.push(b"\n\r"), Ok(vec![StreamEvent::Stopped]));
+        assert_eq!(splitter.push(b"\n"), Ok(Vec::new()));
+        assert_eq!(splitter.pending, b"", "split CR LF leaves nothing buffered");
     }
 
     #[test]

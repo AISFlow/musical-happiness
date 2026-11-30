@@ -439,7 +439,7 @@ async fn hold(
                 biased;
                 status = running.child.wait() => {
                     let death = Death::Broken(format!("it ended by itself: {status:?}"));
-                    state.bury(&death, Blame::Worker).await;
+                    state.bury(&death, Blame::Worker, WorkerExit::Died).await;
                     continue;
                 }
                 job = jobs.recv() => job,
@@ -504,7 +504,7 @@ impl State {
             && let Ok(Some(status)) = running.child.try_wait()
         {
             let death = Death::Broken(format!("it ended by itself: {status:?}"));
-            self.bury(&death, Blame::Worker).await;
+            self.bury(&death, Blame::Worker, WorkerExit::Died).await;
         }
         if generation.is_some_and(|generation| generation != self.generation) {
             return Err(CallError::Lost);
@@ -523,21 +523,23 @@ impl State {
         let exchange = running.exchange(frame, limit);
         #[cfg(feature = "test-util")]
         let exchange = stopped_over(pid, stop, exchange);
-        let answered = tokio::select! {
-            answered = timeout(self.settings.timeout, exchange) => answered,
-            () = self.stopped.cancelled() => Ok(Err("the worker was ended under it".to_owned())),
+        let (death, exit) = tokio::select! {
+            answered = timeout(self.settings.timeout, exchange) => match answered {
+                Ok(Ok(response)) => {
+                    self.deaths = 0;
+                    return response
+                        .map(|answer| (generation, answer))
+                        .map_err(CallError::Refused);
+                }
+                Ok(Err(broken)) => (Death::Broken(broken), WorkerExit::Died),
+                Err(_) => (Death::TimedOut, WorkerExit::TimedOut),
+            },
+            () = self.stopped.cancelled() => (
+                Death::Broken("the worker was ended under it".to_owned()),
+                WorkerExit::Stopped,
+            ),
         };
-        let death = match answered {
-            Ok(Ok(response)) => {
-                self.deaths = 0;
-                return response
-                    .map(|answer| (generation, answer))
-                    .map_err(CallError::Refused);
-            }
-            Ok(Err(broken)) => Death::Broken(broken),
-            Err(_) => Death::TimedOut,
-        };
-        self.bury(&death, blame).await;
+        self.bury(&death, blame, exit).await;
         Err(CallError::Died(death))
     }
 
@@ -585,33 +587,16 @@ impl State {
     /// Kills the running worker and waits for its end, so that it leaves no zombie;
     /// what it held is gone with it. A death put down to the worker makes the next one
     /// wait ([`restart_wait`]).
-    async fn bury(&mut self, death: &Death, blame: Blame) {
+    async fn bury(&mut self, death: &Death, blame: Blame, exit: WorkerExit) {
         self.generation += 1;
         if blame == Blame::Worker {
             self.count_death();
         }
         if let Some(mut running) = self.running.take() {
             let _ = running.child.start_kill();
-            // Why the worker ended is settled before the wait, and kept: an `end_now`
-            // that cancels `stopped` while the wait is on must not turn a kill of this
-            // worker into its own stopping.
-            let exit = self.exit_of(death);
             let status = running.child.wait().await;
             self.metrics.collab_worker_exited(exit);
             tracing::warn!(%death, ?status, ?blame, "a collab worker died; the next request starts another");
-        }
-    }
-
-    /// Why a worker ended over `death`: a worker that the server ended
-    /// ([`Worker::end_now`]) is no death of its own, though the request it was on ends
-    /// as one.
-    fn exit_of(&self, death: &Death) -> WorkerExit {
-        if self.stopped.is_cancelled() {
-            return WorkerExit::Stopped;
-        }
-        match death {
-            Death::TimedOut => WorkerExit::TimedOut,
-            Death::Broken(_) => WorkerExit::Died,
         }
     }
 

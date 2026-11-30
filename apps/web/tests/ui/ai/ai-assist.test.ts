@@ -14,6 +14,8 @@ import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import AiAssist from '$lib/features/ai/AiAssist.svelte';
+import { assistProblem } from '$lib/features/ai/ai-problem.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
 import {
   offersAssistant,
   type AiAsk,
@@ -167,6 +169,36 @@ describe('the AI assistant of a card or a page', () => {
     await open();
     await fireEvent.click(screen.getByTestId('ai-assist-summarize'));
     expect(await screen.findByTestId('ai-assist-problem')).toHaveTextContent(/administrator/);
+  });
+
+  it('explains when a document is too long for a full rewrite and suggests Summarize', async () => {
+    const tooLong = new BackendError(400, {
+      errors: [{ pointer: '/blockId', reason: 'too_long', detail: 'too long to rewrite' }],
+    });
+    expect(assistProblem(tooLong)).toBe(m.ai_refused_too_long());
+    expect(assistProblem(tooLong)).toMatch(/too long.*Summarize/i);
+    expect(
+      assistProblem(
+        new BackendError(400, {
+          errors: [{ pointer: '/prompt', reason: 'too_long', detail: 'prompt too long' }],
+        }),
+      ),
+    ).toBe(m.ai_refused_failed());
+    expect(
+      assistProblem(
+        new BackendError(400, {
+          errors: [{ pointer: '/blockId', reason: 'invalid', detail: 'bad block' }],
+        }),
+      ),
+    ).toBe(m.ai_refused_failed());
+
+    const assistant = assistantOf(true, [], tooLong);
+    render(AiAssist, { props: { assistant, workspaceId: 'w1', target: TARGET, canEdit: true } });
+    await open();
+    await fireEvent.click(screen.getByTestId('ai-assist-improve'));
+    expect(await screen.findByTestId('ai-assist-problem')).toHaveTextContent(
+      m.ai_refused_too_long(),
+    );
   });
 
   it('recovers from a transient availability failure via retry or window focus without re-polling unconfigured workspaces', async () => {
