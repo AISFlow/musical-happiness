@@ -2624,10 +2624,12 @@ export interface paths {
          *     not found (404), and nothing is sent; who may see a board but not read it is
          *     refused (403). Then the organization's settings are asked: the assistant turned off
          *     is 403 (`ai_disabled`), no key to use 503 (`ai_not_configured`), a key that does not
-         *     open 503 (`ai_key_unreadable`). Then a body longer than the 60,000 characters the
-         *     assistant is given is refused (400, at `blockId`, `too_long`) when it is to be
-         *     rewritten whole (`improve`), as the rewrite of a cut document could not replace the
-         *     body; a summary or a list of it is answered. Then the hourly limits, 429
+         *     open 503 (`ai_key_unreadable`). Then a block to be rewritten whole (`improve`) whose
+         *     title and body together run past the 60,000 characters the assistant is given is
+         *     refused (400, at `blockId`, `too_long`): the title takes its share first, so a long
+         *     title leaves the body less, and a body that does not fit in what is left is cut, and
+         *     the rewrite of a cut document could not replace the body. A summary or a list of it
+         *     is answered. Then the hourly limits, 429
          *     (`ai_rate_limited`) with `Retry-After`. A provider that does not take the request is
          *     503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).
          *
