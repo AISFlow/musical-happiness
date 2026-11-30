@@ -95,29 +95,23 @@ impl fmt::Debug for AiSettings {
 }
 
 /// An Anthropic API key: the operator's, or an organization's as the server opened
-/// it. It is reached as the value of the header of a request alone
-/// ([`ApiKey::header`]), marked sensitive.
+/// it. Its text is reached through [`ApiKey::expose`] alone, where the header of a
+/// request is made of it (`ai::anthropic`, which marks that header sensitive).
 #[derive(Clone, PartialEq, Eq)]
-pub struct ApiKey(reqwest::header::HeaderValue);
+pub struct ApiKey(String);
 
 impl ApiKey {
     /// The key, if it is one a header carries: printable ASCII without spaces, 1 to
     /// [`fvoci_model::AI_MAX_API_KEY_CHARS`] characters.
     #[must_use]
     pub fn new(text: &str) -> Option<Self> {
-        if !fvoci_model::is_ai_api_key(text) {
-            return None;
-        }
-        let mut value = reqwest::header::HeaderValue::from_str(text).ok()?;
-        // Not shown by `Debug`, and not kept in the table of headers of HTTP/2 (HPACK).
-        value.set_sensitive(true);
-        Some(Self(value))
+        fvoci_model::is_ai_api_key(text).then(|| Self(text.to_owned()))
     }
 
-    /// The key as the value of the `x-api-key` header of a request to the Anthropic API.
+    /// The key's text, for the header of a request to the Anthropic API.
     #[must_use]
-    pub fn header(&self) -> reqwest::header::HeaderValue {
-        self.0.clone()
+    pub fn expose(&self) -> &str {
+        &self.0
     }
 }
 
@@ -306,17 +300,11 @@ mod tests {
             ..AiSettings::default()
         };
         let service = with("  sk-ant-secret-value  ").service().expect("taken");
-        let header = service
-            .operator_key
-            .as_ref()
-            .map(ApiKey::header)
-            .expect("a key");
         assert_eq!(
-            header, "sk-ant-secret-value",
+            service.operator_key.as_ref().map(ApiKey::expose),
+            Some("sk-ant-secret-value"),
             "without the blanks around it"
         );
-        assert!(header.is_sensitive(), "the header is marked sensitive");
-        assert_eq!(format!("{header:?}"), "Sensitive");
         for refused in ["sk-ant secret", "sk-ant-secret\nX-Other: 1", "sk-ant-비밀"] {
             let error = with(refused).service().expect_err(refused).to_string();
             assert!(error.contains("anthropic_api_key"), "{error}");
