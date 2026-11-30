@@ -15,10 +15,10 @@ use anyhow::Context as _;
 use fvoci_store::{SearchIndexMark, Store};
 use tokio::time::Instant;
 
-use super::client::{ClientError, IndexFound};
+use super::backend::{ClientError, IndexFound};
 use super::find::index_refused;
 use super::worker::{self, Stopped};
-use super::{Engine, IndexState, Pause, index};
+use super::{Engine, IndexState, Pause};
 use crate::app::App;
 use crate::error::{AppError, Reason};
 use crate::metrics::{Job, JobOutcome, SearchSent};
@@ -48,9 +48,9 @@ enum Synced {
 /// and the one the database keeps its list for; makes it, and lists every board,
 /// where it is not.
 async fn sync_index(store: &Store, engine: &Engine) -> Result<Synced, Stopped> {
-    let client = &engine.client;
+    let backend = &engine.backend;
     let mark = store.search_index_mark().await?;
-    match client.describe_index().await? {
+    match backend.describe_index().await? {
         IndexFound::Foreign => {
             tracing::error!(
                 "search_index names an index without this server's mark: one that is \
@@ -60,10 +60,10 @@ async fn sync_index(store: &Store, engine: &Engine) -> Result<Synced, Stopped> {
             );
             return Ok(Synced::Refused);
         }
-        IndexFound::Ours { version, .. } if version > index::VERSION => {
+        IndexFound::Ours { version, .. } if version > backend.definition_version() => {
             tracing::error!(
                 index = version,
-                server = index::VERSION,
+                server = backend.definition_version(),
                 "the search index was made by a newer server; it is left as it is, and \
                  bodies are not searched"
             );
@@ -71,29 +71,29 @@ async fn sync_index(store: &Store, engine: &Engine) -> Result<Synced, Stopped> {
         }
         IndexFound::Ours { version, uuid } => {
             let kept = SearchIndexMark {
-                name: client.index().to_owned(),
+                name: backend.index().to_owned(),
                 uuid,
                 version,
             };
-            if version == index::VERSION && mark.as_ref() == Some(&kept) {
+            if version == backend.definition_version() && mark.as_ref() == Some(&kept) {
                 return Ok(Synced::Kept);
             }
             tracing::info!(
                 from = version,
-                to = index::VERSION,
+                to = backend.definition_version(),
                 "the search index is not the one this database has kept its changes \
                  for; making it again"
             );
-            client.delete_index().await?;
+            backend.delete_index().await?;
         }
         IndexFound::Absent => {}
     }
-    client.create_index().await?;
-    let IndexFound::Ours { version, uuid } = client.describe_index().await? else {
+    backend.create_index().await?;
+    let IndexFound::Ours { version, uuid } = backend.describe_index().await? else {
         return Err(Stopped::Search(ClientError::Unreadable));
     };
     let made = SearchIndexMark {
-        name: client.index().to_owned(),
+        name: backend.index().to_owned(),
         uuid,
         version,
     };
@@ -115,7 +115,7 @@ async fn run(app: &App, engine: &Engine) -> Result<usize, Stopped> {
             // Past every version the index holds, whatever the clock says now. An
             // index just made holds none.
             Synced::Kept => {
-                if let Some(highest) = engine.client.highest_version().await? {
+                if let Some(highest) = engine.backend.highest_version().await? {
                     engine.versions.past(highest);
                 }
             }
@@ -123,7 +123,13 @@ async fn run(app: &App, engine: &Engine) -> Result<usize, Stopped> {
         }
         engine.set_index_state(IndexState::Ready);
     }
-    worker::work_off(app.store(), &engine.client, &engine.versions, app.metrics()).await
+    worker::work_off(
+        app.store(),
+        &engine.backend,
+        &engine.versions,
+        app.metrics(),
+    )
+    .await
 }
 
 /// Turns the search off for as long as the server runs: the search server cannot
@@ -174,7 +180,10 @@ async fn stopped(app: &App, engine: &Engine, pause: &mut Pause, stopped: Stopped
         engine.lose_index();
     }
     // Said once for a row of the same failure: the next ones say the same.
-    let refused = matches!(error, ClientError::Refused { .. });
+    let refused = matches!(
+        error,
+        ClientError::Refused { .. } | ClientError::TaskFailed { .. }
+    );
     if pause.failed(Instant::now(), error.clone()) {
         if refused {
             tracing::error!(%error, "the search server refused the upkeep of the search; trying again");

@@ -6,7 +6,7 @@ use fvoci_model::{PublicContainers, SearchHit, SearchKind, SnippetPart};
 use fvoci_store::SearchDocument;
 use tokio::time::Instant;
 
-use super::client::ClientError;
+use super::backend::ClientError;
 use super::database::MAX_BOUND_CONTAINERS;
 use super::query::{Containers, MatchBy, Scope, card_number_query};
 use super::{Engine, Way, document};
@@ -240,7 +240,7 @@ impl App {
         loop {
             let left = pages.by.saturating_duration_since(Instant::now());
             let hits = engine
-                .client
+                .backend
                 .search(&scope, match_by, from, size, left)
                 .await
                 .map_err(|error| search_failed(engine, &error))?;
