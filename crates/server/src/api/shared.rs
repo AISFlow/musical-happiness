@@ -33,12 +33,12 @@ use utoipa_axum::routes;
 use super::cards::{CardsListQuery, cards_page};
 use super::contract::bodies::Binary;
 use super::contract::params::{
-    AllBlocks, BlockTypeFilter, ContainerId, FileId, OneBlockId, Page as PageNumber, PageId,
-    ParentId, PerPage, Preview, SharedReadToken, UnitId,
+    BlockTypeFilter, ContainerId, FileId, OneBlockId, Page as PageNumber, PageId, ParentId,
+    PerPage, Preview, SharedReadToken, UnitId,
 };
 use super::contract::tag;
 use super::files::{container_file_record, serve_container_file};
-use super::query::{QueryParams, non_empty_opt, parse_query_map};
+use super::query::{QueryParams, non_empty_opt, paging_from_strings, parse_query_map};
 use super::{ApiResult, json_response};
 use crate::app::App;
 use crate::client_address::ClientAddress;
@@ -54,11 +54,12 @@ struct SharedTokenQuery {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct SharedBlocksQuery {
     read_token: String,
-    all: String,
     block_id: String,
     parent_id: String,
     #[serde(rename = "type")]
     block_type: String,
+    page: String,
+    per_page: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -190,9 +191,13 @@ async fn handle_get_shared_container(
 
 /// The blocks of a shared board
 ///
-/// The live blocks of the board: all of them (`all`), one (`blockId`), or those below a
-/// block and of a type (`parentId`, `type`), read with its read token as
-/// `getSharedContainer` is; a wiki's or a course's token reads no blocks (404). No block names a
+/// Live blocks of the board, read with its read token as `getSharedContainer` is: one
+/// (`blockId`), a page of the comments or the attachments right below a block
+/// (`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the
+/// board's views (`type=view`). Any other request is refused (400), the sub-cards below
+/// a card too: the link reads no more than that at once, and the cards, sub-cards among
+/// them, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or
+/// a course's token reads no blocks (404). No block names a
 /// user: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in
 /// a body, and so is each user that
 /// the board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)
@@ -210,7 +215,15 @@ async fn handle_get_shared_container(
     path = "/shared/{containerId}/blocks",
     operation_id = "getSharedBlocks",
     tag = tag::PUBLIC_LINKS,
-    params(ContainerId, SharedReadToken, AllBlocks, OneBlockId, ParentId, BlockTypeFilter),
+    params(
+        ContainerId,
+        SharedReadToken,
+        OneBlockId,
+        ParentId,
+        BlockTypeFilter,
+        PageNumber,
+        PerPage
+    ),
     security(()),
     responses((status = 200, description = "The blocks.", body = Vec<Block>)),
 )]
@@ -235,33 +248,47 @@ async fn handle_get_shared_blocks(
     Ok(json_response(&blocks))
 }
 
-/// The blocks of a board that the query asks for, as `getSharedBlocks` describes them.
+/// The blocks of a board that the query asks for, as `getSharedBlocks` describes them:
+/// never the whole board, whose bodies may be many megabytes each, for whoever holds
+/// the link.
+///
+/// # Errors
+///
+/// Returns 400 for a request that names no block, not the views and no comments or
+/// attachments of a parent, or a page that is none; 404 for a block of another board;
+/// and the store's error.
 async fn asked_blocks(
     app: &App,
     container_id: &str,
     query: &SharedBlocksQuery,
 ) -> Result<Vec<Block>, AppError> {
-    if !query.all.is_empty() {
-        app.blocks_for_container(container_id).await
-    } else if let Some(block_id) = non_empty_opt(&query.block_id) {
+    if let Some(block_id) = non_empty_opt(&query.block_id) {
         // A block of another board is as missing as one that does not exist.
         let block = app.block(&block_id).await?;
-        if block.container_id == container_id {
+        return if block.container_id == container_id {
             Ok(vec![block])
         } else {
             Err(AppError::not_found("block"))
-        }
-    } else {
-        let parent_id = non_empty_opt(&query.parent_id);
-        let block_type = match non_empty_opt(&query.block_type) {
-            None => None,
-            Some(raw) => match raw.parse::<BlockType>() {
-                Ok(parsed) => Some(parsed),
-                Err(_) => return Ok(Vec::new()),
-            },
         };
-        app.blocks(container_id, parent_id.as_deref(), block_type.as_ref())
-            .await
+    }
+    let page = paging_from_strings(&query.page, &query.per_page)?;
+    let block_type = non_empty_opt(&query.block_type).and_then(|raw| raw.parse().ok());
+    match (non_empty_opt(&query.parent_id), block_type) {
+        // What a card has below it but its sub-cards, whose bodies come one by one.
+        (Some(parent_id), Some(kind @ (BlockType::Comment | BlockType::Attachment))) => {
+            app.child_blocks_page(container_id, &parent_id, kind, page)
+                .await
+        }
+        (None, Some(BlockType::View)) => {
+            app.blocks(container_id, None, Some(&BlockType::View)).await
+        }
+        _ => Err(AppError::bad_request(
+            "a shared board gives one block (blockId), its views (type=view), or a page of \
+             the comments or the attachments below one (parentId with type=comment or \
+             type=attachment); its cards, sub-cards among them, come a page at a time from \
+             getSharedCards",
+        )
+        .with_parameter("type")),
     }
 }
 

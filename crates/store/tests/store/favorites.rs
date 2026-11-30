@@ -454,6 +454,96 @@ async fn becoming_a_guest_takes_the_stars_on_what_a_guest_is_not_invited_to() {
     test.teardown().await;
 }
 
+/// A guest let off an open board loses at once their stars on it and on its card,
+/// which they read no more; those on a board for its members alone that they are let
+/// off stay, as they do for anybody (left out of the list until they are on it again),
+/// and so do those on the boards they are still on. A member let off an open board
+/// still reads it, and keeps them.
+#[tokio::test]
+async fn a_guest_let_off_an_open_board_loses_the_stars_on_it() {
+    let test = common::setup().await;
+    let admin = common::user(&test, "admin").await;
+    let guest = common::user(&test, "guest").await;
+    let member = common::user(&test, "member").await;
+    let ws = test.workspace_id.clone();
+    for user in [&admin, &guest, &member] {
+        common::works_in(&test, &ws, user).await;
+    }
+    let (open, open_card) = board_and_card(&test, &ws, &admin, ContainerVisibility::Open).await;
+    let (private, private_card) =
+        board_and_card(&test, &ws, &admin, ContainerVisibility::Private).await;
+    let (still_on, still_on_card) =
+        board_and_card(&test, &ws, &admin, ContainerVisibility::Open).await;
+    let stars = [
+        (&open, FavoriteKind::Container),
+        (&open_card, FavoriteKind::Card),
+        (&private, FavoriteKind::Container),
+        (&private_card, FavoriteKind::Card),
+        (&still_on, FavoriteKind::Container),
+        (&still_on_card, FavoriteKind::Card),
+    ];
+    for user in [&guest, &member] {
+        for board in [&open, &private, &still_on] {
+            invite(&test, board, user).await;
+        }
+        for (target, kind) in stars {
+            assert_eq!(
+                put(&test, &ws, user, target, kind).await,
+                FavoriteAdded::Added
+            );
+        }
+    }
+    test.change_workspace_role(
+        &ws,
+        &guest,
+        (WorkspaceRole::Member, WorkspaceRole::Guest),
+        &admin,
+    )
+    .await
+    .expect("made a guest");
+    let all: Vec<String> = stars.iter().map(|(target, _)| (*target).clone()).collect();
+    assert_eq!(
+        starred(&test, &guest, &ws).await,
+        all,
+        "invited to all three"
+    );
+
+    for user in [&guest, &member] {
+        for board in [&open, &private] {
+            test.remove_member(board, user).await.expect("let off");
+        }
+    }
+    let rows = async |user: &str| {
+        let mut rows = test
+            .system()
+            .texts_unchecked(&format!(
+                "SELECT CAST(target_id AS TEXT) FROM favorites \
+                 WHERE CAST(user_id AS TEXT) = '{user}'"
+            ))
+            .await
+            .expect("read");
+        rows.sort_unstable();
+        rows
+    };
+    let mut kept = vec![
+        private.clone(),
+        private_card.clone(),
+        still_on.clone(),
+        still_on_card.clone(),
+    ];
+    kept.sort_unstable();
+    assert_eq!(rows(&guest).await, kept, "the open board's stars are gone");
+    let mut every = all.clone();
+    every.sort_unstable();
+    assert_eq!(rows(&member).await, every, "a member keeps them all");
+    assert_eq!(
+        put(&test, &ws, &guest, &open, FavoriteKind::Container).await,
+        FavoriteAdded::NotInvited,
+        "nor can the guest star it again"
+    );
+    test.teardown().await;
+}
+
 /// An administrator of the organization who is a guest of a workspace joins it as its
 /// administrator and stars an open board there, and its card: once the joining ends and
 /// they are a guest again, those stars go, as becoming a guest takes them. One who was a

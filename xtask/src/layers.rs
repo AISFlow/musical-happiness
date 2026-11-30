@@ -221,6 +221,8 @@ pub(crate) const NO_LAYER: &[&str] = &[
     "tokio_util",
     "tracing",
     "tracing_subscriber",
+    "unicode_normalization",
+    "unicode_properties",
     "unicode_segmentation",
     "utoipa",
     "uuid",

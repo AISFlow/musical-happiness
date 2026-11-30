@@ -1613,9 +1613,13 @@ export interface paths {
         };
         /**
          * The blocks of a shared board
-         * @description The live blocks of the board: all of them (`all`), one (`blockId`), or those below a
-         *     block and of a type (`parentId`, `type`), read with its read token as
-         *     `getSharedContainer` is; a wiki's or a course's token reads no blocks (404). No block names a
+         * @description Live blocks of the board, read with its read token as `getSharedContainer` is: one
+         *     (`blockId`), a page of the comments or the attachments right below a block
+         *     (`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the
+         *     board's views (`type=view`). Any other request is refused (400), the sub-cards below
+         *     a card too: the link reads no more than that at once, and the cards, sub-cards among
+         *     them, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or
+         *     a course's token reads no blocks (404). No block names a
          *     user: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in
          *     a body, and so is each user that
          *     the board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)
@@ -2338,12 +2342,15 @@ export interface paths {
          * List the caller's time entries and totals
          * @description Returns one page of the user's own time entries across every organization open to this
          *     session, newest first (`startedAt DESC, id DESC`), together with `summary` totals over
-         *     every matching entry across all pages. Completed entries contribute `endedAt - startedAt`
-         *     to `summary`; a running entry (`endedAt` is `null`) is counted in `summary.count` and
-         *     contributes `0` milliseconds until stopped.
+         *     every matching entry across all pages. A window (`from`, `to`, both inclusive) holds
+         *     every entry that meets it, also one that started before it and ran into it, and a
+         *     completed entry contributes to `summary` the part of `[startedAt, endedAt)` that falls
+         *     in it: a day's total is the time spent in that day, of an entry over midnight too.
+         *     Without a window it contributes `endedAt - startedAt`. A running entry (`endedAt` is
+         *     `null`) is counted in `summary.count` and contributes `0` milliseconds until stopped.
          *
-         *     Optional filters: `from` (`startedAt >= from`), `to` (`startedAt <= to`), `kind`,
-         *     `blockId`, `containerId`, plus standard `page` and `perPage` pagination.
+         *     Optional filters: `from`, `to`, `kind`, `blockId`, `containerId`, plus standard `page`
+         *     and `perPage` pagination.
          */
         get: operations["listTimeEntries"];
         put?: never;
@@ -2457,7 +2464,8 @@ export interface paths {
          *     units on enrolled courses, pending spaced-repetition reviews due today or earlier, and
          *     upcoming study meetings within 48 hours. Workspaces locked behind an unfulfilled SSO
          *     provider or personal-space password confirmation are omitted and counted in
-         *     `lockedWorkspaceCount`.
+         *     `lockedWorkspaceCount`. Today is the day in the caller's time zone: that of their
+         *     settings, or where those say `auto` the device's (`X-Fvoci-Time-Zone`), else UTC.
          */
         get: operations["getAccountToday"];
         put?: never;
@@ -4855,10 +4863,10 @@ export interface paths {
         /**
          * Redistribute my personal schedule in a course
          * @description Explicitly redistributes only the caller's incomplete live units in outline tree order
-         *     from `fromDate` (default: caller's today in their configured `timeZone`) to
-         *     `targetDate` (default: course's saved `targetDate`) across `studyDays` (default:
-         *     course's saved `studyDays`), updating only the caller's own `unit_progress.plannedDate`
-         *     rows. Completed units and shared unit `scheduledDate` values are untouched. Available
+         *     from `fromDate` (default: caller's today in their configured `timeZone`, or the device's
+         *     when it is `auto`) to `targetDate` (default: course's saved `targetDate`) across
+         *     `studyDays` (default: course's saved `studyDays`), updating only the caller's own
+         *     `unit_progress.plannedDate` rows. Completed units and shared unit `scheduledDate` values are untouched. Available
          *     to any enrolled course member (including viewers and invited guests) and
          *     personal-space owners; unjoined readers of an open course are refused with 403.
          *     Personal redistributions never broadcast over websockets, never enter search indexes
@@ -5031,8 +5039,8 @@ export interface paths {
         /**
          * Schedule of a course
          * @description Returns the course's shared schedule settings (`schedule`, or `null` if unset),
-         *     today's calendar date (`today`) computed in the caller's configured `timeZone` (UTC
-         *     when set to `auto`), `todayCount`, `overdueCount`, and every live unit in outline
+         *     today's calendar date (`today`) computed in the caller's configured `timeZone` (when
+         *     set to `auto`, in the device's `X-Fvoci-Time-Zone`, else UTC), `todayCount`, `overdueCount`, and every live unit in outline
          *     tree order (chapters and trashed units excluded). For enrolled members and
          *     personal-space owners, each unit includes the caller's own `myPlannedDate`,
          *     `effectiveDate` (`myPlannedDate ?? scheduledDate`), `completed`, and `overdue`
@@ -5079,11 +5087,11 @@ export interface paths {
         /**
          * Redistribute a course's shared schedule
          * @description Explicitly redistributes the shared `scheduledDate` of all live units in outline tree
-         *     order from `fromDate` (default: caller's today in their configured `timeZone`) to
-         *     `targetDate` (default: course's saved `targetDate`) across `studyDays` (default:
-         *     course's saved `studyDays`), weighted by each unit's study `amount` (default 1). For
-         *     editors and admins of the course (and personal-space owners); viewers and unjoined
-         *     readers are refused with 403. Announces modified blocks to websocket listeners and
+         *     order from `fromDate` (default: caller's today in their configured `timeZone`, or the
+         *     device's when it is `auto`) to `targetDate` (default: course's saved `targetDate`)
+         *     across `studyDays` (default: course's saved `studyDays`), weighted by each unit's
+         *     study `amount` (default 1). For editors and admins of the course (and personal-space
+         *     owners); viewers and unjoined readers are refused with 403. Announces modified blocks to websocket listeners and
          *     webhooks in the background and never reads any user's personal progress.
          */
         post: operations["redistributeCourseSchedule"];
@@ -6120,7 +6128,8 @@ export interface paths {
         /**
          * My reviews due today in a workspace
          * @description Returns the caller's own pending reviews whose `scheduledDate` is on or before today
-         *     (in the caller's configured time zone, or UTC) across all live courses of the
+         *     (in the caller's time zone: that of their settings, or where those say `auto` the
+         *     device's, `X-Fvoci-Time-Zone`, else UTC) across all live courses of the
          *     workspace in which the caller is an active member. Ordered by `scheduledDate`
          *     ascending, then `createdAt` ascending, then `id` ascending. Other users' reviews are
          *     never returned.
@@ -6146,7 +6155,8 @@ export interface paths {
          * @description Returns the caller's incomplete units due today (`effectiveDate == today`) and
          *     overdue (`effectiveDate < today`) across all live courses in this workspace that the
          *     caller is enrolled in (direct membership or inherited group role), evaluated in the
-         *     caller's configured `timeZone` (UTC when set to `auto`). `todayUnits` are ordered by
+         *     caller's configured `timeZone` (when set to `auto`, in the device's
+         *     `X-Fvoci-Time-Zone`, else UTC). `todayUnits` are ordered by
          *     course creation order (`createdAt`, `courseId`) and then outline order within each
          *     course; `overdueUnits` are ordered by `effectiveDate` ascending (oldest first), then
          *     course creation order, then outline order. Never includes private courses the caller
@@ -6653,8 +6663,8 @@ export interface paths {
         /**
          * Today in one workspace
          * @description Returns the caller's due/overdue incomplete cards, scheduled course units, due
-         *     reviews, and upcoming study meetings inside `workspaceId`. 404 for guests and
-         *     non-members.
+         *     reviews, and upcoming study meetings inside `workspaceId`, on the day it is in the
+         *     caller's time zone as `getAccountToday` reads it. 404 for guests and non-members.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -8842,8 +8852,8 @@ export interface components {
             overdueCount: number;
             schedule: components["schemas"]["CourseSchedule"] | null;
             /**
-             * @description Today's calendar date (`YYYY-MM-DD`) in the caller's configured time zone (UTC when
-             *     set to `auto`).
+             * @description Today's calendar date (`YYYY-MM-DD`) in the caller's configured time zone (when set
+             *     to `auto`, in the device's `X-Fvoci-Time-Zone`, else UTC).
              */
             today: string;
             /**
@@ -11045,8 +11055,8 @@ export interface components {
          *     personal schedule.
          *
          *     Omitted or `null` members fall back to defaults: `fromDate` defaults to today in the
-         *     caller's configured time zone (UTC when `auto`), and `targetDate` / `studyDays` fall
-         *     back to the course's saved schedule.
+         *     caller's configured time zone (when `auto`, in the device's `X-Fvoci-Time-Zone`, else
+         *     UTC), and `targetDate` / `studyDays` fall back to the course's saved schedule.
          */
         RedistributeScheduleRequest: {
             /** @description Start date (`YYYY-MM-DD`) for redistribution; omitted or `null` uses caller's today. */
@@ -11481,7 +11491,8 @@ export interface components {
             count: number;
             /**
              * Format: int64
-             * @description Total completed duration in milliseconds (running timers contribute 0 until stopped).
+             * @description Total completed duration in milliseconds, of each entry only the part in the window
+             *     asked for (running timers contribute 0 until stopped).
              */
             totalMs: number;
         };
@@ -12166,8 +12177,8 @@ export interface components {
              */
             overdueUnits: components["schemas"]["LearningTodayItem"][];
             /**
-             * @description Today's calendar date (`YYYY-MM-DD`) in the caller's configured time zone (UTC when
-             *     set to `auto`).
+             * @description Today's calendar date (`YYYY-MM-DD`) in the caller's configured time zone (when set
+             *     to `auto`, in the device's `X-Fvoci-Time-Zone`, else UTC).
              */
             today: string;
             /**
@@ -12371,7 +12382,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -12626,7 +12637,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -12708,7 +12719,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -13218,7 +13229,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -14269,7 +14280,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
@@ -14361,14 +14372,16 @@ export interface operations {
             query: {
                 /** @description The read token of the board, as `getPublicLink` answers it while the board's public link is enabled. */
                 readToken: string;
-                /** @description Any value that is not empty asks for every block of the board, and the other parameters are not looked at. */
-                all?: string;
-                /** @description Asks for the one block with this identifier, in a list of one. 404 if the board has no such block. */
+                /** @description Asks for the one block with this identifier, in a list of one, and the other parameters are not looked at. 404 if the board has no such block. */
                 blockId?: string;
-                /** @description Narrows the list to the blocks below the block of this identifier. */
+                /** @description Asks for the blocks right below the block of this identifier, of the `type` `comment` or `attachment` (any other type, or none, is 400), a page at a time (`page`, `perPage`). A card's sub-cards come from `getSharedCards`, and each one with its body by `blockId`. */
                 parentId?: string;
-                /** @description Narrows the list to the blocks of this type, written as the blocks have it. */
+                /** @description The type of the blocks asked for, written as the blocks have it: `comment` or `attachment` with `parentId`, `view` without it (the board's views, whole). Anything else is 400. */
                 type?: string;
+                /** @description The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400. */
+                page?: number;
+                /** @description How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page. */
+                perPage?: number;
             };
             header?: never;
             path: {
@@ -15444,9 +15457,9 @@ export interface operations {
     listTimeEntries: {
         parameters: {
             query?: {
-                /** @description Inclusive lower bound on `startedAt`, in milliseconds since the Unix epoch. */
+                /** @description Inclusive start of the window, in milliseconds since the Unix epoch: the entries that started in it, ran into it (`endedAt > from`) or, running, have run into it by now are listed, and `summary` counts only their time from `from` on. */
                 from?: number;
-                /** @description Inclusive upper bound on `startedAt`, in milliseconds since the Unix epoch. Must be greater than or equal to `from` when both are given. */
+                /** @description Inclusive end of the window, in milliseconds since the Unix epoch: the entries that started by `to` are listed, and `summary` counts only their time up to `to`. Must be greater than or equal to `from` when both are given. */
                 to?: number;
                 /** @description Narrows the list to entries of this kind: `lecture`, `study`, `work` or `other`. Anything else is 400. */
                 kind?: "lecture" | "study" | "work" | "other";
@@ -15649,7 +15662,10 @@ export interface operations {
     getAccountToday: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -18189,7 +18205,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -18237,7 +18253,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -19862,7 +19878,10 @@ export interface operations {
     redistributeMyCourseSchedule: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
@@ -20115,7 +20134,10 @@ export interface operations {
     completeUnitReview: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
@@ -20155,7 +20177,10 @@ export interface operations {
     getCourseSchedule: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
@@ -20189,7 +20214,10 @@ export interface operations {
     putCourseSchedule: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
@@ -20259,7 +20287,10 @@ export interface operations {
     redistributeCourseSchedule: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
@@ -21094,7 +21125,10 @@ export interface operations {
     scheduleUnitReview: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
@@ -22040,7 +22074,10 @@ export interface operations {
     getWorkspaceTodayReviews: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
@@ -22072,7 +22109,10 @@ export interface operations {
     getWorkspaceLearningToday: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
@@ -22209,7 +22249,7 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
-                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
                 "X-Fvoci-Time-Zone"?: string;
             };
             path: {
@@ -22803,7 +22843,10 @@ export interface operations {
     getWorkspaceToday: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
                 workspaceId: string;

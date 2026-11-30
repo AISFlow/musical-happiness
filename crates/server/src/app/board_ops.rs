@@ -171,9 +171,10 @@ impl App {
                 .move_cards_in_view(board_id, view_id, request, user_id)
                 .await?
         };
-        let mut cards = Vec::with_capacity(updated.len());
+        let cards = self
+            .cards_of_blocks(&updated.iter().collect::<Vec<_>>())
+            .await?;
         for block in &updated {
-            cards.push(self.card_of_block(block).await?);
             log_notification(notification, ChangeAction::Update, &block.id);
         }
         log_notification(notification, ChangeAction::Update, &view.id);
@@ -271,11 +272,8 @@ impl App {
         self.patch_blocks(&container.workspace_id, &alike, user_id, notification)
             .await?;
         let blocks = self.cards_of_board(board_id, &batch.card_ids).await?;
-        let mut cards = Vec::with_capacity(blocks.len());
-        for block in &blocks {
-            cards.push(self.card_of_block(block).await?);
-        }
-        Ok(cards)
+        self.cards_of_blocks(&blocks.iter().collect::<Vec<_>>())
+            .await
     }
 
     /// The cards of the board with these identifiers, in their order: one that is not
@@ -328,12 +326,13 @@ impl App {
                 .batch_restore_cards(board_id, card_ids, user_id)
                 .await?
         };
-        let mut cards = Vec::new();
-        for block in &restored {
-            if block.block_type == BlockType::Card {
-                cards.push(self.card_of_block(block).await?);
-                log_notification(ChangeNotification::Send, ChangeAction::Add, &block.id);
-            }
+        let restored_cards: Vec<&Block> = restored
+            .iter()
+            .filter(|block| block.block_type == BlockType::Card)
+            .collect();
+        let cards = self.cards_of_blocks(&restored_cards).await?;
+        for block in &restored_cards {
+            log_notification(ChangeNotification::Send, ChangeAction::Add, &block.id);
         }
 
         let restored_cards = restored

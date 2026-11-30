@@ -278,7 +278,9 @@ impl Store {
     }
 
     /// Removes a user from a board and ends the user's subscriptions to the blocks of
-    /// the board, unless that would leave the board without an administrator.
+    /// the board, unless that would leave the board without an administrator. A guest of
+    /// the workspace loses at once their stars on an open board they are let off, and on
+    /// its cards: a guest reads such a board only as its member.
     ///
     /// The check and the removal are one step: of two administrators who leave at once,
     /// one is refused.
@@ -304,6 +306,8 @@ impl Store {
                 return Ok(MemberChange::LastAdmin);
             }
             delete_member(scope, container_id, user_id).await?;
+            let workspace_id = get_container(scope, container_id).await?.workspace_id;
+            crate::favorites::forget_guest_uninvited(scope, &workspace_id, user_id).await?;
             Ok(MemberChange::Done)
         })
         .await

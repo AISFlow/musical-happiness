@@ -109,7 +109,7 @@ impl App {
 
 /// The time zone of the settings; where they leave it to the device, the one the
 /// device says it is in; failing both, the default, which is UTC.
-fn time_zone_of(settings: &UserSettings, device: &Device) -> TimeZone {
+pub(super) fn time_zone_of(settings: &UserSettings, device: &Device) -> TimeZone {
     if settings.time_zone.as_str() != TimeZone::AUTO {
         return settings.time_zone.clone();
     }

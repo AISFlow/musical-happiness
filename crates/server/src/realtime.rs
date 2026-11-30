@@ -39,8 +39,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use fvoci_model::{
-    Block, BlockType, Category, ClientConfig, Container, ContainerCategoryWebsocketData,
-    ContainerMember, LoginOrigin, Session,
+    Block, BlockType, BodySummary, CardPreview, Category, ClientConfig, Container,
+    ContainerCategoryWebsocketData, ContainerMember, LoginOrigin, Session,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -517,10 +517,47 @@ impl Hub {
         if followers.is_empty() && !self.listeners().by_workspace.contains_key(workspace_id) {
             return;
         }
-        let recipients = self.workspace_listeners(workspace_id);
         // On the heap: a card's message holds a copy of its block, which would make
         // every future that tells of a block the larger.
         let message = Box::new(UpdateBlockMessage::new(workspace_id, block));
+        self.send_block_message(block, followers, message).await;
+    }
+
+    /// Tells the same listeners as [`Hub::broadcast_block_change`] of a card, a page or
+    /// an entry whose body was written, read without the body (`block`), with what was
+    /// worked out of the body when it was stored (`summary`, `preview`): the message is
+    /// the one the block with its body makes, and the body, which may be megabytes, is
+    /// neither read nor walked again.
+    pub async fn broadcast_summarized_block_change(
+        &self,
+        workspace_id: &str,
+        block: &Block,
+        summary: BodySummary,
+        preview: CardPreview,
+    ) {
+        let followers = self.block_followers(block);
+        if followers.is_empty() && !self.listeners().by_workspace.contains_key(workspace_id) {
+            return;
+        }
+        let message = Box::new(UpdateBlockMessage::summarized(
+            workspace_id,
+            block,
+            summary,
+            preview,
+        ));
+        self.send_block_message(block, followers, message).await;
+    }
+
+    /// Sends `message` of `block` to the listeners of its workspace who read its board
+    /// and to `followers`, the connections that follow it or its parent.
+    async fn send_block_message(
+        &self,
+        block: &Block,
+        followers: Vec<(ListenerId, String)>,
+        message: Box<UpdateBlockMessage<'_>>,
+    ) {
+        let workspace_id = message.workspace_id();
+        let recipients = self.workspace_listeners(workspace_id);
         self.send(
             &recipients,
             &*message,

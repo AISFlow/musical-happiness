@@ -242,7 +242,10 @@ impl Store {
     /// Returns [`StoreError::NotRestorable`] if a block at the top would come back where
     /// it may not be: a comment off a card, any block below a comment, or a card whose
     /// live parent is on another board, is not a non-template card, or would push the
-    /// restored card subtree past [`fvoci_model::MAX_CARD_DEPTH`].
+    /// restored card subtree past [`fvoci_model::MAX_CARD_DEPTH`]; or if what comes back
+    /// would close a cycle of an active Gantt dependency relation of the board (a card in
+    /// it, or a Gantt view that makes a relation with one active), and then nothing
+    /// comes back.
     pub async fn undelete_block(&self, block_id: &str, user_id: &str) -> Result<Block, StoreError> {
         let restored = self.undelete_block_family(block_id, user_id).await?;
         restored
@@ -265,6 +268,7 @@ impl Store {
         self.transaction(async |scope| {
             let mut reactions = KeptReactions::default();
             let restored = undelete_block(scope, block_id, user_id, &mut reactions).await?;
+            crate::card_values::check_restored_dependencies(scope, &restored).await?;
             reactions.make_again(scope).await?;
             Ok(restored)
         })

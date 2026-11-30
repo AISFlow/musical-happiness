@@ -483,7 +483,7 @@ async fn a_provider_that_falls_silent_is_not_waited_for() {
         json!({"status": 503, "reason": "ai_unavailable"})
     );
     // While the provider says nothing, the reader is sent a comment (a third of the
-    // timeout here, 15 seconds on a server).
+    // silence it may keep here, 15 seconds on a server).
     let (_, after_the_delta) = streamed
         .text()
         .split_once("event: delta")
@@ -492,6 +492,54 @@ async fn a_provider_that_falls_silent_is_not_waited_for() {
     assert!(
         after_the_delta.contains(": ping\n\n"),
         "a comment keeps the quiet stream alive: {after_the_delta}"
+    );
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+/// A silence of the provider ends the answer at the end of the silence it may keep, not
+/// of the whole the answer may take: with five seconds for the whole and 300 ms of
+/// silence, the reader is told of the error well before five seconds, after comments
+/// that kept the quiet stream alive (a third of the silence each).
+#[tokio::test]
+async fn the_silence_ends_an_answer_before_its_whole_time() {
+    let fake = FakeAnthropic::start().await;
+    let (ts, org_id) = server_with(AiSettings {
+        timeout: Duration::from_secs(5),
+        idle_timeout: Duration::from_millis(300),
+        ..fake.settings()
+    })
+    .await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let card = a_card(admin, ROOT_WS).await;
+    fake.set_mode(Mode::Stall);
+    let asked = std::time::Instant::now();
+    let streamed = assist_streamed(admin, &card, "summarize").await;
+    let took = asked.elapsed();
+    streamed.check_ok();
+    let events = events_of(&streamed);
+    let names: Vec<&str> = events.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["delta", "error"], "{}", streamed.text());
+    assert_eq!(
+        events[1].1,
+        json!({"status": 503, "reason": "ai_unavailable"})
+    );
+    assert!(
+        took < Duration::from_secs(3),
+        "ended by the silence, not the whole: {took:?}"
+    );
+    let after_the_delta = streamed
+        .text()
+        .split_once("event: delta")
+        .map(|(_, after)| after.to_owned())
+        .expect("a delta");
+    let (quiet, _) = after_the_delta
+        .split_once("event: error")
+        .expect("an error after the delta");
+    assert!(
+        quiet.contains(": ping\n\n"),
+        "a comment between the delta and the error: {after_the_delta}"
     );
     ts.stop().await.expect("the server stops");
     fake.stop();
@@ -561,6 +609,22 @@ async fn a_key_is_tried_before_it_is_stored_and_never_answered() {
         .await
         .ok_json();
     assert_eq!(unknown.outcome, AiTestOutcome::ModelNotFound);
+    // A key pasted in the place of the model is no model's name, and is not said back.
+    for refused in [
+        admin
+            .put(
+                &format!("/org/{org_id}/ai"),
+                &json!({"enabled": true, "model": ORG_KEY}),
+            )
+            .await,
+        admin
+            .post(&test, &json!({"apiKey": ORG_KEY, "model": ORG_KEY}))
+            .await,
+    ] {
+        refused.check_bad_request();
+        assert_eq!(refused.refused_at(), "/model", "{}", refused.text());
+        assert!(!refused.text().contains(ORG_KEY), "{}", refused.text());
+    }
     fake.reject_key(ORG_KEY);
     let rejected = admin.post(&test, &json!({"apiKey": ORG_KEY})).await;
     assert!(!rejected.text().contains(ORG_KEY), "{}", rejected.text());

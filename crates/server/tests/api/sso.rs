@@ -1096,20 +1096,24 @@ async fn a_public_link_stays_open_and_reads_the_same_for_a_session_that_opens_no
     let read_token = ts.share(&named.board.id).await;
     let anonymous = ts.anonymous();
     let board = &named.board.id;
-    // Under the workspace and under the link: the link's blocks are the board's views
-    // and cards together.
+    // Under the workspace and under the link, whose views are the blocks of type view
+    // (a link reads its blocks a shape at a time).
     for (under, rest, shared_rest) in [
-        ("containers", String::new(), String::new()),
-        ("boards", "/views".to_owned(), "/blocks".to_owned()),
-        ("boards", "/cards".to_owned(), "/cards".to_owned()),
+        ("containers", String::new(), "?".to_owned()),
+        (
+            "boards",
+            "/views".to_owned(),
+            "/blocks?type=view&".to_owned(),
+        ),
+        ("boards", "/cards".to_owned(), "/cards?".to_owned()),
         (
             "containers",
             format!("/files/{}/info", named.file_id),
-            format!("/files/{}/info", named.file_id),
+            format!("/files/{}/info?", named.file_id),
         ),
     ] {
         let path = format!("/{under}/{board}{rest}");
-        let shared = format!("/shared/{board}{shared_rest}?readToken={read_token}");
+        let shared = format!("/shared/{board}{shared_rest}readToken={read_token}");
         let as_anybody = anonymous.get(&shared).await;
         as_anybody.check_ok();
         for signed_in in [&ts.client, &admin] {
@@ -1117,7 +1121,7 @@ async fn a_public_link_stays_open_and_reads_the_same_for_a_session_that_opens_no
             response.check_ok();
             assert_eq!(response.value(), as_anybody.value(), "{path}");
         }
-        let wrong = format!("/shared/{board}{shared_rest}?readToken=not-the-token");
+        let wrong = format!("/shared/{board}{shared_rest}readToken=not-the-token");
         assert_eq!(
             ts.client.get(&wrong).await.status,
             anonymous.get(&wrong).await.status,

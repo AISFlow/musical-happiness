@@ -271,9 +271,14 @@ impl Scene {
                 "",
                 "the other organization's author is hidden"
             );
-            for part in ["blocks", "cards"] {
+            // The card by itself (a link reads its blocks a shape at a time), and the cards.
+            let card = format!("&blockId={}", self.card_b.id);
+            for (part, shape) in [("blocks", card.as_str()), ("cards", "")] {
                 let listed = client
-                    .get(&format!("/shared/{}/{part}?readToken={token_b}", b.id))
+                    .get(&format!(
+                        "/shared/{}/{part}?readToken={token_b}{shape}",
+                        b.id
+                    ))
                     .await
                     .ok_json::<Vec<serde_json::Value>>();
                 assert!(

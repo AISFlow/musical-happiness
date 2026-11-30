@@ -42,10 +42,12 @@ pub const AI_MAX_OUTPUT_TOKENS: u32 = 16_384;
 
 /// Whether `text` is the name of a model as the Anthropic API takes it: lower-case
 /// letters, digits, `-`, `.` and `_`, beginning with a letter, up to
-/// [`AI_MAX_MODEL_CHARS`] characters.
+/// [`AI_MAX_MODEL_CHARS`] characters. Not what begins as an API key does (`sk-`): a key
+/// pasted in the place of the model would be stored and shown as the model's name.
 #[must_use]
 pub fn is_ai_model_name(text: &str) -> bool {
     text.len() <= AI_MAX_MODEL_CHARS
+        && !text.starts_with("sk-")
         && text.chars().next().is_some_and(|c| c.is_ascii_lowercase())
         && text
             .chars()
@@ -152,7 +154,8 @@ impl OrgAiSettingsChange {
             refused.refuse(
                 "model",
                 reason,
-                "model must be a model's name: lower-case letters, digits, '-', '.' and '_'",
+                "model must be a model's name: lower-case letters, digits, '-', '.' and '_', \
+                 not an API key",
             );
         }
         if let Some(key) = &self.api_key {
@@ -424,7 +427,14 @@ mod tests {
     fn a_models_name_and_a_key_are_what_the_provider_and_a_header_take() {
         assert!(is_ai_model_name("claude-opus-5-5"));
         assert!(is_ai_model_name("claude-3.5_x"));
-        for refused in ["", "Claude", "-x", "claude opus", "claude/x"] {
+        for refused in [
+            "",
+            "Claude",
+            "-x",
+            "claude opus",
+            "claude/x",
+            "sk-ant-api03-abc",
+        ] {
             assert!(!is_ai_model_name(refused), "{refused}");
         }
         assert!(!is_ai_model_name(&"x".repeat(AI_MAX_MODEL_CHARS + 1)));

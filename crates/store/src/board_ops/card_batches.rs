@@ -51,7 +51,8 @@ impl Store {
     /// board's trash that is no card, [`StoreError::NotFound`] if the board or any
     /// requested card is not in the board's trash (one in another board's is none, as
     /// one of no identifier is), and [`StoreError::NotRestorable`] if a card cannot be
-    /// restored.
+    /// restored or the cards that come back would close a cycle of an active Gantt
+    /// dependency relation, together or with the live ones; then none comes back.
     pub async fn batch_restore_cards(
         &self,
         board_id: &str,
@@ -77,6 +78,8 @@ impl Store {
                     }
                 }
             }
+            // Once all are back: two cards of the batch may close a cycle together.
+            crate::card_values::check_restored_dependencies(scope, &restored).await?;
             reactions.make_again(scope).await?;
             Ok(restored)
         })

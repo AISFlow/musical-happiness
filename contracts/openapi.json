@@ -2931,7 +2931,7 @@
             ]
           },
           "today": {
-            "description": "Today's calendar date (`YYYY-MM-DD`) in the caller's configured time zone (UTC when\nset to `auto`).",
+            "description": "Today's calendar date (`YYYY-MM-DD`) in the caller's configured time zone (when set\nto `auto`, in the device's `X-Fvoci-Time-Zone`, else UTC).",
             "type": "string"
           },
           "todayCount": {
@@ -7596,7 +7596,7 @@
       },
       "RedistributeScheduleRequest": {
         "additionalProperties": false,
-        "description": "Request body for manually redistributing a course's shared schedule or the caller's\npersonal schedule.\n\nOmitted or `null` members fall back to defaults: `fromDate` defaults to today in the\ncaller's configured time zone (UTC when `auto`), and `targetDate` / `studyDays` fall\nback to the course's saved schedule.",
+        "description": "Request body for manually redistributing a course's shared schedule or the caller's\npersonal schedule.\n\nOmitted or `null` members fall back to defaults: `fromDate` defaults to today in the\ncaller's configured time zone (when `auto`, in the device's `X-Fvoci-Time-Zone`, else\nUTC), and `targetDate` / `studyDays` fall back to the course's saved schedule.",
         "properties": {
           "fromDate": {
             "description": "Start date (`YYYY-MM-DD`) for redistribution; omitted or `null` uses caller's today.",
@@ -8477,7 +8477,7 @@
             "type": "integer"
           },
           "totalMs": {
-            "description": "Total completed duration in milliseconds (running timers contribute 0 until stopped).",
+            "description": "Total completed duration in milliseconds, of each entry only the part in the window\nasked for (running timers contribute 0 until stopped).",
             "format": "int64",
             "type": "integer"
           }
@@ -9749,7 +9749,7 @@
             "type": "array"
           },
           "today": {
-            "description": "Today's calendar date (`YYYY-MM-DD`) in the caller's configured time zone (UTC when\nset to `auto`).",
+            "description": "Today's calendar date (`YYYY-MM-DD`) in the caller's configured time zone (when set\nto `auto`, in the device's `X-Fvoci-Time-Zone`, else UTC).",
             "type": "string"
           },
           "todayUnits": {
@@ -10188,7 +10188,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -10562,7 +10562,7 @@
         "operationId": "completeEmailVerification",
         "parameters": [
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -10693,7 +10693,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -11403,7 +11403,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -12906,7 +12906,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -13044,7 +13044,7 @@
     },
     "/api/v1/shared/{containerId}/blocks": {
       "get": {
-        "description": "The live blocks of the board: all of them (`all`), one (`blockId`), or those below a\nblock and of a type (`parentId`, `type`), read with its read token as\n`getSharedContainer` is; a wiki's or a course's token reads no blocks (404). No block names a\nuser: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in\na body, and so is each user that\nthe board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)\nname in a card's `fields.properties` and in the clauses of a view's `fields.filter`;\na list keeps its length, so how many people a card has still shows. A card's values\nof properties the board does not define are left out, and a view grouped by a person\nproperty keeps of `visibleGroups`, `hiddenGroups`, `collapsedGroups` and\n`groupCalculations` only the group of the cards without a value (`\"\"`). A reference\nin a body keeps its `id` if it names a card of this board, and has an empty one for\nanything else: of what is elsewhere in the workspace nothing is told, nor whether\nthere is anything. Oldest\nfirst; the blocks that one request made come in the order that request had them in.",
+        "description": "Live blocks of the board, read with its read token as `getSharedContainer` is: one\n(`blockId`), a page of the comments or the attachments right below a block\n(`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the\nboard's views (`type=view`). Any other request is refused (400), the sub-cards below\na card too: the link reads no more than that at once, and the cards, sub-cards among\nthem, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or\na course's token reads no blocks (404). No block names a\nuser: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in\na body, and so is each user that\nthe board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)\nname in a card's `fields.properties` and in the clauses of a view's `fields.filter`;\na list keeps its length, so how many people a card has still shows. A card's values\nof properties the board does not define are left out, and a view grouped by a person\nproperty keeps of `visibleGroups`, `hiddenGroups`, `collapsedGroups` and\n`groupCalculations` only the group of the cards without a value (`\"\"`). A reference\nin a body keeps its `id` if it names a card of this board, and has an empty one for\nanything else: of what is elsewhere in the workspace nothing is told, nor whether\nthere is anything. Oldest\nfirst; the blocks that one request made come in the order that request had them in.",
         "operationId": "getSharedBlocks",
         "parameters": [
           {
@@ -13066,16 +13066,7 @@
             }
           },
           {
-            "description": "Any value that is not empty asks for every block of the board, and the other parameters are not looked at.",
-            "in": "query",
-            "name": "all",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Asks for the one block with this identifier, in a list of one. 404 if the board has no such block.",
+            "description": "Asks for the one block with this identifier, in a list of one, and the other parameters are not looked at. 404 if the board has no such block.",
             "in": "query",
             "name": "blockId",
             "required": false,
@@ -13084,7 +13075,7 @@
             }
           },
           {
-            "description": "Narrows the list to the blocks below the block of this identifier.",
+            "description": "Asks for the blocks right below the block of this identifier, of the `type` `comment` or `attachment` (any other type, or none, is 400), a page at a time (`page`, `perPage`). A card's sub-cards come from `getSharedCards`, and each one with its body by `blockId`.",
             "in": "query",
             "name": "parentId",
             "required": false,
@@ -13093,12 +13084,35 @@
             }
           },
           {
-            "description": "Narrows the list to the blocks of this type, written as the blocks have it.",
+            "description": "The type of the blocks asked for, written as the blocks have it: `comment` or `attachment` with `parentId`, `view` without it (the board's views, whole). Anything else is 400.",
             "in": "query",
             "name": "type",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page.",
+            "in": "query",
+            "name": "perPage",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -14566,11 +14580,11 @@
     },
     "/api/v1/users/me/time/entries": {
       "get": {
-        "description": "Returns one page of the user's own time entries across every organization open to this\nsession, newest first (`startedAt DESC, id DESC`), together with `summary` totals over\nevery matching entry across all pages. Completed entries contribute `endedAt - startedAt`\nto `summary`; a running entry (`endedAt` is `null`) is counted in `summary.count` and\ncontributes `0` milliseconds until stopped.\n\nOptional filters: `from` (`startedAt >= from`), `to` (`startedAt <= to`), `kind`,\n`blockId`, `containerId`, plus standard `page` and `perPage` pagination.",
+        "description": "Returns one page of the user's own time entries across every organization open to this\nsession, newest first (`startedAt DESC, id DESC`), together with `summary` totals over\nevery matching entry across all pages. A window (`from`, `to`, both inclusive) holds\nevery entry that meets it, also one that started before it and ran into it, and a\ncompleted entry contributes to `summary` the part of `[startedAt, endedAt)` that falls\nin it: a day's total is the time spent in that day, of an entry over midnight too.\nWithout a window it contributes `endedAt - startedAt`. A running entry (`endedAt` is\n`null`) is counted in `summary.count` and contributes `0` milliseconds until stopped.\n\nOptional filters: `from`, `to`, `kind`, `blockId`, `containerId`, plus standard `page`\nand `perPage` pagination.",
         "operationId": "listTimeEntries",
         "parameters": [
           {
-            "description": "Inclusive lower bound on `startedAt`, in milliseconds since the Unix epoch.",
+            "description": "Inclusive start of the window, in milliseconds since the Unix epoch: the entries that started in it, ran into it (`endedAt > from`) or, running, have run into it by now are listed, and `summary` counts only their time from `from` on.",
             "in": "query",
             "name": "from",
             "required": false,
@@ -14580,7 +14594,7 @@
             }
           },
           {
-            "description": "Inclusive upper bound on `startedAt`, in milliseconds since the Unix epoch. Must be greater than or equal to `from` when both are given.",
+            "description": "Inclusive end of the window, in milliseconds since the Unix epoch: the entries that started by `to` are listed, and `summary` counts only their time up to `to`. Must be greater than or equal to `from` when both are given.",
             "in": "query",
             "name": "to",
             "required": false,
@@ -14878,8 +14892,19 @@
     },
     "/api/v1/users/me/today": {
       "get": {
-        "description": "Aggregates incomplete cards assigned to the caller that are due today, due soon, or\noverdue across every workspace opened by the current session, together with scheduled\nunits on enrolled courses, pending spaced-repetition reviews due today or earlier, and\nupcoming study meetings within 48 hours. Workspaces locked behind an unfulfilled SSO\nprovider or personal-space password confirmation are omitted and counted in\n`lockedWorkspaceCount`.",
+        "description": "Aggregates incomplete cards assigned to the caller that are due today, due soon, or\noverdue across every workspace opened by the current session, together with scheduled\nunits on enrolled courses, pending spaced-repetition reviews due today or earlier, and\nupcoming study meetings within 48 hours. Workspaces locked behind an unfulfilled SSO\nprovider or personal-space password confirmation are omitted and counted in\n`lockedWorkspaceCount`. Today is the day in the caller's time zone: that of their\nsettings, or where those say `auto` the device's (`X-Fvoci-Time-Zone`), else UTC.",
         "operationId": "getAccountToday",
+        "parameters": [
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -19252,7 +19277,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -19350,7 +19375,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -21969,7 +21994,7 @@
     },
     "/api/v1/w/{workspaceId}/courses/{courseId}/my-schedule/redistribute": {
       "post": {
-        "description": "Explicitly redistributes only the caller's incomplete live units in outline tree order\nfrom `fromDate` (default: caller's today in their configured `timeZone`) to\n`targetDate` (default: course's saved `targetDate`) across `studyDays` (default:\ncourse's saved `studyDays`), updating only the caller's own `unit_progress.plannedDate`\nrows. Completed units and shared unit `scheduledDate` values are untouched. Available\nto any enrolled course member (including viewers and invited guests) and\npersonal-space owners; unjoined readers of an open course are refused with 403.\nPersonal redistributions never broadcast over websockets, never enter search indexes\nor archives, and emit no webhooks or audit logs.",
+        "description": "Explicitly redistributes only the caller's incomplete live units in outline tree order\nfrom `fromDate` (default: caller's today in their configured `timeZone`, or the device's\nwhen it is `auto`) to `targetDate` (default: course's saved `targetDate`) across\n`studyDays` (default: course's saved `studyDays`), updating only the caller's own\n`unit_progress.plannedDate` rows. Completed units and shared unit `scheduledDate` values are untouched. Available\nto any enrolled course member (including viewers and invited guests) and\npersonal-space owners; unjoined readers of an open course are refused with 403.\nPersonal redistributions never broadcast over websockets, never enter search indexes\nor archives, and emit no webhooks or audit logs.",
         "operationId": "redistributeMyCourseSchedule",
         "parameters": [
           {
@@ -21986,6 +22011,15 @@
             "in": "path",
             "name": "courseId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -22418,6 +22452,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -22503,7 +22546,7 @@
         ]
       },
       "get": {
-        "description": "Returns the course's shared schedule settings (`schedule`, or `null` if unset),\ntoday's calendar date (`today`) computed in the caller's configured `timeZone` (UTC\nwhen set to `auto`), `todayCount`, `overdueCount`, and every live unit in outline\ntree order (chapters and trashed units excluded). For enrolled members and\npersonal-space owners, each unit includes the caller's own `myPlannedDate`,\n`effectiveDate` (`myPlannedDate ?? scheduledDate`), `completed`, and `overdue`\n(`!completed && effectiveDate < today`). Unjoined readers of an open course receive\n`myPlannedDate: null` and `completed: false`. Other users' personal planned dates are\nnever disclosed. Overdue units never auto-shift when read.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Returns the course's shared schedule settings (`schedule`, or `null` if unset),\ntoday's calendar date (`today`) computed in the caller's configured `timeZone` (when\nset to `auto`, in the device's `X-Fvoci-Time-Zone`, else UTC), `todayCount`, `overdueCount`, and every live unit in outline\ntree order (chapters and trashed units excluded). For enrolled members and\npersonal-space owners, each unit includes the caller's own `myPlannedDate`,\n`effectiveDate` (`myPlannedDate ?? scheduledDate`), `completed`, and `overdue`\n(`!completed && effectiveDate < today`). Unjoined readers of an open course receive\n`myPlannedDate: null` and `completed: false`. Other users' personal planned dates are\nnever disclosed. Overdue units never auto-shift when read.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getCourseSchedule",
         "parameters": [
           {
@@ -22520,6 +22563,15 @@
             "in": "path",
             "name": "courseId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -22574,6 +22626,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -22616,7 +22677,7 @@
     },
     "/api/v1/w/{workspaceId}/courses/{courseId}/schedule/redistribute": {
       "post": {
-        "description": "Explicitly redistributes the shared `scheduledDate` of all live units in outline tree\norder from `fromDate` (default: caller's today in their configured `timeZone`) to\n`targetDate` (default: course's saved `targetDate`) across `studyDays` (default:\ncourse's saved `studyDays`), weighted by each unit's study `amount` (default 1). For\neditors and admins of the course (and personal-space owners); viewers and unjoined\nreaders are refused with 403. Announces modified blocks to websocket listeners and\nwebhooks in the background and never reads any user's personal progress.",
+        "description": "Explicitly redistributes the shared `scheduledDate` of all live units in outline tree\norder from `fromDate` (default: caller's today in their configured `timeZone`, or the\ndevice's when it is `auto`) to `targetDate` (default: course's saved `targetDate`)\nacross `studyDays` (default: course's saved `studyDays`), weighted by each unit's\nstudy `amount` (default 1). For editors and admins of the course (and personal-space\nowners); viewers and unjoined readers are refused with 403. Announces modified blocks to websocket listeners and\nwebhooks in the background and never reads any user's personal progress.",
         "operationId": "redistributeCourseSchedule",
         "parameters": [
           {
@@ -22633,6 +22694,15 @@
             "in": "path",
             "name": "courseId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -24130,6 +24200,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -25624,7 +25703,7 @@
     },
     "/api/v1/w/{workspaceId}/learning/reviews/today": {
       "get": {
-        "description": "Returns the caller's own pending reviews whose `scheduledDate` is on or before today\n(in the caller's configured time zone, or UTC) across all live courses of the\nworkspace in which the caller is an active member. Ordered by `scheduledDate`\nascending, then `createdAt` ascending, then `id` ascending. Other users' reviews are\nnever returned.",
+        "description": "Returns the caller's own pending reviews whose `scheduledDate` is on or before today\n(in the caller's time zone: that of their settings, or where those say `auto` the\ndevice's, `X-Fvoci-Time-Zone`, else UTC) across all live courses of the\nworkspace in which the caller is an active member. Ordered by `scheduledDate`\nascending, then `createdAt` ascending, then `id` ascending. Other users' reviews are\nnever returned.",
         "operationId": "getWorkspaceTodayReviews",
         "parameters": [
           {
@@ -25632,6 +25711,15 @@
             "in": "path",
             "name": "workspaceId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -25670,7 +25758,7 @@
     },
     "/api/v1/w/{workspaceId}/learning/today": {
       "get": {
-        "description": "Returns the caller's incomplete units due today (`effectiveDate == today`) and\noverdue (`effectiveDate < today`) across all live courses in this workspace that the\ncaller is enrolled in (direct membership or inherited group role), evaluated in the\ncaller's configured `timeZone` (UTC when set to `auto`). `todayUnits` are ordered by\ncourse creation order (`createdAt`, `courseId`) and then outline order within each\ncourse; `overdueUnits` are ordered by `effectiveDate` ascending (oldest first), then\ncourse creation order, then outline order. Never includes private courses the caller\nis not enrolled in (even for workspace or organization admins) and never reads\nanother user's personal `plannedDate` or completion status.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Returns the caller's incomplete units due today (`effectiveDate == today`) and\noverdue (`effectiveDate < today`) across all live courses in this workspace that the\ncaller is enrolled in (direct membership or inherited group role), evaluated in the\ncaller's configured `timeZone` (when set to `auto`, in the device's\n`X-Fvoci-Time-Zone`, else UTC). `todayUnits` are ordered by\ncourse creation order (`createdAt`, `courseId`) and then outline order within each\ncourse; `overdueUnits` are ordered by `effectiveDate` ascending (oldest first), then\ncourse creation order, then outline order. Never includes private courses the caller\nis not enrolled in (even for workspace or organization admins) and never reads\nanother user's personal `plannedDate` or completion status.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getWorkspaceLearningToday",
         "parameters": [
           {
@@ -25678,6 +25766,15 @@
             "in": "path",
             "name": "workspaceId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -25887,7 +25984,7 @@
             }
           },
           {
-            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
             "in": "header",
             "name": "X-Fvoci-Time-Zone",
             "required": false,
@@ -26812,7 +26909,7 @@
     },
     "/api/v1/w/{workspaceId}/today": {
       "get": {
-        "description": "Returns the caller's due/overdue incomplete cards, scheduled course units, due\nreviews, and upcoming study meetings inside `workspaceId`. 404 for guests and\nnon-members.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Returns the caller's due/overdue incomplete cards, scheduled course units, due\nreviews, and upcoming study meetings inside `workspaceId`, on the day it is in the\ncaller's time zone as `getAccountToday` reads it. 404 for guests and non-members.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getWorkspaceToday",
         "parameters": [
           {
@@ -26820,6 +26917,15 @@
             "in": "path",
             "name": "workspaceId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
             "schema": {
               "type": "string"
             }

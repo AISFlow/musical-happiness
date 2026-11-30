@@ -73,6 +73,11 @@ pub struct AiSettings {
     /// the tests shorten it.
     #[serde(skip)]
     pub timeout: Duration,
+    /// How long the Anthropic API may say nothing, before its answer and between its
+    /// pieces; no longer than [`AiSettings::timeout`]. Not a configuration file key:
+    /// the tests shorten it.
+    #[serde(skip)]
+    pub idle_timeout: Duration,
 }
 
 impl Default for AiSettings {
@@ -84,6 +89,7 @@ impl Default for AiSettings {
             ai_requests_per_user_hour: 30,
             ai_requests_per_org_hour: 200,
             timeout: REQUEST_TIMEOUT,
+            idle_timeout: IDLE_TIMEOUT,
         }
     }
 }
@@ -176,9 +182,10 @@ impl AiSettings {
             model if is_ai_model_name(model) => model.to_owned(),
             _ => bail!(
                 "anthropic_default_model must be a model's name: lower-case letters, digits, \
-                 '-', '.' and '_', beginning with a letter"
+                 '-', '.' and '_', beginning with a letter, and not an API key"
             ),
         };
+        let idle_timeout = self.idle_timeout.min(self.timeout);
         Ok(AiService {
             url: self.url()?,
             operator_key,
@@ -188,9 +195,12 @@ impl AiSettings {
             per_org_hour: (self.ai_requests_per_org_hour > 0)
                 .then_some(self.ai_requests_per_org_hour),
             timeout: self.timeout,
-            idle_timeout: IDLE_TIMEOUT.min(self.timeout),
-            // A third of a timeout the tests shorten: a comment comes before the end.
-            keep_alive: KEEP_ALIVE.min(self.timeout / 3),
+            idle_timeout,
+            // Within a silence the provider may keep: a comment comes before the reader
+            // is told it ended, also of the silence the tests shorten.
+            keep_alive: KEEP_ALIVE
+                .min(idle_timeout / 3)
+                .max(Duration::from_millis(1)),
             connect_timeout: CONNECT_TIMEOUT,
         })
     }
@@ -252,6 +262,58 @@ mod tests {
             anthropic_api_url: url.to_owned(),
             ..AiSettings::default()
         }
+    }
+
+    /// What a server waits for: the whole answer ten minutes, a silence of the provider
+    /// a minute, the connection ten seconds; a comment goes to a quiet reader every 15
+    /// seconds, well within the minute and within what a proxy in front waits.
+    #[test]
+    fn a_server_waits_as_long_as_an_answer_takes_and_a_minute_of_silence() {
+        let service = AiSettings::default().service().expect("checked");
+        assert_eq!(
+            (
+                service.timeout,
+                service.idle_timeout,
+                service.keep_alive,
+                service.connect_timeout
+            ),
+            (
+                Duration::from_mins(10),
+                Duration::from_mins(1),
+                Duration::from_secs(15),
+                Duration::from_secs(10)
+            )
+        );
+        // A silence the tests shorten: a comment before its end, never none at all.
+        let short = AiSettings {
+            timeout: Duration::from_secs(5),
+            idle_timeout: Duration::from_millis(300),
+            ..AiSettings::default()
+        }
+        .service()
+        .expect("checked");
+        assert_eq!(
+            (short.idle_timeout, short.keep_alive),
+            (Duration::from_millis(300), Duration::from_millis(100))
+        );
+        let tiny = AiSettings {
+            idle_timeout: Duration::ZERO,
+            ..AiSettings::default()
+        }
+        .service()
+        .expect("checked");
+        assert_eq!(tiny.keep_alive, Duration::from_millis(1));
+        let shorter = AiSettings {
+            timeout: Duration::from_millis(300),
+            ..AiSettings::default()
+        }
+        .service()
+        .expect("checked");
+        assert_eq!(
+            shorter.idle_timeout,
+            Duration::from_millis(300),
+            "never past the whole"
+        );
     }
 
     #[test]

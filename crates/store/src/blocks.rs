@@ -52,7 +52,8 @@ const LISTED_BLOCK_COLUMNS: &str = "id, parent_id, created_by, modified_by, type
 /// comments (blocks of the type `comment` whose parent it is; deleted ones are in the
 /// trash) and their `created_at`, which writing a comment again does not change. Read
 /// after [`LISTED_BLOCK_COLUMNS`], at [`LISTED_LAST_COMMENT_AT`], and alone by
-/// [`Store::get_last_comment_at`]. `blocks_parent_type_created_at_idx` answers it.
+/// [`Store::get_last_comment_at`] (and of many blocks by
+/// [`Store::get_last_comment_at_map`]). `blocks_parent_type_created_at_idx` answers it.
 const LAST_COMMENT_AT_COLUMN: &str = "COALESCE((SELECT MAX(c.created_at) FROM blocks c \
                                       WHERE c.parent_id = blocks.id AND c.type = 'comment'), 0)";
 
@@ -246,25 +247,7 @@ impl Store {
                 .fetch_all(sql)
                 .await?
                 .iter()
-                .map(|row| {
-                    let tasks = TaskCount {
-                        total: count_column(row, LISTED_TASKS_TOTAL, "body_tasks_total")?,
-                        done: count_column(row, LISTED_TASKS_DONE, "body_tasks_done")?,
-                    };
-                    let summary = BodySummary {
-                        has_body: row.bool(LISTED_HAS_BODY)?,
-                        tasks,
-                    };
-                    Ok(ListedBlock {
-                        block: block_from_row(row)?,
-                        summary,
-                        last_comment_at: row.int(LISTED_LAST_COMMENT_AT)?,
-                        preview: match previews {
-                            Previews::Without => None,
-                            Previews::With => Some(BodyPreview::from_row(row)?),
-                        },
-                    })
-                })
+                .map(|row| listed_block_from_row(row, previews))
                 .collect()
         })
         .await
@@ -644,6 +627,28 @@ pub(crate) async fn get_blocks(
     fetch_blocks(scope, sql).await
 }
 
+/// The listed block of a row read with [`LISTED_BLOCK_COLUMNS`], then
+/// [`LAST_COMMENT_AT_COLUMN`] and, with `previews`, [`PREVIEW_COLUMNS`].
+fn listed_block_from_row(row: &Row, previews: Previews) -> Result<ListedBlock, StoreError> {
+    let tasks = TaskCount {
+        total: count_column(row, LISTED_TASKS_TOTAL, "body_tasks_total")?,
+        done: count_column(row, LISTED_TASKS_DONE, "body_tasks_done")?,
+    };
+    let summary = BodySummary {
+        has_body: row.bool(LISTED_HAS_BODY)?,
+        tasks,
+    };
+    Ok(ListedBlock {
+        block: block_from_row(row)?,
+        summary,
+        last_comment_at: row.int(LISTED_LAST_COMMENT_AT)?,
+        preview: match previews {
+            Previews::Without => None,
+            Previews::With => Some(BodyPreview::from_row(row)?),
+        },
+    })
+}
+
 /// A count the store wrote, read back.
 fn count_column(row: &Row, index: usize, column: &'static str) -> Result<u32, StoreError> {
     u32::try_from(row.int(index)?).map_err(|error| StoreError::Corrupt {
@@ -879,6 +884,8 @@ async fn insert_block_inner(
     Ok(named)
 }
 
+mod last_comments;
+mod listed;
 mod write;
 use write::{BodyColumns, push_body};
 pub(crate) use write::{insert_block_row, insert_blocks, parents_first, patch_block};

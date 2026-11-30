@@ -87,7 +87,7 @@
   const displayedSummary = $derived(
     liveSummary(summary, tracker.active, tracker.now, bounds, filterKind),
   );
-  const grouped = $derived(groupEntriesByDay(entries, reg.timeZone));
+  const grouped = $derived(groupEntriesByDay(entries, reg.timeZone, bounds.from));
   const hasMore = $derived(entries.length < summary.count);
 
   let fetchSeq = 0;

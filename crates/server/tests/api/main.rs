@@ -1,6 +1,7 @@
 //! API integration tests: an in-process server on an ephemeral port driven over HTTP
 //! and WebSocket, organized by feature area.
 
+mod batch_last_comments;
 mod block_insert;
 mod common;
 

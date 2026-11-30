@@ -622,13 +622,25 @@ async fn assert_filtered_summaries(
     assert_eq!(page0.entries.len(), 1, "first page has one item");
     assert_eq!(page0.entries[0].id, study_id, "newest item on page 0");
     assert_eq!(page0.summary.count, 2, "summary counts all matching rows");
+    // The window is 1000..=10000: of each entry, the part in it.
     assert_eq!(
         page0.summary.total_ms,
-        hundred_hours + 10_000,
+        9_001 + 5_001,
         "summary sums all matching rows"
     );
-    assert_eq!(page0.summary.by_kind.work, hundred_hours, "work total");
-    assert_eq!(page0.summary.by_kind.study, 10_000, "study total");
+    assert_eq!(page0.summary.by_kind.work, 9_001, "work in the window");
+    assert_eq!(page0.summary.by_kind.study, 5_001, "study in the window");
+    // A window that starts in both, after the work began: it is still listed.
+    let later: TimeEntryList = client
+        .get("/users/me/time/entries?from=12000&to=20000")
+        .await
+        .ok_json();
+    assert_eq!(later.summary.count, 2, "the work ran into the window");
+    assert_eq!(
+        (later.summary.by_kind.work, later.summary.by_kind.study),
+        (8_001, 3_000),
+        "12000..=20000 of each"
+    );
 
     let by_block: TimeEntryList = client
         .get(&format!(
