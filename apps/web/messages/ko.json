@@ -629,7 +629,6 @@
   "card_upload_cancel": "{name} 업로드 취소",
   "card_upload_failed": "업로드되지 않음",
   "card_upload_dismiss": "{name} 닫기",
-  "card_comments_none": "아직 댓글이 없습니다.",
   "card_comment_delete_from": "{when}에 쓴 댓글 삭제",
   "card_comment_send_hint": "{shortcut}: 보내기",
   "card_comment_edit_from": "{when}에 쓴 댓글 고치기",

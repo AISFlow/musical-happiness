@@ -201,12 +201,21 @@ function makePending(
   const owner = dom.ownerDocument;
   const onFocusIn = (event: FocusEvent): void => {
     const target = event.target;
-    if (target instanceof Node && !dom.contains(target) && !target.contains(dom)) onCancel();
+    if (target instanceof Node && !dom.contains(target)) onCancel();
+  };
+  const onFocusOut = (event: FocusEvent): void => {
+    if (!dom.isConnected) return;
+    const next = event.relatedTarget;
+    if (next === null || !(next instanceof Node) || !dom.contains(next)) onCancel();
   };
   const unwatch = (): void => {
     owner.removeEventListener('focusin', onFocusIn, true);
+    owner.removeEventListener('focusout', onFocusOut, true);
   };
-  if (!writable) owner.addEventListener('focusin', onFocusIn, true);
+  if (!writable) {
+    owner.addEventListener('focusin', onFocusIn, true);
+    owner.addEventListener('focusout', onFocusOut, true);
+  }
   editor.on('destroy', unwatch);
   return {
     editor,
@@ -268,7 +277,7 @@ export function keepCaret(): CaretKeeper {
         },
       );
       leaves.set(editor, bound.flush);
-      if (before || pressed) {
+      if ((before || pressed) && !focusedElsewhere(editor)) {
         pending = makePending(editor, writable, before, pressed, bound, clearPending);
       }
       ready(editor, writable);

@@ -15,10 +15,15 @@
   import CourseExamsTab from '$lib/features/course/CourseExamsTab.svelte';
   import CourseMeetingsTab from '$lib/features/course/CourseMeetingsTab.svelte';
   import CourseProgressBar from '$lib/features/course/CourseProgressBar.svelte';
+  import { hasCourseScheduleSummary } from '$lib/features/course/course-schedule-labels.ts';
   import CourseSchedulePanel from '$lib/features/course/CourseSchedulePanel.svelte';
   import CourseScreen from '$lib/features/course/CourseScreen.svelte';
   import UnitMenu from '$lib/features/course/UnitMenu.svelte';
   import { UnitOpenings } from '$lib/features/course/unit-openings.svelte.ts';
+  import {
+    courseBarTools,
+    registerContainerBarTools,
+  } from '$lib/features/shell/container-bar-tools.svelte.ts';
   import OutlineButton from '$lib/features/wiki/OutlineButton.svelte';
   import OutlineColumns from '$lib/features/wiki/OutlineColumns.svelte';
   import { PageOutline } from '$lib/features/wiki/page-outline.svelte.ts';
@@ -94,12 +99,46 @@
     const store = course;
     if (!store) return;
     let deactivate: (() => void) | undefined;
+    let unregisterTools: (() => void) | undefined;
     untrack(() => {
       deactivate = workspace.activateContainer(store);
+      unregisterTools = registerContainerBarTools(workspace, store.courseId, () =>
+        store.status === 'ready' && !store.missing
+          ? courseBarTools({
+              title: store.course?.title || m.course_untitled(),
+              canEdit: store.canEdit,
+              canManage: store.canManage,
+              onShare:
+                !isSharedRoute(router.route) && !store.course?.isTemplate
+                  ? () => {
+                      page.openShare(store);
+                    }
+                  : undefined,
+              onTrash: () => {
+                page.openTrash(store);
+              },
+              onNewMeeting: () => {
+                router.openCourseTab('meetings');
+                page.makingMeeting = true;
+              },
+              onNewExam: () => {
+                router.openCourseTab('exams');
+                page.makingExam = true;
+              },
+              onEdit: () => {
+                page.settingsOpen = true;
+              },
+              onDelete: () => {
+                page.deleteCourseOpen = true;
+              },
+            })
+          : undefined,
+      );
       page.resetForCourse();
       void store.load({ unitId, activeTab });
     });
     return () => {
+      unregisterTools?.();
       store.close();
       deactivate?.();
     };
@@ -232,6 +271,9 @@
         }}
       />
     {/if}
+    {#snippet progressHeader()}<CourseProgressBar course={store} /><CourseSchedulePanel
+        course={store}
+      />{/snippet}
     <div class="min-h-0 flex-1">
       <CourseScreen
         course={store}
@@ -247,27 +289,16 @@
         takeFocus={page.joined}
         onDismissNotice={page.dismissNotice}
         onCreateFirstUnit={() => void page.createUnit(store, {})}
-        onEditCourse={() => {
-          page.settingsOpen = true;
-        }}
-        onDeleteCourse={() => {
-          page.deleteCourseOpen = true;
-        }}
-        onOpenTrash={() => {
-          page.openTrash(store);
-        }}
-        onShare={() => {
-          page.openShare(store);
-        }}
+        bind:makingMeeting={page.makingMeeting}
+        bind:makingExam={page.makingExam}
         showBar={outline.mode === 'button' || (reading && outline.where === 'button')}
         stickyBar={outline.mode === 'button'}
         scrollAttach={outline.follow}
         barAttach={outline.bar}
+        progress={store.canTrackProgress || hasCourseScheduleSummary(store)
+          ? progressHeader
+          : undefined}
       >
-        {#snippet progress()}
-          <CourseProgressBar course={store} />
-          <CourseSchedulePanel course={store} />
-        {/snippet}
         {#snippet meetingsTab()}
           <CourseMeetingsTab course={store} {focusMeetingId} onOpenUnit={page.openUnit} />
         {/snippet}

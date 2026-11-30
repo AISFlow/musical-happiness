@@ -32,7 +32,7 @@
   import PasswordNoticeHost from './PasswordNoticeHost.svelte';
   import { favoritePlaces } from './places.ts';
   import Problems from './Problems.svelte';
-  import { placeRoute, shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
+  import { placeRoute, shownContainerId, type Router } from './router.svelte.ts';
   import TopBarTools from './TopBarTools.svelte';
   import WorkspacePane from './WorkspacePane.svelte';
 
@@ -119,14 +119,6 @@
   const openTodayHub = (): void => {
     router.go({ todayHub: true });
   };
-  const openReviewsToday = (): void => {
-    const workspaceId = workspace.info?.id ?? workspaceIdOf(router.route);
-    if (workspaceId) router.go({ workspaceId, reviewsToday: true });
-  };
-  const openLearningToday = (): void => {
-    const workspaceId = workspace.info?.id ?? workspaceIdOf(router.route);
-    if (workspaceId) router.go({ workspaceId, learningToday: true });
-  };
 </script>
 
 {#snippet accountSettings()}
@@ -168,13 +160,13 @@
   meTime={router.route.kind === 'meTime'}
   timeHref={workspace.backend.time ? router.href({ meTime: true }) : undefined}
   onOpenTime={openTime}
-  todayHub={{ active: router.route.kind === 'todayHub', onOpen: openTodayHub }}
-  reviewsToday={workspace.backend.course
-    ? { active: router.route.kind === 'reviewsToday', onOpen: openReviewsToday }
-    : undefined}
-  learningToday={workspace.backend.course
-    ? { active: router.route.kind === 'learningToday', onOpen: openLearningToday }
-    : undefined}
+  todayHub={{
+    active:
+      router.route.kind === 'todayHub' ||
+      router.route.kind === 'learningToday' ||
+      router.route.kind === 'reviewsToday',
+    onOpen: openTodayHub,
+  }}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
   favoritePlaces={workspace.backend.favorites
     ? favoritePlaces(router, () => workspace.info?.id)

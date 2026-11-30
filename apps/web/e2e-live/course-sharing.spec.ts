@@ -306,7 +306,7 @@ test('public course link reader strips outside references & user identities, and
   const ownerErrors = watchErrors(ownerPage);
   await ownerPage.goto(coursePath(workspaceId, course.id, u1.id));
   await signInOnPage(ownerPage, owner);
-  await ownerPage.getByTestId('share-course').click();
+  await pressInBar(ownerPage, 'share-course');
   const shareDialog = ownerPage.getByTestId('share-dialog');
   await expect(shareDialog).toBeVisible();
   await shareDialog.getByTestId('share-public').click();

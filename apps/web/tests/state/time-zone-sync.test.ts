@@ -314,5 +314,141 @@ describe("the device's time zone", () => {
       await syncDeviceTimeZone(workspace);
       expect(patchSpy.mock.calls.length).toBeLessThanOrEqual(5);
     });
+
+    it('persists FOLLOWS_DEVICE when rolling back to a superseded Automatic pick whose second manual pick fails', async () => {
+      const { workspace, backend } = await entered('Europe/Oslo');
+      browserTravelsTo('Asia/Seoul');
+      await syncDeviceTimeZone(workspace);
+      expect(followsDeviceTimeZone(workspace)).toBe(false);
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBeUndefined();
+
+      const origPatch = backend.patchSettings.bind(backend);
+      let releaseFirst: (() => void) | undefined;
+      vi.spyOn(backend, 'patchSettings').mockImplementation(async (patch) => {
+        if (patch.timeZone === 'Asia/Seoul' && !releaseFirst) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+          return origPatch(patch);
+        }
+        if (patch.timeZone === 'America/Lima') {
+          throw new BackendError(500);
+        }
+        return origPatch(patch);
+      });
+
+      const firstAuto = chooseTimeZone(workspace, 'auto');
+      await vi.waitFor(() => {
+        expect(releaseFirst).toBeDefined();
+      });
+      const secondManual = chooseTimeZone(workspace, 'America/Lima');
+
+      releaseFirst?.();
+      await Promise.all([firstAuto, secondManual]);
+
+      expect(followsDeviceTimeZone(workspace)).toBe(true);
+      expect(workspace.settings.timeZone).toBe('Asia/Seoul');
+      expect((await backend.settings()).timeZone).toBe('Asia/Seoul');
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBe('1');
+    });
+
+    it('serializes rollback FOLLOWS_DEVICE persistence inside manualChain before a subsequent choice runs', async () => {
+      const { workspace, backend } = await entered('Asia/Seoul', true);
+      browserTravelsTo('Asia/Seoul');
+
+      const origPatch = backend.patchSettings.bind(backend);
+      const origScreenPatch = backend.patchScreenState.bind(backend);
+      const events: string[] = [];
+      let releaseFirst: (() => void) | undefined;
+      let releaseRollbackScreen: (() => void) | undefined;
+
+      vi.spyOn(backend, 'patchSettings').mockImplementation(async (patch) => {
+        events.push(`settings:${patch.timeZone ?? ''}`);
+        if (patch.timeZone === 'Europe/Oslo' && !releaseFirst) {
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+          return origPatch(patch);
+        }
+        if (patch.timeZone === 'Asia/Seoul') {
+          // Only fail the second pick ('auto' -> 'Asia/Seoul'), let the third ('auto') succeed.
+          if (!releaseRollbackScreen) throw new BackendError(500);
+        }
+        return origPatch(patch);
+      });
+
+      vi.spyOn(backend, 'patchScreenState').mockImplementation(async (set, remove) => {
+        const tag = remove?.includes(FOLLOWS_DEVICE) ? 'screen:delete' : 'screen:write';
+        events.push(`${tag}:start`);
+        if (tag === 'screen:delete' && !releaseRollbackScreen) {
+          await new Promise<void>((resolve) => {
+            releaseRollbackScreen = resolve;
+          });
+        }
+        await origScreenPatch(set, remove);
+        events.push(`${tag}:end`);
+      });
+
+      // 1. Manual 'Europe/Oslo' (succeeds while superseded), 2. 'auto' (fails -> rolls back to Oslo & deletes FOLLOWS_DEVICE).
+      const p1 = chooseTimeZone(workspace, 'Europe/Oslo');
+      await vi.waitFor(() => {
+        expect(releaseFirst).toBeDefined();
+      });
+      const p2 = chooseTimeZone(workspace, 'auto');
+      releaseFirst?.();
+
+      await vi.waitFor(() => {
+        expect(releaseRollbackScreen).toBeDefined();
+      });
+
+      // 3. While p2's rollback `patchScreenState({}, [FOLLOWS_DEVICE])` is still in flight, user picks 'auto' again.
+      const p3 = chooseTimeZone(workspace, 'auto');
+      expect(events).toEqual([
+        'settings:Europe/Oslo',
+        'settings:Asia/Seoul',
+        'screen:delete:start',
+      ]);
+
+      releaseRollbackScreen?.();
+      await Promise.all([p1, p2, p3]);
+
+      expect(events).toEqual([
+        'settings:Europe/Oslo',
+        'settings:Asia/Seoul',
+        'screen:delete:start',
+        'screen:delete:end',
+        'settings:Asia/Seoul',
+        'screen:write:start',
+        'screen:write:end',
+      ]);
+      expect(followsDeviceTimeZone(workspace)).toBe(true);
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBe('1');
+    });
+
+    it('persists FOLLOWS_DEVICE when Automatic supersedes a manual pick after an earlier FOLLOWS_DEVICE save failed', async () => {
+      const thirdZone =
+        browserTimeZone() === 'Pacific/Honolulu' ? 'Atlantic/Reykjavik' : 'Pacific/Honolulu';
+      const { workspace, backend } = await entered(ELSEWHERE);
+      await syncDeviceTimeZone(workspace);
+
+      const orig = backend.patchScreenState.bind(backend);
+      let failures = 1;
+      vi.spyOn(backend, 'patchScreenState').mockImplementation(async (set, remove) => {
+        if (failures-- > 0) throw new BackendError(500);
+        return orig(set, remove);
+      });
+
+      // Settings saved, but the first FOLLOWS_DEVICE write fails.
+      await chooseTimeZone(workspace, 'auto');
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBeUndefined();
+
+      // User picks a manual zone and then Automatic again before the manual pick settles.
+      const first = chooseTimeZone(workspace, thirdZone);
+      const second = chooseTimeZone(workspace, 'auto');
+      await Promise.all([first, second]);
+
+      expect(followsDeviceTimeZone(workspace)).toBe(true);
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBe('1');
+    });
   });
 });

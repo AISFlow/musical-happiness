@@ -192,11 +192,8 @@
 
 <div class="h-full overflow-y-auto overscroll-contain" data-testid="my-time-screen">
   <div class="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-5 sm:px-6">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h2 class="text-xl font-semibold tracking-tight sm:text-2xl">{m.time_title()}</h2>
-        <p class="mt-0.5 text-sm text-muted-foreground">{m.time_subtitle()}</p>
-      </div>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <p class="text-sm text-muted-foreground">{m.time_subtitle()}</p>
       <Button
         size="sm"
         data-testid="time-add-button"

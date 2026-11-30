@@ -55,8 +55,8 @@
     timeHref?: string | undefined;
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
-    reviewsToday?: { active: boolean; onOpen: () => void } | undefined;
-    learningToday?: { active: boolean; onOpen: () => void } | undefined;
+    reviewsToday?: boolean;
+    learningToday?: boolean;
     containerHref: (container: ContainerPlace) => string;
     /** Where the reader's stars lead (`SidebarFavorites`); none, no stars in the sidebar. */
     favoritePlaces?: FavoritePlaces | undefined;
@@ -86,8 +86,8 @@
     timeHref,
     onOpenTime,
     todayHub,
-    reviewsToday,
-    learningToday,
+    reviewsToday = false,
+    learningToday = false,
     containerHref,
     favoritePlaces,
     sharedHref,
@@ -195,8 +195,6 @@
       onOpen: () => void (entry.onOpen(), (sidebar.drawerOpen = false)),
     };
   const todayHubEntry = $derived(drawerEntry(todayHub));
-  const reviewsEntry = $derived(drawerEntry(reviewsToday));
-  const todayEntry = $derived(drawerEntry(learningToday));
 
   function openSettings(): void {
     if (!drawerOut) {
@@ -287,8 +285,6 @@
     {timeHref}
     onOpenTime={closeDrawerThen(onOpenTime)}
     todayHub={todayHubEntry}
-    reviewsToday={reviewsEntry}
-    learningToday={todayEntry}
     {containerHref}
     hidden={!layout.strip}
     inert={drawerOut || paneCovered()}
@@ -335,8 +331,6 @@
       {timeHref}
       onOpenTime={closeDrawerThen(onOpenTime)}
       todayHub={todayHubEntry}
-      reviewsToday={reviewsEntry}
-      learningToday={todayEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,
@@ -367,8 +361,8 @@
       {containerId}
       {meTime}
       todayHub={todayHub?.active === true}
-      reviewsToday={reviewsToday?.active === true}
-      learningToday={learningToday?.active === true}
+      {reviewsToday}
+      {learningToday}
       {sharedHref}
       menuButton={layout.menuButton}
       onOpenSidebar={openDrawer}

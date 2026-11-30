@@ -62,6 +62,8 @@ export class CoursePageState {
   settingsOpen = $state(false);
   sharing = $state(false);
   deleteCourseOpen = $state(false);
+  makingMeeting = $state(false);
+  makingExam = $state(false);
   versions = $state.raw<{ unitId: string; reading: VersionsReading } | undefined>(undefined);
   versionsOpen = $state(false);
   trash = $state.raw<Trash | undefined>(undefined);
@@ -77,6 +79,7 @@ export class CoursePageState {
     this.made = undefined;
     [this.trash, this.trashOpen, this.sharing] = [undefined, false, false];
     [this.versions, this.versionsOpen] = [undefined, false];
+    [this.makingMeeting, this.makingExam] = [false, false];
     [this.deleteOpen, this.movingOpen, this.chapterOpen, this.settingsOpen, this.deleteCourseOpen] =
       [false, false, false, false, false];
   }

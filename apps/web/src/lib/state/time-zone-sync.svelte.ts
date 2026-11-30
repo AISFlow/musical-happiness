@@ -238,7 +238,11 @@ async function persistManualFollows(
   }
 }
 
-function rollbackManualChoice(workspace: Workspace, rec: SyncRecord, gen: number): void {
+async function rollbackManualChoice(
+  workspace: Workspace,
+  rec: SyncRecord,
+  gen: number,
+): Promise<void> {
   const base = rec.baseline;
   const wasFollowing =
     base !== undefined
@@ -251,9 +255,14 @@ function rollbackManualChoice(workspace: Workspace, rec: SyncRecord, gen: number
     rec.told = base.told;
   }
   if (wasFollowing) {
-    void syncDeviceTimeZone(workspace);
-  } else if (rec.persistedFollows === true) {
-    void persistManualFollows(workspace, rec, gen, false);
+    if (base?.follows === true) {
+      await persistManualFollows(workspace, rec, gen, true);
+    }
+    if (rec.manualGen === gen) {
+      void syncDeviceTimeZone(workspace);
+    }
+  } else {
+    await persistManualFollows(workspace, rec, gen, false);
   }
 }
 
@@ -267,11 +276,9 @@ export async function chooseTimeZone(workspace: Workspace, timeZone: string): Pr
   const rec = recordOf(workspace);
   const gen = ++rec.manualGen;
   if (rec.manualActive === 0) {
-    const currentlyFollowing = follows.get(workspace);
-    if (currentlyFollowing === true) rec.persistedFollows = true;
     rec.baseline = {
       timeZone: workspace.settings.timeZone,
-      follows: currentlyFollowing,
+      follows: follows.get(workspace),
       hasTold: rec.hasTold,
       told: rec.told,
     };
@@ -320,7 +327,7 @@ export async function chooseTimeZone(workspace: Workspace, timeZone: string): Pr
       return;
     }
     if (failed) {
-      rollbackManualChoice(workspace, rec, gen);
+      await rollbackManualChoice(workspace, rec, gen);
       return;
     }
     await persistManualFollows(workspace, rec, gen, following);
