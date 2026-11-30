@@ -137,6 +137,7 @@ export class WikiStore extends TreeContainer<WikiPage, WikiPageDetail, PageDraft
       const backend = this.workspace.backend;
       const wikiRead = containerOfWorkspace(backend, this.wikiId, this.workspace.info?.id, 'wiki');
       const membersRead = backend.members(this.wikiId);
+      const permissionsMark = this.permissionsMark();
       const permissionsRead = backend.myPermissions(this.wikiId);
       const pagesRead = this.#wikis.pages(this.wikiId);
       pagesRead.catch(() => undefined);
@@ -149,7 +150,7 @@ export class WikiStore extends TreeContainer<WikiPage, WikiPageDetail, PageDraft
         permissionsRead,
       ]);
       if (this.isClosed() || reading !== this.currentReading()) return;
-      this.applyLoadedContainer(wiki, members, permissions, membersTold);
+      this.applyLoadedContainer(wiki, members, permissions, membersTold, permissionsMark);
       if (initialPageId && (wiki.visibility === 'open' || this.role !== '')) this.status = 'ready';
 
       const pages = await pagesRead;
@@ -239,6 +240,7 @@ export class WikiStore extends TreeContainer<WikiPage, WikiPageDetail, PageDraft
     const before = this.pages.map((page) => page.id);
     const mark = this.writes.forgettings;
     const membersTold = this.people.told;
+    const permissionsMark = this.permissionsMark();
     try {
       const [wiki, pages, members, permissions] = await Promise.all([
         this.workspace.backend.container(this.wikiId),
@@ -248,7 +250,7 @@ export class WikiStore extends TreeContainer<WikiPage, WikiPageDetail, PageDraft
       ]);
       if (this.isClosed() || reading !== this.currentReading()) return;
       this.takeWiki(wiki);
-      this.permissions = permissions;
+      this.takePermissions(permissions, permissionsMark);
       if (membersTold === this.people.told) this.members = members;
       this.applyRefreshedItems(pages, before, mark);
     } catch (error) {

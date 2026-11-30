@@ -27,6 +27,8 @@ export interface CourseSyncHost {
   isClosed(): boolean;
   nextReading(): number;
   currentReading(): number;
+  permissionsMark(): number;
+  takePermissions(permissions: ContainerPermissions, mark: number): void;
   clearWatchingCache(): void;
   takeCourse(course: Container): void;
   applyCommonChange(
@@ -85,6 +87,7 @@ export async function refreshCourse(host: CourseSyncHost): Promise<void> {
   const before = store.units.map((unit) => unit.id);
   const mark = writes.forgettings;
   const membersTold = people.told;
+  const permissionsMark = host.permissionsMark();
   const progressMark = store.progress.writeVersion;
   const scheduleMark = store.schedule.writeVersion;
   host.clearWatchingCache();
@@ -110,7 +113,7 @@ export async function refreshCourse(host: CourseSyncHost): Promise<void> {
     ]);
     if (host.isClosed() || reading !== host.currentReading()) return;
     host.takeCourse(course);
-    store.permissions = permissions;
+    host.takePermissions(permissions, permissionsMark);
     if (membersTold === people.told) store.members = members;
     store.progress.take(progress, summary, progressMark);
     store.schedule.take(schedule, scheduleMark);

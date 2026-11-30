@@ -83,7 +83,7 @@ export abstract class TreeContainer<
   joining = $state(false);
   speculativeItemId = $state<string | undefined>(undefined);
   container = $state.raw<Container | undefined>(undefined);
-  #items = $state.raw<TNode[]>([]);
+  protected items = $state.raw<TNode[]>([]);
   #members = $state.raw<ContainerMember[]>([]);
   /** Its members as read; whether the reader is one is told to the sidebar (`noteMembership`). */
   get members(): ContainerMember[] {
@@ -94,11 +94,11 @@ export abstract class TreeContainer<
     noteMembership(this.workspace, this.containerId, members);
   }
   permissions = $state.raw<ContainerPermissions>({ ...READ_ONLY_PERMISSIONS });
-  #openItem = $state.raw<TOpen | undefined>(undefined);
+  protected openItem = $state.raw<TOpen | undefined>(undefined);
   moving = $state(0);
 
   readonly settling = $derived.by(() => this.moving > 0 || this.workspace.undoBusy);
-  readonly tree = $derived(pageTree(this.#items));
+  readonly tree = $derived(pageTree(this.items));
   readonly orderedMembers = $derived.by(() =>
     orderMembers(
       this.members,
@@ -139,27 +139,25 @@ export abstract class TreeContainer<
   #stopWatching: (() => void) | undefined;
   #closed = false;
   #readings = 0;
+  #permissionsGeneration = 0;
 
   constructor(init: TreeContainerInit) {
     this.workspace = init.workspace;
     this.containerId = init.containerId;
     this.#joinsByWrite = init.joinsByWrite;
     this.#changeStep = init.changeStep;
-    this.presence = new ContainerPresence({
-      workspace: init.workspace,
-      containerId: init.containerId,
-    });
+    this.presence = new ContainerPresence(init);
     this.people = new MemberWrites(this);
     this.#joinOnWrite = init.joinsByWrite
       ? new JoinOnWrite(this, () => this.refreshPermissions())
       : undefined;
     this.writes = new HierarchyWriteQueue({
       workspace: init.workspace,
-      nodes: () => this.#items,
+      nodes: () => this.items,
       setNodes: (items) => {
-        this.#items = items;
+        this.items = items;
       },
-      openNode: () => this.#openItem,
+      openNode: () => this.openItem,
       takeNode: (node) => {
         this.takeItem(node);
       },
@@ -192,24 +190,8 @@ export abstract class TreeContainer<
     return Promise.reject(new Error('patchTitle is not supported'));
   }
 
-  protected get items(): TNode[] {
-    return this.#items;
-  }
-
-  protected set items(items: TNode[]) {
-    this.#items = items;
-  }
-
-  protected get openItem(): TOpen | undefined {
-    return this.#openItem;
-  }
-
-  protected set openItem(item: TOpen | undefined) {
-    this.#openItem = item;
-  }
-
   protected findItem(itemId: string | undefined): TNode | undefined {
-    return this.#items.find((item) => item.id === itemId);
+    return this.items.find((item) => item.id === itemId);
   }
 
   isClosed(): boolean {
@@ -225,21 +207,29 @@ export abstract class TreeContainer<
     return this.#readings;
   }
 
+  protected permissionsMark(): number {
+    return this.#permissionsGeneration;
+  }
+
+  protected takePermissions(permissions: ContainerPermissions, mark: number): void {
+    if (mark === this.#permissionsGeneration) this.permissions = permissions;
+  }
+
   protected beginWatch(onChange: (change: Change) => void): void {
     this.#stopWatching?.();
     this.#stopWatching = this.workspace.backend.watchContainer(this.containerId, onChange);
   }
 
   settleBody(): Promise<void> {
-    return this.#openItem?.settleBody() ?? Promise.resolve();
+    return this.openItem?.settleBody() ?? Promise.resolve();
   }
 
   close(): void {
     this.#closed = true;
     this.#stopWatching?.();
     this.#stopWatching = undefined;
-    this.#openItem?.close();
-    this.#openItem = undefined;
+    this.openItem?.close();
+    this.openItem = undefined;
   }
 
   protected showItem(
@@ -247,24 +237,24 @@ export abstract class TreeContainer<
     speculative: boolean,
     create: (id: string, speculative: boolean) => TOpen,
   ): TOpen | undefined {
-    const open = this.#openItem;
+    const open = this.openItem;
     if (open && open.id === itemId && !open.missing) {
       if (!speculative) this.speculativeItemId = undefined;
       return open;
     }
     this.speculativeItemId = speculative ? itemId : undefined;
-    this.#openItem?.close();
-    this.#openItem = itemId === undefined ? undefined : create(itemId, speculative);
-    void this.#openItem?.load();
-    return this.#openItem;
+    this.openItem?.close();
+    this.openItem = itemId === undefined ? undefined : create(itemId, speculative);
+    void this.openItem?.load();
+    return this.openItem;
   }
 
   protected clearSpeculativeItem(itemId: string): void {
     if (this.speculativeItemId !== itemId) return;
     this.speculativeItemId = undefined;
-    if (this.#openItem?.id === itemId) {
-      this.#openItem.close();
-      this.#openItem = undefined;
+    if (this.openItem?.id === itemId) {
+      this.openItem.close();
+      this.openItem = undefined;
     }
   }
 
@@ -277,11 +267,12 @@ export abstract class TreeContainer<
     members: ContainerMember[],
     permissions: ContainerPermissions,
     membersTold: number,
+    permissionsMark: number,
   ): void {
     void this.workspace.learnUsers(members.map(memberId), { members: true });
     this.takeContainer(loaded);
     listOpened(this.workspace, loaded);
-    this.permissions = permissions;
+    this.takePermissions(permissions, permissionsMark);
     if (membersTold === this.people.told) this.members = members;
   }
 
@@ -291,8 +282,8 @@ export abstract class TreeContainer<
     mark: number,
   ): void {
     const read = this.writes.admitted(loaded, mark);
-    this.#items = reread(this.#items, read, before, (n) => this.writes.receive(n));
-    this.writes.remember(this.#items);
+    this.items = reread(this.items, read, before, (n) => this.writes.receive(n));
+    this.writes.remember(this.items);
   }
 
   protected applyRefreshedItems(
@@ -300,11 +291,11 @@ export abstract class TreeContainer<
     before: readonly string[],
     mark: number,
   ): void {
-    const shown = this.#openItem;
+    const shown = this.openItem;
     const title = (shown && this.findItem(shown.id)?.title) ?? '';
     const read = this.writes.admitted(loaded, mark);
-    this.#items = reread(this.#items, read, before, (item) => this.writes.receive(item));
-    this.writes.remember(this.#items);
+    this.items = reread(this.items, read, before, (item) => this.writes.receive(item));
+    this.writes.remember(this.items);
     if (shown && !this.findItem(shown.id)) {
       if (!this.writes.isDeleting(shown.id)) shown.gone('others', title);
     } else if (shown) void shown.refresh();
@@ -313,8 +304,8 @@ export abstract class TreeContainer<
   protected handleLoadFailure(error: unknown, reading: number): void {
     if (this.#closed || reading !== this.#readings) return;
     this.speculativeItemId = undefined;
-    this.#openItem?.close();
-    this.#openItem = undefined;
+    this.openItem?.close();
+    this.openItem = undefined;
     if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
       this.workspace.evictContainer(this.containerId);
       this.missing = true;
@@ -335,10 +326,18 @@ export abstract class TreeContainer<
   }
 
   protected async refreshPermissions(): Promise<void> {
+    this.#permissionsGeneration += 1;
+    const generation = this.#permissionsGeneration;
     const reading = this.#readings;
     try {
       const permissions = await this.workspace.backend.myPermissions(this.containerId);
-      if (!this.#closed && reading === this.#readings) this.permissions = permissions;
+      if (
+        !this.#closed &&
+        reading === this.#readings &&
+        generation === this.#permissionsGeneration
+      ) {
+        this.permissions = permissions;
+      }
     } catch {
       // Handled on next load/refresh if access ended.
     }
@@ -358,18 +357,18 @@ export abstract class TreeContainer<
           options.reload();
         } else {
           this.workspace.evictContainer(this.containerId);
-          this.#openItem?.close();
-          this.#openItem = undefined;
+          this.openItem?.close();
+          this.openItem = undefined;
           [this.missing, this.status] = [true, 'failed'];
         }
         return true;
       case 'blocks':
         for (const block of change.blocks) {
-          if (isCommentBlock(block)) this.#openItem?.comments.receive(block);
+          if (isCommentBlock(block)) this.openItem?.comments.receive(block);
         }
         return true;
       case 'reactions':
-        this.#openItem?.comments.receiveReactions(change.blockId, change.reactions);
+        this.openItem?.comments.receiveReactions(change.blockId, change.reactions);
         return true;
       case 'members': {
         if (change.containerId !== this.containerId) return true;
@@ -378,10 +377,9 @@ export abstract class TreeContainer<
         this.people.told += 1;
         this.members = next;
         const meId = this.workspace.me?.id;
-        if (meId && !next.some((m) => memberId(m) === meId)) {
-          if (options.evictOpenOnRemoval || this.container?.visibility !== 'open') {
-            this.workspace.evictContainer(this.containerId);
-          }
+        const removedMe = Boolean(meId && !next.some((m) => memberId(m) === meId));
+        if (removedMe && (options.evictOpenOnRemoval || this.container?.visibility !== 'open')) {
+          this.workspace.evictContainer(this.containerId);
         }
         options.onMembersChanged?.(previous, next);
         void this.workspace.learnUsers(next.map(memberId), { members: true });
@@ -406,8 +404,10 @@ export abstract class TreeContainer<
       await this.workspace.backend.joinContainer(this.containerId);
     } catch (error) {
       if (isBackendError(error) && error.status === 404) {
-        this.#openItem?.close();
-        this.#openItem = undefined;
+        this.nextReading();
+        this.speculativeItemId = undefined;
+        this.openItem?.close();
+        this.openItem = undefined;
         this.workspace.evictContainer(this.containerId);
         [this.missing, this.status] = [true, 'failed'];
       } else this.workspace.report('save', error);

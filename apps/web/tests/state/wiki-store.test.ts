@@ -78,11 +78,48 @@ describe('an open wiki', () => {
     const open = store.showPage(page.id);
     await settle();
     expect(open?.status).toBe('ready');
+    if (!open) throw new Error('expected open page');
+    const closeSpy = vi.spyOn(open, 'close');
 
     made.other.joinContainer = () => Promise.reject(new BackendError(404, { detail: 'gone' }));
     expect(await store.join()).toBe(false);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
     expect([store.missing, store.status, store.openPage]).toEqual([true, 'failed', undefined]);
     expect(evictSpy).toHaveBeenCalledWith(made.wikiId);
+    store.close();
+    made.store.close();
+  });
+
+  it('keeps missing and failed status when an in-flight load() pages() read resolves after join() fails with 404', async () => {
+    const made = await openWiki('open');
+    const page = await made.backend.wiki.createPage(made.wikiId, { title: 'Intro' });
+    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
+    await otherWorkspace.load();
+
+    let releasePages = (): void => undefined;
+    const pagesGate = new Promise<WikiPage[]>((resolve) => {
+      releasePages = () => {
+        resolve([page]);
+      };
+    });
+    vi.spyOn(made.other.wiki, 'pages').mockReturnValueOnce(pagesGate);
+
+    const store = new WikiStore(otherWorkspace, made.wikiId);
+    const loading = store.load({ pageId: page.id });
+    await settle();
+    expect(store.joinable).toBe(true);
+
+    made.other.joinContainer = () => Promise.reject(new BackendError(404, { detail: 'gone' }));
+    expect(await store.join()).toBe(false);
+    expect([store.missing, store.status]).toEqual([true, 'failed']);
+
+    releasePages();
+    await loading;
+    await settle();
+    expect(store.missing).toBe(true);
+    expect(store.status).toBe('failed');
+    expect(store.pagesReady).toBe(false);
+
     store.close();
     made.store.close();
   });

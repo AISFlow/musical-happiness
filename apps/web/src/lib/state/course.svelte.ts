@@ -103,6 +103,10 @@ export class CourseStore
       isClosed: () => this.isClosed(),
       nextReading: () => this.nextReading(),
       currentReading: () => this.currentReading(),
+      permissionsMark: () => this.permissionsMark(),
+      takePermissions: (permissions, mark) => {
+        this.takePermissions(permissions, mark);
+      },
       clearWatchingCache: () => {
         this.#watchingIds = undefined;
       },
@@ -258,6 +262,7 @@ export class CourseStore
       });
       const backend = this.workspace.backend;
       const workspaceId = this.workspace.info?.id;
+      const permissionsMark = this.permissionsMark();
       const reads = Promise.all([
         containerOfWorkspace(backend, this.courseId, workspaceId, 'course'),
         this.#courses.units(this.courseId),
@@ -272,7 +277,7 @@ export class CourseStore
 
       const [course, units, members, permissions, progress, summary, schedule] = await reads;
       if (this.isClosed() || reading !== this.currentReading()) return;
-      this.applyLoadedContainer(course, members, permissions, membersTold);
+      this.applyLoadedContainer(course, members, permissions, membersTold, permissionsMark);
       this.applyLoadedItems(units, before, mark);
       this.progress.take(progress, summary, progressMark);
       this.schedule.take(schedule, scheduleMark);

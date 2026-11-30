@@ -175,6 +175,7 @@ export abstract class OpenTreeItem<
       this.#shown = true;
       this.#speculative = false;
       this.onRemembered?.();
+      this.#catchUp();
     } catch (error) {
       if (this.#closed || reading !== this.#readings) return;
       if (isBackendError(error) && error.status === 401) {
@@ -215,7 +216,7 @@ export abstract class OpenTreeItem<
     if (node.id !== this.id || this.missing) return;
     this.onNodeChanged?.(node);
     if (node.updatedAt <= this.#readAt) return;
-    if (this.#busy()) {
+    if (this.#busy() || this.status === 'loading') {
       this.#news = node;
       return;
     }
@@ -228,7 +229,7 @@ export abstract class OpenTreeItem<
 
   #catchUp(): void {
     const news = this.#news;
-    if (!news || this.#busy()) return;
+    if (!news || this.#busy() || this.status === 'loading') return;
     this.#news = undefined;
     this.itemChanged(news);
   }

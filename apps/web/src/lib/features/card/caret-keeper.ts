@@ -101,22 +101,32 @@ export function keepCaret(): CaretKeeper {
       held = undefined;
       press = undefined;
       let frame: number | undefined;
+      let destroyed = false;
       const follow = (): void => {
-        if (frame !== undefined || !editor.isFocused) return;
+        if (frame !== undefined || destroyed || !editor.isFocused) return;
         frame = requestAnimationFrame(() => {
           frame = undefined;
-          if (!editor.isDestroyed && editor.isFocused) held = caretOf(editor) ?? held;
+          if (!destroyed && !editor.isDestroyed && editor.isFocused) held = caretOf(editor) ?? held;
         });
       };
       editor.on('focus', follow);
       editor.on('selectionUpdate', follow);
-      // Turned read-only (the document is sent again) is no leaving: the caret is kept for the
-      // next editor. Leaving it otherwise lets it go.
+      // Turned read-only (the document is sent again) or unmounted while replacing the document
+      // is no leaving: the caret is kept for the next editor. Leaving a live editor lets it go.
       editor.on('blur', () => {
-        if (editor.isEditable) held = undefined;
+        if (!destroyed && !editor.isDestroyed && editor.isEditable && editor.view.dom.isConnected) {
+          held = undefined;
+        }
       });
       editor.on('destroy', () => {
-        if (frame !== undefined) cancelAnimationFrame(frame);
+        if (frame !== undefined) {
+          cancelAnimationFrame(frame);
+          frame = undefined;
+          if (!editor.isDestroyed && editor.isFocused && editor.view.dom.isConnected) {
+            held = caretOf(editor) ?? held;
+          }
+        }
+        destroyed = true;
       });
       if (!writable) return;
       if (before) placeAt(editor, before);
