@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use fvoci_model::BlockFields;
 use fvoci_model::{
     Block, BlockError, BlockPatch, BlockType, CardMovesRequest, JsonMap, PropertyChanges,
     RefusalReason, Refusals, is_id,
@@ -187,7 +188,7 @@ async fn verify_live_board_cards(
         let id = row.id(0)?;
         let kind = blocks::block_type_column(row, 1, "type")?;
         let fields = row.json_map(2, "fields")?;
-        if kind == BlockType::Card && fields.get("isTemplate") != Some(&Value::Bool(true)) {
+        if kind == BlockType::Card && !fields.says_template() {
             valid_ids.insert(id);
         }
     }
@@ -290,7 +291,7 @@ async fn compute_next_card_order(
     for row in scope.fetch_all(sql).await? {
         let id = row.id(0)?;
         let fields = row.json_map(1, "fields")?;
-        if fields.get("isTemplate") != Some(&Value::Bool(true)) {
+        if !fields.says_template() {
             live_set.insert(id.clone());
             live_ids.push(id);
         }
@@ -298,7 +299,7 @@ async fn compute_next_card_order(
     let moved_set: HashSet<&str> = moved_ids.iter().map(String::as_str).collect();
     let mut order = Vec::with_capacity(live_ids.len());
     let mut seen = HashSet::with_capacity(live_ids.len());
-    if let Some(existing) = view_fields.get("cardOrder").and_then(Value::as_array) {
+    if let Some(existing) = view_fields.card_order() {
         for item in existing {
             if let Some(id) = item.as_str()
                 && live_set.contains(id)

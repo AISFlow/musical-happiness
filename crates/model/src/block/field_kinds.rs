@@ -81,7 +81,7 @@ pub(super) type FieldKind = (&'static str, &'static str, fn(&Value) -> bool);
 /// kind.
 pub(super) const CARD_FIELD_KINDS: [FieldKind; 4] = [
     ("icon", "a string", Value::is_string),
-    ("isTemplate", "a boolean", Value::is_boolean),
+    (super::TEMPLATE_FIELD, "a boolean", Value::is_boolean),
     ("recurrence", "a recurrence", is_recurrence_value),
     ("recurredTo", "a card identifier", is_recurred_to_value),
 ];

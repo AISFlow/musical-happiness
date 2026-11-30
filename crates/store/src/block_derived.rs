@@ -5,6 +5,7 @@
 //! transaction, so that nothing that follows from a block is left as it was when the
 //! block changes.
 
+use fvoci_model::BlockFields;
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, JsonMap, SearchKind, assigned_users,
     extract_card_due_point, is_card_done, is_id,
@@ -273,7 +274,7 @@ async fn sync_one_card_derived(
     card_id: &str,
     fields: &JsonMap,
 ) -> Result<(), StoreError> {
-    let is_card_template = fields.get("isTemplate") == Some(&Value::Bool(true));
+    let is_card_template = fields.says_template();
     let empty_props = JsonMap::new();
     let values = fields
         .get("properties")

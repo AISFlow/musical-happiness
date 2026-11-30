@@ -8,7 +8,7 @@
 use fvoci_model::Subscription;
 
 use crate::Store;
-use crate::db::{Dialect, FromRow, Id, Row, Scope, Sql};
+use crate::db::{FromRow, Id, Row, Scope, Sql};
 use crate::error::StoreError;
 
 /// The columns of a subscription, in the order [`Subscription::from_row`] reads them.
@@ -291,10 +291,7 @@ pub(crate) async fn create_subscription(
     // Subscribing again to what one is subscribed to keeps the subscription as it is,
     // creation time and block type included, and marks it as notified now without
     // stepping backward on clock skew.
-    let notified_expr = match scope.dialect() {
-        Dialect::Postgres => "GREATEST(subscriptions.notified_at, EXCLUDED.notified_at)",
-        Dialect::Sqlite => "MAX(subscriptions.notified_at, EXCLUDED.notified_at)",
-    };
+    let notified_expr = scope.greatest_of("subscriptions.notified_at", "EXCLUDED.notified_at");
     let mut sql = scope.sql([
         "INSERT INTO subscriptions (",
         SUBSCRIPTION_COLUMNS,
@@ -306,7 +303,7 @@ pub(crate) async fn create_subscription(
         .push_bind(", ", subscription.notified_at)
         .push_bind(", ", subscription.created_at)
         .push(") ON CONFLICT (block_id, user_id) DO UPDATE SET notified_at = ")
-        .push(notified_expr);
+        .push(&notified_expr);
     scope
         .execute(sql)
         .await

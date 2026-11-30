@@ -572,7 +572,7 @@ async fn with_s3_a_write_is_marked_until_it_is_recorded() {
 
 /// A file copied with a card is marked while it is copied and recorded with the mark
 /// taken away; a copy the storage fails is doomed and removed once it has settled, and
-/// the copied block names no file.
+/// the attachment is left out of the copies: none is an attachment of nothing.
 #[tokio::test]
 async fn a_copied_file_is_marked_until_it_is_recorded() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -595,7 +595,7 @@ async fn a_copied_file_is_marked_until_it_is_recorded() {
             .to_owned()
     };
 
-    let mut copied = [attachment()];
+    let mut copied = vec![attachment()];
     ts.app.copy_card_files_into(&board_id, &mut copied).await;
     let copy = file_of(&copied[0]);
     assert!(!copy.is_empty() && copy != stored_name, "a copy: {copy:?}");
@@ -614,9 +614,9 @@ async fn a_copied_file_is_marked_until_it_is_recorded() {
         .faults()
         .expect("a test's storage takes faults");
     faults.fail(FaultyOp::Copy, 1);
-    let mut failed = [attachment()];
+    let mut failed = vec![attachment()];
     ts.app.copy_card_files_into(&board_id, &mut failed).await;
-    assert_eq!(file_of(&failed[0]), "", "the block names no file");
+    assert_eq!(failed, [], "the attachment of no copy is left out");
     let listed = all_listed(&ts).await;
     assert_eq!(
         paths_of(&listed, LooseState::Doomed).len(),

@@ -25,6 +25,7 @@ mod category;
 mod client_config;
 mod comment_version;
 mod container;
+mod container_copy;
 mod container_teams;
 mod containers_and_blocks;
 mod course_exam;
@@ -103,9 +104,12 @@ pub use auth::{
     display_name, is_email_valid, is_invisible_or_control, organization_name,
 };
 pub use block::{
-    BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS, Block, BlockError, BlockPatch, BlockPatchBatch,
-    BlockType, CARD_FIELDS_MAX_CHARS, COMMENT_AGENT_TOKEN_NAME, ParseBlockTypeError,
-    PropertyChanges, stamp_modification_metadata,
+    ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS,
+    Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, BlockType, CARD_FIELDS_MAX_CHARS,
+    CARD_ORDER_FIELD, CARD_VALUES_FIELD, COMMENT_AGENT_TOKEN_NAME, CONTENT_ORDER_FIELD,
+    DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD, ParseBlockTypeError, PropertyChanges,
+    TEMPLATE_FIELD, VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
+    stamp_modification_metadata,
 };
 pub use block_ids::{
     UnmatchedRelation, collect_block_references, generate_block_ids, renew_block_ids,
@@ -128,7 +132,8 @@ pub use body_version::{
     ParseBodyVersionCauseError,
 };
 pub use card::{
-    CARD_PREVIEW_TEXT_LENGTH, Card, CardError, CardPatch, CardPreview, CompactCard, MAX_CARD_DEPTH,
+    CARD_ICON_FIELD, CARD_PREVIEW_TEXT_LENGTH, Card, CardError, CardPatch, CardPreview,
+    CompactCard, MAX_CARD_DEPTH,
 };
 pub use card_event::{CardChange, CardEvent, CardEventKind, ParseCardEventKindError, card_changes};
 pub use card_property::{
@@ -150,6 +155,9 @@ pub use container::{
     ContainerMemberPatch, ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility,
     MemberRef, MinimumRole, ParseContainerKindError, ParseContainerSearchFieldError,
     ParseContainerVisibilityError,
+};
+pub use container_copy::{
+    ContainerCopy, CopiedSchedule, CopyTitle, ScheduleNote, move_copied_days,
 };
 pub use container_teams::{ContainerTeam, ContainerTeamRole};
 pub use containers_and_blocks::{

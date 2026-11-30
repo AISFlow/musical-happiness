@@ -13,7 +13,7 @@ use crate::Store;
 use crate::blocks::{self, BLOCK_COLUMNS, fetch_blocks, patch_block};
 use crate::body_versions::BodyWrite;
 use crate::comment_versions::EDITED_AT_COLUMN;
-use crate::db::{Dialect, Id, Scope};
+use crate::db::{Id, Scope};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
 
@@ -221,24 +221,13 @@ async fn write_companion_view_orders(
 ) -> Result<Vec<Block>, StoreError> {
     let mut updated = Vec::with_capacity(companions.len());
     for (sibling_id, order) in companions {
-        let now = scope.now_millis();
-        let (prefix, suffix) = match scope.dialect() {
-            Dialect::Sqlite => (
-                "UPDATE blocks SET fields = json_set(COALESCE(fields, '{}'), '$.order', ",
-                "), updated_at = MAX(",
-            ),
-            Dialect::Postgres => (
-                "UPDATE blocks SET fields = jsonb_set(COALESCE(fields::jsonb, '{}'::jsonb), '{order}', to_jsonb(",
-                "::text), true)::json, updated_at = GREATEST(",
-            ),
-        };
-        let mut sql = scope.sql(prefix);
-        sql.bind(order)
-            .push(suffix)
-            .bind(now)
-            .push(", updated_at + 1)")
-            .push_bind(" WHERE id = ", Id(&sibling_id))
-            .push([" RETURNING ", BLOCK_COLUMNS, ", ", EDITED_AT_COLUMN]);
+        let mut sql = crate::pages::set_order(scope, order);
+        sql.push_bind(" WHERE id = ", Id(&sibling_id)).push([
+            " RETURNING ",
+            BLOCK_COLUMNS,
+            ", ",
+            EDITED_AT_COLUMN,
+        ]);
         let view = fetch_blocks(scope, sql)
             .await?
             .pop()

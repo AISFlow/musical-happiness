@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use fvoci_model::BlockFields;
 use fvoci_model::{
     Block, BlockError, BlockType, CardPropertyDefinition, JsonMap, RELATION_LIMIT, RelationError,
     RelationProblem, check_relation_value, closes_relation_cycle, gantt_dependency_property_ids,
@@ -53,12 +54,10 @@ pub(crate) async fn check_written(
     if block.block_type == BlockType::View {
         check_written_view(scope, block, existing).await?;
     }
-    let Some(Value::Object(values)) = block.fields.get("properties") else {
+    let Some(values) = block.card_values() else {
         return Ok(Vec::new());
     };
-    let before = existing
-        .and_then(|existing| existing.fields.get("properties"))
-        .and_then(Value::as_object);
+    let before = existing.and_then(Block::card_values);
     let written: JsonMap = values
         .iter()
         .filter(|(id, value)| before.and_then(|before| before.get(*id)) != Some(*value))
@@ -87,8 +86,9 @@ async fn check_written_view(
     block: &Block,
     existing: Option<&Block>,
 ) -> Result<(), StoreError> {
-    let filter_changed = block.fields.get("filter").is_some_and(|v| !v.is_null())
-        && existing.and_then(|e| e.fields.get("filter")) != block.fields.get("filter");
+    let filter = block.fields.view_filter();
+    let filter_changed = filter.is_some_and(|v| !v.is_null())
+        && existing.and_then(|e| e.fields.view_filter()) != filter;
     let gantt_dep = gantt_dep_of(&block.fields);
     let prev_gantt_dep = existing.and_then(|e| gantt_dep_of(&e.fields));
     let dep_changed = gantt_dep.is_some() && gantt_dep != prev_gantt_dep;
@@ -119,7 +119,7 @@ async fn check_written_view(
 }
 
 fn gantt_dep_of(fields: &JsonMap) -> Option<&str> {
-    if fields.get("viewType").and_then(Value::as_str) != Some("gantt") {
+    if fields.view_type() != Some("gantt") {
         return None;
     }
     fields
@@ -170,7 +170,7 @@ fn collect_written_relations(
         }
     }
     if !normalized.is_empty() {
-        if let Some(Value::Object(values)) = block.fields.get_mut("properties") {
+        if let Some(values) = block.card_values_mut() {
             for (property, value) in normalized {
                 values.insert(property, value);
             }
@@ -368,7 +368,7 @@ async fn load_predecessors_map(
     for row in scope.fetch_all(sql).await? {
         let card_id = row.id(0)?;
         let fields = row.json_map(1, "fields")?;
-        if fields.get("isTemplate") == Some(&Value::Bool(true)) {
+        if fields.says_template() {
             continue;
         }
         let Some(items) = fields
@@ -432,7 +432,7 @@ pub(crate) fn clear_copied_values(blocks: &mut [Block], definitions: &[CardPrope
     for block in blocks {
         block.drop_malformed_fields();
         let id = block.id.clone();
-        if let Some(Value::Object(values)) = block.fields.get_mut("properties") {
+        if let Some(values) = block.card_values_mut() {
             fvoci_model::clear_values_of_another_kind(values, definitions);
             tidy_copied_relations(values, &id, definitions);
         }
@@ -453,7 +453,7 @@ pub(crate) async fn keep_cards_of_board(
 ) -> Result<(), StoreError> {
     let relations = relation_property_ids(definitions);
     let relation_values = |block: &Block| -> Vec<String> {
-        let Some(Value::Object(values)) = block.fields.get("properties") else {
+        let Some(values) = block.card_values() else {
             return Vec::new();
         };
         relations
@@ -476,7 +476,7 @@ pub(crate) async fn keep_cards_of_board(
         .map(|block| block.id.clone())
         .collect();
     for block in blocks.iter_mut() {
-        let Some(Value::Object(values)) = block.fields.get_mut("properties") else {
+        let Some(values) = block.card_values_mut() else {
             continue;
         };
         for property in &relations {

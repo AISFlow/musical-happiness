@@ -14,7 +14,7 @@ use fvoci_model::{
 use crate::Store;
 use crate::containers::inherited_members_source;
 use crate::course_cleanup::{self, PersonalCourseTable};
-use crate::db::{Dialect, FromRow, Id, LockRank, Param, Row, RowLock, Scope};
+use crate::db::{FromRow, Id, LockRank, Param, Row, RowLock, Scope};
 use crate::error::StoreError;
 
 impl Store {
@@ -216,18 +216,9 @@ async fn upsert_row(
         LastPositionChange::Set(position) => Some(position.clone()),
         LastPositionChange::Keep | LastPositionChange::Clear => None,
     };
-    let (conflict_target, updated_expr, org_guard) = match scope.dialect() {
-        Dialect::Postgres => (
-            "(unit_id, org_id, user_id)",
-            "GREATEST(unit_progress.updated_at, excluded.updated_at)",
-            "",
-        ),
-        Dialect::Sqlite => (
-            "(unit_id, user_id)",
-            "MAX(unit_progress.updated_at, excluded.updated_at)",
-            " WHERE unit_progress.org_id = excluded.org_id",
-        ),
-    };
+    let conflict_target = scope.tenant_conflict(&["unit_id", "user_id"]);
+    let updated_expr = scope.greatest_of("unit_progress.updated_at", "excluded.updated_at");
+    let org_guard = scope.tenant_update_guard("unit_progress");
     let completed_set = match change.completion {
         CompletionChange::Complete => {
             "completed_at = COALESCE(unit_progress.completed_at, excluded.completed_at)"
@@ -255,14 +246,14 @@ async fn upsert_row(
         .push_bind(", ", now)
         .push_bind(", ", org)
         .push(") ON CONFLICT ")
-        .push(conflict_target)
+        .push(&conflict_target)
         .push(" DO UPDATE SET container_id = excluded.container_id, ")
         .push(completed_set)
         .push(", ")
         .push(position_set)
         .push(", updated_at = ")
-        .push(updated_expr)
-        .push(org_guard)
+        .push(&updated_expr)
+        .push(&org_guard)
         .push(" RETURNING unit_id, completed_at, planned_date, last_position, updated_at");
     scope.first(sql).await?.ok_or(StoreError::NoRows)
 }

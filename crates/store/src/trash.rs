@@ -49,7 +49,7 @@ use crate::Store;
 use crate::blocks::{self, Paging, parents_first};
 use crate::card_hierarchy;
 use crate::containers;
-use crate::db::{Dialect, Id, Row, Scope};
+use crate::db::{Id, Row, Scope, SqlFragment};
 use crate::error::StoreError;
 use crate::org_admin;
 
@@ -342,23 +342,20 @@ impl Store {
         self.with_conn(async |scope| {
             let kind = scope.json_text("container", "kind");
             // The memberships are the JSON array of the board's members when it went.
-            let was_admin = match scope.dialect() {
-                Dialect::Sqlite => {
-                    " AND EXISTS (SELECT 1 FROM json_each(deleted_containers.members) member \
-                     WHERE json_extract(member.value, '$.role') = 'admin' \
-                     AND json_extract(member.value, '$.userId') = "
-                }
-                Dialect::Postgres => {
-                    " AND EXISTS (SELECT 1 FROM json_array_elements(deleted_containers.members) \
-                     member WHERE member->>'role' = 'admin' AND member->>'userId' = "
-                }
-            };
+            let mut was_admin = SqlFragment::of(&[" AND EXISTS (SELECT 1 FROM "]);
+            was_admin
+                .push_fragment(&scope.json_elements("deleted_containers.members", "member"))
+                .push(" WHERE ")
+                .push_fragment(&scope.json_element_text("member", "role"))
+                .push(" = 'admin' AND ")
+                .push_fragment(&scope.json_element_text("member", "userId"))
+                .push(" = ");
             let mut sql = scope.sql(
                 "SELECT container, members, deleted_by, deleted_at FROM deleted_containers WHERE workspace_id = ",
             );
             sql.bind(Id(workspace_id));
             if let Some(admin_id) = admin_id {
-                sql.push_bind(was_admin, admin_id).push(")");
+                sql.push_bind(&was_admin, admin_id).push(")");
             }
             crate::container_kinds::push_kinds(&mut sql, &kind, kinds);
             sql.push(" ORDER BY deleted_at DESC, id");

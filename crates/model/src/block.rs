@@ -17,6 +17,13 @@ use crate::relation::RelationError;
 use crate::view_fields::{ViewFieldsError, drop_malformed_view_fields, validate_view_fields};
 
 mod field_kinds;
+mod fields;
+
+pub use fields::{
+    ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BlockFields, CARD_ORDER_FIELD, CARD_VALUES_FIELD,
+    CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD, TEMPLATE_FIELD,
+    VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, drop_attachments,
+};
 
 use field_kinds::{
     CARD_FIELD_KINDS, CHAPTER_FIELD_KINDS, ENTRY_FIELD_KINDS, FieldKind, PAGE_FIELD_KINDS,
@@ -557,7 +564,7 @@ pub struct Block {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "number_as_sent"
+        deserialize_with = "card_number_as_sent"
     )]
     pub number: Option<u32>,
     /// For a comment whose body was changed: when that last happened, in milliseconds
@@ -574,7 +581,7 @@ pub struct Block {
 /// # Errors
 ///
 /// Returns the deserializer's error if what is there is no JSON.
-pub(crate) fn number_as_sent<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+pub fn card_number_as_sent<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -586,14 +593,6 @@ where
 }
 
 impl Block {
-    /// Whether the block's `isTemplate` is the JSON `true`, of a block of any type: for
-    /// a card, that it is a template of its board's cards. A block without the field, or
-    /// with another value, is no template.
-    #[must_use]
-    pub fn is_template(&self) -> bool {
-        self.fields.get("isTemplate") == Some(&Value::Bool(true))
-    }
-
     /// Whether the block has a number on its board: a card that is no template of its
     /// board's cards ([`Block::is_template`]). The first card stored on a board gets 1
     /// and each one stored after it the next number; a card keeps its number while it is
@@ -723,11 +722,11 @@ impl Block {
             let mut dropped = drop_malformed_view_fields(&mut self.fields);
             if self
                 .fields
-                .get("properties")
+                .get(CARD_VALUES_FIELD)
                 .is_some_and(|v| !v.is_object())
             {
-                self.fields.remove("properties");
-                dropped.push("properties".to_owned());
+                self.fields.remove(CARD_VALUES_FIELD);
+                dropped.push(CARD_VALUES_FIELD.to_owned());
             }
             return dropped;
         }
@@ -736,7 +735,7 @@ impl Block {
             .fields
             .iter()
             .filter(|(field, value)| match field.as_str() {
-                "properties" => !value.is_object(),
+                CARD_VALUES_FIELD => !value.is_object(),
                 field => is_card && !is_card_field_of_its_kind(field, value),
             })
             .map(|(field, _)| field.clone())
@@ -759,7 +758,7 @@ impl Block {
         if let Some(body) = self.body.as_mut() {
             body.clear_mentions();
         }
-        if let Some(Value::Object(values)) = self.fields.get_mut("properties") {
+        if let Some(values) = self.card_values_mut() {
             people.hide_values(values);
         }
         if self.block_type == BlockType::View {
@@ -796,19 +795,6 @@ impl Block {
         self.body
             .as_ref()
             .map_or_default(|body| body.file_ids().into_iter().map(str::to_owned).collect())
-    }
-
-    /// The stored name of the file of an attachment block: its `fileId`, or failing that
-    /// its `attachmentId`; `None` for an empty name and for a block of another type.
-    #[must_use]
-    pub fn attachment_file(&self) -> Option<&str> {
-        if self.block_type != BlockType::Attachment {
-            return None;
-        }
-        ["fileId", "attachmentId"]
-            .iter()
-            .find_map(|key| self.fields.get(*key).and_then(serde_json::Value::as_str))
-            .filter(|name| !name.is_empty())
     }
 }
 
@@ -867,11 +853,11 @@ impl PropertyChanges {
     /// Applies the changes to the `properties` field of a block's fields, made an empty
     /// object first if it is absent or no object and there is a value to set.
     fn apply_to_fields(&self, fields: &mut JsonMap) {
-        if self.updated.is_empty() && !fields.get("properties").is_some_and(Value::is_object) {
+        if self.updated.is_empty() && fields.card_values().is_none() {
             return;
         }
         let properties = fields
-            .entry("properties")
+            .entry(CARD_VALUES_FIELD)
             .or_insert_with(|| Value::Object(JsonMap::new()));
         if !properties.is_object() {
             *properties = Value::Object(JsonMap::new());

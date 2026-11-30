@@ -15,7 +15,6 @@ use std::collections::BTreeSet;
 use fvoci_model::{
     Block, BlockType, CardPropertyDefinition, NotificationKind, OrgKind, assigned_users,
 };
-use serde_json::Value;
 
 use crate::body_docs::{self, TypedUpdate, TypingAgent};
 use crate::body_versions::AgentOfHandle;
@@ -83,8 +82,7 @@ fn assigned_before<'b>(
     definitions: &[CardPropertyDefinition],
 ) -> BTreeSet<&'b str> {
     before
-        .and_then(|before| before.fields.get("properties"))
-        .and_then(Value::as_object)
+        .and_then(Block::card_values)
         .map_or_default(|values| assigned_users(values, definitions).into_iter().collect())
 }
 
@@ -115,7 +113,7 @@ pub(crate) async fn note_named(
         BlockType::Comment => block.parent_id.as_str(),
         _ => return Ok(()),
     };
-    if block.fields.get("isTemplate") == Some(&Value::Bool(true)) {
+    if block.is_template() {
         return Ok(());
     }
     // Owned: the scope is written to while the agent is asked of.
@@ -169,12 +167,12 @@ pub(crate) async fn note_named(
 
     // The definitions are read only for a card whose values changed: most writes
     // change none.
-    let values = block.fields.get("properties").and_then(Value::as_object);
-    let values_before = before.and_then(|before| before.fields.get("properties"));
+    let values = block.card_values();
+    let values_before = before.and_then(Block::card_values);
     let (BlockType::Card, Some(values)) = (&block.block_type, values) else {
         return Ok(());
     };
-    if values.is_empty() || values_before.and_then(Value::as_object) == Some(values) {
+    if values.is_empty() || values_before == Some(values) {
         return Ok(());
     }
     let Some(board) = containers::find_container(scope, &block.container_id).await? else {
