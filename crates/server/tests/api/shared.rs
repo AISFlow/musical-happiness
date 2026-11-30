@@ -127,15 +127,17 @@ async fn upload(client: &Client, board_id: &str) -> String {
 }
 
 /// The paths under `/shared` that read the board, each with the token: the blocks as
-/// the link gives them, its views and those below its card `card_id`.
+/// the link gives them, its views and the comments and the attachments below its card
+/// `card_id`.
 fn shared_paths(board_id: &str, card_id: &str, file_id: &str, token: &str) -> Vec<String> {
     [
         String::new(),
         "/blocks?type=view".to_owned(),
-        format!("/blocks?parentId={card_id}"),
+        format!("/blocks?parentId={card_id}&type=comment"),
         "/cards?preview=true".to_owned(),
         format!("/files/{file_id}"),
         format!("/files/{file_id}/info"),
+        format!("/blocks?parentId={card_id}&type=attachment"),
     ]
     .into_iter()
     .map(|rest| {

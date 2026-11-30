@@ -138,8 +138,8 @@ parameter!(Preview: Query "preview", bool, False, "`true` gives each card its `p
 parameter!(AsTemplate: Query "asTemplate", bool, False, "`true` makes the copy a template. Any other value does not.");
 parameter!(ToWorkspace: Query "toWorkspace", String, False, "The workspace the copy goes to: one the user works in. Left out, the workspace of the path.");
 parameter!(OneBlockId: Query "blockId", String, False, "Asks for the one block with this identifier, in a list of one, and the other parameters are not looked at. 404 if the board has no such block.");
-parameter!(ParentId: Query "parentId", String, False, "Narrows the list to the blocks below the block of this identifier.");
-parameter!(BlockTypeFilter: Query "type", String, False, "Narrows the list to the blocks of this type, written as the blocks have it. Without `parentId`, only `view` is taken: the board's views.");
+parameter!(ParentId: Query "parentId", String, False, "Asks for the blocks right below the block of this identifier, of the `type` `comment` or `attachment` (any other type, or none, is 400), a page at a time (`page`, `perPage`). A card's sub-cards come from `getSharedCards`, and each one with its body by `blockId`.");
+parameter!(BlockTypeFilter: Query "type", String, False, "The type of the blocks asked for, written as the blocks have it: `comment` or `attachment` with `parentId`, `view` without it (the board's views, whole). Anything else is 400.");
 parameter!(UnreadOnly: Query "unread", bool, False, "`true` lists only the notifications not read; `false`, or left out, every one. Anything else is 400.");
 parameter!(NotificationKindOnly: Query "kind", NotificationKind, False, "Lists only the notifications of this kind (`mention`, `assignment`, ...), and of them only those whose `subject` the user reads now: one that says nothing says no kind either, and a page may hold fewer than `perPage` while more follow. Left out, every kind. Anything else is 400.");
 parameter!(ArchivedOnly: Query "archived", bool, False, "`true` lists the notifications put away (`archiveNotification`) in place of those of the inbox; `false`, or left out, the inbox. Anything else is 400.");

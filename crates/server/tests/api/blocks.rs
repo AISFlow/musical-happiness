@@ -229,8 +229,9 @@ pub(crate) async fn blocks_of_in(
 
 /// Every live block of the shared board `board_id` as its link reads them with `token`,
 /// a shape at a time as the web reads them (`getSharedBlocks` gives no more at once): its
-/// views, then card by card (of `getSharedCards`) the card with its body and the blocks
-/// below it. Each block once, as JSON, which is how the link shows them.
+/// views, then card by card (of `getSharedCards`, sub-cards among them) the card with its
+/// body and the comments and the attachments below it, in pages of a thousand. Each
+/// block once, as JSON, which is how the link shows them.
 pub(crate) async fn shared_blocks_of(client: &Client, board_id: &str, token: &str) -> Vec<Value> {
     let shared = format!("/shared/{board_id}");
     let read = async |query: String| -> Vec<Value> {
@@ -243,7 +244,10 @@ pub(crate) async fn shared_blocks_of(client: &Client, board_id: &str, token: &st
     for card in read("cards?perPage=1000".to_owned()).await {
         let card_id = card["id"].as_str().expect("a card has an identifier");
         blocks.extend(read(format!("blocks?blockId={card_id}")).await);
-        blocks.extend(read(format!("blocks?parentId={card_id}")).await);
+        for kind in ["comment", "attachment"] {
+            let below = format!("blocks?parentId={card_id}&type={kind}&perPage=1000");
+            blocks.extend(read(below).await);
+        }
     }
     let mut seen = std::collections::HashSet::new();
     blocks.retain(|block| seen.insert(block["id"].as_str().map(str::to_owned)));

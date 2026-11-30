@@ -1614,11 +1614,12 @@ export interface paths {
         /**
          * The blocks of a shared board
          * @description Live blocks of the board, read with its read token as `getSharedContainer` is: one
-         *     (`blockId`), those below a block and, with `type`, of a type (`parentId`), or the
-         *     board's views (`type=view`). A request that names none of these is refused (400): the
-         *     link reads no more than that at once, and the cards come a page at a time, without
-         *     their bodies, from `getSharedCards`. A wiki's or a course's token reads no blocks
-         *     (404). No block names a
+         *     (`blockId`), a page of the comments or the attachments right below a block
+         *     (`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the
+         *     board's views (`type=view`). Any other request is refused (400), the sub-cards below
+         *     a card too: the link reads no more than that at once, and the cards, sub-cards among
+         *     them, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or
+         *     a course's token reads no blocks (404). No block names a
          *     user: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in
          *     a body, and so is each user that
          *     the board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)
@@ -14371,10 +14372,14 @@ export interface operations {
                 readToken: string;
                 /** @description Asks for the one block with this identifier, in a list of one, and the other parameters are not looked at. 404 if the board has no such block. */
                 blockId?: string;
-                /** @description Narrows the list to the blocks below the block of this identifier. */
+                /** @description Asks for the blocks right below the block of this identifier, of the `type` `comment` or `attachment` (any other type, or none, is 400), a page at a time (`page`, `perPage`). A card's sub-cards come from `getSharedCards`, and each one with its body by `blockId`. */
                 parentId?: string;
-                /** @description Narrows the list to the blocks of this type, written as the blocks have it. Without `parentId`, only `view` is taken: the board's views. */
+                /** @description The type of the blocks asked for, written as the blocks have it: `comment` or `attachment` with `parentId`, `view` without it (the board's views, whole). Anything else is 400. */
                 type?: string;
+                /** @description The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400. */
+                page?: number;
+                /** @description How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page. */
+                perPage?: number;
             };
             header?: never;
             path: {

@@ -3,8 +3,8 @@
 use fvoci_model::{Block, BlockPatch, BlockPatchBatch, BlockType, CommentVersion};
 use fvoci_store::{BlockFilter, ByAgent, DeletedBlock};
 
-use super::App;
 use super::changes::Changes;
+use super::{App, ListPage};
 use crate::collab::{Deletion, OverEditors};
 use crate::error::{AppError, OrMissing};
 
@@ -81,6 +81,28 @@ impl App {
         if let Some(&block_type) = block_type {
             filter = filter.with_type(block_type);
         }
+        Ok(self.store().get_blocks(&filter).await?)
+    }
+
+    /// Returns one page of the blocks of `block_type` right below `parent_id` on the
+    /// board, oldest first: as many as `page` says, never every one at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if the query fails.
+    pub async fn child_blocks_page(
+        &self,
+        container_id: &str,
+        parent_id: &str,
+        block_type: BlockType,
+        page: ListPage,
+    ) -> Result<Vec<Block>, AppError> {
+        let filter = BlockFilter {
+            paging: Some(page.paging()),
+            ..BlockFilter::container(container_id)
+                .with_parent(parent_id)
+                .with_type(block_type)
+        };
         Ok(self.store().get_blocks(&filter).await?)
     }
 

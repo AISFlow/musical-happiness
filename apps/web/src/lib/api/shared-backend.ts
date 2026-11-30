@@ -365,9 +365,16 @@ export class SharedBackend implements Backend {
     return (await this.#children(boardId, cardId, 'attachment')).map(attachmentOf);
   }
 
-  #children(boardId: string, parentId: string, type: string): Promise<Schemas['Block'][]> {
+  /** The comments or the attachments below a card, which the link gives a page at a time. */
+  #children(
+    boardId: string,
+    parentId: string,
+    type: 'comment' | 'attachment',
+  ): Promise<Schemas['Block'][]> {
     this.#only(boardId);
-    return this.#read<Schemas['Block'][]>('/blocks', {}, { parentId, type });
+    return pagesTogether((paging) =>
+      this.#read<Schemas['Block'][]>('/blocks', {}, { parentId, type, ...paging }),
+    );
   }
 
   fileBytes(containerId: string, fileId: string, signal?: AbortSignal): Promise<Blob> {

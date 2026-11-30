@@ -61,8 +61,47 @@ describe('the backend of a public link', () => {
     await backend.attachments('b1', 'c1');
     expect(sent.map((one) => one.url)).toEqual([
       '/api/v1/shared/b1/blocks?type=view&readToken=t',
-      '/api/v1/shared/b1/blocks?parentId=c1&type=comment&readToken=t',
-      '/api/v1/shared/b1/blocks?parentId=c1&type=attachment&readToken=t',
+      '/api/v1/shared/b1/blocks?parentId=c1&type=comment&page=0&perPage=1000&readToken=t',
+      '/api/v1/shared/b1/blocks?parentId=c1&type=attachment&page=0&perPage=1000&readToken=t',
+    ]);
+  });
+
+  it('reads the comments of a card page after page, as the link gives them', async () => {
+    const comment = (id: number) => ({
+      id: `m${id}`,
+      parentId: 'c1',
+      containerId: 'b1',
+      type: 'comment',
+      title: `said ${id}`,
+      fields: {},
+      body: null,
+      createdBy: '',
+      modifiedBy: '',
+      createdAt: id,
+      updatedAt: id,
+    });
+    const pages = new Map([
+      [0, Array.from({ length: 1000 }, (_, index) => comment(index))],
+      [1, [comment(1000), comment(1001)]],
+    ]);
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', (url: string) => {
+      asked.push(url);
+      const page = Number(new URL(url, 'http://reader').searchParams.get('page'));
+      return Promise.resolve(
+        new Response(JSON.stringify(pages.get(page) ?? []), {
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    const comments = await new SharedBackend('', 'b1', 't').comments('b1', 'c1');
+    expect(comments.map((one) => one.id)).toEqual(
+      Array.from({ length: 1002 }, (_, index) => `m${index}`),
+    );
+    expect(asked.map((url) => new URL(url, 'http://reader').searchParams.get('page'))).toEqual([
+      '0',
+      '1',
+      '2',
     ]);
   });
 

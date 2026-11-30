@@ -38,7 +38,7 @@ use super::contract::params::{
 };
 use super::contract::tag;
 use super::files::{container_file_record, serve_container_file};
-use super::query::{QueryParams, non_empty_opt, parse_query_map};
+use super::query::{QueryParams, non_empty_opt, paging_from_strings, parse_query_map};
 use super::{ApiResult, json_response};
 use crate::app::App;
 use crate::client_address::ClientAddress;
@@ -58,6 +58,8 @@ struct SharedBlocksQuery {
     parent_id: String,
     #[serde(rename = "type")]
     block_type: String,
+    page: String,
+    per_page: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -190,11 +192,12 @@ async fn handle_get_shared_container(
 /// The blocks of a shared board
 ///
 /// Live blocks of the board, read with its read token as `getSharedContainer` is: one
-/// (`blockId`), those below a block and, with `type`, of a type (`parentId`), or the
-/// board's views (`type=view`). A request that names none of these is refused (400): the
-/// link reads no more than that at once, and the cards come a page at a time, without
-/// their bodies, from `getSharedCards`. A wiki's or a course's token reads no blocks
-/// (404). No block names a
+/// (`blockId`), a page of the comments or the attachments right below a block
+/// (`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the
+/// board's views (`type=view`). Any other request is refused (400), the sub-cards below
+/// a card too: the link reads no more than that at once, and the cards, sub-cards among
+/// them, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or
+/// a course's token reads no blocks (404). No block names a
 /// user: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in
 /// a body, and so is each user that
 /// the board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)
@@ -212,7 +215,15 @@ async fn handle_get_shared_container(
     path = "/shared/{containerId}/blocks",
     operation_id = "getSharedBlocks",
     tag = tag::PUBLIC_LINKS,
-    params(ContainerId, SharedReadToken, OneBlockId, ParentId, BlockTypeFilter),
+    params(
+        ContainerId,
+        SharedReadToken,
+        OneBlockId,
+        ParentId,
+        BlockTypeFilter,
+        PageNumber,
+        PerPage
+    ),
     security(()),
     responses((status = 200, description = "The blocks.", body = Vec<Block>)),
 )]
@@ -243,8 +254,9 @@ async fn handle_get_shared_blocks(
 ///
 /// # Errors
 ///
-/// Returns 400 for a request that names no block, no parent and not the views, 404 for
-/// a block of another board, and the store's error.
+/// Returns 400 for a request that names no block, not the views and no comments or
+/// attachments of a parent, or a page that is none; 404 for a block of another board;
+/// and the store's error.
 async fn asked_blocks(
     app: &App,
     container_id: &str,
@@ -259,21 +271,22 @@ async fn asked_blocks(
             Err(AppError::not_found("block"))
         };
     }
-    let block_type = non_empty_opt(&query.block_type).map(|raw| raw.parse::<BlockType>());
+    let page = paging_from_strings(&query.page, &query.per_page)?;
+    let block_type = non_empty_opt(&query.block_type).and_then(|raw| raw.parse().ok());
     match (non_empty_opt(&query.parent_id), block_type) {
-        // A type that is none has no blocks.
-        (Some(_), Some(Err(_))) => Ok(Vec::new()),
-        (Some(parent_id), block_type) => {
-            let block_type = block_type.and_then(Result::ok);
-            app.blocks(container_id, Some(&parent_id), block_type.as_ref())
+        // What a card has below it but its sub-cards, whose bodies come one by one.
+        (Some(parent_id), Some(kind @ (BlockType::Comment | BlockType::Attachment))) => {
+            app.child_blocks_page(container_id, &parent_id, kind, page)
                 .await
         }
-        (None, Some(Ok(BlockType::View))) => {
+        (None, Some(BlockType::View)) => {
             app.blocks(container_id, None, Some(&BlockType::View)).await
         }
-        (None, _) => Err(AppError::bad_request(
-            "a shared board gives one block (blockId), the blocks below one (parentId) or \
-             its views (type=view); its cards come a page at a time from getSharedCards",
+        _ => Err(AppError::bad_request(
+            "a shared board gives one block (blockId), its views (type=view), or a page of \
+             the comments or the attachments below one (parentId with type=comment or \
+             type=attachment); its cards, sub-cards among them, come a page at a time from \
+             getSharedCards",
         )
         .with_parameter("type")),
     }

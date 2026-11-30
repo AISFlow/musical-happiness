@@ -13044,7 +13044,7 @@
     },
     "/api/v1/shared/{containerId}/blocks": {
       "get": {
-        "description": "Live blocks of the board, read with its read token as `getSharedContainer` is: one\n(`blockId`), those below a block and, with `type`, of a type (`parentId`), or the\nboard's views (`type=view`). A request that names none of these is refused (400): the\nlink reads no more than that at once, and the cards come a page at a time, without\ntheir bodies, from `getSharedCards`. A wiki's or a course's token reads no blocks\n(404). No block names a\nuser: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in\na body, and so is each user that\nthe board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)\nname in a card's `fields.properties` and in the clauses of a view's `fields.filter`;\na list keeps its length, so how many people a card has still shows. A card's values\nof properties the board does not define are left out, and a view grouped by a person\nproperty keeps of `visibleGroups`, `hiddenGroups`, `collapsedGroups` and\n`groupCalculations` only the group of the cards without a value (`\"\"`). A reference\nin a body keeps its `id` if it names a card of this board, and has an empty one for\nanything else: of what is elsewhere in the workspace nothing is told, nor whether\nthere is anything. Oldest\nfirst; the blocks that one request made come in the order that request had them in.",
+        "description": "Live blocks of the board, read with its read token as `getSharedContainer` is: one\n(`blockId`), a page of the comments or the attachments right below a block\n(`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the\nboard's views (`type=view`). Any other request is refused (400), the sub-cards below\na card too: the link reads no more than that at once, and the cards, sub-cards among\nthem, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or\na course's token reads no blocks (404). No block names a\nuser: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in\na body, and so is each user that\nthe board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)\nname in a card's `fields.properties` and in the clauses of a view's `fields.filter`;\na list keeps its length, so how many people a card has still shows. A card's values\nof properties the board does not define are left out, and a view grouped by a person\nproperty keeps of `visibleGroups`, `hiddenGroups`, `collapsedGroups` and\n`groupCalculations` only the group of the cards without a value (`\"\"`). A reference\nin a body keeps its `id` if it names a card of this board, and has an empty one for\nanything else: of what is elsewhere in the workspace nothing is told, nor whether\nthere is anything. Oldest\nfirst; the blocks that one request made come in the order that request had them in.",
         "operationId": "getSharedBlocks",
         "parameters": [
           {
@@ -13075,7 +13075,7 @@
             }
           },
           {
-            "description": "Narrows the list to the blocks below the block of this identifier.",
+            "description": "Asks for the blocks right below the block of this identifier, of the `type` `comment` or `attachment` (any other type, or none, is 400), a page at a time (`page`, `perPage`). A card's sub-cards come from `getSharedCards`, and each one with its body by `blockId`.",
             "in": "query",
             "name": "parentId",
             "required": false,
@@ -13084,12 +13084,35 @@
             }
           },
           {
-            "description": "Narrows the list to the blocks of this type, written as the blocks have it. Without `parentId`, only `view` is taken: the board's views.",
+            "description": "The type of the blocks asked for, written as the blocks have it: `comment` or `attachment` with `parentId`, `view` without it (the board's views, whole). Anything else is 400.",
             "in": "query",
             "name": "type",
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page.",
+            "in": "query",
+            "name": "perPage",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
