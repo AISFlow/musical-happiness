@@ -151,9 +151,7 @@ describe('what a view to show is chosen from', () => {
     const { workspace, board } = await openFirstBoard(setup(await loadTemplates()));
     const shown = boardsToShow(workspace);
     expect(shown.length).toBeGreaterThan(1);
-    expect(shown.every((each) => (each.kind ?? 'board') === 'board' && !each.isTemplate)).toBe(
-      true,
-    );
+    expect(shown.every((each) => each.kind === 'board' && !each.isTemplate)).toBe(true);
     const views = await viewsOfBoard(workspace, board.boardId);
     expect(views.map((view) => view.id)).toEqual(board.orderedViews.map((view) => view.id));
   });

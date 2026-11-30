@@ -15,7 +15,7 @@ import { setup } from './support.ts';
 
 function boardSetup() {
   const made = setup();
-  const board = [...made.world.containers.values()].find((c) => (c.kind ?? 'board') === 'board');
+  const board = [...made.world.containers.values()].find((c) => c.kind === 'board');
   if (!board) throw new Error('seed has no board');
   return { ...made, boardId: board.id };
 }

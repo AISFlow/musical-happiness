@@ -107,7 +107,7 @@ export function embeddedBoards(workspace: Workspace): EmbeddedBoards {
 /** The boards of the workspace a view may be shown from: the reader's, in the order of the workspace. */
 export function boardsToShow(workspace: Workspace): Container[] {
   return workspace.containers.filter(
-    (container) => (container.kind ?? 'board') === 'board' && !container.isTemplate,
+    (container) => container.kind === 'board' && !container.isTemplate,
   );
 }
 

@@ -76,7 +76,7 @@ describe('going somewhere else from inside a drawer', () => {
     const router = new Router('');
     const stop = router.listen();
     const drawer = open();
-    router.openContainer({ id: 'other', workspaceId: 't' });
+    router.openContainer({ id: 'other', workspaceId: 't', kind: 'board' });
     drawer.open = false;
     flushSync();
     await settle();
@@ -116,7 +116,7 @@ describe('going somewhere else from inside a drawer', () => {
     const sheet = open();
     await settle();
 
-    router.openContainer({ id: 'other', workspaceId: 't' });
+    router.openContainer({ id: 'other', workspaceId: 't', kind: 'board' });
     sheet.open = false;
     drawer.open = false;
     flushSync();

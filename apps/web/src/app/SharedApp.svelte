@@ -97,7 +97,7 @@
           try {
             const opened = await read.container(containerId);
             if (isLeft()) return;
-            kind = opened.kind ?? 'board';
+            kind = opened.kind;
             if (opened.kind === 'wiki' || opened.kind === 'course') {
               meta = { title: opened.title, icon: opened.icon ?? '' };
             }

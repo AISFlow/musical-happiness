@@ -210,7 +210,7 @@ export function checkArchiveCards(
 ): void {
   const allContainerIds = new Set(containers.map((container) => container.id));
   const boardIds = new Set(
-    containers.filter((container) => (container.kind ?? 'board') === 'board').map((c) => c.id),
+    containers.filter((container) => container.kind === 'board').map((c) => c.id),
   );
   const byId = new Map<string, StoredBlock>();
   const boardSeenIds = new Map<string, Set<string>>();
