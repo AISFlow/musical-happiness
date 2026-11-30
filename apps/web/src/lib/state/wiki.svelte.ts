@@ -125,6 +125,7 @@ export class WikiStore extends TreeContainer<WikiPage, WikiPageDetail, PageDraft
     this.missing = false;
     this.pagesReady = false;
     const reading = this.nextReading();
+    const before = this.pages.map((page) => page.id);
     const membersTold = this.people.told;
     const mark = this.writes.forgettings;
     const initialPageId = options.pageId;
@@ -153,7 +154,7 @@ export class WikiStore extends TreeContainer<WikiPage, WikiPageDetail, PageDraft
 
       const pages = await pagesRead;
       if (this.isClosed() || reading !== this.currentReading()) return;
-      this.applyLoadedItems(pages, mark);
+      this.applyLoadedItems(pages, before, mark);
       this.pagesReady = true;
       this.status = 'ready';
       const remembered = this.workspace.rememberedWikiPage(this.wikiId);

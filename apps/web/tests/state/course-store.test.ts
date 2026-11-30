@@ -412,4 +412,88 @@ describe('an open course', () => {
 
     made.store.close();
   });
+
+  it('drops units deleted on the server while access was revoked, restoring 1/1 (100%) progress on reload', async () => {
+    const made = await openCourse('private');
+    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
+    const u1 = await made.backend.course.createUnit(made.courseId, {
+      kind: 'unit',
+      title: 'Unit 1',
+    });
+    const u2 = await made.backend.course.createUnit(made.courseId, {
+      kind: 'unit',
+      title: 'Unit 2',
+    });
+
+    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
+    await otherWorkspace.load();
+    const store = new CourseStore(otherWorkspace, made.courseId);
+    await store.load();
+    expect(await store.toggleUnitComplete(u1.id)).toBe(true);
+    expect([
+      store.progress.completedUnits,
+      store.progress.totalUnits,
+      store.progress.percent,
+    ]).toEqual([1, 2, 50]);
+
+    // Revoke access -> `containerDeleted` marks `missing === true` while `store.units` still holds `[u1, u2]`.
+    await made.backend.removeMember(made.courseId, made.other.userId);
+    await settle();
+    expect(store.missing).toBe(true);
+
+    // Delete `u2` on the server while `other` has no access.
+    await made.backend.course.deleteUnit(made.courseId, u2.id);
+
+    // Re-invite `other` and trigger `container` update -> `store.load()` reloads over existing `store.units`.
+    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
+    await made.backend.patchContainer(made.courseId, { title: 'Onboarding Reloaded' });
+    await vi.waitFor(() => {
+      expect(store.status).toBe('ready');
+      expect(store.missing).toBe(false);
+    });
+
+    expect(store.units.map((u) => u.id)).toEqual([u1.id]);
+    expect([
+      store.progress.completedUnits,
+      store.progress.totalUnits,
+      store.progress.percent,
+    ]).toEqual([1, 1, 100]);
+
+    store.close();
+    made.store.close();
+  });
+
+  it('notifies openUnit.gone("others", beforeTitle) when a ready openUnit is absent after load() reloads', async () => {
+    const made = await openCourse('open');
+    await made.backend.course.createUnit(made.courseId, {
+      kind: 'unit',
+      title: 'Remaining Unit',
+    });
+    const doomed = await made.backend.course.createUnit(made.courseId, {
+      kind: 'unit',
+      title: 'Deleted While Reloading',
+    });
+
+    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
+    await otherWorkspace.load();
+    const store = new CourseStore(otherWorkspace, made.courseId);
+    await store.load();
+    const shown = store.showUnit(doomed.id);
+    await settle();
+    expect(shown?.status).toBe('ready');
+
+    // Simulate `doomed` deleted on the backend without a live `blocksDeleted` message before `load()` runs again.
+    const remaining = (await made.other.course.units(made.courseId)).filter(
+      (u) => u.id !== doomed.id,
+    );
+    vi.spyOn(made.other.course, 'units').mockResolvedValueOnce(remaining);
+
+    await store.load();
+    expect(store.units.some((u) => u.id === doomed.id)).toBe(false);
+    expect(shown?.missing).toBe(true);
+    expect(shown?.removed).toEqual({ by: 'others', title: 'Deleted While Reloading' });
+
+    store.close();
+    made.store.close();
+  });
 });

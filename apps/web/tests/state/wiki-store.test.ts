@@ -87,6 +87,36 @@ describe('an open wiki', () => {
     made.store.close();
   });
 
+  it('drops pages deleted on the server while access was revoked once re-invited and reloaded', async () => {
+    const made = await openWiki('private');
+    await made.backend.addMember(made.wikiId, made.other.userId, 'editor');
+    const p1 = await made.backend.wiki.createPage(made.wikiId, { title: 'Keep Page' });
+    const p2 = await made.backend.wiki.createPage(made.wikiId, { title: 'Deleted Offline' });
+
+    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
+    await otherWorkspace.load();
+    const store = new WikiStore(otherWorkspace, made.wikiId);
+    await store.load();
+    expect(store.pages.map((p) => p.id)).toEqual([p1.id, p2.id]);
+
+    await made.backend.removeMember(made.wikiId, made.other.userId);
+    await settle();
+    expect(store.missing).toBe(true);
+
+    await made.backend.wiki.deletePage(made.wikiId, p2.id);
+
+    await made.backend.addMember(made.wikiId, made.other.userId, 'editor');
+    await made.backend.patchContainer(made.wikiId, { title: 'Handbook Reloaded' });
+    await vi.waitFor(() => {
+      expect(store.status).toBe('ready');
+      expect(store.missing).toBe(false);
+    });
+
+    expect(store.pages.map((p) => p.id)).toEqual([p1.id]);
+    store.close();
+    made.store.close();
+  });
+
   it('follows the pages somebody else makes, renames and deletes, with those below', async () => {
     const made = await openWiki();
     await made.backend.addMember(made.wikiId, made.other.userId, 'editor');

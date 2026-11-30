@@ -3,7 +3,7 @@
  * own version, then each board and its blocks, one per line. What the rooms
  * of their cards took is written into the cards first (`flushContainers`).
  */
-import { createBoard, type Container } from '../../logic/wire.ts';
+import { createBoard, type Container, type ContainerKind } from '../../logic/wire.ts';
 import type {
   DownloadedFile,
   DownloadOptions,
@@ -194,6 +194,7 @@ function parseCourseScheduleLine(
 }
 
 const ALLOWED_LINE_TYPES = new Set(['container', 'block', 'containerMember', 'courseSchedule']);
+const ALLOWED_CONTAINER_KINDS: ReadonlySet<string> = new Set(['board', 'wiki', 'diary', 'course']);
 
 /** Reads an archive file into its containers, blocks, and optional course schedules (`importArchive`). */
 export async function readArchive(file: File): Promise<{
@@ -210,7 +211,8 @@ export async function readArchive(file: File): Promise<{
   const containers = lines
     .filter((line) => line.type === 'container')
     .map((line) => {
-      const raw = line.data as Partial<Container> | null | undefined;
+      const raw = line.data as
+        (Omit<Partial<Container>, 'kind'> & { kind?: unknown }) | null | undefined;
       if (
         !raw ||
         typeof raw !== 'object' ||
@@ -218,7 +220,11 @@ export async function readArchive(file: File): Promise<{
       ) {
         fail(400, 'invalid container in archive');
       }
-      return raw as Container;
+      const kind = raw.kind ?? 'board';
+      if (typeof kind !== 'string' || !ALLOWED_CONTAINER_KINDS.has(kind)) {
+        fail(400, 'invalid container kind in archive');
+      }
+      return { ...(raw as Container), kind: kind as ContainerKind };
     });
   const blocks = lines
     .filter((line) => line.type === 'block')

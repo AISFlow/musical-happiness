@@ -54,7 +54,7 @@ export interface OpenTreeItemLike extends OpenHierarchyNode {
 export interface TreeContainerInit {
   readonly workspace: Workspace;
   readonly containerId: string;
-  /** True only for `WikiStore`; `CourseStore` requires explicit enrollment (`CourseJoin`). */
+  /** True only for `WikiStore`; `CourseStore` requires explicit enrollment (`WikiJoin` `kind="course"`). */
   readonly joinsByWrite: boolean;
   readonly changeStep: 'changeWiki' | 'changeCourse';
 }
@@ -247,9 +247,12 @@ export abstract class TreeContainer<
     speculative: boolean,
     create: (id: string, speculative: boolean) => TOpen,
   ): TOpen | undefined {
-    this.speculativeItemId = speculative ? itemId : undefined;
     const open = this.#openItem;
-    if (open && open.id === itemId && !open.missing) return open;
+    if (open && open.id === itemId && !open.missing) {
+      if (!speculative) this.speculativeItemId = undefined;
+      return open;
+    }
+    this.speculativeItemId = speculative ? itemId : undefined;
     this.#openItem?.close();
     this.#openItem = itemId === undefined ? undefined : create(itemId, speculative);
     void this.#openItem?.load();
@@ -282,10 +285,13 @@ export abstract class TreeContainer<
     if (membersTold === this.people.told) this.members = members;
   }
 
-  protected applyLoadedItems(loaded: readonly TNode[], mark: number): void {
+  protected applyLoadedItems(
+    loaded: readonly TNode[],
+    before: readonly string[],
+    mark: number,
+  ): void {
     const read = this.writes.admitted(loaded, mark);
-    this.#items =
-      this.#items.length > 0 ? reread(this.#items, read, [], (n) => this.writes.receive(n)) : read;
+    this.#items = reread(this.#items, read, before, (n) => this.writes.receive(n));
     this.writes.remember(this.#items);
   }
 

@@ -244,6 +244,8 @@ export class CourseStore
     this.status = 'loading';
     this.missing = false;
     const reading = this.nextReading();
+    const before = this.units.map((unit) => unit.id);
+    const beforeTitle = (this.openUnit && this.unit(this.openUnit.unitId)?.title) ?? '';
     const membersTold = this.people.told;
     const mark = this.writes.forgettings;
     const progressMark = this.progress.writeVersion;
@@ -271,13 +273,15 @@ export class CourseStore
       const [course, units, members, permissions, progress, summary, schedule] = await reads;
       if (this.isClosed() || reading !== this.currentReading()) return;
       this.applyLoadedContainer(course, members, permissions, membersTold);
-      this.applyLoadedItems(units, mark);
+      this.applyLoadedItems(units, before, mark);
       this.progress.take(progress, summary, progressMark);
       this.schedule.take(schedule, scheduleMark);
       if (this.speculativeItemId) {
         const node = this.unit(this.speculativeItemId);
         if (!node || node.kind === 'chapter') this.clearSpeculativeUnit(this.speculativeItemId);
         this.speculativeItemId = undefined;
+      } else if (this.openUnit?.status === 'ready' && !this.unit(this.openUnit.unitId)) {
+        this.openUnit.gone('others', beforeTitle);
       }
       this.status = 'ready';
       // Both, not the tab shown alone: a tab of meetings or exams shows once it holds one.
