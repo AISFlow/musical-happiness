@@ -216,15 +216,10 @@ async fn corrupt_trash_row_is_skipped_when_listing_deleted_blocks() {
         .await
         .expect("card trashed");
     let corrupt_id = new_id();
-    let cast = if common::db_type() == fvoci_store::DbType::Postgres {
-        "::jsonb"
-    } else {
-        ""
-    };
     store
         .execute_unchecked(&format!(
             "INSERT INTO deleted_blocks (id, container_id, parent_id, deleted_at, deleted_by, deletion_id, block, block_type) \
-             VALUES ('{corrupt_id}', '{}', NULL, 999999, '{alice}', '{}', '123'{cast}, 'card')",
+             VALUES ('{corrupt_id}', '{}', NULL, 999999, '{alice}', '{}', '123', 'card')",
             private_board.id,
             new_id()
         ))

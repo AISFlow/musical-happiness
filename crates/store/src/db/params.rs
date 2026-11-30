@@ -13,8 +13,6 @@ pub(crate) enum Param {
     Int(i64),
     Float(f64),
     Bool(bool),
-    /// JSON text bound to a `json` column (`TEXT` on SQLite).
-    Json(String),
     /// JSON text bound to a `jsonb` column (`TEXT` on SQLite).
     Jsonb(String),
     /// An identifier, bound to a `uuid` column (`TEXT` on SQLite). `None` binds `NULL`.
@@ -135,11 +133,6 @@ impl From<bool> for Param {
 }
 
 impl Param {
-    /// A JSON value for a `json` column.
-    pub(crate) fn json(value: &impl serde::Serialize) -> Result<Self, StoreError> {
-        Ok(Self::Json(to_json_text(value)?))
-    }
-
     /// A JSON value for a `jsonb` column that may be `NULL`: `None` binds `NULL`.
     pub(crate) fn opt_jsonb<T: serde::Serialize>(value: Option<&T>) -> Result<Self, StoreError> {
         Ok(Self::OptJsonb(value.map(to_json_text).transpose()?))

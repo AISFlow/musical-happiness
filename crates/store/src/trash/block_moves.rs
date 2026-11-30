@@ -101,7 +101,7 @@ pub(super) async fn put_blocks_in_trash(
                 .push_bind(", ", deleted_at)
                 .push_bind(", ", OptId(deleted_by))
                 .push_bind(", ", Id(deletion_id))
-                .push_bind(", ", Param::json(&stored)?)
+                .push_bind(", ", Param::jsonb(&stored)?)
                 .push(")");
         }
         scope.execute(sql).await?;

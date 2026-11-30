@@ -679,7 +679,7 @@ struct SignedComments {
 const SIGNED_COMMENTS: [SignedComments; 2] = [
     SignedComments {
         unsign: [
-            "UPDATE blocks SET fields = (fields::jsonb - 'agentTokenName')::json \
+            "UPDATE blocks SET fields = fields - 'agentTokenName' \
              WHERE fields->>'agentTokenName' IN ",
             "UPDATE blocks SET fields = json_remove(fields, '$.agentTokenName') \
              WHERE json_extract(fields, '$.agentTokenName') IN ",
@@ -690,7 +690,7 @@ const SIGNED_COMMENTS: [SignedComments; 2] = [
     },
     SignedComments {
         unsign: [
-            "UPDATE deleted_blocks SET block = (block::jsonb #- '{fields,agentTokenName}')::json \
+            "UPDATE deleted_blocks SET block = block #- '{fields,agentTokenName}' \
              WHERE block->'fields'->>'agentTokenName' IN ",
             "UPDATE deleted_blocks SET block = json_remove(block, '$.fields.agentTokenName') \
              WHERE json_extract(block, '$.fields.agentTokenName') IN ",

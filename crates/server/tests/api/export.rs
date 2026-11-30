@@ -246,7 +246,7 @@ async fn a_view_stored_with_a_retired_member_leaves_without_it_and_round_trips()
     let view_id = made["view"]["id"].as_str().expect("a view").to_owned();
     let set = match db_type_of_the_tests() {
         DbType::Sqlite => "json_set(fields, '$.cardOrder', json('[\"a\"]'))".to_owned(),
-        DbType::Postgres => "jsonb_set(fields::jsonb, '{cardOrder}', '[\"a\"]')::json".to_owned(),
+        DbType::Postgres => "jsonb_set(fields, '{cardOrder}', '[\"a\"]')".to_owned(),
     };
     ts.app
         .store()

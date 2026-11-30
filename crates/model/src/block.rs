@@ -316,6 +316,10 @@ pub enum BlockError {
     /// The title holds U+0000, which PostgreSQL cannot store in text.
     #[error("the title holds the character U+0000")]
     NulInTitle,
+    /// A field's name or a text in its value holds U+0000, which PostgreSQL cannot store
+    /// in `jsonb`.
+    #[error("a field holds the character U+0000")]
+    NulInFields,
     /// A field of a card has a value of the wrong kind: `icon` a string, `isTemplate` a
     /// boolean (or either `null`).
     #[error("the field {field} of a card must be {expected}")]
@@ -642,8 +646,8 @@ impl Block {
     /// # Errors
     ///
     /// Returns a [`BlockError`] if the board identifier is empty, the title or the
-    /// serialized fields exceed their size limits (the latter by type), the title holds
-    /// U+0000, the fields hold `properties` that are not well-formed card property
+    /// serialized fields exceed their size limits (the latter by type), the title or the
+    /// fields hold U+0000, the fields hold `properties` that are not well-formed card property
     /// values, or the block is a card whose `icon` or `isTemplate` is of another kind
     /// (a string and a boolean, or `null`), or an entry without a `date` that is a day
     /// and its title, or with a `mood`, `weather` or `place` it may not have
@@ -715,6 +719,13 @@ impl Block {
             Ok(fields_json)
                 if fields_json.chars().count() <= self.block_type.fields_max_chars() => {}
             _ => return Err(BlockError::FieldsSizeLimitExceeded),
+        }
+        if self
+            .fields
+            .iter()
+            .any(|(name, value)| name.contains('\0') || crate::allowlist::holds_nul(value))
+        {
+            return Err(BlockError::NulInFields);
         }
         if self.block_type == BlockType::View {
             validate_view_fields(&self.fields)?;

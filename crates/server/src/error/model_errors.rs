@@ -25,6 +25,7 @@ impl From<BlockError> for AppError {
             | BlockError::InvalidEntryField { .. }
             | BlockError::InvalidUnitField { .. }
             | BlockError::EntryDateChanges
+            | BlockError::NulInFields
             | BlockError::TemplateCardHasChildren => Self::bad_request(error).with_field("fields"),
             BlockError::DayTaken { .. } => Self::conflict(error).with_reason(Reason::DayTaken),
             BlockError::TooManyEntries { limit } => Self::bad_request(error)

@@ -450,7 +450,7 @@ async fn the_schema_refuses_a_category_type_that_is_none() {
 
 /// The column types that only PostgreSQL has. Where its baseline names one of them,
 /// SQLite's says `TEXT`.
-const POSTGRES_ONLY_TYPES: [&str; 3] = ["uuid", "jsonb", "json"];
+const POSTGRES_ONLY_TYPES: [&str; 2] = ["uuid", "jsonb"];
 
 /// Reads the baseline schema of a database kind.
 fn baseline_schema(directory: &str) -> String {
@@ -583,8 +583,13 @@ fn the_two_baselines_make_the_same_tables_columns_and_indexes() {
     );
 
     // Each of the types is in the PostgreSQL baseline, and none of them is in SQLite's.
+    // JSON is `jsonb` there, which compares, indexes and takes its operators unparsed.
     let postgres_types = column_types(&postgres);
     let sqlite_types = column_types(&sqlite);
+    assert!(
+        !postgres_types.contains("json"),
+        "a PostgreSQL column of JSON is jsonb: {postgres_types:?}"
+    );
     for postgres_type in POSTGRES_ONLY_TYPES {
         assert!(
             postgres_types.contains(postgres_type),

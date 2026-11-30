@@ -42,7 +42,6 @@ impl Sql {
         // PostgreSQL needs the type of a JSON parameter spelled out; SQLite stores JSON as
         // plain text and would mangle the value if asked to cast it.
         let cast = match (&param, self.dialect) {
-            (Param::Json(_), Dialect::Postgres) => "::json",
             (Param::Jsonb(_) | Param::OptJsonb(_), Dialect::Postgres) => "::jsonb",
             _ => "",
         };

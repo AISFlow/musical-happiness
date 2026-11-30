@@ -201,7 +201,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.with_write_conn(async |scope| {
             let mut sql = scope.sql("UPDATE blocks SET fields = ");
-            sql.bind(Param::json(fields)?)
+            sql.bind(Param::jsonb(fields)?)
                 .push_bind(" WHERE id = ", Id(block_id));
             scope.execute(sql).await?;
             Ok(())

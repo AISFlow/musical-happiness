@@ -1265,6 +1265,24 @@ async fn a_title_with_u0000_is_refused() {
     response.check_bad_request();
     assert_eq!(response.refused_at(), "/title");
 
+    // In a field, as in the title: PostgreSQL's jsonb stores no U+0000, and SQLite
+    // refuses it alike.
+    let response = th
+        .client
+        .post(
+            &cards_path(&board.id),
+            &json!({"title": "t", "icon": "a\u{0}"}),
+        )
+        .await;
+    response.check_bad_request();
+    assert_eq!(response.refused_at(), "/fields");
+    let response = th
+        .client
+        .patch(&card_path(&card.id), &json!({"icon": "\u{0}"}))
+        .await;
+    response.check_bad_request();
+    assert_eq!(response.refused_at(), "/fields");
+
     for (patch, member) in [
         (json!({"title": "a\u{0}"}), "title"),
         (json!({"description": "\u{0}"}), "description"),

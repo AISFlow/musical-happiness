@@ -292,7 +292,7 @@ pub(crate) async fn make_next(
         // The row was written by this write: its time stays what the change, or the
         // board numbered anew, made it.
         let mut sql = scope.sql("UPDATE blocks SET fields = ");
-        sql.bind(Param::json(&completed.fields)?)
+        sql.bind(Param::jsonb(&completed.fields)?)
             .push_bind(" WHERE id = ", Id(&completed.id))
             .push_bind(" AND container_id = ", Id(&completed.container_id));
         scope.execute(sql).await?;

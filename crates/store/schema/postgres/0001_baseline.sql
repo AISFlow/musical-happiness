@@ -65,9 +65,6 @@ END $$;
 CREATE FUNCTION course_child_of_its_course() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
-DECLARE
-    trashed_raw TEXT;
-    is_trashed_course BOOLEAN := false;
 BEGIN
     IF EXISTS (
         SELECT 1 FROM containers
@@ -75,17 +72,12 @@ BEGIN
     ) THEN
         RETURN NEW;
     END IF;
-    SELECT container::text INTO trashed_raw
-    FROM deleted_containers
-    WHERE id = NEW.container_id AND org_id = NEW.org_id;
-    IF FOUND THEN
-        BEGIN
-            is_trashed_course := COALESCE((trashed_raw::json) ->> 'kind', 'board') = 'course';
-        EXCEPTION WHEN untranslatable_character OR invalid_text_representation THEN
-            is_trashed_course := trashed_raw ~ '"kind"\s*:\s*"course"';
-        END;
-    END IF;
-    IF NOT is_trashed_course THEN
+    -- A course in the trash: its row is kept whole there, a board where it names no kind.
+    IF NOT EXISTS (
+        SELECT 1 FROM deleted_containers
+        WHERE id = NEW.container_id AND org_id = NEW.org_id
+          AND COALESCE(container ->> 'kind', 'board') = 'course'
+    ) THEN
         RAISE foreign_key_violation USING
             MESSAGE = 'the course of a course record is not a course of its organization';
     END IF;
@@ -223,7 +215,7 @@ CREATE TABLE organizations (
     is_system boolean NOT NULL DEFAULT false,
     default_workspace_id uuid,
     password_login boolean NOT NULL DEFAULT true,
-    settings json NOT NULL,
+    settings jsonb NOT NULL,
     created_at bigint NOT NULL,
     updated_at bigint NOT NULL,
     deleted_at bigint,
@@ -262,7 +254,7 @@ CREATE POLICY org_wall ON organizations USING (
 
 CREATE TABLE workspaces (
     id uuid NOT NULL,
-    settings json NOT NULL,
+    settings jsonb NOT NULL,
     modified_by uuid,
     created_at bigint NOT NULL,
     updated_at bigint NOT NULL,
@@ -460,7 +452,7 @@ CREATE TABLE blocks (
     modified_by uuid,
     type text NOT NULL,
     title text NOT NULL,
-    fields json NOT NULL,
+    fields jsonb NOT NULL,
     created_at bigint NOT NULL,
     updated_at bigint NOT NULL,
     body jsonb,
@@ -894,7 +886,7 @@ CREATE TABLE deleted_blocks (
     deleted_at bigint NOT NULL,
     deleted_by uuid,
     deletion_id uuid NOT NULL,
-    block json NOT NULL,
+    block jsonb NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     block_type text NOT NULL DEFAULT '',
     CONSTRAINT deleted_blocks_pkey PRIMARY KEY (id, org_id)
@@ -917,10 +909,10 @@ CREATE TABLE deleted_containers (
     deleted_at bigint NOT NULL,
     deleted_by uuid,
     deletion_id uuid NOT NULL,
-    container json NOT NULL,
-    members json NOT NULL,
-    files json NOT NULL,
-    places json NOT NULL DEFAULT '[]',
+    container jsonb NOT NULL,
+    members jsonb NOT NULL,
+    files jsonb NOT NULL,
+    places jsonb NOT NULL DEFAULT '[]',
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     team_roles jsonb NOT NULL DEFAULT '[]',
     next_card_number bigint NOT NULL DEFAULT 1,

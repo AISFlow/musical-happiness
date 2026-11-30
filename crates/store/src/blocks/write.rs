@@ -34,7 +34,7 @@ pub(super) async fn update_existing_block_row(
     sql.push_bind("parent_id = ", OptId(&block.parent_id))
         .push_bind(", modified_by = ", OptId(&block.modified_by))
         .push_bind(", title = ", &block.title)
-        .push_bind(", fields = ", Param::json(&block.fields)?)
+        .push_bind(", fields = ", Param::jsonb(&block.fields)?)
         .push_bind(", number = ", card_numbers::number_param(block.number))
         .push_bind(", updated_at = ", block.updated_at);
     push_body(&mut sql, block.body.as_ref(), BodyColumns::Assign)?;
@@ -86,7 +86,7 @@ pub(crate) async fn insert_block_row(
         .push_bind(", ", OptId(&block.modified_by))
         .push_bind(", ", block.block_type.as_str())
         .push_bind(", ", &block.title)
-        .push_bind(", ", Param::json(&block.fields)?)
+        .push_bind(", ", Param::jsonb(&block.fields)?)
         .push_bind(", ", block.created_at)
         .push_bind(", ", block.updated_at)
         .push_bind(", ", Id(&block.container_id))
