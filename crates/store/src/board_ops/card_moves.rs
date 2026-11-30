@@ -1,19 +1,20 @@
-//! Cards moved in a view of their board: placed in its `cardOrder` after a card of the
-//! board, and given a value of the property the view groups them by, all in one
-//! transaction.
+//! Cards moved in a view of their board: placed in the board's manual order after a card
+//! of the board (`Card.order`), and given a value of the property the view groups them
+//! by, all in one transaction.
 
 use std::collections::HashSet;
 
 use fvoci_model::BlockFields;
 use fvoci_model::{
     Block, BlockError, BlockPatch, BlockType, CardMovesRequest, JsonMap, PropertyChanges,
-    RefusalReason, Refusals, is_id,
+    RefusalReason, Refusals, is_id, place_cards_at,
 };
 use serde_json::Value;
 
-use super::{find_board_view, lock_live_board, validate_card_id_batch};
+use super::{blocks_in_order, find_board_view, lock_live_board, validate_card_id_batch};
 use crate::blocks::{self, OLDEST_FIRST, patch_block};
 use crate::body_versions::BodyWrite;
+use crate::card_room;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
@@ -22,26 +23,30 @@ use crate::{Store, containers};
 /// What [`Store::move_cards_in_view`] wrote, and the moved cards as they were before.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MovedCards {
-    /// The view, with the cards in its `cardOrder` where they were put.
-    pub view: Block,
     /// The moved cards as they were before the move, read under the board's lock once
     /// every one of them was found on the board, where the move may complete them: the
     /// view groups them by the property of the board's rule of done. Empty otherwise,
     /// for a move that cannot complete a card makes no next card.
     pub before: Vec<Block>,
     /// The moved cards as the move left them, in the order of the request; empty where
-    /// it gave them no value (no `groupPropertyId`).
+    /// it changed nothing of them (no `afterCardId` and no `groupPropertyId`).
     pub updated: Vec<Block>,
+    /// The other cards of the board whose place the move made anew to leave room.
+    pub companions: Vec<Block>,
 }
 
 impl Store {
-    /// Atomically moves `1..=200` cards in `view_id` of `board_id`, optionally updating a
-    /// grouping property on every moved card (with full property validation and assignee
-    /// notifications) and updating `view.fields.cardOrder`.
+    /// Atomically moves `1..=200` cards in `view_id` of `board_id`: places them, in the
+    /// order they are named, right after `afterCardId` in the board's manual order
+    /// (`""` at its start; none leaves every card where it is), and optionally updates a
+    /// grouping property on every moved card (with full property validation and
+    /// assignee notifications). The view itself is not written.
     ///
     /// Every identifier is checked to name a live card of the board, under the board's
     /// lock, before anything of what it names is read: one of another board, of a
-    /// board the caller may not read, and one of nothing are refused alike.
+    /// board the caller may not read, and one of nothing are refused alike. The board's
+    /// other cards are numbered anew only where the cards have no room between their
+    /// neighbours ([`fvoci_model::place_cards_at`]).
     ///
     /// # Errors
     ///
@@ -61,7 +66,7 @@ impl Store {
         self.transaction(async |scope| {
             lock_live_board(scope, board_id).await?;
             let board = containers::get_container(scope, board_id).await?;
-            let view = find_board_view(scope, board_id, view_id).await?;
+            find_board_view(scope, board_id, view_id).await?;
             verify_after_card(
                 scope,
                 board_id,
@@ -81,7 +86,7 @@ impl Store {
                 Vec::new()
             };
 
-            let updated = update_moved_cards_group(
+            let mut updated = update_moved_cards_group(
                 scope,
                 &board.card_properties,
                 &request.card_ids,
@@ -90,37 +95,55 @@ impl Store {
                 user_id,
             )
             .await?;
-
-            let next_order = compute_next_card_order(
-                scope,
-                board_id,
-                &view.fields,
-                &request.card_ids,
-                request.after_card_id.as_deref(),
-            )
-            .await?;
-            let mut view_patch = BlockPatch::default();
-            view_patch.updated_fields.insert(
-                "cardOrder".to_owned(),
-                Value::Array(next_order.into_iter().map(Value::String).collect()),
-            );
-            let view = patch_block(
-                scope,
-                view_id,
-                &view_patch,
-                user_id,
-                BodyWrite::Whole,
-                Telling::Nobody,
-            )
-            .await?;
+            let mut companions = Vec::new();
+            if let Some(after) = request.after_card_id.as_deref() {
+                let renumbered =
+                    place_moved_cards(scope, board_id, &request.card_ids, after).await?;
+                updated = blocks_in_order(scope, board_id, &request.card_ids).await?;
+                companions = blocks_in_order(scope, board_id, &renumbered).await?;
+            }
             Ok(MovedCards {
-                view,
                 before,
                 updated,
+                companions,
             })
         })
         .await
     }
+}
+
+/// Places `moved`, in their order, right after `after` (`""` for the start) among the
+/// other cards of the board, and returns the other cards numbered anew to leave room.
+async fn place_moved_cards(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    moved: &[String],
+    after: &str,
+) -> Result<Vec<String>, StoreError> {
+    let moving: HashSet<&str> = moved.iter().map(String::as_str).collect();
+    let others: Vec<_> = card_room::board_places(scope, board_id)
+        .await?
+        .into_iter()
+        .filter(|card| !moving.contains(card.id.as_str()))
+        .collect();
+    let at = if after.is_empty() {
+        0
+    } else {
+        others
+            .iter()
+            .position(|card| card.id == after)
+            .map_or(others.len(), |index| index + 1)
+    };
+    let placing = place_cards_at(&others, at, moved.len());
+    let mut orders: Vec<(String, String)> = moved.iter().cloned().zip(placing.orders).collect();
+    let renumbered: Vec<String> = placing
+        .renumbered
+        .iter()
+        .map(|(id, _)| id.clone())
+        .collect();
+    orders.extend(placing.renumbered);
+    card_room::write_orders(scope, board_id, &orders).await?;
+    Ok(renumbered)
 }
 
 /// The cards of `card_ids` on the board as they are now: asked once
@@ -273,56 +296,4 @@ async fn update_moved_cards_group(
             .push(patch_block(scope, card_id, &patch, user_id, BodyWrite::Whole, telling).await?);
     }
     Ok(updated)
-}
-
-async fn compute_next_card_order(
-    scope: &mut Scope<'_>,
-    board_id: &str,
-    view_fields: &JsonMap,
-    moved_ids: &[String],
-    after_card_id: Option<&str>,
-) -> Result<Vec<String>, StoreError> {
-    let mut sql = scope.sql("SELECT id, fields FROM blocks WHERE container_id = ");
-    sql.bind(Id(board_id))
-        .push_bind(" AND type = ", BlockType::Card.as_str())
-        .push(OLDEST_FIRST);
-    let mut live_ids = Vec::new();
-    let mut live_set = HashSet::new();
-    for row in scope.fetch_all(sql).await? {
-        let id = row.id(0)?;
-        let fields = row.json_map(1, "fields")?;
-        if !fields.says_template() {
-            live_set.insert(id.clone());
-            live_ids.push(id);
-        }
-    }
-    let moved_set: HashSet<&str> = moved_ids.iter().map(String::as_str).collect();
-    let mut order = Vec::with_capacity(live_ids.len());
-    let mut seen = HashSet::with_capacity(live_ids.len());
-    if let Some(existing) = view_fields.card_order() {
-        for item in existing {
-            if let Some(id) = item.as_str()
-                && live_set.contains(id)
-                && seen.insert(id.to_owned())
-                && !moved_set.contains(id)
-            {
-                order.push(id.to_owned());
-            }
-        }
-    }
-    for id in live_ids {
-        if seen.insert(id.clone()) && !moved_set.contains(id.as_str()) {
-            order.push(id);
-        }
-    }
-    let insert_idx = match after_card_id {
-        Some("") => 0,
-        Some(after_id) => order
-            .iter()
-            .position(|id| id == after_id)
-            .map_or(order.len(), |idx| idx + 1),
-        None => order.len(),
-    };
-    order.splice(insert_idx..insert_idx, moved_ids.iter().cloned());
-    Ok(order)
 }

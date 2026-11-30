@@ -278,6 +278,8 @@ reasons! {
     TooManyUnits => "too_many_units", "Too many units in the course";
     /// The course would have more chapters than a course may.
     TooManyChapters => "too_many_chapters", "Too many chapters in the course";
+    /// The board would have more cards than a board may.
+    TooManyCards => "too_many_cards", "Too many cards on the board";
     /// The account made as many organizations, which are in use, as one account may.
     TooManyOrganizations => "too_many_organizations", "Too many organizations made";
     /// The user has as many stars in the workspace as a user may.

@@ -62,6 +62,29 @@ impl<'c> Scope<'c> {
         self.noting
     }
 
+    /// Notes that the cards `card_ids` were given places anew.
+    pub(crate) fn note_renumbered(&mut self, card_ids: impl IntoIterator<Item = String>) {
+        self.renumbered.extend(card_ids);
+    }
+
+    /// Whether the card `card_id` was given a place anew in this scope.
+    pub(crate) fn was_renumbered(&self, card_id: &str) -> bool {
+        self.renumbered.contains(card_id)
+    }
+
+    /// The cards given places anew in this scope but those of `written`, in the order of
+    /// their identifiers, and none from now on.
+    pub(crate) fn take_renumbered<'a>(
+        &mut self,
+        written: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<String> {
+        let mut cards = std::mem::take(&mut self.renumbered);
+        for card_id in written {
+            cards.remove(card_id);
+        }
+        cards.into_iter().collect()
+    }
+
     /// The same scope, which notes changes for the search server while `kept` says so.
     pub(crate) fn noting_for_search(self, kept: &'c AtomicBool) -> Self {
         Self {

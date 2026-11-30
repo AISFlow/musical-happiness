@@ -133,6 +133,8 @@ const REACHED: &[(&str, Reaches)] = &[
     ("deleteCardAttachment", Reaches::BOARDS),
     ("restoreCardAttachment", Reaches::BOARDS),
     ("batchPatchCards", Reaches::BOARDS),
+    ("revertCards", Reaches::BOARDS),
+    ("getBoardCardPreviews", Reaches::BOARDS),
     ("getBoardViews", Reaches::BOARDS),
     ("getBoardView", Reaches::BOARDS),
     ("patchBoardView", Reaches::BOARDS),
@@ -233,6 +235,7 @@ const REACHED: &[(&str, Reaches)] = &[
     ("getSharedContainer", Reaches::LINKED),
     ("getSharedBlocks", Reaches::BOARDS),
     ("getSharedCards", Reaches::BOARDS),
+    ("getSharedCardPreviews", Reaches::BOARDS),
     ("getSharedFile", Reaches::LINKED),
     ("getSharedFileRecord", Reaches::LINKED),
     ("getSharedPageTree", Reaches::WIKIS),
@@ -787,6 +790,7 @@ impl World {
             "createBoardView" => json!({"title": "Board view"}),
             "moveBoardView" => json!({"after": null}),
             "batchPatchCards" => json!({"cardIds": [things.block], "updatedProperties": {}}),
+            "revertCards" => json!({"cards": [{"cardId": things.block}]}),
             "moveViewCards" | "batchDeleteCards" | "batchRestoreCards" => {
                 json!({"cardIds": [things.block]})
             }

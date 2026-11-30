@@ -4,6 +4,9 @@ import { isBackendError } from '$lib/state/backend.ts';
 
 export function assistProblem(error: unknown): string {
   if (!isBackendError(error)) return m.ai_refused_failed();
+  if (error.status === 400 && error.refusalAt('/blockId')?.reason === 'too_long') {
+    return m.ai_refused_too_long();
+  }
   const said: Record<string, () => string> = {
     ai_disabled: m.ai_refused_disabled,
     ai_not_configured: m.ai_refused_not_configured,

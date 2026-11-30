@@ -27,10 +27,6 @@ pub const OLD_ATTACHMENT_FILE_FIELD: &str = "attachmentId";
 /// The member of an attachment that holds the size of its file, in bytes.
 pub const ATTACHMENT_SIZE_FIELD: &str = "size";
 
-/// The member of a view that holds its cards in its order: identifiers, or columns of
-/// them.
-pub const CARD_ORDER_FIELD: &str = "cardOrder";
-
 /// The member of a card that lists blocks below it in its order.
 pub const CONTENT_ORDER_FIELD: &str = "contentOrder";
 
@@ -72,9 +68,6 @@ pub trait BlockFields: sealed::Sealed {
     /// Names `stored_name` as the file of an attachment, by `fileId`, and no longer by
     /// `attachmentId`.
     fn set_attachment_file(&mut self, stored_name: String);
-
-    /// The cards of a view in its order, where `cardOrder` is an array.
-    fn card_order(&self) -> Option<&[Value]>;
 
     /// What `contentOrder` holds, of whatever kind.
     fn content_order(&self) -> Option<&Value>;
@@ -123,12 +116,6 @@ impl BlockFields for JsonMap {
     fn set_attachment_file(&mut self, stored_name: String) {
         self.insert(ATTACHMENT_FILE_FIELD.to_owned(), Value::String(stored_name));
         self.remove(OLD_ATTACHMENT_FILE_FIELD);
-    }
-
-    fn card_order(&self) -> Option<&[Value]> {
-        self.get(CARD_ORDER_FIELD)
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
     }
 
     fn content_order(&self) -> Option<&Value> {

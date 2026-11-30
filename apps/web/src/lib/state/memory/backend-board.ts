@@ -16,6 +16,8 @@ import {
   type CardDraft,
   type CardMovesInput,
   type CardMovesOutput,
+  type CardRevertInput,
+  type CardRevertOutput,
   type CardPatch,
   type CardPropertiesPatch,
   type CardSummary,
@@ -33,6 +35,7 @@ import { BlockTurns } from '../write.ts';
 import * as blockOps from './block-ops.ts';
 import * as boardAuth from './board-authority.ts';
 import { batchPatchMemoryCards } from './card-batch.ts';
+import { moveMemoryViewCards, revertMemoryCards } from './card-moves.ts';
 import { pause } from './pause.ts';
 import * as spaces from './spaces.ts';
 import { deletedCardsOf } from './trash.ts';
@@ -130,7 +133,11 @@ export class MemoryBoardBackend {
   }
   async moveViewCards(b: string, v: string, move: CardMovesInput): Promise<CardMovesOutput> {
     await this.gate('moveViewCards');
-    return boardAuth.moveMemoryViewCards(this, b, v, move);
+    return moveMemoryViewCards(this, b, v, move);
+  }
+  async revertCards(b: string, cards: readonly CardRevertInput[]): Promise<CardRevertOutput> {
+    await this.gate('revertCards');
+    return revertMemoryCards(this, b, cards);
   }
   async batchPatchCards(b: string, ids: readonly string[], p: CardPropertiesPatch) {
     await this.gate('batchPatchCards');

@@ -153,7 +153,8 @@ async fn card_moves_refuse_more_cards_than_a_batch_at_once() {
 }
 
 /// A card that repeats, dragged to the column of done, makes its next card: the move
-/// tells of the view, then of the card, then of the next card, read as it is told.
+/// tells of the card, then of the next card, read as it is told; the view is not
+/// written, so not told of.
 #[tokio::test]
 async fn card_moves_to_done_make_the_next_card_of_one_that_repeats() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -184,7 +185,7 @@ async fn card_moves_to_done_make_the_next_card_of_one_that_repeats() {
         .as_str()
         .expect("the completed card names the next")
         .to_owned();
-    for id in [&view_id, &card.id, &next_id] {
+    for id in [&card.id, &next_id] {
         socket.expect("blockChanged", "/block/id", id).await;
     }
 

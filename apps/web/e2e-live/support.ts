@@ -319,7 +319,6 @@ export async function makeBoard(api: APIRequestContext, plan: BoardPlan): Promis
             collapsedGroups: [],
             sort: [],
             shownProperties: [],
-            cardOrder: [],
             filter: { operation: 'and', filters: [] },
           },
         },

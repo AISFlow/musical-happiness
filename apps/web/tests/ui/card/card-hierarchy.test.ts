@@ -80,7 +80,6 @@ function hierarchySeed(
           hiddenGroups: [],
           collapsedGroups: [],
           sort: [],
-          cardOrder: [],
           columnWidths: {},
           columnCalculations: {},
           dateProperty: 'due',

@@ -17,7 +17,6 @@ use fvoci_model::{
     ai_key_hint,
 };
 use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};
-use tokio::time::Instant;
 
 use super::App;
 use crate::ai::{Answering, Ask, CUT_SHORT, Failure, Finished, Piece};
@@ -251,7 +250,7 @@ impl App {
         self.inner
             .assistant
             .limits()
-            .take(user_id, org_id, Instant::now())
+            .take(user_id, org_id)
             .map_err(|wait| {
                 AppError::quota_reached(
                     "too many requests to the AI assistant in the hour",
@@ -342,7 +341,6 @@ impl App {
         request.validate()?;
         let block = self.ai_block(user_id, request).await?;
         let (key, model) = self.ai_key_and_model(kind).await?;
-        self.take_ai_turn(user_id, &self.handle_org_id()?)?;
         let text = block.body.as_ref().map_or_default(fvoci_model::Body::text);
         let prompt = Ask {
             action: request.action,
@@ -351,7 +349,8 @@ impl App {
             request: request.prompt.as_deref(),
             language: request.language.as_deref(),
         }
-        .prompt();
+        .prompt()?;
+        self.take_ai_turn(user_id, &self.handle_org_id()?)?;
         let answering = self
             .inner
             .assistant

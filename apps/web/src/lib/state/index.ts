@@ -26,6 +26,8 @@ export {
   type BoardViewWriteResult,
   type CardMovesInput,
   type CardMovesOutput,
+  type CardRevertInput,
+  type CardRevertOutput,
   type ContainerPermissions,
   type ContainerRole,
   type CopiedContainerOutput,
@@ -242,6 +244,7 @@ export type {
   NewApiToken,
   OrgApiTokens,
 } from './api-tokens.ts';
+export { newCardDraft } from './card-drafts.ts';
 export { whileHere } from './here.ts';
 export { administers, isGuest, peopleOf, providePeople, type PeopleAccess } from './people.ts';
 export { OrganizationNames, organizationNames } from './organization-names.svelte.ts';

@@ -108,8 +108,9 @@ fn override_file(ca: Option<&Path>) -> Result<String> {
         let source = ca
             .to_str()
             .with_context(|| format!("{} is not text", ca.display()))?;
-        // JSON strings are YAML's, so that a path of any characters is written as it is.
-        let source = serde_json::to_string(source)?;
+        // A `$` would be read by compose as the start of a variable of its environment:
+        // a path is given it as a literal, which writes `$` as `$$`.
+        let source = serde_json::to_string(&source.replace('$', "$$"))?;
         // Writing to a String does not fail.
         let _ = write!(
             text,
@@ -199,5 +200,11 @@ mod tests {
         assert!(text.contains("source: \"/work dir/pki/ca.pem\""), "{text}");
         assert!(text.contains("read_only: true"), "{text}");
         assert!(!text.contains('\t'), "YAML takes no tab");
+        // Compose reads a `$` of the file as a variable: the path names it as a literal.
+        let dollars = override_file(Some(Path::new("/work/$USER/pki/ca.pem"))).expect("a path");
+        assert!(
+            dollars.contains("source: \"/work/$$USER/pki/ca.pem\""),
+            "{dollars}"
+        );
     }
 }

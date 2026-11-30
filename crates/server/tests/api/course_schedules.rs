@@ -771,6 +771,15 @@ async fn delete_schedule_is_idempotent_and_shared_auto_assign_broadcasts_updates
 async fn an_auto_time_zone_is_the_one_the_device_says() {
     use reqwest::Method;
 
+    fn unit_date<'a>(view: &'a CourseScheduleView, unit_id: &str) -> Option<&'a str> {
+        view.units
+            .iter()
+            .find(|shared| shared.unit_id == unit_id)
+            .expect("the unit keeps its place in the schedule")
+            .scheduled_date
+            .as_deref()
+    }
+
     let ts = Setup::local_mode().start().await.init_basic().await;
     ts.app
         .set_schedule_now_millis(Some(utc_millis("2026-11-24T15:30:00Z")));
@@ -843,6 +852,11 @@ async fn an_auto_time_zone_is_the_one_the_device_says() {
     .await
     .ok_json();
     assert_eq!(saved.today, "2026-11-25", "putCourseSchedule");
+    assert_eq!(
+        unit_date(&saved, &unit.id),
+        Some("2026-11-25"),
+        "the unit's shared date in the saved schedule"
+    );
 
     // Kiritimati (UTC+14) is on the 25th, Baker Island (UTC-12) on the 24th.
     alice
@@ -852,14 +866,17 @@ async fn an_auto_time_zone_is_the_one_the_device_says() {
         )
         .await
         .check_ok();
+    let refetched: CourseScheduleView = asked(Method::GET, &schedule, Some("Etc/GMT+12"), None)
+        .await
+        .ok_json();
+    assert_eq!(refetched.today, "2026-11-25", "the settings' zone");
+    // The save was made in Seoul, and the shared date it gave the unit stays the same
+    // when re-fetched after changing the timezone settings and under another device zone:
+    // the device's day moves nothing of what is stored.
     assert_eq!(
-        today(Some("Etc/GMT+12")).await,
-        "2026-11-25",
-        "the settings' zone"
-    );
-    assert!(
-        unit.scheduled_date.as_deref() == Some("2026-11-25"),
-        "the unit's date is not moved"
+        unit_date(&refetched, &unit.id),
+        Some("2026-11-25"),
+        "the unit's shared date stays as saved after changing timezone settings"
     );
     ts.teardown().await;
 }

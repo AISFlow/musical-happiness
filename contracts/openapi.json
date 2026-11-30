@@ -929,7 +929,7 @@
           },
           "updatedFields": {
             "additionalProperties": true,
-            "description": "Fields to set (`viewType`, `filter`, `sortOptions`, `cardOrder`, ...), each\nreplacing the view's value under the same key.",
+            "description": "Fields to set (`viewType`, `filter`, `sort`, `groupBy`, ...), each\nreplacing the view's value under the same key.",
             "type": "object"
           }
         },
@@ -1148,6 +1148,10 @@
               "null"
             ]
           },
+          "order": {
+            "description": "The card's place in its board's manual order: a view without sort options lists\nthe cards by it as strings compare (by code unit, not by a locale), and by `id`\nwhere two have the same; the cards without one (`\"\"`) come after them, oldest\nfirst. The server gives it: a new card that comes without one goes last, a copy\nright after the card it copies, and `moveViewCards` moves cards. Empty for a\ntemplate.",
+            "type": "string"
+          },
           "parentId": {
             "description": "The identifier of the parent card on the same board; empty for a top-level card\n(depth 1). A card template has no parent.",
             "type": "string"
@@ -1171,6 +1175,12 @@
           "recurredTo": {
             "description": "Of a card that repeated when it was completed, the identifier of the card the\nserver made after it, which repeats in its place; left out otherwise. The server\nwrites it: what a request sends here is ignored.",
             "type": "string"
+          },
+          "recurredToNumber": {
+            "description": "With `recurredTo`: the number of the card it names (`Card.number`), so that it can\nbe shown as `#12` without reading that card. The server writes it.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
           },
           "recurrence": {
             "$ref": "#/components/schemas/Recurrence",
@@ -1210,6 +1220,7 @@
           "lastCommentAt",
           "modifiedBy",
           "number",
+          "order",
           "parentId",
           "properties",
           "tasksDone",
@@ -1364,7 +1375,7 @@
         "description": "Request body for moving one or more cards within a board view (`card-moves`).",
         "properties": {
           "afterCardId": {
-            "description": "Optional live card on the same board after which `cardIds` are placed in the\nview's `cardOrder`; `\"\"` places them at the start, omitted/`null` appends or\npreserves relative placement when none is specified.",
+            "description": "Optional live card on the same board after which `cardIds` are placed in the\nboard's manual order (`Card.order`), in the order they are listed in: `\"\"` places\nthem at the start, omitted or `null` leaves every card where it is.",
             "type": [
               "string",
               "null"
@@ -1397,20 +1408,22 @@
         "description": "Response returned by `POST /w/{ws}/boards/{boardId}/views/{viewId}/card-moves`.",
         "properties": {
           "cards": {
-            "description": "Updated cards when `groupPropertyId` modified their properties.",
+            "description": "The moved cards as the move left them, in the order of the request: with their\nnew `order` where `afterCardId` placed them, and their new value where\n`groupPropertyId` gave them one. Empty where the move changed nothing of them.",
             "items": {
               "$ref": "#/components/schemas/Card"
             },
             "type": "array"
           },
-          "view": {
-            "$ref": "#/components/schemas/Block",
-            "description": "Updated view block carrying the new `cardOrder`."
+          "companionCards": {
+            "description": "The other cards of the board whose `order` the move made anew to leave room (a\ncard that had none, or orders that grew too long): left out when there are none.",
+            "items": {
+              "$ref": "#/components/schemas/Card"
+            },
+            "type": "array"
           }
         },
         "required": [
-          "cards",
-          "view"
+          "cards"
         ],
         "type": "object"
       },
@@ -1517,6 +1530,29 @@
         ],
         "type": "object"
       },
+      "CardPreviewEntry": {
+        "description": "What a gallery shows of the body of one card of a board\n(`getBoardCardPreviews`, `getSharedCardPreviews`): only of a card whose body has an\nimage or text.",
+        "properties": {
+          "id": {
+            "description": "The card's identifier.",
+            "type": "string"
+          },
+          "imageFileId": {
+            "description": "As `CardPreview::image_file_id`: empty if the body has no image.",
+            "type": "string"
+          },
+          "text": {
+            "description": "As `CardPreview::text`: empty for a body without text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "imageFileId",
+          "text"
+        ],
+        "type": "object"
+      },
       "CardPropertyDefinition": {
         "additionalProperties": false,
         "description": "A property definition of a board's cards (`Container::card_properties`).",
@@ -1546,6 +1582,67 @@
           "name",
           "options",
           "type"
+        ],
+        "type": "object"
+      },
+      "CardRevertBatch": {
+        "additionalProperties": false,
+        "description": "`1..=200` cards of a board set back at once, all or none (`revertCards`).",
+        "properties": {
+          "cards": {
+            "description": "The cards, each named once.",
+            "items": {
+              "$ref": "#/components/schemas/CardRevertItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cards"
+        ],
+        "type": "object"
+      },
+      "CardRevertItem": {
+        "additionalProperties": false,
+        "description": "One card of a `CardRevertBatch`, and what it gets back.",
+        "properties": {
+          "cardId": {
+            "description": "The card: a card of the board that is no template. One that is gone is passed\nover, as an undo passes over what was deleted since.",
+            "type": "string"
+          },
+          "deletedProperties": {
+            "description": "Identifiers of properties whose value the card is to lose.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "order": {
+            "description": "The place to give the card back in its board's order (`Card.order`), as the\nserver made it; `\"\"` for none, which puts the card among those without one.\nLeft out, the card stays where it is.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "takeBackNext": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TakeBackNext",
+                "description": "The next card to take back, where the change completed the card."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedProperties": {
+            "additionalProperties": true,
+            "description": "Property values to set back, by property identifier, as `patchCard` sets them.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "cardId"
         ],
         "type": "object"
       },
@@ -1968,6 +2065,10 @@
               "null"
             ]
           },
+          "order": {
+            "description": "The card's place in its board's manual order, as `Card.order`.",
+            "type": "string"
+          },
           "parentId": {
             "description": "The identifier of the parent card; empty for a top-level card.",
             "type": "string"
@@ -1991,6 +2092,7 @@
           "hasBody",
           "id",
           "number",
+          "order",
           "parentId",
           "properties",
           "title",
@@ -7327,6 +7429,11 @@
             "type": "/problems/too-many-chapters"
           },
           {
+            "reason": "too_many_cards",
+            "title": "Too many cards on the board",
+            "type": "/problems/too-many-cards"
+          },
+          {
             "reason": "too_many_organizations",
             "title": "Too many organizations made",
             "type": "/problems/too-many-organizations"
@@ -7756,6 +7863,30 @@
         },
         "required": [
           "token"
+        ],
+        "type": "object"
+      },
+      "RevertedCards": {
+        "description": "What `revertCards` wrote.",
+        "properties": {
+          "cards": {
+            "description": "The cards as they were set back, in the order of the request; a card that was\ngone is not among them.",
+            "items": {
+              "$ref": "#/components/schemas/Card"
+            },
+            "type": "array"
+          },
+          "deletedNextIds": {
+            "description": "The next cards taken back, now in the trash.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cards",
+          "deletedNextIds"
         ],
         "type": "object"
       },
@@ -8203,6 +8334,25 @@
           "createdAt",
           "notifiedAt",
           "userId"
+        ],
+        "type": "object"
+      },
+      "TakeBackNext": {
+        "additionalProperties": false,
+        "description": "The next card a completion made, to take back: it goes to the trash and the card it\nfollows repeats again as `recurrence` says.",
+        "properties": {
+          "nextId": {
+            "description": "The next card: the one the card names as `recurredTo`, and no other.",
+            "type": "string"
+          },
+          "recurrence": {
+            "$ref": "#/components/schemas/Recurrence",
+            "description": "How the card repeats again once the next card is gone."
+          }
+        },
+        "required": [
+          "nextId",
+          "recurrence"
         ],
         "type": "object"
       },
@@ -9962,7 +10112,7 @@
     }
   },
   "info": {
-    "description": "The API of an fvoci server.\n\n## Signing in\n\n`login` answers with a `Set-Cookie` header that carries the session: the cookie `__Host-fvoci_session` where the server is reached over HTTPS, `fvoci_session` over plain HTTP. It is `HttpOnly`, so a page's scripts never see it, and a browser sends it by itself. A client that is no browser may send the cookie's value as `Authorization: Bearer <value>` instead. The operations under `/shared/{containerId}` need no session: they read a shared board with its `readToken`, and look at no session that comes along.\n\n## Personal API tokens\n\nA user makes a personal API token (`createApiToken`) for an agent, which sends it as `Authorization: Bearer fvoci_pat_...`, never in a cookie. A token reaches the workspaces it names, of those its owner works in (no guest's), and the owner's own space if it was given that, but never a diary. It reads (`scope` `read`), or reads and writes the content of cards, pages, units, their comments and files (`write`): an operation says in its description whether a token is taken, and which. Every other operation answers a token with 403 and the reason `token_forbidden_endpoint`, the websocket too: what is of the account, of who is on what, of what is shared, and of an administrator is done by a person. A token that reads only is answered 403 with the reason `token_scope_insufficient` where an operation writes. A token sends at most 120 requests a minute, and the tokens that reach one organization 600 together; past that it is answered 429 with `Retry-After` and the reason `token_rate_limited`. It lasts as long as it was made for (90 days unless asked, at most 365, at most 90 where it reaches an organization that takes only sessions made through its provider), and ends with what ends its owner's sessions: a password changed, set or reset, the identity it was made through unlinked, the provider it was made through changed or removed, the account put out of use. An organization that takes only sessions made through its provider holds to its 90 days a token made before it did: older, the token is answered 401 there with the reason `token_expired_for_organization`.\n\nAn agent may instead speak the Model Context Protocol to `POST /api/v1/mcp` (`postMcp`), which takes a token and nothing else: its tools read and write as the operations above do, for the same token, with the same limits and refusals, and a token that reads only is told of no tool that writes.\n\n## Requests that change something\n\nEvery request whose method is not `GET`, `HEAD` or `OPTIONS` needs the header `X-Requested-With: XMLHttpRequest`, unless it has a bearer token, and is refused with 403 and the reason `csrf` without it. If it has an `Origin` header, the origin must be the server's own (or one the server was configured to accept); otherwise it is refused with 403 and the reason `foreign_origin`.\n\nA page should make these requests with `fetch` in its default mode, `cors`. The server sends its pages with `Referrer-Policy: no-referrer`, and under that policy a browser writes `Origin: null` on a changing request of any other mode (`same-origin`, `no-cors`, or a form the browser posts itself), which is refused as a foreign origin.\n\n## Answers\n\nAn operation answers 200 with a body, 201 with what it made, or 204 with no body. Every other status comes with a `Problem`, the problem details of RFC 9457, as `application/problem+json`: `type` names the kind of the problem and is the same for every problem of the kind, `title` is its name, `status` repeats the status and `detail` says what went wrong this time. `type` is `/problems/<name>` under the path the server is served at, the address of a page of text about the kind; `/problems` lists them, and so does `x-problem-types` of the schema `Problem`, as they are on a server at the root of its host (a server under a path has that path before each). `reason` tells apart causes a client must tell apart; a problem with a `reason` has the `type` of that name, written with hyphens, and any other the `type` of its status. `errors` lists what of the request was refused, each by a JSON Pointer into the body (`pointer`), the name of a parameter of the query or the path (`parameter`), or the name of a header (`header`). `limit` is the limit that was exceeded: bytes for a body that was too large (413), a count for too many of something. `instance` is the request, `urn:uuid:` and its `requestId`. A session that is missing or over is 401. What the user may not see is 404, as if it were not there; what they may see but not do is 403. A path that is no operation is 404 too, and a method an operation's path does not have is 405.\n\nA request without a session whose JSON body has more than 64 KiB is 413 before it is 401. A body larger than its route reads is 413 with the reason `request_too_large` and the `limit` in bytes.\n\nAny request may be answered 503 with the reason `database_busy`: the database did not take one of its statements in time (another write held the file, or no connection to it was to be had). That statement did nothing and may be taken a moment later. A request of one step may be sent again as it is; of one of several (`completeUpload`, `importArchive`) what was done before stays done, and sent again it is answered as its operation says.\n\nThe identifiers of users, workspaces, boards, blocks and categories are UUIDs, written lower-case with hyphens; a client takes every identifier as an opaque string. A `fileId` is no UUID: it is an unguessable name that ends in the file's extension. Times are milliseconds since the Unix epoch.\n\n## Lists\n\nEvery list comes in an order, and the description of each operation says which. Where it says nothing else, the order is that of creation, oldest first, and by identifier among what was created in the same millisecond.\n\n## The user's own space\n\nEvery account has a space of its own from the moment it is made, however it was made: an organization of the `kind` `personal` with the account as its only member and one workspace, which `getMyWorkspaces` lists with that `kind`. Its workspace is a workspace like another to the operations under `/w/{workspaceId}`: boards, wikis, files, search, the trash, export and import, and sharing by a public link (`setPublicLink`) work in it as anywhere. It has no name (a client calls it by the reader's language) and takes none.\n\nWhat it has not is other people, and anybody to administer it. Its identifier is 404 for every operation under `/org/{orgId}` (the organization and its settings, its members, its workspaces, joining one as an administrator, its audit log, its provider of sign-ins), for its owner as for anybody else, and no answer of those operations names it. Under its workspace these are 404, as for a workspace that is not there: `createInvitation`, `getInvitations`, `revokeInvitation`, `emailInvitation`, `setGuestInvitations`, `setWorkspaceRole`, `removeWorkspaceMember`, the operations on teams (`/w/{workspaceId}/teams` and what is under it) and on the teams of a board or a wiki (`/w/{workspaceId}/containers/{containerId}/teams`). It has no login page (`getLoginOptions`) and no sign-in through a provider starts for it. Nothing in it is moved to or from another organization but by export and import, and no reference reaches into it from outside or out of it. What changes in it is told to nobody else: the server's operator is posted no block of it (`block_change_webhooks`), and it is in no audit log anybody but its owner reads.\n\nAn account that was made by a sign-in through an organization's provider has no password (`hasPassword` of `getMe`), and until it has one its space is reached by any session of the account. It is given one by `setPassword`, so that its person reaches the space when they are no longer in that organization. Once the account has a password, the space takes only sessions that have shown it: one made with it (`login`), and one made through a provider that gave it since (`confirmPassword`). A provider is an organization's, and whoever holds it could make a session of the account. To a session made through a provider that has not given the password, the routes under the space's `/w/{workspaceId}` then answer 401 with the reason `password_sign_in_required`, `getMyWorkspaces` lists the space with `passwordRequired` true, `getMyMemberships` leaves its boards out, `getAccountDeletion` names it without what is in it, and the websocket follows nothing of it for such a session (`contracts/websocket.md`). The session stays and opens what it opened of the organizations.\n\nThere are two ways in from there. `confirmPassword` keeps the session: it gives the password once, and from then until it ends the session opens the space beside what it opened before, so that somebody whose organization takes only sessions made through its provider (`sso_required`) goes between that organization and the space without signing in again. Signing in with the password (`login`) opens the space too, in a new session, which such an organization then asks to sign in through its provider again. What a session confirmed opens the account's own space and nothing else: not what is another account's, and nothing of an organization that takes only sessions made through a provider other than the session's own. It goes with the session: a change of the password (`changePassword`, a reset, the operator's) ends the account's other sessions, as it always did, and what they confirmed with them. What is shared from the space by a public link is read without a session, and is not closed so.\n\nIt goes with its account: `getAccountDeletion` names it among `organizations` always, and while the account waits to be deleted it is closed with the account: what is shared from it by a public link answers 404 as a link that is not there, and answers again if the deletion is cancelled.\n\n## Bodies edited together\n\nWhile people edit a card's body together the server holds it as a Y document. What it refuses of an editor has the reason `update_refused`, `update_out_of_step`, `update_too_large`, `document_too_large` or `table_too_large` (`table_too_large` also comes from writing a body whole over HTTP when a table has more than 200 rows or more than 20 columns); `too_many_documents` and `document_unavailable` say that it cannot take the document for now. A write of a card's whole body here (a patch of the card or of blocks, a card stored again) first writes to the card what its editors typed: a `readAt` from before that is refused with 409, and if it cannot be written the write is refused with `document_unavailable`. The editors themselves speak to the server over the websocket, whose messages name the same reasons (`contracts/websocket.md`); `document_read_only`, `connection_too_slow`, `too_many_documents_joined`, `document_full`, `too_many_connections_joined` and `too_many_frames` come only there. The page of each kind says when it comes. `search_not_configured` comes from none of these operations: only from the reindex of the administration socket, on a server configured without a search server (a search there searches its database).\n\n## Request bodies\n\nA request schema lists the members a request is for. A member that is not required may be left out. `null` is a value only of a member whose schema allows it, and is then none; `null` for any other member is refused with 400, as a value of another type is. A member the schema marks as required is one the request cannot do without; where the server takes a missing one as empty instead of refusing the request, the result is that of the empty value (a login without a password is a failed login). A body with members the schema does not list is mostly not refused for them. The exceptions: `patchUserSettings`, `patchMe` and `createSubscription` refuse every member they do not know, `createBoard` and `createCategory` refuse an `id`, and `setPublicLink` refuses a `token`.",
+    "description": "The API of an fvoci server.\n\n## Signing in\n\n`login` answers with a `Set-Cookie` header that carries the session: the cookie `__Host-fvoci_session` where the server is reached over HTTPS, `fvoci_session` over plain HTTP. It is `HttpOnly`, so a page's scripts never see it, and a browser sends it by itself. A client that is no browser may send the cookie's value as `Authorization: Bearer <value>` instead. The operations under `/shared/{containerId}` need no session: they read a shared board with its `readToken`, and look at no session that comes along.\n\n## Personal API tokens\n\nA user makes a personal API token (`createApiToken`) for an agent, which sends it as `Authorization: Bearer fvoci_pat_...`, never in a cookie. A token reaches the workspaces it names, of those its owner works in (no guest's), and the owner's own space if it was given that, but never a diary. It reads (`scope` `read`), or reads and writes the content of cards, pages, units, their comments and files (`write`): an operation says in its description whether a token is taken, and which. Every other operation answers a token with 403 and the reason `token_forbidden_endpoint`, the websocket too: what is of the account, of who is on what, of what is shared, and of an administrator is done by a person. A token that reads only is answered 403 with the reason `token_scope_insufficient` where an operation writes. A token sends at most 120 requests a minute, and the tokens that reach one organization 600 together; past that it is answered 429 with `Retry-After` and the reason `token_rate_limited`. It lasts as long as it was made for (90 days unless asked, at most 365, at most 90 where it reaches an organization that takes only sessions made through its provider), and ends with what ends its owner's sessions: a password changed, set or reset, the identity it was made through unlinked, the provider it was made through changed or removed, the account put out of use. An organization that takes only sessions made through its provider holds to its 90 days a token made before it did: older, the token is answered 401 there with the reason `token_expired_for_organization`.\n\nAn agent may instead speak the Model Context Protocol to `POST /api/v1/mcp` (`postMcp`), which takes a token and nothing else: its tools read and write as the operations above do, for the same token, with the same limits and refusals, and a token that reads only is told of no tool that writes.\n\n## Requests that change something\n\nEvery request whose method is not `GET`, `HEAD` or `OPTIONS` needs the header `X-Requested-With: XMLHttpRequest`, unless it has a bearer token, and is refused with 403 and the reason `csrf` without it. If it has an `Origin` header, the origin must be the server's own (or one the server was configured to accept); otherwise it is refused with 403 and the reason `foreign_origin`.\n\nA page should make these requests with `fetch` in its default mode, `cors`. The server sends its pages with `Referrer-Policy: no-referrer`, and under that policy a browser writes `Origin: null` on a changing request of any other mode (`same-origin`, `no-cors`, or a form the browser posts itself), which is refused as a foreign origin.\n\n## Answers\n\nAn operation answers 200 with a body, 201 with what it made, or 204 with no body. Every other status comes with a `Problem`, the problem details of RFC 9457, as `application/problem+json`: `type` names the kind of the problem and is the same for every problem of the kind, `title` is its name, `status` repeats the status and `detail` says what went wrong this time. `type` is `/problems/<name>` under the path the server is served at, the address of a page of text about the kind; `/problems` lists them, and so does `x-problem-types` of the schema `Problem`, as they are on a server at the root of its host (a server under a path has that path before each). `reason` tells apart causes a client must tell apart; a problem with a `reason` has the `type` of that name, written with hyphens, and any other the `type` of its status. `errors` lists what of the request was refused, each by a JSON Pointer into the body (`pointer`), the name of a parameter of the query or the path (`parameter`), or the name of a header (`header`). `limit` is the limit that was exceeded: bytes for a body that was too large (413), a count for too many of something. `instance` is the request, `urn:uuid:` and its `requestId`. A session that is missing or over is 401. What the user may not see is 404, as if it were not there; what they may see but not do is 403. A path that is no operation is 404 too, and a method an operation's path does not have is 405.\n\nA request without a session whose JSON body has more than 64 KiB is 413 before it is 401. A body larger than its route reads is 413 with the reason `request_too_large` and the `limit` in bytes.\n\nAny request may be answered 503 with the reason `database_busy`: the database did not take one of its statements in time (another write held the file, or no connection to it was to be had). That statement did nothing and may be taken a moment later. A request of one step may be sent again as it is; of one of several (`completeUpload`, `importArchive`) what was done before stays done, and sent again it is answered as its operation says.\n\nThe identifiers of users, workspaces, boards, blocks and categories are UUIDs, written lower-case with hyphens; a client takes every identifier as an opaque string. A `fileId` is no UUID: it is an unguessable name that ends in the file's extension. Times are milliseconds since the Unix epoch.\n\n## Lists\n\nEvery list comes in an order, and the description of each operation says which. Where it says nothing else, the order is that of creation, oldest first, and by identifier among what was created in the same millisecond.\n\n## Cards of a board\n\nA board has at most 10000 cards that are no templates, sub-cards among them; those in the trash are not counted. Every write that would add one more (`createCard`, a template made a card, `duplicateCard`, the next card of a completed card that repeats, `batchRestoreCards`, `importArchive`) is refused with 400, the reason `too_many_cards` and the `limit`; a template is not counted. The board's manual order is the cards' own: each card has its place (`order`), which the server gives it (last, for a new card), and which only `moveViewCards`, `duplicateCard` and `revertCards` change. Cards are listed in it by `order` and identifier, and those without one after them, oldest first.\n\n## The user's own space\n\nEvery account has a space of its own from the moment it is made, however it was made: an organization of the `kind` `personal` with the account as its only member and one workspace, which `getMyWorkspaces` lists with that `kind`. Its workspace is a workspace like another to the operations under `/w/{workspaceId}`: boards, wikis, files, search, the trash, export and import, and sharing by a public link (`setPublicLink`) work in it as anywhere. It has no name (a client calls it by the reader's language) and takes none.\n\nWhat it has not is other people, and anybody to administer it. Its identifier is 404 for every operation under `/org/{orgId}` (the organization and its settings, its members, its workspaces, joining one as an administrator, its audit log, its provider of sign-ins), for its owner as for anybody else, and no answer of those operations names it. Under its workspace these are 404, as for a workspace that is not there: `createInvitation`, `getInvitations`, `revokeInvitation`, `emailInvitation`, `setGuestInvitations`, `setWorkspaceRole`, `removeWorkspaceMember`, the operations on teams (`/w/{workspaceId}/teams` and what is under it) and on the teams of a board or a wiki (`/w/{workspaceId}/containers/{containerId}/teams`). It has no login page (`getLoginOptions`) and no sign-in through a provider starts for it. Nothing in it is moved to or from another organization but by export and import, and no reference reaches into it from outside or out of it. What changes in it is told to nobody else: the server's operator is posted no block of it (`block_change_webhooks`), and it is in no audit log anybody but its owner reads.\n\nAn account that was made by a sign-in through an organization's provider has no password (`hasPassword` of `getMe`), and until it has one its space is reached by any session of the account. It is given one by `setPassword`, so that its person reaches the space when they are no longer in that organization. Once the account has a password, the space takes only sessions that have shown it: one made with it (`login`), and one made through a provider that gave it since (`confirmPassword`). A provider is an organization's, and whoever holds it could make a session of the account. To a session made through a provider that has not given the password, the routes under the space's `/w/{workspaceId}` then answer 401 with the reason `password_sign_in_required`, `getMyWorkspaces` lists the space with `passwordRequired` true, `getMyMemberships` leaves its boards out, `getAccountDeletion` names it without what is in it, and the websocket follows nothing of it for such a session (`contracts/websocket.md`). The session stays and opens what it opened of the organizations.\n\nThere are two ways in from there. `confirmPassword` keeps the session: it gives the password once, and from then until it ends the session opens the space beside what it opened before, so that somebody whose organization takes only sessions made through its provider (`sso_required`) goes between that organization and the space without signing in again. Signing in with the password (`login`) opens the space too, in a new session, which such an organization then asks to sign in through its provider again. What a session confirmed opens the account's own space and nothing else: not what is another account's, and nothing of an organization that takes only sessions made through a provider other than the session's own. It goes with the session: a change of the password (`changePassword`, a reset, the operator's) ends the account's other sessions, as it always did, and what they confirmed with them. What is shared from the space by a public link is read without a session, and is not closed so.\n\nIt goes with its account: `getAccountDeletion` names it among `organizations` always, and while the account waits to be deleted it is closed with the account: what is shared from it by a public link answers 404 as a link that is not there, and answers again if the deletion is cancelled.\n\n## Bodies edited together\n\nWhile people edit a card's body together the server holds it as a Y document. What it refuses of an editor has the reason `update_refused`, `update_out_of_step`, `update_too_large`, `document_too_large` or `table_too_large` (`table_too_large` also comes from writing a body whole over HTTP when a table has more than 200 rows or more than 20 columns); `too_many_documents` and `document_unavailable` say that it cannot take the document for now. A write of a card's whole body here (a patch of the card or of blocks, a card stored again) first writes to the card what its editors typed: a `readAt` from before that is refused with 409, and if it cannot be written the write is refused with `document_unavailable`. The editors themselves speak to the server over the websocket, whose messages name the same reasons (`contracts/websocket.md`); `document_read_only`, `connection_too_slow`, `too_many_documents_joined`, `document_full`, `too_many_connections_joined` and `too_many_frames` come only there. The page of each kind says when it comes. `search_not_configured` comes from none of these operations: only from the reindex of the administration socket, on a server configured without a search server (a search there searches its database).\n\n## Request bodies\n\nA request schema lists the members a request is for. A member that is not required may be left out. `null` is a value only of a member whose schema allows it, and is then none; `null` for any other member is refused with 400, as a value of another type is. A member the schema marks as required is one the request cannot do without; where the server takes a missing one as empty instead of refusing the request, the result is that of the empty value (a login without a password is a failed login). A body with members the schema does not list is mostly not refused for them. The exceptions: `patchUserSettings`, `patchMe` and `createSubscription` refuse every member they do not know, `createBoard` and `createCategory` refuse an `id`, and `setPublicLink` refuses a `token`.",
     "license": {
       "identifier": "MIT",
       "name": "MIT"
@@ -13044,7 +13194,7 @@
     },
     "/api/v1/shared/{containerId}/blocks": {
       "get": {
-        "description": "Live blocks of the board, read with its read token as `getSharedContainer` is: one\n(`blockId`), a page of the comments or the attachments right below a block\n(`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage`), or the\nboard's views (`type=view`). Any other request is refused (400), the sub-cards below\na card too: the link reads no more than that at once, and the cards, sub-cards among\nthem, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or\na course's token reads no blocks (404). No block names a\nuser: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in\na body, and so is each user that\nthe board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)\nname in a card's `fields.properties` and in the clauses of a view's `fields.filter`;\na list keeps its length, so how many people a card has still shows. A card's values\nof properties the board does not define are left out, and a view grouped by a person\nproperty keeps of `visibleGroups`, `hiddenGroups`, `collapsedGroups` and\n`groupCalculations` only the group of the cards without a value (`\"\"`). A reference\nin a body keeps its `id` if it names a card of this board, and has an empty one for\nanything else: of what is elsewhere in the workspace nothing is told, nor whether\nthere is anything. Oldest\nfirst; the blocks that one request made come in the order that request had them in.",
+        "description": "Live blocks of the board, read with its read token as `getSharedContainer` is: one\n(`blockId`), a page of the comments or the attachments right below a block\n(`parentId` with `type=comment` or `type=attachment`, and `page`, `perPage` of at\nmost 100: more is 400 with the `limit`), or the\nboard's views (`type=view`). Any other request is refused (400), the sub-cards below\na card too: the link reads no more than that at once, and the cards, sub-cards among\nthem, come a page at a time, without their bodies, from `getSharedCards`. A wiki's or\na course's token reads no blocks (404). No block names a\nuser: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in\na body, and so is each user that\nthe board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)\nname in a card's `fields.properties` and in the clauses of a view's `fields.filter`;\na list keeps its length, so how many people a card has still shows. A card's values\nof properties the board does not define are left out, and a view grouped by a person\nproperty keeps of `visibleGroups`, `hiddenGroups`, `collapsedGroups` and\n`groupCalculations` only the group of the cards without a value (`\"\"`). A reference\nin a body keeps its `id` if it names a card of this board, and has an empty one for\nanything else: of what is elsewhere in the workspace nothing is told, nor whether\nthere is anything. Oldest\nfirst; the blocks that one request made come in the order that request had them in.",
         "operationId": "getSharedBlocks",
         "parameters": [
           {
@@ -13145,6 +13295,64 @@
           {}
         ],
         "summary": "The blocks of a shared board",
+        "tags": [
+          "public-links"
+        ]
+      }
+    },
+    "/api/v1/shared/{containerId}/card-previews": {
+      "get": {
+        "description": "What `getBoardCardPreviews` gives of the board, read with its read token as\n`getSharedContainer` is; a wiki's or a course's token reads none (404). The text has\nno mentions in it, and the image `getSharedFile` gives. Oldest first, all of them at\nonce.",
+        "operationId": "getSharedCardPreviews",
+        "parameters": [
+          {
+            "description": "The identifier of the board, the wiki, the diary or the course.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The read token of the board, as `getPublicLink` answers it while the board's public link is enabled.",
+            "in": "query",
+            "name": "readToken",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CardPreviewEntry"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The previews of the board's cards."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "What a gallery shows of the cards of a shared board",
         "tags": [
           "public-links"
         ]
@@ -15110,7 +15318,7 @@
     },
     "/api/v1/w/{workspaceId}/ai/assist": {
       "post": {
-        "description": "Sends the title and the plain text of the body (mentions and references left out, up\nto 60,000 characters together) of a card of a board or a page of a wiki that the user\nreads, with what is asked (`action`, and `prompt`, the user's own words), to the\nprovider of the organization's assistant, and answers with its suggestion. Nothing of\nthe block is changed: the user takes the suggestion, or leaves it. A block of\nanother container, a block that is no card and no page, and anything of a diary are\nnot found (404), and nothing is sent; who may see a board but not read it is\nrefused (403). A guest of the workspace is not answered, as the workspace is not\nthere for them (404). Then the organization's settings are asked: the assistant turned off\nis 403 (`ai_disabled`), no key to use 503 (`ai_not_configured`), a key that does not\nopen 503 (`ai_key_unreadable`); then the hourly limits, 429 (`ai_rate_limited`) with\n`Retry-After`. A provider that does not take the request is 503 (`ai_unavailable`),\na model that declines is 409 (`ai_refused`).\n\nWith `Accept: text/event-stream` the answer streams as server-sent events: `delta`\nevents whose data is `{\"text\": …}`, the text that follows, then one `done` event\nwhose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its\nlength limit: a beginning, and no rewrite to put in place of the body). A comment\n(`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.\nA stream that breaks off ends with an `error`\nevent whose data is `{\"status\": …, \"reason\": …}` (`ai_unavailable`, `ai_refused`),\nand what came before it is not to be used. Otherwise the answer is the\n`AiAssistResult` as JSON, once it is whole.",
+        "description": "Sends the title and the plain text of the body (mentions and references left out, up\nto 60,000 characters together) of a card of a board or a page of a wiki that the user\nreads, with what is asked (`action`, and `prompt`, the user's own words), to the\nprovider of the organization's assistant, and answers with its suggestion. Nothing of\nthe block is changed: the user takes the suggestion, or leaves it. A guest of the\nworkspace is not answered, as the workspace is not there for them (404). A block of\nanother container, a block that is no card and no page, and anything of a diary are\nnot found (404), and nothing is sent; who may see a board but not read it is\nrefused (403). Then the organization's settings are asked: the assistant turned off\nis 403 (`ai_disabled`), no key to use 503 (`ai_not_configured`), a key that does not\nopen 503 (`ai_key_unreadable`). Then a body longer than the 60,000 characters the\nassistant is given is refused (400, at `blockId`, `too_long`) when it is to be\nrewritten whole (`improve`), as the rewrite of a cut document could not replace the\nbody; a summary or a list of it is answered. Then the hourly limits, 429\n(`ai_rate_limited`) with `Retry-After`. A provider that does not take the request is\n503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).\n\nWith `Accept: text/event-stream` the answer streams as server-sent events: `delta`\nevents whose data is `{\"text\": …}`, the text that follows, then one `done` event\nwhose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its\nlength limit: a beginning, and no rewrite to put in place of the body). A comment\n(`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.\nA stream that breaks off ends with an `error`\nevent whose data is `{\"status\": …, \"reason\": …}` (`ai_unavailable`, `ai_refused`),\nand what came before it is not to be used. Otherwise the answer is the\n`AiAssistResult` as JSON, once it is whole.",
         "operationId": "aiAssist",
         "parameters": [
           {
@@ -15574,6 +15782,62 @@
         "x-fvoci-api-token": "read"
       }
     },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/card-previews": {
+      "get": {
+        "description": "For whoever reads the board: of each card that is no template and whose body has an\nimage or text, what `getCards` with `preview=true` gives as its `preview` (the file of\nthe body's first image, which `getFile` gives, and the beginning of its text), and\nnothing else of the card. A card without either is left out. Oldest first, all of\nthem at once: read from what was worked out of each body when it was stored, without\nreading a body.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "getBoardCardPreviews",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CardPreviewEntry"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The previews of the board's cards."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "What a gallery shows of the cards of a board",
+        "tags": [
+          "cards"
+        ],
+        "x-fvoci-api-token": "read"
+      }
+    },
     "/api/v1/w/{workspaceId}/boards/{boardId}/cards": {
       "get": {
         "description": "One page of the board's cards, for the board's members. Oldest first; the pages cut\nthat order. With `preview=true` each card has its `preview` (the first image and the beginning of the\ntext of its body), which a list without it leaves out.\n\n`q`, `parentId`, `assigneeId`, `propertyId` with `propertyValue` and `updatedSince`\nchoose the cards the page is of, all of them that are sent; `sort` orders them\notherwise. With `compact=true` each card is given in short (`CompactCard`).\n\nA personal API token is taken, of either scope (`read` or `write`).",
@@ -15732,7 +15996,7 @@
         "x-fvoci-api-token": "read"
       },
       "post": {
-        "description": "The server chooses the identifier, the creator and the times. For editors.\n\n`parentId` places an ordinary card below another live, non-template card of the same\nboard, at most three levels deep (top-level = 1, child = 2, grandchild = 3); empty,\n`null`, or omitted makes a top-level card. Template cards (`isTemplate: true`) cannot\nhave a parent or sub-cards. Invalid parents or cycles answer 400 at `/parentId`\n(depth > 3 with reason `card_too_deep` and `limit: 3`).\n\n`recurrence` makes the card repeat, only on a board with a `doneWhen` and a\n`dueDatePropertyId`: elsewhere 400 at `/recurrence` with reason\n`recurrence_needs_board_rules`.\nA template keeps its recurrence and makes no next card.\n\nThe value of a card relation property (of the `type` `relation`) is `null` or a list\nof relation link objects (`{\"card\": \"<cardId>\", \"kind\": \"fs\" | \"ss\" | \"ff\" | \"sf\",\n\"lagDays\": -3650..=3650}`), naming other cards of the board, in the trash or not,\neach once (even if `kind` differs), at most 50 (a value over it from before may be\nwritten with fewer of its cards, not with another). `kind` defaults to `\"fs\"` and\n`lagDays` defaults to `0` when omitted, unknown fields and plain string arrays are\nrefused with 400, and stored links always include all three fields normalized. Any\nother refusal is 400 with the reason `relation_not_a_list`, `relation_to_itself`,\n`relation_repeated`, `relation_too_many` (with the `limit`), `relation_not_a_card`\n(a block of the board that is no card), `relation_cycle` (ordering dependencies form\na cycle on the board) or `relation_card_not_found`: no card of that\nidentifier on the board, which is also the answer for a card of another board. Every\nwrite of a card checks so (`createCard`, `patchCard`, `batchPatchCards`)\nthe values it changes, and does not ask again for a card that a value named before.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
+        "description": "The server chooses the identifier, the creator and the times. For editors.\n\n`parentId` places an ordinary card below another live, non-template card of the same\nboard, at most three levels deep (top-level = 1, child = 2, grandchild = 3); empty,\n`null`, or omitted makes a top-level card. Template cards (`isTemplate: true`) cannot\nhave a parent or sub-cards. Invalid parents or cycles answer 400 at `/parentId`\n(depth > 3 with reason `card_too_deep` and `limit: 3`).\n\n`recurrence` makes the card repeat, only on a board with a `doneWhen` and a\n`dueDatePropertyId`: elsewhere 400 at `/recurrence` with reason\n`recurrence_needs_board_rules`.\nA template keeps its recurrence and makes no next card.\n\nA board has at most 10000 cards that are no templates (sub-cards counted, those in\nthe trash not): one more is 400 with the reason `too_many_cards` and the `limit`, as\nis the completion of a card that repeats whose next card would be one more. A template\nis not counted, so a full board still takes one. A new card that comes without an\n`order` goes last in the board's manual order.\n\nThe value of a card relation property (of the `type` `relation`) is `null` or a list\nof relation link objects (`{\"card\": \"<cardId>\", \"kind\": \"fs\" | \"ss\" | \"ff\" | \"sf\",\n\"lagDays\": -3650..=3650}`), naming other cards of the board, in the trash or not,\neach once (even if `kind` differs), at most 50 (a value over it from before may be\nwritten with fewer of its cards, not with another). `kind` defaults to `\"fs\"` and\n`lagDays` defaults to `0` when omitted, unknown fields and plain string arrays are\nrefused with 400, and stored links always include all three fields normalized. Any\nother refusal is 400 with the reason `relation_not_a_list`, `relation_to_itself`,\n`relation_repeated`, `relation_too_many` (with the `limit`), `relation_not_a_card`\n(a block of the board that is no card), `relation_cycle` (ordering dependencies form\na cycle on the board) or `relation_card_not_found`: no card of that\nidentifier on the board, which is also the answer for a card of another board. Every\nwrite of a card checks so (`createCard`, `patchCard`, `batchPatchCards`)\nthe values it changes, and does not ask again for a card that a value named before.\n\nA personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.",
         "operationId": "createCard",
         "parameters": [
           {
@@ -15943,7 +16207,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/cards/batch-restore": {
       "post": {
-        "description": "Restores `1..=200` distinct deleted cards on `boardId` in one transaction and returns\nall restored cards (including restored sub-cards).",
+        "description": "Restores `1..=200` distinct deleted cards on `boardId` in one transaction and returns\nall restored cards (including restored sub-cards). Where the board would have more\nthan 10000 cards that are no templates, none comes back: 400 with the reason\n`too_many_cards` and the `limit`.",
         "operationId": "batchRestoreCards",
         "parameters": [
           {
@@ -15998,6 +16262,77 @@
           }
         },
         "summary": "Restore multiple deleted cards atomically",
+        "tags": [
+          "cards"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/cards/batch-revert": {
+      "post": {
+        "description": "What an undo of a change of several cards sends, in one request: each of `1..=200`\ndistinct cards of the board gets values back (`updatedProperties`), loses values\n(`deletedProperties`), takes a place in the board's order back (`order`, as the server\nmade it, `\"\"` for none), and, where the change completed a card that repeats, takes\nback the next card the server made then (`takeBackNext`), all or none in one\ntransaction under the board's lock.\n\nA card in the board's trash is passed over, as an undo passes over what was deleted\nsince; one that is no card of the board, or a template, is 400. A next card is taken\nback only where the card names it as `recurredTo` (400 otherwise): it goes to the\ntrash, with what is below it, and the card repeats again as `takeBackNext.recurrence`\nsays; one gone already leaves the card repeating again, and one that made a next card\nof its own since stays, with the card that made it, which then does not repeat\nagain. Values are checked as `patchCard` checks them, the Gantt dependencies too.\nMore cards are 400 with the `limit`. For the board's editors.",
+        "operationId": "revertCards",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "in": "query",
+            "name": "disableNotify",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardRevertBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevertedCards"
+                }
+              }
+            },
+            "description": "The cards as they were set back, and the next cards taken back."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Set cards back as they were",
         "tags": [
           "cards"
         ]
@@ -16803,7 +17138,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/cards/{cardId}/duplicate": {
       "post": {
-        "description": "Pre-copies referenced storage files under `loose_objects` marks and commits the\nduplicated card, sub-cards, attachment blocks, `files` records, and initial\n`body_versions` in a single database transaction. If any storage file copy fails, no\ncloned blocks or dangling `fileId` references are stored.",
+        "description": "Pre-copies referenced storage files under `loose_objects` marks and commits the\nduplicated card, sub-cards, attachment blocks, `files` records, and initial\n`body_versions` in a single database transaction. If any storage file copy fails, no\ncloned blocks or dangling `fileId` references are stored. The copy, and the copies of\nthe cards below it, come right after the card in the board's order (`Card.order`).\nWhere the board would have more than 10000 cards that are no templates, the copy is\n400 with the reason `too_many_cards` and the `limit`; a copy as a template is not\ncounted.",
         "operationId": "duplicateCard",
         "parameters": [
           {
@@ -17401,7 +17736,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/views/{viewId}/card-moves": {
       "post": {
-        "description": "Updates `cardOrder` on `viewId` and optionally assigns `groupValue` to\n`groupPropertyId` on `1..=200` distinct cards in a single database transaction,\nvalidating card property types/options and emitting assignee notifications.",
+        "description": "Places `1..=200` distinct cards, in the order they are named, right after\n`afterCardId` in the board's manual order (`Card.order`; `\"\"` at its start, none\nleaves every card where it is), and optionally assigns `groupValue` to\n`groupPropertyId` on each, in a single database transaction, validating card\nproperty types/options and emitting assignee notifications. The other cards of the\nboard keep their places unless the moved ones have no room between their new\nneighbours: then the board is numbered anew, and those that changed come back as\n`companionCards`. The view is not written: it only has to belong to the board.",
         "operationId": "moveViewCards",
         "parameters": [
           {
@@ -17460,7 +17795,7 @@
                 }
               }
             },
-            "description": "Updated view and modified cards."
+            "description": "The moved cards and the cards numbered anew."
           },
           "default": {
             "content": {

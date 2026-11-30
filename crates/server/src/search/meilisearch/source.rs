@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use fvoci_model::SearchKind;
 use fvoci_store::SearchDocument;
 use serde_json::{Value, json};
+use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use crate::search::document::digest;
 use crate::search::version::DocumentVersion;
@@ -19,6 +20,16 @@ const MOST_WORD_CHARS: usize = 1000;
 /// emoji, symbols or line breaks that lies between two of them, as it keeps a word.
 const MOST_GAP_CHARS: usize = 100;
 
+/// Whether `c` is of a word as a run of them is counted: a letter or a digit, a mark that
+/// combines with the one before it, or a joiner between two. A word of letters each with
+/// an accent of its own, or of emoji joined into one, is one word to Meilisearch, and is
+/// held to [`MOST_WORD_CHARS`] as one.
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric()
+        || c.general_category_group() == GeneralCategoryGroup::Mark
+        || matches!(c, '\u{200C}' | '\u{200D}')
+}
+
 /// The run of letters and digits, or of what is none, that a character is a part of.
 struct Run {
     word: bool,
@@ -28,7 +39,7 @@ struct Run {
 impl Run {
     /// Takes `c` as the next character: whether it is kept.
     fn keeps(&mut self, c: char) -> bool {
-        let word = c.is_alphanumeric();
+        let word = in_word(c);
         if word == self.word {
             self.len += 1;
         } else {
@@ -198,6 +209,26 @@ mod tests {
         assert_eq!(shortened(&korean), korean);
         let table = format!("| {} |\n|{}|", "항목", "-".repeat(MOST_GAP_CHARS - 5));
         assert_eq!(shortened(&table), table);
+    }
+
+    #[test]
+    fn letters_with_marks_or_joiners_between_them_are_one_word() {
+        for unit in ["e\u{0301}", "a\u{20DD}", "x\u{200D}", "x\u{200C}"] {
+            let text = format!("alpha {} omega", unit.repeat(MOST_WORD_CHARS));
+            let sent = shortened(&text).into_owned();
+            assert!(sent.starts_with("alpha "), "{unit:?}");
+            assert!(
+                sent.chars().count() <= "alpha ".len() + MOST_WORD_CHARS + " omega".len(),
+                "{unit:?}: the word is cut"
+            );
+            assert!(
+                sent.ends_with(" omega"),
+                "{unit:?}: the word after it is kept"
+            );
+        }
+        // A word of fewer is sent whole.
+        let short = "e\u{0301}".repeat(MOST_WORD_CHARS / 2);
+        assert_eq!(shortened(&short), short);
     }
 
     #[test]

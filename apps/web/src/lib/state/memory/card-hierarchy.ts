@@ -15,6 +15,7 @@ import { checkRelations } from './references.ts';
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
 import type { StoredBlock, StoredCard, World } from './world.ts';
+import { placeLast } from './card-places.ts';
 
 /** Maximum card nesting depth: top-level = 1, child = 2, grandchild = 3. */
 export const MAX_CARD_DEPTH = 3;
@@ -136,6 +137,7 @@ export function storeNewCard(
   checkRelations(world, board, block, undefined, 'properties');
   settleNewCard(board, block as StoredCard, draft.quiet ?? false);
   numberBlock(world, block);
+  placeLast(world, block);
   world.blocks.set(block.id, block);
   return block as StoredCard;
 }

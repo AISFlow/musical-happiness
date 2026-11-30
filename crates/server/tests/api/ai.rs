@@ -184,6 +184,17 @@ fn events_in(text: &str) -> Vec<(String, Value)> {
         .collect()
 }
 
+/// The text of the frame named `name`, once its blank line has come; `None` while the
+/// bytes stop before it, or do not hold it at all. Only whole frames are decoded: a
+/// chunk of the stream may end inside a Korean character or an `event:` line.
+fn frame_named<'b>(bytes: &'b [u8], name: &str) -> Option<&'b str> {
+    let at = bytes
+        .windows(name.len())
+        .position(|window| window == name.as_bytes())?;
+    let end = bytes[at..].windows(2).position(|pair| pair == b"\n\n")?;
+    std::str::from_utf8(&bytes[at..at + end + 2]).ok()
+}
+
 #[tokio::test]
 async fn a_card_and_a_page_are_answered_with_the_organizations_key_before_the_operators() {
     let fake = FakeAnthropic::start().await;
@@ -562,12 +573,18 @@ async fn a_reader_who_goes_away_closes_the_request_to_the_provider() {
         .await
         .expect("an answer");
     assert_eq!(streamed.status(), StatusCode::OK);
-    let mut text = String::new();
-    while !text.contains("event: delta") {
+    // The bytes are kept whole until the frame that names the first piece is complete:
+    // a chunk may end inside a Korean character or inside the `event:` line, and
+    // decoding each one alone would break both.
+    let mut bytes = Vec::new();
+    let frame = loop {
+        if let Some(frame) = frame_named(&bytes, "event: delta") {
+            break frame.to_owned();
+        }
         let chunk = streamed.chunk().await.expect("a chunk").expect("more");
-        text.push_str(&String::from_utf8_lossy(&chunk));
-    }
-    assert_eq!(events_in(&text)[0].1, json!({"text": DELTAS[0]}));
+        bytes.extend_from_slice(&chunk);
+    };
+    assert_eq!(events_in(&frame)[0].1, json!({"text": DELTAS[0]}));
     assert_eq!(fake.stalls_ended(), 0, "the provider is still asked");
     drop(streamed);
     let ended = tokio::time::timeout(Duration::from_secs(10), async {
@@ -788,6 +805,74 @@ async fn nothing_of_a_diary_is_ever_sent() {
     for sent in fake.requests() {
         assert!(!sent.body.to_string().contains("일기의 비밀"));
     }
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}
+
+#[tokio::test]
+async fn an_improve_of_a_card_too_long_to_hold_is_refused_without_taking_a_turn() {
+    let fake = FakeAnthropic::start().await;
+    let settings = AiSettings {
+        ai_requests_per_user_hour: 2,
+        ai_requests_per_org_hour: 5,
+        ..fake.settings()
+    };
+    let (ts, org_id) = server_with(settings).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+    let board: Value = admin
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({"title": "긴 글", "visibility": "private"}),
+        )
+        .await
+        .created_json();
+    let container = id_of(&board);
+    let long = "가".repeat(fvoci_model::AI_MAX_CONTEXT_CHARS + 100);
+    let card: Value = admin
+        .post(
+            &format!("{ROOT_WS}/boards/{container}/cards"),
+            &json!({"title": "긴 카드", "body": body_of(&long)}),
+        )
+        .await
+        .created_json();
+    let place = Place {
+        ws: ROOT_WS.to_owned(),
+        container,
+        block: id_of(&card),
+    };
+
+    // More refused `improve` requests than the per-user limit: each returns 400
+    // `application/problem+json` at `/blockId` (`too_long`), sends nothing to the
+    // provider, and consumes zero turns.
+    for refused in [
+        assist(admin, &place, "improve").await,
+        assist_streamed(admin, &place, "improve").await,
+        assist(admin, &place, "improve").await,
+    ] {
+        refused.check_bad_request();
+        assert_eq!(refused.header("content-type"), "application/problem+json");
+        let problem = refused.value();
+        let errors = problem["errors"].as_array().expect("errors list");
+        assert_eq!(errors.len(), 1, "{problem}");
+        assert_eq!(errors[0]["pointer"], "/blockId");
+        assert_eq!(errors[0]["reason"], "too_long");
+    }
+    assert_eq!(fake.count(), 0, "a refused rewrite sends nothing");
+
+    // Summarizing the same oversized card still works for the full per-user allowance.
+    for _ in 0..2 {
+        let answered: AiAssistResult = assist(admin, &place, "summarize").await.ok_json();
+        assert_eq!(answered.result, the_answer());
+    }
+    assert_eq!(fake.count(), 2);
+
+    // Only the real per-user limit triggers 429.
+    let limited = assist(admin, &place, "summarize").await;
+    limited.check_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(limited.error_reason(), "ai_rate_limited");
+    assert_eq!(fake.count(), 2);
+
     ts.stop().await.expect("the server stops");
     fake.stop();
 }

@@ -65,15 +65,18 @@ async fn handle_get_ai_status(InShared(ws): InShared) -> ApiResult {
 /// to 60,000 characters together) of a card of a board or a page of a wiki that the user
 /// reads, with what is asked (`action`, and `prompt`, the user's own words), to the
 /// provider of the organization's assistant, and answers with its suggestion. Nothing of
-/// the block is changed: the user takes the suggestion, or leaves it. A block of
+/// the block is changed: the user takes the suggestion, or leaves it. A guest of the
+/// workspace is not answered, as the workspace is not there for them (404). A block of
 /// another container, a block that is no card and no page, and anything of a diary are
 /// not found (404), and nothing is sent; who may see a board but not read it is
-/// refused (403). A guest of the workspace is not answered, as the workspace is not
-/// there for them (404). Then the organization's settings are asked: the assistant turned off
+/// refused (403). Then the organization's settings are asked: the assistant turned off
 /// is 403 (`ai_disabled`), no key to use 503 (`ai_not_configured`), a key that does not
-/// open 503 (`ai_key_unreadable`); then the hourly limits, 429 (`ai_rate_limited`) with
-/// `Retry-After`. A provider that does not take the request is 503 (`ai_unavailable`),
-/// a model that declines is 409 (`ai_refused`).
+/// open 503 (`ai_key_unreadable`). Then a body longer than the 60,000 characters the
+/// assistant is given is refused (400, at `blockId`, `too_long`) when it is to be
+/// rewritten whole (`improve`), as the rewrite of a cut document could not replace the
+/// body; a summary or a list of it is answered. Then the hourly limits, 429
+/// (`ai_rate_limited`) with `Retry-After`. A provider that does not take the request is
+/// 503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).
 ///
 /// With `Accept: text/event-stream` the answer streams as server-sent events: `delta`
 /// events whose data is `{"text": …}`, the text that follows, then one `done` event

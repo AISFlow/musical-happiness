@@ -534,10 +534,7 @@ fn target_block_workspace_sql(
     block_id: &str,
     container_id: Option<&str>,
 ) -> Sql {
-    let no_card_template = match scope.dialect() {
-        Dialect::Sqlite => "json_type(bl.fields, '$.isTemplate') IS NOT 'true'",
-        Dialect::Postgres => "(bl.fields->'isTemplate')::text IS DISTINCT FROM 'true'",
-    };
+    let no_card_template = scope.json_is_not_true("bl.fields", fvoci_model::TEMPLATE_FIELD);
     let mut sql = scope.sql(
         "SELECT t.id FROM blocks AS bl \
          JOIN containers AS b ON b.id = bl.container_id \
@@ -552,7 +549,7 @@ fn target_block_workspace_sql(
         .push_bind(" AND ((bl.type = ", BlockType::Card.as_str())
         .push_bind(" AND b.kind = ", ContainerKind::Board.as_str())
         .push(" AND ")
-        .push(no_card_template)
+        .push(&no_card_template)
         .push_bind(") OR (bl.type = ", BlockType::Unit.as_str())
         .push_bind(" AND b.kind = ", ContainerKind::Course.as_str())
         .push("))");

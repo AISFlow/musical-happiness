@@ -259,7 +259,7 @@
       icon: FileSpreadsheetIcon,
       separated: tools.length > 0,
       run: () => {
-        saveViewCsv(board, view, cards());
+        void saveViewCsv(board, view, cards());
       },
     };
     if (!cardHref || !canSaveViewIcs(board, view)) return [...tools, save];

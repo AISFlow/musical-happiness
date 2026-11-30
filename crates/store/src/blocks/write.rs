@@ -2,12 +2,15 @@
 
 use super::{
     BLOCK_COLUMNS, BODY_SUMMARY_COLUMNS, BODY_VERSION, Before, Block, BlockPatch, Body, BodyWrite,
-    HashSet, Id, NewBodyFiles, OptId, Param, Scope, Sql, StoreError, Telling, Written,
-    block_derived, body_versions, card_hierarchy, card_numbers, card_values, comment_versions,
-    containers, find_container_id, get_block, insert_block_at, insert_block_inner,
-    notification_noting,
+    CardRooms, HashSet, Id, NewBodyFiles, OptId, Param, Scope, Sql, StoreError, Telling, Written,
+    block_derived, body_versions, card_hierarchy, card_numbers, card_room, card_values,
+    comment_versions, containers, find_container_id, get_block, insert_block_among,
+    insert_block_inner, notification_noting,
 };
 
+/// Stores the change of `existing` to `block`. Where the change completes a card that
+/// repeats, its next card is stored on the board too, by another way than `rooms`, which
+/// then reads the board's room again.
 pub(super) async fn update_existing_block_row(
     scope: &mut Scope<'_>,
     existing: &Block,
@@ -15,6 +18,7 @@ pub(super) async fn update_existing_block_row(
     user_id: &str,
     now: i64,
     how: Written<'_>,
+    rooms: &mut CardRooms,
 ) -> Result<(), StoreError> {
     // Every change of a block moves its `updatedAt` on, also within one millisecond
     // and when the clock steps back: a writer that read the block before this
@@ -57,6 +61,7 @@ pub(super) async fn update_existing_block_row(
             scope, block, next, user_id,
         ))
         .await?;
+        rooms.forget(&block.container_id);
     }
     notification_noting::note_named(scope, block, Some(existing), user_id, how.telling).await
 }
@@ -131,6 +136,8 @@ pub(super) fn push_body(
     Ok(())
 }
 
+/// Stores `blocks` as [`crate::Store::insert_blocks`] describes, each as it is stored
+/// when the write ends, its place too.
 pub(crate) async fn insert_blocks(
     scope: &mut Scope<'_>,
     blocks: &mut [Block],
@@ -154,10 +161,11 @@ pub(crate) async fn insert_blocks(
     .await?;
     let now = scope.now_millis();
     let mut named = Vec::new();
+    let mut rooms = CardRooms::default();
     for index in parents_first(blocks) {
         let block = &mut blocks[index];
         named.extend(
-            insert_block_at(
+            insert_block_among(
                 scope,
                 block,
                 user_id,
@@ -167,10 +175,13 @@ pub(crate) async fn insert_blocks(
                     body_write: BodyWrite::Whole,
                     telling,
                 },
+                &mut rooms,
             )
             .await?,
         );
     }
+    // A card added after others of the write may have numbered them anew.
+    card_room::refresh_renumbered(scope, blocks).await?;
     card_values::check_named_cards(scope, &named).await
 }
 
@@ -220,6 +231,24 @@ pub(crate) async fn patch_block(
     body_write: BodyWrite<'_>,
     telling: Telling,
 ) -> Result<Block, StoreError> {
+    let (block, named) =
+        patch_block_naming(scope, block_id, patch, user_id, body_write, telling).await?;
+    card_values::check_named_cards(scope, &named).await?;
+    Ok(block)
+}
+
+/// Applies a patch to a block as [`patch_block`] does, and returns with it the cards its
+/// relation values newly name, unchecked: a write of several cards checks them once
+/// every card is written ([`card_values::check_named_cards`]), so that a Gantt
+/// dependency turned around by two of its cards closes no cycle between the two.
+pub(crate) async fn patch_block_naming(
+    scope: &mut Scope<'_>,
+    block_id: &str,
+    patch: &BlockPatch,
+    user_id: &str,
+    body_write: BodyWrite<'_>,
+    telling: Telling,
+) -> Result<(Block, Vec<card_values::NamedCards>), StoreError> {
     let container_id = find_container_id(scope, block_id)
         .await?
         .ok_or_else(|| StoreError::not_found(format_args!("block ID={block_id}")))?;
@@ -260,8 +289,8 @@ pub(crate) async fn patch_block(
         None,
         how,
         Some((kind, existing)),
+        &mut CardRooms::default(),
     )
     .await?;
-    card_values::check_named_cards(scope, &named).await?;
-    Ok(block)
+    Ok((block, named))
 }

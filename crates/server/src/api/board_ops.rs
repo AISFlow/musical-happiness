@@ -4,8 +4,8 @@
 use axum::body::Bytes;
 use axum::extract::Path;
 use fvoci_model::{
-    Card, CardBatchIds, CardBatchPatch, CardMovesRequest, CardMovesResult, MAX_CARD_BATCH,
-    RestoredCards,
+    Card, CardBatchIds, CardBatchPatch, CardMovesRequest, CardMovesResult, CardRevertBatch,
+    MAX_CARD_BATCH, RestoredCards, RevertedCards,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -20,7 +20,7 @@ use super::{ApiResult, BLOCK_FIELDS, created, decode_object, json_response, no_c
 use super::{Delegated, Write};
 use crate::app::{
     App, ChangeNotification, DELETE_CARDS_DENIED, MOVE_CARDS_DENIED, PATCH_CARDS_DENIED,
-    RESTORE_CARDS_DENIED, Reached,
+    RESTORE_CARDS_DENIED, REVERT_CARDS_DENIED, Reached,
 };
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -32,6 +32,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_batch_patch_cards))
         .routes(routes!(handle_batch_delete_cards))
         .routes(routes!(handle_batch_restore_cards))
+        .routes(routes!(handle_revert_cards))
 }
 
 /// Duplicate a card atomically
@@ -39,7 +40,11 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// Pre-copies referenced storage files under `loose_objects` marks and commits the
 /// duplicated card, sub-cards, attachment blocks, `files` records, and initial
 /// `body_versions` in a single database transaction. If any storage file copy fails, no
-/// cloned blocks or dangling `fileId` references are stored.
+/// cloned blocks or dangling `fileId` references are stored. The copy, and the copies of
+/// the cards below it, come right after the card in the board's order (`Card.order`).
+/// Where the board would have more than 10000 cards that are no templates, the copy is
+/// 400 with the reason `too_many_cards` and the `limit`; a copy as a template is not
+/// counted.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/boards/{boardId}/cards/{cardId}/duplicate",
@@ -63,9 +68,14 @@ async fn handle_duplicate_card(
 
 /// Move one or more cards within a board view
 ///
-/// Updates `cardOrder` on `viewId` and optionally assigns `groupValue` to
-/// `groupPropertyId` on `1..=200` distinct cards in a single database transaction,
-/// validating card property types/options and emitting assignee notifications.
+/// Places `1..=200` distinct cards, in the order they are named, right after
+/// `afterCardId` in the board's manual order (`Card.order`; `""` at its start, none
+/// leaves every card where it is), and optionally assigns `groupValue` to
+/// `groupPropertyId` on each, in a single database transaction, validating card
+/// property types/options and emitting assignee notifications. The other cards of the
+/// board keep their places unless the moved ones have no room between their new
+/// neighbours: then the board is numbered anew, and those that changed come back as
+/// `companionCards`. The view is not written: it only has to belong to the board.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/boards/{boardId}/views/{viewId}/card-moves",
@@ -73,7 +83,7 @@ async fn handle_duplicate_card(
     tag = tag::CARDS,
     params(MemberWorkspaceId, BoardId, ViewId, DisableNotify),
     request_body = CardMovesRequest,
-    responses((status = 200, description = "Updated view and modified cards.", body = CardMovesResult)),
+    responses((status = 200, description = "The moved cards and the cards numbered anew.", body = CardMovesResult)),
 )]
 async fn handle_move_view_cards(
     ws: InWorkspace,
@@ -216,7 +226,9 @@ async fn handle_batch_delete_cards(
 /// Restore multiple deleted cards atomically
 ///
 /// Restores `1..=200` distinct deleted cards on `boardId` in one transaction and returns
-/// all restored cards (including restored sub-cards).
+/// all restored cards (including restored sub-cards). Where the board would have more
+/// than 10000 cards that are no templates, none comes back: 400 with the reason
+/// `too_many_cards` and the `limit`.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/boards/{boardId}/cards/batch-restore",
@@ -237,4 +249,55 @@ async fn handle_batch_restore_cards(
     let batch: CardBatchIds = decode_object(&body)?;
     let restored = ws.app.batch_restore_cards(&on, &batch.card_ids).await?;
     Ok(json_response(&restored))
+}
+
+/// Set cards back as they were
+///
+/// What an undo of a change of several cards sends, in one request: each of `1..=200`
+/// distinct cards of the board gets values back (`updatedProperties`), loses values
+/// (`deletedProperties`), takes a place in the board's order back (`order`, as the server
+/// made it, `""` for none), and, where the change completed a card that repeats, takes
+/// back the next card the server made then (`takeBackNext`), all or none in one
+/// transaction under the board's lock.
+///
+/// A card in the board's trash is passed over, as an undo passes over what was deleted
+/// since; one that is no card of the board, or a template, is 400. A next card is taken
+/// back only where the card names it as `recurredTo` (400 otherwise): it goes to the
+/// trash, with what is below it, and the card repeats again as `takeBackNext.recurrence`
+/// says; one gone already leaves the card repeating again, and one that made a next card
+/// of its own since stays, with the card that made it, which then does not repeat
+/// again. Values are checked as `patchCard` checks them, the Gantt dependencies too.
+/// More cards are 400 with the `limit`. For the board's editors.
+#[utoipa::path(
+    post,
+    path = "/w/{workspaceId}/boards/{boardId}/cards/batch-revert",
+    operation_id = "revertCards",
+    tag = tag::CARDS,
+    params(MemberWorkspaceId, BoardId, DisableNotify),
+    request_body = CardRevertBatch,
+    responses((status = 200, description = "The cards as they were set back, and the next cards taken back.", body = RevertedCards)),
+)]
+async fn handle_revert_cards(
+    ws: InWorkspace,
+    Path((_, board_id)): Path<(String, String)>,
+    QueryParams(query): QueryParams<DisableNotifyQuery>,
+    body: Bytes,
+) -> ApiResult {
+    let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
+    // Asked before the body is read, as every route asks.
+    on.require(ContainerPermission::ManageCards, REVERT_CARDS_DENIED)?;
+    let batch: CardRevertBatch = decode_object(&body)?;
+    if batch.cards.len() > MAX_CARD_BATCH {
+        return Err(AppError::bad_request(format_args!(
+            "at most {MAX_CARD_BATCH} cards are set back at once"
+        ))
+        .with_field("cards")
+        .with_limit(u64::try_from(MAX_CARD_BATCH).unwrap_or(u64::MAX)));
+    }
+    batch.check_request()?;
+    let reverted = ws
+        .app
+        .revert_cards(&on, &batch, query.notification())
+        .await?;
+    Ok(json_response(&reverted))
 }

@@ -20,7 +20,9 @@ pub(super) async fn exercise(case: &mut Case) {
         .run(
             "createCard",
             at,
-            json!({"title": format!("{} shared card", case.label)}),
+            // A text, so that the card has a preview.
+            json!({"title": format!("{} shared card", case.label), "body": {"type": "doc",
+                "content": [{"type": "paragraph", "content": [{"type": "text", "text": "seen"}]}]}}),
         )
         .await
         .value();
@@ -34,6 +36,7 @@ pub(super) async fn exercise(case: &mut Case) {
         ("getSharedContainer", &board),
         ("getSharedBlocks", &card),
         ("getSharedCards", &card),
+        ("getSharedCardPreviews", &card),
     ] {
         let mut request = super::with_query(case.request(operation, at), "readToken", token);
         if operation == "getSharedBlocks" {

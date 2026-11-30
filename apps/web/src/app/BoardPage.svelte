@@ -34,6 +34,7 @@
     boardPresence,
     newCardMaker,
     referenceTitles,
+    newCardDraft,
     whileHere,
     type Workspace,
   } from '$lib/state/index.ts';
@@ -193,7 +194,9 @@
       board.board.cardProperties,
       workspace.me?.id,
     );
-    const card = await whileHere(board, () => board.createCard({ properties }));
+    const card = await whileHere(board, async () =>
+      board.createCard(await newCardDraft(board, view, properties)),
+    );
     if (card) openCard(card.id);
   }
 </script>

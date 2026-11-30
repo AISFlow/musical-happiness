@@ -220,7 +220,7 @@ fn value_of(answer: &Value) -> Option<String> {
 /// A page of Prometheus's API, from the host, as JSON.
 fn get(port: u16, path: &str) -> Result<Value> {
     let url = format!("http://127.0.0.1:{port}{path}");
-    let answer = capture("curl", &["-s", "--max-time", "5", &url])?;
+    let answer = super::super::curl(&["-s", "--max-time", "5", &url])?;
     ensure!(answer.succeeded, "curl {url} failed: {}", answer.error);
     serde_json::from_str(&answer.output)
         .with_context(|| format!("{url} answered no JSON: {}", answer.output))
