@@ -1,8 +1,8 @@
 /**
  * Caret preservation across editor replacement (`features/card/caret-keeper.ts`):
- * verifies that synchronous WebKit `blur` during DOM detachment does not wipe
- * `held`, and that `destroy` flushes a pending `requestAnimationFrame` caret
- * sample before teardown.
+ * verifies deferred `ready` placement when an editor mounts read-only during
+ * `'receiving'`, synchronous WebKit `blur` flushing on `setEditable(false)`
+ * before `requestAnimationFrame`, and pre-destroy flushing before DOM detach.
  */
 import type { Editor } from '@tiptap/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ interface FakeEditorControl {
   readonly dom: HTMLDivElement;
   readonly selectedPos: () => number | undefined;
   readonly focusCalls: () => number;
+  setSelectionHead: (head: number) => void;
   setFocused: (focused: boolean) => void;
   setEditable: (editable: boolean) => void;
   emit: (event: 'focus' | 'selectionUpdate' | 'blur' | 'destroy') => void;
@@ -22,14 +23,22 @@ interface FakeEditorControl {
 function fakeEditor(caretPoint = { left: 142, top: 210, bottom: 230 }): FakeEditorControl {
   const dom = document.createElement('div');
   document.body.appendChild(dom);
-  dom.getBoundingClientRect = () => new DOMRect(100, 200, 400, 120);
+  dom.getBoundingClientRect = () =>
+    dom.isConnected ? new DOMRect(100, 200, 400, 120) : new DOMRect(0, 0, 0, 0);
 
   const listeners = new Map<string, (() => void)[]>();
   let focused = false;
   let editable = true;
   let destroyed = false;
+  let head = 6;
   let selected: number | undefined;
   let focusedCount = 0;
+
+  const selection = {
+    get head() {
+      return head;
+    },
+  };
 
   const editor = {
     get isFocused() {
@@ -42,14 +51,19 @@ function fakeEditor(caretPoint = { left: 142, top: 210, bottom: 230 }): FakeEdit
       return destroyed;
     },
     state: {
-      selection: { head: 6 },
+      selection,
       doc: {
         resolve: () => ({ parent: { inlineContent: true } }),
       },
     },
     view: {
       dom,
-      coordsAtPos: () => caretPoint,
+      coordsAtPos: (pos: number) =>
+        !dom.isConnected
+          ? { left: 0, top: 0, bottom: 0 }
+          : pos === 6
+            ? caretPoint
+            : { left: 100, top: 210, bottom: 230 },
       posAtCoords: ({ left, top }: { left: number; top: number }) =>
         Math.round(left) === caretPoint.left &&
         Math.round(top) === (caretPoint.top + caretPoint.bottom) / 2
@@ -62,6 +76,7 @@ function fakeEditor(caretPoint = { left: 142, top: 210, bottom: 230 }): FakeEdit
     },
     commands: {
       setTextSelection: (pos: number) => {
+        head = pos;
         selected = pos;
         return true;
       },
@@ -79,6 +94,9 @@ function fakeEditor(caretPoint = { left: 142, top: 210, bottom: 230 }): FakeEdit
     dom,
     selectedPos: () => selected,
     focusCalls: () => focusedCount,
+    setSelectionHead: (next) => {
+      head = next;
+    },
     setFocused: (next) => {
       focused = next;
     },
@@ -94,6 +112,7 @@ function fakeEditor(caretPoint = { left: 142, top: 210, bottom: 230 }): FakeEdit
 
 afterEach(() => {
   document.body.innerHTML = '';
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -152,6 +171,159 @@ describe('keepCaret across editor replacement', () => {
     first.emit('destroy');
     first.emit('blur');
     expect(cancelSpy).toHaveBeenCalledWith(7);
+
+    const second = fakeEditor();
+    keeper.take(second.editor, true);
+    expect(second.selectedPos()).toBe(6);
+    expect(second.focusCalls()).toBe(1);
+  });
+
+  it('defers placement across take(newEditor, false) during receiving and places once on ready(newEditor, true)', () => {
+    let queuedFrame: FrameRequestCallback | undefined;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      queuedFrame = cb;
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    const keeper = keepCaret();
+    const first = fakeEditor();
+    keeper.take(first.editor, true);
+
+    first.setFocused(true);
+    first.emit('focus');
+    queuedFrame?.(16);
+    keeper.leave(first.editor);
+    first.dom.remove();
+    first.setFocused(false);
+    first.emit('blur');
+    first.emit('destroy');
+
+    // Replacement mounts while `room.status === 'receiving'` (`writable === false`).
+    const second = fakeEditor();
+    second.setEditable(false);
+    keeper.take(second.editor, false);
+    keeper.ready(second.editor, false);
+    expect(second.selectedPos()).toBeUndefined();
+    expect(second.focusCalls()).toBe(0);
+
+    // `room.status` turns `'joined'` (`writable === true`): places at `before` and focuses once.
+    second.setEditable(true);
+    keeper.ready(second.editor, true);
+    expect(second.selectedPos()).toBe(6);
+    expect(second.focusCalls()).toBe(1);
+
+    // Subsequent `ready(second, true)` calls do not re-place or re-focus.
+    keeper.ready(second.editor, true);
+    expect(second.focusCalls()).toBe(1);
+  });
+
+  it('respects PRESS_KEPT when a read-only tap waits through take(editor, false) until ready(editor, true)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+
+    const keeper = keepCaret();
+    const view = document.createElement('div');
+    document.body.appendChild(view);
+    view.getBoundingClientRect = () => new DOMRect(100, 200, 400, 120);
+    const detach = keeper.watch(view);
+
+    view.dispatchEvent(
+      new PointerEvent('pointerdown', { clientX: 142, clientY: 220, bubbles: true }),
+    );
+    view.dispatchEvent(
+      new PointerEvent('pointerup', { clientX: 142, clientY: 220, bubbles: true }),
+    );
+    detach();
+
+    const withinWindow = fakeEditor();
+    keeper.take(withinWindow.editor, false);
+    vi.advanceTimersByTime(4900);
+    keeper.ready(withinWindow.editor, true);
+    expect(withinWindow.selectedPos()).toBe(6);
+    expect(withinWindow.focusCalls()).toBe(1);
+
+    // Expired tap (> 5000ms) is ignored when `ready` eventually flips to true.
+    const keeperExpired = keepCaret();
+    const detachExpired = keeperExpired.watch(view);
+    view.dispatchEvent(
+      new PointerEvent('pointerdown', { clientX: 142, clientY: 220, bubbles: true }),
+    );
+    view.dispatchEvent(
+      new PointerEvent('pointerup', { clientX: 142, clientY: 220, bubbles: true }),
+    );
+    detachExpired();
+
+    const expired = fakeEditor();
+    keeperExpired.take(expired.editor, false);
+    vi.advanceTimersByTime(5001);
+    keeperExpired.ready(expired.editor, true);
+    expect(expired.selectedPos()).toBeUndefined();
+    expect(expired.focusCalls()).toBe(0);
+  });
+
+  it('flushes caretOf(editor) into held when setEditable(false) fires blur before requestAnimationFrame runs', () => {
+    let queuedFrame: FrameRequestCallback | undefined;
+    const cancelSpy = vi.fn();
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      queuedFrame = cb;
+      return 11;
+    });
+    vi.stubGlobal('cancelAnimationFrame', cancelSpy);
+
+    const keeper = keepCaret();
+    const first = fakeEditor();
+    keeper.take(first.editor, true);
+
+    // Reader focuses at start (pos 1) and types to pos 6 before the queued animation frame fires.
+    first.setSelectionHead(1);
+    first.setFocused(true);
+    first.emit('focus');
+    first.setSelectionHead(6);
+    first.emit('selectionUpdate');
+
+    // `room.status` turns `'receiving'` -> `editor.setEditable(false)` blurs on WebKit before rAF.
+    first.setEditable(false);
+    first.setFocused(false);
+    first.emit('blur');
+    expect(cancelSpy).toHaveBeenCalledWith(11);
+
+    // Even if a stale frame callback were invoked later while unfocused, `held` was already flushed.
+    queuedFrame?.(16);
+
+    first.dom.remove();
+    first.emit('destroy');
+
+    const second = fakeEditor();
+    keeper.take(second.editor, true);
+    expect(second.selectedPos()).toBe(6);
+    expect(second.focusCalls()).toBe(1);
+  });
+
+  it('captures a pending animation-frame caret sample via pre-destroy flush before view.dom detaches', () => {
+    const cancelSpy = vi.fn();
+    vi.stubGlobal('requestAnimationFrame', () => 19);
+    vi.stubGlobal('cancelAnimationFrame', cancelSpy);
+
+    const keeper = keepCaret();
+    const first = fakeEditor();
+    const flushFirst = keeper.take(first.editor, true);
+
+    first.setFocused(true);
+    first.emit('focus');
+    first.emit('selectionUpdate');
+
+    // Pre-destroy flush (`keeper.leave` / cleanup from `take`) runs while `view.dom` is still connected,
+    // before Svelte removes the `{#key doc}` block DOM and before `editor.destroy()` runs.
+    keeper.leave(first.editor);
+    flushFirst();
+    expect(cancelSpy).toHaveBeenCalledWith(19);
+
+    // Now DOM detaches (zeroing rects) and Tiptap destroys the editor.
+    first.dom.remove();
+    first.setFocused(false);
+    first.emit('blur');
+    first.emit('destroy');
 
     const second = fakeEditor();
     keeper.take(second.editor, true);
