@@ -63,11 +63,12 @@
   const untitled = $derived(m['KanbanCard.untitled']());
   const properties = $derived(board.board?.cardProperties ?? []);
   const statusProp = $derived(board.statusProperty);
+  const doneWhen = $derived(board.board?.doneWhen);
 
   const hierarchy = $derived(board.hierarchy);
   const children = $derived(directChildrenOf(card.id, hierarchy.childrenMap));
   const progress = $derived(
-    subcardProgress(card.id, hierarchy.childrenMap, properties, statusProp),
+    subcardProgress(card.id, hierarchy.childrenMap, properties, statusProp, doneWhen),
   );
   const canAdd = $derived(editable && canAddSubcard(card.id, hierarchy.byId));
   const visible = $derived(children.length > 0 || canAdd);
@@ -212,9 +213,15 @@
       <ul class="flex flex-col gap-1.5" data-testid="subcards-list">
         {#each children as child (child.id)}
           {@const childTitle = child.title || untitled}
-          {@const done = isCardCompleted(child, properties, statusProp)}
+          {@const done = isCardCompleted(child, properties, statusProp, doneWhen)}
           {@const statusOpt = statusOptionOf(child, statusProp)}
-          {@const nested = subcardProgress(child.id, hierarchy.childrenMap, properties, statusProp)}
+          {@const nested = subcardProgress(
+            child.id,
+            hierarchy.childrenMap,
+            properties,
+            statusProp,
+            doneWhen,
+          )}
           <li
             data-subcard={child.id}
             data-completed={done ? '' : undefined}

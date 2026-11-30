@@ -27,7 +27,7 @@
   import { pane } from '$lib/layout/room.svelte.ts';
   import { moveItems, type ListOrder } from '$lib/logic/drop-target.ts';
   import type { BoardGroup } from '$lib/logic/group.ts';
-  import { whileHere, type CardDrop } from '$lib/state/index.ts';
+  import { newCardDraft, whileHere, type CardDrop } from '$lib/state/index.ts';
 
   import BulkBar from '../BulkBar.svelte';
   import { BULK_ROOM } from '../bulk-bar.ts';
@@ -172,8 +172,18 @@
 
   async function addCard(optionId: string): Promise<void> {
     if (!board.board || !groupBy) return;
-    const properties = propertiesForColumn(board.board, view, groupBy.id, optionId);
-    const card = await whileHere(board, () => board.createCard({ properties }));
+    const properties = propertiesForColumn(
+      board.board,
+      view,
+      groupBy.id,
+      optionId,
+      board.workspace.me?.id,
+    );
+    // The column's value, `''` for the column without one, comes over the default template's.
+    const column = { ...properties, [groupBy.id]: optionId };
+    const card = await whileHere(board, async () =>
+      board.createCard(await newCardDraft(board, view, column)),
+    );
     if (card) onOpenCard(card.id);
   }
 

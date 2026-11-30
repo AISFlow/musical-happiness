@@ -36,7 +36,7 @@
   import { BULK_ROOM } from '../bulk-bar.ts';
   import type { ViewProps } from '../props.ts';
   import { activationOf, Selection } from '../selection.svelte.ts';
-  import { whileHere } from '$lib/state/index.ts';
+  import { newCardDraft, whileHere } from '$lib/state/index.ts';
 
   let { board, view, cards, cardHref, onOpenCard }: ViewProps = $props();
 
@@ -81,8 +81,11 @@
     const properties = propertiesThatMeetFilterGroup(
       view.fields.filter,
       board.board.cardProperties,
+      board.workspace.me?.id,
     );
-    const card = await whileHere(board, () => board.createCard({ properties }));
+    const card = await whileHere(board, async () =>
+      board.createCard(await newCardDraft(board, view, properties)),
+    );
     if (card) onOpenCard(card.id);
   }
 
