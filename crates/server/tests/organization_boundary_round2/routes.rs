@@ -691,6 +691,16 @@ pub(super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "/boards/{boardId}/cards/batch-patch",
         "batchPatchCards",
     ),
+    (
+        "POST",
+        "/boards/{boardId}/cards/batch-revert",
+        "revertCards",
+    ),
+    (
+        "GET",
+        "/boards/{boardId}/card-previews",
+        "getBoardCardPreviews",
+    ),
     ("GET", "/boards/{boardId}/views", "getBoardViews"),
     ("GET", "/boards/{boardId}/views/{viewId}", "getBoardView"),
     (
@@ -1469,6 +1479,7 @@ pub(super) async fn compare_resource_routes(
                 "batchPatchCards" => {
                     json!({"cardIds": [block(absent)], "updatedProperties": {}})
                 }
+                "revertCards" => json!({"cards": [{"cardId": block(absent)}]}),
                 "createCardAttachment" => json!({"fileId": "missing-file"}),
                 "copyContainerToWorkspace" => json!({"targetWorkspaceId": workspace}),
                 "createUnit" => json!({"title": "new unit"}),
