@@ -401,7 +401,9 @@ async fn time_entries_do_not_leak_via_export_search_audit_webhooks_or_ws() {
             .await
             .expect("subscribe");
     }
-    acknowledged(&th, &mut ws, &["workspaceSubscribed", "blocksSubscribed"]).await;
+    // Only the workspace's subscription is acknowledged: a block subscription is
+    // answered only for a shared board's read token, which a member's has not.
+    acknowledged(&th, &mut ws, &["workspaceSubscribed"]).await;
 
     let secret_token = "xyzzy_unique_time_secret_98765";
     let manual_id = exercise_all_time_mutations(&th.client, &card_id, secret_token).await;
@@ -423,9 +425,9 @@ async fn time_entries_do_not_leak_via_export_search_audit_webhooks_or_ws() {
     th.teardown().await;
 }
 
-/// Waits until the socket has heard the acknowledgement of each subscription. They
-/// may come before the Pong of [`crate::common::carried_out`] or after it, so that a frame
-/// heard later is a time operation's only when both are in.
+/// Waits until the socket has heard each acknowledgement of `kinds`. One may come
+/// before the Pong of [`crate::common::carried_out`] or after it, so that a frame heard
+/// later is a time operation's only when all are in.
 async fn acknowledged(th: &TestServer, ws: &mut crate::common::WebSocket, kinds: &[&str]) {
     let mut waiting = kinds.to_vec();
     let hear = |waiting: &mut Vec<&str>, frame: &Message| {
