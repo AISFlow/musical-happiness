@@ -19,8 +19,8 @@ const MEETINGS_LOOKAHEAD_MILLIS: i64 = 48 * 60 * 60 * 1_000;
 
 impl App {
     /// Returns the `'Today'` hub summary for `user_id` inside `workspace_id`, evaluated
-    /// on an organization-scoped handle, of the day it is in the zone
-    /// [`App::user_time_zone`] gives for `device`.
+    /// on an organization-scoped handle, of the day it is in the caller's time zone as
+    /// [`App::user_today`] reads it for `device`.
     ///
     /// # Errors
     ///
@@ -78,8 +78,8 @@ impl App {
     }
 
     /// Returns the account-wide `'Today'` hub summary across every workspace `session`
-    /// currently opens, of the day it is in the zone [`App::user_time_zone`] gives for
-    /// `device`, reporting `locked_workspace_count` for workspaces excluded by
+    /// currently opens, of the day it is in the caller's time zone as [`App::user_today`]
+    /// reads it for `device`, reporting `locked_workspace_count` for workspaces excluded by
     /// unfulfilled SSO or personal-space password requirements.
     ///
     /// # Errors

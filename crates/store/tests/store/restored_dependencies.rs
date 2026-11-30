@@ -171,18 +171,20 @@ async fn a_card_that_would_close_a_dependency_cycle_stays_in_the_trash() {
 
     // A card that names no card before it is in no cycle, however many name it: it
     // comes back alone and in a batch, where the check passes the relation by.
-    let e = card(&test, &board_id, "e", &alice).await;
-    depends(&test, &c, &dep_id, &e, &alice).await;
-    test.delete_block(&e, &alice).await.expect("e is deleted");
-    test.undelete_block(&e, &alice)
+    let first = card(&test, &board_id, "first", &alice).await;
+    depends(&test, &c, &dep_id, &first, &alice).await;
+    test.delete_block(&first, &alice)
         .await
-        .expect("e names no card before it");
-    test.delete_block(&e, &alice)
+        .expect("first is deleted");
+    test.undelete_block(&first, &alice)
         .await
-        .expect("e is deleted again");
-    test.batch_restore_cards(&board_id, std::slice::from_ref(&e), &alice)
+        .expect("first names no card before it");
+    test.delete_block(&first, &alice)
         .await
-        .expect("e comes back in a batch");
+        .expect("first is deleted again");
+    test.batch_restore_cards(&board_id, std::slice::from_ref(&first), &alice)
+        .await
+        .expect("first comes back in a batch");
     test.teardown().await;
 }
 

@@ -15,10 +15,11 @@ use super::{App, Device};
 use crate::error::AppError;
 
 impl App {
-    /// Returns the calendar day (`YYYY-MM-DD`) at `now` for `user_id`, in the zone
-    /// [`App::user_time_zone`] gives: what a request's device says counts where the
-    /// settings leave the zone to it (`auto`). Work of the server's own, which has no
-    /// device, passes [`Device::default`] and counts in the settings' zone alone.
+    /// Returns the calendar day (`YYYY-MM-DD`) at `now` for `user_id`, in the time zone
+    /// of their settings; where those leave it to the device (`auto`), in the one
+    /// `device` says it is in ([`Device::in_time_zone`]); else in UTC, as
+    /// [`App::caller_today`] counts. Work of the server's own, which has no device,
+    /// passes [`Device::default`] and counts in the settings' zone alone.
     ///
     /// # Errors
     ///
