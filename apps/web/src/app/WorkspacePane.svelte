@@ -12,8 +12,6 @@
   const diaryPageChunk = new LazyChunk(() => import('./DiaryPage.svelte'));
   const myTimePageChunk = new LazyChunk(() => import('./MyTimePage.svelte'));
   const todayHubChunk = new LazyChunk(() => import('./TodayHubPage.svelte'));
-  const learningTodayChunk = new LazyChunk(() => import('./LearningTodayPage.svelte'));
-  const todayReviewsChunk = new LazyChunk(() => import('./TodayReviewsPage.svelte'));
 </script>
 
 <script lang="ts">
@@ -99,7 +97,11 @@
     const info = workspace.info;
     const me = workspace.me;
     if (!info || !me) return;
-    if (router.route.kind === 'todayHub') {
+    if (
+      router.route.kind === 'todayHub' ||
+      router.route.kind === 'learningToday' ||
+      router.route.kind === 'reviewsToday'
+    ) {
       rememberPlace(me.id, info.id, TODAY_PLACE);
       return;
     }
@@ -129,7 +131,7 @@
       <MyTimePage {workspace} {router} />
     {/snippet}
   </LazyView>
-{:else if router.route.kind === 'todayHub'}
+{:else if router.route.kind === 'todayHub' || ((router.route.kind === 'learningToday' || router.route.kind === 'reviewsToday') && shown && Boolean(workspace.backend.course))}
   <LazyView chunk={todayHubChunk}>
     {#snippet children(TodayHubPage)}
       <TodayHubPage {workspace} {router} />
@@ -195,18 +197,8 @@
       <CoursePage {workspace} {router} />
     {/snippet}
   </LazyView>
-{:else if router.route.kind === 'reviewsToday'}
-  <LazyView chunk={todayReviewsChunk}>
-    {#snippet children(TodayReviewsPage)}
-      <TodayReviewsPage {workspace} {router} />
-    {/snippet}
-  </LazyView>
-{:else if router.route.kind === 'learningToday'}
-  <LazyView chunk={learningTodayChunk}>
-    {#snippet children(LearningTodayPage)}
-      <LearningTodayPage {workspace} {router} />
-    {/snippet}
-  </LazyView>
+{:else if router.route.kind === 'reviewsToday' || router.route.kind === 'learningToday'}
+  <NotFound {router} />
 {:else if router.route.kind === 'diary'}
   {#key router.route.diaryId}
     <LazyView chunk={diaryPageChunk}>

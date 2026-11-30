@@ -15,7 +15,6 @@
   list, marked, until the reader dismisses it.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
   import DownloadIcon from '@lucide/svelte/icons/download';
   import FileTextIcon from '@lucide/svelte/icons/file-text';
   import PaperclipIcon from '@lucide/svelte/icons/paperclip';
@@ -37,18 +36,24 @@
   interface Props {
     board: BoardStore;
     card: CardStore;
-    over?: boolean;
   }
 
-  let { board, card, over = $bindable(false) }: Props = $props();
+  let { board, card }: Props = $props();
 
   const uid = $props.id();
   const editable = $derived(board.canEdit);
-  const expanded = $derived(card.attachments.length > 0 || card.uploads.length > 0 || over);
+  const hasItems = $derived(card.attachments.length > 0 || card.uploads.length > 0);
 
   let input = $state<HTMLInputElement>();
+  /** Files are being dragged over this part of the card. */
+  let over = $state(false);
   /** How many elements of this part the drag is inside of: it enters a child before it leaves the parent. */
-  let inside = untrack(() => (over ? 1 : 0));
+  let inside = 0;
+
+  function resetDrag(): void {
+    inside = 0;
+    over = false;
+  }
 
   function attach(files: Iterable<File> | null | undefined): void {
     for (const file of files ?? []) void card.attach(file);
@@ -59,6 +64,7 @@
 
   function ondragenter(event: DragEvent): void {
     if (!carriesFiles(event)) return;
+    event.preventDefault();
     inside += 1;
     over = true;
   }
@@ -77,8 +83,7 @@
   function ondrop(event: DragEvent): void {
     if (!carriesFiles(event)) return;
     event.preventDefault();
-    inside = 0;
-    over = false;
+    resetDrag();
     attach(event.dataTransfer?.files);
   }
 
@@ -126,12 +131,18 @@
     upload.total > 0 ? Math.min(100, Math.round((upload.done / upload.total) * 100)) : 0;
 </script>
 
-{#if !expanded && editable}
+<svelte:window ondragend={resetDrag} ondrop={resetDrag} />
+
+{#if !hasItems && editable}
   <div
     role="group"
     aria-label={m.card_attachments()}
-    class="inline-flex items-center"
+    class={[
+      'relative inline-flex items-center',
+      over && 'rounded-md bg-accent/50 outline-2 outline-offset-2 outline-ring outline-dashed',
+    ]}
     data-testid="card-attachments"
+    data-over={over ? '' : undefined}
     {ondragenter}
     {ondragover}
     {ondragleave}
@@ -147,6 +158,13 @@
       <PaperclipIcon data-icon="inline-start" aria-hidden="true" />
       {m['CardDetail.Attach']()}
     </Button>
+    {#if over}
+      <span
+        class="pointer-events-none absolute top-full left-0 z-10 mt-1.5 w-max max-w-52 rounded-md border bg-popover px-2.5 py-1 text-xs text-popover-foreground shadow-sm"
+      >
+        {m.card_attachment_drop()}
+      </span>
+    {/if}
     <input
       bind:this={input}
       type="file"
@@ -161,7 +179,7 @@
       }}
     />
   </div>
-{:else if expanded}
+{:else if hasItems}
   <section
     aria-labelledby="{uid}-heading"
     class={[

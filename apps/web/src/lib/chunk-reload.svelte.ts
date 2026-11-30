@@ -20,17 +20,58 @@ export function readBasePath(document: Document): string {
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal callback registry, not read in templates
 const bodySettlers = new Set<() => Promise<void>>();
 
-let pageUnloading = false;
+const BEFORE_UNLOAD_GRACE_MS = 1_500;
+
+let pageHidden = false;
+let pendingBeforeUnload: Event | undefined;
+let beforeUnloadUntil = 0;
+
+function clearTransientUnload(): void {
+  pendingBeforeUnload = undefined;
+  beforeUnloadUntil = 0;
+}
+
+function isCanceledBeforeUnload(event: Event): boolean {
+  return event.defaultPrevented;
+}
+
+function isPageUnloading(): boolean {
+  if (pageHidden) return true;
+  if (pendingBeforeUnload && isCanceledBeforeUnload(pendingBeforeUnload)) {
+    clearTransientUnload();
+    return false;
+  }
+  if (beforeUnloadUntil > 0 && performance.now() < beforeUnloadUntil) return true;
+  clearTransientUnload();
+  return false;
+}
+
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeunload', (event) => {
-    if (!event.defaultPrevented) pageUnloading = true;
+    if (isCanceledBeforeUnload(event)) return;
+    pendingBeforeUnload = event;
+    beforeUnloadUntil = performance.now() + BEFORE_UNLOAD_GRACE_MS;
+    queueMicrotask(() => {
+      if (pendingBeforeUnload && isCanceledBeforeUnload(pendingBeforeUnload)) {
+        clearTransientUnload();
+      }
+    });
   });
-  window.addEventListener('pagehide', (event) => {
-    pageUnloading = !event.persisted;
+  window.addEventListener('pagehide', () => {
+    pageHidden = true;
   });
   window.addEventListener('pageshow', () => {
-    pageUnloading = false;
+    pageHidden = false;
+    clearTransientUnload();
   });
+  window.addEventListener('focus', clearTransientUnload);
+  window.addEventListener('pointerdown', clearTransientUnload, true);
+  window.addEventListener('keydown', clearTransientUnload, true);
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') clearTransientUnload();
+    });
+  }
 }
 
 /** Registers an active collaborative body room so its buffered edits settle before reload. */
@@ -53,12 +94,13 @@ class StaleBuildState {
   resetForTests(): void {
     this.detected = false;
     this.#checking = undefined;
-    pageUnloading = false;
+    pageHidden = false;
+    clearTransientUnload();
   }
 
   check(): Promise<boolean> {
     if (this.detected) return Promise.resolve(true);
-    if (pageUnloading || typeof document === 'undefined' || typeof fetch === 'undefined') {
+    if (isPageUnloading() || typeof document === 'undefined' || typeof fetch === 'undefined') {
       return Promise.resolve(false);
     }
     this.#checking ??= this.#probe().finally(() => {
@@ -147,9 +189,8 @@ export class LazyChunk<T> {
         this.value = mod.default;
       })
       .catch(() => {
-        if (pageUnloading) return;
         this.failed = true;
-        void noteChunkFailure();
+        if (!isPageUnloading()) void noteChunkFailure();
       })
       .finally(() => {
         this.loading = false;

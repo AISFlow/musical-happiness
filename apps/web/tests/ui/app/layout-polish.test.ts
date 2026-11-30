@@ -15,9 +15,15 @@ import { createRawSnippet, tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import CourseUnitContent from '../../../src/app/CourseUnitContent.svelte';
+import DiaryPage from '../../../src/app/DiaryPage.svelte';
 import { Router } from '../../../src/app/router.svelte.ts';
 import TodayHubPage from '../../../src/app/TodayHubPage.svelte';
 import CardContent from '$lib/features/card/CardContent.svelte';
+import CourseHeader from '$lib/features/course/CourseHeader.svelte';
+import CourseProgressBar from '$lib/features/course/CourseProgressBar.svelte';
+import { hasCourseScheduleSummary } from '$lib/features/course/course-schedule-labels.ts';
+import CourseSchedulePanel from '$lib/features/course/CourseSchedulePanel.svelte';
+import CourseScreen from '$lib/features/course/CourseScreen.svelte';
 import { UnitOpenings } from '$lib/features/course/unit-openings.svelte.ts';
 import UnitView from '$lib/features/course/UnitView.svelte';
 import {
@@ -29,7 +35,7 @@ import {
   wikiBarTools,
 } from '$lib/features/shell/container-bar-tools.svelte.ts';
 import TopBar from '$lib/features/shell/TopBar.svelte';
-import { CardStore, CourseStore, UnitStore } from '$lib/state/index.ts';
+import { CourseStore, UnitStore, Workspace } from '$lib/state/index.ts';
 
 import { openFirstBoard, settle, setup } from '../../state/support.ts';
 
@@ -131,14 +137,62 @@ describe('TopBar container tools registry and narrow folding', () => {
     ).map((a) => a.id);
     expect(diaryNarrowIds).toEqual(['rename', 'trash', 'delete']);
 
+    // Rendered `bar-menu` invokes folded narrow actions for Course, Wiki, and Diary.
+    const unregisterCourse2 = registerContainerBarTools(made.workspace, course.id, () =>
+      courseBarTools({
+        title: 'Linear Algebra',
+        canEdit: true,
+        canManage: true,
+        onShare,
+        onTrash,
+        onNewMeeting: onAddMeeting,
+        onNewExam: onAddExam,
+        onEdit,
+        onDelete,
+      }),
+    );
+    await tick();
+    const barMenu = screen.getByTestId('bar-menu');
+    barMenu.focus();
+    await fireEvent.click(barMenu);
+    const menu = await screen.findByRole('menu');
+    const addMeetingItem = menu.querySelector<HTMLElement>('[data-action="add-meeting"]');
+    if (!addMeetingItem) throw new Error('missing add-meeting action in bar-menu');
+    await fireEvent.click(addMeetingItem);
+    await waitFor(() => {
+      expect(onAddMeeting).toHaveBeenCalledTimes(1);
+    });
+    unregisterCourse2();
     view.unmount();
+
+    // Real page mount & unmount (`DiaryPage`) registers and tears down `TopBar` tools cleanly.
+    const ownWs = (await made.backend.workspaces()).find((w) => w.kind === 'personal');
+    if (!ownWs) throw new Error('missing personal workspace');
+    const diary = await made.backend.diary.createDiary(ownWs.id, { title: 'Daily Log' });
+    await made.workspace.enter(ownWs.id);
+    history.replaceState(null, '', `/w/${ownWs.id}/diaries/${diary.id}`);
+    const router = new Router('');
+    const barView = render(TopBar, {
+      workspace: made.workspace,
+      containerId: diary.id,
+      sharedHref: (cid: string, token: string) => `/shared/${cid}?r=${token}`,
+      menuButton: false,
+      onOpenSidebar: () => undefined,
+    });
+    const diaryView = render(DiaryPage, { workspace: made.workspace, router });
+    expect(await screen.findByTestId('diary-menu')).toBeInTheDocument();
+    diaryView.unmount();
+    await tick();
+    expect(screen.queryByTestId('diary-menu')).toBeNull();
+    barView.unmount();
   });
 });
 
-describe('TodayHubPage consolidated 3-tab switcher', () => {
-  it('switches between All, Today’s learning, and Today’s reviews without duplicate h2', async () => {
+describe('TodayHubPage consolidated 3-tab switcher and route sync', () => {
+  it('syncs /today, /learning/today, and /learning/reviews/today routes and refreshes All on return', async () => {
     const made = setup();
     await made.workspace.load();
+    const wsId = made.world.workspace.id;
     history.replaceState(null, '', '/today');
     const router = new Router('');
 
@@ -153,24 +207,82 @@ describe('TodayHubPage consolidated 3-tab switcher', () => {
 
     await fireEvent.keyDown(tabAll, { key: 'ArrowRight' });
     expect(tabLearning).toHaveAttribute('aria-selected', 'true');
+    expect(location.pathname).toBe(`/w/${wsId}/learning/today`);
     expect(await screen.findByTestId('learning-today-view')).toBeInTheDocument();
 
+    const accountTodaySpy = vi.spyOn(made.backend, 'accountToday');
     await fireEvent.click(tabReviews);
     expect(tabReviews).toHaveAttribute('aria-selected', 'true');
+    expect(location.pathname).toBe(`/w/${wsId}/learning/reviews/today`);
     expect(await screen.findByTestId('today-reviews-screen')).toBeInTheDocument();
 
+    accountTodaySpy.mockClear();
     await fireEvent.keyDown(tabReviews, { key: 'Home' });
     expect(tabAll).toHaveAttribute('aria-selected', 'true');
+    expect(location.pathname).toBe('/today');
+    expect(accountTodaySpy).toHaveBeenCalledTimes(1);
 
     view.unmount();
+
+    // Deep-linking directly to `/w/<ws>/learning/reviews/today` opens the Reviews tab without h2.
+    router.go({ workspaceId: wsId, reviewsToday: true });
+    const deepView = render(TodayHubPage, { workspace: made.workspace, router });
+    expect(await screen.findByTestId('today-reviews-screen')).toBeInTheDocument();
+    expect(screen.getByTestId('today-tab-reviews')).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('today-hub-page').querySelector('h2')).toBeNull();
+    deepView.unmount();
   });
 });
 
-describe('UnitView metadata row and CourseUnitContent inline notes action', () => {
-  it('places unit progress & schedule controls in unit-meta-row and folds empty unit notes inline', async () => {
+describe('UnitView metadata row, CourseHeader empty guard, and CourseUnitContent inline notes', () => {
+  it('omits empty course-header strip for unjoined viewer without schedule (T1) and folds empty unit notes', async () => {
     const made = setup();
     await made.workspace.load();
-    const course = await made.backend.course.createCourse(made.world.workspace.id, {
+    const wsId = made.world.workspace.id;
+    const openCourse = await made.backend.course.createCourse(wsId, {
+      title: 'Open Seminar',
+      visibility: 'open',
+    });
+
+    // Unjoined viewer (`made.other`) on an open course with no schedule: neither progress nor schedule renders.
+    const otherWs = new Workspace({ backend: made.other, locale: () => 'en' });
+    await otherWs.enter(wsId);
+    const viewerCourse = new CourseStore(otherWs, openCourse.id);
+    await viewerCourse.load();
+    expect(viewerCourse.canTrackProgress).toBe(false);
+    expect(viewerCourse.canEdit).toBe(false);
+    expect(hasCourseScheduleSummary(viewerCourse)).toBe(false);
+
+    const screenView = render(CourseScreen, {
+      course: viewerCourse,
+      unit: undefined,
+      openings: new UnitOpenings(),
+      onCreateFirstUnit: () => undefined,
+      progress:
+        viewerCourse.canTrackProgress || hasCourseScheduleSummary(viewerCourse)
+          ? createRawSnippet(() => ({ render: () => '<div></div>' }))
+          : undefined,
+      tree: createRawSnippet(() => ({ render: () => '<div data-testid="stub-tree"></div>' })),
+      missingUnit: createRawSnippet(() => ({ render: () => '<div></div>' })),
+      body: createRawSnippet(() => ({ render: () => '<div></div>' })),
+    });
+    expect(screen.queryByTestId('course-header')).toBeNull();
+    screenView.unmount();
+
+    // Also verify `CourseHeader` renders nothing when `progress` is undefined, and renders cleanly when present.
+    const emptyHeader = render(CourseHeader, { progress: undefined });
+    expect(screen.queryByTestId('course-header')).toBeNull();
+    emptyHeader.unmount();
+    const barCheck = render(CourseProgressBar, { course: viewerCourse });
+    const schedCheck = render(CourseSchedulePanel, { course: viewerCourse });
+    expect(barCheck.container.textContent).toBe('');
+    expect(schedCheck.container.textContent).toBe('');
+    barCheck.unmount();
+    schedCheck.unmount();
+    viewerCourse.close();
+    otherWs.close();
+
+    const course = await made.backend.course.createCourse(wsId, {
       title: 'Algorithms',
       visibility: 'private',
     });
@@ -238,9 +350,7 @@ describe('CardContent blank-card folding and empty CardComments cleanup', () => 
     const { board } = await openFirstBoard(made);
     const created = await board.createCard({ title: '' });
     if (!created) throw new Error('failed to create blank card');
-
-    const card = new CardStore(board, created.id, () => undefined);
-    await card.load();
+    const card = await board.showCard(created.id);
     await waitFor(() => {
       expect(card.status).toBe('ready');
     });
@@ -256,7 +366,8 @@ describe('CardContent blank-card folding and empty CardComments cleanup', () => 
 
     const inlineRow = screen.getByTestId('card-inline-actions');
     expect(inlineRow.querySelector('[data-testid="card-subcards-add"]')).not.toBeNull();
-    expect(inlineRow.querySelector('[data-testid="card-attachments"]')).not.toBeNull();
+    const foldedRoot = screen.getByTestId('card-attachments');
+    expect(inlineRow.contains(foldedRoot)).toBe(true);
     expect(screen.queryByTestId('card-subcards')).toBeNull();
 
     // Empty comments keep heading without "No comments yet." filler.
@@ -264,14 +375,33 @@ describe('CardContent blank-card folding and empty CardComments cleanup', () => 
     expect(commentsSection).toHaveTextContent('Comments 0');
     expect(commentsSection).not.toHaveTextContent('No comments yet.');
 
-    // Dragging files onto folded card-attachments immediately expands full drop section.
+    // T3a: enter root -> enter child -> leave root -> leave child keeps SAME root node and balances `over`.
     const dt = { types: ['Files'], files: [] };
-    await fireEvent.dragEnter(screen.getByTestId('card-attachments'), { dataTransfer: dt });
+    const attachBtn = screen.getByTestId('attach');
+    await fireEvent.dragEnter(foldedRoot, { dataTransfer: dt });
     await tick();
-    expect(screen.getByTestId('card-attachments').tagName).toBe('SECTION');
-    await fireEvent.dragLeave(screen.getByTestId('card-attachments'), { dataTransfer: dt });
+    expect(screen.getByTestId('card-attachments')).toBe(foldedRoot);
+    expect(foldedRoot).toHaveAttribute('data-over', '');
+    expect(foldedRoot).toHaveTextContent('Drop files here to attach them');
+
+    await fireEvent.dragEnter(attachBtn, { dataTransfer: dt });
+    await fireEvent.dragLeave(foldedRoot, { dataTransfer: dt });
     await tick();
-    expect(screen.getByTestId('card-attachments').tagName).toBe('DIV');
+    // Still inside child `attachBtn`: `data-over` stays active on the same root.
+    expect(foldedRoot).toHaveAttribute('data-over', '');
+
+    await fireEvent.dragLeave(attachBtn, { dataTransfer: dt });
+    await tick();
+    expect(foldedRoot).not.toHaveAttribute('data-over');
+    expect(foldedRoot).not.toHaveTextContent('Drop files here');
+
+    // T3b: cancelled drag (`dragend` on window) clears `data-over` without stranding open state.
+    await fireEvent.dragEnter(foldedRoot, { dataTransfer: dt });
+    await tick();
+    expect(foldedRoot).toHaveAttribute('data-over', '');
+    window.dispatchEvent(new Event('dragend'));
+    await tick();
+    expect(foldedRoot).not.toHaveAttribute('data-over');
 
     // Clicking "+ Sub-cards" expands full sub-cards section and focuses input.
     await fireEvent.click(screen.getByTestId('card-subcards-add'));
@@ -279,8 +409,59 @@ describe('CardContent blank-card folding and empty CardComments cleanup', () => 
     expect(screen.getByTestId('card-subcards')).toBeInTheDocument();
     expect(document.activeElement).toBe(screen.getByTestId('subcard-new-input'));
 
+    // T3d: dropping a file right onto the inline `card-attachments` root attaches it and expands to SECTION.
+    const droppedFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    const dropDt = { types: ['Files'], files: [droppedFile] };
+    await fireEvent.dragEnter(foldedRoot, { dataTransfer: dropDt });
+    await tick();
+    expect(screen.getByTestId('card-attachments')).toBe(foldedRoot);
+    await fireEvent.drop(foldedRoot, { dataTransfer: dropDt });
+    await settle();
+    const expandedSection = screen.getByTestId('card-attachments');
+    expect(expandedSection.tagName).toBe('SECTION');
+    expect(expandedSection).not.toHaveAttribute('data-over');
+    expect(expandedSection).toHaveTextContent('notes.txt');
+
     view.unmount();
-    card.close();
+    board.closeCard();
+    await settle();
+
+    // T4: A card that OPENS with an existing sub-card (`subcardsExpanded` initially false)
+    //     latches `SubcardsSection` so detaching the last sub-card keeps both draft value and focus!
+    const parentCard = await board.createCard({ title: 'Parent with child' });
+    if (!parentCard) throw new Error('failed to create parent card');
+    const childCard = await board.createCard({ title: 'Initial child', parentId: parentCard.id });
+    if (!childCard) throw new Error('failed to create child card');
+    await settle();
+
+    const openParent = await board.showCard(parentCard.id);
+    await waitFor(() => {
+      expect(openParent.status).toBe('ready');
+    });
+
+    const parentView = render(CardContent, {
+      board,
+      view: board.views[0],
+      card: openParent,
+      frame: 'dialog',
+      cardHref: (id: string) => `/card/${id}`,
+      onClose: () => undefined,
+    });
+    const newInput = screen.getByTestId<HTMLInputElement>('subcard-new-input');
+    newInput.focus();
+    await fireEvent.input(newInput, { target: { value: 'Preserved draft' } });
+    expect(document.activeElement).toBe(newInput);
+
+    await board.changeCard(childCard.id, (c) => ({ ...c, parentId: '' }), 'changeParent');
+    await settle();
+
+    const afterInput = screen.getByTestId<HTMLInputElement>('subcard-new-input');
+    expect(afterInput).toBe(newInput);
+    expect(afterInput.value).toBe('Preserved draft');
+    expect(document.activeElement).toBe(newInput);
+
+    parentView.unmount();
+    board.closeCard();
     await settle();
   });
 });

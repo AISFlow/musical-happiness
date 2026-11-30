@@ -189,25 +189,20 @@ const NARROW_ACTIONS: Partial<Record<BarCommand, string>> = {
  * of `bar-menu` ("…") on a narrow pane.
  */
 export async function pressInBar(page: Page, command: BarCommand): Promise<void> {
+  const bar = topBar(page);
   const viaMenu = BAR_MENUS[command];
-  if (viaMenu) {
-    const trigger = topBar(page).getByTestId(viaMenu.menu);
-    if (await trigger.isVisible()) {
-      await chooseFromMenu(page, trigger, viaMenu.action);
-      return;
-    }
-  } else {
-    const button = topBar(page).getByTestId(BAR_BUTTONS[command] ?? command);
-    if (await button.isVisible()) {
-      await button.click();
-      return;
-    }
+  const wideTarget = viaMenu
+    ? bar.getByTestId(viaMenu.menu)
+    : bar.getByTestId(BAR_BUTTONS[command] ?? command);
+  const barMenu = bar.getByTestId('bar-menu');
+  await expect(wideTarget).toBeAttached();
+  await expect(barMenu.or(wideTarget).filter({ visible: true })).toBeVisible();
+  if (await barMenu.isVisible()) {
+    await chooseFromMenu(page, barMenu, NARROW_ACTIONS[command] ?? command);
+    return;
   }
-  await chooseFromMenu(
-    page,
-    topBar(page).getByTestId('bar-menu'),
-    NARROW_ACTIONS[command] ?? command,
-  );
+  if (viaMenu) await chooseFromMenu(page, wideTarget, viaMenu.action);
+  else await wideTarget.click();
 }
 
 export async function nextFrame(page: Page): Promise<void> {

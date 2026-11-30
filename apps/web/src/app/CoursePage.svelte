@@ -15,6 +15,7 @@
   import CourseExamsTab from '$lib/features/course/CourseExamsTab.svelte';
   import CourseMeetingsTab from '$lib/features/course/CourseMeetingsTab.svelte';
   import CourseProgressBar from '$lib/features/course/CourseProgressBar.svelte';
+  import { hasCourseScheduleSummary } from '$lib/features/course/course-schedule-labels.ts';
   import CourseSchedulePanel from '$lib/features/course/CourseSchedulePanel.svelte';
   import CourseScreen from '$lib/features/course/CourseScreen.svelte';
   import UnitMenu from '$lib/features/course/UnitMenu.svelte';
@@ -270,6 +271,9 @@
         }}
       />
     {/if}
+    {#snippet progressHeader()}<CourseProgressBar course={store} /><CourseSchedulePanel
+        course={store}
+      />{/snippet}
     <div class="min-h-0 flex-1">
       <CourseScreen
         course={store}
@@ -291,11 +295,10 @@
         stickyBar={outline.mode === 'button'}
         scrollAttach={outline.follow}
         barAttach={outline.bar}
+        progress={store.canTrackProgress || hasCourseScheduleSummary(store)
+          ? progressHeader
+          : undefined}
       >
-        {#snippet progress()}
-          <CourseProgressBar course={store} />
-          <CourseSchedulePanel course={store} />
-        {/snippet}
         {#snippet meetingsTab()}
           <CourseMeetingsTab course={store} {focusMeetingId} onOpenUnit={page.openUnit} />
         {/snippet}

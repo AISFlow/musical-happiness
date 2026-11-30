@@ -204,6 +204,7 @@ test('saves schedule with auto-assign, preserves overdue units, isolates viewer 
 
     // Public sharing link makes zero /schedule or /learning/today requests and shows no schedule UI.
     await adaPage.goto(unit1Url);
+    await expect(adaPage.getByTestId('course-screen')).toBeVisible();
     await pressInBar(adaPage, 'share-course');
     const shareDialog = adaPage.getByTestId('share-dialog');
     await shareDialog.getByTestId('share-public').click();

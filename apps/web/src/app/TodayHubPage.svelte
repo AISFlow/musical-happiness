@@ -44,23 +44,45 @@
 
   const uid = $props.id();
   const store = $derived(new TodayHubStore(workspace));
-  nameWindow(() => [m.today_hub_title()]);
-
-  let selectedTab = $state<TodayTab>('all');
-  let tablistEl = $state<HTMLElement>();
 
   const workspaceId = $derived(
     workspace.backend.course && workspace.info?.id && workspace.me?.id
       ? workspace.info.id
       : undefined,
   );
-  const activeTab = $derived<TodayTab>(workspaceId ? selectedTab : 'all');
+  const activeTab = $derived<TodayTab>(
+    !workspaceId
+      ? 'all'
+      : router.route.kind === 'learningToday'
+        ? 'learning'
+        : router.route.kind === 'reviewsToday'
+          ? 'reviews'
+          : 'all',
+  );
+  nameWindow(() =>
+    activeTab === 'learning'
+      ? [m.learning_today_title(), m.today_hub_title()]
+      : activeTab === 'reviews'
+        ? [m.today_reviews_title(), m.today_hub_title()]
+        : [m.today_hub_title()],
+  );
 
   const tabs = $derived<readonly { id: TodayTab; label: string }[]>([
     { id: 'all', label: m.time_filter_all() },
     { id: 'learning', label: m.learning_today_title() },
     { id: 'reviews', label: m.today_reviews_title() },
   ]);
+
+  function selectTab(next: TodayTab): void {
+    if (next === activeTab || !workspaceId) return;
+    if (next === 'learning') {
+      router.go({ workspaceId, learningToday: true });
+    } else if (next === 'reviews') {
+      router.go({ workspaceId, reviewsToday: true });
+    } else {
+      router.go({ todayHub: true });
+    }
+  }
 
   function onTabKeydown(event: KeyboardEvent): void {
     const order = tabs.map((tab) => tab.id);
@@ -76,8 +98,9 @@
     const next = at === undefined ? undefined : order[at];
     if (!next) return;
     event.preventDefault();
-    selectedTab = next;
-    tablistEl?.querySelector<HTMLButtonElement>(`[data-testid="today-tab-${next}"]`)?.focus();
+    selectTab(next);
+    const parent = (event.currentTarget as HTMLElement | null)?.parentElement;
+    parent?.querySelector<HTMLButtonElement>(`[data-testid="today-tab-${next}"]`)?.focus();
   }
 
   $effect(() => {
@@ -85,6 +108,18 @@
     return () => {
       current.close();
     };
+  });
+
+  let previousTab: TodayTab = untrack(() => activeTab);
+  $effect(() => {
+    const tab = activeTab;
+    const current = store;
+    untrack(() => {
+      if (tab === 'all' && previousTab !== 'all') {
+        void current.load({ diaries: false });
+      }
+      previousTab = tab;
+    });
   });
 
   $effect(() => {
@@ -143,7 +178,6 @@
   <div class="mx-auto grid max-w-4xl gap-5">
     {#if workspaceId}
       <div
-        bind:this={tablistEl}
         role="tablist"
         aria-label={m.today_hub_title()}
         class="inline-flex justify-self-start rounded-lg border bg-muted/50 p-0.5"
@@ -166,7 +200,7 @@
                 : 'text-muted-foreground hover:text-foreground',
             ]}
             onclick={() => {
-              selectedTab = tab.id;
+              selectTab(tab.id);
             }}
             onkeydown={onTabKeydown}
           >

@@ -424,5 +424,31 @@ describe("the device's time zone", () => {
       expect(followsDeviceTimeZone(workspace)).toBe(true);
       expect((await backend.screenState())[FOLLOWS_DEVICE]).toBe('1');
     });
+
+    it('persists FOLLOWS_DEVICE when Automatic supersedes a manual pick after an earlier FOLLOWS_DEVICE save failed', async () => {
+      const thirdZone =
+        browserTimeZone() === 'Pacific/Honolulu' ? 'Atlantic/Reykjavik' : 'Pacific/Honolulu';
+      const { workspace, backend } = await entered(ELSEWHERE);
+      await syncDeviceTimeZone(workspace);
+
+      const orig = backend.patchScreenState.bind(backend);
+      let failures = 1;
+      vi.spyOn(backend, 'patchScreenState').mockImplementation(async (set, remove) => {
+        if (failures-- > 0) throw new BackendError(500);
+        return orig(set, remove);
+      });
+
+      // Settings saved, but the first FOLLOWS_DEVICE write fails.
+      await chooseTimeZone(workspace, 'auto');
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBeUndefined();
+
+      // User picks a manual zone and then Automatic again before the manual pick settles.
+      const first = chooseTimeZone(workspace, thirdZone);
+      const second = chooseTimeZone(workspace, 'auto');
+      await Promise.all([first, second]);
+
+      expect(followsDeviceTimeZone(workspace)).toBe(true);
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBe('1');
+    });
   });
 });

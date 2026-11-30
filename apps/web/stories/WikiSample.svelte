@@ -101,7 +101,13 @@
     let store: WikiStore | undefined;
     let deactivate: (() => void) | undefined;
     let unregisterTools: (() => void) | undefined;
+    let disposed = false;
     void seed().then((ready) => {
+      if (disposed) {
+        ready.store.close();
+        example.workspace.close();
+        return;
+      }
       store = ready.store;
       deactivate = example.workspace.activateContainer(ready.store);
       unregisterTools = registerContainerBarTools(example.workspace, ready.store.wikiId, () =>
@@ -119,6 +125,7 @@
       shown = ready.deepest ?? firstPage(ready.store.pages)?.id;
     });
     return () => {
+      disposed = true;
       unregisterTools?.();
       store?.close();
       deactivate?.();

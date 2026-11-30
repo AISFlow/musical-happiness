@@ -1129,17 +1129,49 @@ test('an upload shows how far it is, in place and in the stack, and can be given
 
 test('files dropped on the attachments are attached', async ({ page }) => {
   await openTaskCard(page);
+  // Expand sub-cards first so a relocated drop zone would move below `card-subcards`.
+  await page.getByTestId('card-subcards-add').click();
+  await expect(page.getByTestId('card-subcards')).toBeVisible();
+
   const section = page.getByTestId('card-attachments');
+  const attachButton = section.getByTestId('attach');
+  const initialBox = await attachButton.boundingBox();
+  if (!initialBox) throw new Error('folded attach button missing');
+
   const dataTransfer = await page.evaluateHandle(() => {
     const transfer = new DataTransfer();
     transfer.items.add(new File(['dropped'], 'dropped.txt', { type: 'text/plain' }));
     transfer.items.add(new File(['too'], 'second.txt', { type: 'text/plain' }));
     return transfer;
   });
+
+  // Real child traversal (`enter root -> enter child -> leave root -> leave child`) stays folded cleanly.
   await section.dispatchEvent('dragenter', { dataTransfer });
+  await expect(section).toHaveAttribute('data-over', '');
   await expect(section).toContainText('Drop files here to attach them');
-  await section.dispatchEvent('dragover', { dataTransfer });
-  await section.dispatchEvent('drop', { dataTransfer });
+  await attachButton.dispatchEvent('dragenter', { dataTransfer });
+  await section.dispatchEvent('dragleave', { dataTransfer });
+  await expect(section).toHaveAttribute('data-over', '');
+  await attachButton.dispatchEvent('dragleave', { dataTransfer });
+  await expect(section).not.toHaveAttribute('data-over');
+  await expect(section).not.toContainText('Drop files here');
+
+  // Re-entering keeps the drop target at the exact folded button coordinates so dropping there attaches.
+  await attachButton.dispatchEvent('dragenter', { dataTransfer });
+  await expect(section).toHaveAttribute('data-over', '');
+  const activeBox = await attachButton.boundingBox();
+  expect(activeBox).toEqual(initialBox);
+  const hitInsideDropZone = await page.evaluate(
+    ({ x, y }) => {
+      const hit = document.elementFromPoint(x, y);
+      return Boolean(hit?.closest('[data-testid="card-attachments"]'));
+    },
+    { x: initialBox.x + initialBox.width / 2, y: initialBox.y + initialBox.height / 2 },
+  );
+  expect(hitInsideDropZone).toBe(true);
+
+  await attachButton.dispatchEvent('dragover', { dataTransfer });
+  await attachButton.dispatchEvent('drop', { dataTransfer });
   await expect(section).not.toContainText('Drop files here');
   await expect(section.locator('[data-attachment]')).toHaveCount(2);
   await expect(section).toContainText('dropped.txt');

@@ -120,7 +120,6 @@ export async function seedKoreanManualWorld(page: Page): Promise<SeededManualPla
       hiddenGroups: [],
       collapsedGroups: [],
       filter: { operation: 'and', filters: [] },
-      cardOrder: [],
       columnWidths: { __title: 280 },
       columnCalculations: {},
       groupCalculations: {},

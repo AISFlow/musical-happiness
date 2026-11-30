@@ -12,9 +12,11 @@
   let { progress }: Props = $props();
 </script>
 
-<div
-  class="flex shrink-0 flex-col gap-2 border-b px-3 py-2.5 empty:hidden"
-  data-testid="course-header"
->
-  {@render progress?.()}
-</div>
+{#if progress}
+  <div
+    class="flex shrink-0 flex-col gap-2 border-b px-3 py-2.5 empty:hidden"
+    data-testid="course-header"
+  >
+    {@render progress()}
+  </div>
+{/if}

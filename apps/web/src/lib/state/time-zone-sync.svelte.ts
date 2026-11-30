@@ -211,10 +211,8 @@ async function persistManualFollows(
 ): Promise<void> {
   try {
     if (following) {
-      if (rec.persistedFollows !== true) {
-        await workspace.backend.patchScreenState({ [FOLLOWS_DEVICE]: '1' });
-        rec.persistedFollows = true;
-      }
+      await workspace.backend.patchScreenState({ [FOLLOWS_DEVICE]: '1' });
+      rec.persistedFollows = true;
       return;
     }
     if (rec.persistedFollows === true) {
@@ -278,11 +276,9 @@ export async function chooseTimeZone(workspace: Workspace, timeZone: string): Pr
   const rec = recordOf(workspace);
   const gen = ++rec.manualGen;
   if (rec.manualActive === 0) {
-    const currentlyFollowing = follows.get(workspace);
-    if (currentlyFollowing === true) rec.persistedFollows = true;
     rec.baseline = {
       timeZone: workspace.settings.timeZone,
-      follows: currentlyFollowing,
+      follows: follows.get(workspace),
       hasTold: rec.hasTold,
       told: rec.told,
     };

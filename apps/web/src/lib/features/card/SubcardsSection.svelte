@@ -59,6 +59,7 @@
   let creating = $state(false);
   let linkOpen = $state(false);
   let linkSearch = $state('');
+  let latchedForCard: string | undefined;
 
   const editable = $derived(board.canEdit);
   const presentation = $derived(overlayPresentation(page.stage));
@@ -74,6 +75,10 @@
   );
   const canAdd = $derived(editable && canAddSubcard(card.id, hierarchy.byId));
   const visible = $derived(children.length > 0 || canAdd);
+  const shownExpanded = $derived.by(() => {
+    if (expanded || children.length > 0) latchedForCard = card.id;
+    return latchedForCard === card.id;
+  });
 
   const sortedLinkCandidates = $derived.by(() =>
     linkOpen
@@ -126,7 +131,7 @@
   }
 </script>
 
-{#if visible && children.length === 0 && !expanded}
+{#if visible && !shownExpanded}
   <Button
     variant="ghost"
     size="sm"

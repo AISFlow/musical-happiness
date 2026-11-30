@@ -1,8 +1,9 @@
 <!--
   Compact study-schedule summary in the course left column: shows the saved
-  date range (if any), today/overdue unit counts, an explicit reminder that
-  overdue units never shift automatically, and a button to open the schedule
-  & manual redistribution dialog. Never mounted on public share links.
+  date range (if any), today/overdue unit counts, and a button to open the
+  schedule & manual redistribution dialog (`CourseScheduleDialog`, which also
+  displays the explicit reminder that overdue units never shift automatically).
+  Never mounted on public share links.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -14,6 +15,7 @@
   import type { CourseStore } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { hasCourseScheduleSummary } from './course-schedule-labels.ts';
   import CourseScheduleDialog from './CourseScheduleDialog.svelte';
 
   interface Props {
@@ -38,9 +40,7 @@
   const todayCount = $derived(course.schedule.todayCount);
   const overdueCount = $derived(course.schedule.overdueCount);
   const canOpenDialog = $derived(course.canEdit || course.canTrackProgress);
-  const showPanel = $derived(
-    canOpenDialog || schedule !== null || todayCount > 0 || overdueCount > 0,
-  );
+  const showPanel = $derived(hasCourseScheduleSummary(course));
 </script>
 
 {#if showPanel}

@@ -167,8 +167,6 @@
       router.route.kind === 'reviewsToday',
     onOpen: openTodayHub,
   }}
-  reviewsToday={router.route.kind === 'reviewsToday'}
-  learningToday={router.route.kind === 'learningToday'}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
   favoritePlaces={workspace.backend.favorites
     ? favoritePlaces(router, () => workspace.info?.id)

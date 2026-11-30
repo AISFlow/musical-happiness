@@ -98,16 +98,17 @@
   /** The reader is deleting the card: it closes as soon as it is gone. */
   let deleting = $state(false);
   /** Expanded when the reader pressed "+ Sub-cards" on a card with 0 sub-cards. */
-  let subcardsExpanded = $state(false);
-  /** Active file drag over `CardAttachments`. */
-  let attachmentsOver = $state(false);
+  let subcardsExpanded = $state<boolean>(false);
+  let latchedSubcardsFor: string | undefined;
   const hasSubcards = $derived(
     summary !== undefined && directChildrenOf(summary.id, board.hierarchy.childrenMap).length > 0,
   );
-  const subcardsCollapsed = $derived(!hasSubcards && !subcardsExpanded);
-  const attachmentsCollapsed = $derived(
-    card.attachments.length === 0 && card.uploads.length === 0 && !attachmentsOver,
-  );
+  const subcardsCollapsed = $derived.by(() => {
+    const id = summary?.id;
+    if (id && (hasSubcards || subcardsExpanded)) latchedSubcardsFor = id;
+    return !id || latchedSubcardsFor !== id;
+  });
+  const attachmentsCollapsed = $derived(card.attachments.length === 0 && card.uploads.length === 0);
   /** The versions of the body, read anew each time their dialog opens. */
   let versions = $state.raw<VersionsReading>();
   let versionsOpen = $state(false);
@@ -224,31 +225,29 @@
           keep={() => keepVersion(cardVersions(board, card))}
           onEditor={(editor: TiptapEditor) => onBodyEditor?.(card.cardId, editor)}
         />
-        <div
-          class="flex flex-wrap items-center gap-2 empty:hidden"
-          data-testid="card-inline-actions"
-        >
-          <CommentReactions
-            reactions={card.reactions}
-            blockId={card.cardId}
-          />{#if !summary.fields.isTemplate && subcardsCollapsed}<SubcardsSection
-              {board}
-              card={summary}
-              {onOpenCard}
-              bind:expanded={subcardsExpanded}
-            />{/if}{#if attachmentsCollapsed}<CardAttachments
-              {board}
-              {card}
-              bind:over={attachmentsOver}
-            />{/if}
+        <div class="flex flex-col gap-6 empty:hidden">
+          <div
+            class="flex flex-wrap items-center gap-2 empty:hidden"
+            data-testid="card-inline-actions"
+          >
+            <CommentReactions
+              reactions={card.reactions}
+              blockId={card.cardId}
+            />{#if !summary.fields.isTemplate && subcardsCollapsed}<SubcardsSection
+                {board}
+                card={summary}
+                {onOpenCard}
+                bind:expanded={subcardsExpanded}
+              />{/if}{#if attachmentsCollapsed}<CardAttachments {board} {card} />{/if}
+          </div>
+          {#if !summary.fields.isTemplate && !subcardsCollapsed}
+            <SubcardsSection {board} card={summary} {onOpenCard} bind:expanded={subcardsExpanded} />
+          {/if}
+          <CardBacklinks workspace={board.workspace} blockId={card.cardId} />
+          {#if !attachmentsCollapsed}
+            <CardAttachments {board} {card} />
+          {/if}
         </div>
-        {#if !summary.fields.isTemplate && !subcardsCollapsed}
-          <SubcardsSection {board} card={summary} {onOpenCard} bind:expanded={subcardsExpanded} />
-        {/if}
-        <CardBacklinks workspace={board.workspace} blockId={card.cardId} />
-        {#if !attachmentsCollapsed}
-          <CardAttachments {board} {card} bind:over={attachmentsOver} />
-        {/if}
         {#if board.workspace.backend.cardActivity}
           <CardActivity {board} card={summary} />
         {/if}

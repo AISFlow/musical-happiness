@@ -465,4 +465,79 @@ describe('keepCaret across editor replacement', () => {
     expect(fourth.focusCalls()).toBe(0);
     expect(document.activeElement).toBe(document.body);
   });
+
+  it('pins ancestor focusin cancellation and take() external-focus guard when no focusout follows', () => {
+    let queuedFrame: FrameRequestCallback | undefined;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      queuedFrame = cb;
+      return 41;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    // 1. Focusing an ancestor container of `editor.view.dom` (which `focusedElsewhere` exempts)
+    //    must still cancel pending placement via `onFocusIn` (`!dom.contains(target)`).
+    const keeperAncestor = keepCaret();
+    const first = fakeEditor();
+    keeperAncestor.take(first.editor, true);
+    first.setFocused(true);
+    first.emit('focus');
+    queuedFrame?.(16);
+    keeperAncestor.leave(first.editor);
+    first.dom.remove();
+    first.setFocused(false);
+    first.emit('blur');
+    first.emit('destroy');
+
+    const dialogWrapper = document.createElement('div');
+    dialogWrapper.tabIndex = -1;
+    document.body.appendChild(dialogWrapper);
+
+    const second = fakeEditor();
+    dialogWrapper.appendChild(second.dom);
+    second.setEditable(false);
+    keeperAncestor.take(second.editor, false);
+
+    // Focus moves from `document.body` to `dialogWrapper` (an ancestor of `second.dom`).
+    dialogWrapper.focus();
+    expect(document.activeElement).toBe(dialogWrapper);
+
+    second.setEditable(true);
+    keeperAncestor.ready(second.editor, true);
+    expect(second.selectedPos()).toBeUndefined();
+    expect(second.focusCalls()).toBe(0);
+    expect(document.activeElement).toBe(dialogWrapper);
+
+    // 2. When another element ALREADY holds focus at `take(fourth, false)` time and is then
+    //    removed from the DOM (resetting `activeElement` to `body` without `focusin`/`focusout`),
+    //    `take()`'s `!focusedElsewhere(editor)` guard must have refused to create `pending`.
+    const keeperPreFocused = keepCaret();
+    const third = fakeEditor();
+    keeperPreFocused.take(third.editor, true);
+    third.setFocused(true);
+    third.emit('focus');
+    queuedFrame?.(32);
+    keeperPreFocused.leave(third.editor);
+    third.dom.remove();
+    third.setFocused(false);
+    third.emit('blur');
+    third.emit('destroy');
+
+    const transientInput = document.createElement('input');
+    document.body.appendChild(transientInput);
+    transientInput.focus();
+    expect(document.activeElement).toBe(transientInput);
+
+    const fourth = fakeEditor();
+    fourth.setEditable(false);
+    keeperPreFocused.take(fourth.editor, false);
+
+    // Removing the focused node drops `activeElement` to `body` without dispatching `focusout`.
+    transientInput.remove();
+    expect(document.activeElement).toBe(document.body);
+
+    fourth.setEditable(true);
+    keeperPreFocused.ready(fourth.editor, true);
+    expect(fourth.selectedPos()).toBeUndefined();
+    expect(fourth.focusCalls()).toBe(0);
+  });
 });

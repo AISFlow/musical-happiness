@@ -309,6 +309,7 @@ test('creates meetings & attendance, isolates two learners’ personal exam scor
 
     // Public sharing link makes zero /meetings or /exams requests and hides all course tabs.
     await adaPage.goto(coursePath(shared.id, course.id));
+    await expect(adaPage.getByTestId('course-screen')).toBeVisible();
     await pressInBar(adaPage, 'share-course');
     const shareDialog = adaPage.getByTestId('share-dialog');
     await shareDialog.getByTestId('share-public').click();
