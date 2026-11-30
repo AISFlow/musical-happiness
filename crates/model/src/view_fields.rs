@@ -10,7 +10,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::JsonMap;
-use crate::block::Block;
+use crate::block::{Block, BlockFields};
 use crate::card_property::{CardPropertyDefinition, PropertyType};
 use crate::date_value::is_calendar_date;
 use crate::id::is_id;
@@ -398,7 +398,7 @@ pub fn validate_view_filter_values(
     fields: &JsonMap,
     definitions: &[CardPropertyDefinition],
 ) -> Result<(), ViewFieldsError> {
-    let Some(filter) = fields.get("filter") else {
+    let Some(filter) = fields.view_filter() else {
         return Ok(());
     };
     if filter.is_null() {
@@ -498,7 +498,7 @@ pub fn gantt_dependency_property_ids<'a>(
         .collect();
     let mut active = HashSet::new();
     for fields in views {
-        if fields.get("viewType").and_then(Value::as_str) != Some("gantt") {
+        if fields.view_type() != Some("gantt") {
             continue;
         }
         if let Some(dep_id) = fields
@@ -680,7 +680,7 @@ mod tests {
 
     fn fields_with_filter(filter: Value) -> JsonMap {
         let mut fields = JsonMap::new();
-        fields.insert("filter".to_owned(), filter);
+        fields.insert(crate::VIEW_FILTER_FIELD.to_owned(), filter);
         fields
     }
 

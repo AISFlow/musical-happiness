@@ -14,6 +14,10 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader};
 
 use fvoci_model::{
+    ATTACHMENT_FILE_FIELD, CARD_ORDER_FIELD, CARD_VALUES_FIELD, CONTENT_ORDER_FIELD,
+    DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD,
+};
+use fvoci_model::{
     BODY_MAX_BYTES, Block, BlockError, BlockType, Body, CardPropertyDefinition, Container,
     ContainerKind, ContainerMember, ContainersAndBlocksError, CourseScheduleUpdate, DiaryDate,
     JsonMap, PropertyType, RelationProperties, ValidatedCourseSchedule, collect_block_references,
@@ -712,12 +716,18 @@ fn may_expand_fields_on_rewrite(block: &Block, container: Pass1Container) -> boo
     let has_card_relations =
         block.block_type == BlockType::Card && container == Pass1Container::WithRelations;
     let has_attachment_file = block.block_type == BlockType::Attachment
-        && (block.fields.contains_key("fileId") || block.fields.contains_key("attachmentId"));
-    let has_rewritten_field = block.fields.contains_key("cardOrder")
-        || block.fields.contains_key("contentOrder")
-        || block.fields.contains_key("defaultTemplateId")
+        && [ATTACHMENT_FILE_FIELD, OLD_ATTACHMENT_FILE_FIELD]
+            .iter()
+            .any(|field| block.fields.contains_key(*field));
+    let has_rewritten_field = [
+        CARD_ORDER_FIELD,
+        CONTENT_ORDER_FIELD,
+        DEFAULT_TEMPLATE_FIELD,
+    ]
+    .iter()
+    .any(|field| block.fields.contains_key(*field))
         || has_attachment_file
-        || (has_card_relations && block.fields.contains_key("properties"));
+        || (has_card_relations && block.fields.contains_key(CARD_VALUES_FIELD));
     if !has_rewritten_field {
         return false;
     }
@@ -795,7 +805,7 @@ pub(super) fn clear_block_values_of_another_kind(
     definitions: &[CardPropertyDefinition],
 ) {
     let id = block.id.clone();
-    if let Some(Value::Object(values)) = block.fields.get_mut("properties") {
+    if let Some(values) = block.card_values_mut() {
         fvoci_model::clear_values_of_another_kind(values, definitions);
         fvoci_model::tidy_copied_relations(values, &id, definitions);
     }

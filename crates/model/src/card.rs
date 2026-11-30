@@ -6,7 +6,9 @@ use thiserror::Error;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::JsonMap;
-use crate::block::{Block, BlockPatch, BlockType, PropertyChanges};
+use crate::block::{
+    Block, BlockPatch, BlockType, CARD_VALUES_FIELD, PropertyChanges, TEMPLATE_FIELD,
+};
 use crate::body::{Body, BodyChange, BodySummary};
 use crate::body_markdown::ComplexBlock;
 use crate::card_property::{PersonProperties, check_card_property_values};
@@ -15,7 +17,7 @@ use crate::recurrence::{RECURRED_TO_FIELD, RECURRENCE_FIELD, Recurrence};
 use crate::refusal::{RefusalReason, Refusals};
 
 /// The member of a card's fields that holds its icon.
-pub(crate) const CARD_ICON_FIELD: &str = "icon";
+pub const CARD_ICON_FIELD: &str = "icon";
 
 /// How deep a card hierarchy on a board may go: a top-level card is at depth 1,
 /// its child at depth 2, and its grandchild at depth 3.
@@ -344,21 +346,21 @@ impl Card {
             Some(Value::String(icon)) => icon.clone(),
             Some(_) => return Err(CardError::InvalidFieldType { field: "icon" }),
         };
-        let is_template = match block.fields.get("isTemplate") {
+        let is_template = match block.fields.get(TEMPLATE_FIELD) {
             None | Some(Value::Null) => false,
             Some(Value::Bool(is_template)) => *is_template,
             Some(_) => {
                 return Err(CardError::InvalidFieldType {
-                    field: "isTemplate",
+                    field: TEMPLATE_FIELD,
                 });
             }
         };
-        let properties = match block.fields.get("properties") {
+        let properties = match block.fields.get(CARD_VALUES_FIELD) {
             None => JsonMap::new(),
             Some(Value::Object(properties)) => properties.clone(),
             Some(_) => {
                 return Err(CardError::InvalidFieldType {
-                    field: "properties",
+                    field: CARD_VALUES_FIELD,
                 });
             }
         };
@@ -406,8 +408,8 @@ impl From<Card> for Block {
     fn from(card: Card) -> Self {
         let mut fields = JsonMap::new();
         fields.insert(CARD_ICON_FIELD.to_owned(), Value::from(card.icon));
-        fields.insert("isTemplate".to_owned(), Value::from(card.is_template));
-        fields.insert("properties".to_owned(), Value::Object(card.properties));
+        fields.insert(TEMPLATE_FIELD.to_owned(), Value::from(card.is_template));
+        fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(card.properties));
         if let Some(recurrence) = card.recurrence {
             fields.insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value());
         }
