@@ -35,6 +35,11 @@ pub(super) struct Answer {
 }
 
 impl Answer {
+    /// The name of the error of the answer: `unknown` for one that names none.
+    pub(super) fn kind(&self) -> &str {
+        &self.kind
+    }
+
     /// The refusal this answer is, if its status says it is one.
     pub(super) fn refusal(&self) -> Option<ClientError> {
         if (200..300).contains(&self.status) {
@@ -105,10 +110,34 @@ impl Transport {
         })
     }
 
-    /// A request of `method` to `path`, which begins with a slash, of the search
-    /// server.
-    pub(super) fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        self.http.request(method, format!("{}{path}", self.base))
+    /// The address of `path`, which begins with a slash, on the search server.
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    /// A `GET` of `path` of the search server.
+    pub(super) fn get(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http.get(self.url(path))
+    }
+
+    /// A `POST` of `path` of the search server.
+    pub(super) fn post(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http.post(self.url(path))
+    }
+
+    /// A `PUT` of `path` of the search server.
+    pub(super) fn put(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http.put(self.url(path))
+    }
+
+    /// A `PATCH` of `path` of the search server.
+    pub(super) fn patch(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http.patch(self.url(path))
+    }
+
+    /// A `DELETE` of `path` of the search server.
+    pub(super) fn delete(&self, path: &str) -> reqwest::RequestBuilder {
+        self.http.delete(self.url(path))
     }
 
     /// Sends `request` as the server signs in, and reads the answer.
@@ -124,6 +153,9 @@ impl Transport {
             }
             SearchCredentials::ApiKey(key) => {
                 request.header("authorization", format!("ApiKey {key}"))
+            }
+            SearchCredentials::Bearer(key) => {
+                request.header("authorization", format!("Bearer {key}"))
             }
         };
         let exchange = async {
@@ -178,5 +210,17 @@ mod tests {
             kind: kind_of(&named, "/error/type"),
         };
         assert!(!refused.to_string().contains("secret-text"), "{refused}");
+    }
+
+    #[test]
+    fn a_backend_says_where_its_servers_name_an_error() {
+        let meilisearch =
+            json!({"message": "Index `secret-text` not found.", "code": "index_not_found"});
+        assert_eq!(kind_of(&meilisearch, "/code"), "index_not_found");
+        assert_eq!(
+            kind_of(&meilisearch, "/error/type"),
+            "unknown",
+            "not where the other server names it"
+        );
     }
 }

@@ -93,10 +93,29 @@ impl OpenSearch {
         &self.index
     }
 
-    /// A request of `method` to the index, or to `under` it (`/_search`).
-    fn request(&self, method: reqwest::Method, under: &str) -> reqwest::RequestBuilder {
-        self.transport
-            .request(method, &format!("/{}{under}", self.index))
+    /// The path of the index, or of `under` it (`/_search`).
+    fn path(&self, under: &str) -> String {
+        format!("/{}{under}", self.index)
+    }
+
+    /// A `GET` to the index, or to `under` it.
+    fn get(&self, under: &str) -> reqwest::RequestBuilder {
+        self.transport.get(&self.path(under))
+    }
+
+    /// A `PUT` to the index, or to `under` it.
+    fn put(&self, under: &str) -> reqwest::RequestBuilder {
+        self.transport.put(&self.path(under))
+    }
+
+    /// A `POST` to the index, or to `under` it.
+    fn post(&self, under: &str) -> reqwest::RequestBuilder {
+        self.transport.post(&self.path(under))
+    }
+
+    /// A `DELETE` to the index, or to `under` it.
+    fn delete(&self, under: &str) -> reqwest::RequestBuilder {
+        self.transport.delete(&self.path(under))
     }
 
     async fn send(
@@ -113,9 +132,7 @@ impl OpenSearch {
     ///
     /// Returns why the search server did not say.
     pub(super) async fn describe_index(&self) -> Result<IndexFound, ClientError> {
-        let answer = self
-            .send(self.request(reqwest::Method::GET, ""), INDEX_TIMEOUT)
-            .await?;
+        let answer = self.send(self.get(""), INDEX_TIMEOUT).await?;
         if answer.status == 404 {
             return Ok(IndexFound::Absent);
         }
@@ -150,9 +167,7 @@ impl OpenSearch {
     /// Returns [`ClientError::NoNori`] if the search server knows no nori, and
     /// otherwise why the index was not made: one that is there already is a refusal.
     pub(super) async fn create_index(&self) -> Result<(), ClientError> {
-        let request = self
-            .request(reqwest::Method::PUT, "")
-            .json(&index::definition());
+        let request = self.put("").json(&index::definition());
         let answer = self.send(request, INDEX_TIMEOUT).await?;
         let Some(refusal) = answer.refusal() else {
             return Ok(());
@@ -176,9 +191,7 @@ impl OpenSearch {
     ///
     /// Returns why the index was not removed.
     pub(super) async fn delete_index(&self) -> Result<(), ClientError> {
-        let answer = self
-            .send(self.request(reqwest::Method::DELETE, ""), INDEX_TIMEOUT)
-            .await?;
+        let answer = self.send(self.delete(""), INDEX_TIMEOUT).await?;
         match answer.refusal() {
             Some(refusal) if answer.status != 404 => Err(refusal),
             _ => Ok(()),
@@ -224,7 +237,7 @@ impl OpenSearch {
         body: String,
     ) -> Result<Vec<Option<Refused>>, ClientError> {
         let request = self
-            .request(reqwest::Method::POST, "/_bulk")
+            .post("/_bulk")
             .header("content-type", "application/x-ndjson")
             .body(body);
         let answer = self.send(request, INDEX_TIMEOUT).await?;
@@ -263,12 +276,7 @@ impl OpenSearch {
     ///
     /// Returns why the index was not refreshed.
     pub(super) async fn refresh(&self) -> Result<(), ClientError> {
-        let answer = self
-            .send(
-                self.request(reqwest::Method::POST, "/_refresh"),
-                INDEX_TIMEOUT,
-            )
-            .await?;
+        let answer = self.send(self.post("/_refresh"), INDEX_TIMEOUT).await?;
         answer.refusal().map_or(Ok(()), Err)
     }
 
@@ -279,10 +287,7 @@ impl OpenSearch {
     /// Returns why the documents were not removed, all of them or some.
     pub(super) async fn remove_documents(&self, scope: &Scope<'_>) -> Result<(), ClientError> {
         let request = self
-            .request(
-                reqwest::Method::POST,
-                "/_delete_by_query?refresh=true&conflicts=proceed",
-            )
+            .post("/_delete_by_query?refresh=true&conflicts=proceed")
             .json(&query::every_document(scope));
         let answer = self.send(request, INDEX_TIMEOUT).await?;
         if let Some(refusal) = answer.refusal() {
@@ -309,13 +314,11 @@ impl OpenSearch {
     pub(super) async fn highest_version(&self) -> Result<Option<i64>, ClientError> {
         // An aggregation reads what was refreshed.
         self.refresh().await?;
-        let request = self
-            .request(reqwest::Method::POST, "/_search")
-            .json(&json!({
-                "size": 0,
-                "track_total_hits": false,
-                "aggs": {"sent": {"max": {"field": "sent"}}},
-            }));
+        let request = self.post("/_search").json(&json!({
+            "size": 0,
+            "track_total_hits": false,
+            "aggs": {"sent": {"max": {"field": "sent"}}},
+        }));
         let answer = self.send(request, INDEX_TIMEOUT).await?;
         if let Some(refusal) = answer.refusal() {
             return Err(refusal);
@@ -356,7 +359,7 @@ impl OpenSearch {
         timeout: Duration,
     ) -> Result<Vec<Hit>, ClientError> {
         let request = self
-            .request(reqwest::Method::POST, "/_search")
+            .post("/_search")
             .json(&query::search(scope, match_by, from, size));
         let answer = self.send(request, timeout).await?;
         if let Some(refusal) = answer.refusal() {

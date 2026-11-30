@@ -180,7 +180,10 @@ async fn stopped(app: &App, engine: &Engine, pause: &mut Pause, stopped: Stopped
         engine.lose_index();
     }
     // Said once for a row of the same failure: the next ones say the same.
-    let refused = matches!(error, ClientError::Refused { .. });
+    let refused = matches!(
+        error,
+        ClientError::Refused { .. } | ClientError::TaskFailed { .. }
+    );
     if pause.failed(Instant::now(), error.clone()) {
         if refused {
             tracing::error!(%error, "the search server refused the upkeep of the search; trying again");

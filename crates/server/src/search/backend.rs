@@ -12,10 +12,11 @@ use std::time::Duration;
 use fvoci_model::SnippetPart;
 use fvoci_store::SearchDocument;
 
+use super::meilisearch::Meilisearch;
 use super::opensearch::OpenSearch;
 use super::query::{MATCH_END, MATCH_START, MatchBy, Scope};
 use super::version::DocumentVersion;
-use crate::config::search::SearchServer;
+use crate::config::search::{SearchEngine, SearchServer};
 
 /// Why no answer came from the search server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +70,15 @@ pub(crate) enum ClientError {
     /// not make its index of: an index it did not make, or one a newer server made.
     #[error("the search server holds another index under the name")]
     NoIndex,
+    /// A task the search server queued did not succeed: the code of its error.
+    #[error("the search server failed a task ({kind})")]
+    TaskFailed {
+        /// The code of its error, or `unknown`.
+        kind: String,
+    },
+    /// A task the search server queued was not done in time.
+    #[error("the search server did not finish a task in time")]
+    TaskLate,
     /// The search server refused the request: its status, and the name of its error.
     #[error("the search server answered {status} ({kind})")]
     Refused {
@@ -85,7 +95,13 @@ pub(crate) enum ClientError {
 impl ClientError {
     /// Whether the search server said that the index is not there.
     pub(crate) fn is_missing_index(&self) -> bool {
-        matches!(self, Self::Refused { status: 404, kind } if kind == "index_not_found_exception")
+        match self {
+            Self::Refused { status: 404, kind } => {
+                kind == "index_not_found_exception" || kind == "index_not_found"
+            }
+            Self::TaskFailed { kind } => kind == "index_not_found",
+            _ => false,
+        }
     }
 }
 
@@ -151,6 +167,8 @@ pub(crate) struct Hit {
 pub(crate) enum SearchEngineBackend {
     /// Elasticsearch or `OpenSearch`, with the nori analysis plugin.
     OpenSearch(OpenSearch),
+    /// Meilisearch.
+    Meilisearch(Meilisearch),
 }
 
 impl SearchEngineBackend {
@@ -160,13 +178,17 @@ impl SearchEngineBackend {
     ///
     /// Returns an error if the TLS of the client cannot be set up.
     pub(crate) fn new(server: &SearchServer) -> anyhow::Result<Self> {
-        Ok(Self::OpenSearch(OpenSearch::new(server)?))
+        match server.engine {
+            SearchEngine::OpenSearch => Ok(Self::OpenSearch(OpenSearch::new(server)?)),
+            SearchEngine::Meilisearch => Ok(Self::Meilisearch(Meilisearch::new(server)?)),
+        }
     }
 
     /// The name of the index.
     pub(crate) fn index(&self) -> &str {
         match self {
             Self::OpenSearch(backend) => backend.index(),
+            Self::Meilisearch(backend) => backend.index(),
         }
     }
 
@@ -175,6 +197,7 @@ impl SearchEngineBackend {
     pub(crate) fn definition_version(&self) -> i64 {
         match self {
             Self::OpenSearch(_) => OpenSearch::DEFINITION_VERSION,
+            Self::Meilisearch(_) => Meilisearch::DEFINITION_VERSION,
         }
     }
 
@@ -186,6 +209,7 @@ impl SearchEngineBackend {
     pub(crate) async fn describe_index(&self) -> Result<IndexFound, ClientError> {
         match self {
             Self::OpenSearch(backend) => backend.describe_index().await,
+            Self::Meilisearch(backend) => backend.describe_index().await,
         }
     }
 
@@ -198,6 +222,7 @@ impl SearchEngineBackend {
     pub(crate) async fn create_index(&self) -> Result<(), ClientError> {
         match self {
             Self::OpenSearch(backend) => backend.create_index().await,
+            Self::Meilisearch(backend) => backend.create_index().await,
         }
     }
 
@@ -209,6 +234,7 @@ impl SearchEngineBackend {
     pub(crate) async fn delete_index(&self) -> Result<(), ClientError> {
         match self {
             Self::OpenSearch(backend) => backend.delete_index().await,
+            Self::Meilisearch(backend) => backend.delete_index().await,
         }
     }
 
@@ -226,6 +252,7 @@ impl SearchEngineBackend {
     ) -> Result<Vec<Option<Refused>>, ClientError> {
         match self {
             Self::OpenSearch(backend) => backend.write(operations).await,
+            Self::Meilisearch(backend) => backend.write(operations).await,
         }
     }
 
@@ -237,6 +264,7 @@ impl SearchEngineBackend {
     pub(crate) async fn refresh(&self) -> Result<(), ClientError> {
         match self {
             Self::OpenSearch(backend) => backend.refresh().await,
+            Self::Meilisearch(backend) => backend.refresh(),
         }
     }
 
@@ -248,6 +276,7 @@ impl SearchEngineBackend {
     pub(crate) async fn remove_documents(&self, scope: &Scope<'_>) -> Result<(), ClientError> {
         match self {
             Self::OpenSearch(backend) => backend.remove_documents(scope).await,
+            Self::Meilisearch(backend) => backend.remove_documents(scope).await,
         }
     }
 
@@ -260,6 +289,7 @@ impl SearchEngineBackend {
     pub(crate) async fn highest_version(&self) -> Result<Option<i64>, ClientError> {
         match self {
             Self::OpenSearch(backend) => backend.highest_version().await,
+            Self::Meilisearch(backend) => backend.highest_version(),
         }
     }
 
@@ -280,6 +310,9 @@ impl SearchEngineBackend {
     ) -> Result<Vec<Hit>, ClientError> {
         match self {
             Self::OpenSearch(backend) => backend.search(scope, match_by, from, size, timeout).await,
+            Self::Meilisearch(backend) => {
+                backend.search(scope, match_by, from, size, timeout).await
+            }
         }
     }
 }

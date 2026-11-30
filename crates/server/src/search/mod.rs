@@ -21,6 +21,7 @@ mod database;
 mod document;
 mod find;
 mod limit;
+mod meilisearch;
 mod opensearch;
 mod query;
 mod snippet;

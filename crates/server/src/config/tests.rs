@@ -553,6 +553,70 @@ fn debug_output_hides_secrets() {
     );
 }
 
+/// `search_engine` is read from the file and from `FVOCI_SEARCH_ENGINE`, and the server
+/// does not start with one that is none of the two, or with a user for Meilisearch.
+/// The API key is hidden wherever the settings are shown.
+#[test]
+fn the_search_engine_is_checked_at_start_and_its_key_is_hidden() {
+    let env = |engine: &'static str, extra: &'static [(&'static str, &'static str)]| {
+        move |name: &str| match name {
+            "FVOCI_SEARCH_ENGINE" => Some(engine.to_owned()),
+            "FVOCI_SEARCH_URL" => Some("http://127.0.0.1:7700".to_owned()),
+            _ => extra
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned()),
+        }
+    };
+    let check = |engine, extra| {
+        Configuration::parse("{}", env(engine, extra))
+            .and_then(Configuration::check)
+            .map(|_| ())
+            .map_err(|error| format!("{error:#}"))
+    };
+    let key: &[(&str, &str)] = &[("FVOCI_SEARCH_API_KEY", "secret-meili-key")];
+    assert!(check("meilisearch", key).is_ok());
+    assert!(
+        check("meilisearch", &[]).is_ok(),
+        "a server on this machine"
+    );
+    assert!(check("opensearch", key).is_ok());
+    let file = Configuration::parse(
+        r#"{"search_engine": "meilisearch", "search_url": "http://127.0.0.1:7700"}"#,
+        no_env,
+    )
+    .expect("valid");
+    assert_eq!(file.search.search_engine, "meilisearch");
+    let config = Configuration::parse("{}", env("meilisearch", key)).expect("valid");
+    assert_eq!(
+        config.search.search_engine, "meilisearch",
+        "from the environment"
+    );
+    let debug = format!("{config:?}");
+    assert!(!debug.contains("secret-meili-key"), "{debug}");
+    for (engine, extra) in [
+        ("solr", key),
+        ("", &[]),
+        (
+            "meilisearch",
+            &[
+                ("FVOCI_SEARCH_USERNAME", "fvoci"),
+                ("FVOCI_SEARCH_PASSWORD", "secret-basic"),
+            ],
+        ),
+    ] {
+        let error = check(engine, extra).expect_err(engine);
+        assert!(error.contains("search_"), "{engine}: {error}");
+        assert!(!error.contains("secret"), "{engine}: {error}");
+    }
+    let wrong_type = Configuration::parse(r#"{"search_api_key": 12345678}"#, no_env)
+        .expect_err("a key that is no string");
+    assert!(
+        !format!("{wrong_type:#}").contains("12345678"),
+        "{wrong_type:#}"
+    );
+}
+
 /// A file of the repository, read whole.
 fn repository_file(path: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
