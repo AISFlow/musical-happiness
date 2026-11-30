@@ -75,6 +75,7 @@ mod public_links;
 mod reactions;
 mod registration;
 mod restored_boards;
+mod restored_dependencies;
 mod search_outbox;
 mod session_origin;
 mod sessions;
