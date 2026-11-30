@@ -255,3 +255,121 @@ fn root_map_entry_alone_keeps_cache_consistent_and_purges_on_repair() {
     assert_eq!(cache.file_ids_in_order(&doc), Vec::<String>::new());
     assert_eq!(crate::project::to_body(&doc), Ok(expected.body));
 }
+
+/// What the cache says of the files of `doc` after a step: the names of a fresh
+/// projection, in its order, and how many top-level blocks hold them, with their order
+/// kept where two or more do.
+fn assert_files(cache: &BlockCache, doc: &Doc, step: &str, names: &[&str], blocks: usize) {
+    let projected: Vec<String> = crate::project::to_body(doc)
+        .expect("a valid body")
+        .map_or_default(|body| body.file_ids().into_iter().map(str::to_owned).collect());
+    assert_eq!(projected, names, "{step}: the projection");
+    assert_eq!(cache.file_ids_in_order(doc), names, "{step}: the cache");
+    assert_eq!(cache.file_ids.len(), blocks, "{step}: blocks with files");
+    assert_eq!(
+        cache.file_order.is_some(),
+        blocks >= 2,
+        "{step}: the order is kept where two or more blocks hold files"
+    );
+}
+
+/// Applies what `edit` does on `editor` to `doc` as an update, and the change to `cache`.
+fn step(
+    doc: &Doc,
+    editor: &Doc,
+    cache: &mut BlockCache,
+    edit: impl FnOnce(&XmlFragmentRef, &mut yrs::TransactionMut<'_>),
+) {
+    let before = editor.transact().state_vector();
+    {
+        let root = editor.get_or_insert_xml_fragment(FIELD);
+        let mut txn = editor.transact_mut();
+        edit(&root, &mut txn);
+    }
+    let update = editor.transact().encode_diff_v1(&before);
+    let delta = apply_raw_update_with_delta(doc, &update);
+    cache
+        .apply_delta(doc, &delta)
+        .expect("the edit leaves a valid body");
+}
+
+/// The top-level element at `index` of the root.
+fn top(root: &XmlFragmentRef, txn: &yrs::TransactionMut<'_>, index: u32) -> XmlElementRef {
+    match root.get(txn, index) {
+        Some(XmlOut::Element(element)) => element,
+        other => panic!("no element at {index}: {other:?}"),
+    }
+}
+
+/// A block whose file references are all taken out stops being one of the blocks with
+/// files ([`BlockCache::upsert`] with no `file_ids`), in five edits each held to a fresh
+/// projection: 2 blocks with files, 2, 1 (the block emptied of its files), 1, then 0.
+#[test]
+fn a_block_whose_files_all_go_leaves_the_files_of_the_document() {
+    use yrs::{GetString as _, Text as _, XmlElementPrelim};
+
+    let image = |file: &str| json!({"type": "image", "attrs": {"fileId": file}});
+    let body = Body::parse(json!({"type": "doc", "content": [
+        {"type": "blockquote", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "q"}]},
+            image("a.png"),
+            image("b.png"),
+        ]},
+        {"type": "paragraph", "content": [{"type": "text", "text": "x"}]},
+        {"type": "blockquote", "content": [
+            {"type": "paragraph"},
+            {"type": "file", "attrs": {"fileId": "c.pdf"}},
+        ]},
+    ]}))
+    .expect("a body")
+    .expect("not empty");
+    let doc = crate::build::from_body_by(&body, 1);
+    let editor = crate::update::copy_of(&doc, Some(7)).expect("a copy");
+    let mut cache = BlockCache::build(&doc).expect("a valid cache");
+    assert_files(&cache, &doc, "built", &["a.png", "b.png", "c.pdf"], 2);
+
+    step(&doc, &editor, &mut cache, |root, txn| {
+        let quote = top(root, txn, 0);
+        let new = quote.insert(txn, 3, XmlElementPrelim::empty("image"));
+        new.insert_attribute(txn, "fileId", "d.png");
+    });
+    assert_files(
+        &cache,
+        &doc,
+        "1: d put in",
+        &["a.png", "b.png", "d.png", "c.pdf"],
+        2,
+    );
+
+    step(&doc, &editor, &mut cache, |root, txn| {
+        top(root, txn, 0).remove_range(txn, 1, 2);
+    });
+    assert_files(&cache, &doc, "2: a and b taken out", &["d.png", "c.pdf"], 2);
+
+    step(&doc, &editor, &mut cache, |root, txn| {
+        top(root, txn, 0).remove_range(txn, 1, 1);
+    });
+    assert_files(
+        &cache,
+        &doc,
+        "3: the first quote holds no file",
+        &["c.pdf"],
+        1,
+    );
+
+    step(&doc, &editor, &mut cache, |root, txn| {
+        let paragraph = top(root, txn, 1);
+        let Some(XmlOut::Text(text)) = paragraph.get(txn, 0) else {
+            panic!("the paragraph holds its text");
+        };
+        text.insert(txn, 1, "y");
+        assert_eq!(text.get_string(txn), "xy");
+    });
+    assert_files(&cache, &doc, "4: a letter typed elsewhere", &["c.pdf"], 1);
+
+    step(&doc, &editor, &mut cache, |root, txn| {
+        top(root, txn, 2).remove_range(txn, 1, 1);
+    });
+    assert_files(&cache, &doc, "5: the last file taken out", &[], 0);
+    assert_eq!(cache.len(), 3, "every block stays");
+}
