@@ -182,6 +182,29 @@ impl App {
             .await
     }
 
+    /// The cards of card blocks that were read before, in their order, each with when its
+    /// last comment was posted, as [`App::card_of_block`] gives one: the times of all
+    /// in one read of the store, not one a card.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error if a block cannot be read as a card, and the store's
+    /// error if the comments cannot be read.
+    pub(super) async fn cards_of_blocks(&self, blocks: &[&Block]) -> Result<Vec<Card>, AppError> {
+        let ids: Vec<String> = blocks.iter().map(|block| block.id.clone()).collect();
+        let last_comments = self.store().get_last_comment_at_map(&ids).await?;
+        let now = now_millis();
+        blocks
+            .iter()
+            .map(|block| {
+                Ok(Card {
+                    last_comment_at: last_comments.get(&block.id).copied().unwrap_or(0),
+                    ..card_from_stored_block(block, now)?
+                })
+            })
+            .collect()
+    }
+
     /// The card with when its last comment was posted.
     async fn with_last_comment_at(&self, card: Card) -> Result<Card, AppError> {
         let last_comment_at = self.store().get_last_comment_at(&card.id).await?;

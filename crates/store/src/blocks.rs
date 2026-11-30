@@ -52,7 +52,8 @@ const LISTED_BLOCK_COLUMNS: &str = "id, parent_id, created_by, modified_by, type
 /// comments (blocks of the type `comment` whose parent it is; deleted ones are in the
 /// trash) and their `created_at`, which writing a comment again does not change. Read
 /// after [`LISTED_BLOCK_COLUMNS`], at [`LISTED_LAST_COMMENT_AT`], and alone by
-/// [`Store::get_last_comment_at`]. `blocks_parent_type_created_at_idx` answers it.
+/// [`Store::get_last_comment_at`] (and of many blocks by
+/// [`Store::get_last_comment_at_map`]). `blocks_parent_type_created_at_idx` answers it.
 const LAST_COMMENT_AT_COLUMN: &str = "COALESCE((SELECT MAX(c.created_at) FROM blocks c \
                                       WHERE c.parent_id = blocks.id AND c.type = 'comment'), 0)";
 
@@ -879,6 +880,7 @@ async fn insert_block_inner(
     Ok(named)
 }
 
+mod last_comments;
 mod write;
 use write::{BodyColumns, push_body};
 pub(crate) use write::{insert_block_row, insert_blocks, parents_first, patch_block};
