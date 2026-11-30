@@ -34,7 +34,8 @@ execute get_user(123);
 deallocate get_user;
 commit;
 
--- Option 3: Use session mode pooling (port 5432 vs 6543)
+-- Option 3: Use session mode pooling (on Supabase's pooler, port 5432; 6543 is
+-- its transaction mode)
 -- Connection is held for entire session, prepared statements persist
 ```
 

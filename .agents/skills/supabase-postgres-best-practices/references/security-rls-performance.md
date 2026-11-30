@@ -9,6 +9,8 @@ tags: rls, performance, security, optimization
 
 Poorly written RLS policies can cause severe performance issues. Use subqueries and indexes strategically.
 
+The examples are Supabase's: `auth.uid()` is its function that reads the caller's verified JWT, and `authenticated` its role for signed-in callers. The rule is any function's or setting's: fvoci's `org_wall` wraps each `current_setting(...)` in a `SELECT` for the same reason, and has neither name.
+
 **Incorrect (function called for every row):**
 
 ```sql

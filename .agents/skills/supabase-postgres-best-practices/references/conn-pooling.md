@@ -38,4 +38,6 @@ Pool modes:
 - **Transaction mode**: connection returned after each transaction (best for most apps)
 - **Session mode**: connection held for entire session (needed for prepared statements, temp tables)
 
+(fvoci's server keeps a pool of its own, and holds a session advisory lock on a connection outside it: no pooler in transaction mode stands in front of its database, only one in session mode, if any.)
+
 Reference: [Connection Pooling](https://supabase.com/docs/guides/database/connecting-to-postgres#connection-pooler)
