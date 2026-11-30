@@ -409,6 +409,34 @@ pub(crate) async fn forget_user_in_workspace_unjoined(
     Ok(())
 }
 
+/// Takes the stars of `user_id` on what they are no longer invited to in the workspace,
+/// if they are a guest of it: one let off an open board reads it, and its cards, no more
+/// ([`forget_user_in_workspace_unjoined`]). Holds their membership of the workspace
+/// first, as [`Store::add_favorite`] does, so that a star put on the board at the same
+/// time is either taken here or refused there. Called under the board's lock, whose rank
+/// comes before the membership's.
+pub(crate) async fn forget_guest_uninvited(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    user_id: &str,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql("SELECT 1 FROM workspace_members WHERE workspace_id = ");
+    sql.bind(Id(workspace_id))
+        .push_bind(" AND user_id = ", Id(user_id));
+    scope
+        .hold(
+            LockRank::WorkspaceMembers,
+            &format!("{workspace_id}:{user_id}"),
+            sql,
+            RowLock::NoKeyUpdate,
+        )
+        .await?;
+    if role_in(scope, workspace_id, user_id).await? == Some(WorkspaceRole::Guest) {
+        forget_user_in_workspace_unjoined(scope, workspace_id, user_id).await?;
+    }
+    Ok(())
+}
+
 /// Takes the stars of `user_id` in every workspace of the scope's organization: they
 /// left it.
 pub(crate) async fn forget_user_in_organization(
