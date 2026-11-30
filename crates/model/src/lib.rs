@@ -30,6 +30,7 @@ mod containers_and_blocks;
 mod course_exam;
 mod course_meeting;
 mod course_schedule;
+mod csv_cell;
 mod date_value;
 mod deleted_item;
 mod diary;
@@ -179,6 +180,7 @@ pub use course_schedule::{
     build_workspace_learning_today, distribute_units, outline_units, shift_unit_scheduled_date,
     study_dates_in_range, today_in_time_zone,
 };
+pub use csv_cell::{guarded_csv_text, runs_as_formula};
 pub use date_value::{
     DateValueError, add_days, check_date_value, date_property_ids, day_at, days_between,
     is_calendar_date, move_dates, utc_date,

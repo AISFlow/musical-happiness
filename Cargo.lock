@@ -1072,6 +1072,8 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "unicode-normalization",
+ "unicode-properties",
  "unicode-segmentation",
  "utoipa",
  "uuid",

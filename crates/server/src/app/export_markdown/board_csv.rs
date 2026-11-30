@@ -7,17 +7,18 @@
 //!
 //! The file is as the web writes the CSV of a view (`logic/csv.ts`): RFC 4180, after a
 //! byte order mark, without which a spreadsheet reads Korean as another code page; and a
-//! text a spreadsheet would run as a formula (`=`, `+`, `-`, `@`, a tab or a carriage
-//! return, also after spaces and invisible marks, or as NFKC folds its first letters) is
-//! written after an apostrophe. A plain number stays a number.
+//! text a spreadsheet would run as a formula is written after an apostrophe, by the rule
+//! both share ([`fvoci_model::guarded_csv_text`], `contracts/csv-vectors.json`). A plain
+//! number stays a number. A checked checkbox is `true`, an unchecked one `false`.
 
 use std::collections::HashMap;
 
-use fvoci_model::{Card, CardPropertyDefinition, PropertyType, is_id, relation_link_card};
+use fvoci_model::{
+    Card, CardPropertyDefinition, PropertyType, guarded_csv_text, is_id, relation_link_card,
+};
 use serde_json::Value;
 
 use super::super::export::utc;
-use super::names::is_format;
 use crate::error::AppError;
 
 /// What the cells call what a card names by identifier: one not here is called by its
@@ -50,7 +51,7 @@ pub(super) fn board_csv(
     let failed =
         |error: ::csv::Error| AppError::internal(format_args!("cannot write board.csv: {error}"));
     writer
-        .write_record(head.iter().map(|cell| guarded(cell)))
+        .write_record(head.iter().map(|cell| guarded_csv_text(cell).into_owned()))
         .map_err(failed)?;
     for card in cards {
         let mut line = vec![
@@ -63,7 +64,7 @@ pub(super) fn board_csv(
                 .map(|property| cell(card, property, names)),
         );
         writer
-            .write_record(line.iter().map(|cell| guarded(cell)))
+            .write_record(line.iter().map(|cell| guarded_csv_text(cell).into_owned()))
             .map_err(failed)?;
     }
     writer
@@ -101,7 +102,11 @@ fn cell(card: &Card, property: &CardPropertyDefinition, names: &CellNames) -> St
         PropertyType::CreatedTime => utc(card.created_at),
         PropertyType::UpdatedTime => utc(card.updated_at),
         PropertyType::Date => date(value),
-        PropertyType::Checkbox => (value == &Value::Bool(true)).to_string(),
+        // Stored as the text `"true"` (`validate_card_property_kinds`); a boolean of
+        // before that rule reads the same.
+        PropertyType::Checkbox => {
+            { matches!(value, Value::Bool(true)) || value.as_str() == Some("true") }.to_string()
+        }
         PropertyType::Text
         | PropertyType::Number
         | PropertyType::Url
@@ -151,107 +156,12 @@ fn date(value: &Value) -> String {
     }
 }
 
-/// `text`, after an apostrophe where a spreadsheet would run it as a formula.
-fn guarded(text: &str) -> String {
-    if runs_as_formula(text) {
-        format!("'{text}")
-    } else {
-        text.to_owned()
-    }
-}
-
-/// Whether a spreadsheet could run `text` as a formula, read as it reads it: as the web
-/// reads it (`logic/csv.ts`), which folds the text to NFKC before it passes by what a
-/// spreadsheet passes by.
-fn runs_as_formula(text: &str) -> bool {
-    if text.starts_with(['\t', '\r']) {
-        return true;
-    }
-    let head: String = text
-        .chars()
-        .map(folded)
-        .skip_while(|character| {
-            character.is_whitespace() || character.is_control() || is_format(*character)
-        })
-        .collect();
-    head.starts_with(['=', '+', '-', '@']) && !is_plain_number(&head)
-}
-
-/// `character` as NFKC folds it, where the fold is a letter a formula is read by (`=`,
-/// `+`, `-`, `@`) or a digit; as it is otherwise. The full width forms, the small forms
-/// and the superscripts and subscripts are what NFKC folds that a plain `0xFF01..=0xFF5E`
-/// mapping misses, and the web's `normalize('NFKC')` folds them all.
-fn folded(character: char) -> char {
-    match character {
-        // Full width forms: `＝` is `=`, `＋` is `+`, `－` is `-`, `＠` is `@`, `１` is `1`.
-        '\u{FF01}'..='\u{FF5E}' => {
-            char::from_u32(u32::from(character) - 0xFEE0).unwrap_or(character)
-        }
-        // The small forms (`﹢` `﹣` `﹦` `﹫`), the Hebrew alternative plus sign and the
-        // superscript and subscript signs `⁺` `⁻` `⁼` `₊` `₋` `₌`.
-        '\u{FE62}' | '\u{FB29}' | '\u{207A}' | '\u{208A}' => '+',
-        '\u{FE63}' | '\u{207B}' | '\u{208B}' => '-',
-        '\u{FE66}' | '\u{207C}' | '\u{208C}' => '=',
-        '\u{FE6B}' => '@',
-        // The digits the superscripts (`⁰` `¹` `²` `³` `⁴`..`⁹`) and subscripts (`₀`..`₉`)
-        // write.
-        '\u{2070}' | '\u{2080}' => '0',
-        '\u{00B9}' | '\u{2081}' => '1',
-        '\u{00B2}' | '\u{2082}' => '2',
-        '\u{00B3}' | '\u{2083}' => '3',
-        '\u{2074}' | '\u{2084}' => '4',
-        '\u{2075}' | '\u{2085}' => '5',
-        '\u{2076}' | '\u{2086}' => '6',
-        '\u{2077}' | '\u{2087}' => '7',
-        '\u{2078}' | '\u{2088}' => '8',
-        '\u{2079}' | '\u{2089}' => '9',
-        _ => character,
-    }
-}
-
-/// Whether `text` is a number as a spreadsheet reads one, with its sign.
-fn is_plain_number(text: &str) -> bool {
-    let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text);
-    !unsigned.is_empty()
-        && unsigned.chars().any(|character| character.is_ascii_digit())
-        && unsigned.parse::<f64>().is_ok_and(f64::is_finite)
-        && unsigned.chars().all(|character| {
-            character.is_ascii_digit() || matches!(character, '.' | 'e' | 'E' | '-' | '+')
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use fvoci_model::{Card, CardPropertyDefinition, PropertyOption, PropertyType};
     use serde_json::json;
 
-    use super::{CellNames, board_csv, runs_as_formula};
-
-    #[test]
-    fn a_text_a_spreadsheet_would_run_is_guarded_and_a_number_is_not() {
-        for text in [
-            "=1+1",
-            "+82 10",
-            "-a",
-            "@me",
-            " \u{200b}=x",
-            "\tx",
-            "＝SUM(A1)",
-            // What NFKC folds beyond the full width: the web's vectors (`logic/csv.ts`),
-            // the same here.
-            "⁺1+1",
-            "﹦SUM(A1)",
-            "﹣a",
-            "﹫me",
-            "₌2",
-        ] {
-            assert!(runs_as_formula(text), "{text:?}");
-        }
-        // `₊1` is `+1` as NFKC folds it: a plain number, as `-5` is.
-        for text in ["-5", "+3.5", "1e3", "plain", "", "₊1"] {
-            assert!(!runs_as_formula(text), "{text:?}");
-        }
-    }
+    use super::{CellNames, board_csv};
 
     #[test]
     fn the_cells_say_what_the_board_shows() {
@@ -275,7 +185,7 @@ mod tests {
                 "s": "o1",
                 "d": {"from": "2026-12-03", "to": "2026-12-05"},
                 "p": ["u1", "u2"],
-                "c": true,
+                "c": "true",
                 "t": "=HYPERLINK()",
             })
             .as_object()
@@ -287,12 +197,32 @@ mod tests {
             users: [("u1".to_owned(), "Kim".to_owned())].into(),
             ..CellNames::default()
         };
-        let written = board_csv(&properties, &[card], &names).expect("written");
+        // A checkbox as it is stored (`"false"`, `""`), and as a boolean of before.
+        let checked = |number: u32, value: serde_json::Value| Card {
+            number: Some(number),
+            properties: json!({ "c": value })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            ..Card::default()
+        };
+        let cards = [
+            card,
+            checked(4, json!("false")),
+            checked(5, json!("")),
+            checked(6, json!(true)),
+            checked(7, json!(false)),
+        ];
+        let written = board_csv(&properties, &cards, &names).expect("written");
         let text = String::from_utf8(written).expect("UTF-8");
         assert_eq!(
             text,
             "\u{feff}Number,Title,Status,When,Who,Checked,Note\r\n\
-             3,\"Plan, \"\"big\"\"\",Done,2026-12-03/2026-12-05,Kim; u2,true,'=HYPERLINK()\r\n"
+             3,\"Plan, \"\"big\"\"\",Done,2026-12-03/2026-12-05,Kim; u2,true,'=HYPERLINK()\r\n\
+             4,,,,,false,\r\n\
+             5,,,,,false,\r\n\
+             6,,,,,true,\r\n\
+             7,,,,,false,\r\n"
         );
     }
 }
