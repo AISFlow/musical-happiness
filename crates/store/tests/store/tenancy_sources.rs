@@ -74,13 +74,15 @@ fn the_systems_reach_is_asked_for_in_few_places() {
             .take_while(|line| !line.trim_start().starts_with("mod tests"))
             .filter(|line| !line.trim_start().starts_with("//"))
             .any(|line| {
-                // By the variant, also where it is imported by its bare name, and by
-                // the method, however it is called.
+                // By the variant, also where it is imported by its bare name, by the
+                // method, however it is called, and by the setting, by its name or by
+                // the constant that holds it.
                 line.contains("Tenant::System")
                     || (line.contains("Tenant::{") && line.contains("System"))
                     || line.contains(".system()")
                     || line.contains("::system(")
                     || line.contains("fvoci.system")
+                    || line.contains("SYSTEM_SETTING")
             });
         // The test support is compiled into no server.
         if asks && name != "store/src/testing.rs" {
