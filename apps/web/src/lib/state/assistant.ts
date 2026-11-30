@@ -66,10 +66,12 @@ export interface Assistant {
   availability?(workspaceId: string): Promise<AiAvailability>;
   /**
    * Asks the assistant: `onText` hears each piece as it comes, and the whole
-   * suggestion is what it resolves with. Rejects with a `BackendError`: 403
-   * `ai_disabled`, 503 `ai_not_configured`, `ai_key_unreadable` or
-   * `ai_unavailable`, 409 `ai_refused` (what was heard is not to be used),
-   * 429 `ai_rate_limited`; 404 for what is not there for the reader.
+   * suggestion is what it resolves with. Rejects with a `BackendError`: 400
+   * (`errors` at `/blockId` with reason `too_long` when `improve` is asked on a
+   * document longer than the assistant's context), 403 `ai_disabled`, 503
+   * `ai_not_configured`, `ai_key_unreadable` or `ai_unavailable`, 409
+   * `ai_refused` (what was heard is not to be used), 429 `ai_rate_limited`;
+   * 404 for what is not there for the reader.
    */
   suggest(
     workspaceId: string,

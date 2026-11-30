@@ -105,8 +105,9 @@ impl MailMetrics {
             Opts::new(
                 "mail_sent_total",
                 "How many messages the way of sending took, by kind (password_reset, \
-                 invitation, email_verification, email_change): the denominator of the \
-                 share of mail that is given up (mail_failed_total).",
+                 invitation, email_verification, email_change): with mail_failed_total, \
+                 the denominator of the share of mail that is given up. No message sent \
+                 and none failed leaves that share undefined, not zero.",
             )
             .namespace(PREFIX),
             &["kind"],
