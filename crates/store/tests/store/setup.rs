@@ -484,6 +484,14 @@ fn statement_lines(schema: &str) -> Vec<(usize, &str)> {
         .collect()
 }
 
+/// A line of a `CREATE TABLE` that begins one of its entries, a column, a key or a
+/// check, without its indentation: one indented by four spaces. A line indented more
+/// goes on with the entry above it, as the values of a long check do.
+fn entry_of_a_table(line: &str) -> Option<&str> {
+    line.strip_prefix("    ")
+        .filter(|entry| !entry.starts_with(char::is_whitespace))
+}
+
 /// The words of a line: its runs of letters, digits and underscores.
 fn words(line: &str) -> impl Iterator<Item = &str> {
     line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -529,7 +537,7 @@ fn shape_of(schema: &str) -> Shape {
             continue;
         }
         if let Some(columns) = table.as_ref().and_then(|name| shape.tables.get_mut(name))
-            && let Some(column) = words(line).next()
+            && let Some(column) = entry_of_a_table(line).and_then(|entry| words(entry).next())
             && !["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"].contains(&column)
         {
             columns.insert(column.to_owned());
@@ -599,8 +607,8 @@ fn column_types(schema: &str) -> BTreeSet<String> {
             in_table = true;
         } else if line.starts_with(')') {
             in_table = false;
-        } else if in_table {
-            let mut words = words(line);
+        } else if in_table && let Some(entry) = entry_of_a_table(line) {
+            let mut words = words(entry);
             if let (Some(column), Some(kind)) = (words.next(), words.next())
                 && !["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"].contains(&column)
             {
@@ -612,15 +620,19 @@ fn column_types(schema: &str) -> BTreeSet<String> {
 }
 
 /// The shape of a schema is read as the test above needs it: the columns of a table
-/// but not its keys or checks, and every index, also one written over two lines.
+/// but not its keys or checks, nor the lines a long check goes on over, and every
+/// index, also one written over two lines.
 #[test]
 fn the_shape_of_a_schema_is_its_tables_columns_and_indexes() {
     let schema = "-- A table.\n\
                   CREATE TABLE t (\n    \
                       id UUID NOT NULL, -- an identifier\n    \
                       parent_id UUID,\n    \
+                      kind TEXT NOT NULL CHECK (kind IN (\n        \
+                          'one', 'other')),\n    \
                       PRIMARY KEY (id),\n    \
-                      CHECK (parent_id <> id)\n\
+                      CHECK (parent_id <> id\n        \
+                          OR kind = 'one')\n\
                   );\n\
                   CREATE INDEX t_parent_id_idx ON t (parent_id);\n\
                   CREATE UNIQUE INDEX t_id_key\n    ON t (id);\n";
@@ -630,7 +642,7 @@ fn the_shape_of_a_schema_is_its_tables_columns_and_indexes() {
     assert_eq!(
         shape_of(schema),
         Shape {
-            tables: BTreeMap::from([("t".to_owned(), names(&["id", "parent_id"]))]),
+            tables: BTreeMap::from([("t".to_owned(), names(&["id", "kind", "parent_id"]))]),
             indexes: names(&["t_id_key", "t_parent_id_idx"]),
         }
     );

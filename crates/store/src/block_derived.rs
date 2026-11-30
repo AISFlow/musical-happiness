@@ -165,7 +165,7 @@ pub(crate) async fn forget_block(
         scope.execute(sql).await?;
     }
     // A card's activity names its organization on PostgreSQL alone: a SQLite database
-    // holds one, and its rows name none (schema/sqlite/0002_card_events.sql).
+    // holds one, and its rows name none (schema/sqlite/0001_baseline.sql).
     let mut events = scope.sql("DELETE FROM card_events WHERE card_id = ");
     events.changing_no_access().bind(Id(block_id));
     if let Some(org) = org.filter(|_| scope.dialect() == Dialect::Postgres) {

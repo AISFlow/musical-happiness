@@ -468,83 +468,11 @@ pub async fn forget_migration(db_type: DbType, database_connection: &str, versio
 
 /// The tables that are no organization's; every other table of the schema is behind
 /// the wall between organizations.
-pub const GLOBAL_TABLES: [&str; 14] = crate::schema::GLOBAL_TABLES;
+pub const GLOBAL_TABLES: [&str; 13] = crate::schema::GLOBAL_TABLES;
 
 /// The tables that hold rows of organizations, and the organizations themselves, each
 /// behind the wall on PostgreSQL.
 pub const ORG_TABLES: [&str; 55] = crate::schema::ORG_TABLES;
-
-/// Takes away again, as the owner of the schema `database_connection` connects to, what
-/// the migrations after the baseline made, newest first: the schema is the baseline's.
-/// Their record is left as it is.
-///
-/// # Panics
-///
-/// Panics if the database cannot be reached or a statement fails.
-pub async fn undo_the_migrations_after_the_baseline(db_type: DbType, database_connection: &str) {
-    let store = Store::open(db_type, database_connection)
-        .await
-        .unwrap_or_else(|error| panic!("connecting to the test database: {error}"));
-    store
-        .with_write_conn(undo_after_the_baseline)
-        .await
-        .unwrap_or_else(|error| panic!("undoing the migrations after the baseline: {error}"));
-    store.close().await;
-}
-
-/// The statements of [`crate::schema::UNDONE_FOR_TESTS`], in their order.
-async fn undo_after_the_baseline(scope: &mut crate::db::Scope<'_>) -> Result<(), StoreError> {
-    let dialect = scope.dialect();
-    for (_, undo) in crate::schema::UNDONE_FOR_TESTS {
-        for statement in undo.statements(dialect) {
-            scope.execute(scope.sql(*statement)).await?;
-        }
-    }
-    Ok(())
-}
-
-/// Replaces the record of the migrations of the schema `database_connection` connects
-/// to, as its owner, with the record the last server before the baseline wrote, every
-/// migration of its chain applied, and takes away what the migrations after the
-/// baseline made ([`undo_the_migrations_after_the_baseline`]): the database as that
-/// server left it, whose schema is the baseline's.
-///
-/// # Panics
-///
-/// Panics if the database cannot be reached or the record cannot be written.
-pub async fn write_the_record_before_the_baseline(db_type: DbType, database_connection: &str) {
-    let store = Store::open(db_type, database_connection)
-        .await
-        .unwrap_or_else(|error| panic!("connecting to the test database: {error}"));
-    let record = crate::schema::record_before_the_baseline(store.dialect());
-    store
-        .with_write_conn(async |scope| {
-            undo_after_the_baseline(scope).await?;
-            scope
-                .execute(scope.sql("DELETE FROM _sqlx_migrations"))
-                .await?;
-            for (version, checksum) in record {
-                let bytes = (0..checksum.len())
-                    .step_by(2)
-                    .map(|at| u8::from_str_radix(&checksum[at..at + 2], 16))
-                    .collect::<Result<Vec<u8>, _>>()
-                    .unwrap_or_else(|error| panic!("the checksum of {version}: {error}"));
-                let mut sql = scope.sql(
-                    "INSERT INTO _sqlx_migrations \
-                     (version, description, success, checksum, execution_time) VALUES (",
-                );
-                sql.bind(*version)
-                    .push(", 'before the baseline', TRUE, ")
-                    .bind(crate::db::Param::Bytes(bytes))
-                    .push(", 0)");
-                scope.execute(sql).await?;
-            }
-            Ok(())
-        })
-        .await
-        .unwrap_or_else(|error| panic!("writing the record before the baseline: {error}"));
-    store.close().await;
-}
 
 impl Store {
     /// A handle to the same database whose writes of blocks note nothing to tell
