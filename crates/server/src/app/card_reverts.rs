@@ -34,7 +34,7 @@ impl App {
     ) -> Result<RevertedCards, AppError> {
         let container = on.require(ContainerPermission::ManageCards, REVERT_CARDS_DENIED)?;
         let (board_id, user_id) = (on.container_id(), on.user_id());
-        let next_ids = self.next_cards_taken_back(board_id, batch).await?;
+        let next_ids = next_cards_named(batch);
         let reverted = if next_ids.is_empty() {
             let _structure = self.collab().changing_structure(self, board_id).await;
             self.store_telling(notification)
@@ -43,8 +43,10 @@ impl App {
         } else {
             let (owned_board, owned_batch, owned_user) =
                 (board_id.to_owned(), batch.clone(), user_id.to_owned());
-            // The store finds, under the board's lock, which next cards still go: one
-            // completed since stays, and so does its room.
+            // Every next card named, whatever it is now: the deletion takes those that
+            // are cards of the board when it holds their documents, and the store finds,
+            // under the board's lock, which of them still go. One completed since stays,
+            // and so does its room; one that is no card of the board is refused there.
             self.collab()
                 .remove_some(
                     self,
@@ -93,35 +95,50 @@ impl App {
             deleted_next_ids: reverted.deleted_next_ids,
         })
     }
+}
 
-    /// The next cards `batch` may take back, as the board is now: each one it names
-    /// (`takeBackNext.nextId`) that is a card of the board. Their documents are written
-    /// before the store's transaction, which finds under the board's lock which of them
-    /// do go; only those are let go after it, and one that stays keeps its editors. One
-    /// that is gone already is the store's to pass over, which gives its card the
-    /// recurrence back.
-    async fn next_cards_taken_back(
-        &self,
-        board_id: &str,
-        batch: &CardRevertBatch,
-    ) -> Result<Vec<String>, AppError> {
-        let mut next_ids: Vec<String> = batch
-            .cards
-            .iter()
-            .filter_map(|item| Some(item.take_back_next.as_ref()?.next_id.clone()))
-            .collect();
-        if next_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        next_ids.sort_unstable();
-        next_ids.dedup();
-        Ok(self
-            .store()
-            .get_blocks_on_board(board_id, &next_ids)
-            .await?
-            .into_iter()
-            .filter(|block| block.block_type == BlockType::Card)
-            .map(|block| block.id)
-            .collect())
+/// The next cards `batch` names (`takeBackNext.nextId`), once each. They are not looked
+/// up here: a card that came back to the board after a look, and before the store's
+/// transaction, would be deleted there without its documents written and its room
+/// closed. [`crate::collab::Collab::remove_some`] looks under its own locks.
+fn next_cards_named(batch: &CardRevertBatch) -> Vec<String> {
+    let mut next_ids: Vec<String> = batch
+        .cards
+        .iter()
+        .filter_map(|item| Some(item.take_back_next.as_ref()?.next_id.clone()))
+        .collect();
+    next_ids.sort_unstable();
+    next_ids.dedup();
+    next_ids
+}
+
+#[cfg(test)]
+mod tests {
+    use fvoci_model::CardRevertBatch;
+    use serde_json::json;
+
+    use super::next_cards_named;
+
+    /// Every next card a batch names goes to the deletion, once, whatever it is when the
+    /// request comes: the deletion and the store look at it under their locks.
+    #[test]
+    fn every_next_card_named_goes_to_the_deletion_once() {
+        let take_back = |card: &str, next: &str| {
+            json!({"cardId": card, "takeBackNext": {"nextId": next,
+                "recurrence": {"every": 1, "unit": "week", "anchor": "due"}}})
+        };
+        let batch: CardRevertBatch = serde_json::from_value(json!({"cards": [
+            take_back("c1", "n2"),
+            {"cardId": "c2"},
+            take_back("c3", "not-on-the-board"),
+            take_back("c4", "n2"),
+            take_back("c5", "n1"),
+        ]}))
+        .expect("a batch");
+        assert_eq!(
+            next_cards_named(&batch),
+            ["n1", "n2", "not-on-the-board"],
+            "each named once, none looked up"
+        );
     }
 }
