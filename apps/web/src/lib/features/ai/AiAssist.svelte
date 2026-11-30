@@ -24,6 +24,7 @@
   import {
     AI_MAX_PROMPT_CHARS,
     type AiAction,
+    type AiAvailability,
     type AiSuggestion,
     type AiTarget,
     type Assistant,
@@ -47,7 +48,6 @@
   let { assistant, workspaceId, target, canEdit, insert }: Props = $props();
 
   const uid = $props.id();
-  const availability = $derived(assistant.available(workspaceId));
   const actions = $derived<AiAction[]>(
     canEdit ? ['summarize', 'improve', 'checklist'] : ['summarize'],
   );
@@ -58,6 +58,43 @@
   };
 
   let open = $state(false);
+  let checkAttempt = $state(0);
+  let checkingFailed = $state(false);
+  let openAfterRetry = false;
+
+  function readAvailability(
+    client: Assistant,
+    wsId: string,
+    _attempt: number,
+  ): Promise<AiAvailability> {
+    const query = client.availability
+      ? client.availability(wsId)
+      : client
+          .available(wsId)
+          .then((ok): AiAvailability => (ok ? 'available' : 'unavailable'))
+          .catch((): AiAvailability => 'failed');
+    return query.then((state) => {
+      if (client !== assistant || wsId !== workspaceId) return state;
+      checkingFailed = state === 'failed';
+      if (state === 'available' && openAfterRetry) {
+        openAfterRetry = false;
+        open = true;
+      } else if (state !== 'available') {
+        openAfterRetry = false;
+      }
+      return state;
+    });
+  }
+
+  const availability = $derived(readAvailability(assistant, workspaceId, checkAttempt));
+
+  function retryAvailability(andOpen = false): void {
+    if (!checkingFailed) return;
+    checkingFailed = false;
+    openAfterRetry = andOpen;
+    checkAttempt += 1;
+  }
+
   let prompt = $state('');
   /** What has come of the answer so far. */
   let text = $state('');
@@ -68,6 +105,7 @@
   let notice = $state('');
   /** The request being answered; aborted by "Stop", by closing the panel, and by going away. */
   let asking = $state.raw<AbortController>();
+  let askGeneration = 0;
 
   function stop(): void {
     asking?.abort();
@@ -83,6 +121,7 @@
 
   async function ask(action: AiAction): Promise<void> {
     stop();
+    askGeneration += 1;
     const control = new AbortController();
     asking = control;
     answered = action;
@@ -114,30 +153,48 @@
 
   async function copy(): Promise<void> {
     if (!suggestion) return;
+    const generation = askGeneration;
     try {
       await navigator.clipboard.writeText(suggestion.result);
-      notice = m.ai_assist_copied();
+      if (generation === askGeneration) notice = m.ai_assist_copied();
     } catch {
-      problem = m.ai_refused_failed();
+      if (generation === askGeneration) problem = m.ai_refused_failed();
     }
   }
 
   async function put(): Promise<void> {
     if (!suggestion || !insert) return;
+    const generation = askGeneration;
     notice = '';
     problem = '';
     try {
-      if (await insert(suggestion.result)) notice = m.ai_assist_inserted();
+      const inserted = await insert(suggestion.result);
+      if (generation !== askGeneration) return;
+      if (inserted) notice = m.ai_assist_inserted();
       else problem = m.ai_assist_insert_failed();
     } catch {
       // The editor's code did not load, or the editor went away meanwhile.
-      problem = m.ai_assist_insert_failed();
+      if (generation === askGeneration) problem = m.ai_assist_insert_failed();
     }
   }
 </script>
 
-{#await availability then available}
-  {#if available}
+<svelte:window
+  onfocus={() => {
+    retryAvailability(false);
+  }}
+  ononline={() => {
+    retryAvailability(false);
+  }}
+/>
+<svelte:document
+  onvisibilitychange={() => {
+    if (document.visibilityState === 'visible') retryAvailability(false);
+  }}
+/>
+
+{#await availability then state}
+  {#if state === 'available'}
     <Popover.Root
       bind:open={
         () => open,
@@ -259,5 +316,19 @@
         {/if}
       </Popover.Content>
     </Popover.Root>
+  {:else if state === 'failed'}
+    <Button
+      variant="outline"
+      size="sm"
+      class="h-8 gap-1.5 px-2 text-xs sm:px-2.5 roomy:min-h-touch"
+      data-testid="ai-assist-retry"
+      aria-label="{m.ai_assist()} — {m.app_retry()}"
+      onclick={() => {
+        retryAvailability(true);
+      }}
+    >
+      <SparklesIcon class="size-3.5" aria-hidden="true" />
+      <span class="hidden sm:inline">{m.app_retry()}</span>
+    </Button>
   {/if}
 {/await}

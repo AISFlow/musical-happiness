@@ -113,30 +113,29 @@
     ),
   );
 
-  /** Whether `preview(token)` reported that the invitation link is unavailable. */
-  let previewUnavailable = $state(false);
+  /** Token whose `preview(token)` reported `invitation_unavailable`. */
+  let unavailableToken = $state<string | undefined>(undefined);
 
   /** What the link shows; `undefined` for one that lets nobody in. */
-  const shown = $derived(
-    token === ''
-      ? Promise.resolve({ found: undefined, failed: false })
-      : preview(token).then(
-          (found) => {
-            previewUnavailable = false;
-            return { found, failed: false };
-          },
-          (error: unknown) => {
-            const unavailable = isBackendError(error) && error.reason === 'invitation_unavailable';
-            previewUnavailable = unavailable;
-            if (unavailable) forgetInviteToken();
-            return {
-              found: undefined,
-              // Anything but "no such link" may pass: the page offers to try again.
-              failed: !unavailable,
-            };
-          },
-        ),
-  );
+  const shown = $derived.by(() => {
+    const requested = token;
+    if (requested === '') return Promise.resolve({ found: undefined, failed: false });
+    return preview(requested).then(
+      (found) => {
+        if (requested === token && unavailableToken === requested) unavailableToken = undefined;
+        return { found, failed: false };
+      },
+      (error: unknown) => {
+        const unavailable = isBackendError(error) && error.reason === 'invitation_unavailable';
+        if (requested === token) {
+          unavailableToken = unavailable ? requested : undefined;
+          if (unavailable) forgetInviteToken();
+        }
+        // Anything but "no such link" may pass: the page offers to try again.
+        return { found: undefined, failed: !unavailable };
+      },
+    );
+  });
 
   let mode = $state<'register' | 'signIn'>('register');
   let login = $state('');
@@ -147,10 +146,11 @@
   let working = $state(false);
   let problem = $state<string | undefined>(undefined);
   let fieldProblems = $state.raw<FieldProblems>({});
-  /** The link stopped letting anybody in while the page was open. */
-  let gone = $state(false);
+  /** Token that stopped letting anybody in while the page was open. */
+  let goneToken = $state<string | undefined>(undefined);
+  const gone = $derived(token !== '' && goneToken === token);
   nameWindow(() => [
-    gone || previewUnavailable || token === ''
+    gone || (token !== '' && unavailableToken === token) || token === ''
       ? m.invite_unavailable_title()
       : m.invite_page_title(),
   ]);
@@ -184,6 +184,7 @@
     step: () => Promise<void>,
   ): Promise<void> {
     if (working) return;
+    const requested = token;
     working = true;
     problem = undefined;
     unconfirmed = undefined;
@@ -195,8 +196,10 @@
         unconfirmed = login.trim();
       }
       if (isBackendError(error) && error.reason === 'invitation_unavailable') {
-        forgetInviteToken();
-        gone = true;
+        if (requested === token) {
+          forgetInviteToken();
+          goneToken = requested;
+        }
         return;
       }
       // Not the name or the password: the session is good, and not one it takes.

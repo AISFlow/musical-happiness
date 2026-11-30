@@ -162,6 +162,124 @@ describe('the AI assistant of a card or a page', () => {
     await fireEvent.click(screen.getByTestId('ai-assist-summarize'));
     expect(await screen.findByTestId('ai-assist-problem')).toHaveTextContent(/administrator/);
   });
+
+  it('recovers from a transient availability failure via retry or window focus without re-polling unconfigured workspaces', async () => {
+    let w1Calls = 0;
+    const transient: Assistant = {
+      available: () => Promise.resolve(false),
+      availability: () => {
+        w1Calls += 1;
+        return Promise.resolve(w1Calls === 1 ? 'failed' : 'available');
+      },
+      suggest: () => Promise.resolve({ result: '요약', model: 'm', truncated: false }),
+    };
+
+    const first = render(AiAssist, {
+      props: { assistant: transient, workspaceId: 'w1', target: TARGET, canEdit: true },
+    });
+    // Transient failure exposes a retry button on the current screen.
+    const retryBtn = await screen.findByTestId('ai-assist-retry');
+    await fireEvent.click(retryBtn);
+    // Retrying succeeds and opens the assistant panel directly.
+    expect(await screen.findByTestId('ai-assist-panel')).toBeInTheDocument();
+    expect(w1Calls).toBe(2);
+    first.unmount();
+
+    // Also recovers automatically on window focus when transient failure occurred.
+    let focusCalls = 0;
+    const focusRecovery: Assistant = {
+      available: () => Promise.resolve(false),
+      availability: () => {
+        focusCalls += 1;
+        return Promise.resolve(focusCalls === 1 ? 'failed' : 'available');
+      },
+      suggest: () => Promise.resolve({ result: '요약', model: 'm', truncated: false }),
+    };
+    const second = render(AiAssist, {
+      props: { assistant: focusRecovery, workspaceId: 'w1', target: TARGET, canEdit: true },
+    });
+    await screen.findByTestId('ai-assist-retry');
+    await fireEvent.focus(window);
+    expect(await screen.findByTestId('ai-assist')).toBeInTheDocument();
+    expect(focusCalls).toBe(2);
+    second.unmount();
+
+    // Genuinely unconfigured (`'unavailable'`) renders nothing and never re-polls on focus.
+    let unconfiguredCalls = 0;
+    const unconfigured: Assistant = {
+      available: () => Promise.resolve(false),
+      availability: () => {
+        unconfiguredCalls += 1;
+        return Promise.resolve('unavailable');
+      },
+      suggest: () => Promise.resolve({ result: '', model: 'm', truncated: false }),
+    };
+    render(AiAssist, {
+      props: { assistant: unconfigured, workspaceId: 'w2', target: TARGET, canEdit: true },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByTestId('ai-assist')).toBeNull();
+    expect(screen.queryByTestId('ai-assist-retry')).toBeNull();
+    await fireEvent.focus(window);
+    await Promise.resolve();
+    expect(unconfiguredCalls).toBe(1);
+  });
+
+  it('ignores stale insert completion notice/problem once a new ask request has begun', async () => {
+    let call = 0;
+    let resolveSecondSuggest: (() => void) | undefined;
+    const assistant: Assistant = {
+      available: () => Promise.resolve(true),
+      suggest: (_ws, _ask, onText) => {
+        call += 1;
+        if (call === 1) {
+          onText('첫 제안');
+          return Promise.resolve({ result: '첫 제안', model: 'm', truncated: false });
+        }
+        onText('둘째 조각');
+        return new Promise((resolve) => {
+          resolveSecondSuggest = () => {
+            resolve({ result: '둘째 제안', model: 'm', truncated: false });
+          };
+        });
+      },
+    };
+
+    let resolveFirstInsert: ((ok: boolean) => void) | undefined;
+    const insert = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveFirstInsert = resolve;
+        }),
+    );
+
+    render(AiAssist, {
+      props: { assistant, workspaceId: 'w1', target: TARGET, canEdit: true, insert },
+    });
+    await open();
+    await fireEvent.click(screen.getByTestId('ai-assist-summarize'));
+    await fireEvent.click(await screen.findByTestId('ai-assist-insert'));
+    expect(insert).toHaveBeenCalledTimes(1);
+
+    // Start request B before request A's `insert()` resolves.
+    await fireEvent.click(screen.getByTestId('ai-assist-checklist'));
+    expect(await screen.findByTestId('ai-assist-result')).toHaveTextContent('둘째 조각');
+
+    // Request A's `insert()` finishes now — must NOT display "Added to the end of the body" over request B!
+    resolveFirstInsert?.(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByTestId('ai-assist-problem')).toBeNull();
+
+    // Finish request B and insert normally — notice shows as expected.
+    resolveSecondSuggest?.();
+    const secondInsertBtn = await screen.findByTestId('ai-assist-insert');
+    await fireEvent.click(secondInsertBtn);
+    resolveFirstInsert?.(true);
+    expect(await screen.findByRole('status')).toHaveTextContent(/end of the body/);
+  });
 });
 
 describe('where the assistant is offered at all', () => {

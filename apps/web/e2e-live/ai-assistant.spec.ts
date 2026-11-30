@@ -38,10 +38,24 @@ interface ProviderRequest {
 }
 
 /** Every request that reached the fake Anthropic API of the live server. */
-async function providerRequests(base: string): Promise<ProviderRequest[]> {
+function anthropicUrl(base: string): string {
   const { anthropic } = serverPlaces(base);
   if (!anthropic) throw new Error('the live server has no fake Anthropic API');
-  return (await (await fetch(`${anthropic}/_fake/requests`)).json()) as ProviderRequest[];
+  return anthropic;
+}
+
+async function providerRequests(base: string): Promise<ProviderRequest[]> {
+  return (await (await fetch(`${anthropicUrl(base)}/_fake/requests`)).json()) as ProviderRequest[];
+}
+
+async function holdSecondChunk(base: string): Promise<void> {
+  const res = await fetch(`${anthropicUrl(base)}/_fake/hold`, { method: 'POST' });
+  if (!res.ok) throw new Error('failed to arm fake Anthropic stream gate');
+}
+
+async function releaseSecondChunk(base: string): Promise<void> {
+  const res = await fetch(`${anthropicUrl(base)}/_fake/release`, { method: 'POST' });
+  if (!res.ok) throw new Error('failed to release fake Anthropic stream gate');
 }
 
 /** The organization the administrator administers. */
@@ -55,12 +69,14 @@ async function administered(api: APIRequestContext): Promise<string> {
 }
 
 /** Asks the assistant in the open panel; the answer is seen coming in its first piece, then whole. */
-async function ask(page: Page, action: 'checklist' | 'summarize'): Promise<void> {
+async function ask(page: Page, base: string, action: 'checklist' | 'summarize'): Promise<void> {
   const panel = page.getByTestId('ai-assist-panel');
+  await holdSecondChunk(base);
   await panel.getByTestId(`ai-assist-${action}`).click();
   const result = panel.getByTestId('ai-assist-result');
   await expect(result).toHaveText('- [ ] 배포');
   await expect(result).toHaveAttribute('aria-busy', 'true');
+  await releaseSecondChunk(base);
   await expect(result).toHaveText('- [ ] 배포 준비');
   await expect(result).toHaveAttribute('aria-busy', 'false');
 }
@@ -108,7 +124,7 @@ test('the assistant: turned on by the administrator, streamed on a card and a pa
     await page.getByTestId('ai-assist').click();
     await page.getByTestId('ai-assist-prompt').fill('Keep it short');
     const before = (await providerRequests(base)).length;
-    await ask(page, 'checklist');
+    await ask(page, base, 'checklist');
     await page.getByTestId('ai-assist-insert').click();
     await expect(page.getByTestId('ai-assist-panel').getByRole('status')).toHaveText(
       'Added to the end of the body.',
@@ -132,7 +148,7 @@ test('the assistant: turned on by the administrator, streamed on a card and a pa
     await nameThePage(page, 'Launch notes');
     await expect(page.getByTestId('page-body')).toHaveAttribute('data-editor', 'ready');
     await page.getByTestId('ai-assist').click();
-    await ask(page, 'summarize');
+    await ask(page, base, 'summarize');
     await page.getByTestId('ai-assist-insert').click();
     await expect(page.getByTestId('page-body')).toContainText('배포 준비');
     expect(JSON.stringify((await providerRequests(base)).at(-1)?.body)).toContain('Launch notes');

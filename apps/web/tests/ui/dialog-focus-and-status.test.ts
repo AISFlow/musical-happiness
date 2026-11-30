@@ -11,6 +11,7 @@ import PickList from '$lib/components/pick-list/PickList.svelte';
 import InviteEmail from '$lib/features/shell/InviteEmail.svelte';
 import {
   bindDialogSurfaceOpener,
+  claimDialogOpener,
   resolveDialogRestoreTarget,
   snapshotDialogOpener,
 } from '$lib/focus.ts';
@@ -26,6 +27,18 @@ const itemRow = createRawSnippet<[{ id: string }]>((item) => ({
 }));
 
 describe('focus restoration when open-bound dialogs close', () => {
+  it('starts pointer-opener tracking eagerly on a fresh module before any dialog mounts or claimDialogOpener() runs', async () => {
+    const safariBtn = document.createElement('button');
+    document.body.append(safariBtn);
+    try {
+      expect(document.activeElement).toBe(document.body);
+      await fireEvent.pointerDown(safariBtn);
+      expect(claimDialogOpener().trigger).toBe(safariBtn);
+    } finally {
+      safariBtn.remove();
+    }
+  });
+
   it('returns focus on a fresh page when the very first dialog opens via Safari pointerdown without focusing its button, and also for focused triggers', async () => {
     render(DialogFocusHarness);
     const trigger = screen.getByTestId('direct-trigger');

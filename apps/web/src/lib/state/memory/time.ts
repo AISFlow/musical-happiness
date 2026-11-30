@@ -89,8 +89,11 @@ function checkNote(note: unknown): string {
 /**
  * Whether the entry reaches a window that begins at `from`, as the server reads it: it
  * started then or later, ended after it, or is running and the window began by `now`.
+ * A running timer is excluded from any window entirely in the future (`from > now`), even
+ * if its `startedAt` was patched ahead of `now`.
  */
 function meetsFrom(entry: TimeEntry, from: number, now: number): boolean {
+  if (entry.endedAt === null && from > now) return false;
   if (entry.startedAt >= from) return true;
   return entry.endedAt === null ? now > from : entry.endedAt > from;
 }

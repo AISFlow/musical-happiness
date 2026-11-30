@@ -124,11 +124,14 @@ describe('Kanban card accessible name, persistent selection status, and column h
       expect(statusNode).toHaveAttribute('role', 'status');
       expect(statusNode).toHaveTextContent(/^$/);
 
-      // Column headings and Hidden columns heading use h2 (no h3 level jump).
-      const h2Names = screen
-        .getAllByRole('heading', { level: 2 })
-        .map((el) => el.textContent.trim());
+      // Column headings and Hidden columns heading use h2 (no h3 level jump), outside role="button".
+      const h2Nodes = screen.getAllByRole('heading', { level: 2 });
+      const h2Names = h2Nodes.map((el) => el.textContent.trim());
       expect(h2Names).toEqual(expect.arrayContaining(['To do', 'Doing', 'Hidden columns']));
+      for (const h2 of h2Nodes) {
+        expect(h2.closest('[role="button"]')).toBeNull();
+      }
+      expect(document.querySelectorAll('[data-column-heading][role="button"]')).toHaveLength(3);
       expect(screen.queryAllByRole('heading', { level: 3 })).toHaveLength(0);
 
       // Unselected Alpha link starts with card number + title, without "Selected".

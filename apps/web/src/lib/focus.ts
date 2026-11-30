@@ -38,6 +38,8 @@ export function initDialogPointerTracking(): void {
   );
 }
 
+initDialogPointerTracking();
+
 /**
  * Whether the focus is on nothing: on the page itself, or on a box around `home` that only
  * holds it. Safari does not focus a link or a button that a mouse presses, and leaves the
@@ -213,7 +215,12 @@ function isFocusableTarget(element: HTMLElement): boolean {
 
 function closingParentDialogOf(opener: CapturedDialogOpener | undefined): HTMLElement | null {
   const parent = opener?.parentDialog;
-  if (parent && (!parent.isConnected || parent.getAttribute('data-state') === 'closed')) {
+  if (
+    parent &&
+    (!parent.isConnected ||
+      parent.getAttribute('data-state') === 'closed' ||
+      parent.closest(CLOSING_DIALOG_SURFACE) !== null)
+  ) {
     return parent;
   }
   return opener?.trigger?.closest<HTMLElement>(CLOSING_DIALOG_SURFACE) ?? null;

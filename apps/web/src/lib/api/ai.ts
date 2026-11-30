@@ -6,10 +6,15 @@
  * `putOrgAiSettings`, `testOrgAi`). A key is sent to be stored or tried, and
  * never read back.
  */
-import { BackendError } from '../state/backend.ts';
-import { ERROR_STATUSES, type ErrorStatus } from '../state/problems.ts';
+import {
+  BackendError,
+  ERROR_STATUSES,
+  isBackendError,
+  type ErrorStatus,
+} from '../state/problems.ts';
 import type {
   AiAsk,
+  AiAvailability,
   AiSuggestion,
   Assistant,
   OrgAi,
@@ -113,25 +118,32 @@ function requestOf(ask: AiAsk): Schemas['AiAssistRequest'] {
 
 export class ServerAssistant implements Assistant {
   readonly #http: Http;
-  readonly #available = new Map<string, { at: number; answer: Promise<boolean> }>();
+  readonly #available = new Map<string, { at: number; answer: Promise<AiAvailability> }>();
 
   constructor(http: Http) {
     this.#http = http;
   }
 
-  available(workspaceId: string): Promise<boolean> {
+  availability(workspaceId: string): Promise<AiAvailability> {
     const now = Date.now();
     const known = this.#available.get(workspaceId);
     if (known && now - known.at < AVAILABLE_FOR) return known.answer;
     const answer = this.#http
       .request<Schemas['AiStatus']>('/api/v1/w/{workspaceId}/ai', { workspaceId })
-      .then((status) => status.available)
-      .catch(() => {
+      .then((status): AiAvailability => (status.available ? 'available' : 'unavailable'))
+      .catch((error: unknown): AiAvailability => {
+        if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
+          return 'unavailable';
+        }
         this.#available.delete(workspaceId);
-        return false;
+        return 'failed';
       });
     this.#available.set(workspaceId, { at: now, answer });
     return answer;
+  }
+
+  available(workspaceId: string): Promise<boolean> {
+    return this.availability(workspaceId).then((state) => state === 'available');
   }
 
   async suggest(
