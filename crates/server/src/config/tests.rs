@@ -545,11 +545,19 @@ fn the_request_limit_defaults_to_twelve_mebibytes_and_can_be_set() {
 
 #[test]
 fn debug_output_hides_secrets() {
-    let text = r#"{"database_connection": "postgres://u:hunter2@h/db", "file_storage_s3": {"secret_access_key": "s3cr3t"}}"#;
+    let text = r#"{"database_connection": "postgres://u:hunter2@h/db",
+        "file_storage_s3": {"secret_access_key": "s3cr3t"},
+        "block_change_webhooks": ["https://hooks.example.test/services/T0/B0/h00ks3cr3t",
+            "https://user:pa55word@other.example.test:8443/hook?token=t0k3n"]}"#;
     let debug = format!("{:?}", Configuration::parse(text, no_env).expect("valid"));
+    for secret in ["hunter2", "s3cr3t", "h00ks3cr3t", "pa55word", "t0k3n"] {
+        assert!(!debug.contains(secret), "{secret} is in {debug}");
+    }
     assert!(
-        !debug.contains("hunter2") && !debug.contains("s3cr3t"),
-        "{debug}"
+        debug.contains(
+            r#"block_change_webhooks: ["https://hooks.example.test/…", "https://other.example.test:8443/…"]"#
+        ),
+        "a webhook is shown by its origin: {debug}"
     );
 }
 
