@@ -118,13 +118,13 @@ impl App {
             .filter_map(|(id, preview)| {
                 let shown =
                     CardPreview::new(preview.first_image.unwrap_or_default(), &preview.text);
-                (!shown.image_file_id.is_empty() || !shown.text.is_empty()).then(|| {
+                (!shown.image_file_id.is_empty() || !shown.text.is_empty()).then_some(
                     CardPreviewEntry {
                         id,
                         image_file_id: shown.image_file_id,
                         text: shown.text,
-                    }
-                })
+                    },
+                )
             })
             .collect())
     }

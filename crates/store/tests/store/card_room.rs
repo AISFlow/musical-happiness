@@ -79,7 +79,7 @@ fn too_many<T: std::fmt::Debug>(result: Result<T, StoreError>) {
         Err(StoreError::InvalidBlock {
             source: BlockError::TooManyCards { limit },
             ..
-        }) => assert_eq!(limit, CARDS_PER_BOARD),
+        }) => assert_eq!(limit, CARDS_PER_BOARD, "the limit it names"),
         other => panic!("expected TooManyCards, got {other:?}"),
     }
 }
@@ -143,7 +143,7 @@ async fn a_board_takes_ten_thousand_cards_and_templates_besides() {
 
     // 9,999 cards: the 10,000th is made, last in the order.
     let last = card(&test, &board_id, "the ten thousandth", &user).await;
-    assert!(order_of(&last) > "W".to_owned(), "after every clone");
+    assert!(order_of(&last).as_str() > "W", "after every clone");
     too_many(
         test.insert_block(&mut a_card(&board_id, "one more"), &user)
             .await,
@@ -280,7 +280,7 @@ async fn cards_take_places_of_their_own_and_moves_change_only_those() {
         orders[0] < placed && placed < copy,
         "{placed} between a and its copy"
     );
-    assert!(moved.companions.is_empty());
+    assert_eq!(moved.companions, Vec::<Block>::new(), "nobody else moves");
     assert_eq!(
         order_of(&test.get_block(&cards[1].id).await.expect("b")),
         orders[1]
@@ -368,7 +368,7 @@ async fn cards_set_back_take_their_values_places_and_next_cards_back() {
         [chore.id.as_str(), other.id.as_str()],
         "the gone card passed over"
     );
-    assert_eq!(reverted.deleted_next_ids, [next_id.clone()]);
+    assert_eq!(reverted.deleted_next_ids, std::slice::from_ref(&next_id));
     let chore_now = &reverted.cards[0];
     assert_eq!(chore_now.fields["properties"][STATUS], json!(TODO));
     assert_eq!(chore_now.fields.get("recurredTo"), None);
@@ -383,8 +383,14 @@ async fn cards_set_back_take_their_values_places_and_next_cards_back() {
         matches!(test.get_block(&next_id).await, Err(StoreError::NotFound(_))),
         "the next card is in the trash"
     );
+    test.teardown().await;
+}
 
-    // A template, or a card of no board of these, is refused.
+#[tokio::test]
+async fn a_template_or_a_card_of_no_board_of_these_is_not_set_back() {
+    let test = common::setup().await;
+    let user = common::user(&test, "undoer").await;
+    let board_id = a_board(&test, &user).await;
     let mut template = a_card(&board_id, "template");
     template.fields.insert("isTemplate".to_owned(), json!(true));
     test.insert_block(&mut template, &user)
