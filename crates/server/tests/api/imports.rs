@@ -1036,6 +1036,7 @@ async fn native_archive_deduplicates_members_round_trips_and_rejects_retired_v1_
     // A view of a `.fvoci` version 1 archive with a key that no view has is rejected
     // with 400.
     for retired_key in [
+        "cardOrder",
         "hiddenOptionIds",
         "visibleOptionIds",
         "collapsedOptionIds",

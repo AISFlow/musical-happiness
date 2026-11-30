@@ -622,14 +622,18 @@ impl Block {
     }
 
     /// The block as it leaves the server: without a number it does not take now
-    /// ([`Self::takes_number`]). A card template keeps its number in storage, to have it
-    /// again once it is a card again; no response, broadcast, webhook or archive shows
-    /// it until then. Asked where a block leaves, not where it is read.
+    /// ([`Self::takes_number`]), nor a field a block of its type may not have now
+    /// ([`Self::drop_malformed_fields`]: a view's member that no view has any more, as a
+    /// board stored before may hold, or a card's place too long). A card template keeps
+    /// its number in storage, to have it again once it is a card again; no response,
+    /// broadcast, webhook or archive shows it until then, and an archive the server
+    /// writes is one it reads back. Asked where a block leaves, not where it is read.
     #[must_use]
     pub fn outward(mut self) -> Self {
         if !self.takes_number() {
             self.number = None;
         }
+        self.drop_malformed_fields();
         self
     }
 

@@ -64,10 +64,13 @@ async fn handle_get_board_views(
         "access denied to board",
     )
     .await?;
-    let views = ws
+    let views: Vec<Block> = ws
         .app
         .blocks(&board_id, None, Some(&BlockType::View))
-        .await?;
+        .await?
+        .into_iter()
+        .map(Block::outward)
+        .collect();
     Ok(json_response(&views))
 }
 
@@ -98,7 +101,8 @@ async fn handle_get_board_view(
     let view = ws
         .app
         .block_of_board(&board_id, &view_id, BlockType::View)
-        .await?;
+        .await?
+        .outward();
     Ok(json_response(&view))
 }
 
