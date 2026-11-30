@@ -35,6 +35,14 @@ export interface InvitationPreview {
   containerTitle?: string;
   /** For a guest: which of the two it is. */
   containerKind?: ContainerKind;
+  /**
+   * The organization the link leads into takes no session but one made through its
+   * provider: a password signs nobody in there, so the page leads to the provider
+   * before it asks for one.
+   */
+  ssoRequired: boolean;
+  /** Which organization it is, to sign in to; given where `ssoRequired`. */
+  organizationId?: string;
 }
 
 /** Where an accepted invitation let somebody in. */

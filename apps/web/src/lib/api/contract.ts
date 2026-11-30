@@ -340,7 +340,9 @@ export interface paths {
          *
          *     An account that a link for members lets in so is given its welcome board in the
          *     workspace, unless it has one (`onboard` says more): written in the `language` of
-         *     the acceptance if that was English or Korean, or else in English.
+         *     the acceptance if that was English or Korean, or else in English, with the dates of
+         *     the day it is in the time zone `X-Fvoci-Time-Zone` says where the account's settings
+         *     leave it to the device.
          */
         post: operations["completeEmailVerification"];
         delete?: never;
@@ -434,7 +436,9 @@ export interface paths {
          *     workspace, a private board of its own, unless it has one (`onboard` says more):
          *     written in the language of the account's settings, or else in `language` for an
          *     account made here, if that is English or Korean, or else in the one
-         *     `Accept-Language` prefers. An account whose address is confirmed first is given
+         *     `Accept-Language` prefers; its dates are those of the day it is for the account, in
+         *     the time zone of its settings or, where those leave it to the device, in the one
+         *     `X-Fvoci-Time-Zone` says. An account whose address is confirmed first is given
          *     it then (`completeEmailVerification`).
          */
         post: operations["acceptInvitation"];
@@ -6251,7 +6255,9 @@ export interface paths {
          * @description Copies the built-in welcome board for the user, as a private board of their own in
          *     the workspace: what a new account starts on. It is written in the language of the
          *     user's settings; where that is left to the device, or is one the board is not
-         *     written in, in the one `Accept-Language` prefers; failing both, in English. Every
+         *     written in, in the one `Accept-Language` prefers; failing both, in English. Its dates
+         *     are those of the day it is for the user: in the time zone of their settings, or, where
+         *     those leave it to the device, in the one `X-Fvoci-Time-Zone` says; else in UTC. Every
          *     request makes another copy.
          *
          *     Whoever starts an organization asks for it. An account that comes into an
@@ -9413,6 +9419,20 @@ export interface components {
              *     if they have none.
              */
             inviterName: string;
+            /**
+             * @description The organization the link leads into, named only where it takes no session
+             *     but one of its provider's (`ssoRequired`): the `org` of `startOidcLogin`.
+             */
+            organizationId?: string | null;
+            /**
+             * @description Whether the organization the link leads into takes no session but one made
+             *     through its provider (`ssoRequired` of its provider). Accepting the link then
+             *     refuses a signed-in session that was made otherwise, with 401 and the reason
+             *     `sso_required`; and a session a password makes, as a registration with the link
+             *     does, opens nothing of the organization. So for a link that lets in, the page leads
+             *     to the provider before any form (`startOidcLogin` with `organizationId`).
+             */
+            ssoRequired: boolean;
             /** @description The name of the workspace the link leads into; empty if it was given none. */
             workspaceName: string;
         };
@@ -12350,6 +12370,8 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
             cookie?: never;
@@ -12602,7 +12624,10 @@ export interface operations {
     completeEmailVerification: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -12682,6 +12707,8 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
             cookie?: never;
@@ -13190,6 +13217,8 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
             cookie?: never;
@@ -14239,6 +14268,8 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
             };
             path?: never;
             cookie?: never;
@@ -18157,6 +18188,8 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
             };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
@@ -18203,6 +18236,8 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
             };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
@@ -22173,6 +22208,8 @@ export interface operations {
             header?: {
                 /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
                 "Accept-Language"?: string;
+                /** @description The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on. */
+                "X-Fvoci-Time-Zone"?: string;
             };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */

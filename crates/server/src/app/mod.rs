@@ -77,6 +77,7 @@ mod server_lock;
 mod slots;
 mod snapshots;
 
+pub use accept_language::Device;
 pub use board_ops::{
     BoardStart, DELETE_CARDS_DENIED, DUPLICATE_CARD_DENIED, MOVE_CARDS_DENIED, PATCH_CARDS_DENIED,
     RESTORE_CARDS_DENIED,

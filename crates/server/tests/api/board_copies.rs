@@ -4,6 +4,7 @@ use fvoci_model::DuplicateAs;
 use fvoci_model::{
     Block, BlockType, Category, Container, ContainerVisibility, ContainersAndBlocks, new_id,
 };
+use fvoci_server::app::Device;
 use fvoci_store::BlockFilter;
 use reqwest::StatusCode;
 
@@ -183,7 +184,13 @@ async fn duplicate_container_base_case_and_as_template() {
 
     let (copy, members) = th
         .app
-        .duplicate_container(&board.id, &user, TEST_WORKSPACE_ID, DuplicateAs::Copy, None)
+        .duplicate_container(
+            &board.id,
+            &user,
+            TEST_WORKSPACE_ID,
+            DuplicateAs::Copy,
+            &Device::default(),
+        )
         .await
         .expect("the board is duplicated");
     assert_eq!(copy.containers.len(), 1, "one board");
@@ -202,7 +209,7 @@ async fn duplicate_container_base_case_and_as_template() {
             &user,
             TEST_WORKSPACE_ID,
             DuplicateAs::Template,
-            None,
+            &Device::default(),
         )
         .await
         .expect("the board is duplicated as a template");
