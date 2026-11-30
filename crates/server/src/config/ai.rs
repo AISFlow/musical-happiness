@@ -95,8 +95,7 @@ impl fmt::Debug for AiSettings {
 }
 
 /// An Anthropic API key: the operator's, or an organization's as the server opened
-/// it. Its text is reached through [`ApiKey::expose`] alone, where the header of a
-/// request is made of it (`ai::anthropic`, which marks that header sensitive).
+/// it. Its text is reached through [`ApiKey::expose`] alone, where a request is made.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ApiKey(String);
 

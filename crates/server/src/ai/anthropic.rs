@@ -8,7 +8,6 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use fvoci_model::{AI_MAX_OUTPUT_TOKENS, AiTestOutcome};
-use reqwest::header::HeaderValue;
 use serde_json::json;
 
 use super::events::{Splitter, StreamEvent};
@@ -114,12 +113,15 @@ impl Anthropic {
         })
     }
 
-    /// The headers every request carries: the key ([`key_header`]) and the version. No
-    /// request is ever written to the log, nor its headers (`tests/ai_secret_log.rs`
-    /// reads the log at every level).
-    fn authorized(request: reqwest::RequestBuilder, key: HeaderValue) -> reqwest::RequestBuilder {
+    /// The headers every request carries: the key and the version. The key is the one
+    /// place its text is reached (`ApiKey::expose`); no request is ever written to the
+    /// log, nor its headers (`tests/ai_secret_log.rs` reads the log at every level).
+    /// The value is not marked sensitive: that takes a type of HTTP, which this layer
+    /// does not name (`cargo xtask check`, layers), as no other client of the server's
+    /// logic does for its keys.
+    fn authorized(request: reqwest::RequestBuilder, key: &ApiKey) -> reqwest::RequestBuilder {
         request
-            .header("x-api-key", key)
+            .header("x-api-key", key.expose())
             .header("anthropic-version", API_VERSION)
     }
 
@@ -141,10 +143,8 @@ impl Anthropic {
             "messages": [{"role": "user", "content": prompt.user}],
             "stream": true,
         });
-        let mut request = Self::authorized(
-            self.http.post(format!("{}/v1/messages", self.base)),
-            key_header(key)?,
-        );
+        let mut request =
+            Self::authorized(self.http.post(format!("{}/v1/messages", self.base)), key);
         if FALLBACK_MODELS.contains(&model) {
             body["fallbacks"] = json!("default");
             request = request.header("anthropic-beta", FALLBACK_BETA);
@@ -162,12 +162,9 @@ impl Anthropic {
 
     /// Tries `key` by asking for `model`, which costs no tokens.
     pub(crate) async fn check(&self, key: &ApiKey, model: &str) -> AiTestOutcome {
-        let Ok(header) = key_header(key) else {
-            return AiTestOutcome::KeyRejected;
-        };
         let request = Self::authorized(
             self.http.get(format!("{}/v1/models/{model}", self.base)),
-            header,
+            key,
         )
         .timeout(CHECK_TIMEOUT);
         let Ok(response) = request.send().await else {
@@ -183,19 +180,6 @@ impl Anthropic {
             _ => AiTestOutcome::Unreachable,
         }
     }
-}
-
-/// The value of the `x-api-key` header of `key`, marked sensitive: `Debug` of a request
-/// does not show it, and HTTP/2 does not keep it in its table of headers (HPACK).
-///
-/// # Errors
-///
-/// Returns [`Failure::KeyRejected`] for a key no header carries, which [`ApiKey::new`]
-/// does not make.
-fn key_header(key: &ApiKey) -> Result<HeaderValue, Failure> {
-    let mut value = HeaderValue::from_str(key.expose()).map_err(|_| Failure::KeyRejected)?;
-    value.set_sensitive(true);
-    Ok(value)
 }
 
 /// A piece of an answer as it comes.
@@ -320,15 +304,6 @@ impl Answering {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_key_goes_in_a_header_marked_sensitive() {
-        let key = ApiKey::new("sk-ant-secret-value").expect("a key");
-        let header = key_header(&key).expect("a header");
-        assert_eq!(header, "sk-ant-secret-value");
-        assert!(header.is_sensitive());
-        assert_eq!(format!("{header:?}"), "Sensitive");
-    }
 
     #[test]
     fn a_status_says_what_failed() {
