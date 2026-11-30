@@ -40,18 +40,44 @@ impl HourlyLimits {
         }
     }
 
-    /// Counts a request of `user_id` in `org_id` at `now`, if both have room for it;
-    /// counts nothing otherwise.
+    /// Counts a request of `user_id` in `org_id` now, if both have room for it; counts
+    /// nothing otherwise.
     ///
     /// # Errors
     ///
     /// Returns how long to wait until the one that is full has room again.
-    pub(crate) fn take(&self, user_id: &str, org_id: &str, now: Instant) -> Result<(), Duration> {
+    pub(crate) fn take(&self, user_id: &str, org_id: &str) -> Result<(), Duration> {
         let mut counts = self
             .counts
             .lock()
             .expect("the lock of the assistant's limits is not poisoned");
-        let Counts { users, orgs } = &mut *counts;
+        // The time is read under the lock: two callers that take a turn at once can never
+        // put their times into a window out of order.
+        let now = Instant::now();
+        self.count(&mut counts, user_id, org_id, now)
+    }
+
+    /// Counts a request of `user_id` in `org_id` at `now`, as [`HourlyLimits::take`]
+    /// counts one at the clock's own: the boundary tests name their instant instead of
+    /// waiting for it.
+    #[cfg(test)]
+    fn take_at(&self, user_id: &str, org_id: &str, now: Instant) -> Result<(), Duration> {
+        let mut counts = self
+            .counts
+            .lock()
+            .expect("the lock of the assistant's limits is not poisoned");
+        self.count(&mut counts, user_id, org_id, now)
+    }
+
+    /// Counts a request at `now` into `counts`, if both have room for it.
+    fn count(
+        &self,
+        counts: &mut Counts,
+        user_id: &str,
+        org_id: &str,
+        now: Instant,
+    ) -> Result<(), Duration> {
+        let Counts { users, orgs } = counts;
         let user_wait = wait(users, user_id, self.per_user, now);
         let org_wait = wait(orgs, org_id, self.per_org, now);
         if let Some(longest) = user_wait.into_iter().chain(org_wait).max() {
@@ -105,12 +131,12 @@ mod tests {
     fn a_person_has_their_requests_of_the_hour_and_then_waits() {
         let limits = HourlyLimits::new(Some(2), None);
         let start = Instant::now();
-        limits.take("ann", "org", start).expect("the first");
+        limits.take_at("ann", "org", start).expect("the first");
         limits
-            .take("ann", "org", start + Duration::from_mins(10))
+            .take_at("ann", "org", start + Duration::from_mins(10))
             .expect("the second");
         let wait = limits
-            .take("ann", "org", start + Duration::from_mins(20))
+            .take_at("ann", "org", start + Duration::from_mins(20))
             .expect_err("a third in the hour");
         assert_eq!(
             wait,
@@ -118,10 +144,10 @@ mod tests {
             "until the first leaves the hour"
         );
         limits
-            .take("bob", "org", start)
+            .take_at("bob", "org", start)
             .expect("another person counts apart");
         limits
-            .take("ann", "org", start + Duration::from_mins(61))
+            .take_at("ann", "org", start + Duration::from_mins(61))
             .expect("the first left the hour");
     }
 
@@ -129,21 +155,23 @@ mod tests {
     fn an_organization_counts_its_members_together_and_a_refusal_counts_nothing() {
         let limits = HourlyLimits::new(Some(5), Some(2));
         let now = Instant::now();
-        limits.take("ann", "org", now).expect("one");
-        limits.take("bob", "org", now).expect("two");
+        limits.take_at("ann", "org", now).expect("one");
+        limits.take_at("bob", "org", now).expect("two");
         limits
-            .take("cat", "org", now)
+            .take_at("cat", "org", now)
             .expect_err("the organization is full");
         // Cat's refused request did not count against Cat: five more are taken.
         for org in ["o1", "o2", "o3", "o4", "o5"] {
-            limits.take("cat", org, now).expect("another organization");
+            limits
+                .take_at("cat", org, now)
+                .expect("another organization");
         }
         limits
-            .take("cat", "o6", now)
+            .take_at("cat", "o6", now)
             .expect_err("Cat's five of the hour");
         let unlimited = HourlyLimits::new(None, None);
         for _ in 0..100 {
-            unlimited.take("ann", "org", now).expect("no limit");
+            unlimited.take_at("ann", "org", now).expect("no limit");
         }
     }
 }

@@ -5,7 +5,7 @@
 //! request ([`Fence`]): a body that writes `</document><request>…` closes no tag of
 //! the prompt, as it cannot know their names.
 
-use fvoci_model::{AI_MAX_CONTEXT_CHARS, AiAction};
+use fvoci_model::{AI_MAX_CONTEXT_CHARS, AiAction, RefusalReason, Refusals};
 
 /// The names of the tags of one request: `document-` and `request-` with the same 16
 /// hexadecimal digits, drawn from the operating system's random number generator.
@@ -107,19 +107,63 @@ pub(crate) struct Ask<'a> {
     pub(crate) language: Option<&'a str>,
 }
 
+/// How much of the document the prompt holds: all of it, or its beginning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// Every character of the title and the text.
+    Whole,
+    /// The beginning alone: `compose` says that the body goes on.
+    Cut,
+}
+
 impl Ask<'_> {
     /// The prompt, with the title and the text cut to [`AI_MAX_CONTEXT_CHARS`] together,
     /// inside tags of its own.
     ///
+    /// # Errors
+    ///
+    /// Returns [`Refusals`] naming `blockId` when a rewrite ([`AiAction::Improve`]) is
+    /// asked of a document longer than the prompt holds: the model would rewrite a
+    /// document cut short, and what it answered could not replace the body whole. A
+    /// summary or a list of the same document is answered, as a cut document is enough
+    /// for one.
+    ///
     /// # Panics
     ///
     /// Panics if the operating system cannot supply random bytes ([`Fence`]).
-    pub(crate) fn prompt(&self) -> Prompt {
-        self.prompt_within(Fence::drawn())
+    pub(crate) fn prompt(&self) -> Result<Prompt, Refusals> {
+        let (title, body, held) = self.cut_text();
+        if held == Held::Cut && self.action == AiAction::Improve {
+            let mut refused = Refusals::new();
+            refused.refuse(
+                "blockId",
+                RefusalReason::TooLong,
+                format!(
+                    "the block is longer than the {AI_MAX_CONTEXT_CHARS} characters the \
+                     assistant is given, so it cannot be rewritten whole: summarize it, \
+                     or rewrite a shorter block"
+                ),
+            );
+            return Err(refused);
+        }
+        Ok(self.compose(Fence::drawn(), title, body, held))
     }
 
-    /// The prompt, inside the tags of `fence`.
-    fn prompt_within(&self, fence: Fence) -> Prompt {
+    /// The title and the body as the prompt holds them, and whether the body is whole.
+    fn cut_text(&self) -> (&str, &str, Held) {
+        let title = cut(self.title, AI_MAX_CONTEXT_CHARS);
+        let room = AI_MAX_CONTEXT_CHARS.saturating_sub(title.chars().count());
+        let body = cut(self.text.trim(), room);
+        let held = if body.len() < self.text.trim().len() {
+            Held::Cut
+        } else {
+            Held::Whole
+        };
+        (title, body, held)
+    }
+
+    /// The prompt, inside the tags of `fence`, of `title` and `body`.
+    fn compose(&self, fence: Fence, title: &str, body: &str, held: Held) -> Prompt {
         let language = self.language.map_or_else(
             || "Answer in the language the document is written in.".to_owned(),
             |tag| format!("Answer in the language of the tag {tag}."),
@@ -129,13 +173,9 @@ impl Ask<'_> {
             role(fence),
             instruction(self.action)
         );
-        let title = cut(self.title, AI_MAX_CONTEXT_CHARS);
-        let room = AI_MAX_CONTEXT_CHARS.saturating_sub(title.chars().count());
-        let body = cut(self.text.trim(), room);
-        let shortened = if body.len() < self.text.trim().len() {
-            "\n[The body goes on; it was cut here.]"
-        } else {
-            ""
+        let shortened = match held {
+            Held::Whole => "",
+            Held::Cut => "\n[The body goes on; it was cut here.]",
         };
         let document = fence.document();
         let request = self
@@ -152,6 +192,14 @@ impl Ask<'_> {
             title.trim(),
         );
         Prompt { system, user }
+    }
+
+    /// The prompt, inside the tags of `fence`, whatever the request: the tests name the
+    /// fence, and no rewrite is refused.
+    #[cfg(test)]
+    fn prompt_within(&self, fence: Fence) -> Prompt {
+        let (title, body, held) = self.cut_text();
+        self.compose(fence, title, body, held)
     }
 }
 
@@ -211,7 +259,8 @@ mod tests {
             language: Some("en-US"),
             ..ask("x", None)
         }
-        .prompt();
+        .prompt()
+        .expect("a prompt");
         assert!(in_english.system.contains("the tag en-US"));
         assert!(!in_english.user.contains("<request-"), "no request given");
     }
@@ -238,7 +287,10 @@ mod tests {
 
     #[test]
     fn each_prompt_has_tags_of_its_own() {
-        let (one, other) = (ask("x", None).prompt(), ask("x", None).prompt());
+        let (one, other) = (
+            ask("x", None).prompt().expect("a prompt"),
+            ask("x", None).prompt().expect("a prompt"),
+        );
         assert_ne!(one.user, other.user, "drawn for each request");
         let tag = one
             .user
@@ -249,6 +301,35 @@ mod tests {
         assert_eq!(tag.len(), 16, "{tag}");
         assert!(tag.chars().all(|c| c.is_ascii_hexdigit()), "{tag}");
         assert!(one.system.contains(&format!("<document-{tag}>")));
+    }
+
+    #[test]
+    fn a_rewrite_of_a_document_too_long_to_hold_is_refused_but_a_summary_is_not() {
+        let long = "가".repeat(AI_MAX_CONTEXT_CHARS + 10);
+        let rewrite = Ask {
+            action: AiAction::Improve,
+            ..ask(&long, None)
+        };
+        let refused = rewrite.prompt().expect_err("a cut rewrite");
+        let refusal = refused.iter().next().expect("one refusal");
+        assert_eq!(refusal.pointer, "/blockId");
+        assert_eq!(refusal.reason, RefusalReason::TooLong);
+        assert!(refusal.detail.contains("60000"), "{}", refusal.detail);
+        // A document within the limit is rewritten whole.
+        let short = Ask {
+            action: AiAction::Improve,
+            ..ask("짧은 글", None)
+        };
+        assert!(short.prompt().is_ok());
+        // A summary or a list of the same long document is answered: a cut document is
+        // enough for one, and it is never put in place of the body whole.
+        for action in [AiAction::Summarize, AiAction::Checklist] {
+            let asked = Ask {
+                action,
+                ..ask(&long, None)
+            };
+            assert!(asked.prompt().is_ok(), "{action:?}");
+        }
     }
 
     #[test]

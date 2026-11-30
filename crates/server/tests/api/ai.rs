@@ -184,6 +184,17 @@ fn events_in(text: &str) -> Vec<(String, Value)> {
         .collect()
 }
 
+/// The text of the frame named `name`, once its blank line has come; `None` while the
+/// bytes stop before it, or do not hold it at all. Only whole frames are decoded: a
+/// chunk of the stream may end inside a Korean character or an `event:` line.
+fn frame_named<'b>(bytes: &'b [u8], name: &str) -> Option<&'b str> {
+    let at = bytes
+        .windows(name.len())
+        .position(|window| window == name.as_bytes())?;
+    let end = bytes[at..].windows(2).position(|pair| pair == b"\n\n")?;
+    std::str::from_utf8(&bytes[at..at + end + 2]).ok()
+}
+
 #[tokio::test]
 async fn a_card_and_a_page_are_answered_with_the_organizations_key_before_the_operators() {
     let fake = FakeAnthropic::start().await;
@@ -562,12 +573,18 @@ async fn a_reader_who_goes_away_closes_the_request_to_the_provider() {
         .await
         .expect("an answer");
     assert_eq!(streamed.status(), StatusCode::OK);
-    let mut text = String::new();
-    while !text.contains("event: delta") {
+    // The bytes are kept whole until the frame that names the first piece is complete:
+    // a chunk may end inside a Korean character or inside the `event:` line, and
+    // decoding each one alone would break both.
+    let mut bytes = Vec::new();
+    let frame = loop {
+        if let Some(frame) = frame_named(&bytes, "event: delta") {
+            break frame.to_owned();
+        }
         let chunk = streamed.chunk().await.expect("a chunk").expect("more");
-        text.push_str(&String::from_utf8_lossy(&chunk));
-    }
-    assert_eq!(events_in(&text)[0].1, json!({"text": DELTAS[0]}));
+        bytes.extend_from_slice(&chunk);
+    };
+    assert_eq!(events_in(&frame)[0].1, json!({"text": DELTAS[0]}));
     assert_eq!(fake.stalls_ended(), 0, "the provider is still asked");
     drop(streamed);
     let ended = tokio::time::timeout(Duration::from_secs(10), async {

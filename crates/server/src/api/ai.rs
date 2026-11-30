@@ -68,7 +68,10 @@ async fn handle_get_ai_status(InShared(ws): InShared) -> ApiResult {
 /// the block is changed: the user takes the suggestion, or leaves it. A block of
 /// another container, a block that is no card and no page, and anything of a diary are
 /// not found (404), and nothing is sent; who may see a board but not read it is
-/// refused (403). A guest of the workspace is not answered, as the workspace is not
+/// refused (403). A body longer than the 60,000 characters the assistant is given is
+/// refused (400, at `blockId`, `too_long`) when it is to be rewritten whole (`improve`),
+/// as the rewrite of a cut document could not replace the body; a summary or a list of
+/// it is answered. A guest of the workspace is not answered, as the workspace is not
 /// there for them (404). Then the organization's settings are asked: the assistant turned off
 /// is 403 (`ai_disabled`), no key to use 503 (`ai_not_configured`), a key that does not
 /// open 503 (`ai_key_unreadable`); then the hourly limits, 429 (`ai_rate_limited`) with

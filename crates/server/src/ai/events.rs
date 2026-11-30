@@ -23,6 +23,12 @@ pub(crate) enum StreamEvent {
     },
     /// Text of the answer, following what came before.
     Text(String),
+    /// The model declined, and another answers in the same call: the model that answers
+    /// from here on.
+    Fallback {
+        /// The model that took over, as the API names it.
+        model: Option<String>,
+    },
     /// The API is still there: it sends one every few seconds while nothing else comes.
     Ping,
     /// The answer ended, or will: why, and its tokens so far.
@@ -48,6 +54,9 @@ pub(crate) struct Malformed;
 #[derive(Debug, Default)]
 pub(crate) struct Splitter {
     pending: Vec<u8>,
+    /// The byte before was a CR: the next one says whether it was half of a CR LF,
+    /// which ends one line, or a line ending of its own.
+    after_cr: bool,
 }
 
 impl Splitter {
@@ -58,11 +67,30 @@ impl Splitter {
     /// Returns [`Malformed`] if an event is longer than [`MOST_PENDING`], is not UTF-8,
     /// or carries data that is not JSON.
     pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<Vec<StreamEvent>, Malformed> {
-        // A line may end in CR LF; the CR is dropped so that one LF ends a line.
-        self.pending
-            .extend(chunk.iter().copied().filter(|byte| *byte != b'\r'));
+        // A line ends in CR LF, LF, or, as the spec says, a CR alone: each ends one line,
+        // so each becomes one LF. A CR at the end of a chunk may be the first half of a
+        // CR LF, and is held until the next byte says which.
+        for &byte in chunk {
+            if self.after_cr {
+                self.after_cr = false;
+                self.pending.push(b'\n');
+                if byte == b'\n' {
+                    continue;
+                }
+            }
+            if byte == b'\r' {
+                self.after_cr = true;
+            } else {
+                self.pending.push(byte);
+            }
+        }
         let mut events = Vec::new();
         while let Some(end) = self.pending.windows(2).position(|pair| pair == b"\n\n") {
+            // A frame whole in the buffer is held to the limit of one still coming, so
+            // that a chunk of many small frames passes while one huge frame does not.
+            if end > MOST_PENDING {
+                return Err(Malformed);
+            }
             let block: Vec<u8> = self.pending.drain(..end + 2).collect();
             let text = std::str::from_utf8(&block[..end]).map_err(|_| Malformed)?;
             if let Some(event) = event_of(text)? {
@@ -106,6 +134,11 @@ fn read(value: &Value) -> Option<StreamEvent> {
         }),
         "content_block_delta" if text_at("/delta/type") == Some("text_delta") => {
             Some(StreamEvent::Text(text_at("/delta/text")?.to_owned()))
+        }
+        "content_block_start" if text_at("/content_block/type") == Some("fallback") => {
+            Some(StreamEvent::Fallback {
+                model: text_at("/content_block/to/model").map(str::to_owned),
+            })
         }
         "message_delta" => Some(StreamEvent::Delta {
             stop_reason: text_at("/delta/stop_reason").map(str::to_owned),
@@ -168,6 +201,61 @@ mod tests {
             },
             StreamEvent::Stopped,
         ]
+    }
+
+    #[test]
+    fn a_lone_cr_ends_a_line_and_a_cr_lf_split_across_chunks_ends_one() {
+        // A CR alone is a line ending of its own, as the spec says; the CR that ends the
+        // chunk is held until the next byte says whether an LF follows it.
+        let mut splitter = Splitter::default();
+        assert_eq!(
+            splitter.push(b"event: ping\rdata: {\"type\":\"ping\"}\r\r "),
+            Ok(vec![StreamEvent::Ping])
+        );
+        // A CR LF whose two halves come in two chunks is one line ending, not two.
+        let mut splitter = Splitter::default();
+        assert_eq!(splitter.push(b"event: ping\r"), Ok(Vec::new()));
+        assert!(splitter.after_cr, "the CR waits for the next byte");
+        assert_eq!(splitter.push(b"\n"), Ok(Vec::new()));
+        assert_eq!(
+            splitter.pending, b"event: ping\n",
+            "one line ending, not two"
+        );
+        assert_eq!(
+            splitter.push(b"data: {\"type\":\"ping\"}\r\n\r\n"),
+            Ok(vec![StreamEvent::Ping])
+        );
+    }
+
+    #[test]
+    fn a_frame_is_held_to_the_limit_whole_or_still_coming() {
+        // A frame that came whole in the chunk is refused like one that never ends.
+        let mut frame = vec![b'x'; MOST_PENDING + 1];
+        frame.extend_from_slice(b"\n\n");
+        let mut splitter = Splitter::default();
+        assert_eq!(splitter.push(&frame), Err(Malformed));
+        // Many small frames in one chunk are all passed, past the limit together.
+        let frame = b"data: {\"type\":\"ping\"}\n\n";
+        let count = MOST_PENDING / frame.len() + 2;
+        let mut splitter = Splitter::default();
+        let chunk = frame.repeat(count);
+        assert!(chunk.len() > MOST_PENDING, "the chunk passes the limit");
+        assert_eq!(splitter.push(&chunk), Ok(vec![StreamEvent::Ping; count]));
+    }
+
+    #[test]
+    fn a_block_that_falls_back_names_the_model_that_answers_from_there() {
+        let mut splitter = Splitter::default();
+        let fallback = b"event: content_block_start\n\
+            data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":\
+            {\"type\":\"fallback\",\"from\":{\"model\":\"claude-opus-5-5\"},\
+            \"to\":{\"model\":\"claude-fable-5-1\"}}}\n\n";
+        assert_eq!(
+            splitter.push(fallback),
+            Ok(vec![StreamEvent::Fallback {
+                model: Some("claude-fable-5-1".to_owned()),
+            }])
+        );
     }
 
     #[test]

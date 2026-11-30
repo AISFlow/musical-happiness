@@ -592,8 +592,12 @@ impl State {
         }
         if let Some(mut running) = self.running.take() {
             let _ = running.child.start_kill();
+            // Why the worker ended is settled before the wait, and kept: an `end_now`
+            // that cancels `stopped` while the wait is on must not turn a kill of this
+            // worker into its own stopping.
+            let exit = self.exit_of(death);
             let status = running.child.wait().await;
-            self.metrics.collab_worker_exited(self.exit_of(death));
+            self.metrics.collab_worker_exited(exit);
             tracing::warn!(%death, ?status, ?blame, "a collab worker died; the next request starts another");
         }
     }

@@ -226,6 +226,9 @@ impl Browser {
         let ca = self.route.ca.to_string_lossy();
         let resolve = format!("{HOST}:{}:127.0.0.1", self.route.port);
         let mut arguments = vec![
+            // First, as curl asks: no `~/.curlrc` of the machine, whose `fail` would
+            // turn the answer a probe expects (a 401) into a curl failure.
+            "--disable",
             "--silent",
             "--show-error",
             "--include",

@@ -857,9 +857,18 @@ async fn an_auto_time_zone_is_the_one_the_device_says() {
         "2026-11-25",
         "the settings' zone"
     );
-    assert!(
-        unit.scheduled_date.as_deref() == Some("2026-11-25"),
-        "the unit's date is not moved"
+    // The save was made in Seoul, and the shared date it gave the unit is the one the
+    // server answered with, not the one the unit was made with: the device's day moves
+    // nothing of what is stored.
+    let shared = saved
+        .units
+        .iter()
+        .find(|shared| shared.unit_id == unit.id)
+        .expect("the unit keeps its place in the saved schedule");
+    assert_eq!(
+        shared.scheduled_date.as_deref(),
+        Some("2026-11-25"),
+        "the unit's shared date is the one saved, whatever the device's day"
     );
     ts.teardown().await;
 }
