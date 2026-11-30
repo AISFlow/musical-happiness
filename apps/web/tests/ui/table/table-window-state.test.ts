@@ -76,12 +76,19 @@ describe('the window of a long table, as the page keeps it', () => {
     vi.unstubAllGlobals();
   });
 
-  it('draws every row up to WINDOW_FROM, and measures none', () => {
+  it('draws every row up to WINDOW_FROM, and measures and follows none', () => {
     const table = new TableWindow(source(WINDOW_FROM));
+    const layouts: unknown[] = [];
+    const stop = watched(() => {
+      layouts.push(table.layout);
+    });
     expect(table.windowed).toBe(false);
     expect(drawn(table.layout)).toHaveLength(WINDOW_FROM);
     expect(table.layout.lists[0]?.pieces.some((piece) => piece.kind === 'blank')).toBe(false);
     expect(table.measure('c0')).toBeUndefined();
+    expect(layouts).toHaveLength(1);
+    expect(follows.count).toBe(0);
+    stop();
   });
 
   it('past WINDOW_FROM draws the rows near what is in sight, and counts every row', () => {

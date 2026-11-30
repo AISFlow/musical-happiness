@@ -137,12 +137,84 @@ impl CardRooms {
 }
 
 /// Numbers the cards of `board_id` anew, evenly, and returns the place after the last of
-/// them, for a card that goes last.
+/// them, for a card that goes last. The cards numbered so are noted in `scope`: the
+/// write gives them back as they are stored now where it answers with them
+/// ([`refresh_renumbered`]), and whoever holds the others is told of them.
 async fn last_numbering_anew(scope: &mut Scope<'_>, board_id: &str) -> Result<String, StoreError> {
     let places = board_places(scope, board_id).await?;
     let mut placing = place_cards_at(&places, places.len(), 1);
     write_orders(scope, board_id, &placing.renumbered).await?;
+    scope.note_renumbered(placing.renumbered.into_iter().map(|(card_id, _)| card_id));
     placing.orders.pop().ok_or(StoreError::NoRows)
+}
+
+/// The cards `scope` numbered anew but those of `written`, as they are stored now, read
+/// [`ORDERS_PER_STATEMENT`] a statement; `scope` notes none of them any more. A write
+/// that wrote `written` answers with these too.
+///
+/// # Errors
+///
+/// Returns the store's error.
+pub(crate) async fn take_renumbered<'a>(
+    scope: &mut Scope<'_>,
+    written: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<Block>, StoreError> {
+    let card_ids = scope.take_renumbered(written);
+    let mut cards = Vec::with_capacity(card_ids.len());
+    for chunk in card_ids.chunks(ORDERS_PER_STATEMENT) {
+        let mut sql = crate::blocks::select_blocks(scope);
+        sql.push(" WHERE id IN (")
+            .bind_list(chunk.iter().map(|card_id| Id(card_id)))
+            .push(")");
+        cards.extend(crate::blocks::fetch_blocks(scope, sql).await?);
+    }
+    Ok(cards)
+}
+
+/// Gives the blocks of `blocks` that `scope` numbered anew after they were stored the
+/// place and the `updatedAt` they are stored with now: the write that answers with them
+/// answers with what it left.
+///
+/// # Errors
+///
+/// Returns the store's error.
+pub(crate) async fn refresh_renumbered(
+    scope: &mut Scope<'_>,
+    blocks: &mut [Block],
+) -> Result<(), StoreError> {
+    let stale: Vec<&str> = blocks
+        .iter()
+        .map(|block| block.id.as_str())
+        .filter(|block_id| scope.was_renumbered(block_id))
+        .collect();
+    if stale.is_empty() {
+        return Ok(());
+    }
+    let order = scope.json_text("fields", PAGE_ORDER_FIELD);
+    let mut stored: HashMap<String, (Option<String>, i64)> = HashMap::with_capacity(stale.len());
+    for chunk in stale.chunks(ORDERS_PER_STATEMENT) {
+        let mut sql = scope.sql("SELECT id, ");
+        sql.push(&order)
+            .push(", updated_at FROM blocks WHERE id IN (")
+            .bind_list(chunk.iter().copied().map(Id))
+            .push(")");
+        for row in scope.fetch_all(sql).await? {
+            stored.insert(row.id(0)?, (row.opt_text(1)?, row.int(2)?));
+        }
+    }
+    for block in blocks {
+        let Some((order, updated_at)) = stored.remove(&block.id) else {
+            continue;
+        };
+        match order {
+            Some(order) => block
+                .fields
+                .insert(PAGE_ORDER_FIELD.to_owned(), Value::from(order)),
+            None => block.fields.remove(PAGE_ORDER_FIELD),
+        };
+        block.updated_at = updated_at;
+    }
+    Ok(())
 }
 
 /// Refuses `adding` ordinary cards that come back to `board_id` from the trash where

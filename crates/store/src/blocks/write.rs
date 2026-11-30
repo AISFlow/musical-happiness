@@ -3,9 +3,9 @@
 use super::{
     BLOCK_COLUMNS, BODY_SUMMARY_COLUMNS, BODY_VERSION, Before, Block, BlockPatch, Body, BodyWrite,
     CardRooms, HashSet, Id, NewBodyFiles, OptId, Param, Scope, Sql, StoreError, Telling, Written,
-    block_derived, body_versions, card_hierarchy, card_numbers, card_values, comment_versions,
-    containers, find_container_id, get_block, insert_block_among, insert_block_inner,
-    notification_noting,
+    block_derived, body_versions, card_hierarchy, card_numbers, card_room, card_values,
+    comment_versions, containers, find_container_id, get_block, insert_block_among,
+    insert_block_inner, notification_noting,
 };
 
 /// Stores the change of `existing` to `block`. Where the change completes a card that
@@ -136,6 +136,8 @@ pub(super) fn push_body(
     Ok(())
 }
 
+/// Stores `blocks` as [`crate::Store::insert_blocks`] describes, each as it is stored
+/// when the write ends, its place too.
 pub(crate) async fn insert_blocks(
     scope: &mut Scope<'_>,
     blocks: &mut [Block],
@@ -178,6 +180,8 @@ pub(crate) async fn insert_blocks(
             .await?,
         );
     }
+    // A card added after others of the write may have numbered them anew.
+    card_room::refresh_renumbered(scope, blocks).await?;
     card_values::check_named_cards(scope, &named).await
 }
 

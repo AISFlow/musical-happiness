@@ -175,7 +175,8 @@
     if ((event.ctrlKey || event.metaKey) && !primary) return;
     if (isMoveKey(event.key)) {
       event.preventDefault();
-      void move(cell, event.key, primary);
+      // A row gone before it was drawn leaves the focus where it is.
+      void move(cell, event.key, primary).catch(() => undefined);
     } else if (primary) {
       return;
     } else if (isLetterKey(event, 'x') && table.canEdit) {

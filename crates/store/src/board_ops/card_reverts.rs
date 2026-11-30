@@ -29,6 +29,10 @@ pub struct RevertedCardBlocks {
     pub deleted: Vec<Block>,
     /// The next cards taken back.
     pub deleted_next_ids: Vec<String>,
+    /// The other cards of the board the write numbered anew, as they are stored: a card
+    /// set back to completed makes its next card again, which goes last
+    /// ([`Store::insert_blocks_renumbering`]).
+    pub renumbered: Vec<Block>,
 }
 
 impl Store {
@@ -105,6 +109,8 @@ impl Store {
                 .map(|item| item.card_id.clone())
                 .collect();
             reverted.cards = blocks_in_order(scope, board_id, &ids).await?;
+            reverted.renumbered =
+                card_room::take_renumbered(scope, ids.iter().map(String::as_str)).await?;
             Ok(reverted)
         })
         .await

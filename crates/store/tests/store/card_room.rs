@@ -8,7 +8,7 @@ use fvoci_model::{
     CARDS_PER_BOARD, CardMovesRequest, CardPropertyDefinition, CardRevertBatch, CardRevertItem,
     Container, ContainerVisibility, DoneWhen, DuplicateAs, PlacedCard, PropertyColor,
     PropertyOption, PropertyType, Recurrence, TakeBackNext, card_order_of, is_order, new_id,
-    sort_placed,
+    order_between, sort_placed,
 };
 use fvoci_store::{DbType, StoreError};
 use serde_json::json;
@@ -678,4 +678,123 @@ async fn cards_set_back_turn_a_dependency_around_in_either_order() {
         assert_eq!(b_now.fields["properties"].get(&dep_id), None);
         test.teardown().await;
     }
+}
+
+/// A repeating card with the status `todo` and a due date, at `order`.
+fn a_chore(board_id: &str, order: &str) -> Block {
+    let mut chore = a_card(board_id, "chore");
+    chore.fields.insert("order".to_owned(), json!(order));
+    chore.fields.insert(
+        "properties".to_owned(),
+        json!({STATUS: TODO, DUE: {"from": "2027-01-15"}}),
+    );
+    chore.fields.insert(
+        "recurrence".to_owned(),
+        json!({"every": 1, "unit": "week", "anchor": "due"}),
+    );
+    chore
+}
+
+/// The first of two cards of one write takes the last place there is after the board's
+/// last, and the second numbers the board anew, the first with it: both come back with
+/// the places and times they are stored with, and the write names the other card it
+/// numbered anew. A card added alone after the last place names it as well.
+#[tokio::test]
+async fn cards_a_write_numbers_anew_come_back_as_stored_and_the_others_are_named() {
+    let test = common::setup().await;
+    let user = common::user(&test, "batcher").await;
+    let board_id = a_board(&test, &user).await;
+    let almost = format!("{}y", "z".repeat(CARD_ORDER_MAX_CHARS - 1));
+    let fits = order_between(Some(&almost), None).expect("a place after");
+    assert!(fits.len() <= CARD_ORDER_MAX_CHARS, "{fits}");
+    let past = order_between(Some(&fits), None).expect("a place after");
+    assert!(past.len() > CARD_ORDER_MAX_CHARS, "{past}");
+    let mut kept = a_card(&board_id, "kept");
+    kept.fields.insert("order".to_owned(), json!(almost));
+    test.insert_block(&mut kept, &user).await.expect("stored");
+
+    let mut added = [a_card(&board_id, "first"), a_card(&board_id, "second")];
+    let renumbered = test
+        .insert_blocks_renumbering(&mut added, &user)
+        .await
+        .expect("stored");
+    let kept_now = test.get_block(&kept.id).await.expect("kept");
+    assert_eq!(
+        renumbered,
+        std::slice::from_ref(&kept_now),
+        "the other card, as stored"
+    );
+    assert_ne!(order_of(&added[0]), fits, "the first numbered anew");
+    for block in &added {
+        let stored = test.get_block(&block.id).await.expect("a card");
+        assert_eq!(order_of(block), order_of(&stored), "{}", block.title);
+        assert_eq!(block.updated_at, stored.updated_at, "{}", block.title);
+    }
+    let places = [
+        order_of(&kept_now),
+        order_of(&added[0]),
+        order_of(&added[1]),
+    ];
+    assert!(
+        places.windows(2).all(|pair| pair[0] < pair[1]),
+        "{places:?}"
+    );
+
+    let mut at_end = a_card(&board_id, "at the end");
+    at_end
+        .fields
+        .insert("order".to_owned(), json!("z".repeat(CARD_ORDER_MAX_CHARS)));
+    test.insert_block(&mut at_end, &user).await.expect("stored");
+    let mut alone = a_card(&board_id, "alone");
+    let renumbered = test
+        .insert_block_renumbering(&mut alone, &user)
+        .await
+        .expect("stored");
+    let mut others = vec![kept.id, added[0].id.clone(), added[1].id.clone(), at_end.id];
+    others.sort();
+    let mut named: Vec<String> = renumbered.into_iter().map(|card| card.id).collect();
+    named.sort();
+    assert_eq!(named, others);
+    test.teardown().await;
+}
+
+/// A card that repeats, completed at the last place there is, has its next card go
+/// last, which numbers the board anew, the completed card with it: it keeps the place it
+/// is given then, before its next card, in the answer and read again.
+#[tokio::test]
+async fn a_card_completed_keeps_the_place_its_next_card_numbered_it_anew_with() {
+    let test = common::setup().await;
+    let user = common::user(&test, "repeater").await;
+    let board_id = a_board(&test, &user).await;
+    let other = card(&test, &board_id, "other", &user).await;
+    let longest = "z".repeat(CARD_ORDER_MAX_CHARS);
+    let mut chore = a_chore(&board_id, &longest);
+    test.insert_block(&mut chore, &user).await.expect("stored");
+
+    let mut done = BlockPatch::default();
+    done.property_changes
+        .updated
+        .insert(STATUS.to_owned(), json!(DONE));
+    let (completed, renumbered) = test
+        .patch_block_renumbering(&chore.id, &done, &user, None)
+        .await
+        .expect("completed");
+    let other_now = test.get_block(&other.id).await.expect("the other card");
+    assert_eq!(renumbered, [other_now], "the other card, as stored");
+    let stored = test.get_block(&chore.id).await.expect("the chore");
+    assert_eq!(
+        order_of(&completed),
+        order_of(&stored),
+        "answered as stored"
+    );
+    assert_eq!(completed.updated_at, stored.updated_at);
+    assert_eq!(completed.fields, stored.fields);
+    assert_ne!(order_of(&stored), longest, "numbered anew");
+    let next_id = stored.fields["recurredTo"].as_str().expect("its next card");
+    assert!(stored.fields.contains_key("recurredToNumber"), "{stored:?}");
+    assert_eq!(
+        in_manual_order(&test, &[next_id, &chore.id, &other.id]).await,
+        [other.id.as_str(), chore.id.as_str(), next_id],
+    );
+    test.teardown().await;
 }

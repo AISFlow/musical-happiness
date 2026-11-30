@@ -82,13 +82,16 @@ export class GalleryWindow {
     const band = this.#band ?? bandFor(undefined, 0, 0);
     const pin = (cardId: string | undefined): number =>
       cardId === undefined ? -1 : ids.indexOf(cardId);
-    const measured = this.#heights.reader();
+    // Drawn whole, it lays out by no heights, and follows none.
+    const measured = windowed ? this.#heights.reader() : undefined;
     const typical = this.#typical;
     return galleryPieces({
       ...grid,
       count: this.count,
       windowed,
-      rowHeight: (row) => measured(ids[row * grid.columns] ?? NEW_TILE) ?? typical,
+      rowHeight: measured
+        ? (row) => measured(ids[row * grid.columns] ?? NEW_TILE) ?? typical
+        : () => 0,
       from: band.from,
       to: band.to,
       pins: windowed

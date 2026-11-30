@@ -37,7 +37,7 @@ use crate::db::{Id, Param, Scope};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
-use crate::{card_values, containers};
+use crate::{card_room, card_values, containers};
 
 /// The next card a write that completes a card makes, as [`settle_change`] plans it.
 #[derive(Debug)]
@@ -282,11 +282,15 @@ pub(crate) async fn make_next(
         telling: Telling::Nobody,
     };
     blocks::insert_block_at(scope, &mut card, user_id, None, how).await?;
+    // Going last, the next card may have numbered the board anew, `completed` with it:
+    // its fields are written below as they are stored now.
+    card_room::refresh_renumbered(scope, std::slice::from_mut(completed)).await?;
     if let Some(number) = card.number {
         completed
             .fields
             .insert(RECURRED_TO_NUMBER_FIELD.to_owned(), Value::from(number));
-        // The row was written by this write: its time stays what the change made it.
+        // The row was written by this write: its time stays what the change, or the
+        // board numbered anew, made it.
         let mut sql = scope.sql("UPDATE blocks SET fields = ");
         sql.bind(Param::json(&completed.fields)?)
             .push_bind(" WHERE id = ", Id(&completed.id))

@@ -188,7 +188,7 @@ async fn handle_restore_board_view(
     Path((_, board_id, view_id)): Path<(String, String, String)>,
 ) -> ApiResult {
     let on = ws.app.reach(&ws.caller.user_id, &board_id).await?;
-    let view = ws.app.restore_view(&on, &view_id).await?;
+    let view = ws.app.restore_view(&on, &view_id).await?.outward();
     Ok(json_response(&view))
 }
 
@@ -214,7 +214,7 @@ async fn handle_create_board_view(
     on.require(ContainerPermission::ManageCards, CREATE_VIEW_DENIED)?;
     let request: NewBoardView = decode_object(&body)?;
     let write = ws.app.create_board_view(&on, &request).await?;
-    Ok(created(&write))
+    Ok(created(&outward(write)))
 }
 
 /// Move a board view
@@ -239,7 +239,7 @@ async fn handle_move_board_view(
     on.require(ContainerPermission::ManageCards, MOVE_VIEW_DENIED)?;
     let request: BoardViewMove = decode_object(&body)?;
     let write = ws.app.move_board_view(&on, &view_id, &request).await?;
-    Ok(json_response(&write))
+    Ok(json_response(&outward(write)))
 }
 
 /// Duplicate a board view
@@ -269,5 +269,19 @@ async fn handle_duplicate_board_view(
         .app
         .duplicate_board_view(&on, &view_id, &request, accept_language(&headers))
         .await?;
-    Ok(created(&write))
+    Ok(created(&outward(write)))
+}
+
+/// A write of views as it is answered with: the view and the views numbered anew for it
+/// as they go out ([`Block::outward`]), without what no view has any more, which a view
+/// numbered anew may still be stored with.
+fn outward(write: BoardViewWrite) -> BoardViewWrite {
+    BoardViewWrite {
+        view: write.view.outward(),
+        companion_views: write
+            .companion_views
+            .into_iter()
+            .map(Block::outward)
+            .collect(),
+    }
 }

@@ -71,12 +71,19 @@ describe('the window of a long gallery, as the page keeps it', () => {
     vi.unstubAllGlobals();
   });
 
-  it('draws every card and the tile that adds one up to WINDOW_FROM cards', () => {
+  it('draws every card and the tile that adds one up to WINDOW_FROM cards, by no heights', () => {
     const gallery = new GalleryWindow(source(WINDOW_FROM));
+    const layouts: unknown[] = [];
+    const stop = watched(() => {
+      layouts.push(gallery.pieces);
+    });
     expect(gallery.windowed).toBe(false);
     expect(gallery.count).toBe(WINDOW_FROM + 1);
     expect(drawn(gallery.pieces)).toHaveLength(WINDOW_FROM + 1);
     expect(gallery.measure(0, 'c0')).toBeUndefined();
+    expect(layouts).toHaveLength(1);
+    expect(follows.count).toBe(0);
+    stop();
   });
 
   it('past WINDOW_FROM draws whole rows of its grid near what is in sight', () => {

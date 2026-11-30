@@ -338,8 +338,8 @@ impl Store {
     /// if its board does not exist or a block with the identifier exists on another
     /// board.
     pub async fn insert_block(&self, block: &mut Block, user_id: &str) -> Result<(), StoreError> {
-        self.transaction(async |scope| insert_block(scope, block, user_id).await)
-            .await
+        self.insert_block_renumbering(block, user_id).await?;
+        Ok(())
     }
 
     /// Inserts or updates every block as [`Store::insert_block`] does, all or none. A
@@ -355,11 +355,8 @@ impl Store {
         blocks: &mut [Block],
         user_id: &str,
     ) -> Result<(), StoreError> {
-        self.transaction(async |scope| {
-            let telling = Telling::of(scope);
-            insert_blocks(scope, blocks, user_id, NewBodyFiles::Recorded, telling).await
-        })
-        .await
+        self.insert_blocks_renumbering(blocks, user_id).await?;
+        Ok(())
     }
 
     /// Applies `patch` to the block with the given identifier and returns the updated
@@ -375,11 +372,10 @@ impl Store {
         patch: &BlockPatch,
         user_id: &str,
     ) -> Result<Block, StoreError> {
-        self.transaction(async |scope| {
-            let telling = Telling::of(scope);
-            patch_block(scope, block_id, patch, user_id, BodyWrite::Whole, telling).await
-        })
-        .await
+        let (block, _) = self
+            .patch_block_renumbering(block_id, patch, user_id, None)
+            .await?;
+        Ok(block)
     }
 
     /// Gives blocks of a board the bodies in `bodies` (by block identifier; `None` for
@@ -441,27 +437,8 @@ impl Store {
         batch: &BlockPatchBatch,
         user_id: &str,
     ) -> Result<(), StoreError> {
-        self.transaction(async |scope| {
-            // Which boards the blocks are on is read first, so that the boards are
-            // locked in one order whatever the order of the blocks.
-            // A block that does not exist is reported where it is patched, below.
-            let container_ids = find_container_ids(scope, &batch.block_ids).await?;
-            containers::lock_containers(scope, container_ids.iter().map(String::as_str)).await?;
-            let mut named = Vec::new();
-            for (index, block_id) in batch.block_ids.iter().enumerate() {
-                let patch = batch
-                    .block_patches
-                    .get(index)
-                    .ok_or(fvoci_model::ContainersAndBlocksError::BlockIdsAndPatchesMismatch)?;
-                let telling = Telling::of(scope);
-                let (_, cards_named) =
-                    patch_block_naming(scope, block_id, patch, user_id, BodyWrite::Whole, telling)
-                        .await?;
-                named.extend(cards_named);
-            }
-            card_values::check_named_cards(scope, &named).await
-        })
-        .await
+        self.patch_blocks_renumbering(batch, user_id).await?;
+        Ok(())
     }
 
     /// Returns how many blocks of each type exist.
@@ -760,6 +737,8 @@ pub(crate) async fn insert_block(
         telling: Telling::of(scope),
     };
     let named = insert_block_at(scope, block, user_id, None, how).await?;
+    // The next card of one it completes may have numbered the board anew.
+    card_room::refresh_renumbered(scope, std::slice::from_mut(block)).await?;
     card_values::check_named_cards(scope, &named).await
 }
 
@@ -914,6 +893,7 @@ async fn insert_block_inner(
 mod last_comments;
 mod listed;
 mod previews;
+mod renumbering;
 mod write;
 use write::{BodyColumns, push_body};
 pub(crate) use write::{

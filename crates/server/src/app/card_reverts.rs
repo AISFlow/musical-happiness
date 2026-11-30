@@ -1,10 +1,7 @@
 //! Cards of a board set back as they were, all at once (`revertCards`): what an undo of
 //! a change of several cards sends, as one write in place of one request a card.
 
-use std::collections::HashMap;
-
-use fvoci_model::{Block, BlockType, CardRevertBatch, RECURRED_TO_FIELD, RevertedCards};
-use serde_json::Value;
+use fvoci_model::{Block, BlockType, CardRevertBatch, RevertedCards};
 
 use super::blocks::{ChangeAction, log_notification};
 use super::changes::Changes;
@@ -21,7 +18,8 @@ impl App {
     /// none in one transaction under the board's lock (`Store::revert_cards`): the
     /// `Collab` gate is held first, and where the batch takes back next cards, the
     /// documents of those are written and let go before they go to the trash. The cards
-    /// set back are told as changed and the next cards taken back as deleted.
+    /// set back are told as changed, the next cards taken back as deleted, and the other
+    /// cards numbered anew to make room as changed too.
     ///
     /// # Errors
     ///
@@ -87,7 +85,8 @@ impl App {
         self.tell(
             Changes::in_workspace(&container.workspace_id)
                 .changed(reverted.cards)
-                .deleted(deleted_cards),
+                .deleted(deleted_cards)
+                .changed(reverted.renumbered),
         );
         Ok(RevertedCards {
             cards,
@@ -95,52 +94,34 @@ impl App {
         })
     }
 
-    /// The next cards `batch` would take back as the board is now: each one a card of
-    /// the batch names as the one it made (`recurredTo`), a live card of the board that
-    /// is no template and has made none of its own. Only their documents are written
-    /// before the store's transaction, and only those of them the store did delete are
-    /// let go after it; one that stays (the store, under the board's lock, finds
-    /// otherwise) keeps its editors.
+    /// The next cards `batch` may take back, as the board is now: each one it names
+    /// (`takeBackNext.nextId`) that is a card of the board. Their documents are written
+    /// before the store's transaction, which finds under the board's lock which of them
+    /// do go; only those are let go after it, and one that stays keeps its editors. One
+    /// that is gone already is the store's to pass over, which gives its card the
+    /// recurrence back.
     async fn next_cards_taken_back(
         &self,
         board_id: &str,
         batch: &CardRevertBatch,
     ) -> Result<Vec<String>, AppError> {
-        let named: Vec<(&str, &str)> = batch
+        let mut next_ids: Vec<String> = batch
             .cards
             .iter()
-            .filter_map(|item| {
-                let take = item.take_back_next.as_ref()?;
-                Some((item.card_id.as_str(), take.next_id.as_str()))
-            })
+            .filter_map(|item| Some(item.take_back_next.as_ref()?.next_id.clone()))
             .collect();
-        if named.is_empty() {
+        if next_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let ids: Vec<String> = named
-            .iter()
-            .flat_map(|(card, next)| [(*card).to_owned(), (*next).to_owned()])
-            .collect();
-        let found: HashMap<String, Block> = self
+        next_ids.sort_unstable();
+        next_ids.dedup();
+        Ok(self
             .store()
-            .get_blocks_by_ids(&ids)
+            .get_blocks_on_board(board_id, &next_ids)
             .await?
             .into_iter()
-            .filter(|block| block.container_id == board_id && block.block_type == BlockType::Card)
-            .map(|block| (block.id.clone(), block))
-            .collect();
-        Ok(named
-            .into_iter()
-            .filter(|(card, next)| {
-                let names_it = found.get(*card).is_some_and(|card| {
-                    card.fields.get(RECURRED_TO_FIELD).and_then(Value::as_str) == Some(*next)
-                });
-                let goes = found.get(*next).is_some_and(|next| {
-                    !next.is_template() && !next.fields.contains_key(RECURRED_TO_FIELD)
-                });
-                names_it && goes
-            })
-            .map(|(_, next)| next.to_owned())
+            .filter(|block| block.block_type == BlockType::Card)
+            .map(|block| block.id)
             .collect())
     }
 }

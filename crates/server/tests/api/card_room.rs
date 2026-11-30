@@ -1,16 +1,23 @@
 //! The room of a board for cards (10000 that are no templates, `too_many_cards`), the
 //! places cards may have (`order`), and cards set back in one request (`revertCards`).
 
-use fvoci_model::{BlockPatch, CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS, Card};
+use std::collections::BTreeMap;
+
+use fvoci_model::{
+    Block, BlockPatch, BlockType, CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS, Card,
+    card_order_of, new_id, order_between,
+};
+use fvoci_server::app::ChangeNotification;
 use fvoci_server::collab::DeletionStage;
 use fvoci_store::DbType;
 use fvoci_store::testing::db_type_of_the_tests;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+use crate::board_broadcasts::WorkspaceSocket;
 use crate::card_recurrence::{DUE, STATUS, chores, weekly};
 use crate::cards::cards_path;
-use crate::common::{ApiResponse, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::rooms::Peer;
 
 /// Clones the card `seed_id` `count` times on its board, each with a number and a place
@@ -461,5 +468,270 @@ async fn on_a_board_of_cards_without_places_new_cards_go_last_and_copies_after_t
         places.windows(2).all(|pair| pair[0] < pair[1]),
         "first, its copy, second, third: {places:?}"
     );
+    th.teardown().await;
+}
+
+/// What a client holds of each card of a board: its place and when it changed last.
+type Held = BTreeMap<String, (String, i64)>;
+
+/// The cards of `board_id` as `client` reads them.
+async fn held_cards(client: &Client, board_id: &str) -> Held {
+    let cards: Vec<Card> = client.get(&cards_path(board_id)).await.ok_json();
+    cards
+        .into_iter()
+        .map(|card| (card.id, (card.order, card.updated_at)))
+        .collect()
+}
+
+/// Takes in a card as the web app does: one it holds as changed later stays.
+fn take_in(held: &mut Held, card_id: &str, order: &str, updated_at: i64) {
+    if held.get(card_id).is_none_or(|(_, at)| *at <= updated_at) {
+        held.insert(card_id.to_owned(), (order.to_owned(), updated_at));
+    }
+}
+
+/// Takes in the cards `messages` tell of.
+fn take_in_told(held: &mut Held, messages: &[Value]) {
+    for message in messages {
+        let block = &message["block"];
+        if message["type"] == json!("blockChanged") && block["type"] == json!("card") {
+            take_in(
+                held,
+                block["id"].as_str().expect("an identifier"),
+                block["fields"]["order"].as_str().unwrap_or_default(),
+                block["updatedAt"].as_i64().expect("a time"),
+            );
+        }
+    }
+}
+
+/// Gives the card `card_id` of `board_id` the place `order`, as an undo sets it back.
+async fn set_place(client: &Client, board_id: &str, card_id: &str, order: &str) {
+    client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/cards/batch-revert"),
+            &json!({"cards": [{"cardId": card_id, "order": order}]}),
+        )
+        .await
+        .check_ok();
+}
+
+/// A socket of `client` subscribed to the test workspace, with nothing left to read.
+async fn listening(th: &TestServer, client: &Client) -> WorkspaceSocket {
+    let me = client.me().await.id;
+    let mut socket = WorkspaceSocket::subscribe(th, client, TEST_WORKSPACE_ID, &me).await;
+    socket.drain().await;
+    socket
+}
+
+/// A card added after the last place, where the place after it would be longer than a
+/// card is given, numbers the board anew. Whoever holds the board is told of every card
+/// given a place then: a client that takes in the answer and what it is told holds each
+/// card as it is stored.
+#[tokio::test]
+async fn the_cards_a_card_added_numbers_anew_are_told_of() {
+    let th = Setup::native().start().await.init_basic().await;
+    let client = &th.client;
+    let board_id = chores(client).await;
+    let cards = cards_path(&board_id);
+    let longest = "z".repeat(CARD_ORDER_MAX_CHARS);
+    let mut made = Vec::new();
+    for title in ["first", "last"] {
+        let card: Card = client
+            .post(&cards, &json!({"title": title}))
+            .await
+            .created_json();
+        made.push(card.id);
+    }
+    set_place(client, &board_id, &made[1], &longest).await;
+    let mut socket = listening(&th, client).await;
+    let mut held = held_cards(client, &board_id).await;
+
+    let added: Card = client
+        .post(&cards, &json!({"title": "added"}))
+        .await
+        .created_json();
+    take_in(&mut held, &added.id, &added.order, added.updated_at);
+    take_in_told(&mut held, &socket.drain().await);
+    assert_ne!(held[&made[1]].0, longest, "numbered anew");
+    assert_eq!(held, held_cards(client, &board_id).await);
+    th.teardown().await;
+}
+
+/// The first of two cards of one write takes the last place there is after the board's
+/// last, and the second numbers the board anew, the first with it: the write gives both
+/// back as they are stored, and tells of the other cards.
+#[tokio::test]
+async fn the_cards_of_one_write_numbered_anew_come_back_and_the_others_are_told_of() {
+    let th = Setup::native().start().await.init_basic().await;
+    let client = &th.client;
+    let board_id = chores(client).await;
+    let almost = format!("{}y", "z".repeat(CARD_ORDER_MAX_CHARS - 1));
+    let fits = order_between(Some(&almost), None).expect("a place after");
+    assert!(fits.len() <= CARD_ORDER_MAX_CHARS, "{fits}");
+    let past = order_between(Some(&fits), None).expect("a place after");
+    assert!(past.len() > CARD_ORDER_MAX_CHARS, "{past}");
+    let kept: Card = client
+        .post(&cards_path(&board_id), &json!({"title": "kept"}))
+        .await
+        .created_json();
+    set_place(client, &board_id, &kept.id, &almost).await;
+    let mut socket = listening(&th, client).await;
+    let mut held = held_cards(client, &board_id).await;
+
+    let mut blocks: Vec<Block> = ["one", "two"]
+        .into_iter()
+        .map(|title| Block {
+            id: new_id(),
+            container_id: board_id.clone(),
+            block_type: BlockType::Card,
+            title: title.to_owned(),
+            ..Block::default()
+        })
+        .collect();
+    let me = client.me().await.id;
+    th.app
+        .insert_blocks_unchecked(&mut blocks, &me, ChangeNotification::Send)
+        .await
+        .expect("the cards are stored");
+    assert_ne!(
+        card_order_of(&blocks[0].fields),
+        Some(fits.as_str()),
+        "the first comes back numbered anew"
+    );
+    for block in &blocks {
+        let order = card_order_of(&block.fields).expect("a place");
+        take_in(&mut held, &block.id, order, block.updated_at);
+    }
+    take_in_told(&mut held, &socket.drain().await);
+    assert_ne!(held[&kept.id].0, almost, "numbered anew");
+    assert_eq!(held, held_cards(client, &board_id).await);
+    th.teardown().await;
+}
+
+/// The next card of a card completed at the last place goes last, numbering the board
+/// anew, the completed card with it: the answer and what is told hold every card as it is
+/// stored, the completed card before its next.
+#[tokio::test]
+async fn the_cards_a_next_card_numbers_anew_are_told_of() {
+    let th = Setup::native().start().await.init_basic().await;
+    let client = &th.client;
+    let board_id = chores(client).await;
+    let cards = cards_path(&board_id);
+    let longest = "z".repeat(CARD_ORDER_MAX_CHARS);
+    client
+        .post(&cards, &json!({"title": "other"}))
+        .await
+        .check_created();
+    let chore: Card = client
+        .post(
+            &cards,
+            &json!({"title": "chore", "recurrence": weekly(),
+                "properties": {STATUS: "todo", DUE: {"from": "2099-01-15"}}}),
+        )
+        .await
+        .created_json();
+    set_place(client, &board_id, &chore.id, &longest).await;
+    let mut socket = listening(&th, client).await;
+    let mut held = held_cards(client, &board_id).await;
+
+    let completed: Card = client
+        .patch(
+            &format!("{TEST_WS}/cards/{}", chore.id),
+            &json!({"updatedProperties": {STATUS: "done"}}),
+        )
+        .await
+        .ok_json();
+    assert_ne!(completed.order, longest, "the completed card numbered anew");
+    take_in(
+        &mut held,
+        &completed.id,
+        &completed.order,
+        completed.updated_at,
+    );
+    take_in_told(&mut held, &socket.drain().await);
+    let stored = held_cards(client, &board_id).await;
+    assert_eq!(held, stored);
+    let next_id = completed.recurred_to.as_deref().expect("the next card");
+    assert!(
+        stored[&chore.id].0 < stored[next_id].0,
+        "before its next card"
+    );
+    th.teardown().await;
+}
+
+/// A next card deleted before the completion that made it is taken back is passed over:
+/// the card set back repeats again and nothing is deleted. So is a card in the trash
+/// that names a next card still there, which stays.
+#[tokio::test]
+async fn a_completion_is_set_back_whether_its_card_or_its_next_card_is_gone() {
+    let th = Setup::native().start().await.init_basic().await;
+    let client = &th.client;
+    let board_id = chores(client).await;
+    let cards = cards_path(&board_id);
+    let revert = format!("{TEST_WS}/boards/{board_id}/cards/batch-revert");
+    let batch_delete = format!("{TEST_WS}/boards/{board_id}/cards/batch-delete");
+    let mut completions = Vec::new();
+    for title in ["chore", "errand"] {
+        let card: Card = client
+            .post(
+                &cards,
+                &json!({"title": title, "recurrence": weekly(),
+                    "properties": {STATUS: "todo", DUE: {"from": "2099-01-15"}}}),
+            )
+            .await
+            .created_json();
+        let completed: Value = client
+            .patch(
+                &format!("{TEST_WS}/cards/{}", card.id),
+                &json!({"updatedProperties": {STATUS: "done"}}),
+            )
+            .await
+            .ok_json();
+        let next_id = completed["recurredTo"]
+            .as_str()
+            .expect("the next card")
+            .to_owned();
+        completions.push((card.id, next_id));
+    }
+    let [(chore, chore_next), (errand, errand_next)] = completions.try_into().expect("two");
+    let set_back = |card_id: &str, next_id: &str| {
+        json!({"cards": [{"cardId": card_id, "updatedProperties": {STATUS: "todo"},
+            "takeBackNext": {"nextId": next_id, "recurrence": weekly()}}]})
+    };
+
+    client
+        .post(&batch_delete, &json!({"cardIds": [chore_next]}))
+        .await
+        .check_no_content();
+    let reverted: Value = client
+        .post(&revert, &set_back(&chore, &chore_next))
+        .await
+        .ok_json();
+    assert_eq!(reverted["deletedNextIds"], json!([]), "{reverted}");
+    let card = &reverted["cards"][0];
+    assert_eq!(card["id"], json!(chore), "{reverted}");
+    assert_eq!(card["properties"][STATUS], json!("todo"), "{reverted}");
+    assert_eq!(
+        card["recurrence"]["unit"],
+        json!("week"),
+        "it repeats again"
+    );
+    assert!(card.get("recurredTo").is_none(), "{reverted}");
+
+    client
+        .post(&batch_delete, &json!({"cardIds": [errand]}))
+        .await
+        .check_no_content();
+    let reverted: Value = client
+        .post(&revert, &set_back(&errand, &errand_next))
+        .await
+        .ok_json();
+    assert_eq!(reverted["cards"], json!([]), "passed over: {reverted}");
+    assert_eq!(reverted["deletedNextIds"], json!([]), "{reverted}");
+    client
+        .get(&format!("{TEST_WS}/cards/{errand_next}"))
+        .await
+        .check_ok();
     th.teardown().await;
 }
