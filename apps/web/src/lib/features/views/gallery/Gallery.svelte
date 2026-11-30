@@ -151,8 +151,12 @@
       {#each win.pieces as piece (piece.kind === 'item' ? (cards[piece.index]?.id ?? ' new') : ` ${piece.key}`)}
         {@const card = piece.kind === 'item' ? cards[piece.index] : undefined}
         {#if piece.kind === 'blank'}
-          <!-- Across the grid; one of no rows is not laid out, or the grid would put a gap after it. -->
+          <!--
+            Across the grid; one of no rows is not laid out, or the grid would put a gap after it.
+            No item of the list: its cards tell their places among all of them.
+          -->
           <li
+            role="presentation"
             aria-hidden="true"
             class="col-span-full"
             hidden={piece.rows === 0}
