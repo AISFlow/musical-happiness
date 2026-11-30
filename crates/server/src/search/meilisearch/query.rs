@@ -323,19 +323,25 @@ mod tests {
         let long = "가".repeat(100_000);
         let marked = format!("{long}{MATCH_START}환불{MATCH_END}{long}");
         let document = json!({"id": "c", "digest": "d", "_formatted": {"body": marked}});
-        let hit = hit(&document).expect("a hit");
-        let text: String = hit.snippet.iter().map(|part| part.text.as_str()).collect();
+        let found = hit(&document).expect("a hit");
+        let text: String = found
+            .snippet
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect();
         assert!(
             text.chars().count() <= MOST_SNIPPET_CHARS,
             "{}",
             text.chars().count()
         );
         assert!(
-            hit.snippet
+            found
+                .snippet
                 .iter()
                 .any(|part| part.matched && part.text == "환불"),
             "the match is in what is kept: {:?}",
-            hit.snippet
+            found
+                .snippet
                 .iter()
                 .map(|part| part.matched)
                 .collect::<Vec<_>>()
@@ -352,6 +358,15 @@ mod tests {
                 "{marked:.20}"
             );
         }
+        // A cut inside a stretch that matched leaves the stretch with no end: the rest
+        // is the stretch, and no mark is text.
+        let long_match = format!("앞 {MATCH_START}{}{MATCH_END} 뒤", "가".repeat(2000));
+        let document = json!({"id": "c", "digest": "d", "_formatted": {"body": long_match}});
+        let parts = hit(&document).expect("a hit").snippet;
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert_eq!((parts[0].matched, parts[0].text.as_str()), (false, "앞 "));
+        assert!(parts[1].matched);
+        assert_eq!(parts[1].text.chars().count(), MOST_SNIPPET_CHARS - 3);
         let short = format!("a {MATCH_START}b{MATCH_END} c");
         assert_eq!(bounded(&short), short);
         assert_eq!(bounded(""), "");

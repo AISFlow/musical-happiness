@@ -30,6 +30,12 @@ enum Outcome {
         when: Option<&'static str>,
     },
     Canceled,
+    /// Fails every task that puts documents, with `batch` for one of more than one
+    /// document and with `single` for one by itself.
+    FailsBySize {
+        batch: &'static str,
+        single: &'static str,
+    },
     /// Says `processing` for ever.
     Never,
 }
@@ -212,6 +218,7 @@ fn answer(
     body: &[u8],
 ) -> (u16, Value) {
     let json: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let documents = json.as_array().map_or(0, Vec::len);
     let mut state = state.lock().expect("the state");
     state
         .requests
@@ -227,7 +234,7 @@ fn answer(
             (1, _) => "enqueued",
             (2, _) | (_, Outcome::Never) => "processing",
             (_, Outcome::Succeeds) => "succeeded",
-            (_, Outcome::Fails { .. }) => "failed",
+            (_, Outcome::Fails { .. } | Outcome::FailsBySize { .. }) => "failed",
             (_, Outcome::Canceled) => "canceled",
         };
         let mut task = json!({"uid": uid, "status": status});
@@ -256,6 +263,10 @@ fn answer(
                 Outcome::Succeeds
             }
         }
+        Outcome::FailsBySize { batch, single } => Outcome::Fails {
+            code: if documents > 1 { batch } else { single },
+            when: None,
+        },
         other => other,
     };
     let uid = state.next_task;
@@ -485,16 +496,23 @@ async fn an_index_that_is_not_there_is_no_document_refused_and_none_is_put_by_it
         2,
         "one task for each call, and none for each document"
     );
-    // Where only a document put by itself is found to have no index to go to (the
-    // batch failed for a document, and the index was removed before the next task).
-    *fake.outcome.lock().expect("the outcome") = Outcome::Fails {
-        code: "index_not_found",
-        when: Some("poison"),
+    // Where only a document put by itself finds it out: the batch failed for a
+    // document, and the index was gone by the time the first was put alone. That
+    // one is not a refusal of the document, and the others are not put after it.
+    fake.state.lock().expect("the state").requests.clear();
+    *fake.outcome.lock().expect("the outcome") = Outcome::FailsBySize {
+        batch: "invalid_document_id",
+        single: "index_not_found",
     };
     assert_eq!(
-        backend.write(&puts(&["하나", "poison"])).await,
+        backend.write(&puts(&["하나", "둘", "셋"])).await,
         Err(lost),
         "no refusal of a document for what is the index's"
+    );
+    assert_eq!(
+        fake.bodies_at("/indexes/fvoci/documents").len(),
+        2,
+        "the batch, and the first by itself and no other"
     );
 }
 

@@ -14,25 +14,48 @@ use crate::search::version::DocumentVersion;
 /// what is past this in a row is not sent, and so not found. (No sentence has one.)
 const MOST_WORD_CHARS: usize = 1000;
 
-/// `text`, without what is past [`MOST_WORD_CHARS`] letters and digits in a row.
+/// The most characters that are neither a letter nor a digit in a row that are sent.
+/// Probed on Meilisearch v1.14.0: a crop to 24 words keeps the whole of a run of dots,
+/// emoji, symbols or line breaks that lies between two of them, as it keeps a word.
+const MOST_GAP_CHARS: usize = 100;
+
+/// The run of letters and digits, or of what is none, that a character is a part of.
+struct Run {
+    word: bool,
+    len: usize,
+}
+
+impl Run {
+    /// Takes `c` as the next character: whether it is kept.
+    fn keeps(&mut self, c: char) -> bool {
+        let word = c.is_alphanumeric();
+        if word == self.word {
+            self.len += 1;
+        } else {
+            (self.word, self.len) = (word, 1);
+        }
+        self.len
+            <= if word {
+                MOST_WORD_CHARS
+            } else {
+                MOST_GAP_CHARS
+            }
+    }
+
+    const fn new() -> Self {
+        Self { word: true, len: 0 }
+    }
+}
+
+/// `text`, without what is past [`MOST_WORD_CHARS`] letters and digits in a row, or
+/// past [`MOST_GAP_CHARS`] of what is none.
 fn shortened(text: &str) -> Cow<'_, str> {
-    let mut run = 0;
-    let too_long = text.chars().any(|c| {
-        run = if c.is_alphanumeric() { run + 1 } else { 0 };
-        run > MOST_WORD_CHARS
-    });
-    if !too_long {
+    let mut run = Run::new();
+    if text.chars().all(|c| run.keeps(c)) {
         return Cow::Borrowed(text);
     }
-    let mut run = 0;
-    Cow::Owned(
-        text.chars()
-            .filter(|c| {
-                run = if c.is_alphanumeric() { run + 1 } else { 0 };
-                run <= MOST_WORD_CHARS
-            })
-            .collect(),
-    )
+    let mut run = Run::new();
+    Cow::Owned(text.chars().filter(|&c| run.keeps(c)).collect())
 }
 
 /// The document of a card or a page, written with `version`: its identifier is the
@@ -130,15 +153,18 @@ mod tests {
     }
 
     #[test]
-    fn text_with_no_word_that_long_is_sent_as_it_is() {
+    fn text_with_no_run_that_long_is_sent_as_it_is() {
         let text = format!(
-            "{} 끝!? {}",
+            "{} 끝!? {}{}",
             "한".repeat(MOST_WORD_CHARS),
-            "a-b ".repeat(5000)
+            "a-b ".repeat(5000),
+            "-".repeat(MOST_GAP_CHARS - 1)
         );
         assert!(matches!(shortened(&text), Cow::Borrowed(_)));
         assert_eq!(shortened(&text), text);
-        // A row of letters and digits ends at what is not one.
+        assert_eq!(shortened(""), "");
+        // A row of letters and digits ends at what is not one, and a row of what is
+        // not at a letter.
         let two = format!(
             "{}-{}",
             "y".repeat(MOST_WORD_CHARS + 1),
@@ -152,6 +178,26 @@ mod tests {
                 "z".repeat(MOST_WORD_CHARS)
             )
         );
+    }
+
+    #[test]
+    fn a_run_of_what_is_no_letter_and_no_digit_is_sent_short_as_a_word_is() {
+        // What a crop to a number of words keeps whole, as probed on Meilisearch.
+        for gap in ["😀", ".", "★", "\n", " ", "_"] {
+            let text = format!("alpha {} omega", gap.repeat(300_000));
+            let sent = shortened(&text).into_owned();
+            assert!(sent.starts_with("alpha "), "{gap:?}");
+            assert!(sent.chars().count() <= "alpha ".len() + MOST_GAP_CHARS + "omega".len());
+            assert!(
+                sent.ends_with("omega"),
+                "{gap:?}: the word after it is kept"
+            );
+        }
+        // Prose of a script that has no spaces is a row of letters, and is spared.
+        let korean = "가".repeat(MOST_WORD_CHARS);
+        assert_eq!(shortened(&korean), korean);
+        let table = format!("| {} |\n|{}|", "항목", "-".repeat(MOST_GAP_CHARS - 5));
+        assert_eq!(shortened(&table), table);
     }
 
     #[test]

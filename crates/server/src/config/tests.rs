@@ -559,13 +559,16 @@ fn debug_output_hides_secrets() {
 #[test]
 fn the_search_engine_is_checked_at_start_and_its_key_is_hidden() {
     let env = |engine: &'static str, extra: &'static [(&'static str, &'static str)]| {
-        move |name: &str| match name {
-            "FVOCI_SEARCH_ENGINE" => Some(engine.to_owned()),
-            "FVOCI_SEARCH_URL" => Some("http://127.0.0.1:7700".to_owned()),
-            _ => extra
+        move |name: &str| {
+            extra
                 .iter()
                 .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).to_owned()),
+                .map(|(_, value)| (*value).to_owned())
+                .or_else(|| match name {
+                    "FVOCI_SEARCH_ENGINE" => Some(engine.to_owned()),
+                    "FVOCI_SEARCH_URL" => Some("http://127.0.0.1:7700".to_owned()),
+                    _ => None,
+                })
         }
     };
     let check = |engine, extra| {
@@ -581,6 +584,17 @@ fn the_search_engine_is_checked_at_start_and_its_key_is_hidden() {
         "a server on this machine"
     );
     assert!(check("opensearch", key).is_ok());
+    // Without a key, a Meilisearch is taken at a loopback address and nowhere else.
+    let remote: &[(&str, &str)] = &[("FVOCI_SEARCH_URL", "https://search.example.test")];
+    let remote_key: &[(&str, &str)] = &[
+        ("FVOCI_SEARCH_URL", "https://search.example.test"),
+        ("FVOCI_SEARCH_API_KEY", "secret-meili-key"),
+    ];
+    let error = check("meilisearch", remote).expect_err("a Meilisearch of another machine, no key");
+    assert!(error.contains("search_api_key"), "{error}");
+    assert!(error.contains("loopback"), "{error}");
+    assert!(check("meilisearch", remote_key).is_ok());
+    assert!(check("opensearch", remote).is_ok(), "as it was");
     let file = Configuration::parse(
         r#"{"search_engine": "meilisearch", "search_url": "http://127.0.0.1:7700"}"#,
         no_env,
