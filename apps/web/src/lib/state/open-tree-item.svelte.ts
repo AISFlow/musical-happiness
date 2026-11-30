@@ -153,8 +153,8 @@ export abstract class OpenTreeItem<
     return this.#fetchBody('again');
   }
 
-  async #fetchBody(kind: 'first' | 'again'): Promise<void> {
-    const first = kind === 'first';
+  async #fetchBody(kind: 'first' | 'retry' | 'again'): Promise<void> {
+    const initial = kind !== 'again';
     this.#readings += 1;
     const reading = this.#readings;
     const mark = this.comments.reactionsMark();
@@ -169,7 +169,7 @@ export abstract class OpenTreeItem<
       }
       // A reaction changes nothing of the item: they are taken whatever its `updatedAt`.
       this.comments.takeReactions(reactions, mark);
-      if (!first && detail.updatedAt <= this.#readAt) return;
+      if (!initial && detail.updatedAt <= this.#readAt) return;
       this.applyDetail(detail);
       [this.status, this.missing] = ['ready', false];
       this.#shown = true;
@@ -179,14 +179,20 @@ export abstract class OpenTreeItem<
     } catch (error) {
       if (this.#closed || reading !== this.#readings) return;
       if (isBackendError(error) && error.status === 401) {
+        this.#news = undefined;
         this.onForgetRemembered?.();
-        if (first) this.status = 'failed';
+        if (initial) this.status = 'failed';
         this.#workspace.report('load', error);
+      } else if (kind === 'first' && this.#news !== undefined) {
+        this.#news = undefined;
+        await Promise.all([this.#fetchBody('retry'), this.comments.reread(), this.extraRead()]);
       } else if (isBackendError(error) && (error.status === 404 || error.status === 403)) {
+        this.#news = undefined;
         this.onForgetRemembered?.();
         if (this.#isSpeculative()) this.onSpeculativeFailed();
         else this.gone();
-      } else if (first) {
+      } else if (initial) {
+        this.#news = undefined;
         this.status = 'failed';
         if (this.#isSpeculative()) this.onSpeculativeFailed();
         else this.#workspace.report('load', error);
@@ -207,6 +213,8 @@ export abstract class OpenTreeItem<
 
   gone(by?: 'others' | 'reader', title = ''): void {
     if (by && this.#shown && !this.removed) this.removed = { by, title };
+    this.#readings += 1;
+    this.#news = undefined;
     this.missing = true;
     this.status = 'failed';
     this.closeBody();

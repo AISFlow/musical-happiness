@@ -120,7 +120,7 @@ export abstract class TreeContainer<
   readonly joinsOnWrite = $derived.by(
     () =>
       this.#joinsByWrite &&
-      joinsOnWrite(this.joinable, this.workspace, this.container?.minimumRole),
+      joinsOnWrite(this.joinable && this.role === '', this.workspace, this.container?.minimumRole),
   );
   readonly shownPermissions = $derived.by(() =>
     this.joinsOnWrite
@@ -330,8 +330,8 @@ export abstract class TreeContainer<
     }
   }
 
-  protected refreshPermissions(): Promise<void> {
-    return this.permGate.refresh();
+  protected async refreshPermissions(): Promise<void> {
+    await this.permGate.refresh();
   }
 
   #markMissingContainer(): void {

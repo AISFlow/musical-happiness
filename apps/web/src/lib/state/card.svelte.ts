@@ -36,6 +36,7 @@ export class CardStore {
 
   status = $state<LoadStatus>('idle');
   #refreshing = 0;
+  #deletions = 0;
   missing = $state(false);
   body = $state.raw<DocNode | null>(null);
 
@@ -68,6 +69,9 @@ export class CardStore {
       skipProbeWhileLoading: () => this.status === 'loading',
       probeStillThere: () => this.#backend.card(this.#boardId, this.cardId),
       onGone: () => {
+        this.#refreshing += 1;
+        this.#deletions += 1;
+        this.#news = undefined;
         this.missing = true;
         this.#readBoardAgain();
       },
@@ -151,6 +155,7 @@ export class CardStore {
   async load(): Promise<void> {
     this.status = 'loading';
     this.openBody();
+    const deletionGen = this.#deletions;
     const mark = this.#commentThread.reactionsMark();
     try {
       const [read, comments, attachments] = await Promise.all([
@@ -158,7 +163,7 @@ export class CardStore {
         this.#backend.comments(this.#boardId, this.cardId),
         this.#backend.attachments(this.#boardId, this.cardId),
       ]);
-      if (this.#closed) return;
+      if (this.#closed || deletionGen !== this.#deletions) return;
       this.#takeDetail(read);
       this.#commentThread.takeReactions(read.reactions, mark);
       void this.board.workspace.learnUsers(authorIds([read, ...comments]));
@@ -167,6 +172,7 @@ export class CardStore {
       this.status = 'ready';
       this.#collab.probeIfNotFound();
     } catch (error) {
+      if (this.#closed || deletionGen !== this.#deletions) return;
       this.status = 'failed';
       this.closeBody();
       if (isBackendError(error) && error.status === 404) this.missing = true;
@@ -230,10 +236,12 @@ export class CardStore {
       this.#news = card;
       return;
     }
+    const deletionGen = this.#deletions;
     const mark = this.#commentThread.reactionsMark();
     void this.#backend
       .card(this.#boardId, this.cardId)
       .then((detail) => {
+        if (this.#closed || deletionGen !== this.#deletions) return;
         if (this.#busy() && !back) {
           this.#news = card;
           return;
@@ -272,6 +280,7 @@ export class CardStore {
     if (this.status !== 'ready' || this.#closed) return;
     this.#refreshing += 1;
     const reading = this.#refreshing;
+    const deletionGen = this.#deletions;
     const commentsBefore = this.#commentThread.snapshotRead();
     const attachmentsBefore = this.#attachments.map((attachment) => attachment.id);
     try {
@@ -281,14 +290,18 @@ export class CardStore {
         this.#backend.comments(this.#boardId, this.cardId),
         this.#backend.attachments(this.#boardId, this.cardId),
       ]);
-      if (this.#isClosed() || reading !== this.#refreshing) return;
+      if (this.#isClosed() || reading !== this.#refreshing || deletionGen !== this.#deletions) {
+        return;
+      }
       void this.board.workspace.learnUsers(authorIds([read, ...comments]));
       if (!this.#busy() && read.updatedAt > this.#readAt) this.#takeDetail(read);
       this.#commentThread.takeReactions(read.reactions, commentsBefore.mark);
       this.#commentThread.mergeRead(comments, commentsBefore);
       this.#attachments = reread(this.#attachments, attachments, attachmentsBefore);
     } catch (error) {
-      if (this.#isClosed() || reading !== this.#refreshing) return;
+      if (this.#isClosed() || reading !== this.#refreshing || deletionGen !== this.#deletions) {
+        return;
+      }
       if (isBackendError(error) && error.status === 404) this.missing = true;
     }
   }
@@ -303,7 +316,12 @@ export class CardStore {
   }
 
   forget(blockIds: readonly string[]): void {
-    if (blockIds.includes(this.cardId)) this.missing = true;
+    if (blockIds.includes(this.cardId)) {
+      this.#refreshing += 1;
+      this.#deletions += 1;
+      this.#news = undefined;
+      this.missing = true;
+    }
     this.#commentThread.forget(blockIds);
     this.#attachments = this.#attachments.filter((attachment) => !blockIds.includes(attachment.id));
   }

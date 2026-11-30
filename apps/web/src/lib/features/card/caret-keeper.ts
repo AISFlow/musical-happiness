@@ -48,6 +48,15 @@ interface PendingPlacement {
   before: Point | undefined;
   pressed: (Point & { at: number }) | undefined;
   place: () => void;
+  unwatch: () => void;
+}
+
+/** Whether another field or control outside the editor (not a container holding it) has the focus. */
+function focusedElsewhere(editor: Editor): boolean {
+  const dom = editor.view.dom;
+  if (!dom.isConnected) return false;
+  const focused = dom.ownerDocument.activeElement;
+  return focused !== null && !dom.contains(focused) && !focused.contains(dom);
 }
 
 /** Where the caret of an editor is drawn, within the editor; undefined when it is not drawn. */
@@ -179,6 +188,39 @@ function bindEditor(
   };
 }
 
+/** Builds a deferred caret placement that cancels itself if focus moves outside `editor`. */
+function makePending(
+  editor: Editor,
+  writable: boolean,
+  before: Point | undefined,
+  pressed: (Point & { at: number }) | undefined,
+  bound: BoundEditor,
+  onCancel: () => void,
+): PendingPlacement {
+  const dom = editor.view.dom;
+  const owner = dom.ownerDocument;
+  const onFocusIn = (event: FocusEvent): void => {
+    const target = event.target;
+    if (target instanceof Node && !dom.contains(target) && !target.contains(dom)) onCancel();
+  };
+  const unwatch = (): void => {
+    owner.removeEventListener('focusin', onFocusIn, true);
+  };
+  if (!writable) owner.addEventListener('focusin', onFocusIn, true);
+  editor.on('destroy', unwatch);
+  return {
+    editor,
+    before,
+    pressed,
+    unwatch,
+    place: () => {
+      const target =
+        before ?? (pressed && Date.now() - pressed.at <= PRESS_KEPT ? pressed : undefined);
+      if (target && placeAt(editor, target)) bound.placed({ dx: target.dx, dy: target.dy });
+    },
+  };
+}
+
 export function keepCaret(): CaretKeeper {
   let press: (Point & { at: number }) | undefined;
   /** The caret of the editor the reader is in; undefined once they left it. */
@@ -187,24 +229,32 @@ export function keepCaret(): CaretKeeper {
   let pending: PendingPlacement | undefined;
   const leaves = new WeakMap<Editor, () => void>();
 
+  const clearPending = (): void => {
+    if (!pending) return;
+    const current = pending;
+    pending = undefined;
+    current.unwatch();
+  };
+
   const ready = (editor: Editor, writable: boolean): void => {
     if (!writable || editor.isDestroyed || pending?.editor !== editor) return;
     const waiting = pending;
-    pending = undefined;
-    waiting.place();
+    clearPending();
+    if (!focusedElsewhere(editor)) waiting.place();
   };
 
   return {
     watch: (view) =>
       watchTaps(view, (tap) => {
+        clearPending();
         press = tap;
         held = undefined;
-        pending = undefined;
       }),
 
     take(editor, writable) {
       const before = held ?? pending?.before;
       const pressed = press ?? pending?.pressed;
+      clearPending();
       held = undefined;
       press = undefined;
       active = editor;
@@ -218,22 +268,9 @@ export function keepCaret(): CaretKeeper {
         },
       );
       leaves.set(editor, bound.flush);
-      pending =
-        before || pressed
-          ? {
-              editor,
-              before,
-              pressed,
-              place: () => {
-                const target =
-                  before ??
-                  (pressed && Date.now() - pressed.at <= PRESS_KEPT ? pressed : undefined);
-                if (target && placeAt(editor, target)) {
-                  bound.placed({ dx: target.dx, dy: target.dy });
-                }
-              },
-            }
-          : undefined;
+      if (before || pressed) {
+        pending = makePending(editor, writable, before, pressed, bound, clearPending);
+      }
       ready(editor, writable);
       return bound.flush;
     },

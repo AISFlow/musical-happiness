@@ -67,6 +67,53 @@ describe('an open wiki', () => {
     store.close();
   });
 
+  it('does not expose pre-join edit permissions via joinsOnWrite if a viewer member event arrives while join() awaits HTTP', async () => {
+    const made = await openWiki('open');
+    await made.store.setMinimumRole('editor');
+
+    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
+    await otherWorkspace.load();
+    const store = new WikiStore(otherWorkspace, made.wikiId);
+    await store.load();
+
+    try {
+      expect([store.joinable, store.joinsOnWrite, store.canEdit]).toEqual([true, true, true]);
+
+      let releaseJoin:
+        ((member: Awaited<ReturnType<typeof made.other.joinContainer>>) => void) | undefined;
+      vi.spyOn(made.other, 'joinContainer').mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseJoin = resolve;
+          }),
+      );
+
+      const joining = store.join();
+      await settle();
+
+      // Admin adds the user as `viewer` while `join()` is still awaiting HTTP:
+      // `joinable` stays `true` until reload starts, yet `role === 'viewer'` so `joinsOnWrite` and `canEdit` become `false`.
+      const added = await made.backend.addMember(made.wikiId, made.other.userId, 'viewer');
+      await settle();
+      expect(store.role).toBe('viewer');
+      expect(store.joinable).toBe(true);
+      expect(store.joinsOnWrite).toBe(false);
+      expect(store.canEdit).toBe(false);
+
+      releaseJoin?.(added);
+      expect(await joining).toBe(true);
+      expect([store.role, store.joinable, store.joinsOnWrite, store.canEdit]).toEqual([
+        'viewer',
+        false,
+        false,
+        false,
+      ]);
+    } finally {
+      store.close();
+      made.store.close();
+    }
+  });
+
   it('closes openPage, marks failed/missing, and evicts container when join() encounters 404', async () => {
     const made = await openWiki('open');
     const page = await made.backend.wiki.createPage(made.wikiId, { title: 'Intro' });

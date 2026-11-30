@@ -330,4 +330,70 @@ describe('keepCaret across editor replacement', () => {
     expect(second.selectedPos()).toBe(6);
     expect(second.focusCalls()).toBe(1);
   });
+
+  it('cancels deferred placement instead of stealing focus when the user focuses another element before ready(editor, true)', () => {
+    let queuedFrame: FrameRequestCallback | undefined;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      queuedFrame = cb;
+      return 23;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    // 1. Focus moved to an external field while `second` is waiting read-only (`focusin` + `activeElement` check),
+    //    even if that external field blurs back to `document.body` before `ready(second, true)` runs.
+    const keeper = keepCaret();
+    const first = fakeEditor();
+    keeper.take(first.editor, true);
+    first.setFocused(true);
+    first.emit('focus');
+    queuedFrame?.(16);
+    keeper.leave(first.editor);
+    first.dom.remove();
+    first.setFocused(false);
+    first.emit('blur');
+    first.emit('destroy');
+
+    const titleInput = document.createElement('input');
+    document.body.appendChild(titleInput);
+
+    const second = fakeEditor();
+    second.setEditable(false);
+    keeper.take(second.editor, false);
+
+    // User clicks into the card title while the body is still `'receiving'`.
+    titleInput.focus();
+    expect(document.activeElement).toBe(titleInput);
+
+    second.setEditable(true);
+    keeper.ready(second.editor, true);
+    expect(second.selectedPos()).toBeUndefined();
+    expect(second.focusCalls()).toBe(0);
+    expect(document.activeElement).toBe(titleInput);
+
+    // 2. Also cancelled when focus moved to `titleInput` and blurred back to `body` before `ready` ran.
+    titleInput.blur();
+    const keeperBlurredBack = keepCaret();
+    const third = fakeEditor();
+    keeperBlurredBack.take(third.editor, true);
+    third.setFocused(true);
+    third.emit('focus');
+    queuedFrame?.(32);
+    keeperBlurredBack.leave(third.editor);
+    third.dom.remove();
+    third.setFocused(false);
+    third.emit('blur');
+    third.emit('destroy');
+
+    const fourth = fakeEditor();
+    fourth.setEditable(false);
+    keeperBlurredBack.take(fourth.editor, false);
+    titleInput.focus();
+    titleInput.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    fourth.setEditable(true);
+    keeperBlurredBack.ready(fourth.editor, true);
+    expect(fourth.selectedPos()).toBeUndefined();
+    expect(fourth.focusCalls()).toBe(0);
+  });
 });

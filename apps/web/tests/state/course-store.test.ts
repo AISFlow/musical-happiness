@@ -738,58 +738,60 @@ describe('an open course', () => {
     });
     snapshots.length = 0;
 
-    // Also capture state synchronously at the exact line `CourseStore.load()` sets `this.status = 'ready'`.
-    let atReadyMoment: { status: string; canEdit: boolean; joinable: boolean } | undefined;
-    const realRefreshAll = store.events.refreshAll.bind(store.events);
-    vi.spyOn(store.events, 'refreshAll').mockImplementation(() => {
-      atReadyMoment = {
-        status: store.status,
-        canEdit: store.canEdit,
-        joinable: store.joinable,
-      };
-      return realRefreshAll();
-    });
+    try {
+      // Also capture state synchronously at the exact line `CourseStore.load()` sets `this.status = 'ready'`.
+      let atReadyMoment: { status: string; canEdit: boolean; joinable: boolean } | undefined;
+      const realRefreshAll = store.events.refreshAll.bind(store.events);
+      vi.spyOn(store.events, 'refreshAll').mockImplementation(() => {
+        atReadyMoment = {
+          status: store.status,
+          canEdit: store.canEdit,
+          joinable: store.joinable,
+        };
+        return realRefreshAll();
+      });
 
-    const joining = store.join();
-    await settle();
-    expect(store.status).toBe('loading');
-    expect(heldMembersChange?.kind).toBe('members');
+      const joining = store.join();
+      await settle();
+      expect(store.status).toBe('loading');
+      expect(heldMembersChange?.kind).toBe('members');
 
-    // Deliver the WS `members` event while `load()` is in flight; `refreshPermissions()` starts call #2.
-    if (!heldMembersChange || !activeListener) throw new Error('expected held members change');
-    activeListener(heldMembersChange);
-    await settle();
-    expect(myPermCalls).toBe(2);
+      // Deliver the WS `members` event while `load()` is in flight; `refreshPermissions()` starts call #2.
+      if (!heldMembersChange || !activeListener) throw new Error('expected held members change');
+      activeListener(heldMembersChange);
+      await settle();
+      expect(myPermCalls).toBe(2);
 
-    // `units()` finishes BEFORE `refreshPermissions()` call #2 resolves:
-    // `load()` applies its own fresh `canEdit: true` (`permSeq > appliedSeq`) and waits for pending `refreshPermissions()`
-    // before exposing `status === 'ready'`.
-    releaseUnits();
-    await settle();
-    expect(store.permissions.canEdit).toBe(true);
-    expect(store.status).toBe('loading');
+      // `units()` finishes BEFORE `refreshPermissions()` call #2 resolves:
+      // `load()` applies its own fresh `canEdit: true` (`permSeq > appliedSeq`) and waits for pending `refreshPermissions()`
+      // before exposing `status === 'ready'`.
+      releaseUnits();
+      await settle();
+      expect(store.permissions.canEdit).toBe(true);
+      expect(store.status).toBe('loading');
 
-    const latestPerms = await realMyPermissions(made.courseId);
-    resolveRefreshPermissions?.(latestPerms);
-    expect(await joining).toBe(true);
-    flushSync();
+      const latestPerms = await realMyPermissions(made.courseId);
+      resolveRefreshPermissions?.(latestPerms);
+      expect(await joining).toBe(true);
+      flushSync();
 
-    expect(atReadyMoment).toEqual({ status: 'ready', canEdit: true, joinable: false });
-    const readySnapshots = snapshots.filter((entry) => entry.status === 'ready');
-    expect(readySnapshots.length).toBeGreaterThan(0);
-    for (const entry of readySnapshots) {
-      expect(entry).toEqual({ status: 'ready', canEdit: true, joinable: false });
+      expect(atReadyMoment).toEqual({ status: 'ready', canEdit: true, joinable: false });
+      const readySnapshots = snapshots.filter((entry) => entry.status === 'ready');
+      expect(readySnapshots.length).toBeGreaterThan(0);
+      for (const entry of readySnapshots) {
+        expect(entry).toEqual({ status: 'ready', canEdit: true, joinable: false });
+      }
+      expect([store.status, store.canEdit, store.joinable, store.joining]).toEqual([
+        'ready',
+        true,
+        false,
+        false,
+      ]);
+    } finally {
+      stopEffect();
+      store.close();
+      made.store.close();
     }
-    expect([store.status, store.canEdit, store.joinable, store.joining]).toEqual([
-      'ready',
-      true,
-      false,
-      false,
-    ]);
-
-    stopEffect();
-    store.close();
-    made.store.close();
   });
 
   it('keeps joinable true when a members WS event arrives before joinContainer() resolves, until reload() transitions status', async () => {
@@ -836,50 +838,52 @@ describe('an open course', () => {
     });
     transitions.length = 0;
 
-    const joining = store.join();
-    await settle();
+    try {
+      const joining = store.join();
+      await settle();
 
-    // WS `members` already set `role === 'editor'`, yet `joinContainer()` has not resolved:
-    // `joinable` must stay `true` while `status === 'ready'` so `course-join` does not unmount over read-only `<h1>`.
-    expect(store.role).toBe('editor');
-    expect(store.status).toBe('ready');
-    expect(store.joining).toBe(true);
-    expect(store.joinable).toBe(true);
+      // WS `members` already set `role === 'editor'`, yet `joinContainer()` has not resolved:
+      // `joinable` must stay `true` while `status === 'ready'` so `course-join` does not unmount over read-only `<h1>`.
+      expect(store.role).toBe('editor');
+      expect(store.status).toBe('ready');
+      expect(store.joining).toBe(true);
+      expect(store.joinable).toBe(true);
 
-    // Resolve `joinContainer()` HTTP 200 -> `reload()` transitions `status` to `'loading'` and `joinable` to `false`.
-    if (!joinedMember || !releaseJoinHttp) throw new Error('expected pending join HTTP');
-    releaseJoinHttp(joinedMember);
-    await settle();
-    expect(store.status).toBe('loading');
-    expect(store.joining).toBe(true);
-    expect(store.joinable).toBe(false);
+      // Resolve `joinContainer()` HTTP 200 -> `reload()` transitions `status` to `'loading'` and `joinable` to `false`.
+      if (!joinedMember || !releaseJoinHttp) throw new Error('expected pending join HTTP');
+      releaseJoinHttp(joinedMember);
+      await settle();
+      expect(store.status).toBe('loading');
+      expect(store.joining).toBe(true);
+      expect(store.joinable).toBe(false);
 
-    // Finish `reload()` -> transitions directly to `status === 'ready'` with `joinable === false` and `canEdit === true`.
-    releaseUnits();
-    expect(await joining).toBe(true);
-    flushSync();
+      // Finish `reload()` -> transitions directly to `status === 'ready'` with `joinable === false` and `canEdit === true`.
+      releaseUnits();
+      expect(await joining).toBe(true);
+      flushSync();
 
-    expect([store.status, store.joining, store.joinable, store.canEdit]).toEqual([
-      'ready',
-      false,
-      false,
-      true,
-    ]);
-    // Never exposed `status === 'ready'` with `joinable === false` while `canEdit === false`,
-    // and never bounced `joinable` back to `true` after `status === 'loading'`.
-    const sawLoadingIndex = transitions.findIndex((t) => t.status === 'loading');
-    expect(sawLoadingIndex).toBeGreaterThanOrEqual(0);
-    for (const beforeReload of transitions.slice(0, sawLoadingIndex)) {
-      if (beforeReload.status === 'ready') expect(beforeReload.joinable).toBe(true);
+      expect([store.status, store.joining, store.joinable, store.canEdit]).toEqual([
+        'ready',
+        false,
+        false,
+        true,
+      ]);
+      // Never exposed `status === 'ready'` with `joinable === false` while `canEdit === false`,
+      // and never bounced `joinable` back to `true` after `status === 'loading'`.
+      const sawLoadingIndex = transitions.findIndex((t) => t.status === 'loading');
+      expect(sawLoadingIndex).toBeGreaterThanOrEqual(0);
+      for (const beforeReload of transitions.slice(0, sawLoadingIndex)) {
+        if (beforeReload.status === 'ready') expect(beforeReload.joinable).toBe(true);
+      }
+      for (const afterReload of transitions.slice(sawLoadingIndex)) {
+        expect(afterReload.joinable).toBe(false);
+        if (afterReload.status === 'ready') expect(afterReload.canEdit).toBe(true);
+      }
+    } finally {
+      stopEffect();
+      store.close();
+      made.store.close();
     }
-    for (const afterReload of transitions.slice(sawLoadingIndex)) {
-      expect(afterReload.joinable).toBe(false);
-      if (afterReload.status === 'ready') expect(afterReload.canEdit).toBe(true);
-    }
-
-    stopEffect();
-    store.close();
-    made.store.close();
   });
 
   it('invalidates an in-flight load() when a private course receives containerDeleted', async () => {
@@ -926,5 +930,177 @@ describe('an open course', () => {
 
     store.close();
     made.store.close();
+  });
+
+  it('re-reads once instead of treating a stale initial 404 as terminal when live unitChanged arrived during loading (bounded to one retry)', async () => {
+    const made = await openCourse('private');
+    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
+    const unit = await made.backend.course.createUnit(made.courseId, {
+      kind: 'unit',
+      title: 'Restored Lesson',
+    });
+
+    // 1. Stale initial 404 resolves after live `unitChanged` queued `#news`: recovers to `'ready'`.
+    let rejectInitial404: ((err: Error) => void) | undefined;
+    const stale404Gate = new Promise<never>((_, reject) => {
+      rejectInitial404 = reject;
+    });
+    const realUnit = made.backend.course.unit.bind(made.backend.course);
+    const unitSpy = vi
+      .spyOn(made.backend.course, 'unit')
+      .mockImplementationOnce(() => stale404Gate)
+      .mockImplementation((courseId, unitId) => realUnit(courseId, unitId));
+
+    const shown = made.store.showUnit(unit.id);
+    if (!shown) throw new Error('expected open unit');
+    expect(shown.status).toBe('loading');
+
+    // Live update/restoration broadcast arrives while initial `#fetchBody('first')` is still in flight.
+    const latest = await made.other.course.unit(made.courseId, unit.id);
+    await made.other.course.patchUnit(made.courseId, unit.id, {
+      body: text('Restored Body'),
+      readAt: latest.updatedAt,
+    });
+    await settle();
+    expect(shown.status).toBe('loading');
+
+    rejectInitial404?.(new BackendError(404, { detail: 'not found before restore' }));
+    await settle();
+
+    expect(unitSpy).toHaveBeenCalledTimes(2);
+    expect(shown.missing).toBe(false);
+    expect(shown.status).toBe('ready');
+    expect(shown.body).toEqual(text('Restored Body'));
+
+    // 2. Bounded against infinite retry: if both `'first'` and `'retry'` fail with 404 despite `#news`, stops after 1 retry.
+    const secondUnit = await made.backend.course.createUnit(made.courseId, {
+      kind: 'unit',
+      title: 'Repeatedly Failing Lesson',
+    });
+    let rejectAttempt1: ((err: Error) => void) | undefined;
+    let rejectAttempt2: ((err: Error) => void) | undefined;
+    unitSpy.mockReset();
+    unitSpy
+      .mockImplementationOnce(
+        () =>
+          new Promise<never>((_, reject) => {
+            rejectAttempt1 = reject;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<never>((_, reject) => {
+            rejectAttempt2 = reject;
+          }),
+      );
+
+    const bounded = made.store.showUnit(secondUnit.id);
+    if (!bounded) throw new Error('expected second open unit');
+    bounded.unitChanged({ ...secondUnit, updatedAt: secondUnit.updatedAt + 1_000 });
+    rejectAttempt1?.(new BackendError(404, { detail: 'attempt 1' }));
+    await settle();
+    expect(unitSpy).toHaveBeenCalledTimes(2);
+    expect(bounded.status).toBe('loading');
+
+    // Queue another `#news` during `'retry'` and reject `'retry'` too -> must NOT issue a 3rd call.
+    bounded.unitChanged({ ...secondUnit, updatedAt: secondUnit.updatedAt + 2_000 });
+    rejectAttempt2?.(new BackendError(404, { detail: 'attempt 2' }));
+    await settle();
+
+    expect(unitSpy).toHaveBeenCalledTimes(2);
+    expect(bounded.missing).toBe(true);
+    expect(bounded.status).toBe('failed');
+
+    made.store.close();
+  });
+
+  it('settles load() without waiting on stale older refreshPermissions() and falls back to read-only if the latest refresh fails', async () => {
+    const made = await openCourse('private');
+    await made.backend.addMember(made.courseId, made.other.userId, 'editor');
+    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
+    await otherWorkspace.load();
+    const store = new CourseStore(otherWorkspace, made.courseId);
+
+    try {
+      // 1. Stale slow `refreshPermissions()` A (`seq = 2`) must not block `load()` once newer B (`seq = 3`) applies.
+      let releaseUnits1 = (): void => undefined;
+      vi.spyOn(made.other.course, 'units').mockReturnValueOnce(
+        new Promise<CourseUnit[]>((resolve) => {
+          releaseUnits1 = () => {
+            resolve([]);
+          };
+        }),
+      );
+      const realPerms = made.other.myPermissions.bind(made.other);
+      let resolveSlowStaleA: ((perms: ContainerPermissions) => void) | undefined;
+      let calls = 0;
+      const permSpy = vi.spyOn(made.other, 'myPermissions').mockImplementation((id) => {
+        calls += 1;
+        if (calls === 2) {
+          return new Promise<ContainerPermissions>((resolve) => {
+            resolveSlowStaleA = resolve;
+          });
+        }
+        return realPerms(id);
+      });
+
+      const loading1 = store.load();
+      await settle();
+
+      // Trigger slow `refreshPermissions()` A (`seq = 2`) then fast `refreshPermissions()` B (`seq = 3`).
+      await made.backend.setMemberRole(made.courseId, made.other.userId, 'viewer');
+      await made.backend.setMemberRole(made.courseId, made.other.userId, 'editor');
+      await settle();
+
+      // Release `units()` while A (`seq = 2`) is STILL unresolved -> `load()` settles immediately because `appliedSeq === 3 >= 2`.
+      releaseUnits1();
+      await loading1;
+      expect([store.status, store.canEdit]).toEqual(['ready', true]);
+      resolveSlowStaleA?.({ ...READ_ONLY_PERMISSIONS, canEdit: false });
+      await settle();
+      expect(store.canEdit).toBe(true);
+
+      // 2. If a demotion's `refreshPermissions()` is the latest request and fails, `load()` falls back to read-only instead of exposing stale `canEdit: true`.
+      permSpy.mockReset();
+      let releaseUnits2 = (): void => undefined;
+      vi.spyOn(made.other.course, 'units').mockReturnValueOnce(
+        new Promise<CourseUnit[]>((resolve) => {
+          releaseUnits2 = () => {
+            resolve([]);
+          };
+        }),
+      );
+      let permCall2 = 0;
+      let rejectLatestRefresh: ((err: Error) => void) | undefined;
+      permSpy.mockImplementation((id) => {
+        permCall2 += 1;
+        if (permCall2 === 2) {
+          return new Promise<ContainerPermissions>((_, reject) => {
+            rejectLatestRefresh = reject;
+          });
+        }
+        return realPerms(id);
+      });
+
+      const loading2 = store.load();
+      await settle();
+
+      // Demote to `viewer` while `loading2` already read `canEdit: true` (`permCall2 === 1`), starting `permCall2 === 2`.
+      await made.backend.setMemberRole(made.courseId, made.other.userId, 'viewer');
+      await settle();
+      releaseUnits2();
+      await settle();
+      expect(store.status).toBe('loading');
+
+      rejectLatestRefresh?.(new BackendError(500, { detail: 'permissions unavailable' }));
+      await loading2;
+
+      expect(store.status).toBe('ready');
+      expect(store.permissions).toEqual(READ_ONLY_PERMISSIONS);
+      expect(store.canEdit).toBe(false);
+    } finally {
+      store.close();
+      made.store.close();
+    }
   });
 });

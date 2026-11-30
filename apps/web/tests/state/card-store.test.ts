@@ -552,6 +552,43 @@ describe('deleted and brought back', () => {
     expect(card.summary?.title).toBe('Alpha Refreshed');
     card.close();
   });
+
+  it('does not resurrect a card deleted via blocksDeleted while refresh() was in flight', async () => {
+    const { card, backend, other, board, cardId } = await openAlpha();
+    const initial = await backend.card(board.boardId, cardId);
+    const stalePreDeleteSnapshot = {
+      ...initial,
+      title: 'Stale Pre-Delete Snapshot',
+      body: text('stale body captured before delete'),
+      updatedAt: initial.updatedAt + 1_000,
+    };
+
+    let releaseCardRead: ((detail: typeof stalePreDeleteSnapshot) => void) | undefined;
+    vi.spyOn(backend, 'card').mockReturnValueOnce(
+      new Promise<typeof stalePreDeleteSnapshot>((resolve) => {
+        releaseCardRead = resolve;
+      }),
+    );
+
+    const refreshing = card.refresh();
+    await settle();
+
+    // Live `blocksDeleted` removes the card from `board.cards` and calls `card.forget([cardId])`.
+    await other.batchDeleteCards(board.boardId, [cardId]);
+    await settle();
+    expect(card.missing).toBe(true);
+    expect(board.card(cardId)).toBeUndefined();
+
+    // Delayed pre-deletion `refresh()` snapshot resolves afterwards: must not resurrect the card.
+    releaseCardRead?.(stalePreDeleteSnapshot);
+    await refreshing;
+    await settle();
+
+    expect(card.missing).toBe(true);
+    expect(card.summary).toBeUndefined();
+    expect(board.card(cardId)).toBeUndefined();
+    card.close();
+  });
 });
 
 describe('who deletes a comment', () => {

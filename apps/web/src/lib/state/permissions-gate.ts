@@ -11,7 +11,9 @@
  * and `refresh()` await any newer in-flight `refreshPermissions()` before
  * exposing `'ready'` state.
  */
-import type { ContainerPermissions } from './authority-types.ts';
+import { READ_ONLY_PERMISSIONS, type ContainerPermissions } from './authority-types.ts';
+
+export type PermissionSettleOutcome = 'applied' | 'failed';
 
 export interface PermissionsGateHost {
   read(): Promise<ContainerPermissions>;
@@ -24,7 +26,9 @@ export class PermissionsGate {
   readonly #host: PermissionsGateHost;
   #requestSeq = 0;
   #appliedSeq = 0;
-  #pending: Promise<void> | undefined;
+  #failedSeq = 0;
+  readonly #inFlight = new Map<number, Promise<void>>();
+  readonly #waiters = new Set<() => void>();
 
   constructor(host: PermissionsGateHost) {
     this.#host = host;
@@ -36,40 +40,75 @@ export class PermissionsGate {
   }
 
   take(permissions: ContainerPermissions, seq: number): void {
-    if (seq <= this.#appliedSeq) return;
+    if (seq <= this.#appliedSeq || seq <= this.#failedSeq) return;
     this.#appliedSeq = seq;
     this.#host.apply(permissions);
+    this.#notify();
   }
 
-  pendingAfter(seq: number): Promise<void> | undefined {
-    if (this.#requestSeq <= seq || this.#pending === undefined) return undefined;
-    return this.#settleAfter(seq);
+  pendingAfter(seq: number): Promise<PermissionSettleOutcome> | undefined {
+    const floor = Math.max(seq, this.#appliedSeq);
+    if (this.#hasPendingAfter(floor)) return this.#settleAfter(seq);
+    if (this.#failedSeq > floor) return Promise.resolve('failed');
+    return undefined;
   }
 
-  async #settleAfter(seq: number): Promise<void> {
-    while (this.#requestSeq > seq && this.#pending !== undefined) {
-      const current = this.#pending;
-      await current;
-      if (this.#pending === current) break;
+  #hasPendingAfter(floor: number): boolean {
+    for (const pendingSeq of this.#inFlight.keys()) {
+      if (pendingSeq > floor) return true;
     }
+    return false;
   }
 
-  refresh(): Promise<void> {
+  #notify(): void {
+    for (const wake of [...this.#waiters]) wake();
+  }
+
+  #waitChange(): Promise<void> {
+    return new Promise((resolve) => {
+      const wake = (): void => {
+        this.#waiters.delete(wake);
+        resolve();
+      };
+      this.#waiters.add(wake);
+    });
+  }
+
+  async #settleAfter(seq: number): Promise<PermissionSettleOutcome> {
+    while (this.#hasPendingAfter(Math.max(seq, this.#appliedSeq))) {
+      await this.#waitChange();
+    }
+    if (this.#failedSeq > Math.max(seq, this.#appliedSeq)) {
+      if (!this.#host.isClosed()) this.#host.apply({ ...READ_ONLY_PERMISSIONS });
+      return 'failed';
+    }
+    return 'applied';
+  }
+
+  refresh(): Promise<PermissionSettleOutcome> {
     const seq = this.nextSeq();
     const reading = this.#host.currentReading();
+    let outcome: PermissionSettleOutcome = 'failed';
     const run = (async () => {
       try {
         const permissions = await this.#host.read();
         if (!this.#host.isClosed() && reading === this.#host.currentReading()) {
           this.take(permissions, seq);
+          if (this.#appliedSeq >= seq) outcome = 'applied';
         }
       } catch {
-        // Handled on next load/refresh if access ended.
+        if (!this.#host.isClosed() && reading === this.#host.currentReading()) {
+          if (seq > this.#failedSeq) this.#failedSeq = seq;
+          if (this.#failedSeq > this.#appliedSeq) {
+            this.#host.apply({ ...READ_ONLY_PERMISSIONS });
+          }
+        }
+      } finally {
+        this.#inFlight.delete(seq);
+        this.#notify();
       }
-    })().finally(() => {
-      if (this.#pending === run) this.#pending = undefined;
-    });
-    this.#pending = run;
-    return run;
+    })();
+    this.#inFlight.set(seq, run);
+    return run.then(() => outcome);
   }
 }
