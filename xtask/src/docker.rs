@@ -876,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn clean_leftovers_removes_stale_smoke_env_cookies_and_backups() {
+    fn clean_leftovers_removes_stale_smoke_env_cookies_backups_and_the_keycloak_files() {
         let dir =
             TempDir(std::env::temp_dir().join(format!("fvoci-xtask-clean-{}", std::process::id())));
         let stale_backup = backup::folder(&dir.0).join("old-run");
@@ -884,8 +884,12 @@ mod tests {
         fs::write(dir.0.join("smoke.env"), "FVOCI_SECRET_KEY=stale").expect("env");
         fs::write(dir.0.join("cookies.txt"), "session=stale").expect("cookies");
         fs::write(stale_backup.join("env"), "FVOCI_SECRET_KEY=stale").expect("backup env");
+        let stale_keys = oidc::folder(&dir.0).join("pki");
+        fs::create_dir_all(&stale_keys).expect("keycloak dir");
+        fs::write(stale_keys.join("server.key"), "stale key").expect("key");
 
         clean_leftovers(&dir.0).expect("clean_leftovers");
+        assert!(!oidc::folder(&dir.0).exists());
         assert!(!dir.0.join("smoke.env").exists());
         assert!(!dir.0.join("cookies.txt").exists());
         assert!(!backup::folder(&dir.0).exists());
