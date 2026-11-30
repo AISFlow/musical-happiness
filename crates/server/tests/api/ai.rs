@@ -482,6 +482,17 @@ async fn a_provider_that_falls_silent_is_not_waited_for() {
         events[1].1,
         json!({"status": 503, "reason": "ai_unavailable"})
     );
+    // While the provider says nothing, the reader is sent a comment (a third of the
+    // timeout here, 15 seconds on a server).
+    let (_, after_the_delta) = streamed
+        .text()
+        .split_once("event: delta")
+        .map(|(before, after)| (before.to_owned(), after.to_owned()))
+        .expect("a delta");
+    assert!(
+        after_the_delta.contains(": ping\n\n"),
+        "a comment keeps the quiet stream alive: {after_the_delta}"
+    );
     ts.stop().await.expect("the server stops");
     fake.stop();
 }

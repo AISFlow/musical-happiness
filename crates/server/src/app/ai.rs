@@ -9,6 +9,8 @@
 //! operator's. Nothing reaches the provider before the checks of the request, of the
 //! block, of the settings and of the limits have passed, in that order.
 
+use std::time::Duration;
+
 use fvoci_model::{
     AiAssistRequest, AiAssistResult, AiKeySource, AiStatus, AiTestOutcome, AiUsage, Block,
     BlockType, OrgAiSettingsChange, OrgAiSettingsView, OrgAiTestRequest, OrgAiTestResult, OrgKind,
@@ -362,6 +364,7 @@ impl App {
             answering,
             model,
             result: String::new(),
+            keep_alive: self.inner.assistant.service().keep_alive,
         })
     }
 }
@@ -386,10 +389,21 @@ pub struct Assisting {
     /// The model asked, until the answer names the one that answered.
     model: String,
     result: String,
+    keep_alive: Duration,
 }
 
 impl Assisting {
+    /// How long a stream of the answer may send its reader nothing before it sends a
+    /// comment, so that a proxy in front does not end it.
+    #[must_use]
+    pub fn keep_alive(&self) -> Duration {
+        self.keep_alive
+    }
+
     /// The next piece of the suggestion; `None` after [`Suggesting::Done`].
+    ///
+    /// Cancel-safe: a future of it dropped before its piece is ready loses nothing, as
+    /// the stream is read a whole chunk at a time.
     ///
     /// # Errors
     ///

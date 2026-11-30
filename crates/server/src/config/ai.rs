@@ -31,9 +31,10 @@ const SECRET_KEYS: [&str; 1] = ["anthropic_api_key"];
 pub const DEFAULT_ANTHROPIC_API_URL: &str = "https://api.anthropic.com";
 
 /// How long a request to the Anthropic API may take, its answer streamed whole. An
-/// answer of the most tokens the assistant asks for (`fvoci_model::AI_MAX_OUTPUT_TOKENS`)
-/// usually comes in a minute or two, as it is written; this bounds a model that is slow
-/// but still writing. One that stopped is caught sooner, by [`IDLE_TIMEOUT`].
+/// answer of the most tokens the assistant asks for (`fvoci_model::AI_MAX_OUTPUT_TOKENS`,
+/// its thinking included) comes in a few minutes, as it is written; this bounds a model
+/// that is slow but still writing. One that stopped is caught sooner, by
+/// [`IDLE_TIMEOUT`].
 const REQUEST_TIMEOUT: Duration = Duration::from_mins(10);
 
 /// How long the Anthropic API may say nothing: before its answer starts, and between two
@@ -42,6 +43,12 @@ const IDLE_TIMEOUT: Duration = Duration::from_mins(1);
 
 /// How long the connection to the Anthropic API may take to be made.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a streamed answer may send its reader nothing before a comment (`: ping`) is
+/// sent: while the model thinks, the provider sends what is no text of the answer, and
+/// a proxy in front ends a connection quiet for longer than its own limit (often 30 s
+/// or a minute).
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
 /// The keys of the AI assistant, flattened into the main configuration file.
 #[derive(Clone, Deserialize)]
@@ -139,6 +146,8 @@ pub struct AiService {
     pub timeout: Duration,
     /// How long the API may say nothing, before its answer and between its pieces.
     pub idle_timeout: Duration,
+    /// How long a streamed answer may send its reader nothing before a comment is sent.
+    pub keep_alive: Duration,
     /// How long making the connection may take.
     pub connect_timeout: Duration,
 }
@@ -180,6 +189,8 @@ impl AiSettings {
                 .then_some(self.ai_requests_per_org_hour),
             timeout: self.timeout,
             idle_timeout: IDLE_TIMEOUT.min(self.timeout),
+            // A third of a timeout the tests shorten: a comment comes before the end.
+            keep_alive: KEEP_ALIVE.min(self.timeout / 3),
             connect_timeout: CONNECT_TIMEOUT,
         })
     }

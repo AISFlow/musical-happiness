@@ -2599,8 +2599,9 @@ export interface paths {
          *     With `Accept: text/event-stream` the answer streams as server-sent events: `delta`
          *     events whose data is `{"text": …}`, the text that follows, then one `done` event
          *     whose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its
-         *     length limit: a beginning, and no rewrite to put in place of the body). While the
-         *     model thinks, a comment (`: ping`) comes every few seconds. A stream that breaks off ends with an `error`
+         *     length limit: a beginning, and no rewrite to put in place of the body). A comment
+         *     (`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.
+         *     A stream that breaks off ends with an `error`
          *     event whose data is `{"status": …, "reason": …}` (`ai_unavailable`, `ai_refused`),
          *     and what came before it is not to be used. Otherwise the answer is the
          *     `AiAssistResult` as JSON, once it is whole.

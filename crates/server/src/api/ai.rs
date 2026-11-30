@@ -27,9 +27,9 @@ use crate::error::AppError;
 /// The media type of a stream of server-sent events.
 const EVENT_STREAM: &str = "text/event-stream";
 
-/// A comment of a stream, passed on for each ping of the provider: no event to a
-/// client, but bytes that tell a proxy in front the stream is still there while the
-/// model thinks.
+/// A comment of a stream, sent for each ping of the provider and after a quiet of
+/// [`Assisting::keep_alive`]: no event to a client, but bytes that tell a proxy in front
+/// the stream is still there while the model thinks.
 const PING: &[u8] = b": ping\n\n";
 
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -78,8 +78,9 @@ async fn handle_get_ai_status(InShared(ws): InShared) -> ApiResult {
 /// With `Accept: text/event-stream` the answer streams as server-sent events: `delta`
 /// events whose data is `{"text": …}`, the text that follows, then one `done` event
 /// whose data is the `AiAssistResult` (`truncated` true for an answer that stopped at its
-/// length limit: a beginning, and no rewrite to put in place of the body). While the
-/// model thinks, a comment (`: ping`) comes every few seconds. A stream that breaks off ends with an `error`
+/// length limit: a beginning, and no rewrite to put in place of the body). A comment
+/// (`: ping`) comes whenever nothing else did for 15 seconds, as while the model thinks.
+/// A stream that breaks off ends with an `error`
 /// event whose data is `{"status": …, "reason": …}` (`ai_unavailable`, `ai_refused`),
 /// and what came before it is not to be used. Otherwise the answer is the
 /// `AiAssistResult` as JSON, once it is whole.
@@ -143,18 +144,22 @@ fn error_event(error: &AppError) -> Bytes {
     )
 }
 
-/// The answer as a stream of server-sent events, ending after `done` or `error`.
+/// The answer as a stream of server-sent events, ending after `done` or `error`. A
+/// comment is sent for each ping of the provider, and whenever nothing was sent for
+/// [`Assisting::keep_alive`]: a model that thinks sends no text for a while.
 fn event_stream(assisting: Assisting) -> Response {
     let stream = futures_util::stream::unfold(Some(assisting), |state| async move {
         let mut assisting = state?;
-        let (bytes, next) = match assisting.next().await {
-            Ok(Some(Suggesting::Text(text))) => {
+        let quiet = assisting.keep_alive();
+        // `next` is cancel-safe: a piece that was not ready is read the next time.
+        let (bytes, next) = match tokio::time::timeout(quiet, assisting.next()).await {
+            Err(_) | Ok(Ok(Some(Suggesting::Ping))) => (Bytes::from_static(PING), Some(assisting)),
+            Ok(Ok(Some(Suggesting::Text(text)))) => {
                 (event("delta", &json!({ "text": text })), Some(assisting))
             }
-            Ok(Some(Suggesting::Ping)) => (Bytes::from_static(PING), Some(assisting)),
-            Ok(Some(Suggesting::Done(result))) => (done_event(&result), None),
-            Ok(None) => return None,
-            Err(error) => (error_event(&error), None),
+            Ok(Ok(Some(Suggesting::Done(result)))) => (done_event(&result), None),
+            Ok(Ok(None)) => return None,
+            Ok(Err(error)) => (error_event(&error), None),
         };
         Some((Ok::<_, Infallible>(bytes), next))
     });
