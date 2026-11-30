@@ -571,8 +571,9 @@ async fn leave_traces(test: &TestStore, founder: &str, leaver: &str, board: &str
         .expect("to the trash");
     test.execute_unchecked(&format!(
         "INSERT INTO uploads (id, user_id, container_id, name, size, content_type, part_size, \
-         created_at, expires_at, closed_at, multipart_id) VALUES ('an upload', '{leaver}', \
+         created_at, expires_at, closed_at, multipart_id) VALUES ('{upload}', '{leaver}', \
          '{board}', 'a file', 1, 'text/plain', 1, {T0}, {later}, 0, '')",
+        upload = new_id(),
         later = T0 + WAIT
     ))
     .await
