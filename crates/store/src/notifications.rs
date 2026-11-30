@@ -12,7 +12,7 @@ use fvoci_model::{BlockType, ContainerKind, NotificationFilter, NotificationKind
 
 use crate::Store;
 use crate::blocks::Paging;
-use crate::db::{Dialect, FromRow, Id, Row, Scope, Sql};
+use crate::db::{FromRow, Id, Row, Scope, Sql};
 use crate::directory::{HAS_PASSWORD, Making, org_kind, taken};
 use crate::error::StoreError;
 use crate::search_docs::select_documents;
@@ -251,13 +251,9 @@ impl Store {
                 };
                 if row.int(1)? == 0 {
                     let read_at = now.max(1);
-                    let mut sql = match scope.dialect() {
-                        Dialect::Postgres => {
-                            scope.sql("UPDATE notifications SET read_at = GREATEST(")
-                        }
-                        Dialect::Sqlite => scope.sql("UPDATE notifications SET read_at = MAX("),
-                    };
-                    sql.bind(read_at)
+                    let mut sql = scope.sql("UPDATE notifications SET read_at = ");
+                    sql.push(&scope.greatest_open())
+                        .bind(read_at)
                         .push(", updated_at)")
                         .push_bind(" WHERE recipient_id = ", Id(reader.user_id))
                         .push_bind(" AND id = ", Id(notification_id))
@@ -286,11 +282,9 @@ impl Store {
             .transaction(async |scope| {
                 let closed = reader.closed_organizations(scope).await?;
                 let read_at = now.max(1);
-                let mut sql = match scope.dialect() {
-                    Dialect::Postgres => scope.sql("UPDATE notifications SET read_at = GREATEST("),
-                    Dialect::Sqlite => scope.sql("UPDATE notifications SET read_at = MAX("),
-                };
-                sql.bind(read_at)
+                let mut sql = scope.sql("UPDATE notifications SET read_at = ");
+                sql.push(&scope.greatest_open())
+                    .bind(read_at)
                     .push(", updated_at) WHERE read_at = 0 AND recipient_id = ");
                 reader.push_theirs(&closed, &mut sql);
                 sql.push_bind(" AND updated_at <= ", through)

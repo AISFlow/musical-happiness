@@ -5,7 +5,7 @@ use std::hash::BuildHasher;
 
 use serde_json::Value;
 
-use crate::block::{Block, BlockType};
+use crate::block::{Block, BlockFields, BlockType, CARD_ORDER_FIELD, CONTENT_ORDER_FIELD};
 use crate::id::new_id;
 use crate::relation::{RELATION_LIMIT, RelationProperties, relation_link_card};
 
@@ -124,12 +124,12 @@ pub fn collect_block_references<S: BuildHasher>(
             insert(id);
         }
     }
-    if let Some(Value::Array(items)) = block.fields.get("cardOrder") {
+    if let Some(items) = block.fields.card_order() {
         for id in order_ids(items) {
             insert(id);
         }
     }
-    if let Some(content_order) = block.fields.get("contentOrder") {
+    if let Some(content_order) = block.fields.content_order() {
         let Some(items) = content_order.as_array() else {
             return;
         };
@@ -137,7 +137,7 @@ pub fn collect_block_references<S: BuildHasher>(
             insert(id);
         }
     }
-    if let Some(Value::String(template_id)) = block.fields.get("defaultTemplateId") {
+    if let Some(template_id) = block.fields.default_template_id() {
         insert(template_id);
     }
 }
@@ -194,7 +194,7 @@ fn rewrite_block_non_relation_ids<S: BuildHasher>(
     renamed_or_same(&mut block.container_id);
     renamed_or_same(&mut block.parent_id);
 
-    for field in ["contentOrder", "cardOrder"] {
+    for field in [CONTENT_ORDER_FIELD, CARD_ORDER_FIELD] {
         if let Some(Value::Array(items)) = block.fields.get_mut(field) {
             for item in items {
                 match item {
@@ -211,7 +211,7 @@ fn rewrite_block_non_relation_ids<S: BuildHasher>(
             }
         }
     }
-    if let Some(Value::String(template_id)) = block.fields.get_mut("defaultTemplateId") {
+    if let Some(template_id) = block.fields.default_template_id_mut() {
         renamed_or_same(template_id);
     }
     if let Some(body) = block.body.as_mut() {
@@ -233,11 +233,11 @@ fn referenced_ids<'b>(blocks: &'b [Block], relations: &RelationProperties) -> Ha
         }
         // A view's card order names cards that nothing else may refer to: a card whose
         // content is its body has no blocks below it.
-        if let Some(Value::Array(items)) = block.fields.get("cardOrder") {
+        if let Some(items) = block.fields.card_order() {
             referenced.extend(order_ids(items));
         }
 
-        if let Some(content_order) = block.fields.get("contentOrder") {
+        if let Some(content_order) = block.fields.content_order() {
             let Some(items) = content_order.as_array() else {
                 // Non-array `contentOrder` stops scanning the rest of this block, including
                 // `defaultTemplateId`.
@@ -245,7 +245,7 @@ fn referenced_ids<'b>(blocks: &'b [Block], relations: &RelationProperties) -> Ha
             };
             referenced.extend(order_ids(items));
         }
-        if let Some(Value::String(template_id)) = block.fields.get("defaultTemplateId") {
+        if let Some(template_id) = block.fields.default_template_id() {
             referenced.insert(template_id);
         }
     }
@@ -275,10 +275,8 @@ fn rename_all_relations(
 
 /// The identifiers the relation values of a card name.
 fn related_ids<'b>(block: &'b Block, relations: &RelationProperties) -> Vec<&'b str> {
-    let (Some(properties), Some(Value::Object(values))) = (
-        relations.of(&block.container_id),
-        block.fields.get("properties"),
-    ) else {
+    let (Some(properties), Some(values)) = (relations.of(&block.container_id), block.card_values())
+    else {
         return Vec::new();
     };
     if block.block_type != BlockType::Card {
@@ -308,7 +306,7 @@ fn rename_relations(
     if block.block_type != BlockType::Card {
         return;
     }
-    let Some(Value::Object(values)) = block.fields.get_mut("properties") else {
+    let Some(values) = block.card_values_mut() else {
         return;
     };
     for property in properties {

@@ -19,6 +19,7 @@ use fvoci_model::{
     ContainerKind, ContainerVisibility, JsonMap, PropertyColor, PropertyOption, PropertyType,
     check_date_value, new_id,
 };
+use fvoci_model::{CARD_VALUES_FIELD, CONTENT_ORDER_FIELD};
 use serde_json::{Map, Value, json};
 
 use super::bundle::{check_json_safety, has_url_scheme, read_bounded_file};
@@ -514,8 +515,8 @@ fn build_cards(
         body_budget.charge(body.as_ref())?;
 
         let mut fields = JsonMap::new();
-        fields.insert("properties".to_owned(), Value::Object(properties));
-        fields.insert("contentOrder".to_owned(), Value::Array(Vec::new()));
+        fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(properties));
+        fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
 
         id_map.insert(card.id, card_id.clone());
         order.push(card_id.clone());

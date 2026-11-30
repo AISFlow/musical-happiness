@@ -1,6 +1,7 @@
 //! Workspace and account-wide `'Today'` queries (`workspace_today`) plus background
 //! `due_soon` card notification candidates and idempotent delivery (`card_due_notices`).
 
+use fvoci_model::BlockFields;
 use fvoci_model::{
     BlockType, ContainerKind, ContainerVisibility, DiaryDate, NotificationKind,
     TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry, TodayUnitEntry,
@@ -504,7 +505,7 @@ where
     F: Fn(i64) -> Option<String>,
 {
     let fields = row.json_map(3, "fields")?;
-    if fields.get("isTemplate") == Some(&serde_json::Value::Bool(true)) {
+    if fields.says_template() {
         return Ok(None);
     }
     let stored_due_at = row.text(7)?;

@@ -1,6 +1,7 @@
 //! An attachment made on a card of a board, of a file the board holds, which is held
 //! while the attachment is made.
 
+use fvoci_model::{ATTACHMENT_SIZE_FIELD, BlockFields};
 use fvoci_model::{
     Block, BlockType, FileRecord, JsonMap, NewCardAttachment, RefusalReason, Refusals, is_id,
     new_id,
@@ -45,8 +46,11 @@ impl Store {
                 .ok_or_else(|| StoreError::not_found(format_args!("card ID={card_id}")))?;
             let file = lock_board_file(scope, board_id, file_id).await?;
             let mut fields = JsonMap::new();
-            fields.insert("fileId".to_owned(), Value::String(file.stored_name));
-            fields.insert("size".to_owned(), Value::Number(file.size.into()));
+            fields.set_attachment_file(file.stored_name);
+            fields.insert(
+                ATTACHMENT_SIZE_FIELD.to_owned(),
+                Value::Number(file.size.into()),
+            );
             let mut attachment = Block {
                 id: new_id(),
                 parent_id: card.id,

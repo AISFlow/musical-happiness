@@ -28,6 +28,7 @@ use fvoci_model::{
     RECURRENCE_FIELD, Recurrence, TimeZone, is_card_done, new_id, not_done_value,
     with_tasks_unchecked,
 };
+use fvoci_model::{CARD_ICON_FIELD, CARD_VALUES_FIELD};
 use serde_json::Value;
 
 use crate::blocks::{self, Written};
@@ -70,10 +71,7 @@ fn repeats_on(board: &Container) -> bool {
 
 /// The values of the card's properties; none if its `properties` is no object.
 fn values_of(block: &Block) -> JsonMap {
-    match block.fields.get("properties") {
-        Some(Value::Object(values)) => values.clone(),
-        _ => JsonMap::new(),
-    }
+    block.card_values().cloned().unwrap_or_default()
 }
 
 /// Refuses a recurrence set on a card of a board where cards do not repeat, or drops it
@@ -250,10 +248,10 @@ pub(crate) async fn make_next(
         };
     }
     let mut fields = JsonMap::new();
-    if let Some(icon) = completed.fields.get("icon") {
-        fields.insert("icon".to_owned(), icon.clone());
+    if let Some(icon) = completed.fields.get(CARD_ICON_FIELD) {
+        fields.insert(CARD_ICON_FIELD.to_owned(), icon.clone());
     }
-    fields.insert("properties".to_owned(), Value::Object(values));
+    fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(values));
     fields.insert(RECURRENCE_FIELD.to_owned(), handed.to_value());
     let mut cards = [Block {
         id,
