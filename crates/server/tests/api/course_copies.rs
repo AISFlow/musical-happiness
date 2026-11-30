@@ -853,6 +853,51 @@ async fn course_metrics_record_creations_copies_completions_and_schedule_redistr
     ts.teardown().await;
 }
 
+/// A course's copy to another workspace takes the course's stored schedule only, as its
+/// copy in the workspace does: a `templateSchedule` the course was given is a built-in
+/// template's example, no schedule of it. That copy once took one, and answered 400 for
+/// one that was no schedule.
+#[tokio::test]
+async fn a_course_copied_to_another_workspace_takes_no_template_schedule_it_was_given() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (client, store) = (&ts.client, ts.app.store());
+    let user_id = client.me().await.id;
+    let own_id = own_workspace(client).await.id;
+    let example = json!({"startDate": "2026-01-05", "targetDate": "2026-02-27", "studyDays": 31});
+    for given in [json!("next week"), example] {
+        let course = create_course(client, TEST_WS, "private", "Given a schedule").await;
+        let mut stored = store.get_container(&course).await.expect("the course");
+        stored
+            .properties
+            .insert("templateSchedule".to_owned(), given.clone());
+        store
+            .insert_container(&mut stored, &user_id)
+            .await
+            .expect("given one");
+
+        let copied: Value = client
+            .post(
+                &format!("{TEST_WS}/containers/{course}/copy-to-workspace"),
+                &json!({"targetWorkspaceId": own_id}),
+            )
+            .await
+            .created_json();
+        let copy: Container =
+            serde_json::from_value(copied["container"].clone()).expect("the copy");
+        let marks = &copy.properties;
+        assert!(
+            !marks.contains_key("templateSchedule"),
+            "no mark: {marks:?}"
+        );
+        let schedule: CourseScheduleView = client
+            .get(&format!("/w/{own_id}/courses/{}/schedule", copy.id))
+            .await
+            .ok_json();
+        assert_eq!(schedule.schedule, None, "no schedule from {given}");
+    }
+    ts.teardown().await;
+}
+
 /// Across two separate organizations under PostgreSQL RLS (`org_creation = "open"`):
 /// org 2 cannot duplicate or export org 1's open course or user course template, while
 /// org 2 CAN list and duplicate the built-in course template into its own workspace.

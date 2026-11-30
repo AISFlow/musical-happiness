@@ -7,6 +7,7 @@ use std::sync::Arc;
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, ContainerVisibility, JsonMap, new_id,
 };
+use fvoci_model::{CARD_VALUES_FIELD, CONTENT_ORDER_FIELD};
 use serde_json::{Value, json};
 
 use super::super::notion_csv::ParsedCsvDatabase;
@@ -73,8 +74,8 @@ pub(super) async fn build_board_container(
         };
 
         let mut fields = JsonMap::new();
-        fields.insert("properties".to_owned(), Value::Object(row.properties));
-        fields.insert("contentOrder".to_owned(), Value::Array(Vec::new()));
+        fields.insert(CARD_VALUES_FIELD.to_owned(), Value::Object(row.properties));
+        fields.insert(CONTENT_ORDER_FIELD.to_owned(), Value::Array(Vec::new()));
         blocks.push(Block {
             id: card_id.clone(),
             container_id: board_id.clone(),

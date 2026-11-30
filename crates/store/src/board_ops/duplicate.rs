@@ -87,8 +87,10 @@ impl Store {
                 .filter(|b| b.block_type == BlockType::Card)
                 .ok_or_else(not_found)?;
             let as_template = duplicate_as == DuplicateAs::Template;
-            root.fields
-                .insert("isTemplate".to_owned(), Value::Bool(as_template));
+            root.fields.insert(
+                fvoci_model::TEMPLATE_FIELD.to_owned(),
+                Value::Bool(as_template),
+            );
             let subcards = if as_template {
                 root.parent_id.clear();
                 Subcards::Omit

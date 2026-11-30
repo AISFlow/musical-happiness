@@ -23,7 +23,7 @@ use subtle::ConstantTimeEq as _;
 use crate::Store;
 use crate::container_kinds;
 use crate::container_team_access;
-use crate::db::{Dialect, Id, Scope, Sql};
+use crate::db::{Id, Scope, Sql};
 use crate::error::StoreError;
 use crate::files;
 use crate::loose_objects::LooseState;
@@ -656,26 +656,17 @@ impl Store {
         }
         self.system()
             .with_conn(async |scope| {
-                let (trashed_path, trashed_files) = match scope.dialect() {
-                    Dialect::Sqlite => {
-                        ("json_extract(f.value, '$.path')", "json_each(d.files) AS f")
-                    }
-                    Dialect::Postgres => (
-                        "f.value ->> 'path'",
-                        "json_array_elements(d.files) AS f(value)",
-                    ),
-                };
+                let trashed_path = scope.json_element_text("f", "path");
+                let trashed_files = scope.json_elements("d.files", "f");
                 let mut sql = scope.sql("SELECT path FROM files WHERE path IN (");
                 sql.bind_list(paths.iter().copied())
-                    .push([
-                        ") UNION SELECT ",
-                        trashed_path,
-                        " FROM deleted_containers AS d, ",
-                        trashed_files,
-                        " WHERE ",
-                        trashed_path,
-                        " IN (",
-                    ])
+                    .push(") UNION SELECT ")
+                    .push(&trashed_path)
+                    .push(" FROM deleted_containers AS d, ")
+                    .push(&trashed_files)
+                    .push(" WHERE ")
+                    .push(&trashed_path)
+                    .push(" IN (")
                     .bind_list(paths.iter().copied())
                     .push(") UNION SELECT path FROM file_versions WHERE path IN (")
                     .bind_list(paths.iter().copied())

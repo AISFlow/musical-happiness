@@ -11,7 +11,7 @@
 use fvoci_model::{NotificationKind, new_id};
 
 use crate::Store;
-use crate::db::{Dialect, FromRow, Id, OptId, Param, Row, Scope, Sql};
+use crate::db::{FromRow, Id, OptId, Param, Row, Scope, Sql};
 use crate::error::StoreError;
 use crate::notifications::kind_from_row;
 
@@ -172,13 +172,9 @@ impl Store {
                     return Ok(Told::Counted(id));
                 };
                 let doers = with_doer(&row.text(2)?, &event.actor_id);
-                let mut sql = match scope.dialect() {
-                    Dialect::Postgres => {
-                        scope.sql("UPDATE notifications SET updated_at = GREATEST(")
-                    }
-                    Dialect::Sqlite => scope.sql("UPDATE notifications SET updated_at = MAX("),
-                };
-                sql.bind(now)
+                let mut sql = scope.sql("UPDATE notifications SET updated_at = ");
+                sql.push(&scope.greatest_open())
+                    .bind(now)
                     .push(", updated_at + 1), times = times + 1, read_at = 0, archived_at = 0, actor_id = ")
                     .bind(OptId(&event.actor_id))
                     .push_bind(
