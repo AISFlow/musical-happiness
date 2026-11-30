@@ -596,7 +596,7 @@ async fn korean_questions_find_their_cards_on_a_real_search_server() {
     let here: Vec<SearchHit> = search(&th.client, TEST_WS, ISOLATED).await.ok_json();
     let there: Vec<SearchHit> = search(&th.client, ROOT_WS, ISOLATED).await.ok_json();
 
-    let (table, missed) = ask_the_questions(&th, &flavor).await;
+    let (mut table, missed) = ask_the_questions(&th, &flavor).await;
     // The case the search was asked for, with the piece of the body that matched.
     let refund: Vec<SearchHit> = search(&th.client, TEST_WS, "환불 규정").await.ok_json();
     // Its page goes to the trash, and then the boards and the wiki with the others: the
@@ -623,6 +623,15 @@ async fn korean_questions_find_their_cards_on_a_real_search_server() {
     remove_index(&settings, engine).await;
     th.teardown().await;
 
+    table.push_str("\nThe longest body and the workspaces:\n\n| search | found |\n|---|---|\n");
+    for (what, hits) in [
+        ("refund (the start of the longest body)", &at_the_start),
+        ("zyzzyva (the last word of the longest body)", &at_the_end),
+        (ISOLATED, &here),
+        ("(the same, searched in the root workspace)", &there),
+    ] {
+        let _ = writeln!(table, "| {what} | {} |", titles(hits).join(", "));
+    }
     if let Some(report) = env("FVOCI_SEARCH_TEST_REPORT") {
         std::fs::write(&report, &table).expect("the table is written");
     }
