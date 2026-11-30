@@ -20,7 +20,7 @@ export async function revertCardsForUndo(
       if (item.takeBackNext) store.deleting(item.takeBackNext.nextId);
     }
     const reverted = await backend.revertCards(store.boardId, batch, { quiet: true });
-    for (const card of reverted.cards) store.receiveCard(card);
+    store.receiveCards(reverted.cards);
     const gone = new Set(reverted.deletedNextIds);
     if (gone.size > 0) store.cards = store.cards.filter((card) => !gone.has(card.id));
   }

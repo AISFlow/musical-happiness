@@ -19,7 +19,6 @@ import type { BoardStore } from './board.svelte.ts';
 import { droppedCardOrder, placeAmongAll } from './card-order.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { nextCardNotices, nextMadeBy, type MadeNext } from './next-cards.svelte.ts';
-import { put } from './write.ts';
 
 interface PlannedCardDrop {
   viewId: string;
@@ -121,30 +120,34 @@ function planCardDrop(board: BoardStore, view: BoardView, drop: CardDrop): Plann
   };
 }
 
+/**
+ * Shows the drop before the server answers: the moved cards' places, those of
+ * the cards numbered anew for them, and the moved cards' group, the board's
+ * cards changed once for all of them.
+ */
 function applyOptimisticCardDrop(board: BoardStore, plan: PlannedCardDrop): void {
+  const places = new Map<string, string>();
   if (plan.needsOrderChange && plan.at !== undefined) {
+    const moved = new Set(plan.targetIds);
     const others = [...board.realCards]
       .sort(manualComparator)
-      .filter((card) => !plan.targetIds.includes(card.id))
+      .filter((card) => !moved.has(card.id))
       .map((card) => ({ id: card.id, order: cardPlace(card), createdAt: card.createdAt }));
     const placing = placeCardsAt(others, plan.at, plan.targetIds.length);
-    const places: [string, string][] = [
-      ...plan.targetIds.map((id, index): [string, string] => [id, placing.orders[index] ?? '']),
-      ...placing.renumbered,
-    ];
-    for (const [id, order] of places) {
-      const cur = board.card(id);
-      if (cur) board.cards = put(board.cards, withCardPlace(cur, order));
-    }
+    for (const [index, id] of plan.targetIds.entries()) places.set(id, placing.orders[index] ?? '');
+    for (const [id, order] of placing.renumbered) places.set(id, order);
   }
-  if (plan.needsGroupChange && plan.groupBy) {
-    const val = plan.optionId === '' ? undefined : plan.optionId;
-    for (const id of plan.targetIds) {
-      const cur = board.card(id);
-      if (cur)
-        board.cards = put(board.cards, { ...cur, ...withCardProperty(cur, plan.groupBy, val) });
-    }
-  }
+  const groupBy = plan.needsGroupChange ? plan.groupBy : undefined;
+  if (places.size === 0 && groupBy === undefined) return;
+  const grouped = new Set(groupBy === undefined ? [] : plan.targetIds);
+  const value = plan.optionId === '' ? undefined : plan.optionId;
+  board.cards = board.cards.map((card) => {
+    const order = places.get(card.id);
+    const placed = order === undefined ? card : withCardPlace(card, order);
+    return groupBy !== undefined && grouped.has(card.id)
+      ? { ...placed, ...withCardProperty(placed, groupBy, value) }
+      : placed;
+  });
 }
 
 /**
@@ -204,17 +207,16 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
         said = true;
         made.clear();
         companions.clear();
-        const before = (id: string): Card | undefined => prevCards.find((card) => card.id === id);
+        const byId = new Map(prevCards.map((card) => [card.id, card]));
         for (const updated of res.cards) {
-          const next = nextMadeBy(before(updated.id), updated);
+          const next = nextMadeBy(byId.get(updated.id), updated);
           if (next) made.set(updated.id, next);
-          board.receiveCard(updated);
         }
         for (const renumbered of res.companionCards) {
-          const was = before(renumbered.id);
+          const was = byId.get(renumbered.id);
           companions.set(renumbered.id, (was && cardPlace(was)) ?? '');
-          board.receiveCard(renumbered);
         }
+        board.receiveCards([...res.cards, ...res.companionCards]);
       } catch (error) {
         board.cards = prevCards;
         throw error;

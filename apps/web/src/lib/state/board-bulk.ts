@@ -209,7 +209,7 @@ async function sendAll(
   let error: Error | undefined;
   answers.forEach((answer, at) => {
     if (answer.status === 'fulfilled') {
-      for (const card of answer.value) store.receiveCard(card);
+      store.receiveCards(answer.value);
       return;
     }
     const batch = batches[at] ?? [];

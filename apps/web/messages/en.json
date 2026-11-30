@@ -1741,6 +1741,7 @@
   "wiki_outline_unfold": "Show the contents beside the page",
   "app_problem_page_too_deep": "Pages go no more than {limit} levels deep. Nothing was changed.",
   "app_problem_too_many_pages": "A wiki holds no more than {limit} pages. Nothing was changed.",
+  "app_problem_too_many_cards": "A board holds at most {limit} cards, its templates aside. Nothing changed.",
   "wiki_moved_to": "“{title}” moved: {position} of {count}, level {level}",
   "wiki_move_target": "{title}, level {level}",
   "wiki_duplicate_page": "Duplicate",
