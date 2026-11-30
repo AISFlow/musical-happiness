@@ -145,10 +145,10 @@ function removeOpenEntry(mine: Open): void {
 }
 
 /**
- * Registers a back-history entry on `LazyDialog` as soon as `isOpen()` becomes `true`
- * while the chunk is still loading or failed (`!hasLoaded()`), and hands that single
- * entry to the child dialog's `closeOnBack` when the chunk mounts without duplicating
- * history entries or firing `history.back()`.
+ * Registers a back-history entry on `LazyDialog` whenever `isOpen()` is `true`
+ * (while the chunk is loading/failed and on every opening of handler-less dialogs),
+ * handing that single entry to a child dialog's `closeOnBack` when present without
+ * duplicating history entries or firing `history.back()`.
  */
 export function provideLazyCloseOnBack(
   isOpen: () => boolean,
@@ -157,12 +157,18 @@ export function provideLazyCloseOnBack(
 ): void {
   let held: Open | undefined;
   let claimable = false;
+  let claimedByChild = false;
+  let wasOpen = false;
+  let claimEpoch = 0;
 
   $effect.pre(() => {
     const openNow = isOpen();
     const loadedNow = hasLoaded();
     if (!openNow) {
+      wasOpen = false;
       claimable = false;
+      claimedByChild = false;
+      claimEpoch += 1;
       if (held) {
         const mine = held;
         held = undefined;
@@ -170,24 +176,33 @@ export function provideLazyCloseOnBack(
       }
       return;
     }
+    wasOpen = true;
     if (!loadedNow) {
       claimable = false;
       held ??= pushOpenEntry(close);
       return;
     }
-    if (held) {
+    if (!claimedByChild) {
+      held ??= pushOpenEntry(close);
       claimable = true;
+      const epoch = ++claimEpoch;
       queueMicrotask(() => {
+        if (epoch !== claimEpoch) return;
         claimable = false;
+        if (!claimedByChild && wasOpen && held && !opened.includes(held)) {
+          held = pushOpenEntry(close);
+        }
       });
     }
   });
 
   $effect.pre(() => () => {
+    claimEpoch += 1;
+    claimable = false;
+    claimedByChild = false;
     if (held) {
       const mine = held;
       held = undefined;
-      claimable = false;
       removeOpenEntry(mine);
     }
   });
@@ -195,9 +210,16 @@ export function provideLazyCloseOnBack(
   setLazyBack({
     claim: (childClose) => {
       if (!claimable || !held) return undefined;
+      if (!opened.includes(held)) {
+        held = undefined;
+        claimable = false;
+        claimedByChild = true;
+        return undefined;
+      }
       const mine = held;
       held = undefined;
       claimable = false;
+      claimedByChild = true;
       mine.close = childClose;
       return mine;
     },

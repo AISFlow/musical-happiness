@@ -181,24 +181,24 @@
 
   async function run(
     form: 'register' | 'signIn' | undefined,
-    step: () => Promise<void>,
+    step: (acceptedToken: string) => Promise<void>,
   ): Promise<void> {
     if (working) return;
-    const requested = token;
+    const acceptedToken = token;
     working = true;
     problem = undefined;
     unconfirmed = undefined;
     fieldProblems = {};
     try {
-      await step();
+      await step(acceptedToken);
     } catch (error) {
       if (form === 'signIn' && isBackendError(error) && error.reason === 'email_unverified') {
         unconfirmed = login.trim();
       }
       if (isBackendError(error) && error.reason === 'invitation_unavailable') {
-        if (requested === token) {
+        if (acceptedToken === token) {
           forgetInviteToken();
-          goneToken = requested;
+          goneToken = acceptedToken;
         }
         return;
       }
@@ -228,9 +228,9 @@
 
   /** Joins as whoever is signed in. */
   function join(): Promise<void> {
-    return run(undefined, async () => {
+    return run(undefined, async (acceptedToken) => {
       try {
-        letIn(await accept(token));
+        letIn(await accept(acceptedToken));
       } catch (error) {
         // The session ended meanwhile: there is nobody to join as, and nothing
         // on this form of the page to sign in with.
@@ -243,10 +243,10 @@
   function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (mode === 'register') {
-      return run('register', async () => {
+      return run('register', async (acceptedToken) => {
         if (!(await terms.check())) return;
         const name = username.trim();
-        const accepted = await accept(token, {
+        const accepted = await accept(acceptedToken, {
           username: name,
           // Trimmed by the server, as it counts white space.
           displayName,
@@ -267,10 +267,10 @@
         onJoined(accepted);
       });
     }
-    return run('signIn', async () => {
+    return run('signIn', async (acceptedToken) => {
       if (!signedIn) await onSignIn(login.trim(), password);
       signedIn = true;
-      letIn(await accept(token));
+      letIn(await accept(acceptedToken));
     });
   }
 

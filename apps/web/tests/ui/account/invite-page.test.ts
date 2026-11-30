@@ -343,6 +343,58 @@ describe('the page of an invitation', () => {
     expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(screen.queryByTestId('invite-unavailable')).not.toBeInTheDocument();
   });
+
+  it('passes the captured acceptedToken into accept and ignores stale unavailable errors if token changes mid-acceptance', async () => {
+    let resolveSignIn: (() => void) | undefined;
+    let rejectAcceptA: ((reason: unknown) => void) | undefined;
+    const accept = vi.fn((tok: string) => {
+      if (tok === 'tok-a') {
+        return new Promise<AcceptedInvitation>((_resolve, reject) => {
+          rejectAcceptA = reject;
+        });
+      }
+      return Promise.resolve({ workspaceId: 'w2' });
+    });
+    const onSignIn = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSignIn = resolve;
+        }),
+    );
+    const props = {
+      signedInAs: undefined,
+      preview: () => Promise.resolve(OPEN),
+      accept,
+      onSignIn,
+      onJoined: vi.fn(),
+      onSessionEnded: vi.fn(),
+      onSso: vi.fn(() => Promise.resolve()),
+      homeHref: '/',
+    };
+
+    const view = render(InvitePage, { props: { ...props, token: 'tok-a' } });
+    await screen.findByTestId('invite-register-form');
+    await fireEvent.click(screen.getByRole('button', { name: 'Have an account? Sign in' }));
+    await fill(/user name or email/i, 'grace');
+    await fill(/^password$/i, 'a long password');
+    await fireEvent.click(screen.getByRole('button', { name: 'Sign in and join' }));
+    await waitFor(() => {
+      expect(resolveSignIn).toBeDefined();
+    });
+
+    // Token prop changes to 'tok-b' while `onSignIn` is still in flight.
+    await view.rerender({ ...props, token: 'tok-b' });
+    resolveSignIn?.();
+    await waitFor(() => {
+      expect(accept).toHaveBeenCalledExactlyOnceWith('tok-a');
+    });
+
+    // Stale `accept('tok-a')` fails with `invitation_unavailable` — must NOT mark 'tok-b' unavailable.
+    rejectAcceptA?.(GONE);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByTestId('invite-unavailable')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('invite-summary')).toBeInTheDocument();
+  });
 });
 
 describe('the sign-in page and who may make an account', () => {

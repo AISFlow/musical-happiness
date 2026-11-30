@@ -241,6 +241,29 @@ describe('focus restoration when open-bound dialogs close', () => {
     expect(resolveDialogRestoreTarget(innerOpener)).toBe(outerBtn);
     outerBtn.remove();
     parentDialog.remove();
+
+    // Terminates cleanly on a mutual-opener cycle (`dialogA <-> dialogB` both closing) and falls back to `<main>`.
+    const dialogA = document.createElement('div');
+    dialogA.setAttribute('data-slot', 'dialog-content');
+    dialogA.setAttribute('data-state', 'closed');
+    const btnA = document.createElement('button');
+    dialogA.append(btnA);
+    const dialogB = document.createElement('div');
+    dialogB.setAttribute('data-slot', 'dialog-content');
+    dialogB.setAttribute('data-state', 'closed');
+    const btnB = document.createElement('button');
+    dialogB.append(btnB);
+    document.body.append(dialogA, dialogB);
+    try {
+      const openerFromA = snapshotDialogOpener(btnA);
+      const openerFromB = snapshotDialogOpener(btnB);
+      bindDialogSurfaceOpener(dialogA, openerFromB);
+      bindDialogSurfaceOpener(dialogB, openerFromA);
+      expect(resolveDialogRestoreTarget(openerFromA)).toBe(main);
+    } finally {
+      dialogA.remove();
+      dialogB.remove();
+    }
   });
 });
 

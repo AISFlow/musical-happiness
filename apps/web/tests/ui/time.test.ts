@@ -455,4 +455,84 @@ describe('MyTimeScreen', () => {
 
     workspace.close();
   });
+
+  it('disables and blocks loadMore while status is not ready during a period reload', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 10, 24, 14, 0, 0) });
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en' });
+    await workspace.load(world.workspace.id);
+    const tracker = timeTracker(workspace);
+    if (!tracker) throw new Error('expected tracker');
+
+    const makePage = (prefix: string, count: number): TimeEntry[] =>
+      Array.from({ length: count }, (_, idx) => ({
+        ...SAMPLE_ENTRY,
+        id: `01930000-0000-7000-8000-${prefix}${String(idx).padStart(8, '0')}`,
+        startedAt: Date.UTC(2026, 10, 24, 1, 0, 0) + idx * 60_000,
+        endedAt: Date.UTC(2026, 10, 24, 1, 0, 30) + idx * 60_000,
+        note: `${prefix}-${String(idx)}`,
+      }));
+
+    let releaseNextPeriod: (() => void) | undefined;
+    const listSpy = vi.spyOn(backend.time, 'listTimeEntries').mockImplementation(async (query) => {
+      const nextDayFrom = Date.UTC(2026, 10, 25, 0, 0, 0);
+      if (query?.from === nextDayFrom && (query.page ?? 0) === 0 && !releaseNextPeriod) {
+        await new Promise<void>((resolve) => {
+          releaseNextPeriod = resolve;
+        });
+      }
+      const page = query?.page ?? 0;
+      const entries =
+        page === 0
+          ? makePage(query?.from === nextDayFrom ? 'bbbb' : 'aaaa', 50)
+          : makePage('cccc', 10);
+      return {
+        entries,
+        summary: {
+          totalMs: 1_800_000,
+          byKind: { lecture: 0, study: 1_800_000, work: 0, other: 0 },
+          count: 60,
+        },
+      };
+    });
+
+    render(MyTimeScreen, {
+      props: {
+        tracker,
+        locale: 'en',
+        regional: { timeZone: 'UTC', weekStart: 1, hourCycle: 'h23' },
+        targetHref: () => undefined,
+        onOpenTarget: () => undefined,
+      },
+    });
+
+    const loadMoreBtn = await screen.findByTestId('time-load-more');
+    expect(loadMoreBtn).not.toBeDisabled();
+
+    // Switch period to Nov 25: `status` flips to `'loading'` while previous 50 entries stay rendered.
+    await fireEvent.click(screen.getByTestId('time-period-next'));
+    await waitFor(() => {
+      expect(releaseNextPeriod).toBeDefined();
+      expect(screen.getByTestId('time-load-more')).toBeDisabled();
+    });
+
+    // Even if `disabled` is bypassed in the DOM, `loadMore()` returns immediately while `status !== 'ready'`.
+    const inFlightBtn = screen.getByTestId<HTMLButtonElement>('time-load-more');
+    inFlightBtn.disabled = false;
+    await fireEvent.click(inFlightBtn);
+    inFlightBtn.disabled = true;
+    expect(listSpy.mock.calls.some(([q]) => (q?.page ?? 0) > 0)).toBe(false);
+
+    // Once Nov 25 finishes loading (`status === 'ready'`), `loadMore` is re-enabled and fetches page 1.
+    releaseNextPeriod?.();
+    await screen.findByText('bbbb-0');
+    expect(screen.getByTestId('time-load-more')).not.toBeDisabled();
+    await fireEvent.click(screen.getByTestId('time-load-more'));
+    await waitFor(() => {
+      expect(listSpy.mock.calls.some(([q]) => q?.page === 1)).toBe(true);
+    });
+
+    workspace.close();
+  });
 });

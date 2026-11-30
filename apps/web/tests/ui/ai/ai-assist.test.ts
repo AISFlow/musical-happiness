@@ -10,10 +10,16 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import AiAssist from '$lib/features/ai/AiAssist.svelte';
-import { offersAssistant, type AiAsk, type Assistant } from '$lib/state/assistant.ts';
+import {
+  offersAssistant,
+  type AiAsk,
+  type AiAvailability,
+  type Assistant,
+} from '$lib/state/assistant.ts';
 import { BackendError } from '$lib/state/index.ts';
 
 afterEach(cleanup);
@@ -226,6 +232,103 @@ describe('the AI assistant of a card or a page', () => {
     expect(unconfiguredCalls).toBe(1);
   });
 
+  it('keeps the Retry button mounted with aria-busy and preserves keyboard focus across a failing retry', async () => {
+    const resolvers: ((state: AiAvailability) => void)[] = [];
+    const assistant: Assistant = {
+      available: () => Promise.resolve(false),
+      availability: () =>
+        new Promise<AiAvailability>((resolve) => {
+          resolvers.push(resolve);
+        }),
+      suggest: () => Promise.resolve({ result: '요약', model: 'm', truncated: false }),
+    };
+
+    render(AiAssist, {
+      props: { assistant, workspaceId: 'w1', target: TARGET, canEdit: true },
+    });
+    resolvers[0]?.('failed');
+    const retryBtn = await screen.findByTestId('ai-assist-retry');
+    const statusRegion = screen.getByRole('status');
+    expect(statusRegion).toHaveTextContent('');
+
+    retryBtn.focus();
+    expect(document.activeElement).toBe(retryBtn);
+
+    // Trigger retry: button stays mounted, announces pending status, and keeps keyboard focus.
+    await fireEvent.click(retryBtn);
+    await tick();
+    expect(screen.getByTestId('ai-assist-retry')).toBe(retryBtn);
+    expect(retryBtn).toHaveAttribute('aria-busy', 'true');
+    expect(retryBtn).toHaveAttribute('aria-disabled', 'true');
+    expect(document.activeElement).toBe(retryBtn);
+    expect(statusRegion).toHaveTextContent(/Loading/);
+
+    // Second check also fails: exact same button keeps focus and clears busy state.
+    resolvers[1]?.('failed');
+    await waitFor(() => {
+      expect(retryBtn).not.toHaveAttribute('aria-busy');
+    });
+    expect(screen.getByTestId('ai-assist-retry')).toBe(retryBtn);
+    expect(document.activeElement).toBe(retryBtn);
+    expect(statusRegion).toHaveTextContent('');
+
+    // Third attempt succeeds and opens the panel.
+    await fireEvent.click(retryBtn);
+    resolvers[2]?.('available');
+    expect(await screen.findByTestId('ai-assist-panel')).toBeInTheDocument();
+  });
+
+  it('resets pending retry state when switching workspaces so workspace B neither auto-opens nor double-queries', async () => {
+    let resolveW1Retry: ((state: AiAvailability) => void) | undefined;
+    let resolveW2Initial: ((state: AiAvailability) => void) | undefined;
+    let w1Calls = 0;
+    let w2Calls = 0;
+    const assistant: Assistant = {
+      available: () => Promise.resolve(false),
+      availability: (wsId) => {
+        if (wsId === 'w1') {
+          w1Calls += 1;
+          if (w1Calls === 1) return Promise.resolve('failed');
+          return new Promise<AiAvailability>((resolve) => {
+            resolveW1Retry = resolve;
+          });
+        }
+        w2Calls += 1;
+        return new Promise<AiAvailability>((resolve) => {
+          resolveW2Initial = resolve;
+        });
+      },
+      suggest: () => Promise.resolve({ result: '요약', model: 'm', truncated: false }),
+    };
+
+    const view = render(AiAssist, {
+      props: { assistant, workspaceId: 'w1', target: TARGET, canEdit: true },
+    });
+    const retryBtn = await screen.findByTestId('ai-assist-retry');
+    await fireEvent.click(retryBtn);
+    expect(w1Calls).toBe(2);
+
+    // Switch to workspace B while workspace A's retry (`openAfterRetry = true`) is still pending.
+    await view.rerender({ assistant, workspaceId: 'w2', target: TARGET, canEdit: true });
+    expect(w2Calls).toBe(1);
+
+    // Window focus during workspace B's initial load must NOT double-query workspace B.
+    await fireEvent.focus(window);
+    expect(w2Calls).toBe(1);
+
+    // Workspace B resolves `'available'` — must show closed trigger button, NOT auto-open panel!
+    resolveW2Initial?.('available');
+    expect(await screen.findByTestId('ai-assist')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-assist-panel')).toBeNull();
+
+    // Workspace A's late retry resolution must also be ignored.
+    resolveW1Retry?.('available');
+    await Promise.resolve();
+    await tick();
+    expect(screen.queryByTestId('ai-assist-panel')).toBeNull();
+    expect(w2Calls).toBe(1);
+  });
+
   it('ignores stale insert completion notice/problem once a new ask request has begun', async () => {
     let call = 0;
     let resolveSecondSuggest: (() => void) | undefined;
@@ -246,11 +349,11 @@ describe('the AI assistant of a card or a page', () => {
       },
     };
 
-    let resolveFirstInsert: ((ok: boolean) => void) | undefined;
+    const insertResolvers: ((ok: boolean) => void)[] = [];
     const insert = vi.fn(
       () =>
         new Promise<boolean>((resolve) => {
-          resolveFirstInsert = resolve;
+          insertResolvers.push(resolve);
         }),
     );
 
@@ -266,19 +369,28 @@ describe('the AI assistant of a card or a page', () => {
     await fireEvent.click(screen.getByTestId('ai-assist-checklist'));
     expect(await screen.findByTestId('ai-assist-result')).toHaveTextContent('둘째 조각');
 
-    // Request A's `insert()` finishes now — must NOT display "Added to the end of the body" over request B!
-    resolveFirstInsert?.(true);
+    // Request A's `insert()` finishes now — flush Svelte DOM and verify `[role="status"]` is absent!
+    insertResolvers[0]?.(true);
     await Promise.resolve();
-    await Promise.resolve();
-    expect(screen.queryByRole('status')).toBeNull();
+    await tick();
+    expect(document.querySelector('[role="status"]')).toBeNull();
     expect(screen.queryByTestId('ai-assist-problem')).toBeNull();
 
-    // Finish request B and insert normally — notice shows as expected.
+    // Finish request B: still no stale status before inserting request B.
     resolveSecondSuggest?.();
+    await Promise.resolve();
+    await tick();
+    expect(document.querySelector('[role="status"]')).toBeNull();
+
+    // Insert request B normally — DOM status appears with expected text.
     const secondInsertBtn = await screen.findByTestId('ai-assist-insert');
     await fireEvent.click(secondInsertBtn);
-    resolveFirstInsert?.(true);
-    expect(await screen.findByRole('status')).toHaveTextContent(/end of the body/);
+    insertResolvers[1]?.(true);
+    await Promise.resolve();
+    await tick();
+    const statusNode = document.querySelector('[role="status"]');
+    expect(statusNode).not.toBeNull();
+    expect(statusNode).toHaveTextContent(/end of the body/);
   });
 });
 

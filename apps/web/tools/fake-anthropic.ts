@@ -38,6 +38,7 @@ function makeGate(): StreamGate {
   let release = (): void => undefined;
   const wait = new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, HOLD_TIMEOUT);
+    timer.unref();
     release = () => {
       clearTimeout(timer);
       resolve();
@@ -178,7 +179,12 @@ export async function startFakeAnthropic(): Promise<{ url: string; close: () => 
   return {
     url: `http://127.0.0.1:${String(address.port)}`,
     close: () => {
+      activeGate?.release();
+      armedGate?.release();
+      activeGate = undefined;
+      armedGate = undefined;
       server.close();
+      server.closeAllConnections();
     },
   };
 }

@@ -72,11 +72,17 @@ async function administered(api: APIRequestContext): Promise<string> {
 async function ask(page: Page, base: string, action: 'checklist' | 'summarize'): Promise<void> {
   const panel = page.getByTestId('ai-assist-panel');
   await holdSecondChunk(base);
-  await panel.getByTestId(`ai-assist-${action}`).click();
   const result = panel.getByTestId('ai-assist-result');
-  await expect(result).toHaveText('- [ ] 배포');
-  await expect(result).toHaveAttribute('aria-busy', 'true');
-  await releaseSecondChunk(base);
+  let held = true;
+  try {
+    await panel.getByTestId(`ai-assist-${action}`).click();
+    await expect(result).toHaveText('- [ ] 배포');
+    await expect(result).toHaveAttribute('aria-busy', 'true');
+    held = false;
+    await releaseSecondChunk(base);
+  } finally {
+    if (held) await releaseSecondChunk(base).catch(() => undefined);
+  }
   await expect(result).toHaveText('- [ ] 배포 준비');
   await expect(result).toHaveAttribute('aria-busy', 'false');
 }

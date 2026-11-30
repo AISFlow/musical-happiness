@@ -129,7 +129,7 @@
   });
 
   async function loadMore(): Promise<void> {
-    if (loadingMore || !hasMore) return;
+    if (status !== 'ready' || loadingMore || !hasMore) return;
     loadingMore = true;
     const nextPage = pageIndex + 1;
     const seq = fetchSeq;
@@ -386,7 +386,7 @@
           <Button
             variant="outline"
             size="sm"
-            disabled={loadingMore}
+            disabled={loadingMore || status !== 'ready'}
             data-testid="time-load-more"
             class="roomy:min-h-touch"
             onclick={() => void loadMore()}

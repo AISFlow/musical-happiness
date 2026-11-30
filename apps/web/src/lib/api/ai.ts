@@ -128,18 +128,23 @@ export class ServerAssistant implements Assistant {
     const now = Date.now();
     const known = this.#available.get(workspaceId);
     if (known && now - known.at < AVAILABLE_FOR) return known.answer;
-    const answer = this.#http
-      .request<Schemas['AiStatus']>('/api/v1/w/{workspaceId}/ai', { workspaceId })
-      .then((status): AiAvailability => (status.available ? 'available' : 'unavailable'))
-      .catch((error: unknown): AiAvailability => {
-        if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
-          return 'unavailable';
-        }
-        this.#available.delete(workspaceId);
-        return 'failed';
-      });
-    this.#available.set(workspaceId, { at: now, answer });
-    return answer;
+    const pending: { at: number; answer: Promise<AiAvailability> } = {
+      at: now,
+      answer: this.#http
+        .request<Schemas['AiStatus']>('/api/v1/w/{workspaceId}/ai', { workspaceId })
+        .then((status): AiAvailability => (status.available ? 'available' : 'unavailable'))
+        .catch((error: unknown): AiAvailability => {
+          if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
+            return 'unavailable';
+          }
+          if (this.#available.get(workspaceId) === pending) {
+            this.#available.delete(workspaceId);
+          }
+          return 'failed';
+        }),
+    };
+    this.#available.set(workspaceId, pending);
+    return pending.answer;
   }
 
   available(workspaceId: string): Promise<boolean> {

@@ -335,7 +335,7 @@
           aria-describedby={columnHelpId}
           class="absolute inset-0 cursor-grab rounded-md outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-2 focus-visible:ring-ring"
         ></div>
-        <div class="pointer-events-none relative flex min-w-0 items-center gap-2">
+        <div class="pointer-events-none relative flex min-w-0 items-center gap-2 select-none">
           {@render label()}
         </div>
       </div>

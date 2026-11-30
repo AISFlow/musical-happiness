@@ -62,6 +62,7 @@ const json = (value: unknown, status = 200): Response =>
 const CARD = { kind: 'card', boardId: 'b1', cardId: 'c1' } as const;
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -214,6 +215,38 @@ describe('whether a workspace has the assistant', () => {
       '/api/v1/w/w1/ai',
       '/api/v1/w/w2/ai',
     ]);
+  });
+
+  it('does not evict a newer cached availability answer when an expired earlier fetch fails late', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    let rejectFirst: ((reason: unknown) => void) | undefined;
+    const sent: string[] = [];
+    let call = 0;
+    vi.stubGlobal('fetch', (url: string) => {
+      sent.push(url);
+      call += 1;
+      if (call === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      return Promise.resolve(json({ available: true }));
+    });
+
+    const assistant = new ServerAssistant(new Http(''));
+    const first = assistant.availability('w1');
+
+    // Advance past the 60s TTL and issue a fresh request that succeeds and populates the cache.
+    vi.setSystemTime(1_061_000);
+    expect(await assistant.availability('w1')).toBe('available');
+    expect(sent).toHaveLength(2);
+
+    // Now the stale first request rejects with a network failure — must NOT evict request #2's cache entry.
+    rejectFirst?.(new TypeError('network down'));
+    expect(await first).toBe('failed');
+
+    expect(await assistant.availability('w1')).toBe('available');
+    expect(sent).toHaveLength(2);
   });
 });
 

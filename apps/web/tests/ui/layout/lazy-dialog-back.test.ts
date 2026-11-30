@@ -7,7 +7,7 @@ import { flushSync, tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
-import { isOverlayEntry } from '$lib/layout/back.svelte.ts';
+import { isOverlayEntry, releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
 
 import LazyDialogBackHarness from './LazyDialogBackHarness.svelte';
 
@@ -111,5 +111,85 @@ describe('LazyDialog back navigation while chunk is pending, failed, or handed o
     } finally {
       pushSpy.mockRestore();
     }
+  });
+
+  it('closes a handler-less lazy dialog on Back on both its first opening and subsequent openings', async () => {
+    const chunk = new LazyChunk<unknown>(() => import('./LazyBackHandlerlessDialog.svelte'));
+
+    render(LazyDialogBackHarness, { props: { chunk } });
+
+    // 1st opening (chunk loads asynchronously, child has no `closeOnBack` of its own).
+    await fireEvent.click(screen.getByTestId('open-lazy-dialog'));
+    await screen.findByTestId('lazy-handlerless-dialog');
+    expect(isOverlayEntry(history.state)).toBe(true);
+
+    history.back();
+    await settle();
+    await waitFor(() => {
+      expect(screen.getByTestId('lazy-open-state')).toHaveTextContent('false');
+    });
+    expect(location.pathname).toBe('/w/t/courses/c1');
+    expect(isOverlayEntry(history.state)).toBe(false);
+
+    // 2nd opening (chunk is already loaded; LazyDialog must still push and manage the Back entry).
+    await fireEvent.click(screen.getByTestId('open-lazy-dialog'));
+    await screen.findByTestId('lazy-handlerless-dialog');
+    expect(isOverlayEntry(history.state)).toBe(true);
+
+    history.back();
+    await settle();
+    await waitFor(() => {
+      expect(screen.getByTestId('lazy-open-state')).toHaveTextContent('false');
+    });
+    expect(location.pathname).toBe('/w/t/courses/c1');
+    expect(isOverlayEntry(history.state)).toBe(false);
+
+    // 3rd opening closed via button removes the overlay history entry cleanly.
+    await fireEvent.click(screen.getByTestId('open-lazy-dialog'));
+    await screen.findByTestId('lazy-handlerless-dialog');
+    expect(isOverlayEntry(history.state)).toBe(true);
+    await fireEvent.click(screen.getByTestId('close-handlerless-dialog'));
+    await settle();
+    expect(screen.getByTestId('lazy-open-state')).toHaveTextContent('false');
+    expect(isOverlayEntry(history.state)).toBe(false);
+  });
+
+  it('pushes a fresh live Back entry when releaseOverlayEntries() cleared the pending entry before the child mounted', async () => {
+    let resolveChunk: ((mod: { default: unknown }) => void) | undefined;
+    const chunk = new LazyChunk<unknown>(
+      () =>
+        new Promise<{ default: unknown }>((resolve) => {
+          resolveChunk = resolve;
+        }),
+    );
+
+    render(LazyDialogBackHarness, { props: { chunk } });
+    await fireEvent.click(screen.getByTestId('open-lazy-dialog'));
+    flushSync();
+    expect(isOverlayEntry(history.state)).toBe(true);
+
+    // Simulate router navigation releasing all active overlay entries while the chunk is still loading.
+    expect(releaseOverlayEntries()).toBe(1);
+    history.replaceState(null, '', '/w/t/courses/c2');
+    expect(isOverlayEntry(history.state)).toBe(false);
+
+    // Chunk finishes loading while `open` is still true: `claim()` drops the stale released `held`
+    // entry so the child pushes its own live entry.
+    const childMod = await import('./LazyBackChildDialog.svelte');
+    resolveChunk?.(childMod);
+    await waitFor(() => {
+      expect(screen.getByTestId('lazy-child-dialog')).toBeInTheDocument();
+    });
+    expect(isOverlayEntry(history.state)).toBe(true);
+
+    // Pressing Back closes the child dialog and stays on `/w/t/courses/c2`.
+    history.back();
+    await settle();
+    await waitFor(() => {
+      expect(screen.getByTestId('lazy-open-state')).toHaveTextContent('false');
+      expect(screen.getByTestId('child-back-closes')).toHaveTextContent('1');
+    });
+    expect(location.pathname).toBe('/w/t/courses/c2');
+    expect(isOverlayEntry(history.state)).toBe(false);
   });
 });

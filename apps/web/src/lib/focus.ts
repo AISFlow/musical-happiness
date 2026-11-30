@@ -229,6 +229,7 @@ function closingParentDialogOf(opener: CapturedDialogOpener | undefined): HTMLEl
 /** Resolves the best connected element to receive focus when a dialog closes. */
 export function resolveDialogRestoreTarget(
   opener: CapturedDialogOpener | undefined,
+  visited = new Set<HTMLElement>(),
 ): HTMLElement | null {
   const closingParent = closingParentDialogOf(opener);
   if (
@@ -240,9 +241,10 @@ export function resolveDialogRestoreTarget(
   ) {
     return opener.trigger;
   }
-  if (closingParent) {
+  if (closingParent && !visited.has(closingParent)) {
+    visited.add(closingParent);
     const chained = surfaceOpeners.get(closingParent);
-    if (chained) return resolveDialogRestoreTarget(chained);
+    if (chained) return resolveDialogRestoreTarget(chained, visited);
   }
   for (const ancestor of opener?.ancestors ?? []) {
     if (
