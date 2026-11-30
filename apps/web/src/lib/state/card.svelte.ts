@@ -38,6 +38,8 @@ export class CardStore {
   #loading = 0;
   #refreshing = 0;
   #deletions = 0;
+  #loadDeleted = false;
+  #evicted = false;
   missing = $state(false);
   body = $state.raw<DocNode | null>(null);
 
@@ -70,15 +72,12 @@ export class CardStore {
       skipProbeWhileLoading: () => this.status === 'loading',
       probeStillThere: () => this.#backend.card(this.#boardId, this.cardId),
       onGone: () => {
-        this.#loading += 1;
+        this.#loadDeleted = true;
+        this.#evicted = true;
         this.#refreshing += 1;
         this.#deletions += 1;
         this.#news = undefined;
         this.missing = true;
-        if (this.status === 'loading') {
-          this.status = 'failed';
-          this.closeBody();
-        }
         this.#readBoardAgain();
       },
       onDocReleased: () => {
@@ -161,6 +160,8 @@ export class CardStore {
   async load(): Promise<void> {
     this.#loading += 1;
     const loading = this.#loading;
+    const wasEvicted = this.#evicted;
+    this.#loadDeleted = false;
     this.status = 'loading';
     if (!this.missing) this.openBody();
     const deletionGen = this.#deletions;
@@ -171,22 +172,40 @@ export class CardStore {
         this.#backend.comments(this.#boardId, this.cardId),
         this.#backend.attachments(this.#boardId, this.cardId),
       ]);
-      if (this.#closed || loading !== this.#loading || deletionGen !== this.#deletions) return;
+      if (this.#closed || loading !== this.#loading) return;
+      if (deletionGen !== this.#deletions) {
+        this.status = 'failed';
+        this.#loadDeleted = false;
+        this.#catchUp();
+        return;
+      }
+      this.#evicted = false;
       this.#takeDetail(read);
       this.#commentThread.takeReactions(read.reactions, mark);
       void this.board.workspace.learnUsers(authorIds([read, ...comments]));
       this.#commentThread.setInitial(comments, mark);
       this.#attachments = attachments;
       this.status = 'ready';
-      this.openBody();
-      this.#collab.probeIfNotFound();
+      if (!this.#collab.isOpen) this.openBody();
+      else if (wasEvicted && this.#collab.room?.reason === 'not_found') this.#collab.retry();
+      else this.#collab.probeIfNotFound();
       this.#catchUp();
     } catch (error) {
-      if (this.#closed || loading !== this.#loading || deletionGen !== this.#deletions) return;
+      if (this.#closed || loading !== this.#loading) return;
       this.status = 'failed';
-      this.closeBody();
-      if (isBackendError(error) && error.status === 404) this.missing = true;
-      else this.board.workspace.report('load', error);
+      this.#loadDeleted = false;
+      if (deletionGen === this.#deletions) {
+        this.closeBody();
+        if (isBackendError(error) && error.status === 404) {
+          this.#evicted = true;
+          this.missing = true;
+          this.#catchUp();
+        } else {
+          this.board.workspace.report('load', error);
+        }
+      } else {
+        this.#catchUp();
+      }
     }
   }
 
@@ -237,14 +256,14 @@ export class CardStore {
   applyRestored(detail: CardDetail): void {
     if (this.#closed) return;
     this.#takeDetail(detail);
-    if (this.status !== 'ready') void this.load();
+    if (this.status !== 'ready' || this.#loadDeleted) void this.load();
   }
 
   cardChanged(card: CardSummary): void {
     const back = this.missing;
     if (card.id !== this.cardId || (!back && card.updatedAt <= this.#readAt)) return;
     if (this.status !== 'ready') {
-      if (back && this.status !== 'loading') void this.load();
+      if (back && (this.status !== 'loading' || this.#loadDeleted)) void this.load();
       else this.#news = card;
       return;
     }
@@ -333,15 +352,12 @@ export class CardStore {
 
   forget(blockIds: readonly string[]): void {
     if (blockIds.includes(this.cardId)) {
-      this.#loading += 1;
+      this.#loadDeleted = true;
+      this.#evicted = true;
       this.#refreshing += 1;
       this.#deletions += 1;
       this.#news = undefined;
       this.missing = true;
-      if (this.status === 'loading') {
-        this.status = 'failed';
-        this.closeBody();
-      }
     }
     this.#commentThread.forget(blockIds);
     this.#attachments = this.#attachments.filter((attachment) => !blockIds.includes(attachment.id));
