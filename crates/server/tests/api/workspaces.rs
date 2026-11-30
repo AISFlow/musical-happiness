@@ -676,9 +676,13 @@ async fn a_read_token_opens_its_board_in_the_boards_organization_and_no_other() 
             .await
             .ok_json();
         assert_eq!(board.id, shared, "the board");
-        for part in ["blocks", "cards"] {
+        // The card by itself (a link reads its blocks a shape at a time), and the cards.
+        for (part, shape) in [
+            ("blocks", format!("&blockId={}", card.id)),
+            ("cards", String::new()),
+        ] {
             let listed: Vec<Value> = client
-                .get(&format!("/shared/{shared}/{part}?readToken={token}"))
+                .get(&format!("/shared/{shared}/{part}?readToken={token}{shape}"))
                 .await
                 .ok_json();
             let listed: Vec<&Value> = listed.iter().map(|one| &one["id"]).collect();

@@ -35,7 +35,11 @@ pub(super) async fn exercise(case: &mut Case) {
         ("getSharedBlocks", &card),
         ("getSharedCards", &card),
     ] {
-        let request = super::with_query(case.request(operation, at), "readToken", token);
+        let mut request = super::with_query(case.request(operation, at), "readToken", token);
+        if operation == "getSharedBlocks" {
+            // A link reads its blocks a shape at a time: here the card by itself.
+            request = super::with_query(request, "blockId", &card);
+        }
         let response = case.send(operation, request).await;
         assert!(
             response.text().contains(expected),
