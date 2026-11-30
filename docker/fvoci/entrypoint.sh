@@ -17,7 +17,8 @@
 #                              (the address then carries no password)
 #   FVOCI_SECRET_KEY           the key the server seals stored secrets with
 #   FVOCI_SEARCH_PASSWORD      the password of the search server's user
-#   FVOCI_SEARCH_API_KEY       an Elasticsearch API key, instead of a user
+#   FVOCI_SEARCH_API_KEY       an Elasticsearch API key, or the key of a Meilisearch,
+#                              instead of a user
 #   FVOCI_METRICS_TOKEN        the bearer token of the metrics listener
 #   FVOCI_SMTP_PASSWORD        the password of the mail relay
 #   FVOCI_CLOUDFLARE_API_TOKEN, FVOCI_SES_SECRET_ACCESS_KEY  mail providers' secrets

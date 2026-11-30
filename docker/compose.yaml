@@ -258,6 +258,10 @@ services:
       # Without a value: passed only when .env (or the shell) sets it, so that a
       # mounted config.json keeps what it says otherwise.
       FVOCI_EMAIL_VERIFICATION:
+      # The search server's kind (opensearch, or meilisearch for a fvoci whose
+      # FVOCI_SEARCH_URL and credentials an override file points at one); the search
+      # service below is OpenSearch, which is what an unset value means.
+      FVOCI_SEARCH_ENGINE:
       FVOCI_MAIL_TRANSPORT:
       FVOCI_MAIL_API_ENDPOINT:
       FVOCI_MAIL_PER_SECOND:
