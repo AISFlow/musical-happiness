@@ -15,6 +15,16 @@ use super::browser::{Browser, Reply, form_action, parameter, query_of};
 /// provider's, or none where the provider's discovery promises one.
 pub(super) const STATE_INVALID: &str = "oidc-state-invalid";
 
+/// The name of the cookie that fvoci sets when it starts a sign-in and clears when the
+/// browser comes back (`crates/server/src/api/oidc.rs`): `__Host-` over HTTPS.
+pub(super) fn flow_cookie(base: &str) -> &'static str {
+    if base.starts_with("https://") {
+        "__Host-fvoci_oidc"
+    } else {
+        "fvoci_oidc"
+    }
+}
+
 /// How many pages of the provider a browser is sent through before the code: the sign-in
 /// form, and a redirect or two.
 const MOST_HOPS: usize = 6;
@@ -395,6 +405,12 @@ mod tests {
             "one value for both"
         );
         assert!(distinct.note(&with("", "nonce-4")).is_err(), "no state");
+    }
+
+    #[test]
+    fn the_cookie_of_a_sign_in_has_the_host_prefix_over_https_alone() {
+        assert_eq!(flow_cookie("http://localhost:8080"), "fvoci_oidc");
+        assert_eq!(flow_cookie("https://fvoci.test"), "__Host-fvoci_oidc");
     }
 
     #[test]

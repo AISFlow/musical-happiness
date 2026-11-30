@@ -28,7 +28,7 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 
 use super::Trial;
 use crate::steps::say;
@@ -221,15 +221,39 @@ impl Drop for Work {
     }
 }
 
-/// Fails if `text` shows a secret of the trial or one of `also`, saying whose text it was
-/// and never the secret.
+/// Fails if one of the `places` (a name and the text found there) shows a secret of the
+/// trial or one of `also`, saying whose it was and never the secret. A text that is
+/// empty fails too, as nothing was looked at in it. Says how much was looked at, so that
+/// a run that passes shows that it looked.
 ///
 /// # Errors
 ///
-/// Fails if `text` holds one of them, whole or in part.
-fn holds_no_secret(trial: &Trial, whose: &str, also: &[&str], text: &str) -> Result<()> {
-    super::no_secret_in(trial, whose, text)?;
-    super::no_values_in(also, whose, text)
+/// Fails if a text is empty, or holds one of the secrets, whole or in part.
+fn holds_no_secret(
+    trial: &Trial,
+    whose: &str,
+    also: &[&str],
+    places: &[(&str, &str)],
+) -> Result<()> {
+    for (place, text) in places {
+        ensure!(
+            !text.trim().is_empty(),
+            "{whose}: the {place} is empty, so nothing was looked at"
+        );
+        let what = format!("{whose}'s {place}");
+        super::no_secret_in(trial, &what, text)?;
+        super::no_values_in(also, &what, text)?;
+    }
+    let sizes: Vec<String> = places
+        .iter()
+        .map(|(place, text)| format!("{place} {} bytes", text.len()))
+        .collect();
+    say(&format!(
+        "    looked in {whose}: {}, for {} secrets",
+        sizes.join(", "),
+        trial.secrets.len() + also.len()
+    ));
+    Ok(())
 }
 
 /// The result of two things that were both done, whatever the first came to: the first
@@ -256,13 +280,13 @@ pub(super) fn single_sign_on(trial: &Trial, directory: &Path) -> Result<()> {
     let authority = Authority::make(&work)?;
     let route = Route::new(authority.ca_file(), super::free_port()?);
     let account = journey::Account::register(trial, &work, &route)?;
+    // The account's own secret, which the trial's list does not hold.
+    let also = [account.password()];
     let redirect_uri = account.redirect_uri(trial);
     let keycloak = Keycloak::start(trial, &work, &authority, &route, &redirect_uri)?;
     keycloak.contained()?;
-    let wired = Wired::start(trial, &work)?;
+    let wired = Wired::start(trial, &work, &also)?;
     let rig = journey::Rig::new(trial, &work, &route, &keycloak, &account);
-    // The account's own secret, which the trial's list does not hold.
-    let also = [account.password()];
     let journey = journey::untrusted(&rig)
         .and_then(|()| wired.trust(&work, &authority, &also))
         .and_then(|()| journey::run(&rig));
@@ -371,14 +395,37 @@ mod tests {
             mail: crate::docker::mail::Keys::for_tests(),
             oidc: Credentials::for_tests(),
         };
-        let found = holds_no_secret(&trial, "a log", &[], &format!("a line\nand {secret} in it"))
-            .expect_err("a secret of the trial");
+        let found = holds_no_secret(
+            &trial,
+            "fvoci",
+            &[],
+            &[
+                ("description", "{}"),
+                ("log", &format!("a line\nand {secret} in it")),
+            ],
+        )
+        .expect_err("a secret of the trial");
         assert!(
             !format!("{found:#}").contains(secret),
             "the secret is not named"
         );
         let password = "an-account-password-0123456789";
-        assert!(holds_no_secret(&trial, "a log", &[password], &format!("x {password} y")).is_err());
-        assert!(holds_no_secret(&trial, "a log", &[password], "nothing of them").is_ok());
+        let places =
+            |text: &str| -> Vec<(String, String)> { vec![("log".to_owned(), text.to_owned())] };
+        let looked = |text: &str| {
+            let places = places(text);
+            let places: Vec<(&str, &str)> = places
+                .iter()
+                .map(|(place, text)| (place.as_str(), text.as_str()))
+                .collect();
+            holds_no_secret(&trial, "keycloak", &[password], &places)
+        };
+        assert!(
+            looked(&format!("x {password} y")).is_err(),
+            "the account's password"
+        );
+        assert!(looked("nothing of them").is_ok());
+        let empty = looked("  \n").expect_err("an empty log looks at nothing");
+        assert!(format!("{empty:#}").contains("empty"), "{empty:#}");
     }
 }

@@ -25,12 +25,15 @@ pub(super) struct Wired<'a> {
 
 impl<'a> Wired<'a> {
     /// Makes fvoci anew with the leave to reach a private address, and no authority of
-    /// the trial's trusted, and waits for it to be healthy.
+    /// the trial's trusted, and waits for it to be healthy, after looking in the fvoci
+    /// that is about to go (which the account's password reached) for a secret.
     ///
     /// # Errors
     ///
-    /// Fails if fvoci does not become healthy with the settings, saying what it logged.
-    pub(super) fn start(trial: &'a Trial, work: &Work) -> Result<Self> {
+    /// Fails if that fvoci shows a secret, or the new one does not become healthy with
+    /// the settings, saying what it logged.
+    pub(super) fn start(trial: &'a Trial, work: &Work, also: &[&str]) -> Result<Self> {
+        shows_no_secret(trial, "fvoci as the trial made it", also)?;
         let wired = Self { trial, done: false };
         wired.apply(work, None)?;
         say("    fvoci may reach a private address, and trusts no authority of the trial's yet");
@@ -45,7 +48,7 @@ impl<'a> Wired<'a> {
     /// Fails if that fvoci shows a secret, or the new one does not become healthy with
     /// the settings, saying what it logged.
     pub(super) fn trust(&self, work: &Work, authority: &Authority, also: &[&str]) -> Result<()> {
-        self.shows_no_secret(also)?;
+        self.shows_no_secret("fvoci of part 0, with no authority trusted", also)?;
         self.apply(work, Some(&authority.ca_file()))?;
         say("    fvoci trusts the trial's authority for its provider");
         Ok(())
@@ -58,19 +61,8 @@ impl<'a> Wired<'a> {
     /// # Errors
     ///
     /// Fails if fvoci cannot be read, or shows a secret (never saying which).
-    fn shows_no_secret(&self, also: &[&str]) -> Result<()> {
-        let id = self.trial.compose(&["ps", "--quiet", "fvoci"])?;
-        ensure!(id.succeeded && !id.output.is_empty(), "no running fvoci");
-        let inspect = capture("docker", &["inspect", &id.output])?;
-        let logs = self.trial.compose(&["logs", "--no-color", "fvoci"])?;
-        ensure!(
-            inspect.succeeded && logs.succeeded,
-            "fvoci cannot be read: {} {}",
-            inspect.error,
-            logs.error
-        );
-        let text = format!("{}\n{}\n{}", inspect.output, logs.output, logs.error);
-        super::holds_no_secret(self.trial, "fvoci's description or log", also, &text)
+    fn shows_no_secret(&self, whose: &str, also: &[&str]) -> Result<()> {
+        shows_no_secret(self.trial, whose, also)
     }
 
     /// Writes the step's file for compose, with `ca` mounted if there is one, and makes
@@ -86,7 +78,7 @@ impl<'a> Wired<'a> {
     /// says whether both went well.
     pub(super) fn finish(mut self, also: &[&str]) -> Result<()> {
         self.done = true;
-        let seen = self.shows_no_secret(also);
+        let seen = self.shows_no_secret("fvoci of parts 1 to 4, with the authority trusted", also);
         let restored = recreate(self.trial, &[]).context("putting fvoci back as it was");
         super::both(seen, restored)
     }
@@ -126,6 +118,28 @@ fn override_file(ca: Option<&Path>) -> Result<String> {
         );
     }
     Ok(text)
+}
+
+/// Fails if the fvoci that runs shows a secret of the trial or one of `also` in its
+/// description or its log.
+fn shows_no_secret(trial: &Trial, whose: &str, also: &[&str]) -> Result<()> {
+    let id = trial.compose(&["ps", "--quiet", "fvoci"])?;
+    ensure!(id.succeeded && !id.output.is_empty(), "no running fvoci");
+    let inspect = capture("docker", &["inspect", &id.output])?;
+    let logs = trial.compose(&["logs", "--no-color", "fvoci"])?;
+    ensure!(
+        inspect.succeeded && logs.succeeded,
+        "fvoci cannot be read: {} {}",
+        inspect.error,
+        logs.error
+    );
+    let log = format!("{}\n{}", logs.output, logs.error);
+    super::holds_no_secret(
+        trial,
+        whose,
+        also,
+        &[("description", &inspect.output), ("log", &log)],
+    )
 }
 
 /// Makes fvoci anew, with `files` given to compose after the installation's, and waits

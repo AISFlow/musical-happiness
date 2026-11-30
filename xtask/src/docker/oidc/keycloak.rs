@@ -268,8 +268,13 @@ impl<'a> Keycloak<'a> {
             inspect.error,
             logs.error
         );
-        let text = format!("{}\n{}\n{}", inspect.output, logs.output, logs.error);
-        super::holds_no_secret(self.trial, "keycloak's description or log", also, &text)
+        let log = format!("{}\n{}", logs.output, logs.error);
+        super::holds_no_secret(
+            self.trial,
+            "keycloak",
+            also,
+            &[("description", &inspect.output), ("log", &log)],
+        )
     }
 
     /// Removes the container and says whether any is left.

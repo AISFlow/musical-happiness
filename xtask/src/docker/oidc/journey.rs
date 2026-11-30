@@ -367,7 +367,16 @@ fn sign_in(rig: &Rig<'_>) -> Result<Browser> {
     // The browser as it is before it comes back: fvoci clears the sign-in's cookie in its
     // answer, and a repeat must still have it, to be refused for the state alone.
     let replayer = sso.copy(rig.work, "replay")?;
+    let cookie = signin::flow_cookie(&rig.trial.base);
+    ensure!(
+        replayer.holds_cookie(cookie)?,
+        "the copy to repeat the answer from has no cookie {cookie} of the sign-in, and a repeat from it would be refused for that"
+    );
     let (callback, landing) = rig.through(&sso, &started, first)?;
+    ensure!(
+        !sso.holds_cookie(cookie)?,
+        "fvoci left the cookie {cookie} of the sign-in in the browser that came back: the copy is no longer needed"
+    );
     landing.succeeded()?;
     ensure!(
         Rig::who(&sso)? == USERNAME,

@@ -157,6 +157,13 @@ impl Browser {
         Ok(copy)
     }
 
+    /// Whether the jar holds a cookie called `name`.
+    pub(super) fn holds_cookie(&self, name: &str) -> Result<bool> {
+        let jar = std::fs::read_to_string(&self.jar)
+            .with_context(|| format!("reading the cookies of a browser, {}", self.jar.display()))?;
+        Ok(cookie_names(&jar).any(|held| held == name))
+    }
+
     /// The address of the server this browser signs in to.
     pub(super) fn base(&self) -> &str {
         &self.base
@@ -251,6 +258,19 @@ impl Browser {
         }
         Reply::parse(&answer.output).with_context(|| format!("{method} {}", without_query(url)))
     }
+}
+
+/// The names of the cookies in a jar of `curl` (Netscape's format: a tab between the
+/// domain, a flag, the path, secure, the expiry, the name and the value; `HttpOnly`
+/// ones begin with a mark that makes the line look like a comment).
+fn cookie_names(jar: &str) -> impl Iterator<Item = &str> {
+    jar.lines().filter_map(|line| {
+        let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+        if line.starts_with('#') {
+            return None;
+        }
+        line.split('\t').nth(5)
+    })
 }
 
 /// `url` up to its query, which may hold a code.
@@ -427,6 +447,15 @@ mod tests {
             with_parameter("http://h/cb", "iss", "a b"),
             "http://h/cb?iss=a%20b"
         );
+    }
+
+    #[test]
+    fn the_cookies_of_a_jar_are_found_by_name_even_when_they_are_http_only() {
+        let jar = "# Netscape HTTP Cookie File\n\n#HttpOnly_localhost\tFALSE\t/\tFALSE\t0\tfvoci_oidc\tsecret\nlocalhost\tFALSE\t/\tFALSE\t0\tother\tvalue\n";
+        let names: Vec<&str> = cookie_names(jar).collect();
+        assert_eq!(names, ["fvoci_oidc", "other"]);
+        assert_eq!(cookie_names("").count(), 0);
+        assert_eq!(cookie_names("# only a comment\n").count(), 0);
     }
 
     #[test]
