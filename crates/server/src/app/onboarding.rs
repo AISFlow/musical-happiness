@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use fvoci_model::DuplicateAs;
 use fvoci_model::{
-    BlockType, ContainerVisibility, ContainersAndBlocks, OrgKind, date_property_ids, move_dates,
+    BlockType, ContainerCopy, ContainersAndBlocks, CopyTitle, OrgKind, move_copied_days,
     renew_containers_and_blocks_ids,
 };
 
@@ -236,13 +236,12 @@ impl App {
         let mut template = self.container(template_id).await?;
         let changes = changes_of_copy(&template, reader.today.as_deref());
         self.write_container_bodies(template_id).await?;
-        for name in changes.without_properties {
-            template.properties.remove(*name);
-        }
-        template.visibility = ContainerVisibility::Private;
-        template.is_template = false;
-        template.is_builtin = false;
-        user_id.clone_into(&mut template.created_by);
+        template.make_copy(&ContainerCopy {
+            by: user_id,
+            made_as: DuplicateAs::Copy,
+            without_properties: changes.without_properties,
+            title: CopyTitle::Kept,
+        });
         workspace_id.clone_into(&mut template.workspace_id);
 
         let mut blocks: Vec<_> = self
@@ -255,10 +254,9 @@ impl App {
         self.store()
             .drop_attachments_of_no_record(template_id, &mut blocks)
             .await?;
-        let dates = date_property_ids(&template.card_properties);
-        for block in &mut blocks {
-            move_dates(&mut block.fields, &dates, changes.days_later);
-        }
+        // A board has no units: its blocks move by the days of the copy.
+        let days = changes.days_later;
+        move_copied_days(&mut blocks, &template.card_properties, days, days);
         let copies = renew_containers_and_blocks_ids(ContainersAndBlocks {
             containers: vec![template],
             blocks,

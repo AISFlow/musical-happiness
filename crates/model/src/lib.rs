@@ -25,6 +25,7 @@ mod category;
 mod client_config;
 mod comment_version;
 mod container;
+mod container_copy;
 mod container_teams;
 mod containers_and_blocks;
 mod course_exam;
@@ -153,6 +154,9 @@ pub use container::{
     ContainerMemberPatch, ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility,
     MemberRef, MinimumRole, ParseContainerKindError, ParseContainerSearchFieldError,
     ParseContainerVisibilityError,
+};
+pub use container_copy::{
+    ContainerCopy, CopiedSchedule, CopyTitle, ScheduleNote, move_copied_days,
 };
 pub use container_teams::{ContainerTeam, ContainerTeamRole};
 pub use containers_and_blocks::{

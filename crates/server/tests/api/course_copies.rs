@@ -853,6 +853,79 @@ async fn course_metrics_record_creations_copies_completions_and_schedule_redistr
     ts.teardown().await;
 }
 
+/// A course's copy to another workspace takes the course's stored schedule only, as its
+/// copy in the workspace does: a `templateSchedule` the course was given among its
+/// properties is a built-in template's example, no schedule of it. The copy to another
+/// workspace once took one, and refused the copy (400) for one that was no schedule.
+#[tokio::test]
+async fn a_course_copied_to_another_workspace_takes_no_template_schedule_it_was_given() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let client = &ts.client;
+    let user_id = client.me().await.id;
+    let own = format!("/w/{}", own_workspace(client).await.id);
+    let example = json!({"startDate": "2026-01-05", "targetDate": "2026-02-27", "studyDays": 31});
+    for given in [json!("next week"), example] {
+        let course = create_course(client, TEST_WS, "private", "Given a schedule").await;
+        let mut stored = ts
+            .app
+            .store()
+            .get_container(&course)
+            .await
+            .expect("the course");
+        stored
+            .properties
+            .insert("templateSchedule".to_owned(), given.clone());
+        ts.app
+            .store()
+            .insert_container(&mut stored, &user_id)
+            .await
+            .expect("the course is given a templateSchedule");
+
+        let copied: Value = client
+            .post(
+                &format!("{TEST_WS}/containers/{course}/copy-to-workspace"),
+                &json!({"targetWorkspaceId": own_workspace(client).await.id}),
+            )
+            .await
+            .created_json();
+        let copy_id = copied["container"]["id"].as_str().expect("the copy's id");
+        let schedule: CourseScheduleView = client
+            .get(&format!("{own}/courses/{copy_id}/schedule"))
+            .await
+            .ok_json();
+        assert_eq!(schedule.schedule, None, "no schedule from {given}");
+        let copy: Container = client
+            .get(&format!("{own}/containers/{copy_id}"))
+            .await
+            .ok_json();
+        assert!(
+            !copy.properties.contains_key("templateSchedule"),
+            "nor the mark: {:?}",
+            copy.properties
+        );
+
+        let duplicated: ContainersAndBlocks = client
+            .post(
+                &format!("{TEST_WS}/containers/{course}/duplicate"),
+                &json!({}),
+            )
+            .await
+            .created_json();
+        let schedule: CourseScheduleView = client
+            .get(&format!(
+                "{TEST_WS}/courses/{}/schedule",
+                duplicated.containers[0].id
+            ))
+            .await
+            .ok_json();
+        assert_eq!(
+            schedule.schedule, None,
+            "as the copy in the workspace: {given}"
+        );
+    }
+    ts.teardown().await;
+}
+
 /// Across two separate organizations under PostgreSQL RLS (`org_creation = "open"`):
 /// org 2 cannot duplicate or export org 1's open course or user course template, while
 /// org 2 CAN list and duplicate the built-in course template into its own workspace.
