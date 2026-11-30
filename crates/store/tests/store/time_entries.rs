@@ -666,11 +666,18 @@ async fn store_logged(test: &TestStore, user_id: &str, entries: &[Logged]) {
     .expect("the entries are stored");
 }
 
-/// The entries of `user_id` in the window `from..=to`, or all of them without one.
-async fn listed_in(test: &TestStore, user_id: &str, window: Option<(i64, i64)>) -> TimeEntryList {
+/// The entries of `user_id` in the window `from..=to`, or all of them without one, at
+/// the time `now`.
+async fn listed_in(
+    test: &TestStore,
+    user_id: &str,
+    window: Option<(i64, i64)>,
+    now: i64,
+) -> TimeEntryList {
     let filter = TimeEntryFilter {
         from: window.map(|(from, _)| from),
         to: window.map(|(_, to)| to),
+        now: Some(now),
         ..TimeEntryFilter::default()
     };
     let paging = Paging {
@@ -744,7 +751,8 @@ fn around_a_day(from: i64) -> [Logged; 8] {
 /// A window (a day) holds every entry that meets it, and its totals are the time spent
 /// in it: an entry that ran over its start or its end counts the part in it, one around
 /// the whole day counts the day, one before or after it is not there, and the running
-/// timer is listed and counted with no time yet. Without a window every entry counts whole.
+/// timer is listed and counted with no time yet, but not in a day still to come. Without a
+/// window every entry counts whole.
 #[tokio::test]
 async fn a_day_counts_the_part_of_each_entry_that_falls_in_it() {
     let test = common::setup().await;
@@ -754,7 +762,9 @@ async fn a_day_counts_the_part_of_each_entry_that_falls_in_it() {
     let entries = around_a_day(from);
     store_logged(&test, &user_id, &entries).await;
 
-    let day = listed_in(&test, &user_id, Some((from, next - 1))).await;
+    // It is the next day, three hours in.
+    let now = next + 3 * HOUR;
+    let day = listed_in(&test, &user_id, Some((from, next - 1)), now).await;
     let mut listed: Vec<&str> = day
         .entries
         .iter()
@@ -782,7 +792,7 @@ async fn a_day_counts_the_part_of_each_entry_that_falls_in_it() {
     );
 
     // Two days, each counting its own part of the entry over their midnight.
-    let next_day = listed_in(&test, &user_id, Some((next, next + DAY - 1))).await;
+    let next_day = listed_in(&test, &user_id, Some((next, next + DAY - 1)), now).await;
     let totals = &next_day.summary.by_kind;
     assert_eq!(
         (totals.work, totals.other),
@@ -790,7 +800,13 @@ async fn a_day_counts_the_part_of_each_entry_that_falls_in_it() {
         "the rest of the entry over midnight; around, then after"
     );
 
-    let whole = listed_in(&test, &user_id, None).await;
+    let tomorrow = listed_in(&test, &user_id, Some((next + DAY, next + 2 * DAY - 1)), now).await;
+    assert_eq!(
+        tomorrow.summary.count, 0,
+        "the running timer is not in a day to come"
+    );
+
+    let whole = listed_in(&test, &user_id, None, now).await;
     assert_eq!(whole.summary.count, 8, "every entry");
     let full: i64 = entries
         .iter()

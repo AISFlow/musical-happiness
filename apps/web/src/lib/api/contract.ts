@@ -15450,7 +15450,7 @@ export interface operations {
     listTimeEntries: {
         parameters: {
             query?: {
-                /** @description Inclusive start of the window, in milliseconds since the Unix epoch: the entries that started in it, ran into it (`endedAt > from`) or are running are listed, and `summary` counts only their time from `from` on. */
+                /** @description Inclusive start of the window, in milliseconds since the Unix epoch: the entries that started in it, ran into it (`endedAt > from`) or, running, have run into it by now are listed, and `summary` counts only their time from `from` on. */
                 from?: number;
                 /** @description Inclusive end of the window, in milliseconds since the Unix epoch: the entries that started by `to` are listed, and `summary` counts only their time up to `to`. Must be greater than or equal to `from` when both are given. */
                 to?: number;

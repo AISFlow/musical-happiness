@@ -129,8 +129,9 @@ pub struct NewStoredTimeEntry<'a> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TimeEntryFilter<'a> {
     /// Inclusive start of the window (epoch ms): an entry is in it if it started in it,
-    /// ran into it (`ended_at > from`) or is running; the summary counts only the part
-    /// of each entry from `from` on.
+    /// ran into it (`ended_at > from`) or is running since before it, when the window
+    /// began before [`TimeEntryFilter::now`]; the summary counts only the part of each
+    /// entry from `from` on.
     pub from: Option<i64>,
     /// Inclusive end of the window (epoch ms): an entry is in it if it started by `to`;
     /// the summary counts only the part of each entry up to `to`.
@@ -141,6 +142,10 @@ pub struct TimeEntryFilter<'a> {
     pub block_id: Option<&'a str>,
     /// Optional target container identifier filter.
     pub container_id: Option<&'a str>,
+    /// The time of the request (epoch ms), up to which a running timer runs: one that
+    /// started before `from` meets no window that begins at `now` or later. `None`
+    /// counts every such window as met.
+    pub now: Option<i64>,
 }
 
 /// Outcome of [`Store::patch_time_entry`].
@@ -756,11 +761,15 @@ fn push_filter(user_id: &str, open: &[String], filter: &TimeEntryFilter<'_>, sql
         .bind_list(open.iter().map(|org_id| Id(org_id)))
         .push(")");
     // The entries that meet the window: one that started in it, one that ran into it
-    // from before, and the running one (which runs until now).
+    // from before, and the running one, which runs until now, if the window began by
+    // then.
     if let Some(from) = filter.from {
         sql.push_bind(" AND (started_at >= ", from)
-            .push_bind(" OR ended_at > ", from)
-            .push(" OR ended_at IS NULL)");
+            .push_bind(" OR ended_at > ", from);
+        if filter.now.is_none_or(|now| now > from) {
+            sql.push(" OR ended_at IS NULL");
+        }
+        sql.push(")");
     }
     if let Some(to) = filter.to {
         sql.push_bind(" AND started_at <= ", to);
