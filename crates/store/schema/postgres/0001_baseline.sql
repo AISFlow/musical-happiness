@@ -1730,7 +1730,7 @@ CREATE POLICY org_wall ON unit_reviews USING (
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
 CREATE TABLE uploads (
-    id text NOT NULL,
+    id uuid NOT NULL,
     user_id uuid NOT NULL,
     container_id uuid NOT NULL,
     name text NOT NULL,
@@ -1762,7 +1762,7 @@ CREATE POLICY org_wall ON uploads USING (
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
 CREATE TABLE upload_parts (
-    upload_id text NOT NULL,
+    upload_id uuid NOT NULL,
     number bigint NOT NULL,
     size bigint NOT NULL,
     part_id text NOT NULL,

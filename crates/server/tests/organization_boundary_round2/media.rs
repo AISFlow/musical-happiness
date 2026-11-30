@@ -505,7 +505,7 @@ async fn cancelling_a_misbound_upload_does_not_delete_another_orgs_recorded_file
         )
         .await
         .expect("well-shaped upload metadata");
-    forged.id = fvoci_server::auth::secret::new_secret();
+    forged.id = fvoci_model::new_id();
     forged.container_id = scene.a.id.clone();
     forged.user_id = scene.ts.client2.me().await.id;
     forged.path = victim.path.clone();

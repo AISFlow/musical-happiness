@@ -15,10 +15,9 @@ mod s3;
 #[path = "file_storage_review/startup.rs"]
 mod startup;
 
-use fvoci_model::{Body, Card, ContainerVisibility, FileRecord, Upload, UploadPurpose};
+use fvoci_model::{Body, Card, ContainerVisibility, FileRecord, Upload, UploadPurpose, new_id};
 use fvoci_server::app::ChangeNotification;
 use fvoci_server::auth::now_millis;
-use fvoci_server::auth::secret::new_secret;
 use fvoci_server::storage::StorageError;
 use fvoci_store::StoreError;
 
@@ -48,7 +47,7 @@ async fn abandoning_an_upload_with_a_path_alias_preserves_the_recorded_object() 
     let ts = Setup::native().start().await.init_basic().await;
     let file = recorded(&ts).await;
     let upload = Upload {
-        id: new_secret(),
+        id: new_id(),
         user_id: ts.client.me().await.id,
         purpose: UploadPurpose::File,
         container_id: file.container_id.clone(),

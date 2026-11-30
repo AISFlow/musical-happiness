@@ -217,7 +217,7 @@ async fn misbound_upload(ts: &TestServer, path: &str) -> Upload {
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
     let upload = Upload {
-        id: new_secret(),
+        id: new_id(),
         user_id: ts.client2.me().await.id,
         purpose: UploadPurpose::File,
         container_id: board.id,
