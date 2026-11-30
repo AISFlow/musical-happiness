@@ -802,7 +802,7 @@ async fn ask(client: &Client, hidden: &Hidden, case: &Case, which: usize) -> Api
 
 #[tokio::test]
 async fn what_a_user_cannot_see_answers_as_what_does_not_exist() {
-    let hidden = Hidden::start().await;
+    let hidden = Box::pin(Hidden::start()).await;
     let outsider = &hidden.th.client2;
 
     for case in cases() {
@@ -931,7 +931,7 @@ fn mixed_view_and_attachment_cases() -> Vec<Case> {
 /// hidden: the request is refused, and the same way as for an identifier nobody has.
 #[tokio::test]
 async fn a_hidden_thing_next_to_an_own_one_answers_as_one_that_does_not_exist() {
-    let hidden = Hidden::start().await;
+    let hidden = Box::pin(Hidden::start()).await;
     let outsider = &hidden.th.client2;
     let before = crate::blocks::blocks_of(outsider, &hidden.own_board).await;
 
@@ -991,7 +991,7 @@ async fn a_hidden_thing_next_to_an_own_one_answers_as_one_that_does_not_exist() 
 /// Without a session the answer is the same for everything too: 401, whatever is named.
 #[tokio::test]
 async fn without_a_session_nothing_is_told_either() {
-    let hidden = Hidden::start().await;
+    let hidden = Box::pin(Hidden::start()).await;
     let anonymous = hidden.th.anonymous();
 
     for case in cases() {
@@ -1142,7 +1142,7 @@ fn time_entry_requests() -> Vec<(Method, String, Value)> {
     reason = "a table with one entry per route, not logic"
 )]
 async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
-    let hidden = Hidden::start().await;
+    let hidden = Box::pin(Hidden::start()).await;
     let owner = &hidden.th.client;
     let me = &hidden.owner[0];
     let board = &hidden.board[0];

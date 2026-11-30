@@ -62,9 +62,10 @@ fn is_plain_number(text: &str) -> bool {
         Some(after) if whole > 0 => &after[digits(after)..],
         // `\.\d+`: a point and at least one digit.
         Some(after) if digits(after) > 0 => &after[digits(after)..],
-        Some(_) => return false,
+        // `\d+` without a point.
         None if whole > 0 => rest,
-        None => return false,
+        // No digit before the point, nor after it.
+        Some(_) | None => return false,
     };
     match rest.strip_prefix(['e', 'E']) {
         None => rest.is_empty(),

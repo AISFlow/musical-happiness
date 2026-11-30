@@ -155,26 +155,9 @@ impl App {
                     }
                 },
                 Told::Summarized(listed) => {
-                    let ListedBlock {
-                        block,
-                        summary,
-                        preview,
-                        ..
-                    } = listed;
-                    let preview = preview.map_or_default(|preview| {
-                        CardPreview::new(preview.first_image.unwrap_or_default(), &preview.text)
-                    });
-                    hub.broadcast_summarized_block_change(&workspace_id, &block, summary, preview)
-                        .await;
-                    if self.webhooks_may_hear() {
-                        match self.store().get_block(&block.id).await {
-                            Ok(whole) => self.tell_webhooks(&whole),
-                            Err(error) if error.is_not_found() => {}
-                            Err(error) => {
-                                tracing::error!(%error, block_id = block.id, "cannot read a changed block to post it");
-                            }
-                        }
-                    }
+                    // On the heap: the block and the reads of this arm would make every
+                    // write that tells before it answers the larger.
+                    Box::pin(self.tell_summarized(&workspace_id, listed)).await;
                     continue;
                 }
                 Told::Deleted(block) => {
@@ -196,6 +179,34 @@ impl App {
         for member in &members {
             hub.broadcast_member_change(&workspace_id, &member.container_id, member)
                 .await;
+        }
+    }
+
+    /// Tells the listeners of `workspace_id` of a block read without its body, with the
+    /// summary of the body worked out when it was stored ([`Told::Summarized`]), and
+    /// posts it to the webhooks read again whole, if a webhook is to post it.
+    async fn tell_summarized(&self, workspace_id: &str, listed: ListedBlock) {
+        let ListedBlock {
+            block,
+            summary,
+            preview,
+            ..
+        } = listed;
+        let preview = preview.map_or_default(|preview| {
+            CardPreview::new(preview.first_image.unwrap_or_default(), &preview.text)
+        });
+        self.ws()
+            .broadcast_summarized_block_change(workspace_id, &block, summary, preview)
+            .await;
+        if !self.webhooks_may_hear() {
+            return;
+        }
+        match self.store().get_block(&block.id).await {
+            Ok(whole) => self.tell_webhooks(&whole),
+            Err(error) if error.is_not_found() => {}
+            Err(error) => {
+                tracing::error!(%error, block_id = block.id, "cannot read a changed block to post it");
+            }
         }
     }
 }

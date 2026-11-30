@@ -106,7 +106,11 @@ fn assert_cycle_refused(result: Result<impl std::fmt::Debug, StoreError>, at: &s
                     property,
                     problem: RelationProblem::Cycle,
                 }),
-        }) => assert_eq!((id.as_str(), property.as_str()), (at, dep_id)),
+        }) => assert_eq!(
+            (id.as_str(), property.as_str()),
+            (at, dep_id),
+            "refused at the block, for the relation"
+        ),
         other => panic!("the cycle at {at} is refused: {other:?}"),
     }
 }
