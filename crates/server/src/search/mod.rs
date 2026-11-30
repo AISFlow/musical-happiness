@@ -1,6 +1,6 @@
 //! The search of what cards and pages say, through a search server that is set up apart
 //! (`search_url`): Elasticsearch or `OpenSearch` with the nori analysis plugin, or
-//! Meilisearch, as `search_engine` says. [`backend::SearchEngineBackend`] is the one
+//! Meilisearch, as `search_engine` says. `SearchEngineBackend` (in `backend`) is the one
 //! place that tells them apart; the rest speaks in the neutral requests and answers
 //! of `backend`, `query` and `transport`.
 //!
