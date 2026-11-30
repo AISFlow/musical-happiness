@@ -368,6 +368,44 @@ async fn a_task_that_failed_leaves_the_change_waiting_and_it_is_sent_again() {
 }
 
 #[tokio::test]
+async fn a_write_whose_task_failed_inside_meilisearch_is_a_stop_of_the_upkeep_and_no_refused_document()
+ {
+    let fake = FakeMeilisearch::start().await;
+    let th = started(&fake).await;
+    let board = board(&th, "Support").await;
+    let card = new_card(&th.client, &board.id, "카드", "환불").await;
+    fake.fail_tasks(1, "internal");
+    tend(&th.app).await;
+    let counts = th
+        .app
+        .housekeeping()
+        .store()
+        .search_outbox_counts()
+        .await
+        .expect("counted");
+    let held = fake.documents(INDEX).len();
+    let asked = fake.recorded().len();
+    // The upkeep leaves a search server whose task failed alone for a while.
+    tend(&th.app).await;
+    let left_alone = fake.recorded().len() - asked;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    tend(&th.app).await;
+    let left = waiting(&th).await;
+    let documents = fake.documents(INDEX);
+    th.teardown().await;
+
+    assert_eq!(
+        (counts.waiting, counts.failing),
+        (1, 0),
+        "waiting, and no document of its own refused"
+    );
+    assert_eq!(held, 0);
+    assert_eq!(left_alone, 0, "no request while it is left alone");
+    assert_eq!(left, 0);
+    assert_eq!(documents.into_keys().collect::<Vec<_>>(), [card.id]);
+}
+
+#[tokio::test]
 async fn a_document_that_meilisearch_refuses_is_tried_again_later_and_the_others_are_taken() {
     let fake = FakeMeilisearch::start().await;
     let th = started(&fake).await;

@@ -75,6 +75,10 @@ pub(crate) enum ClientError {
     TaskFailed {
         /// The code of its error, or `unknown`.
         kind: String,
+        /// Whether the task failed for what it was asked to do (its error is of the
+        /// type `invalid_request`, as for a document it will not take) and not for the
+        /// state of the search server (an internal error, a task that was canceled).
+        by_request: bool,
     },
     /// A task the search server queued was not done in time.
     #[error("the search server did not finish a task in time")]
@@ -99,7 +103,7 @@ impl ClientError {
             Self::Refused { status: 404, kind } => {
                 kind == "index_not_found_exception" || kind == "index_not_found"
             }
-            Self::TaskFailed { kind } => kind == "index_not_found",
+            Self::TaskFailed { kind, .. } => kind == "index_not_found",
             _ => false,
         }
     }

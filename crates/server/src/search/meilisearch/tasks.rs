@@ -14,6 +14,9 @@ use crate::search::transport::{Answer, Transport, kind_of};
 /// How long one request for the state of a task may take.
 const POLL_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The `error.type` of a task that failed for what it was asked to do.
+const INVALID_REQUEST: &str = "invalid_request";
+
 /// The `error.code` of a task that was cancelled: it has none.
 const CANCELED: &str = "task_canceled";
 
@@ -60,7 +63,7 @@ pub(super) fn queued(answer: &Answer) -> Result<u64, ClientError> {
 /// # Errors
 ///
 /// Returns [`ClientError::TaskFailed`] with the code of the error of a task that failed
-/// or was cancelled, [`ClientError::TaskLate`] for one still not done after
+/// (and whether it was for what it was asked to do) or was cancelled, [`ClientError::TaskLate`] for one still not done after
 /// `timings.give_up_after`, and why the search server did not say what became of it.
 pub(super) async fn wait(
     transport: &Transport,
@@ -80,11 +83,13 @@ pub(super) async fn wait(
                 Some("failed") => {
                     return Err(ClientError::TaskFailed {
                         kind: kind_of(&answer.body, "/error/code"),
+                        by_request: kind_of(&answer.body, "/error/type") == INVALID_REQUEST,
                     });
                 }
                 Some("canceled") => {
                     return Err(ClientError::TaskFailed {
                         kind: CANCELED.to_owned(),
+                        by_request: false,
                     });
                 }
                 Some("enqueued" | "processing") => {}

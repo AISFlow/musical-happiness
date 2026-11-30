@@ -256,7 +256,13 @@ fn look_at(state: &State, uid: &str) -> Response {
         _ if state.stuck.load(Ordering::SeqCst) => json!("processing"),
         (_, Ended::Succeeded) => json!("succeeded"),
         (_, Ended::Failed(code)) => {
-            seen["error"] = json!({"message": "secret-text of a card", "code": code});
+            // An internal error is of its own type; what a task is refused for is not.
+            let kind = if code == "internal" {
+                "internal"
+            } else {
+                "invalid_request"
+            };
+            seen["error"] = json!({"message": "secret-text of a card", "code": code, "type": kind});
             json!("failed")
         }
     };

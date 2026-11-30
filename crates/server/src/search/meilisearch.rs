@@ -233,7 +233,7 @@ impl Meilisearch {
     async fn write_chunk(&self, chunk: &[Written]) -> Result<Vec<Option<Refused>>, ClientError> {
         let mut refusals = Vec::with_capacity(chunk.len());
         for run in chunk.chunk_by(|a, b| a.is_put() == b.is_put()) {
-            if run[0].is_put() {
+            if run.first().is_some_and(Written::is_put) {
                 let documents: Vec<&[u8]> = run
                     .iter()
                     .filter_map(|written| match written {
@@ -258,21 +258,28 @@ impl Meilisearch {
         Ok(refusals)
     }
 
-    /// Puts documents of JSON text, in one task; one by one if that task failed.
+    /// Puts documents of JSON text, in one task; one by one if that task failed for
+    /// what it was asked to do. A task that failed otherwise (an internal error of the
+    /// search server, a task that was canceled) is no document's fault: it is the
+    /// failure of the whole call, and what is not done is sent again.
     async fn put(&self, documents: &[&[u8]]) -> Result<Vec<Option<Refused>>, ClientError> {
         match self.add(documents).await {
             Ok(()) => Ok(vec![None; documents.len()]),
-            Err(ClientError::TaskFailed { kind }) if documents.len() == 1 => {
-                Ok(vec![Some(Refused { kind, holds: None })])
-            }
-            Err(ClientError::TaskFailed { .. }) => {
+            Err(ClientError::TaskFailed {
+                kind,
+                by_request: true,
+            }) if documents.len() == 1 => Ok(vec![Some(Refused { kind, holds: None })]),
+            Err(ClientError::TaskFailed {
+                by_request: true, ..
+            }) => {
                 let mut refusals = Vec::with_capacity(documents.len());
                 for document in documents {
                     refusals.push(match self.add(&[document]).await {
                         Ok(()) => None,
-                        Err(ClientError::TaskFailed { kind }) => {
-                            Some(Refused { kind, holds: None })
-                        }
+                        Err(ClientError::TaskFailed {
+                            kind,
+                            by_request: true,
+                        }) => Some(Refused { kind, holds: None }),
                         Err(error) => return Err(error),
                     });
                 }

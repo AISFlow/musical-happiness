@@ -259,7 +259,7 @@ services:
       # mounted config.json keeps what it says otherwise.
       FVOCI_EMAIL_VERIFICATION:
       # The search server's kind (opensearch, or meilisearch for a fvoci whose
-      # FVOCI_SEARCH_URL and credentials a override file points at one); the search
+      # FVOCI_SEARCH_URL and credentials an override file points at one); the search
       # service below is OpenSearch, which is what an unset value means.
       FVOCI_SEARCH_ENGINE:
       FVOCI_MAIL_TRANSPORT:

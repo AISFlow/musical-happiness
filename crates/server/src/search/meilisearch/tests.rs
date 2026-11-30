@@ -232,7 +232,12 @@ fn answer(
         };
         let mut task = json!({"uid": uid, "status": status});
         if let (Outcome::Fails { code, .. }, "failed") = (&*how, status) {
-            task["error"] = json!({"message": "secret-text of a card", "code": code});
+            let kind = if *code == "internal" {
+                "internal"
+            } else {
+                "invalid_request"
+            };
+            task["error"] = json!({"message": "secret-text of a card", "code": code, "type": kind});
         }
         return (200, task);
     }
@@ -348,7 +353,8 @@ async fn a_task_that_failed_is_an_error_named_by_its_code_and_never_by_its_text(
     assert_eq!(
         error,
         ClientError::TaskFailed {
-            kind: "invalid_settings_typo_tolerance".to_owned()
+            kind: "invalid_settings_typo_tolerance".to_owned(),
+            by_request: true,
         }
     );
     assert!(!error.to_string().contains("secret-text"), "{error}");
@@ -362,7 +368,8 @@ async fn a_task_that_failed_is_an_error_named_by_its_code_and_never_by_its_text(
     assert_eq!(
         error,
         ClientError::TaskFailed {
-            kind: "task_canceled".to_owned()
+            kind: "task_canceled".to_owned(),
+            by_request: false,
         }
     );
 }
@@ -416,6 +423,41 @@ async fn a_batch_that_failed_is_put_one_by_one_and_only_the_refused_document_is_
     for alone in &posts[1..] {
         assert_eq!(alone.as_array().expect("one").len(), 1);
     }
+}
+
+#[tokio::test]
+async fn a_task_that_failed_for_the_search_server_and_not_for_a_document_refuses_none() {
+    // An internal error of the search server, on a document by itself and on a batch:
+    // the whole call fails, and a batch is not tried again one by one.
+    let fake = Fake::start(Outcome::Fails {
+        code: "internal",
+        when: None,
+    })
+    .await;
+    let backend = fake.backend("");
+    let internal = ClientError::TaskFailed {
+        kind: "internal".to_owned(),
+        by_request: false,
+    };
+    assert_eq!(backend.write(&puts(&["하나"])).await, Err(internal.clone()));
+    assert_eq!(
+        backend.write(&puts(&["하나", "둘", "셋"])).await,
+        Err(internal)
+    );
+    assert_eq!(
+        fake.bodies_at("/indexes/fvoci/documents").len(),
+        2,
+        "one task for each call, and none for each document"
+    );
+    // A task that was canceled is no document's fault either.
+    *fake.outcome.lock().expect("the outcome") = Outcome::Canceled;
+    assert_eq!(
+        backend.write(&puts(&["하나"])).await,
+        Err(ClientError::TaskFailed {
+            kind: "task_canceled".to_owned(),
+            by_request: false
+        })
+    );
 }
 
 #[tokio::test]
@@ -476,13 +518,15 @@ async fn an_index_that_is_not_there_is_removed_and_one_that_is_there_is_removed_
     assert_eq!(
         error,
         ClientError::TaskFailed {
-            kind: "internal".to_owned()
+            kind: "internal".to_owned(),
+            by_request: false,
         }
     );
     assert!(!error.is_missing_index());
     assert!(
         ClientError::TaskFailed {
-            kind: "index_not_found".to_owned()
+            kind: "index_not_found".to_owned(),
+            by_request: true,
         }
         .is_missing_index()
     );

@@ -1,5 +1,8 @@
 //! The search of what cards and pages say, through a search server that is set up apart
-//! (`search_url`): Elasticsearch or `OpenSearch`, with the nori analysis plugin.
+//! (`search_url`): Elasticsearch or `OpenSearch` with the nori analysis plugin, or
+//! Meilisearch, as `search_engine` says. [`backend::SearchEngineBackend`] is the one
+//! place that tells them apart; the rest speaks in the neutral requests and answers
+//! of `backend`, `query` and `transport`.
 //!
 //! The browser never reaches the search server. The server keeps one index there; a
 //! search asks it for documents of the user's workspace, and then asks the database
