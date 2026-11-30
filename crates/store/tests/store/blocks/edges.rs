@@ -878,8 +878,8 @@ async fn blobs_are_refused(test: &common::TestStore, table: &str, column: &str) 
     .expect_err("a STRICT table takes no blob in a TEXT column");
     let code = refused
         .as_database_error()
-        .and_then(|error| error.code())
-        .map(|code| code.into_owned());
+        .and_then(sqlx::error::DatabaseError::code)
+        .map(std::borrow::Cow::into_owned);
     assert_eq!(
         code.as_deref(),
         Some("3091"),
