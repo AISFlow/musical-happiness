@@ -74,6 +74,8 @@ CREATE INDEX organizations_of_people_idx ON organizations (created_at, id)
 CREATE UNIQUE INDEX organizations_owner_id_key ON organizations (owner_id)
     WHERE owner_id IS NOT NULL;
 CREATE UNIQUE INDEX organizations_system_key ON organizations (is_system) WHERE is_system;
+CREATE INDEX organizations_default_workspace_idx ON organizations (default_workspace_id)
+    WHERE default_workspace_id IS NOT NULL;
 
 CREATE TABLE workspaces (
     id TEXT NOT NULL PRIMARY KEY,
@@ -94,6 +96,8 @@ CREATE UNIQUE INDEX workspaces_name_in_use_key ON workspaces (org_id, name)
     WHERE deleted_at IS NULL AND name <> '';
 CREATE INDEX workspaces_org_id_idx ON workspaces (org_id);
 CREATE UNIQUE INDEX workspaces_scope_key ON workspaces (id, org_id);
+CREATE INDEX workspaces_modified_by_idx ON workspaces (modified_by)
+    WHERE modified_by IS NOT NULL;
 
 CREATE TABLE api_tokens (
     id TEXT NOT NULL PRIMARY KEY,
@@ -126,7 +130,7 @@ CREATE TABLE api_token_workspaces (
     token_id TEXT NOT NULL REFERENCES api_tokens (id) ON DELETE CASCADE,
     workspace_id TEXT NOT NULL,
     PRIMARY KEY (token_id, workspace_id),
-    FOREIGN KEY (workspace_id, org_id) REFERENCES workspaces (id, org_id) ON DELETE CASCADE
+    FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX api_token_workspaces_workspace_idx ON api_token_workspaces (org_id, workspace_id);
 
@@ -172,6 +176,7 @@ CREATE INDEX audit_log_org_idx ON audit_log (org_id, created_at) WHERE workspace
 CREATE INDEX audit_log_subject_identity_idx
     ON audit_log (subject_id) WHERE identity IS NOT NULL;
 CREATE INDEX audit_log_workspace_id_idx ON audit_log (workspace_id, created_at);
+CREATE INDEX audit_log_org_workspace_idx ON audit_log (org_id, workspace_id);
 
 CREATE TABLE containers (
     id TEXT NOT NULL PRIMARY KEY,
@@ -199,6 +204,8 @@ CREATE TABLE containers (
 CREATE INDEX containers_created_by_idx ON containers (created_by);
 CREATE INDEX containers_workspace_id_is_template_idx ON containers (workspace_id, is_template);
 CREATE UNIQUE INDEX containers_workspace_scope_key ON containers (id, workspace_id);
+CREATE INDEX containers_modified_by_idx ON containers (modified_by)
+    WHERE modified_by IS NOT NULL;
 
 CREATE TABLE blocks (
     id TEXT NOT NULL PRIMARY KEY,
@@ -306,6 +313,7 @@ CREATE INDEX card_assignees_user_container_idx
     ON card_assignees (org_id, user_id, container_id);
 CREATE INDEX card_assignees_user_idx
     ON card_assignees (user_id);
+CREATE INDEX card_assignees_card_idx ON card_assignees (card_id);
 
 CREATE TABLE card_due_notices (
     org_id TEXT NOT NULL DEFAULT '',
@@ -348,6 +356,7 @@ CREATE TABLE categories (
     sort_order BIGINT NOT NULL DEFAULT 0
 );
 CREATE INDEX categories_user_id_workspace_id_idx ON categories (user_id, workspace_id);
+CREATE INDEX categories_workspace_idx ON categories (workspace_id);
 
 CREATE TABLE category_containers (
     id TEXT NOT NULL PRIMARY KEY,
@@ -391,8 +400,9 @@ CREATE TABLE teams (
     PRIMARY KEY (id, org_id),
     UNIQUE (id, workspace_id, org_id),
     UNIQUE (workspace_id, name_key, org_id),
-    FOREIGN KEY (workspace_id, org_id) REFERENCES workspaces (id, org_id) ON DELETE CASCADE
+    FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
+CREATE INDEX teams_org_idx ON teams (org_id);
 
 CREATE TABLE container_teams (
     container_id TEXT NOT NULL,
@@ -402,7 +412,7 @@ CREATE TABLE container_teams (
     role TEXT NOT NULL CHECK (role IN ('viewer', 'commenter', 'editor')),
     PRIMARY KEY (container_id, team_id, org_id),
     FOREIGN KEY (container_id, workspace_id) REFERENCES containers (id, workspace_id) ON DELETE CASCADE,
-    FOREIGN KEY (team_id, workspace_id, org_id) REFERENCES teams (id, workspace_id, org_id) ON DELETE CASCADE
+    FOREIGN KEY (org_id, team_id, workspace_id) REFERENCES teams (org_id, id, workspace_id) ON DELETE CASCADE
 );
 CREATE INDEX container_teams_team_idx ON container_teams (team_id, org_id);
 
@@ -548,6 +558,7 @@ CREATE TABLE favorites (
 );
 CREATE INDEX favorites_target_idx ON favorites (target_id);
 CREATE INDEX favorites_user_workspace_idx ON favorites (user_id, workspace_id, sort_order);
+CREATE INDEX favorites_workspace_idx ON favorites (workspace_id);
 
 CREATE TABLE file_refs (
     block_id TEXT NOT NULL,
@@ -611,6 +622,9 @@ CREATE INDEX invitations_created_by_idx ON invitations (created_by);
 CREATE INDEX invitations_parent_id_idx ON invitations (parent_id) WHERE parent_id IS NOT NULL;
 CREATE UNIQUE INDEX invitations_token_hash_key ON invitations (token_hash);
 CREATE INDEX invitations_workspace_id_idx ON invitations (workspace_id, created_at);
+CREATE INDEX invitations_container_idx ON invitations (container_id)
+    WHERE container_id IS NOT NULL;
+CREATE INDEX invitations_org_idx ON invitations (org_id);
 
 CREATE TABLE loose_objects (
     path TEXT NOT NULL PRIMARY KEY,
@@ -725,6 +739,8 @@ CREATE TABLE oidc_held_sign_ins (
     expires_at BIGINT NOT NULL
 );
 CREATE INDEX oidc_held_sign_ins_expires_at_idx ON oidc_held_sign_ins (expires_at);
+CREATE INDEX oidc_held_sign_ins_org_idx ON oidc_held_sign_ins (org_id);
+CREATE INDEX oidc_held_sign_ins_provider_idx ON oidc_held_sign_ins (provider_id);
 
 CREATE TABLE oidc_login_flows (
     state_hash TEXT NOT NULL PRIMARY KEY,
@@ -741,6 +757,8 @@ CREATE TABLE oidc_login_flows (
     held_hash TEXT
 );
 CREATE INDEX oidc_login_flows_expires_at_idx ON oidc_login_flows (expires_at);
+CREATE INDEX oidc_login_flows_org_idx ON oidc_login_flows (org_id);
+CREATE INDEX oidc_login_flows_provider_idx ON oidc_login_flows (provider_id);
 
 CREATE TABLE oidc_pending_providers (
     org_id TEXT NOT NULL PRIMARY KEY REFERENCES organizations (id) ON DELETE CASCADE,
@@ -750,6 +768,7 @@ CREATE TABLE oidc_pending_providers (
     client_secret TEXT NOT NULL,
     created_at BIGINT NOT NULL
 );
+CREATE INDEX oidc_pending_providers_provider_idx ON oidc_pending_providers (provider_id);
 
 CREATE TABLE org_ai_settings (
     org_id TEXT NOT NULL PRIMARY KEY REFERENCES organizations (id) ON DELETE CASCADE,
@@ -787,6 +806,8 @@ CREATE TABLE public_links (
     modified_by TEXT REFERENCES users (id) ON DELETE SET NULL,
     updated_at BIGINT NOT NULL
 );
+CREATE INDEX public_links_modified_by_idx ON public_links (modified_by)
+    WHERE modified_by IS NOT NULL;
 
 CREATE TABLE reactions (
     block_id TEXT NOT NULL REFERENCES blocks (id) ON DELETE CASCADE,
@@ -890,10 +911,11 @@ CREATE TABLE team_members (
     workspace_id TEXT NOT NULL,
     user_id TEXT NOT NULL,
     PRIMARY KEY (team_id, user_id, org_id),
-    FOREIGN KEY (team_id, workspace_id, org_id) REFERENCES teams (id, workspace_id, org_id) ON DELETE CASCADE,
+    FOREIGN KEY (org_id, team_id, workspace_id) REFERENCES teams (org_id, id, workspace_id) ON DELETE CASCADE,
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspace_members (workspace_id, user_id) ON DELETE CASCADE
 );
 CREATE INDEX team_members_user_idx ON team_members (user_id, workspace_id, org_id);
+CREATE INDEX team_members_team_idx ON team_members (team_id, workspace_id, org_id);
 
 CREATE TABLE time_entries (
     id TEXT PRIMARY KEY,

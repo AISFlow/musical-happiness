@@ -100,9 +100,6 @@ fn the_systems_reach_is_asked_for_in_few_places() {
 /// (`fvoci.org`) alike, and a setting the store makes is one of the few it knows.
 #[test]
 fn the_wall_of_a_transaction_is_moved_in_one_place() {
-    let store = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    rust_sources(&store, &mut files);
     // What a statement of the store may set: its time limit, the organization of the
     // transaction (by the constant), and the system's reach (by the constant, or by
     // name where `the_systems_reach_is_asked_for_in_few_places` holds it). A setting
@@ -114,6 +111,9 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
         "'{SYSTEM_SETTING}'",
         "'fvoci.system'",
     ];
+    let store = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_sources(&store, &mut files);
     let mut callers = Vec::new();
     let mut setting = Vec::new();
     let mut unknown = Vec::new();

@@ -12,7 +12,9 @@
 -- more: `workspace_members_scope_key`, a key with the organization, and
 -- `loose_objects_path_idx`, by the place alone, which SQLite's key of that table is.
 -- They differ besides in the column types, in PostgreSQL's wall and in SQLite's
--- triggers that hold one organization.
+-- triggers that hold one organization. A key from a row of an organization to another
+-- begins with the organization, `(org_id, ...)`, and every key has an index that begins
+-- with its columns.
 --
 -- A migration that has been released is never edited: a change is a new file with the
 -- next number.
@@ -242,6 +244,8 @@ CREATE INDEX organizations_of_people_idx ON organizations (created_at, id)
 CREATE UNIQUE INDEX organizations_owner_id_key ON organizations (owner_id)
     WHERE owner_id IS NOT NULL;
 CREATE UNIQUE INDEX organizations_system_key ON organizations (is_system) WHERE is_system;
+CREATE INDEX organizations_default_workspace_idx ON organizations (default_workspace_id)
+    WHERE default_workspace_id IS NOT NULL;
 CREATE TRIGGER organizations_keep_their_kind BEFORE UPDATE OF kind, owner_id ON organizations
     FOR EACH ROW
     WHEN (new.kind IS DISTINCT FROM old.kind OR new.owner_id IS DISTINCT FROM old.owner_id)
@@ -265,7 +269,6 @@ CREATE TABLE workspaces (
     guest_invitations boolean NOT NULL DEFAULT true,
     welcomed_at bigint,
     CONSTRAINT workspaces_pkey PRIMARY KEY (id),
-    CONSTRAINT workspaces_id_org_id_key UNIQUE (id, org_id),
     CONSTRAINT workspaces_deleted_at_check CHECK (deleted_at IS NULL OR deleted_at > 0),
     CONSTRAINT workspaces_welcomed_at_check CHECK (welcomed_at IS NULL OR welcomed_at > 0),
     CONSTRAINT workspaces_modified_by_fkey
@@ -277,6 +280,8 @@ CREATE UNIQUE INDEX workspaces_name_in_use_key ON workspaces (org_id, name)
     WHERE deleted_at IS NULL AND name <> '';
 CREATE INDEX workspaces_org_id_idx ON workspaces (org_id);
 CREATE UNIQUE INDEX workspaces_scope_key ON workspaces (id, org_id);
+CREATE INDEX workspaces_modified_by_idx ON workspaces (modified_by)
+    WHERE modified_by IS NOT NULL;
 ALTER TABLE workspaces ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workspaces FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON workspaces USING (
@@ -325,8 +330,8 @@ CREATE TABLE api_token_workspaces (
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT api_token_workspaces_token_id_fkey
         FOREIGN KEY (token_id) REFERENCES api_tokens (id) ON DELETE CASCADE,
-    CONSTRAINT api_token_workspaces_workspace_id_org_id_fkey
-        FOREIGN KEY (workspace_id, org_id) REFERENCES workspaces (id, org_id) ON DELETE CASCADE
+    CONSTRAINT api_token_workspaces_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX api_token_workspaces_workspace_idx ON api_token_workspaces (org_id, workspace_id);
 ALTER TABLE api_token_workspaces ENABLE ROW LEVEL SECURITY;
@@ -377,14 +382,15 @@ CREATE TABLE audit_log (
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated')),
     CONSTRAINT audit_log_org_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
-    CONSTRAINT audit_log_workspace_id_org_id_fkey
-        FOREIGN KEY (workspace_id, org_id) REFERENCES workspaces (id, org_id) ON DELETE CASCADE
+    CONSTRAINT audit_log_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX audit_log_actor_identity_idx ON audit_log (actor_id) WHERE identity IS NOT NULL;
 CREATE INDEX audit_log_org_idx ON audit_log (org_id, created_at) WHERE workspace_id IS NULL;
 CREATE INDEX audit_log_subject_identity_idx ON audit_log (subject_id)
     WHERE identity IS NOT NULL;
 CREATE INDEX audit_log_workspace_id_idx ON audit_log (workspace_id, created_at);
+CREATE INDEX audit_log_org_workspace_idx ON audit_log (org_id, workspace_id);
 CREATE TRIGGER audit_log_kept BEFORE DELETE OR UPDATE ON audit_log
     FOR EACH ROW EXECUTE FUNCTION audit_log_is_kept();
 ALTER TABLE audit_log ENABLE ROW LEVEL SECURITY;
@@ -424,14 +430,14 @@ CREATE TABLE containers (
     CONSTRAINT containers_visibility_check CHECK (visibility IN ('open', 'private')),
     CONSTRAINT containers_created_by_fkey FOREIGN KEY (created_by) REFERENCES users (id),
     CONSTRAINT containers_modified_by_fkey FOREIGN KEY (modified_by) REFERENCES users (id),
-    CONSTRAINT containers_workspace_id_fkey
-        FOREIGN KEY (workspace_id) REFERENCES workspaces (id),
     CONSTRAINT containers_workspace_org_fkey
-        FOREIGN KEY (workspace_id, org_id) REFERENCES workspaces (id, org_id)
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id)
 );
 CREATE INDEX containers_created_by_idx ON containers (created_by);
 CREATE INDEX containers_workspace_id_is_template_idx ON containers (workspace_id, is_template);
 CREATE UNIQUE INDEX containers_workspace_scope_key ON containers (id, workspace_id, org_id);
+CREATE INDEX containers_modified_by_idx ON containers (modified_by)
+    WHERE modified_by IS NOT NULL;
 CREATE TRIGGER diaries_of_a_space
     BEFORE INSERT OR UPDATE OF org_id, workspace_id, kind ON containers
     FOR EACH ROW EXECUTE FUNCTION diaries_are_of_a_space();
@@ -471,11 +477,10 @@ CREATE TABLE blocks (
     CONSTRAINT blocks_id_org_id_key UNIQUE (id, org_id),
     CONSTRAINT blocks_type_check CHECK (type IN (
         'card', 'view', 'comment', 'attachment', 'page', 'entry', 'unit', 'chapter')),
-    CONSTRAINT blocks_container_id_fkey FOREIGN KEY (container_id) REFERENCES containers (id),
     CONSTRAINT blocks_container_id_parent_id_fkey
         FOREIGN KEY (container_id, parent_id) REFERENCES blocks (container_id, id),
     CONSTRAINT blocks_container_org_fkey
-        FOREIGN KEY (container_id, org_id) REFERENCES containers (id, org_id),
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id),
     CONSTRAINT blocks_created_by_fkey FOREIGN KEY (created_by) REFERENCES users (id),
     CONSTRAINT blocks_modified_by_fkey FOREIGN KEY (modified_by) REFERENCES users (id)
 );
@@ -544,8 +549,8 @@ CREATE TABLE body_updates (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     actor_token_id uuid,
     CONSTRAINT body_updates_pkey PRIMARY KEY (block_id, org_id, seq),
-    CONSTRAINT body_updates_block_id_org_id_fkey
-        FOREIGN KEY (block_id, org_id) REFERENCES body_docs (block_id, org_id) ON DELETE CASCADE
+    CONSTRAINT body_updates_block_org_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES body_docs (org_id, block_id) ON DELETE CASCADE
 );
 ALTER TABLE body_updates ENABLE ROW LEVEL SECURITY;
 ALTER TABLE body_updates FORCE ROW LEVEL SECURITY;
@@ -597,10 +602,10 @@ CREATE TABLE card_assignees (
     user_id uuid NOT NULL,
     CONSTRAINT card_assignees_pkey PRIMARY KEY (org_id, card_id, user_id),
     CONSTRAINT card_assignees_container_id_card_id_fkey
-        FOREIGN KEY (container_id, card_id)
-        REFERENCES blocks (container_id, id) ON DELETE CASCADE,
-    CONSTRAINT card_assignees_container_id_org_id_fkey
-        FOREIGN KEY (container_id, org_id) REFERENCES containers (id, org_id) ON DELETE CASCADE,
+        FOREIGN KEY (container_id, card_id) REFERENCES blocks (container_id, id)
+        ON DELETE CASCADE,
+    CONSTRAINT card_assignees_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
     CONSTRAINT card_assignees_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
@@ -608,6 +613,7 @@ CREATE INDEX card_assignees_container_idx ON card_assignees (container_id);
 CREATE INDEX card_assignees_user_container_idx
     ON card_assignees (org_id, user_id, container_id);
 CREATE INDEX card_assignees_user_idx ON card_assignees (user_id);
+CREATE INDEX card_assignees_card_idx ON card_assignees (card_id);
 ALTER TABLE card_assignees ENABLE ROW LEVEL SECURITY;
 ALTER TABLE card_assignees FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON card_assignees USING (
@@ -677,12 +683,11 @@ CREATE TABLE categories (
     CONSTRAINT categories_type_check CHECK (type IN ('system', 'custom')),
     CONSTRAINT categories_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT categories_workspace_id_fkey
-        FOREIGN KEY (workspace_id) REFERENCES workspaces (id),
     CONSTRAINT categories_workspace_org_fkey
-        FOREIGN KEY (workspace_id, org_id) REFERENCES workspaces (id, org_id)
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id)
 );
 CREATE INDEX categories_user_id_workspace_id_idx ON categories (user_id, workspace_id);
+CREATE INDEX categories_workspace_idx ON categories (workspace_id, org_id);
 ALTER TABLE categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE categories FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON categories USING (
@@ -702,10 +707,8 @@ CREATE TABLE category_containers (
     CONSTRAINT category_containers_pkey PRIMARY KEY (id),
     CONSTRAINT category_containers_user_id_container_id_org_id_key
         UNIQUE (user_id, container_id, org_id),
-    CONSTRAINT category_containers_category_id_fkey
-        FOREIGN KEY (category_id) REFERENCES categories (id) ON DELETE CASCADE,
     CONSTRAINT category_containers_category_org_fkey
-        FOREIGN KEY (category_id, org_id) REFERENCES categories (id, org_id) ON DELETE CASCADE,
+        FOREIGN KEY (org_id, category_id) REFERENCES categories (org_id, id) ON DELETE CASCADE,
     CONSTRAINT category_containers_container_id_fkey
         FOREIGN KEY (container_id) REFERENCES containers (id) ON DELETE CASCADE,
     CONSTRAINT category_containers_user_id_fkey
@@ -747,10 +750,8 @@ CREATE TABLE container_members (
     CONSTRAINT container_members_pkey PRIMARY KEY (container_id, user_id),
     CONSTRAINT container_members_role_check CHECK (role IN (
         'admin', 'editor', 'commenter', 'viewer')),
-    CONSTRAINT container_members_container_id_fkey
-        FOREIGN KEY (container_id) REFERENCES containers (id) ON DELETE CASCADE,
     CONSTRAINT container_members_container_org_fkey
-        FOREIGN KEY (container_id, org_id) REFERENCES containers (id, org_id) ON DELETE CASCADE,
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
     CONSTRAINT container_members_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
@@ -774,9 +775,10 @@ CREATE TABLE teams (
     CONSTRAINT teams_name_key_check CHECK (length(name_key) > 0),
     CONSTRAINT teams_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
-    CONSTRAINT teams_workspace_id_org_id_fkey
-        FOREIGN KEY (workspace_id, org_id) REFERENCES workspaces (id, org_id) ON DELETE CASCADE
+    CONSTRAINT teams_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
+CREATE INDEX teams_org_idx ON teams (org_id);
 ALTER TABLE teams ENABLE ROW LEVEL SECURITY;
 ALTER TABLE teams FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON teams USING (
@@ -791,12 +793,13 @@ CREATE TABLE container_teams (
     role text NOT NULL,
     CONSTRAINT container_teams_pkey PRIMARY KEY (container_id, team_id, org_id),
     CONSTRAINT container_teams_role_check CHECK (role IN ('viewer', 'commenter', 'editor')),
-    CONSTRAINT container_teams_container_id_workspace_id_org_id_fkey
-        FOREIGN KEY (container_id, workspace_id, org_id)
-        REFERENCES containers (id, workspace_id, org_id) ON DELETE CASCADE,
-    CONSTRAINT container_teams_team_id_workspace_id_org_id_fkey
-        FOREIGN KEY (team_id, workspace_id, org_id)
-        REFERENCES teams (id, workspace_id, org_id) ON DELETE CASCADE
+    CONSTRAINT container_teams_container_org_fkey
+        FOREIGN KEY (org_id, container_id, workspace_id)
+        REFERENCES containers (org_id, id, workspace_id)
+        ON DELETE CASCADE,
+    CONSTRAINT container_teams_team_org_fkey
+        FOREIGN KEY (org_id, team_id, workspace_id) REFERENCES teams (org_id, id, workspace_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX container_teams_team_idx ON container_teams (team_id, org_id);
 ALTER TABLE container_teams ENABLE ROW LEVEL SECURITY;
@@ -936,8 +939,8 @@ CREATE TABLE diary_days (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     CONSTRAINT diary_days_pkey PRIMARY KEY (container_id, day, org_id),
     CONSTRAINT diary_days_entry_id_org_id_key UNIQUE (entry_id, org_id),
-    CONSTRAINT diary_days_entry_id_org_id_fkey
-        FOREIGN KEY (entry_id, org_id) REFERENCES blocks (id, org_id) ON DELETE CASCADE
+    CONSTRAINT diary_days_entry_org_fkey
+        FOREIGN KEY (org_id, entry_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX diary_days_month_day_idx ON diary_days (container_id, month_day);
 ALTER TABLE diary_days ENABLE ROW LEVEL SECURITY;
@@ -1012,10 +1015,11 @@ CREATE TABLE favorites (
     CONSTRAINT favorites_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT favorites_workspace_org_fkey
-        FOREIGN KEY (workspace_id, org_id) REFERENCES workspaces (id, org_id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX favorites_target_idx ON favorites (target_id);
 CREATE INDEX favorites_user_workspace_idx ON favorites (user_id, workspace_id, sort_order);
+CREATE INDEX favorites_workspace_idx ON favorites (workspace_id, org_id);
 ALTER TABLE favorites ENABLE ROW LEVEL SECURITY;
 ALTER TABLE favorites FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON favorites USING (
@@ -1070,10 +1074,8 @@ CREATE TABLE files (
     created_by uuid,
     CONSTRAINT files_pkey PRIMARY KEY (id),
     CONSTRAINT files_container_id_name_key UNIQUE (container_id, name),
-    CONSTRAINT files_container_id_fkey
-        FOREIGN KEY (container_id) REFERENCES containers (id) ON DELETE CASCADE,
     CONSTRAINT files_container_org_fkey
-        FOREIGN KEY (container_id, org_id) REFERENCES containers (id, org_id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX files_created_by_idx ON files (created_by);
 CREATE INDEX files_path_idx ON files (path);
@@ -1110,17 +1112,21 @@ CREATE TABLE invitations (
         CHECK (container_role IN ('viewer', 'commenter', 'editor')),
     CONSTRAINT invitations_max_uses_check CHECK (max_uses > 0),
     CONSTRAINT invitations_role_check CHECK (role IN ('member', 'guest')),
-    CONSTRAINT invitations_container_id_org_id_fkey
-        FOREIGN KEY (container_id, org_id) REFERENCES containers (id, org_id) ON DELETE CASCADE,
-    CONSTRAINT invitations_parent_fkey
-        FOREIGN KEY (parent_id, org_id) REFERENCES invitations (id, org_id) ON DELETE CASCADE,
-    CONSTRAINT invitations_workspace_id_org_id_fkey
-        FOREIGN KEY (workspace_id, org_id) REFERENCES workspaces (id, org_id) ON DELETE CASCADE
+    CONSTRAINT invitations_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT invitations_parent_org_fkey
+        FOREIGN KEY (org_id, parent_id) REFERENCES invitations (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT invitations_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX invitations_created_by_idx ON invitations (created_by);
-CREATE INDEX invitations_parent_id_idx ON invitations (parent_id) WHERE parent_id IS NOT NULL;
+CREATE INDEX invitations_parent_id_idx ON invitations (parent_id, org_id)
+    WHERE parent_id IS NOT NULL;
 CREATE UNIQUE INDEX invitations_token_hash_key ON invitations (token_hash);
 CREATE INDEX invitations_workspace_id_idx ON invitations (workspace_id, created_at);
+CREATE INDEX invitations_container_idx ON invitations (container_id, org_id)
+    WHERE container_id IS NOT NULL;
+CREATE INDEX invitations_org_idx ON invitations (org_id);
 CREATE TRIGGER invitations_of_a_space BEFORE INSERT OR UPDATE OF org_id ON invitations
     FOR EACH ROW EXECUTE FUNCTION spaces_have_no_invitations();
 ALTER TABLE invitations ENABLE ROW LEVEL SECURITY;
@@ -1291,11 +1297,13 @@ CREATE TABLE oidc_held_sign_ins (
     CONSTRAINT oidc_held_sign_ins_pkey PRIMARY KEY (held_hash),
     CONSTRAINT oidc_held_sign_ins_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
-    CONSTRAINT oidc_held_sign_ins_provider_id_org_id_fkey
-        FOREIGN KEY (provider_id, org_id)
-        REFERENCES oidc_providers (id, org_id) ON DELETE CASCADE
+    CONSTRAINT oidc_held_sign_ins_provider_org_fkey
+        FOREIGN KEY (org_id, provider_id) REFERENCES oidc_providers (org_id, id)
+        ON DELETE CASCADE
 );
 CREATE INDEX oidc_held_sign_ins_expires_at_idx ON oidc_held_sign_ins (expires_at);
+CREATE INDEX oidc_held_sign_ins_org_idx ON oidc_held_sign_ins (org_id);
+CREATE INDEX oidc_held_sign_ins_provider_idx ON oidc_held_sign_ins (provider_id);
 ALTER TABLE oidc_held_sign_ins ENABLE ROW LEVEL SECURITY;
 ALTER TABLE oidc_held_sign_ins FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON oidc_held_sign_ins USING (
@@ -1318,11 +1326,13 @@ CREATE TABLE oidc_login_flows (
     CONSTRAINT oidc_login_flows_pkey PRIMARY KEY (state_hash),
     CONSTRAINT oidc_login_flows_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
-    CONSTRAINT oidc_login_flows_provider_id_org_id_fkey
-        FOREIGN KEY (provider_id, org_id)
-        REFERENCES oidc_providers (id, org_id) ON DELETE CASCADE
+    CONSTRAINT oidc_login_flows_provider_org_fkey
+        FOREIGN KEY (org_id, provider_id) REFERENCES oidc_providers (org_id, id)
+        ON DELETE CASCADE
 );
 CREATE INDEX oidc_login_flows_expires_at_idx ON oidc_login_flows (expires_at);
+CREATE INDEX oidc_login_flows_org_idx ON oidc_login_flows (org_id);
+CREATE INDEX oidc_login_flows_provider_idx ON oidc_login_flows (provider_id);
 ALTER TABLE oidc_login_flows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE oidc_login_flows FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON oidc_login_flows USING (
@@ -1339,10 +1349,11 @@ CREATE TABLE oidc_pending_providers (
     CONSTRAINT oidc_pending_providers_pkey PRIMARY KEY (org_id),
     CONSTRAINT oidc_pending_providers_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
-    CONSTRAINT oidc_pending_providers_provider_id_org_id_fkey
-        FOREIGN KEY (provider_id, org_id)
-        REFERENCES oidc_providers (id, org_id) ON DELETE CASCADE
+    CONSTRAINT oidc_pending_providers_provider_org_fkey
+        FOREIGN KEY (org_id, provider_id) REFERENCES oidc_providers (org_id, id)
+        ON DELETE CASCADE
 );
+CREATE INDEX oidc_pending_providers_provider_idx ON oidc_pending_providers (provider_id);
 ALTER TABLE oidc_pending_providers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE oidc_pending_providers FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON oidc_pending_providers USING (
@@ -1415,13 +1426,13 @@ CREATE TABLE public_links (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     CONSTRAINT public_links_pkey PRIMARY KEY (container_id),
     CONSTRAINT public_links_token_key UNIQUE (token),
-    CONSTRAINT public_links_container_id_fkey
-        FOREIGN KEY (container_id) REFERENCES containers (id) ON DELETE CASCADE,
     CONSTRAINT public_links_container_org_fkey
-        FOREIGN KEY (container_id, org_id) REFERENCES containers (id, org_id) ON DELETE CASCADE,
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
     CONSTRAINT public_links_modified_by_fkey
         FOREIGN KEY (modified_by) REFERENCES users (id) ON DELETE SET NULL
 );
+CREATE INDEX public_links_modified_by_idx ON public_links (modified_by)
+    WHERE modified_by IS NOT NULL;
 CREATE TRIGGER public_links_of_no_diary
     BEFORE INSERT OR UPDATE OF org_id, container_id ON public_links
     FOR EACH ROW EXECUTE FUNCTION diaries_have_no_link();
@@ -1441,7 +1452,7 @@ CREATE TABLE reactions (
     CONSTRAINT reactions_emoji_check CHECK (char_length(emoji) >= 1
         AND char_length(emoji) <= 16),
     CONSTRAINT reactions_block_org_fkey
-        FOREIGN KEY (block_id, org_id) REFERENCES blocks (id, org_id) ON DELETE CASCADE,
+        FOREIGN KEY (org_id, block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
     CONSTRAINT reactions_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
@@ -1527,9 +1538,9 @@ CREATE TABLE signups (
     CONSTRAINT signups_check CHECK ((organization_name IS NULL) <> (invitation_id IS NULL)),
     CONSTRAINT signups_check1 CHECK ((invitation_id IS NULL) = (invitation_org_id IS NULL)),
     CONSTRAINT signups_check2 CHECK ((token_hash IS NULL) = (token_expires_at IS NULL)),
-    CONSTRAINT signups_invitation_id_invitation_org_id_fkey
-        FOREIGN KEY (invitation_id, invitation_org_id)
-        REFERENCES invitations (id, org_id) ON DELETE CASCADE
+    CONSTRAINT signups_invitation_org_fkey
+        FOREIGN KEY (invitation_org_id, invitation_id) REFERENCES invitations (org_id, id)
+        ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX signups_browser_hash_key ON signups (browser_hash);
 CREATE UNIQUE INDEX signups_email_key ON signups (lower(email));
@@ -1547,10 +1558,8 @@ CREATE TABLE subscriptions (
     created_at bigint NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     CONSTRAINT subscriptions_pkey PRIMARY KEY (block_id, user_id),
-    CONSTRAINT subscriptions_block_id_fkey
-        FOREIGN KEY (block_id) REFERENCES blocks (id) ON DELETE CASCADE,
     CONSTRAINT subscriptions_block_org_fkey
-        FOREIGN KEY (block_id, org_id) REFERENCES blocks (id, org_id) ON DELETE CASCADE,
+        FOREIGN KEY (org_id, block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
     CONSTRAINT subscriptions_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
@@ -1576,10 +1585,8 @@ CREATE TABLE workspace_members (
     CONSTRAINT workspace_members_role_check CHECK (role IN ('admin', 'member', 'guest')),
     CONSTRAINT workspace_members_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
-    CONSTRAINT workspace_members_workspace_id_fkey
-        FOREIGN KEY (workspace_id) REFERENCES workspaces (id) ON DELETE CASCADE,
     CONSTRAINT workspace_members_workspace_org_fkey
-        FOREIGN KEY (workspace_id, org_id) REFERENCES workspaces (id, org_id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
 CREATE UNIQUE INDEX workspace_members_scope_key
     ON workspace_members (workspace_id, user_id, org_id);
@@ -1599,14 +1606,16 @@ CREATE TABLE team_members (
     workspace_id uuid NOT NULL,
     user_id uuid NOT NULL,
     CONSTRAINT team_members_pkey PRIMARY KEY (team_id, user_id, org_id),
-    CONSTRAINT team_members_team_id_workspace_id_org_id_fkey
-        FOREIGN KEY (team_id, workspace_id, org_id)
-        REFERENCES teams (id, workspace_id, org_id) ON DELETE CASCADE,
-    CONSTRAINT team_members_workspace_id_user_id_org_id_fkey
-        FOREIGN KEY (workspace_id, user_id, org_id)
-        REFERENCES workspace_members (workspace_id, user_id, org_id) ON DELETE CASCADE
+    CONSTRAINT team_members_team_org_fkey
+        FOREIGN KEY (org_id, team_id, workspace_id) REFERENCES teams (org_id, id, workspace_id)
+        ON DELETE CASCADE,
+    CONSTRAINT team_members_member_org_fkey
+        FOREIGN KEY (org_id, workspace_id, user_id)
+        REFERENCES workspace_members (org_id, workspace_id, user_id)
+        ON DELETE CASCADE
 );
 CREATE INDEX team_members_user_idx ON team_members (user_id, workspace_id, org_id);
+CREATE INDEX team_members_team_idx ON team_members (team_id, workspace_id, org_id);
 ALTER TABLE team_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE team_members FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON team_members USING (
@@ -1768,10 +1777,8 @@ CREATE TABLE upload_parts (
     part_id text NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     CONSTRAINT upload_parts_pkey PRIMARY KEY (upload_id, number),
-    CONSTRAINT upload_parts_upload_id_fkey
-        FOREIGN KEY (upload_id) REFERENCES uploads (id) ON DELETE CASCADE,
     CONSTRAINT upload_parts_upload_org_fkey
-        FOREIGN KEY (upload_id, org_id) REFERENCES uploads (id, org_id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, upload_id) REFERENCES uploads (org_id, id) ON DELETE CASCADE
 );
 ALTER TABLE upload_parts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE upload_parts FORCE ROW LEVEL SECURITY;
@@ -1837,7 +1844,5 @@ INSERT INTO workspaces (id, settings, created_at, updated_at, org_id, name, is_s
     VALUES ('00000000-0000-7000-8000-00000000a001', '{}', 0, 0,
             '00000000-0000-7000-8000-00000000a000', '', TRUE);
 
-ALTER TABLE organizations ADD CONSTRAINT organizations_default_workspace_id_fkey
-    FOREIGN KEY (default_workspace_id) REFERENCES workspaces (id);
 ALTER TABLE organizations ADD CONSTRAINT organizations_default_workspace_org_fkey
-    FOREIGN KEY (default_workspace_id, id) REFERENCES workspaces (id, org_id);
+    FOREIGN KEY (id, default_workspace_id) REFERENCES workspaces (org_id, id);

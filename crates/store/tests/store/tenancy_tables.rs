@@ -976,14 +976,17 @@ async fn the_store_names_a_role_that_is_past_the_wall() {
     database.remove().await;
 }
 
-/// The foreign keys of the test's schema: the table, the table it refers to, and the
-/// columns of the key in the table, in the key's order.
-async fn foreign_keys(conn: &mut sqlx::PgConnection) -> Vec<(String, String, Vec<String>)> {
+/// The foreign keys of the test's schema: each table, the table it refers to, the key's
+/// columns and the parent's columns they refer to, both in the key's order.
+async fn foreign_keys(
+    conn: &mut sqlx::PgConnection,
+) -> Vec<(String, String, Vec<String>, Vec<String>)> {
     sqlx::query_as(
         "SELECT c.conrelid::regclass::text, c.confrelid::regclass::text, \
-         (SELECT array_agg(a.attname::text ORDER BY k.position) \
-          FROM unnest(c.conkey) WITH ORDINALITY AS k (number, position) \
-          JOIN pg_attribute AS a ON a.attrelid = c.conrelid AND a.attnum = k.number) \
+         ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY AS k (n, at) \
+           JOIN pg_attribute AS a ON a.attrelid = c.conrelid AND a.attnum = k.n ORDER BY k.at), \
+         ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY AS k (n, at) \
+           JOIN pg_attribute AS a ON a.attrelid = c.confrelid AND a.attnum = k.n ORDER BY k.at) \
          FROM pg_constraint AS c \
          WHERE c.contype = 'f' AND c.connamespace = current_schema()::regnamespace \
          ORDER BY 1, 2, 3",
@@ -995,9 +998,11 @@ async fn foreign_keys(conn: &mut sqlx::PgConnection) -> Vec<(String, String, Vec
 
 /// The wall looks at a row's own organization. That the row and what it hangs on are
 /// one organization's is held by keys: wherever a table of an organization refers to
-/// another by a key of one column, a key of that column and the organization refers to
-/// the same row. A table that a later migration adds with the one and without the
-/// other fails this test.
+/// another, its key begins with the row's organization and refers to the parent's, and
+/// no key of the parent's identifier alone stands beside it. A key without the
+/// organization refers to a row of the same board, which another key of the table holds
+/// to the organization: it begins with a column of that key and has more. A table that
+/// a later migration adds with a key that leaves the organization out fails this test.
 #[tokio::test]
 async fn a_row_is_held_to_the_organization_of_what_it_hangs_on() {
     // A category takes a built-in template, which is the system organization's: a
@@ -1012,17 +1017,17 @@ async fn a_row_is_held_to_the_organization_of_what_it_hangs_on() {
     conn.close().await.expect("the connection closes");
     test.teardown().await;
 
-    let mut held = Vec::new();
-    for (table, parent, columns) in &keys {
-        let [column] = columns.as_slice() else {
-            continue;
-        };
-        let of_organizations = |name: &String| ORG_TABLES.contains(&name.as_str());
+    let of_organizations = |name: &str| ORG_TABLES.contains(&name);
+    let mut held = 0;
+    let mut within_a_board = Vec::new();
+    for (table, parent, columns, parent_columns) in &keys {
         // A member of an organization hangs on the organization by its own org_id.
         if !of_organizations(table) || !of_organizations(parent) || parent == "organizations" {
             continue;
         }
-        if NOT_HELD.contains(&(table.as_str(), column.as_str())) {
+        if let [column] = columns.as_slice()
+            && NOT_HELD.contains(&(table.as_str(), column.as_str()))
+        {
             continue;
         }
         // An organization is itself the organization of its default workspace.
@@ -1031,29 +1036,38 @@ async fn a_row_is_held_to_the_organization_of_what_it_hangs_on() {
         } else {
             "org_id"
         };
-        let with_the_organization = vec![column.clone(), organization.to_owned()];
+        let first = columns.first().expect("a key has a column");
+        if first == organization {
+            assert_eq!(
+                parent_columns.first().map(String::as_str),
+                Some("org_id"),
+                "{table} {columns:?} refers to the organization of {parent}"
+            );
+            held += 1;
+            continue;
+        }
+        let first_is_held = keys.iter().any(|(other_table, _, other, _)| {
+            other_table == table
+                && other.first().map(String::as_str) == Some(organization)
+                && other.contains(first)
+        });
         assert!(
-            keys.contains(&(table.clone(), parent.clone(), with_the_organization)),
-            "{table}.{column} refers to {parent} without the organization: {keys:?}"
+            columns.len() > 1 && first_is_held,
+            "{table} {columns:?} refers to {parent} without the organization: {keys:?}"
         );
-        held.push(format!("{table}.{column}"));
+        within_a_board.push(format!("{table} ({})", columns.join(", ")));
     }
     assert_eq!(
-        held,
+        within_a_board,
         [
-            "blocks.container_id",
-            "categories.workspace_id",
-            "category_containers.category_id",
-            "container_members.container_id",
-            "containers.workspace_id",
-            "files.container_id",
-            "organizations.default_workspace_id",
-            "public_links.container_id",
-            "subscriptions.block_id",
-            "upload_parts.upload_id",
-            "workspace_members.workspace_id",
+            "blocks (container_id, parent_id)",
+            "card_assignees (container_id, card_id)"
         ],
-        "the keys that are held to the organization"
+        "the keys that refer to a row of the same board"
+    );
+    assert!(
+        held > 25,
+        "the keys held to the organization are read: {held}"
     );
 }
 
