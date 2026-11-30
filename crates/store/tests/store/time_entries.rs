@@ -818,3 +818,51 @@ async fn a_day_counts_the_part_of_each_entry_that_falls_in_it() {
     );
     test.teardown().await;
 }
+
+/// A running timer whose start a patch moved past now has run no time yet: it meets no
+/// window to come, not even one around its start, where a finished entry of the same
+/// start is listed and counted.
+#[tokio::test]
+async fn a_timer_started_after_now_is_in_no_window_to_come() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "early_bird").await;
+    let now = 1_795_000_000_000_i64;
+    let started_at = now + HOUR;
+    let logged = |note, kind, ended_at| Logged {
+        note,
+        kind,
+        started_at,
+        ended_at,
+        in_the_day: true,
+    };
+    store_logged(
+        &test,
+        &user_id,
+        &[
+            logged("running from later", "study", None),
+            logged("planned", "work", Some(started_at + 500)),
+        ],
+    )
+    .await;
+
+    let window = listed_in(&test, &user_id, Some((started_at, started_at + 1000)), now).await;
+    let listed: Vec<&str> = window
+        .entries
+        .iter()
+        .map(|entry| entry.note.as_str())
+        .collect();
+    assert_eq!(
+        listed,
+        ["planned"],
+        "the finished entry, not the running one"
+    );
+    assert_eq!(window.summary.count, 1, "counted alike");
+    assert_eq!(
+        window.summary.by_kind.work, 500,
+        "the finished entry's time"
+    );
+
+    let whole = listed_in(&test, &user_id, None, now).await;
+    assert_eq!(whole.summary.count, 2, "without a window, both");
+    test.teardown().await;
+}

@@ -899,3 +899,63 @@ async fn assert_patch_and_query_boundaries(
         );
     }
 }
+
+/// A running timer whose start is moved past now meets no window to come, not even one
+/// around its start; a finished entry of the same start is listed and counted there.
+#[tokio::test]
+async fn a_timer_moved_to_start_after_now_is_in_no_window_to_come() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let client = &th.client;
+    let started: StartedTimeEntry = client
+        .post(
+            "/users/me/time/start",
+            &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "study"}),
+        )
+        .await
+        .created_json();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_millis();
+    let later = i64::try_from(now).expect("a time in milliseconds") + 3_600_000;
+    let moved: TimeEntry = client
+        .patch(
+            &format!("/users/me/time/entries/{}", started.entry.id),
+            &json!({"startedAt": later}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(
+        (moved.started_at, moved.ended_at),
+        (later, None),
+        "still running, from later"
+    );
+    let planned: TimeEntry = client
+        .post(
+            "/users/me/time/entries",
+            &json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "work",
+                "startedAt": later, "endedAt": later + 500}),
+        )
+        .await
+        .created_json();
+
+    let window: TimeEntryList = client
+        .get(&format!(
+            "/users/me/time/entries?from={later}&to={}",
+            later + 1000
+        ))
+        .await
+        .ok_json();
+    let listed: Vec<&str> = window
+        .entries
+        .iter()
+        .map(|entry| entry.id.as_str())
+        .collect();
+    assert_eq!(listed, [planned.id.as_str()], "the finished entry alone");
+    assert_eq!(window.summary.count, 1, "counted alike");
+    assert_eq!(
+        window.summary.by_kind.work, 500,
+        "the finished entry's time"
+    );
+    th.teardown().await;
+}
