@@ -222,19 +222,24 @@ impl Collab {
 }
 
 /// Tells the card's listeners and the webhooks that its body changed, in the
-/// background, as a patch of the card does.
+/// background, as a patch of the card does. The card is read as a list reads it: the
+/// summary of the body that was just stored comes from what the store worked out of it
+/// then, and the body, which may be megabytes, is read again only for a webhook.
 async fn announce(app: &App, card_id: &str) {
     let announced = async {
-        let block = app.store().get_block(card_id).await?;
-        let container = app.store().get_container(&block.container_id).await?;
-        Ok::<_, fvoci_store::StoreError>((block, container))
+        let listed = app.store().get_listed_block(card_id).await?;
+        let container = app
+            .store()
+            .get_container(&listed.block.container_id)
+            .await?;
+        Ok::<_, fvoci_store::StoreError>((listed, container))
     };
-    let (block, container) = match announced.await {
+    let (listed, container) = match announced.await {
         Ok(read) => read,
         Err(error) => {
             tracing::error!(%error, card_id, "cannot read a card whose body was written to tell of it");
             return;
         }
     };
-    app.tell(Changes::in_workspace(&container.workspace_id).changed([block]));
+    app.tell(Changes::in_workspace(&container.workspace_id).summarized(listed));
 }

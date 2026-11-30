@@ -247,25 +247,7 @@ impl Store {
                 .fetch_all(sql)
                 .await?
                 .iter()
-                .map(|row| {
-                    let tasks = TaskCount {
-                        total: count_column(row, LISTED_TASKS_TOTAL, "body_tasks_total")?,
-                        done: count_column(row, LISTED_TASKS_DONE, "body_tasks_done")?,
-                    };
-                    let summary = BodySummary {
-                        has_body: row.bool(LISTED_HAS_BODY)?,
-                        tasks,
-                    };
-                    Ok(ListedBlock {
-                        block: block_from_row(row)?,
-                        summary,
-                        last_comment_at: row.int(LISTED_LAST_COMMENT_AT)?,
-                        preview: match previews {
-                            Previews::Without => None,
-                            Previews::With => Some(BodyPreview::from_row(row)?),
-                        },
-                    })
-                })
+                .map(|row| listed_block_from_row(row, previews))
                 .collect()
         })
         .await
@@ -646,6 +628,28 @@ pub(crate) async fn get_blocks(
 }
 
 /// A count the store wrote, read back.
+/// The listed block of a row read with [`LISTED_BLOCK_COLUMNS`], then
+/// [`LAST_COMMENT_AT_COLUMN`] and, with `previews`, [`PREVIEW_COLUMNS`].
+fn listed_block_from_row(row: &Row, previews: Previews) -> Result<ListedBlock, StoreError> {
+    let tasks = TaskCount {
+        total: count_column(row, LISTED_TASKS_TOTAL, "body_tasks_total")?,
+        done: count_column(row, LISTED_TASKS_DONE, "body_tasks_done")?,
+    };
+    let summary = BodySummary {
+        has_body: row.bool(LISTED_HAS_BODY)?,
+        tasks,
+    };
+    Ok(ListedBlock {
+        block: block_from_row(row)?,
+        summary,
+        last_comment_at: row.int(LISTED_LAST_COMMENT_AT)?,
+        preview: match previews {
+            Previews::Without => None,
+            Previews::With => Some(BodyPreview::from_row(row)?),
+        },
+    })
+}
+
 fn count_column(row: &Row, index: usize, column: &'static str) -> Result<u32, StoreError> {
     u32::try_from(row.int(index)?).map_err(|error| StoreError::Corrupt {
         column,
@@ -881,6 +885,7 @@ async fn insert_block_inner(
 }
 
 mod last_comments;
+mod listed;
 mod write;
 use write::{BodyColumns, push_body};
 pub(crate) use write::{insert_block_row, insert_blocks, parents_first, patch_block};

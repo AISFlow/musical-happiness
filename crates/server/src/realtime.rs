@@ -39,8 +39,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use fvoci_model::{
-    Block, BlockType, Category, ClientConfig, Container, ContainerCategoryWebsocketData,
-    ContainerMember, LoginOrigin, Session,
+    Block, BlockType, BodySummary, CardPreview, Category, ClientConfig, Container,
+    ContainerCategoryWebsocketData, ContainerMember, LoginOrigin, Session,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -512,6 +512,39 @@ impl Hub {
     /// ([`Block::clear_references_but`]), as over public HTTP, unless its connection's
     /// user sees the board as its member.
     pub async fn broadcast_block_change(&self, workspace_id: &str, block: &Block) {
+        self.broadcast_block_message(workspace_id, block, || {
+            UpdateBlockMessage::new(workspace_id, block)
+        })
+        .await;
+    }
+
+    /// Tells the same listeners as [`Hub::broadcast_block_change`] of a card, a page or
+    /// an entry whose body was written, read without the body (`block`), with what was
+    /// worked out of the body when it was stored (`summary`, `preview`): the message is
+    /// the one the block with its body makes, and the body, which may be megabytes, is
+    /// neither read nor walked again.
+    pub async fn broadcast_summarized_block_change(
+        &self,
+        workspace_id: &str,
+        block: &Block,
+        summary: BodySummary,
+        preview: CardPreview,
+    ) {
+        self.broadcast_block_message(workspace_id, block, || {
+            UpdateBlockMessage::summarized(workspace_id, block, summary, preview)
+        })
+        .await;
+    }
+
+    /// Sends the message `make` makes of `block` to the listeners of `workspace_id` who
+    /// read its board and to the connections that follow it or its parent; makes none
+    /// when nobody listens.
+    async fn broadcast_block_message<'a>(
+        &self,
+        workspace_id: &str,
+        block: &Block,
+        make: impl FnOnce() -> UpdateBlockMessage<'a>,
+    ) {
         let followers = self.block_followers(block);
         // Most changes happen with nobody listening; do not ask the store then.
         if followers.is_empty() && !self.listeners().by_workspace.contains_key(workspace_id) {
@@ -520,7 +553,7 @@ impl Hub {
         let recipients = self.workspace_listeners(workspace_id);
         // On the heap: a card's message holds a copy of its block, which would make
         // every future that tells of a block the larger.
-        let message = Box::new(UpdateBlockMessage::new(workspace_id, block));
+        let message = Box::new(make());
         self.send(
             &recipients,
             &*message,
