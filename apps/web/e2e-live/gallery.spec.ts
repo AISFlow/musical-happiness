@@ -74,7 +74,6 @@ test('a gallery shows each card’s first picture and the start of its text, rea
           viewType: 'gallery',
           sort: [],
           shownProperties: [],
-          cardOrder: [],
           filter: { operation: 'and', filters: [] },
         },
       },

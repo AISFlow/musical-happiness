@@ -61,8 +61,8 @@ describe('the backend of a public link', () => {
     await backend.attachments('b1', 'c1');
     expect(sent.map((one) => one.url)).toEqual([
       '/api/v1/shared/b1/blocks?type=view&readToken=t',
-      '/api/v1/shared/b1/blocks?parentId=c1&type=comment&page=0&perPage=1000&readToken=t',
-      '/api/v1/shared/b1/blocks?parentId=c1&type=attachment&page=0&perPage=1000&readToken=t',
+      '/api/v1/shared/b1/blocks?parentId=c1&type=comment&page=0&perPage=100&readToken=t',
+      '/api/v1/shared/b1/blocks?parentId=c1&type=attachment&page=0&perPage=100&readToken=t',
     ]);
   });
 
@@ -81,8 +81,8 @@ describe('the backend of a public link', () => {
       updatedAt: id,
     });
     const pages = new Map([
-      [0, Array.from({ length: 1000 }, (_, index) => comment(index))],
-      [1, [comment(1000), comment(1001)]],
+      [0, Array.from({ length: 100 }, (_, index) => comment(index))],
+      [1, [comment(100), comment(101)]],
     ]);
     const asked: string[] = [];
     vi.stubGlobal('fetch', (url: string) => {
@@ -96,12 +96,12 @@ describe('the backend of a public link', () => {
     });
     const comments = await new SharedBackend('', 'b1', 't').comments('b1', 'c1');
     expect(comments.map((one) => one.id)).toEqual(
-      Array.from({ length: 1002 }, (_, index) => `m${index}`),
+      Array.from({ length: 102 }, (_, index) => `m${index}`),
     );
+    // The link gives at most 100 a page: a short page is the last.
     expect(asked.map((url) => new URL(url, 'http://reader').searchParams.get('page'))).toEqual([
       '0',
       '1',
-      '2',
     ]);
   });
 

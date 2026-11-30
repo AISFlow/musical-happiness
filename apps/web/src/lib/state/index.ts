@@ -26,6 +26,8 @@ export {
   type BoardViewWriteResult,
   type CardMovesInput,
   type CardMovesOutput,
+  type CardRevertInput,
+  type CardRevertOutput,
   type ContainerPermissions,
   type ContainerRole,
   type CopiedContainerOutput,

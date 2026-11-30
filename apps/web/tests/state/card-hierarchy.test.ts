@@ -200,6 +200,7 @@ describe('card hierarchy in the memory backend', () => {
       title: 'T',
       icon: '',
       isTemplate: false,
+      order: 'V',
       properties: {},
       body: null,
       hasBody: false,

@@ -79,7 +79,7 @@
   const sorted = $derived(view.fields.sort.length > 0);
   const face = $derived(faceContextOf(board, view));
 
-  const cardOrder = $derived(cards.map((card) => card.id));
+  const shownCardIds = $derived(cards.map((card) => card.id));
   const cardById = $derived(new Map(cards.map((card) => [card.id, card])));
 
   /**
@@ -148,7 +148,7 @@
       drop.shown = target;
     }
     if (cardIds.some((id) => selectedIds.includes(id))) selection.clear();
-    const place = index ?? sortedIndex(cardOrder, target, cardIds[0] ?? '', cardIds);
+    const place = index ?? sortedIndex(shownCardIds, target, cardIds[0] ?? '', cardIds);
     settling = listsAfterDrop(lists, cardIds, columnIdOf(optionId), place);
     try {
       await board.dropCards(drop);
@@ -222,7 +222,7 @@
     placement: () => (sorted ? 'list' : 'free'),
     sortedIndex: (itemId, listId, carried) =>
       sortedIndex(
-        cardOrder,
+        shownCardIds,
         lists.find((list) => list.id === listId)?.items ?? [],
         itemId,
         carried,

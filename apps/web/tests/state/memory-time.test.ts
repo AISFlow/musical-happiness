@@ -31,7 +31,6 @@ async function makeBoard(backend: MemoryBackend, workspaceId: string) {
         collapsedGroups: [],
         shownProperties: [],
         visibleGroups: [],
-        cardOrder: [],
         columnWidths: {},
         columnCalculations: {},
         groupCalculations: {},
