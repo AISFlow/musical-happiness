@@ -2341,12 +2341,15 @@ export interface paths {
          * List the caller's time entries and totals
          * @description Returns one page of the user's own time entries across every organization open to this
          *     session, newest first (`startedAt DESC, id DESC`), together with `summary` totals over
-         *     every matching entry across all pages. Completed entries contribute `endedAt - startedAt`
-         *     to `summary`; a running entry (`endedAt` is `null`) is counted in `summary.count` and
-         *     contributes `0` milliseconds until stopped.
+         *     every matching entry across all pages. A window (`from`, `to`, both inclusive) holds
+         *     every entry that meets it, also one that started before it and ran into it, and a
+         *     completed entry contributes to `summary` the part of `[startedAt, endedAt)` that falls
+         *     in it: a day's total is the time spent in that day, of an entry over midnight too.
+         *     Without a window it contributes `endedAt - startedAt`. A running entry (`endedAt` is
+         *     `null`) is counted in `summary.count` and contributes `0` milliseconds until stopped.
          *
-         *     Optional filters: `from` (`startedAt >= from`), `to` (`startedAt <= to`), `kind`,
-         *     `blockId`, `containerId`, plus standard `page` and `perPage` pagination.
+         *     Optional filters: `from`, `to`, `kind`, `blockId`, `containerId`, plus standard `page`
+         *     and `perPage` pagination.
          */
         get: operations["listTimeEntries"];
         put?: never;
@@ -11485,7 +11488,8 @@ export interface components {
             count: number;
             /**
              * Format: int64
-             * @description Total completed duration in milliseconds (running timers contribute 0 until stopped).
+             * @description Total completed duration in milliseconds, of each entry only the part in the window
+             *     asked for (running timers contribute 0 until stopped).
              */
             totalMs: number;
         };
@@ -15446,9 +15450,9 @@ export interface operations {
     listTimeEntries: {
         parameters: {
             query?: {
-                /** @description Inclusive lower bound on `startedAt`, in milliseconds since the Unix epoch. */
+                /** @description Inclusive start of the window, in milliseconds since the Unix epoch: the entries that started in it, ran into it (`endedAt > from`) or are running are listed, and `summary` counts only their time from `from` on. */
                 from?: number;
-                /** @description Inclusive upper bound on `startedAt`, in milliseconds since the Unix epoch. Must be greater than or equal to `from` when both are given. */
+                /** @description Inclusive end of the window, in milliseconds since the Unix epoch: the entries that started by `to` are listed, and `summary` counts only their time up to `to`. Must be greater than or equal to `from` when both are given. */
                 to?: number;
                 /** @description Narrows the list to entries of this kind: `lecture`, `study`, `work` or `other`. Anything else is 400. */
                 kind?: "lecture" | "study" | "work" | "other";

@@ -626,3 +626,152 @@ async fn erase_user(test: &TestStore, user_id: &str) {
         .expect("finish erasure");
     assert_eq!(end, ErasureEnd::Erased, "account erasure completed");
 }
+
+/// A window (a day) holds every entry that meets it, and its totals are the time spent
+/// in it: an entry that ran over its start or its end counts the part in it, one around
+/// the whole day counts the day, one before or after it is not there, and the running
+/// timer is listed and counted with no time yet. Without a window every entry counts whole.
+#[tokio::test]
+async fn a_day_counts_the_part_of_each_entry_that_falls_in_it() {
+    const HOUR: i64 = 3_600_000;
+    const DAY: i64 = 24 * HOUR;
+    let test = common::setup().await;
+    let user_id = common::user(&test, "night_owl").await;
+    let from = 1_795_000_000_000_i64;
+    let to = from + DAY - 1;
+    let next = to + 1;
+    // (note, kind, started_at, ended_at, in the window)
+    let entries: [(&str, &str, i64, Option<i64>, bool); 8] = [
+        (
+            "over the start",
+            "lecture",
+            from - 3 * HOUR,
+            Some(from + HOUR),
+            true,
+        ),
+        (
+            "inside",
+            "study",
+            from + 2 * HOUR,
+            Some(from + 4 * HOUR),
+            true,
+        ),
+        (
+            "over the end",
+            "work",
+            next - HOUR / 2,
+            Some(next + 2 * HOUR),
+            true,
+        ),
+        (
+            "around the day",
+            "other",
+            from - HOUR,
+            Some(next + HOUR),
+            true,
+        ),
+        (
+            "at the start, of no length",
+            "other",
+            from,
+            Some(from),
+            true,
+        ),
+        (
+            "before",
+            "other",
+            from - 5 * HOUR,
+            Some(from - 4 * HOUR),
+            false,
+        ),
+        ("after", "other", next, Some(next + HOUR), false),
+        ("running", "study", from - 2 * HOUR, None, true),
+    ];
+    let mut values = String::new();
+    for (i, (note, kind, started, ended, _)) in entries.iter().enumerate() {
+        let ended = ended.map_or_else(|| "NULL".to_owned(), |ended| ended.to_string());
+        let _ = write!(
+            values,
+            "{}('{}', '{}', '{user_id}', '{kind}', {started}, {ended}, '{note}', 0, 0)",
+            if i == 0 { "" } else { ", " },
+            new_id(),
+            test.org_id,
+        );
+    }
+    test.execute_unchecked(&format!(
+        "INSERT INTO time_entries (id, org_id, user_id, kind, started_at, ended_at, note, \
+         created_at, updated_at) VALUES {values}"
+    ))
+    .await
+    .expect("the entries are stored");
+    let list = async |filter: TimeEntryFilter<'_>| {
+        test.list_time_entries(
+            password_reader(&user_id),
+            &filter,
+            Paging {
+                page: 0,
+                per_page: std::num::NonZeroU32::new(50).expect("a page size"),
+            },
+        )
+        .await
+        .expect("listed")
+    };
+
+    let day = list(TimeEntryFilter {
+        from: Some(from),
+        to: Some(to),
+        ..TimeEntryFilter::default()
+    })
+    .await;
+    let mut listed: Vec<&str> = day
+        .entries
+        .iter()
+        .map(|entry| entry.note.as_str())
+        .collect();
+    listed.sort_unstable();
+    let mut expected: Vec<&str> = entries
+        .iter()
+        .filter(|entry| entry.4)
+        .map(|entry| entry.0)
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(listed, expected, "the entries that meet the day");
+    assert_eq!(day.summary.count, 6);
+    let totals = &day.summary.by_kind;
+    assert_eq!(
+        (totals.lecture, totals.study, totals.work, totals.other),
+        (HOUR, 2 * HOUR, HOUR / 2, DAY),
+        "the part of each in the day; nothing yet of the running timer"
+    );
+    assert_eq!(day.summary.total_ms, HOUR + 2 * HOUR + HOUR / 2 + DAY);
+
+    // Two days, each counting its own part of the entry over their midnight.
+    let next_day = list(TimeEntryFilter {
+        from: Some(next),
+        to: Some(next + DAY - 1),
+        ..TimeEntryFilter::default()
+    })
+    .await;
+    assert_eq!(
+        next_day.summary.by_kind.work,
+        2 * HOUR,
+        "the rest of the entry over midnight"
+    );
+    assert_eq!(
+        next_day.summary.by_kind.other,
+        HOUR + HOUR,
+        "around, then after"
+    );
+
+    let whole = list(TimeEntryFilter::default()).await;
+    assert_eq!(whole.summary.count, 8);
+    let full: i64 = entries
+        .iter()
+        .filter_map(|(_, _, started, ended, _)| ended.map(|ended| ended - started))
+        .sum();
+    assert_eq!(
+        whole.summary.total_ms, full,
+        "without a window, every entry whole"
+    );
+    test.teardown().await;
+}

@@ -8477,7 +8477,7 @@
             "type": "integer"
           },
           "totalMs": {
-            "description": "Total completed duration in milliseconds (running timers contribute 0 until stopped).",
+            "description": "Total completed duration in milliseconds, of each entry only the part in the window\nasked for (running timers contribute 0 until stopped).",
             "format": "int64",
             "type": "integer"
           }
@@ -14557,11 +14557,11 @@
     },
     "/api/v1/users/me/time/entries": {
       "get": {
-        "description": "Returns one page of the user's own time entries across every organization open to this\nsession, newest first (`startedAt DESC, id DESC`), together with `summary` totals over\nevery matching entry across all pages. Completed entries contribute `endedAt - startedAt`\nto `summary`; a running entry (`endedAt` is `null`) is counted in `summary.count` and\ncontributes `0` milliseconds until stopped.\n\nOptional filters: `from` (`startedAt >= from`), `to` (`startedAt <= to`), `kind`,\n`blockId`, `containerId`, plus standard `page` and `perPage` pagination.",
+        "description": "Returns one page of the user's own time entries across every organization open to this\nsession, newest first (`startedAt DESC, id DESC`), together with `summary` totals over\nevery matching entry across all pages. A window (`from`, `to`, both inclusive) holds\nevery entry that meets it, also one that started before it and ran into it, and a\ncompleted entry contributes to `summary` the part of `[startedAt, endedAt)` that falls\nin it: a day's total is the time spent in that day, of an entry over midnight too.\nWithout a window it contributes `endedAt - startedAt`. A running entry (`endedAt` is\n`null`) is counted in `summary.count` and contributes `0` milliseconds until stopped.\n\nOptional filters: `from`, `to`, `kind`, `blockId`, `containerId`, plus standard `page`\nand `perPage` pagination.",
         "operationId": "listTimeEntries",
         "parameters": [
           {
-            "description": "Inclusive lower bound on `startedAt`, in milliseconds since the Unix epoch.",
+            "description": "Inclusive start of the window, in milliseconds since the Unix epoch: the entries that started in it, ran into it (`endedAt > from`) or are running are listed, and `summary` counts only their time from `from` on.",
             "in": "query",
             "name": "from",
             "required": false,
@@ -14571,7 +14571,7 @@
             }
           },
           {
-            "description": "Inclusive upper bound on `startedAt`, in milliseconds since the Unix epoch. Must be greater than or equal to `from` when both are given.",
+            "description": "Inclusive end of the window, in milliseconds since the Unix epoch: the entries that started by `to` are listed, and `summary` counts only their time up to `to`. Must be greater than or equal to `from` when both are given.",
             "in": "query",
             "name": "to",
             "required": false,

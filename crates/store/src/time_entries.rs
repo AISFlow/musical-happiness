@@ -128,9 +128,12 @@ pub struct NewStoredTimeEntry<'a> {
 /// Filters for [`Store::list_time_entries`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TimeEntryFilter<'a> {
-    /// Inclusive lower bound on `started_at` (epoch ms).
+    /// Inclusive start of the window (epoch ms): an entry is in it if it started in it,
+    /// ran into it (`ended_at > from`) or is running; the summary counts only the part
+    /// of each entry from `from` on.
     pub from: Option<i64>,
-    /// Inclusive upper bound on `started_at` (epoch ms).
+    /// Inclusive end of the window (epoch ms): an entry is in it if it started by `to`;
+    /// the summary counts only the part of each entry up to `to`.
     pub to: Option<i64>,
     /// Optional activity kind filter.
     pub kind: Option<TimeEntryKind>,
@@ -752,8 +755,12 @@ fn push_filter(user_id: &str, open: &[String], filter: &TimeEntryFilter<'_>, sql
         .push(" AND org_id IN (")
         .bind_list(open.iter().map(|org_id| Id(org_id)))
         .push(")");
+    // The entries that meet the window: one that started in it, one that ran into it
+    // from before, and the running one (which runs until now).
     if let Some(from) = filter.from {
-        sql.push_bind(" AND started_at >= ", from);
+        sql.push_bind(" AND (started_at >= ", from)
+            .push_bind(" OR ended_at > ", from)
+            .push(" OR ended_at IS NULL)");
     }
     if let Some(to) = filter.to {
         sql.push_bind(" AND started_at <= ", to);
@@ -776,23 +783,24 @@ async fn read_summary(
     filter: &TimeEntryFilter<'_>,
 ) -> Result<TimeEntrySummary, StoreError> {
     let dialect = scope.dialect();
-    let select = match dialect {
+    let mut sql = scope.sql("SELECT kind, CAST(COUNT(*) AS BIGINT), ");
+    match dialect {
         Dialect::Postgres => {
-            "SELECT kind, CAST(COUNT(*) AS BIGINT), \
-             CAST(LEAST(COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN ended_at - started_at \
-             ELSE 0 END), 0), 9223372036854775807) AS BIGINT) \
-             FROM time_entries WHERE user_id = "
+            sql.push("CAST(LEAST(COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN ");
+            push_ms_in_window(&mut sql, dialect, filter);
+            sql.push(" ELSE 0 END), 0), 9223372036854775807) AS BIGINT)");
         }
+        // SQLite's SUM fails on an overflow: the sum is read in two parts.
         Dialect::Sqlite => {
-            "SELECT kind, CAST(COUNT(*) AS BIGINT), \
-             COALESCE(SUM(CASE WHEN ended_at IS NOT NULL \
-             THEN (ended_at - started_at) / 1000000000 ELSE 0 END), 0), \
-             COALESCE(SUM(CASE WHEN ended_at IS NOT NULL \
-             THEN (ended_at - started_at) % 1000000000 ELSE 0 END), 0) \
-             FROM time_entries WHERE user_id = "
+            sql.push("COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN (");
+            push_ms_in_window(&mut sql, dialect, filter);
+            sql.push(") / 1000000000 ELSE 0 END), 0), ")
+                .push("COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN (");
+            push_ms_in_window(&mut sql, dialect, filter);
+            sql.push(") % 1000000000 ELSE 0 END), 0)");
         }
-    };
-    let mut sql = scope.sql(select);
+    }
+    sql.push(" FROM time_entries WHERE user_id = ");
     push_filter(user_id, open, filter, &mut sql);
     sql.push(" GROUP BY kind");
 
@@ -816,6 +824,30 @@ async fn read_summary(
         by_kind,
         count,
     })
+}
+
+/// Pushes the milliseconds of an ended entry that fall in the filter's window: its
+/// `[started_at, ended_at)` cut to `[from, to + 1)`, and none if they do not meet. A
+/// day's total is so the time spent in that day, of an entry that ran over midnight too.
+fn push_ms_in_window(sql: &mut Sql, dialect: Dialect, filter: &TimeEntryFilter<'_>) {
+    let (greatest, least) = match dialect {
+        Dialect::Postgres => ("GREATEST(", "LEAST("),
+        Dialect::Sqlite => ("MAX(", "MIN("),
+    };
+    sql.push(greatest).push("0, ");
+    match filter.to {
+        Some(to) => sql
+            .push(least)
+            .push_bind("ended_at, ", to.saturating_add(1))
+            .push(")"),
+        None => sql.push("ended_at"),
+    };
+    sql.push(" - ");
+    match filter.from {
+        Some(from) => sql.push(greatest).push_bind("started_at, ", from).push(")"),
+        None => sql.push("started_at"),
+    };
+    sql.push(")");
 }
 
 fn empty_list() -> TimeEntryList {
