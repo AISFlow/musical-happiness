@@ -3,31 +3,35 @@
 -- comes with its indexes, in the order of PostgreSQL's file; then the rows every
 -- database starts with, and the triggers.
 --
--- Identifiers are version 7 UUIDs in their canonical text, 36 characters; times are
--- milliseconds since the Unix epoch. The two files of the baseline make the same
--- tables and indexes, and each table has the same columns, but that PostgreSQL's tables
--- of an organization's rows also have the organization (`org_id`), which their keys
--- hold, and that PostgreSQL has two indexes more: `workspace_members_scope_key`, a key
--- with the organization, and `loose_objects_path_idx`, by the place alone, which
--- SQLite's key of that table is. They differ besides in the column types, in
--- PostgreSQL's wall and in SQLite's triggers that hold one organization.
+-- Every table is STRICT: a column is INTEGER, REAL, TEXT or BLOB, and a value that is
+-- not of its kind is refused, not kept. A truth is an INTEGER that its check holds to 0
+-- or 1; JSON is TEXT. Identifiers are version 7 UUIDs in their canonical text, 36
+-- characters; times are milliseconds since the Unix epoch.
+--
+-- The two files of the baseline make the same tables and indexes, and each table has
+-- the same columns, but that PostgreSQL's tables of an organization's rows also have
+-- the organization (`org_id`), which their keys hold, and that PostgreSQL has two
+-- indexes more: `workspace_members_scope_key`, a key with the organization, and
+-- `loose_objects_path_idx`, by the place alone, which SQLite's key of that table is.
+-- They differ besides in the column types, in PostgreSQL's wall and in SQLite's
+-- triggers that hold one organization.
 --
 -- A migration that has been released is never edited: a change is a new file with the
 -- next number.
 
 CREATE TABLE instance (
-    id SMALLINT NOT NULL PRIMARY KEY CHECK (id = 1),
-    bootstrapped BOOLEAN NOT NULL DEFAULT FALSE
-);
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    bootstrapped INTEGER NOT NULL DEFAULT 0 CHECK (bootstrapped IN (0, 1))
+) STRICT;
 
 CREATE TABLE users (
     id TEXT NOT NULL PRIMARY KEY,
     username TEXT NOT NULL,
     email TEXT NOT NULL,
     password_hash TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
-    is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    is_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_admin IN (0, 1)),
     display_name TEXT NOT NULL DEFAULT '',
     first_name TEXT NOT NULL DEFAULT '',
     last_name TEXT NOT NULL DEFAULT '',
@@ -37,14 +41,14 @@ CREATE TABLE users (
     name_shown TEXT NOT NULL DEFAULT 'custom_name',
     title TEXT NOT NULL DEFAULT '',
     credentials TEXT NOT NULL DEFAULT '',
-    welcomed_at BIGINT,
-    password_locked_at BIGINT NOT NULL DEFAULT 0,
-    deleted_at BIGINT CHECK (deleted_at IS NULL OR deleted_at > 0),
-    delete_after BIGINT NOT NULL DEFAULT 0 CHECK (delete_after = 0 OR (deleted_at IS NOT NULL AND deleted_at > 0)),
-    erase_started_at BIGINT NOT NULL DEFAULT 0 CHECK (erase_started_at = 0 OR (deleted_at IS NOT NULL AND deleted_at > 0)),
-    erased_at BIGINT NOT NULL DEFAULT 0 CHECK (erased_at = 0 OR erase_started_at > 0),
-    email_verified_at BIGINT NOT NULL DEFAULT 0
-);
+    welcomed_at INTEGER,
+    password_locked_at INTEGER NOT NULL DEFAULT 0,
+    deleted_at INTEGER CHECK (deleted_at IS NULL OR deleted_at > 0),
+    delete_after INTEGER NOT NULL DEFAULT 0 CHECK (delete_after = 0 OR (deleted_at IS NOT NULL AND deleted_at > 0)),
+    erase_started_at INTEGER NOT NULL DEFAULT 0 CHECK (erase_started_at = 0 OR (deleted_at IS NOT NULL AND deleted_at > 0)),
+    erased_at INTEGER NOT NULL DEFAULT 0 CHECK (erased_at = 0 OR erase_started_at > 0),
+    email_verified_at INTEGER NOT NULL DEFAULT 0
+) STRICT;
 CREATE UNIQUE INDEX users_email_key ON users (lower(email)) WHERE email <> '';
 CREATE INDEX users_leaving_idx ON users (delete_after)
     WHERE deleted_at IS NOT NULL AND erased_at = 0;
@@ -53,20 +57,20 @@ CREATE UNIQUE INDEX users_username_key ON users (lower(username)) WHERE username
 CREATE TABLE organizations (
     id TEXT NOT NULL PRIMARY KEY,
     name TEXT NOT NULL,
-    is_system BOOLEAN NOT NULL DEFAULT false,
+    is_system INTEGER NOT NULL DEFAULT 0 CHECK (is_system IN (0, 1)),
     default_workspace_id TEXT REFERENCES "workspaces" (id),
-    password_login BOOLEAN NOT NULL DEFAULT true,
+    password_login INTEGER NOT NULL DEFAULT 1 CHECK (password_login IN (0, 1)),
     settings TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
-    public_links BOOLEAN NOT NULL DEFAULT true,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    public_links INTEGER NOT NULL DEFAULT 1 CHECK (public_links IN (0, 1)),
     created_by TEXT REFERENCES users (id) ON DELETE SET NULL,
-    deleted_at BIGINT CHECK (deleted_at IS NULL OR deleted_at > 0),
+    deleted_at INTEGER CHECK (deleted_at IS NULL OR deleted_at > 0),
     kind TEXT NOT NULL DEFAULT 'shared' CHECK (kind IN ('shared', 'personal')),
     owner_id TEXT REFERENCES users (id) CHECK ((kind = 'personal') = (owner_id IS NOT NULL) AND (NOT is_system OR kind = 'shared')),
-    allow_copy_out BOOLEAN NOT NULL DEFAULT TRUE,
-    allow_api_tokens BOOLEAN NOT NULL DEFAULT FALSE
-);
+    allow_copy_out INTEGER NOT NULL DEFAULT 1 CHECK (allow_copy_out IN (0, 1)),
+    allow_api_tokens INTEGER NOT NULL DEFAULT 0 CHECK (allow_api_tokens IN (0, 1))
+) STRICT;
 CREATE INDEX organizations_created_by_idx ON organizations (created_by)
     WHERE created_by IS NOT NULL;
 CREATE INDEX organizations_of_people_idx ON organizations (created_at, id)
@@ -81,15 +85,15 @@ CREATE TABLE workspaces (
     id TEXT NOT NULL PRIMARY KEY,
     settings TEXT NOT NULL,
     modified_by TEXT REFERENCES users (id) ON DELETE SET NULL,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
     org_id TEXT NOT NULL REFERENCES organizations (id),
     name TEXT NOT NULL DEFAULT '',
-    is_system BOOLEAN NOT NULL DEFAULT false,
-    guest_invitations BOOLEAN NOT NULL DEFAULT true,
-    deleted_at BIGINT CHECK (deleted_at IS NULL OR deleted_at > 0),
-    welcomed_at BIGINT CHECK (welcomed_at IS NULL OR welcomed_at > 0)
-);
+    is_system INTEGER NOT NULL DEFAULT 0 CHECK (is_system IN (0, 1)),
+    guest_invitations INTEGER NOT NULL DEFAULT 1 CHECK (guest_invitations IN (0, 1)),
+    deleted_at INTEGER CHECK (deleted_at IS NULL OR deleted_at > 0),
+    welcomed_at INTEGER CHECK (welcomed_at IS NULL OR welcomed_at > 0)
+) STRICT;
 CREATE INDEX workspaces_deleted_idx ON workspaces (deleted_at)
     WHERE deleted_at IS NOT NULL;
 CREATE UNIQUE INDEX workspaces_name_in_use_key ON workspaces (org_id, name)
@@ -106,20 +110,20 @@ CREATE TABLE api_tokens (
     token_prefix TEXT NOT NULL,
     token_hash TEXT NOT NULL,
     scope TEXT NOT NULL CHECK (scope IN ('read', 'write')),
-    allow_personal_space BOOLEAN NOT NULL DEFAULT FALSE,
-    notify_self BOOLEAN NOT NULL DEFAULT TRUE,
+    allow_personal_space INTEGER NOT NULL DEFAULT 0 CHECK (allow_personal_space IN (0, 1)),
+    notify_self INTEGER NOT NULL DEFAULT 1 CHECK (notify_self IN (0, 1)),
     origin_provider_id TEXT,
-    origin_provider_revision BIGINT,
+    origin_provider_revision INTEGER,
     origin_issuer TEXT,
     origin_subject TEXT,
-    last_used_at BIGINT,
+    last_used_at INTEGER,
     last_used_address TEXT,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL CHECK (expires_at > created_at),
-    revoked_at BIGINT,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
+    revoked_at INTEGER,
     CHECK ((origin_provider_id IS NULL) = (origin_provider_revision IS NULL)),
     CHECK ((origin_provider_id IS NULL) = (origin_issuer IS NULL))
-);
+) STRICT;
 CREATE INDEX api_tokens_origin_provider_idx
     ON api_tokens (origin_provider_id) WHERE origin_provider_id IS NOT NULL;
 CREATE UNIQUE INDEX api_tokens_token_hash_key ON api_tokens (token_hash);
@@ -131,7 +135,7 @@ CREATE TABLE api_token_workspaces (
     workspace_id TEXT NOT NULL,
     PRIMARY KEY (token_id, workspace_id),
     FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
-);
+) STRICT;
 CREATE INDEX api_token_workspaces_workspace_idx ON api_token_workspaces (org_id, workspace_id);
 
 CREATE TABLE audit_log (
@@ -154,7 +158,7 @@ CREATE TABLE audit_log (
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated')),
     target_id TEXT NOT NULL,
     subject_id TEXT,
-    created_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
     detail TEXT,
     identity TEXT,
     CHECK ((actor_kind = 'person' AND actor_id IS NOT NULL) OR (actor_kind IN ('server_operator', 'server') AND actor_id IS NULL)),
@@ -169,7 +173,7 @@ CREATE TABLE audit_log (
         'password_reset_link_made', 'password_set_by_operator', 'oidc_former_provider_kept',
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated'))
-);
+) STRICT;
 CREATE INDEX audit_log_actor_identity_idx
     ON audit_log (actor_id) WHERE identity IS NOT NULL;
 CREATE INDEX audit_log_org_idx ON audit_log (org_id, created_at) WHERE workspace_id IS NULL;
@@ -187,20 +191,20 @@ CREATE TABLE containers (
     title TEXT NOT NULL,
     description TEXT NOT NULL,
     icon TEXT NOT NULL,
-    show_description BOOLEAN NOT NULL,
-    is_template BOOLEAN NOT NULL,
-    is_builtin BOOLEAN NOT NULL DEFAULT false,
-    template_version BIGINT NOT NULL DEFAULT 0,
+    show_description INTEGER NOT NULL CHECK (show_description IN (0, 1)),
+    is_template INTEGER NOT NULL CHECK (is_template IN (0, 1)),
+    is_builtin INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1)),
+    template_version INTEGER NOT NULL DEFAULT 0,
     properties TEXT NOT NULL,
     card_properties TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
-    next_card_number BIGINT NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    next_card_number INTEGER NOT NULL DEFAULT 1,
     kind TEXT NOT NULL DEFAULT 'board' CHECK (kind IN ('board', 'wiki', 'diary', 'course')),
     visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('open', 'private')),
     due_date_property_id TEXT,
     done_when TEXT
-);
+) STRICT;
 CREATE INDEX containers_created_by_idx ON containers (created_by);
 CREATE INDEX containers_workspace_id_is_template_idx ON containers (workspace_id, is_template);
 CREATE UNIQUE INDEX containers_workspace_scope_key ON containers (id, workspace_id);
@@ -216,21 +220,21 @@ CREATE TABLE blocks (
     type TEXT NOT NULL,
     title TEXT NOT NULL,
     fields TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
     body TEXT,
-    body_version BIGINT,
+    body_version INTEGER,
     body_text TEXT,
-    body_tasks_total BIGINT NOT NULL DEFAULT 0,
-    body_tasks_done BIGINT NOT NULL DEFAULT 0,
-    number BIGINT,
+    body_tasks_total INTEGER NOT NULL DEFAULT 0,
+    body_tasks_done INTEGER NOT NULL DEFAULT 0,
+    number INTEGER,
     body_first_image TEXT,
     due_at TEXT,
-    due_millis BIGINT,
-    is_done BOOLEAN NOT NULL DEFAULT FALSE,
+    due_millis INTEGER,
+    is_done INTEGER NOT NULL DEFAULT 0 CHECK (is_done IN (0, 1)),
     UNIQUE (container_id, id),
     FOREIGN KEY (container_id, parent_id) REFERENCES blocks (container_id, id)
-);
+) STRICT;
 CREATE UNIQUE INDEX blocks_container_id_number_idx ON blocks (container_id, number);
 CREATE INDEX blocks_container_id_parent_id_idx ON blocks (container_id, parent_id);
 CREATE INDEX blocks_container_titled_updated_at_idx
@@ -248,57 +252,57 @@ CREATE INDEX blocks_parent_type_created_at_idx ON blocks (parent_id, type, creat
 CREATE TABLE body_docs (
     block_id TEXT NOT NULL PRIMARY KEY,
     state BLOB NOT NULL,
-    state_seq BIGINT NOT NULL,
-    log_end BIGINT NOT NULL,
-    projected_seq BIGINT NOT NULL,
+    state_seq INTEGER NOT NULL,
+    log_end INTEGER NOT NULL,
+    projected_seq INTEGER NOT NULL,
     body_digest BLOB NOT NULL,
-    epoch BIGINT NOT NULL,
+    epoch INTEGER NOT NULL,
     last_writer TEXT,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
     agent_token_id TEXT,
     agent_token_name TEXT
-);
+) STRICT;
 
 CREATE TABLE body_links (
     source_id TEXT NOT NULL,
     target_id TEXT NOT NULL,
     container_id TEXT NOT NULL,
     PRIMARY KEY (source_id, target_id)
-);
+) STRICT;
 CREATE INDEX body_links_target_idx ON body_links (target_id);
 
 CREATE TABLE body_updates (
     block_id TEXT NOT NULL REFERENCES body_docs (block_id) ON DELETE CASCADE,
-    seq BIGINT NOT NULL,
+    seq INTEGER NOT NULL,
     bytes BLOB NOT NULL,
     written_by TEXT,
-    written_at BIGINT NOT NULL,
+    written_at INTEGER NOT NULL,
     actor_token_id TEXT,
     PRIMARY KEY (block_id, seq)
-);
+) STRICT;
 
 CREATE TABLE body_version_editors (
     block_id TEXT NOT NULL,
-    version BIGINT NOT NULL,
+    version INTEGER NOT NULL,
     user_id TEXT NOT NULL,
     PRIMARY KEY (block_id, version, user_id)
-);
+) STRICT;
 CREATE INDEX body_version_editors_user_id_idx ON body_version_editors (user_id);
 
 CREATE TABLE body_versions (
     block_id TEXT NOT NULL,
-    version BIGINT NOT NULL,
+    version INTEGER NOT NULL,
     body TEXT,
     body_digest BLOB NOT NULL,
     files TEXT NOT NULL,
-    kept_at BIGINT NOT NULL,
+    kept_at INTEGER NOT NULL,
     body_bytes INTEGER NOT NULL DEFAULT 0 CHECK (body_bytes >= 0),
     cause TEXT NOT NULL DEFAULT 'auto' CHECK (cause IN ('auto', 'manual', 'restored', 'agent')),
     actor_token_id TEXT,
     actor_token_name TEXT,
     PRIMARY KEY (block_id, version)
-);
+) STRICT;
 
 CREATE TABLE card_assignees (
     org_id TEXT NOT NULL DEFAULT '',
@@ -306,7 +310,7 @@ CREATE TABLE card_assignees (
     card_id TEXT NOT NULL REFERENCES blocks (id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     PRIMARY KEY (org_id, card_id, user_id)
-);
+) STRICT;
 CREATE INDEX card_assignees_container_idx
     ON card_assignees (container_id);
 CREATE INDEX card_assignees_user_container_idx
@@ -320,9 +324,9 @@ CREATE TABLE card_due_notices (
     card_id TEXT NOT NULL,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     due_key TEXT NOT NULL,
-    notified_at BIGINT NOT NULL,
+    notified_at INTEGER NOT NULL,
     PRIMARY KEY (org_id, card_id, user_id, due_key)
-);
+) STRICT;
 CREATE INDEX card_due_notices_card_idx
     ON card_due_notices (card_id);
 CREATE INDEX card_due_notices_user_idx
@@ -338,9 +342,9 @@ CREATE TABLE card_events (
     property_id TEXT,
     before_value TEXT,
     after_value TEXT,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL
-);
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
 CREATE INDEX card_events_actor_idx ON card_events (actor_id) WHERE actor_id IS NOT NULL;
 CREATE INDEX card_events_card_idx ON card_events (card_id, updated_at DESC, id DESC);
 
@@ -349,12 +353,12 @@ CREATE TABLE categories (
     name TEXT NOT NULL,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     workspace_id TEXT NOT NULL REFERENCES "workspaces" (id),
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
-    collapsed BOOLEAN NOT NULL DEFAULT false,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    collapsed INTEGER NOT NULL DEFAULT 0 CHECK (collapsed IN (0, 1)),
     type TEXT NOT NULL CHECK (type IN ('system', 'custom')),
-    sort_order BIGINT NOT NULL DEFAULT 0
-);
+    sort_order INTEGER NOT NULL DEFAULT 0
+) STRICT;
 CREATE INDEX categories_user_id_workspace_id_idx ON categories (user_id, workspace_id);
 CREATE INDEX categories_workspace_idx ON categories (workspace_id);
 
@@ -363,24 +367,24 @@ CREATE TABLE category_containers (
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     category_id TEXT NOT NULL REFERENCES categories (id) ON DELETE CASCADE,
     container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
-    sort_order BIGINT NOT NULL DEFAULT 0,
-    hidden BOOLEAN NOT NULL DEFAULT false,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
     UNIQUE (user_id, container_id)
-);
+) STRICT;
 CREATE INDEX category_containers_category_id_idx ON category_containers (category_id);
 CREATE INDEX category_containers_container_id_idx ON category_containers (container_id);
 
 CREATE TABLE comment_versions (
     block_id TEXT NOT NULL,
-    version BIGINT NOT NULL,
+    version INTEGER NOT NULL,
     body TEXT,
     files TEXT NOT NULL,
     written_by TEXT,
-    written_at BIGINT NOT NULL,
+    written_at INTEGER NOT NULL,
     PRIMARY KEY (block_id, version)
-);
+) STRICT;
 CREATE INDEX comment_versions_written_by_idx ON comment_versions (written_by);
 
 CREATE TABLE container_members (
@@ -388,7 +392,7 @@ CREATE TABLE container_members (
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('admin', 'editor', 'commenter', 'viewer')),
     PRIMARY KEY (container_id, user_id)
-);
+) STRICT;
 CREATE INDEX container_members_user_id_idx ON container_members (user_id);
 
 CREATE TABLE teams (
@@ -401,7 +405,7 @@ CREATE TABLE teams (
     UNIQUE (id, workspace_id, org_id),
     UNIQUE (workspace_id, name_key, org_id),
     FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
-);
+) STRICT;
 CREATE INDEX teams_org_idx ON teams (org_id);
 
 CREATE TABLE container_teams (
@@ -413,7 +417,7 @@ CREATE TABLE container_teams (
     PRIMARY KEY (container_id, team_id, org_id),
     FOREIGN KEY (container_id, workspace_id) REFERENCES containers (id, workspace_id) ON DELETE CASCADE,
     FOREIGN KEY (org_id, team_id, workspace_id) REFERENCES teams (org_id, id, workspace_id) ON DELETE CASCADE
-);
+) STRICT;
 CREATE INDEX container_teams_team_idx ON container_teams (team_id, org_id);
 
 CREATE TABLE course_exams (
@@ -424,14 +428,14 @@ CREATE TABLE course_exams (
     exam_date TEXT,
     max_score REAL NOT NULL CHECK (max_score > 0 AND max_score <= 1000000000),
     description TEXT NOT NULL DEFAULT '',
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
-    results_published_at BIGINT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    results_published_at INTEGER,
     published_average_score REAL,
-    published_score_bucket BIGINT,
-    published_submission_count BIGINT,
+    published_score_bucket INTEGER,
+    published_submission_count INTEGER,
     PRIMARY KEY (org_id, id)
-);
+) STRICT;
 CREATE INDEX course_exams_container_idx
     ON course_exams (org_id, container_id, exam_date, created_at, id);
 
@@ -440,17 +444,17 @@ CREATE TABLE course_meetings (
     org_id TEXT NOT NULL DEFAULT '',
     container_id TEXT NOT NULL,
     title TEXT NOT NULL,
-    starts_at BIGINT NOT NULL,
+    starts_at INTEGER NOT NULL,
     location TEXT NOT NULL DEFAULT '',
     unit_ids TEXT NOT NULL DEFAULT '[]',
     presenter_id TEXT,
     host_id TEXT,
     notes TEXT NOT NULL DEFAULT '',
-    notified_at BIGINT,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
+    notified_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
     PRIMARY KEY (org_id, id)
-);
+) STRICT;
 CREATE INDEX course_meetings_container_idx
     ON course_meetings (org_id, container_id, starts_at, id);
 CREATE INDEX course_meetings_upcoming_idx
@@ -464,18 +468,18 @@ CREATE TABLE course_schedules (
     updated_at INTEGER NOT NULL,
     org_id TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (container_id, org_id)
-);
+) STRICT;
 
 CREATE TABLE deleted_blocks (
     id TEXT NOT NULL PRIMARY KEY,
     container_id TEXT NOT NULL,
     parent_id TEXT,
-    deleted_at BIGINT NOT NULL,
+    deleted_at INTEGER NOT NULL,
     deleted_by TEXT,
     deletion_id TEXT NOT NULL,
     block TEXT NOT NULL,
     block_type TEXT NOT NULL DEFAULT ''
-);
+) STRICT;
 CREATE INDEX deleted_blocks_container_deleted_at_idx
     ON deleted_blocks (container_id, deleted_at DESC, id);
 CREATE INDEX deleted_blocks_container_type_deleted_at_idx
@@ -486,7 +490,7 @@ CREATE INDEX deleted_blocks_deletion_id_idx ON deleted_blocks (deletion_id);
 CREATE TABLE deleted_containers (
     id TEXT NOT NULL PRIMARY KEY,
     workspace_id TEXT NOT NULL,
-    deleted_at BIGINT NOT NULL,
+    deleted_at INTEGER NOT NULL,
     deleted_by TEXT,
     deletion_id TEXT NOT NULL,
     container TEXT NOT NULL,
@@ -494,8 +498,8 @@ CREATE TABLE deleted_containers (
     files TEXT NOT NULL,
     places TEXT NOT NULL DEFAULT '[]',
     team_roles TEXT NOT NULL DEFAULT '[]',
-    next_card_number BIGINT NOT NULL DEFAULT 1
-);
+    next_card_number INTEGER NOT NULL DEFAULT 1
+) STRICT;
 CREATE INDEX deleted_containers_deleted_at_idx ON deleted_containers (deleted_at);
 CREATE INDEX deleted_containers_workspace_id_idx ON deleted_containers (workspace_id, deleted_at);
 
@@ -506,18 +510,18 @@ CREATE TABLE diary_days (
     entry_id TEXT NOT NULL UNIQUE REFERENCES blocks (id) ON DELETE CASCADE,
     mood TEXT,
     PRIMARY KEY (container_id, day)
-);
+) STRICT;
 CREATE INDEX diary_days_month_day_idx ON diary_days (container_id, month_day);
 
 CREATE TABLE email_changes (
     user_id TEXT PRIMARY KEY NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     new_email TEXT NOT NULL,
     token_hash TEXT,
-    token_expires_at BIGINT,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL,
+    token_expires_at INTEGER,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
     CHECK ((token_hash IS NULL) = (token_expires_at IS NULL))
-);
+) STRICT;
 CREATE INDEX email_changes_expires_at_idx ON email_changes (expires_at);
 CREATE UNIQUE INDEX email_changes_token_hash_key ON email_changes (token_hash);
 
@@ -525,9 +529,9 @@ CREATE TABLE email_reverts (
     token_hash TEXT PRIMARY KEY NOT NULL,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     email TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL
-);
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) STRICT;
 CREATE INDEX email_reverts_email_idx ON email_reverts (lower(email));
 CREATE INDEX email_reverts_expires_at_idx ON email_reverts (expires_at);
 CREATE INDEX email_reverts_user_id_idx ON email_reverts (user_id, created_at);
@@ -539,9 +543,9 @@ CREATE TABLE exam_scores (
     user_id TEXT NOT NULL,
     score REAL NOT NULL CHECK (score >= 0 AND score <= 1000000000),
     note TEXT NOT NULL DEFAULT '',
-    updated_at BIGINT NOT NULL,
+    updated_at INTEGER NOT NULL,
     PRIMARY KEY (exam_id, org_id, user_id)
-);
+) STRICT;
 CREATE INDEX exam_scores_container_user_idx
     ON exam_scores (org_id, container_id, user_id);
 CREATE INDEX exam_scores_user_idx
@@ -552,10 +556,10 @@ CREATE TABLE favorites (
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     target_id TEXT NOT NULL,
     target_kind TEXT NOT NULL CHECK (target_kind IN ('container', 'card', 'page', 'unit')),
-    sort_order BIGINT NOT NULL DEFAULT 0,
-    created_at BIGINT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, target_id)
-);
+) STRICT;
 CREATE INDEX favorites_target_idx ON favorites (target_id);
 CREATE INDEX favorites_user_workspace_idx ON favorites (user_id, workspace_id, sort_order);
 CREATE INDEX favorites_workspace_idx ON favorites (workspace_id);
@@ -565,19 +569,19 @@ CREATE TABLE file_refs (
     container_id TEXT NOT NULL,
     name TEXT NOT NULL,
     PRIMARY KEY (block_id, name)
-);
+) STRICT;
 CREATE INDEX file_refs_container_id_name_idx ON file_refs (container_id, name);
 
 CREATE TABLE file_versions (
     file_id TEXT NOT NULL,
-    version BIGINT NOT NULL,
+    version INTEGER NOT NULL,
     path TEXT NOT NULL,
-    size BIGINT NOT NULL,
-    created_at BIGINT NOT NULL,
+    size INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
     created_by TEXT,
-    restored_from BIGINT,
+    restored_from INTEGER,
     PRIMARY KEY (file_id, version)
-);
+) STRICT;
 CREATE INDEX file_versions_created_by_idx ON file_versions (created_by);
 CREATE INDEX file_versions_path_idx ON file_versions (path);
 
@@ -587,14 +591,14 @@ CREATE TABLE files (
     name TEXT NOT NULL,
     original_name TEXT NOT NULL,
     extension TEXT NOT NULL,
-    size BIGINT NOT NULL,
+    size INTEGER NOT NULL,
     path TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    unreferenced_at BIGINT,
-    version BIGINT NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    unreferenced_at INTEGER,
+    version INTEGER NOT NULL DEFAULT 1,
     created_by TEXT,
     UNIQUE (container_id, name)
-);
+) STRICT;
 CREATE INDEX files_created_by_idx ON files (created_by);
 CREATE INDEX files_path_idx ON files (path);
 CREATE INDEX files_unreferenced_at_idx ON files (unreferenced_at);
@@ -608,16 +612,16 @@ CREATE TABLE invitations (
     container_role TEXT CHECK (container_role IN ('viewer', 'commenter', 'editor')),
     token_hash TEXT NOT NULL,
     created_by TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL,
-    max_uses BIGINT CHECK (max_uses > 0),
-    uses BIGINT NOT NULL DEFAULT 0,
-    revoked_at BIGINT NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    max_uses INTEGER CHECK (max_uses > 0),
+    uses INTEGER NOT NULL DEFAULT 0,
+    revoked_at INTEGER NOT NULL DEFAULT 0,
     parent_id TEXT REFERENCES invitations (id) ON DELETE CASCADE,
     recipient TEXT,
     CHECK ((role = 'guest') = (container_id IS NOT NULL)),
     CHECK ((role = 'guest') = (container_role IS NOT NULL))
-);
+) STRICT;
 CREATE INDEX invitations_created_by_idx ON invitations (created_by);
 CREATE INDEX invitations_parent_id_idx ON invitations (parent_id) WHERE parent_id IS NOT NULL;
 CREATE UNIQUE INDEX invitations_token_hash_key ON invitations (token_hash);
@@ -629,12 +633,12 @@ CREATE INDEX invitations_org_idx ON invitations (org_id);
 CREATE TABLE loose_objects (
     path TEXT NOT NULL PRIMARY KEY,
     state TEXT NOT NULL CHECK (state IN ('writing', 'doomed')),
-    created_at BIGINT NOT NULL,
-    retry_at BIGINT NOT NULL,
-    attempts BIGINT NOT NULL DEFAULT 0,
-    last_attempt_at BIGINT NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    retry_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at INTEGER NOT NULL DEFAULT 0,
     last_error TEXT NOT NULL DEFAULT ''
-);
+) STRICT;
 CREATE INDEX loose_objects_state_retry_at_idx ON loose_objects (state, retry_at);
 
 CREATE TABLE meeting_attendance (
@@ -642,9 +646,9 @@ CREATE TABLE meeting_attendance (
     org_id TEXT NOT NULL DEFAULT '',
     user_id TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('present', 'late', 'absent', 'excused')),
-    updated_at BIGINT NOT NULL,
+    updated_at INTEGER NOT NULL,
     PRIMARY KEY (meeting_id, org_id, user_id)
-);
+) STRICT;
 CREATE INDEX meeting_attendance_meeting_idx
     ON meeting_attendance (org_id, meeting_id);
 CREATE INDEX meeting_attendance_user_idx
@@ -658,12 +662,12 @@ CREATE TABLE notification_outbox (
     block_id TEXT NOT NULL,
     container_id TEXT NOT NULL,
     actor_id TEXT,
-    seq BIGINT NOT NULL,
-    due_at BIGINT NOT NULL,
-    attempts BIGINT NOT NULL DEFAULT 0,
+    seq INTEGER NOT NULL,
+    due_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
     actor_token_name TEXT,
     PRIMARY KEY (org_id, recipient_id, kind, source_id)
-);
+) STRICT;
 CREATE INDEX notification_outbox_block_idx ON notification_outbox (block_id);
 CREATE INDEX notification_outbox_container_idx ON notification_outbox (container_id);
 CREATE INDEX notification_outbox_due_at_idx ON notification_outbox (due_at);
@@ -676,18 +680,18 @@ CREATE TABLE notifications (
     block_id TEXT NOT NULL,
     container_id TEXT NOT NULL,
     actor_id TEXT,
-    created_at BIGINT NOT NULL,
-    read_at BIGINT NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    read_at INTEGER NOT NULL DEFAULT 0,
     made_by TEXT,
-    updated_at BIGINT NOT NULL DEFAULT 0,
-    times BIGINT NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    times INTEGER NOT NULL DEFAULT 1,
     doers TEXT NOT NULL DEFAULT '[]',
     counted TEXT NOT NULL DEFAULT '[]',
     kind TEXT NOT NULL DEFAULT 'mention' CHECK (kind IN ('mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon', 'added_to_container')),
     actor_token_name TEXT,
-    archived_at BIGINT NOT NULL DEFAULT 0,
+    archived_at INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (org_id, id)
-);
+) STRICT;
 CREATE INDEX notifications_block_idx ON notifications (block_id);
 CREATE INDEX notifications_container_idx ON notifications (container_id);
 CREATE INDEX notifications_id_idx ON notifications (id);
@@ -704,9 +708,9 @@ CREATE TABLE oidc_former_providers (
     issuer TEXT NOT NULL,
     client_id TEXT NOT NULL,
     client_secret TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL
-);
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) STRICT;
 CREATE INDEX oidc_former_providers_expires_at_idx ON oidc_former_providers (expires_at);
 
 CREATE TABLE oidc_providers (
@@ -715,29 +719,29 @@ CREATE TABLE oidc_providers (
     issuer TEXT NOT NULL,
     client_id TEXT NOT NULL,
     client_secret TEXT NOT NULL,
-    auto_join BOOLEAN NOT NULL DEFAULT true,
-    enabled BOOLEAN NOT NULL DEFAULT true,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
-    sso_required BOOLEAN NOT NULL DEFAULT false,
-    revision BIGINT NOT NULL DEFAULT 1
-);
+    auto_join INTEGER NOT NULL DEFAULT 1 CHECK (auto_join IN (0, 1)),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    sso_required INTEGER NOT NULL DEFAULT 0 CHECK (sso_required IN (0, 1)),
+    revision INTEGER NOT NULL DEFAULT 1
+) STRICT;
 CREATE UNIQUE INDEX oidc_providers_org_id_key ON oidc_providers (org_id);
 
 CREATE TABLE oidc_held_sign_ins (
     held_hash TEXT NOT NULL PRIMARY KEY,
     org_id TEXT NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     provider_id TEXT NOT NULL REFERENCES oidc_providers (id) ON DELETE CASCADE,
-    revision BIGINT NOT NULL,
+    revision INTEGER NOT NULL,
     issuer TEXT NOT NULL,
     subject TEXT NOT NULL,
     email TEXT NOT NULL,
-    email_unverified BOOLEAN NOT NULL,
+    email_unverified INTEGER NOT NULL CHECK (email_unverified IN (0, 1)),
     name TEXT NOT NULL,
     preferred_username TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL
-);
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+) STRICT;
 CREATE INDEX oidc_held_sign_ins_expires_at_idx ON oidc_held_sign_ins (expires_at);
 CREATE INDEX oidc_held_sign_ins_org_idx ON oidc_held_sign_ins (org_id);
 CREATE INDEX oidc_held_sign_ins_provider_idx ON oidc_held_sign_ins (provider_id);
@@ -749,13 +753,13 @@ CREATE TABLE oidc_login_flows (
     pkce_verifier TEXT NOT NULL,
     org_id TEXT NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     provider_id TEXT NOT NULL REFERENCES oidc_providers (id) ON DELETE CASCADE,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
     link_session_id TEXT,
-    pending_at BIGINT,
+    pending_at INTEGER,
     pending_by TEXT,
     held_hash TEXT
-);
+) STRICT;
 CREATE INDEX oidc_login_flows_expires_at_idx ON oidc_login_flows (expires_at);
 CREATE INDEX oidc_login_flows_org_idx ON oidc_login_flows (org_id);
 CREATE INDEX oidc_login_flows_provider_idx ON oidc_login_flows (provider_id);
@@ -766,46 +770,46 @@ CREATE TABLE oidc_pending_providers (
     issuer TEXT NOT NULL,
     client_id TEXT NOT NULL,
     client_secret TEXT NOT NULL,
-    created_at BIGINT NOT NULL
-);
+    created_at INTEGER NOT NULL
+) STRICT;
 CREATE INDEX oidc_pending_providers_provider_idx ON oidc_pending_providers (provider_id);
 
 CREATE TABLE org_ai_settings (
     org_id TEXT NOT NULL PRIMARY KEY REFERENCES organizations (id) ON DELETE CASCADE,
-    enabled BOOLEAN NOT NULL DEFAULT false,
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
     provider TEXT NOT NULL DEFAULT 'anthropic' CHECK (provider IN ('anthropic')),
     model TEXT NOT NULL DEFAULT '',
     api_key_sealed TEXT,
     key_hint TEXT NOT NULL DEFAULT '',
-    updated_at BIGINT NOT NULL,
+    updated_at INTEGER NOT NULL,
     updated_by TEXT REFERENCES users (id) ON DELETE SET NULL
-);
+) STRICT;
 CREATE INDEX org_ai_settings_updated_by_idx ON org_ai_settings (updated_by) WHERE updated_by IS NOT NULL;
 
 CREATE TABLE organization_members (
     org_id TEXT NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
-    created_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
     PRIMARY KEY (org_id, user_id)
-);
+) STRICT;
 CREATE INDEX organization_members_user_id_idx ON organization_members (user_id);
 
 CREATE TABLE password_resets (
     token_hash TEXT PRIMARY KEY NOT NULL,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    expires_at BIGINT NOT NULL
-);
+    expires_at INTEGER NOT NULL
+) STRICT;
 CREATE INDEX password_resets_expires_at_idx ON password_resets (expires_at);
 CREATE INDEX password_resets_user_id_idx ON password_resets (user_id);
 
 CREATE TABLE public_links (
     container_id TEXT NOT NULL PRIMARY KEY REFERENCES containers (id) ON DELETE CASCADE,
-    enabled BOOLEAN NOT NULL,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
     token TEXT UNIQUE,
     modified_by TEXT REFERENCES users (id) ON DELETE SET NULL,
-    updated_at BIGINT NOT NULL
-);
+    updated_at INTEGER NOT NULL
+) STRICT;
 CREATE INDEX public_links_modified_by_idx ON public_links (modified_by)
     WHERE modified_by IS NOT NULL;
 
@@ -813,44 +817,44 @@ CREATE TABLE reactions (
     block_id TEXT NOT NULL REFERENCES blocks (id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     emoji TEXT NOT NULL CHECK (length(emoji) BETWEEN 1 AND 16),
-    created_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
     PRIMARY KEY (block_id, user_id, emoji)
-);
+) STRICT;
 CREATE INDEX reactions_user_id_idx ON reactions (user_id);
 
 CREATE TABLE search_index_state (
-    id SMALLINT NOT NULL PRIMARY KEY CHECK (id = 1),
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
     name TEXT NOT NULL,
     uuid TEXT NOT NULL,
-    version BIGINT NOT NULL
-);
+    version INTEGER NOT NULL
+) STRICT;
 
 CREATE TABLE search_outbox (
     scope TEXT NOT NULL CHECK (scope IN ('block', 'container')),
     id TEXT NOT NULL,
     org_id TEXT NOT NULL,
-    seq BIGINT NOT NULL,
-    due_at BIGINT NOT NULL,
-    attempts BIGINT NOT NULL DEFAULT 0,
+    seq INTEGER NOT NULL,
+    due_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (org_id, scope, id)
-);
+) STRICT;
 CREATE INDEX search_outbox_due_at_idx ON search_outbox (due_at);
 
 CREATE TABLE sessions (
     id TEXT NOT NULL PRIMARY KEY,
     token_hash TEXT NOT NULL,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    created_at BIGINT NOT NULL,
-    last_used_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
     user_agent TEXT NOT NULL,
     login_provider_id TEXT,
     login_org_id TEXT,
     login_issuer TEXT,
-    login_revision BIGINT,
+    login_revision INTEGER,
     login_subject TEXT,
-    password_confirmed_at BIGINT NOT NULL DEFAULT 0
-);
+    password_confirmed_at INTEGER NOT NULL DEFAULT 0
+) STRICT;
 CREATE INDEX sessions_login_origin_idx ON sessions (login_org_id, login_issuer)
     WHERE login_issuer IS NOT NULL;
 CREATE UNIQUE INDEX sessions_token_hash_key ON sessions (token_hash);
@@ -867,14 +871,14 @@ CREATE TABLE signups (
     invitation_id TEXT REFERENCES invitations (id) ON DELETE CASCADE,
     invitation_org_id TEXT,
     token_hash TEXT,
-    token_expires_at BIGINT,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL,
+    token_expires_at INTEGER,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
     browser_hash TEXT,
     CHECK ((organization_name IS NULL) <> (invitation_id IS NULL)),
     CHECK ((invitation_id IS NULL) = (invitation_org_id IS NULL)),
     CHECK ((token_hash IS NULL) = (token_expires_at IS NULL))
-);
+) STRICT;
 CREATE UNIQUE INDEX signups_browser_hash_key ON signups (browser_hash);
 CREATE UNIQUE INDEX signups_email_key ON signups (lower(email));
 CREATE INDEX signups_expires_at_idx ON signups (expires_at);
@@ -887,22 +891,22 @@ CREATE TABLE subscriptions (
     block_type TEXT NOT NULL,
     block_id TEXT NOT NULL REFERENCES blocks (id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    notified_at BIGINT NOT NULL DEFAULT 0,
-    created_at BIGINT NOT NULL,
+    notified_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
     PRIMARY KEY (block_id, user_id)
-);
+) STRICT;
 CREATE INDEX subscriptions_user_id_idx ON subscriptions (user_id);
 
 CREATE TABLE workspace_members (
     workspace_id TEXT NOT NULL REFERENCES "workspaces" (id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('admin', 'member', 'guest')),
-    via_org_admin BOOLEAN NOT NULL DEFAULT false,
+    via_org_admin INTEGER NOT NULL DEFAULT 0 CHECK (via_org_admin IN (0, 1)),
     prior_role TEXT CHECK (prior_role IN ('admin', 'member', 'guest')),
-    created_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
     prior_container_roles TEXT,
     PRIMARY KEY (workspace_id, user_id)
-);
+) STRICT;
 CREATE INDEX workspace_members_user_id_idx ON workspace_members (user_id);
 
 CREATE TABLE team_members (
@@ -913,7 +917,7 @@ CREATE TABLE team_members (
     PRIMARY KEY (team_id, user_id, org_id),
     FOREIGN KEY (org_id, team_id, workspace_id) REFERENCES teams (org_id, id, workspace_id) ON DELETE CASCADE,
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspace_members (workspace_id, user_id) ON DELETE CASCADE
-);
+) STRICT;
 CREATE INDEX team_members_user_idx ON team_members (user_id, workspace_id, org_id);
 CREATE INDEX team_members_team_idx ON team_members (team_id, workspace_id, org_id);
 
@@ -927,13 +931,13 @@ CREATE TABLE time_entries (
     target_kind TEXT CHECK (target_kind IS NULL OR target_kind IN ('card', 'unit', 'board', 'course')),
     target_title TEXT,
     kind TEXT NOT NULL CHECK (kind IN ('lecture', 'study', 'work', 'other')),
-    started_at BIGINT NOT NULL,
-    ended_at BIGINT,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
     note TEXT NOT NULL DEFAULT '',
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
     CHECK (ended_at IS NULL OR ended_at >= started_at)
-);
+) STRICT;
 CREATE UNIQUE INDEX time_entries_one_active_per_user
     ON time_entries (user_id)
     WHERE ended_at IS NULL;
@@ -956,9 +960,9 @@ CREATE TABLE unit_notes (
     user_id TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('question', 'mistake', 'review')),
     content TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL
-);
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
 CREATE INDEX unit_notes_container_user_unit_created_idx
     ON unit_notes (org_id, container_id, user_id, unit_id, created_at DESC);
 CREATE INDEX unit_notes_user_idx
@@ -974,7 +978,7 @@ CREATE TABLE unit_progress (
     updated_at INTEGER NOT NULL,
     org_id TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (unit_id, user_id)
-);
+) STRICT;
 CREATE INDEX unit_progress_container_completed_idx
     ON unit_progress (container_id, completed_at);
 CREATE INDEX unit_progress_container_user_idx
@@ -989,12 +993,12 @@ CREATE TABLE unit_reviews (
     container_id TEXT NOT NULL,
     user_id TEXT NOT NULL,
     scheduled_date TEXT NOT NULL,
-    completed_at BIGINT,
+    completed_at INTEGER,
     interval_days INTEGER NOT NULL CHECK (interval_days >= 1 AND interval_days <= 3650),
-    notified_at BIGINT,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL
-);
+    notified_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
 CREATE INDEX unit_reviews_container_user_unit_idx
     ON unit_reviews (org_id, container_id, user_id, unit_id);
 CREATE INDEX unit_reviews_due_notify_idx
@@ -1010,43 +1014,43 @@ CREATE TABLE uploads (
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     container_id TEXT NOT NULL,
     name TEXT NOT NULL,
-    size BIGINT NOT NULL,
+    size INTEGER NOT NULL,
     content_type TEXT NOT NULL,
-    part_size BIGINT NOT NULL,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL,
-    closed_at BIGINT NOT NULL,
+    part_size INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    closed_at INTEGER NOT NULL,
     multipart_id TEXT NOT NULL,
     path TEXT NOT NULL DEFAULT '',
     purpose TEXT NOT NULL DEFAULT 'file'
-);
+) STRICT;
 CREATE INDEX uploads_expires_at_idx ON uploads (expires_at);
 CREATE INDEX uploads_path_idx ON uploads (path);
 CREATE INDEX uploads_user_id_idx ON uploads (user_id);
 
 CREATE TABLE upload_parts (
     upload_id TEXT NOT NULL REFERENCES uploads (id) ON DELETE CASCADE,
-    number BIGINT NOT NULL,
-    size BIGINT NOT NULL,
+    number INTEGER NOT NULL,
+    size INTEGER NOT NULL,
     part_id TEXT NOT NULL,
     PRIMARY KEY (upload_id, number)
-);
+) STRICT;
 
 CREATE TABLE user_client_state (
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     key TEXT NOT NULL,
     value TEXT NOT NULL,
     PRIMARY KEY (user_id, key)
-);
+) STRICT;
 
 CREATE TABLE user_identities (
     issuer TEXT NOT NULL,
     subject TEXT NOT NULL,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
     email TEXT NOT NULL,
-    created_at BIGINT NOT NULL,
+    created_at INTEGER NOT NULL,
     PRIMARY KEY (issuer, subject)
-);
+) STRICT;
 CREATE INDEX user_identities_user_id_idx ON user_identities (user_id);
 
 CREATE TABLE user_settings (
@@ -1055,17 +1059,17 @@ CREATE TABLE user_settings (
     theme TEXT NOT NULL DEFAULT 'auto' CHECK (theme IN ('auto', 'light', 'dark')),
     density TEXT NOT NULL DEFAULT 'auto' CHECK (density IN ('auto', 'compact', 'comfortable')),
     card_open TEXT NOT NULL DEFAULT 'center' CHECK (card_open IN ('center', 'side', 'full')),
-    haptics BOOLEAN NOT NULL DEFAULT TRUE,
+    haptics INTEGER NOT NULL DEFAULT 1 CHECK (haptics IN (0, 1)),
     week_start TEXT NOT NULL DEFAULT 'auto' CHECK (week_start IN ('auto', 'sunday', 'monday', 'saturday')),
     hour_cycle TEXT NOT NULL DEFAULT 'auto' CHECK (hour_cycle IN ('auto', 'h12', 'h23')),
     time_zone TEXT NOT NULL DEFAULT 'auto',
-    notify_mentions BOOLEAN NOT NULL DEFAULT TRUE,
-    notify_assignments BOOLEAN NOT NULL DEFAULT TRUE,
-    notify_comments BOOLEAN NOT NULL DEFAULT TRUE,
-    notify_reviews BOOLEAN NOT NULL DEFAULT TRUE,
-    notify_meetings BOOLEAN NOT NULL DEFAULT TRUE,
-    notify_due BOOLEAN NOT NULL DEFAULT TRUE
-);
+    notify_mentions INTEGER NOT NULL DEFAULT 1 CHECK (notify_mentions IN (0, 1)),
+    notify_assignments INTEGER NOT NULL DEFAULT 1 CHECK (notify_assignments IN (0, 1)),
+    notify_comments INTEGER NOT NULL DEFAULT 1 CHECK (notify_comments IN (0, 1)),
+    notify_reviews INTEGER NOT NULL DEFAULT 1 CHECK (notify_reviews IN (0, 1)),
+    notify_meetings INTEGER NOT NULL DEFAULT 1 CHECK (notify_meetings IN (0, 1)),
+    notify_due INTEGER NOT NULL DEFAULT 1 CHECK (notify_due IN (0, 1))
+) STRICT;
 
 INSERT INTO instance (id, bootstrapped) VALUES (1, FALSE);
 INSERT INTO organizations (id, name, is_system, settings, created_at, updated_at)

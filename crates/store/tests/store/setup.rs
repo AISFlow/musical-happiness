@@ -538,7 +538,7 @@ fn shape_of(schema: &str) -> Shape {
         }
         if let Some(columns) = table.as_ref().and_then(|name| shape.tables.get_mut(name))
             && let Some(column) = entry_of_a_table(line).and_then(|entry| words(entry).next())
-            && !["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"].contains(&column)
+            && !NOT_COLUMNS.contains(&column)
         {
             columns.insert(column.to_owned());
         }
@@ -605,23 +605,88 @@ fn the_two_baselines_make_the_same_tables_columns_and_indexes() {
 /// The types of the columns of a schema file, in lowercase: the word after the name of
 /// each column of a `CREATE TABLE`.
 fn column_types(schema: &str) -> BTreeSet<String> {
-    let mut types = BTreeSet::new();
-    let mut in_table = false;
+    columns_of(schema)
+        .values()
+        .filter_map(|entry| words(entry).nth(1))
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+/// The first words of the entries of a `CREATE TABLE` that are no column.
+const NOT_COLUMNS: [&str; 5] = ["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"];
+
+/// The columns of the tables of a schema file, by table and name, each with its text:
+/// its line, and the lines it goes on over joined to it.
+fn columns_of(schema: &str) -> BTreeMap<(String, String), String> {
+    let mut columns = BTreeMap::new();
+    let mut table = None;
+    let mut last: Option<(String, String)> = None;
     for (_, line) in statement_lines(schema) {
-        if line.starts_with("CREATE TABLE ") {
-            in_table = true;
+        if let Some(name) = line.strip_prefix("CREATE TABLE ") {
+            table = Some(name.trim_end_matches(" (").to_owned());
+            last = None;
         } else if line.starts_with(')') {
-            in_table = false;
-        } else if in_table && let Some(entry) = entry_of_a_table(line) {
-            let mut words = words(entry);
-            if let (Some(column), Some(kind)) = (words.next(), words.next())
-                && !["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"].contains(&column)
-            {
-                types.insert(kind.to_ascii_lowercase());
+            table = None;
+        } else if let Some(table) = &table {
+            if let Some(entry) = entry_of_a_table(line) {
+                last = words(entry)
+                    .next()
+                    .filter(|column| !NOT_COLUMNS.contains(column))
+                    .map(|column| (table.clone(), column.to_owned()));
+                if let Some(key) = &last {
+                    columns.insert(key.clone(), entry.to_owned());
+                }
+            } else if let Some(text) = last.as_ref().and_then(|key| columns.get_mut(key)) {
+                text.push(' ');
+                text.push_str(line.trim());
             }
         }
     }
-    types
+    columns
+}
+
+/// SQLite keeps what a column is given as it is given, unless its table is STRICT:
+/// every table of SQLite's baseline is, of the four kinds such a table takes. A truth,
+/// a `boolean` of PostgreSQL's, is an INTEGER there that a check holds to 0 or 1.
+#[test]
+fn the_sqlite_tables_are_strict_and_hold_a_truth_to_0_or_1() {
+    let sqlite = baseline_schema("sqlite");
+    let lines = statement_lines(&sqlite);
+    let tables = lines
+        .iter()
+        .filter(|(_, line)| line.starts_with("CREATE TABLE "))
+        .count();
+    let strict = lines
+        .iter()
+        .filter(|(_, line)| *line == ") STRICT;")
+        .count();
+    assert!(
+        tables > 50 && strict == tables,
+        "{strict} of the {tables} tables are STRICT"
+    );
+
+    let sqlite_columns = columns_of(&sqlite);
+    for ((table, column), entry) in &sqlite_columns {
+        let kind = words(entry).nth(1).unwrap_or_default();
+        assert!(
+            ["INTEGER", "REAL", "TEXT", "BLOB"].contains(&kind),
+            "{table}.{column} is of a kind a STRICT table takes: {entry}"
+        );
+    }
+    let mut truths = 0;
+    for ((table, column), entry) in columns_of(&baseline_schema("postgres")) {
+        if words(&entry).nth(1) != Some("boolean") {
+            continue;
+        }
+        let on_sqlite = &sqlite_columns[&(table.clone(), column.clone())];
+        assert!(
+            on_sqlite.starts_with(&format!("{column} INTEGER "))
+                && on_sqlite.contains(&format!("CHECK ({column} IN (0, 1))")),
+            "{table}.{column} is an INTEGER held to 0 or 1 on SQLite: {on_sqlite}"
+        );
+        truths += 1;
+    }
+    assert!(truths > 25, "the truths are found: {truths}");
 }
 
 /// The shape of a schema is read as the test above needs it: the columns of a table
