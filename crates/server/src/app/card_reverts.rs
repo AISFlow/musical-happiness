@@ -60,7 +60,13 @@ impl App {
                             .revert_cards(&owned_board, &owned_batch, &owned_user)
                             .await?)
                     },
-                    |reverted| &reverted.deleted_next_ids,
+                    |reverted| {
+                        reverted
+                            .deleted
+                            .iter()
+                            .map(|block| block.id.as_str())
+                            .collect()
+                    },
                 )
                 .await?
         };

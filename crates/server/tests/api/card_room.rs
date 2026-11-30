@@ -356,3 +356,110 @@ async fn a_next_card_the_revert_keeps_keeps_its_room() {
         .check_ok();
     th.teardown().await;
 }
+
+/// The cards below a next card the revert takes back go to the trash with it, and so
+/// do their rooms: whoever edits one is told it is gone.
+#[tokio::test]
+async fn a_card_below_a_next_card_taken_back_loses_its_room() {
+    let th = Setup::native().start().await.init_basic().await;
+    let client = &th.client;
+    let board_id = chores(client).await;
+    let cards = cards_path(&board_id);
+    let chore: Card = client
+        .post(
+            &cards,
+            &json!({"title": "chore", "recurrence": weekly(),
+                "properties": {STATUS: "todo", DUE: {"from": "2099-01-15"}}}),
+        )
+        .await
+        .created_json();
+    let completed: Value = client
+        .patch(
+            &format!("{TEST_WS}/cards/{}", chore.id),
+            &json!({"updatedProperties": {STATUS: "done"}}),
+        )
+        .await
+        .ok_json();
+    let next_id = completed["recurredTo"]
+        .as_str()
+        .expect("the next card")
+        .to_owned();
+    let below: Card = client
+        .post(&cards, &json!({"title": "below", "parentId": next_id}))
+        .await
+        .created_json();
+    let mut editor = Peer::connect(client, 703).await;
+    editor.joined(TEST_WORKSPACE_ID, &below.id).await;
+    editor.write_acked("typed below the next card").await;
+
+    let reverted: Value = client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/cards/batch-revert"),
+            &json!({"cards": [{"cardId": chore.id,
+                "updatedProperties": {STATUS: "todo"},
+                "takeBackNext": {"nextId": next_id, "recurrence": weekly()}}]}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(reverted["deletedNextIds"], json!([next_id]));
+    assert_eq!(editor.text("docLeft").await["reason"], json!("not_found"));
+    client
+        .get(&format!("{TEST_WS}/cards/{}", below.id))
+        .await
+        .check_not_found();
+    th.teardown().await;
+}
+
+/// On a board whose cards have no place (an archive of another server, places taken
+/// away), a new card has none either, and comes after them as the last made; a copy of
+/// one of them numbers the board, and comes right after its card.
+#[tokio::test]
+async fn on_a_board_of_cards_without_places_new_cards_go_last_and_copies_after_their_card() {
+    let th = Setup::native().start().await.init_basic().await;
+    let client = &th.client;
+    let board_id = chores(client).await;
+    let cards = cards_path(&board_id);
+    let mut made = Vec::new();
+    for title in ["first", "second"] {
+        let card: Card = client
+            .post(&cards, &json!({"title": title}))
+            .await
+            .created_json();
+        made.push(card.id);
+    }
+    client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/cards/batch-revert"),
+            &json!({"cards": [{"cardId": made[0], "order": ""}, {"cardId": made[1], "order": ""}]}),
+        )
+        .await
+        .check_ok();
+
+    let third: Card = client
+        .post(&cards, &json!({"title": "third"}))
+        .await
+        .created_json();
+    assert_eq!(
+        third.order, "",
+        "no place, after the others as the last made"
+    );
+
+    let copy: Card = client
+        .post_empty(&format!("{cards}/{}/duplicate", made[0]))
+        .await
+        .created_json();
+    let mut places = Vec::new();
+    for id in [&made[0], &copy.id, &made[1], &third.id] {
+        let card: Card = client.get(&format!("{TEST_WS}/cards/{id}")).await.ok_json();
+        places.push(card.order);
+    }
+    assert!(
+        places.iter().all(|place| !place.is_empty()),
+        "numbered: {places:?}"
+    );
+    assert!(
+        places.windows(2).all(|pair| pair[0] < pair[1]),
+        "first, its copy, second, third: {places:?}"
+    );
+    th.teardown().await;
+}

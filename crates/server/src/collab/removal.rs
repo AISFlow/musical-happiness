@@ -1,6 +1,6 @@
 //! Trash snapshots include pending edits, and no document work crosses deletion.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 
@@ -239,16 +239,16 @@ impl Collab {
     }
 
     /// [`Self::remove`] for a deletion whose store write may keep some of its cards, as
-    /// it finds them under the board's lock: `deleted` names, of what `remove` returns,
-    /// the cards it did delete, and only their rooms are closed. The others keep their
-    /// editors; what their documents held is written to them before, as to every card of
-    /// the deletion.
+    /// it finds them under the board's lock: `deleted` gives, of what `remove` returns,
+    /// every block it did delete (the cards below those it names among them), and only
+    /// their rooms are closed. The others keep their editors; what their documents held
+    /// is written to them before, as to every card of the deletion.
     pub(crate) async fn remove_some<T, W, F>(
         &self,
         app: &App,
         deletion: Deletion,
         remove: W,
-        deleted: fn(&T) -> &[String],
+        deleted: fn(&T) -> HashSet<&str>,
     ) -> Result<T, AppError>
     where
         T: Send + 'static,
@@ -264,7 +264,7 @@ impl Collab {
         app: &App,
         deletion: Deletion,
         remove: W,
-        deleted: Option<fn(&T) -> &[String]>,
+        deleted: Option<fn(&T) -> HashSet<&str>>,
     ) -> Result<T, AppError>
     where
         T: Send + 'static,
@@ -333,7 +333,7 @@ impl Collab {
         app: &App,
         deletion: Deletion,
         remove: W,
-        deleted: Option<fn(&T) -> &[String]>,
+        deleted: Option<fn(&T) -> HashSet<&str>>,
     ) -> Result<T, AppError>
     where
         W: FnOnce(App) -> F,
@@ -383,7 +383,7 @@ impl Collab {
                 let gone = deleted(&result);
                 card_ids
                     .into_iter()
-                    .filter(|id| gone.contains(id))
+                    .filter(|id| gone.contains(id.as_str()))
                     .collect()
             }
             None => card_ids,
