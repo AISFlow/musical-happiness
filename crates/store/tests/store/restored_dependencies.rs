@@ -168,6 +168,21 @@ async fn a_card_that_would_close_a_dependency_cycle_stays_in_the_trash() {
     );
     let live = ids_in(&test, "blocks", &board_id).await;
     assert!(live.contains(&c) && !live.contains(&d), "{live:?}");
+
+    // A card that names no card before it is in no cycle, however many name it: it
+    // comes back alone and in a batch, where the check passes the relation by.
+    let e = card(&test, &board_id, "e", &alice).await;
+    depends(&test, &c, &dep_id, &e, &alice).await;
+    test.delete_block(&e, &alice).await.expect("e is deleted");
+    test.undelete_block(&e, &alice)
+        .await
+        .expect("e names no card before it");
+    test.delete_block(&e, &alice)
+        .await
+        .expect("e is deleted again");
+    test.batch_restore_cards(&board_id, std::slice::from_ref(&e), &alice)
+        .await
+        .expect("e comes back in a batch");
     test.teardown().await;
 }
 
