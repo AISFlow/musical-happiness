@@ -13,8 +13,10 @@
 -- `loose_objects_path_idx`, by the place alone, which SQLite's key of that table is.
 -- They differ besides in the column types, in PostgreSQL's wall and in SQLite's
 -- triggers that hold one organization. A key from a row of an organization to another
--- begins with the organization, `(org_id, ...)`, and every key has an index that begins
--- with its columns.
+-- begins with the organization, `(org_id, ...)`, and every key has an index its lookup
+-- takes: one that begins with its columns, in any order, or with those of them that
+-- alone name one row of the parent (a board's identifier, without the organization);
+-- a partial one keeps every row where the key's column is not null.
 --
 -- A migration that has been released is never edited: a change is a new file with the
 -- next number.
