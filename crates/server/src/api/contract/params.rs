@@ -137,10 +137,9 @@ parameter!(JoinedOnly: Query "joinedOnly", bool, False, "`true` gives only the c
 parameter!(Preview: Query "preview", bool, False, "`true` gives each card its `preview`. Any other value does not, and the cards have none.");
 parameter!(AsTemplate: Query "asTemplate", bool, False, "`true` makes the copy a template. Any other value does not.");
 parameter!(ToWorkspace: Query "toWorkspace", String, False, "The workspace the copy goes to: one the user works in. Left out, the workspace of the path.");
-parameter!(AllBlocks: Query "all", String, False, "Any value that is not empty asks for every block of the board, and the other parameters are not looked at.");
-parameter!(OneBlockId: Query "blockId", String, False, "Asks for the one block with this identifier, in a list of one. 404 if the board has no such block.");
+parameter!(OneBlockId: Query "blockId", String, False, "Asks for the one block with this identifier, in a list of one, and the other parameters are not looked at. 404 if the board has no such block.");
 parameter!(ParentId: Query "parentId", String, False, "Narrows the list to the blocks below the block of this identifier.");
-parameter!(BlockTypeFilter: Query "type", String, False, "Narrows the list to the blocks of this type, written as the blocks have it.");
+parameter!(BlockTypeFilter: Query "type", String, False, "Narrows the list to the blocks of this type, written as the blocks have it. Without `parentId`, only `view` is taken: the board's views.");
 parameter!(UnreadOnly: Query "unread", bool, False, "`true` lists only the notifications not read; `false`, or left out, every one. Anything else is 400.");
 parameter!(NotificationKindOnly: Query "kind", NotificationKind, False, "Lists only the notifications of this kind (`mention`, `assignment`, ...), and of them only those whose `subject` the user reads now: one that says nothing says no kind either, and a page may hold fewer than `perPage` while more follow. Left out, every kind. Anything else is 400.");
 parameter!(ArchivedOnly: Query "archived", bool, False, "`true` lists the notifications put away (`archiveNotification`) in place of those of the inbox; `false`, or left out, the inbox. Anything else is 400.");

@@ -33,8 +33,8 @@ use utoipa_axum::routes;
 use super::cards::{CardsListQuery, cards_page};
 use super::contract::bodies::Binary;
 use super::contract::params::{
-    AllBlocks, BlockTypeFilter, ContainerId, FileId, OneBlockId, Page as PageNumber, PageId,
-    ParentId, PerPage, Preview, SharedReadToken, UnitId,
+    BlockTypeFilter, ContainerId, FileId, OneBlockId, Page as PageNumber, PageId, ParentId,
+    PerPage, Preview, SharedReadToken, UnitId,
 };
 use super::contract::tag;
 use super::files::{container_file_record, serve_container_file};
@@ -54,7 +54,6 @@ struct SharedTokenQuery {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct SharedBlocksQuery {
     read_token: String,
-    all: String,
     block_id: String,
     parent_id: String,
     #[serde(rename = "type")]
@@ -190,9 +189,12 @@ async fn handle_get_shared_container(
 
 /// The blocks of a shared board
 ///
-/// The live blocks of the board: all of them (`all`), one (`blockId`), or those below a
-/// block and of a type (`parentId`, `type`), read with its read token as
-/// `getSharedContainer` is; a wiki's or a course's token reads no blocks (404). No block names a
+/// Live blocks of the board, read with its read token as `getSharedContainer` is: one
+/// (`blockId`), those below a block and, with `type`, of a type (`parentId`), or the
+/// board's views (`type=view`). A request that names none of these is refused (400): the
+/// link reads no more than that at once, and the cards come a page at a time, without
+/// their bodies, from `getSharedCards`. A wiki's or a course's token reads no blocks
+/// (404). No block names a
 /// user: `createdBy` and `modifiedBy` are empty, so is the `userId` of every mention in
 /// a body, and so is each user that
 /// the board's person properties (`person`, `multiPerson`, `createdBy`, `updatedBy`)
@@ -210,7 +212,7 @@ async fn handle_get_shared_container(
     path = "/shared/{containerId}/blocks",
     operation_id = "getSharedBlocks",
     tag = tag::PUBLIC_LINKS,
-    params(ContainerId, SharedReadToken, AllBlocks, OneBlockId, ParentId, BlockTypeFilter),
+    params(ContainerId, SharedReadToken, OneBlockId, ParentId, BlockTypeFilter),
     security(()),
     responses((status = 200, description = "The blocks.", body = Vec<Block>)),
 )]
@@ -235,33 +237,45 @@ async fn handle_get_shared_blocks(
     Ok(json_response(&blocks))
 }
 
-/// The blocks of a board that the query asks for, as `getSharedBlocks` describes them.
+/// The blocks of a board that the query asks for, as `getSharedBlocks` describes them:
+/// never the whole board, whose bodies may be many megabytes each, for whoever holds
+/// the link.
+///
+/// # Errors
+///
+/// Returns 400 for a request that names no block, no parent and not the views, 404 for
+/// a block of another board, and the store's error.
 async fn asked_blocks(
     app: &App,
     container_id: &str,
     query: &SharedBlocksQuery,
 ) -> Result<Vec<Block>, AppError> {
-    if !query.all.is_empty() {
-        app.blocks_for_container(container_id).await
-    } else if let Some(block_id) = non_empty_opt(&query.block_id) {
+    if let Some(block_id) = non_empty_opt(&query.block_id) {
         // A block of another board is as missing as one that does not exist.
         let block = app.block(&block_id).await?;
-        if block.container_id == container_id {
+        return if block.container_id == container_id {
             Ok(vec![block])
         } else {
             Err(AppError::not_found("block"))
-        }
-    } else {
-        let parent_id = non_empty_opt(&query.parent_id);
-        let block_type = match non_empty_opt(&query.block_type) {
-            None => None,
-            Some(raw) => match raw.parse::<BlockType>() {
-                Ok(parsed) => Some(parsed),
-                Err(_) => return Ok(Vec::new()),
-            },
         };
-        app.blocks(container_id, parent_id.as_deref(), block_type.as_ref())
-            .await
+    }
+    let block_type = non_empty_opt(&query.block_type).map(|raw| raw.parse::<BlockType>());
+    match (non_empty_opt(&query.parent_id), block_type) {
+        // A type that is none has no blocks.
+        (Some(_), Some(Err(_))) => Ok(Vec::new()),
+        (Some(parent_id), block_type) => {
+            let block_type = block_type.and_then(Result::ok);
+            app.blocks(container_id, Some(&parent_id), block_type.as_ref())
+                .await
+        }
+        (None, Some(Ok(BlockType::View))) => {
+            app.blocks(container_id, None, Some(&BlockType::View)).await
+        }
+        (None, _) => Err(AppError::bad_request(
+            "a shared board gives one block (blockId), the blocks below one (parentId) or \
+             its views (type=view); its cards come a page at a time from getSharedCards",
+        )
+        .with_parameter("type")),
     }
 }
 

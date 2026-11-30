@@ -271,8 +271,8 @@
     }
   },
   {
-    "name": "blocks with the read token",
-    "request": "GET /api/v1/shared/<id:3>/blocks?readToken=<secret:1> as anonymous",
+    "name": "a card with the read token",
+    "request": "GET /api/v1/shared/<id:3>/blocks?blockId=<id:5>&readToken=<secret:1> as anonymous",
     "status": 200,
     "content_type": "application/json",
     "body": [
@@ -297,8 +297,8 @@
     ]
   },
   {
-    "name": "blocks with a wrong read token",
-    "request": "GET /api/v1/shared/<id:3>/blocks?readToken=wrong as anonymous",
+    "name": "a card with a wrong read token",
+    "request": "GET /api/v1/shared/<id:3>/blocks?blockId=<id:5>&readToken=wrong as anonymous",
     "status": 404,
     "content_type": "application/problem+json",
     "body": {

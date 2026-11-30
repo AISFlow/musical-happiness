@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::blocks::{
     NO_BLOCK, NO_BOARD, blocks_of, boards_with_roles, card_with_content, fields, insert_one,
-    new_block,
+    new_block, shared_blocks_of,
 };
 use crate::common::{Setup, TEST_WS, TestServer};
 
@@ -93,7 +93,8 @@ async fn a_reader_by_read_token_is_not_told_who_is_mentioned() {
     let editor = boards.editor.me().await;
     board_with_people(&th, &boards.board.id, &me.id, &editor.id).await;
     let read_token = th.share(&boards.board.id).await;
-    let path = format!("/shared/{}/blocks?readToken={read_token}", boards.board.id);
+    let read =
+        async |client| Value::from(shared_blocks_of(client, &boards.board.id, &read_token).await);
     let hidden = json!({
         "createdBy": "",
         "mention": "",
@@ -112,10 +113,11 @@ async fn a_reader_by_read_token_is_not_told_who_is_mentioned() {
 
     // As JSON: the answer is a shape that is only sent, which the allowlist of a write
     // refuses.
-    let blocks = th.anonymous().get(&path).await.value();
+    let anonymous = th.anonymous();
+    let blocks = read(&anonymous).await;
     assert_eq!(people_in(&blocks), hidden, "nobody, to the token alone");
     for client in [&th.client2, &th.client] {
-        let blocks = client.get(&path).await.value();
+        let blocks = read(client).await;
         assert_eq!(
             people_in(&blocks),
             hidden,
@@ -148,23 +150,42 @@ async fn get_blocks_with_a_read_token() {
     let content = card_with_content(&th, &boards).await;
     let read_token = th.share(&boards.board.id).await;
     let anonymous = th.anonymous();
-    let with_token =
-        |board: &Container| format!("/shared/{}/blocks?readToken={read_token}", board.id);
+    let with_token = |board: &Container| {
+        format!(
+            "/shared/{}/blocks?parentId={}&readToken={read_token}",
+            board.id, content.card.id
+        )
+    };
+    let kinds_of = |blocks: Vec<Value>| {
+        let mut kinds: Vec<String> = blocks
+            .iter()
+            .map(|block| block["type"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        kinds.sort_unstable();
+        kinds
+    };
 
-    let blocks: Vec<Block> = anonymous.get(&with_token(&boards.board)).await.ok_json();
-    let mut kinds: Vec<BlockType> = blocks.iter().map(|block| block.block_type).collect();
-    kinds.sort_unstable_by_key(ToString::to_string);
+    let blocks = shared_blocks_of(&anonymous, &boards.board.id, &read_token).await;
     assert_eq!(
-        kinds,
-        [BlockType::Attachment, BlockType::Card, BlockType::Comment],
+        kinds_of(blocks),
+        ["attachment", "card", "comment"],
         "the token reads the board"
     );
 
     // A signed-in user who is no member reads with the token too.
-    let blocks: Vec<Block> = th.client2.get(&with_token(&boards.board)).await.ok_json();
+    let blocks = shared_blocks_of(&th.client2, &boards.board.id, &read_token).await;
     assert_eq!(blocks.len(), 3, "the token counts for a non-member");
+    let below: Vec<Block> = th.client2.get(&with_token(&boards.board)).await.ok_json();
+    assert_eq!(
+        below.len(),
+        2,
+        "the comment and the attachment below the card"
+    );
 
-    let wrong = format!("/shared/{}/blocks?readToken=wrong", boards.board.id);
+    let wrong = format!(
+        "/shared/{}/blocks?type=view&readToken=wrong",
+        boards.board.id
+    );
     for client in [&anonymous, &th.client2] {
         client
             .get(&wrong)
@@ -198,5 +219,67 @@ async fn get_blocks_with_a_read_token() {
         .await
         .check_unauthorized();
 
+    th.teardown().await;
+}
+
+/// Whoever holds a board's link reads its blocks a few at a time: one block, the blocks
+/// below one, or the views. A request for every block (`all`, which the route no longer
+/// takes), for none in particular, or for the cards of the whole board with their bodies
+/// is refused, and no body comes with the refusal; the cards come a page at a time,
+/// without their bodies, from `getSharedCards`.
+#[tokio::test]
+async fn a_link_never_reads_every_block_and_body_of_the_board_at_once() {
+    const MARK: &str = "the text of a long body";
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let boards = boards_with_roles(&th).await;
+    let board_id = &boards.board.id;
+    let paragraph = json!({"type": "paragraph", "content": [{"type": "text", "text": MARK}]});
+    let card: Value = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/cards"),
+            &json!({"title": "long", "body": {"type": "doc", "content": [paragraph]}}),
+        )
+        .await
+        .created_json();
+    let card_id = card["id"].as_str().expect("an identifier");
+    insert_one(&th.client, &new_block(board_id, BlockType::View, "view")).await;
+    let read_token = th.share(board_id).await;
+    let anonymous = th.anonymous();
+    let asked = |query: &str| format!("/shared/{board_id}/blocks?{query}readToken={read_token}");
+
+    for query in [
+        "all=true&",
+        "",
+        "type=card&",
+        "type=comment&",
+        "type=nonsense&",
+    ] {
+        let refused = anonymous.get(&asked(query)).await;
+        refused.check_status(StatusCode::BAD_REQUEST);
+        assert!(
+            !refused.text().contains(MARK),
+            "{query:?}: {}",
+            refused.text()
+        );
+    }
+
+    let views: Vec<Block> = anonymous.get(&asked("type=view&")).await.ok_json();
+    assert_eq!(
+        views.iter().map(|view| view.block_type).collect::<Vec<_>>(),
+        [BlockType::View],
+        "the views alone"
+    );
+    let one = anonymous.get(&asked(&format!("blockId={card_id}&"))).await;
+    one.check_ok();
+    assert!(one.text().contains(MARK), "one card with its body");
+    let cards = anonymous
+        .get(&format!("/shared/{board_id}/cards?readToken={read_token}"))
+        .await;
+    cards.check_ok();
+    assert!(
+        !cards.text().contains(MARK),
+        "the cards without their bodies"
+    );
     th.teardown().await;
 }

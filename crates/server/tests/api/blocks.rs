@@ -227,6 +227,29 @@ pub(crate) async fn blocks_of_in(
     blocks
 }
 
+/// Every live block of the shared board `board_id` as its link reads them with `token`,
+/// a shape at a time as the web reads them (`getSharedBlocks` gives no more at once): its
+/// views, then card by card (of `getSharedCards`) the card with its body and the blocks
+/// below it. Each block once, as JSON, which is how the link shows them.
+pub(crate) async fn shared_blocks_of(client: &Client, board_id: &str, token: &str) -> Vec<Value> {
+    let shared = format!("/shared/{board_id}");
+    let read = async |query: String| -> Vec<Value> {
+        client
+            .get(&format!("{shared}/{query}&readToken={token}"))
+            .await
+            .ok_json()
+    };
+    let mut blocks = read("blocks?type=view".to_owned()).await;
+    for card in read("cards?perPage=1000".to_owned()).await {
+        let card_id = card["id"].as_str().expect("a card has an identifier");
+        blocks.extend(read(format!("blocks?blockId={card_id}")).await);
+        blocks.extend(read(format!("blocks?parentId={card_id}")).await);
+    }
+    let mut seen = std::collections::HashSet::new();
+    blocks.retain(|block| seen.insert(block["id"].as_str().map(str::to_owned)));
+    blocks
+}
+
 /// Every live block of `board_id` as the store holds them, for a test that reads what a
 /// write left rather than what a reader is answered.
 pub(crate) async fn stored_blocks(th: &TestServer, board_id: &str) -> Vec<Block> {
