@@ -21,6 +21,7 @@ mod body_version;
 mod card;
 mod card_event;
 mod card_property;
+mod card_revert;
 mod category;
 mod client_config;
 mod comment_version;
@@ -106,9 +107,9 @@ pub use auth::{
 pub use block::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS,
     Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, BlockType, CARD_FIELDS_MAX_CHARS,
-    CARD_ORDER_FIELD, CARD_VALUES_FIELD, COMMENT_AGENT_TOKEN_NAME, CONTENT_ORDER_FIELD,
-    DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD, ParseBlockTypeError, PropertyChanges,
-    TEMPLATE_FIELD, VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
+    CARD_VALUES_FIELD, COMMENT_AGENT_TOKEN_NAME, CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD,
+    OLD_ATTACHMENT_FILE_FIELD, ParseBlockTypeError, PropertyChanges, TEMPLATE_FIELD,
+    VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
     stamp_modification_metadata,
 };
 pub use block_ids::{
@@ -132,8 +133,9 @@ pub use body_version::{
     ParseBodyVersionCauseError,
 };
 pub use card::{
-    CARD_ICON_FIELD, CARD_PREVIEW_TEXT_LENGTH, Card, CardError, CardPatch, CardPreview,
-    CompactCard, MAX_CARD_DEPTH,
+    CARD_ICON_FIELD, CARD_ORDER_MAX_CHARS, CARD_PREVIEW_TEXT_LENGTH, CARDS_PER_BOARD, Card,
+    CardError, CardPatch, CardPreview, CardPreviewEntry, CompactCard, MAX_CARD_DEPTH,
+    card_order_of,
 };
 pub use card_event::{CardChange, CardEvent, CardEventKind, ParseCardEventKindError, card_changes};
 pub use card_property::{
@@ -143,6 +145,7 @@ pub use card_property::{
     validate_card_property_definitions, validate_card_property_kinds,
     validate_card_property_values,
 };
+pub use card_revert::{CardRevertBatch, CardRevertItem, RevertedCards, TakeBackNext};
 pub use category::{
     CATEGORY_CONTAINERS_SORT_ORDER_GAP, Category, CategoryContainerMetadata, CategoryContainers,
     CategoryError, CategoryType, ContainerCategoryWebsocketData, DEFAULT_CATEGORY_NAME,
@@ -250,8 +253,8 @@ pub use reaction::{
     ParseEmojiError, REACTION_KINDS_PER_BLOCK, Reaction, UnitWithReactions,
 };
 pub use recurrence::{
-    InvalidRecurrence, MOST_PERIODS, RECURRED_TO_FIELD, RECURRENCE_FIELD, Recurrence,
-    RecurrenceAnchor, RecurrenceUnit, not_done_value, with_tasks_unchecked,
+    InvalidRecurrence, MOST_PERIODS, RECURRED_TO_FIELD, RECURRED_TO_NUMBER_FIELD, RECURRENCE_FIELD,
+    Recurrence, RecurrenceAnchor, RecurrenceUnit, not_done_value, with_tasks_unchecked,
 };
 pub use refusal::{NAME_SHOWN_CHARS, Refusal, RefusalReason, Refusals, shown_name};
 pub use relation::{

@@ -13,7 +13,10 @@ use crate::body::{Body, BodyChange, BodySummary};
 use crate::body_markdown::ComplexBlock;
 use crate::card_property::{PersonProperties, check_card_property_values};
 use crate::id::new_id;
-use crate::recurrence::{RECURRED_TO_FIELD, RECURRENCE_FIELD, Recurrence};
+use crate::page::{PAGE_ORDER_FIELD, is_order};
+use crate::recurrence::{
+    RECURRED_TO_FIELD, RECURRED_TO_NUMBER_FIELD, RECURRENCE_FIELD, Recurrence,
+};
 use crate::refusal::{RefusalReason, Refusals};
 
 /// The member of a card's fields that holds its icon.
@@ -22,6 +25,28 @@ pub const CARD_ICON_FIELD: &str = "icon";
 /// How deep a card hierarchy on a board may go: a top-level card is at depth 1,
 /// its child at depth 2, and its grandchild at depth 3.
 pub const MAX_CARD_DEPTH: u32 = 3;
+
+/// The most cards a board may have: its cards that are no templates, sub-cards
+/// included and those in the trash not counted. A write that would make more (a new
+/// card, a copy, a card restored, the next card of one that repeats, an import, a
+/// template made a card) is refused with [`crate::BlockError::TooManyCards`]. Templates
+/// are not counted: a full board still takes new ones.
+pub const CARDS_PER_BOARD: u32 = 10_000;
+
+/// The longest `order` the server gives a card where it places one between two others
+/// ([`crate::order_between`]): longer, the cards of the board are numbered anew, evenly
+/// ([`crate::spread_view_orders`]).
+pub const CARD_ORDER_MAX_CHARS: usize = 32;
+
+/// The place of a card among the cards of its board (`order`), where its fields hold
+/// one [`crate::order_between`] takes; `None` for a card the order does not place.
+#[must_use]
+pub fn card_order_of(fields: &JsonMap) -> Option<&str> {
+    fields
+        .get(PAGE_ORDER_FIELD)
+        .and_then(Value::as_str)
+        .filter(|order| is_order(order))
+}
 
 /// Errors from validating cards and converting them to and from blocks.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -79,6 +104,13 @@ pub struct Card {
     pub icon: String,
     /// Whether the card is a template.
     pub is_template: bool,
+    /// The card's place in its board's manual order: a view without sort options lists
+    /// the cards by it as strings compare (by code unit, not by a locale), and by `id`
+    /// where two have the same; the cards without one (`""`) come after them, oldest
+    /// first. The server gives it: a new card that comes without one goes last, a copy
+    /// right after the card it copies, and `moveViewCards` moves cards. Empty for a
+    /// template.
+    pub order: String,
     /// Property values keyed by property identifier: a string, a list of strings, or
     /// `null`; for a property of the type `date` a date value (`{"from":
     /// "2026-03-05"}`, `{"from": "2026-03-05", "to": "2026-03-09"}` or `{"from":
@@ -157,6 +189,11 @@ pub struct Card {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub recurred_to: Option<String>,
+    /// With `recurredTo`: the number of the card it names (`Card.number`), so that it can
+    /// be shown as `#12` without reading that card. The server writes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, minimum = 1)]
+    pub recurred_to_number: Option<u32>,
 }
 
 /// A card in short, as a list gives it with `compact=true` (`getCards`): enough to tell
@@ -173,6 +210,8 @@ pub struct CompactCard {
     pub parent_id: String,
     /// The display title.
     pub title: String,
+    /// The card's place in its board's manual order, as `Card.order`.
+    pub order: String,
     /// Property values keyed by property identifier, as `Card.properties`.
     #[schema(value_type = Object)]
     pub properties: JsonMap,
@@ -189,6 +228,7 @@ impl From<Card> for CompactCard {
             number: card.number,
             parent_id: card.parent_id,
             title: card.title,
+            order: card.order,
             properties: card.properties,
             has_body: card.has_body,
             updated_at: card.updated_at,
@@ -214,6 +254,20 @@ pub struct CardPreview {
 
 /// The longest text of a [`CardPreview`], in UTF-16 code units.
 pub const CARD_PREVIEW_TEXT_LENGTH: usize = 200;
+
+/// What a gallery shows of the body of one card of a board
+/// (`getBoardCardPreviews`, `getSharedCardPreviews`): only of a card whose body has an
+/// image or text.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CardPreviewEntry {
+    /// The card's identifier.
+    pub id: String,
+    /// As [`CardPreview::image_file_id`]: empty if the body has no image.
+    pub image_file_id: String,
+    /// As [`CardPreview::text`]: empty for a body without text.
+    pub text: String,
+}
 
 impl CardPreview {
     /// The preview of a body whose plain text is `text` and whose first image shows
@@ -376,6 +430,11 @@ impl Card {
             title: block.title.clone(),
             icon,
             is_template,
+            order: if is_template {
+                String::new()
+            } else {
+                card_order_of(&block.fields).unwrap_or_default().to_owned()
+            },
             properties,
             body: block.body.clone(),
             has_body: summary.has_body,
@@ -396,6 +455,12 @@ impl Card {
                 .get(RECURRED_TO_FIELD)
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            recurred_to_number: block
+                .fields
+                .get(RECURRED_TO_NUMBER_FIELD)
+                .and_then(Value::as_u64)
+                .and_then(|number| u32::try_from(number).ok())
+                .filter(|number| *number >= 1),
         };
         card.populate(now);
         Ok(card)
@@ -415,6 +480,12 @@ impl From<Card> for Block {
         }
         if let Some(next) = card.recurred_to {
             fields.insert(RECURRED_TO_FIELD.to_owned(), Value::from(next));
+        }
+        if let Some(number) = card.recurred_to_number {
+            fields.insert(RECURRED_TO_NUMBER_FIELD.to_owned(), Value::from(number));
+        }
+        if !card.order.is_empty() {
+            fields.insert(PAGE_ORDER_FIELD.to_owned(), Value::from(card.order));
         }
 
         Self {

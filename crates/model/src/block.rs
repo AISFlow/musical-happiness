@@ -20,7 +20,7 @@ mod field_kinds;
 mod fields;
 
 pub use fields::{
-    ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BlockFields, CARD_ORDER_FIELD, CARD_VALUES_FIELD,
+    ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BlockFields, CARD_VALUES_FIELD,
     CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD, TEMPLATE_FIELD,
     VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, drop_attachments,
 };
@@ -436,6 +436,13 @@ pub enum BlockError {
     #[error("the course would have more than {limit} units")]
     TooManyUnits {
         /// The most units the course may have.
+        limit: u32,
+    },
+    /// The board would have more cards than it may ([`crate::CARDS_PER_BOARD`]): its
+    /// cards that are no templates, those in the trash not counted.
+    #[error("the board would have more than {limit} cards")]
+    TooManyCards {
+        /// The most cards the board may have.
         limit: u32,
     },
     /// The parent of a card is no ordinary card of its board.

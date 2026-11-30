@@ -76,16 +76,11 @@ fn the_members_of_a_view_and_a_card_are_read_where_they_are_of_their_kind() {
         BlockType::View,
         json!({
             "viewType": "gantt",
-            "cardOrder": ["c1", ["c2"]],
             "defaultTemplateId": "t",
             "filter": {"operation": "and", "filters": []},
         }),
     );
     assert_eq!(view.fields.view_type(), Some("gantt"));
-    assert_eq!(
-        view.fields.card_order(),
-        Some(&[json!("c1"), json!(["c2"])][..])
-    );
     assert_eq!(view.fields.default_template_id(), Some("t"));
     assert_eq!(
         view.fields.view_filter(),
@@ -94,10 +89,9 @@ fn the_members_of_a_view_and_a_card_are_read_where_they_are_of_their_kind() {
     let odd = block(
         "v",
         BlockType::View,
-        json!({"viewType": 1, "cardOrder": "c1", "defaultTemplateId": 2, "properties": []}),
+        json!({"viewType": 1, "defaultTemplateId": 2, "properties": []}),
     );
     assert_eq!(odd.fields.view_type(), None);
-    assert_eq!(odd.fields.card_order(), None);
     assert_eq!(odd.fields.default_template_id(), None);
     assert_eq!(odd.card_values(), None, "properties that are no object");
     let card = block("c", BlockType::Card, json!({"properties": {"p": "x"}}));

@@ -13,7 +13,10 @@ use crate::diary::{
     ENTRY_WEATHER_FIELD, is_body_updated_at_value, is_date_value, is_mood_value, is_note_value,
 };
 use crate::page::{PAGE_ICON_FIELD, PAGE_ORDER_FIELD, is_order_value};
-use crate::recurrence::{is_recurred_to_value, is_recurrence_value};
+use crate::recurrence::{
+    RECURRED_TO_NUMBER_FIELD, is_recurred_to_number_value, is_recurred_to_value,
+    is_recurrence_value,
+};
 
 /// The fields of a unit whose value has one kind.
 pub(super) const UNIT_FIELD_KINDS: [FieldKind; 4] = [
@@ -79,11 +82,17 @@ pub(super) type FieldKind = (&'static str, &'static str, fn(&Value) -> bool);
 /// The fields of a card whose value has one kind. Anything else breaks the reading of
 /// the card ([`crate::Card::from_block`]). `null` is taken as absent and is of every
 /// kind.
-pub(super) const CARD_FIELD_KINDS: [FieldKind; 4] = [
+pub(super) const CARD_FIELD_KINDS: [FieldKind; 6] = [
     ("icon", "a string", Value::is_string),
     (super::TEMPLATE_FIELD, "a boolean", Value::is_boolean),
     ("recurrence", "a recurrence", is_recurrence_value),
     ("recurredTo", "a card identifier", is_recurred_to_value),
+    (
+        RECURRED_TO_NUMBER_FIELD,
+        "a card number",
+        is_recurred_to_number_value,
+    ),
+    (PAGE_ORDER_FIELD, "an order the server made", is_order_value),
 ];
 
 /// Whether `value` may be the value of the card field `field` ([`CARD_FIELD_KINDS`]).
