@@ -1266,22 +1266,39 @@ async fn a_title_with_u0000_is_refused() {
     assert_eq!(response.refused_at(), "/title");
 
     // In a field, as in the title: PostgreSQL's jsonb stores no U+0000, and SQLite
-    // refuses it alike.
+    // refuses it alike. It is refused at the member of the request that holds it: a
+    // value of a property, or the icon.
+    th.client
+        .patch(
+            &format!("{TEST_WS}/containers/{}", board.id),
+            &json!({"updatedCardProperties": [{"id": "note", "name": "Note", "type": "text"}]}),
+        )
+        .await
+        .check_ok();
     let response = th
         .client
         .post(
             &cards_path(&board.id),
-            &json!({"title": "t", "icon": "a\u{0}"}),
+            &json!({"title": "t", "properties": {"note": "a\u{0}"}}),
         )
         .await;
     response.check_bad_request();
-    assert_eq!(response.refused_at(), "/fields");
+    assert_eq!(response.refused_at(), "/properties");
+    let response = th
+        .client
+        .patch(
+            &card_path(&card.id),
+            &json!({"updatedProperties": {"note": "\u{0}"}}),
+        )
+        .await;
+    response.check_bad_request();
+    assert_eq!(response.refused_at(), "/updatedProperties");
     let response = th
         .client
         .patch(&card_path(&card.id), &json!({"icon": "\u{0}"}))
         .await;
     response.check_bad_request();
-    assert_eq!(response.refused_at(), "/fields");
+    assert_eq!(response.refused_at(), "/icon");
 
     for (patch, member) in [
         (json!({"title": "a\u{0}"}), "title"),
