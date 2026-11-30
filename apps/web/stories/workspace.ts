@@ -79,6 +79,7 @@ export function exampleWorkspace({
     createdBy: 'example-reader',
     modifiedBy: 'example-reader',
     visibility: 'private',
+    kind: 'board',
     minimumRole: 'editor',
     title: 'Example board with a long name · 이름이 긴 예시 보드',
     description: '',

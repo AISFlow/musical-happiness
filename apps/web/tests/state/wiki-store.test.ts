@@ -4,7 +4,7 @@
  * them, takes the pages below a deleted page along, shows its writes at once
  * and takes them back when refused, and undoes making a page and renaming one.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { pageRows } from '$lib/logic/page-tree.ts';
 import { BackendError, WikiStore, Workspace, type WikiPage } from '$lib/state/index.ts';
@@ -65,6 +65,26 @@ describe('an open wiki', () => {
     expect(await store.join()).toBe(true);
     expect([store.joinable, store.status, store.role]).toEqual([false, 'ready', 'editor']);
     store.close();
+  });
+
+  it('closes openPage, marks failed/missing, and evicts container when join() encounters 404', async () => {
+    const made = await openWiki('open');
+    const page = await made.backend.wiki.createPage(made.wikiId, { title: 'Intro' });
+    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
+    await otherWorkspace.load();
+    const evictSpy = vi.spyOn(otherWorkspace, 'evictContainer');
+    const store = new WikiStore(otherWorkspace, made.wikiId);
+    await store.load();
+    const open = store.showPage(page.id);
+    await settle();
+    expect(open?.status).toBe('ready');
+
+    made.other.joinContainer = () => Promise.reject(new BackendError(404, { detail: 'gone' }));
+    expect(await store.join()).toBe(false);
+    expect([store.missing, store.status, store.openPage]).toEqual([true, 'failed', undefined]);
+    expect(evictSpy).toHaveBeenCalledWith(made.wikiId);
+    store.close();
+    made.store.close();
   });
 
   it('follows the pages somebody else makes, renames and deletes, with those below', async () => {

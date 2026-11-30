@@ -517,6 +517,41 @@ describe('deleted and brought back', () => {
     await card.refresh();
     expect(card.comments.map((c) => c.id)).toContain(created.id);
   });
+
+  it('updates body and board card summary on refresh() when idle, without clobbering an active Yjs room doc', async () => {
+    const { card, backend, board, cardId } = await openAlpha();
+    const initial = await backend.card(board.boardId, cardId);
+    const updatedDetail = {
+      ...initial,
+      title: 'Alpha Refreshed',
+      body: text('updated while offline'),
+      updatedAt: initial.updatedAt + 1_000,
+    };
+    vi.spyOn(backend, 'card').mockResolvedValueOnce(updatedDetail);
+
+    await card.refresh();
+    expect(card.body).toEqual(text('updated while offline'));
+    expect(card.summary?.title).toBe('Alpha Refreshed');
+    expect(board.card(cardId)?.title).toBe('Alpha Refreshed');
+
+    // Once the collaborative Yjs room holds a live document (`hasDoc`), `refresh()` must not overwrite `body`.
+    card.openBody();
+    await vi.waitFor(() => {
+      expect(card.room?.status).toBe('joined');
+      expect(card.room?.doc).toBeDefined();
+    });
+    vi.spyOn(backend, 'card').mockResolvedValueOnce({
+      ...updatedDetail,
+      title: 'While Editing',
+      body: text('remote snapshot during active room'),
+      updatedAt: updatedDetail.updatedAt + 1_000,
+    });
+
+    await card.refresh();
+    expect(card.body).toEqual(text('updated while offline'));
+    expect(card.summary?.title).toBe('Alpha Refreshed');
+    card.close();
+  });
 });
 
 describe('who deletes a comment', () => {

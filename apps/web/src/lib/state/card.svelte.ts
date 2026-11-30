@@ -275,14 +275,15 @@ export class CardStore {
     const commentsBefore = this.#commentThread.snapshotRead();
     const attachmentsBefore = this.#attachments.map((attachment) => attachment.id);
     try {
-      // The card too, for its reactions: one changes nothing of the card, so no
-      // newer card is heard of when the reader comes back.
+      // The card too, for its reactions and any newer body or fields missed while away.
       const [read, comments, attachments] = await Promise.all([
         this.#backend.card(this.#boardId, this.cardId),
         this.#backend.comments(this.#boardId, this.cardId),
         this.#backend.attachments(this.#boardId, this.cardId),
       ]);
       if (this.#isClosed() || reading !== this.#refreshing) return;
+      void this.board.workspace.learnUsers(authorIds([read, ...comments]));
+      if (!this.#busy() && read.updatedAt > this.#readAt) this.#takeDetail(read);
       this.#commentThread.takeReactions(read.reactions, commentsBefore.mark);
       this.#commentThread.mergeRead(comments, commentsBefore);
       this.#attachments = reread(this.#attachments, attachments, attachmentsBefore);

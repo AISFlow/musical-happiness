@@ -324,4 +324,92 @@ describe('an open course', () => {
     store.close();
     made.store.close();
   });
+
+  it('does not resurrect units deleted via blocksDeleted while load() is in flight, and lists an open course on load', async () => {
+    const made = setup();
+    const otherWorkspace = new Workspace({ backend: made.other, locale: () => 'en' });
+    await otherWorkspace.load();
+    await made.workspace.load();
+
+    const course = await made.backend.course.createCourse(made.world.workspace.id, {
+      title: 'Live Delete Race',
+      visibility: 'open',
+    });
+    const keep = await made.backend.course.createUnit(course.id, {
+      kind: 'unit',
+      title: 'Keep Unit',
+    });
+    const gone = await made.backend.course.createUnit(course.id, {
+      kind: 'unit',
+      title: 'Deleted During Load',
+    });
+
+    // Capture a pre-delete snapshot of `units` that resolves AFTER `blocksDeleted` arrives.
+    const staleSnapshot = await made.other.course.units(course.id);
+    let releaseUnits = (): void => undefined;
+    const unitsGate = new Promise<void>((resolve) => {
+      releaseUnits = resolve;
+    });
+    vi.spyOn(made.other.course, 'units').mockImplementationOnce(async () => {
+      await unitsGate;
+      return staleSnapshot;
+    });
+
+    // Simulate opening an open course created after `otherWorkspace.containers` was loaded.
+    otherWorkspace.containers = otherWorkspace.containers.filter((c) => c.id !== course.id);
+
+    const store = new CourseStore(otherWorkspace, course.id);
+    const loading = store.load();
+    await settle();
+
+    // Delete `gone` while `load()` is still awaiting `reads`: `watchContainer` delivers `blocksDeleted`.
+    await made.backend.course.deleteUnit(course.id, gone.id);
+    await settle();
+
+    releaseUnits();
+    await loading;
+
+    expect(store.units.map((u) => u.id)).toEqual([keep.id]);
+    expect(otherWorkspace.containers.some((c) => c.id === course.id)).toBe(true);
+    expect(store.joinsOnWrite).toBe(false);
+    expect(store.canEdit).toBe(false);
+    store.close();
+  });
+
+  it('clears speculative openUnit when initial speculative #fetchBody fails with 404, 403, or 500', async () => {
+    const made = await openCourse('private');
+    const valid = await made.backend.course.createUnit(made.courseId, {
+      kind: 'unit',
+      title: 'Valid Unit',
+    });
+
+    for (const status of [404, 403, 500] as const) {
+      let releaseUnits = (): void => undefined;
+      const unitsGate = new Promise<CourseUnit[]>((resolve) => {
+        releaseUnits = () => {
+          resolve([valid]);
+        };
+      });
+      vi.spyOn(made.backend.course, 'units').mockReturnValueOnce(unitsGate);
+      vi.spyOn(made.backend.course, 'unit').mockRejectedValueOnce(
+        new BackendError(status, { detail: `err-${status}` }),
+      );
+
+      const store = new CourseStore(made.workspace, made.courseId);
+      const loading = store.load({ unitId: `speculative-${status}` });
+
+      await vi.waitFor(() => {
+        expect(store.openUnit).toBeUndefined();
+      });
+      expect(made.workspace.problems).toEqual([]);
+
+      releaseUnits();
+      await loading;
+      expect(store.status).toBe('ready');
+      expect(store.openUnit).toBeUndefined();
+      store.close();
+    }
+
+    made.store.close();
+  });
 });

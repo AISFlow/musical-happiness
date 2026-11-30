@@ -478,16 +478,64 @@ describe('moving about', () => {
   it('drops the view and the card when another board is opened', () => {
     const router = new Router('');
     router.openCard('c');
-    router.openContainer({ id: 'other', workspaceId: 't' });
+    router.openContainer({ id: 'other', workspaceId: 't', kind: 'board' });
     expect(location.pathname).toBe('/w/t/boards/other');
     expect(router.route).toEqual({ kind: 'board', workspaceId: 't', boardId: 'other' });
   });
 
   it('opens a board at the address of its own workspace', () => {
     const router = new Router('');
-    router.openContainer({ id: 'theirs', workspaceId: 't2' });
+    router.openContainer({ id: 'theirs', workspaceId: 't2', kind: 'board' });
     expect(location.pathname).toBe('/w/t2/boards/theirs');
     expect(router.route).toEqual({ kind: 'board', workspaceId: 't2', boardId: 'theirs' });
+  });
+
+  it('routes container places across board, wiki, course, and diary without sending diaries to /boards', () => {
+    const router = new Router('');
+    const cases = [
+      {
+        containerKind: 'board' as const,
+        id: 'b9',
+        fields: { workspaceId: 'ws', boardId: 'b9' },
+        path: '/w/ws/boards/b9',
+        route: { kind: 'board', workspaceId: 'ws', boardId: 'b9' },
+      },
+      {
+        containerKind: 'wiki' as const,
+        id: 'w9',
+        fields: { workspaceId: 'ws', wikiId: 'w9' },
+        path: '/w/ws/wikis/w9',
+        route: { kind: 'wiki', workspaceId: 'ws', wikiId: 'w9' },
+      },
+      {
+        containerKind: 'course' as const,
+        id: 'c9',
+        fields: { workspaceId: 'ws', courseId: 'c9' },
+        path: '/w/ws/courses/c9',
+        route: { kind: 'course', workspaceId: 'ws', courseId: 'c9' },
+      },
+      {
+        containerKind: 'diary' as const,
+        id: 'd9',
+        fields: { workspaceId: 'ws', diaryId: 'd9' },
+        path: '/w/ws/diaries/d9',
+        route: { kind: 'diary', workspaceId: 'ws', diaryId: 'd9' },
+      },
+    ];
+    for (const entry of cases) {
+      const place = {
+        kind: 'container' as const,
+        id: entry.id,
+        containerId: entry.id,
+        containerKind: entry.containerKind,
+        workspaceId: 'ws',
+      };
+      expect(routeOfPlace(router, place)).toEqual(entry.fields);
+      expect(router.href(routeOfPlace(router, place))).toBe(entry.path);
+      goToPlace(router, place);
+      expect(location.pathname).toBe(entry.path);
+      expect(router.route).toEqual(entry.route);
+    }
   });
 
   it('keeps the workspace when another view is opened', () => {

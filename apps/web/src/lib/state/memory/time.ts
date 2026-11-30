@@ -147,7 +147,7 @@ function resolveTarget(
     checkWorkspace(world, userId, container.workspaceId);
     if (!reads(world, userId, container.id)) fail(404, 'no such target');
     if (block.type === 'card') {
-      if ((container.kind ?? 'board') !== 'board') fail(404, 'no such target');
+      if (container.kind !== 'board') fail(404, 'no such target');
       if (block.fields.isTemplate === true) fail(404, 'cannot track time on a template card');
       return {
         workspaceId: container.workspaceId,
@@ -175,7 +175,7 @@ function resolveTarget(
     if (workspaceId !== null && container.workspaceId !== workspaceId) fail(404, 'no such target');
     checkWorkspace(world, userId, container.workspaceId);
     if (!reads(world, userId, container.id)) fail(404, 'no such target');
-    const kind = container.kind ?? 'board';
+    const { kind } = container;
     if (kind !== 'board' && kind !== 'course') fail(404, 'unsupported target container');
     return {
       workspaceId: container.workspaceId,

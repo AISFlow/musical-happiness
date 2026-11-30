@@ -13,7 +13,6 @@
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import BodyVersions from '$lib/features/card/BodyVersions.svelte';
   import CourseExamsTab from '$lib/features/course/CourseExamsTab.svelte';
-  import CourseJoin from '$lib/features/course/CourseJoin.svelte';
   import CourseMeetingsTab from '$lib/features/course/CourseMeetingsTab.svelte';
   import CourseProgressBar from '$lib/features/course/CourseProgressBar.svelte';
   import CourseSchedulePanel from '$lib/features/course/CourseSchedulePanel.svelte';
@@ -25,6 +24,7 @@
   import { PageOutline } from '$lib/features/wiki/page-outline.svelte.ts';
   import PageViewers from '$lib/features/wiki/PageViewers.svelte';
   import { TreeOpen } from '$lib/features/wiki/tree-open.svelte.ts';
+  import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { courseTreeRules, type PagePlace } from '$lib/logic/page-moves.ts';
@@ -222,7 +222,8 @@
   {@const treeOpen = open}
   <div class="flex h-full min-h-0 flex-col">
     {#if store.joinable}
-      <CourseJoin
+      <WikiJoin
+        kind="course"
         joining={store.joining}
         onJoin={() => {
           void store.join().then((done) => {

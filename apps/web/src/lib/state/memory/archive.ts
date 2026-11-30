@@ -233,7 +233,7 @@ export async function readArchive(file: File): Promise<{
   const byId = new Map(containers.map((container) => [container.id, container]));
   for (const containerId of schedules.keys()) {
     const target = byId.get(containerId);
-    if (!target || (target.kind ?? 'board') !== 'course') {
+    if (target?.kind !== 'course') {
       fail(400, 'courseSchedule must reference a course container');
     }
   }
@@ -378,7 +378,7 @@ export function summarizeImport(
     files: 0,
   };
   for (const container of created) {
-    const kind = container.kind ?? 'board';
+    const { kind } = container;
     if (kind === 'wiki') counts.wikis += 1;
     else if (kind === 'course') counts.courses += 1;
     else if (kind === 'board') counts.boards += 1;

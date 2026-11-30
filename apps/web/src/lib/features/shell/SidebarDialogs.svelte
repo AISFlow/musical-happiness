@@ -53,9 +53,7 @@
     onCopiedToWorkspace,
   }: Props = $props();
 
-  const askedKind = $derived(
-    asked?.kind === 'container' ? (asked.container.kind ?? 'board') : undefined,
-  );
+  const askedKind = $derived(asked?.kind === 'container' ? asked.container.kind : undefined);
   const titleOf = shownTitle;
 </script>
 
