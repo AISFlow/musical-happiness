@@ -217,13 +217,21 @@ fn value_of(answer: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A page of Prometheus's API, from the host, as JSON.
+/// A page of Prometheus's API, from the host, as JSON: one whose `status` is `success`.
+/// An answer of an error (`"status": "error"`, a query Prometheus could not run) fails
+/// with the answer whole, which says why.
 fn get(port: u16, path: &str) -> Result<Value> {
     let url = format!("http://127.0.0.1:{port}{path}");
     let answer = super::super::curl(&["-s", "--max-time", "5", &url])?;
     ensure!(answer.succeeded, "curl {url} failed: {}", answer.error);
-    serde_json::from_str(&answer.output)
-        .with_context(|| format!("{url} answered no JSON: {}", answer.output))
+    let value: Value = serde_json::from_str(&answer.output)
+        .with_context(|| format!("{url} answered no JSON: {}", answer.output))?;
+    ensure!(
+        value["status"] == "success",
+        "{url} answered no success: {}",
+        answer.output
+    );
+    Ok(value)
 }
 
 /// What `docker compose config` makes of the trial's file with `profiles`.
