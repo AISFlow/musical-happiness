@@ -106,7 +106,7 @@ pub use block::{
     Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, BlockType, CARD_FIELDS_MAX_CHARS,
     CARD_ORDER_FIELD, CARD_VALUES_FIELD, COMMENT_AGENT_TOKEN_NAME, CONTENT_ORDER_FIELD,
     DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD, ParseBlockTypeError, PropertyChanges,
-    TEMPLATE_FIELD, VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, drop_attachments,
+    TEMPLATE_FIELD, VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
     stamp_modification_metadata,
 };
 pub use block_ids::{
@@ -130,7 +130,8 @@ pub use body_version::{
     ParseBodyVersionCauseError,
 };
 pub use card::{
-    CARD_ICON_FIELD, CARD_PREVIEW_TEXT_LENGTH, Card, CardError, CardPatch, CardPreview, CompactCard, MAX_CARD_DEPTH,
+    CARD_ICON_FIELD, CARD_PREVIEW_TEXT_LENGTH, Card, CardError, CardPatch, CardPreview,
+    CompactCard, MAX_CARD_DEPTH,
 };
 pub use card_event::{CardChange, CardEvent, CardEventKind, ParseCardEventKindError, card_changes};
 pub use card_property::{

@@ -67,7 +67,7 @@ pub struct Card {
     /// again; a template created without a number takes the next number when made a card.
     /// The server gives it: what a request sends here is ignored, whatever it is.
     #[schema(minimum = 1)]
-    #[serde(deserialize_with = "crate::block::number_as_sent")]
+    #[serde(deserialize_with = "crate::block::card_number_as_sent")]
     pub number: Option<u32>,
     /// The identifier of the user who created the card.
     pub created_by: String,

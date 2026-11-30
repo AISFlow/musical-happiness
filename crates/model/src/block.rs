@@ -564,7 +564,7 @@ pub struct Block {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "number_as_sent"
+        deserialize_with = "card_number_as_sent"
     )]
     pub number: Option<u32>,
     /// For a comment whose body was changed: when that last happened, in milliseconds
@@ -581,7 +581,7 @@ pub struct Block {
 /// # Errors
 ///
 /// Returns the deserializer's error if what is there is no JSON.
-pub(crate) fn number_as_sent<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+pub fn card_number_as_sent<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
