@@ -762,6 +762,115 @@ async fn delete_schedule_is_idempotent_and_shared_auto_assign_broadcasts_updates
     ts.teardown().await;
 }
 
+/// Where the settings leave the time zone to the device (`auto`), today is the day in
+/// the zone its `X-Fvoci-Time-Zone` names: at 15:30 UTC it is already the next day in
+/// Seoul, for the schedule, its redistributions and the learning of today. Without the
+/// header, or with one that names no zone, it is the day in UTC, and the request is not
+/// refused; a zone of the settings counts before the header.
+#[tokio::test]
+async fn an_auto_time_zone_is_the_one_the_device_says() {
+    use reqwest::Method;
+
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    ts.app
+        .set_schedule_now_millis(Some(utc_millis("2026-11-24T15:30:00Z")));
+    let alice = &ts.client;
+    alice
+        .patch("/users/me/settings", &json!({"timeZone": "auto"}))
+        .await
+        .check_ok();
+    let course = create_course(alice, TEST_WS, "private", "Korean").await;
+    let unit = create_unit(
+        alice,
+        TEST_WS,
+        &course,
+        &json!({"title": "Nov 25 unit", "scheduledDate": "2026-11-25"}),
+    )
+    .await;
+    let schedule = format!("{TEST_WS}/courses/{course}/schedule");
+    let asked = async |method: Method, path: &str, zone: Option<&str>, body: Option<Value>| {
+        let mut request = alice.request(method, path);
+        if let Some(zone) = zone {
+            request = request.header("X-Fvoci-Time-Zone", zone);
+        }
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        Client::send(request).await
+    };
+    let today = async |zone: Option<&str>| -> String {
+        let view: CourseScheduleView = asked(Method::GET, &schedule, zone, None).await.ok_json();
+        view.today
+    };
+
+    assert_eq!(today(Some("Asia/Seoul")).await, "2026-11-25");
+    assert_eq!(today(None).await, "2026-11-24", "UTC without the header");
+    assert_eq!(
+        today(Some("Mars/Olympus")).await,
+        "2026-11-24",
+        "not a zone"
+    );
+    assert_eq!(today(Some("auto")).await, "2026-11-24", "says nothing");
+
+    let learning = format!("{TEST_WS}/learning/today");
+    let seoul: WorkspaceLearningToday = asked(Method::GET, &learning, Some("Asia/Seoul"), None)
+        .await
+        .ok_json();
+    assert_eq!(seoul.today, "2026-11-25");
+    assert_eq!(seoul.today_units.len(), 1, "the unit is today's in Seoul");
+    let utc: WorkspaceLearningToday = asked(Method::GET, &learning, None, None).await.ok_json();
+    assert_eq!(
+        (utc.today.as_str(), utc.today_units.len()),
+        ("2026-11-24", 0)
+    );
+
+    for path in [
+        format!("{schedule}/redistribute"),
+        format!("{TEST_WS}/courses/{course}/my-schedule/redistribute"),
+    ] {
+        let view: CourseScheduleView = asked(
+            Method::POST,
+            &path,
+            Some("Asia/Seoul"),
+            Some(json!({"targetDate": "2026-11-30", "studyDays": STUDY_DAYS_ALL})),
+        )
+        .await
+        .ok_json();
+        assert_eq!(view.today, "2026-11-25", "{path}");
+    }
+    let saved: CourseScheduleView = asked(
+        Method::PUT,
+        &schedule,
+        Some("Asia/Seoul"),
+        Some(json!({
+            "startDate": "2026-11-25", "targetDate": "2026-11-30",
+            "studyDays": STUDY_DAYS_ALL, "autoAssign": false,
+        })),
+    )
+    .await
+    .ok_json();
+    assert_eq!(saved.today, "2026-11-25", "putCourseSchedule");
+
+    // Kiritimati (UTC+14) is on the 25th, Baker Island (UTC-12) on the 24th.
+    alice
+        .patch(
+            "/users/me/settings",
+            &json!({"timeZone": "Pacific/Kiritimati"}),
+        )
+        .await
+        .check_ok();
+    assert_eq!(
+        today(Some("Etc/GMT+12")).await,
+        "2026-11-25",
+        "the settings' zone"
+    );
+    assert!(
+        unit.scheduled_date.as_deref() == Some("2026-11-25"),
+        "the unit's date is not moved"
+    );
+    ts.teardown().await;
+}
+
 /// `getWorkspaceLearningToday` orders `todayUnits` by course creation then outline order,
 /// orders `overdueUnits` by `effectiveDate` ascending then course/outline order, and
 /// excludes trashed courses and trashed units.
