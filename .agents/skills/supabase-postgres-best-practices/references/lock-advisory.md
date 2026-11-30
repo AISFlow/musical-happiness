@@ -38,6 +38,8 @@ select pg_advisory_xact_lock(hashtext('daily_report'));
 commit;  -- Lock automatically released
 ```
 
+A session-level lock belongs to the server connection, so it needs that connection for the whole time it is held: a pooler in transaction mode hands the connection to other clients between transactions, and another client may then hold or release the lock. Behind such a pooler, wrap the work in one transaction and use `pg_advisory_xact_lock` (or `pg_try_advisory_xact_lock`); keep session-level locks for session pooling or a connection of their own. (fvoci's server holds its lock that way, on a dedicated connection, and allows no pooler in transaction mode in front of the database.)
+
 Try-lock for non-blocking operations:
 
 ```sql

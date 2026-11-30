@@ -46,17 +46,17 @@ LIMIT 20;
 ### Check for Cast Failures Before Changing Type
 
 ```sql
--- Will the type change fail on any existing values?
+-- Will the type change fail on any existing values? Ask the target type itself
+-- (PG 16+), with its modifier: numeric(12,2) refuses more than 10 digits before
+-- the point, which a pattern on the text would let through.
 SELECT id, amount
 FROM orders
 WHERE amount IS NOT NULL
-  AND NOT (amount::TEXT ~ '^\d+(\.\d{1,2})?$');
+  AND NOT pg_input_is_valid(amount::TEXT, 'numeric(12,2)');
 
--- Or try the cast and catch failures
-SELECT id, amount
-FROM orders
-WHERE pg_typeof(amount) != 'numeric'
-  AND amount IS NOT NULL;
+-- Before PG 16: try the cast, in a transaction that is rolled back
+-- BEGIN; ALTER TABLE orders ALTER COLUMN amount TYPE NUMERIC(12,2); ROLLBACK;
+-- (on a fork: it rewrites the table under an AccessExclusiveLock)
 ```
 
 ### Estimate Migration Duration

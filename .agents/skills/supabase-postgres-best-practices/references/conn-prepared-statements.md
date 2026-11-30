@@ -26,12 +26,16 @@ execute get_user(123);
 -- Option 1: Use unnamed prepared statements (most ORMs do this automatically)
 -- The query is prepared and executed in a single protocol message
 
--- Option 2: Deallocate after use in transaction mode
+-- Option 2: in transaction mode, prepare, execute and deallocate in one explicit
+-- transaction: under autocommit each statement may reach another server connection
+begin;
 prepare get_user as select * from users where id = $1;
 execute get_user(123);
 deallocate get_user;
+commit;
 
--- Option 3: Use session mode pooling (port 5432 vs 6543)
+-- Option 3: Use session mode pooling (on Supabase's pooler, port 5432; 6543 is
+-- its transaction mode)
 -- Connection is held for entire session, prepared statements persist
 ```
 
@@ -39,7 +43,8 @@ Check your driver settings:
 
 ```sql
 -- Many drivers use prepared statements by default
--- Node.js pg: { prepare: false } to disable
+-- Node.js pg: a query with a `name` is a named prepared statement; leave `name`
+--   out under transaction pooling (an unnamed query is parsed each time)
 -- JDBC: prepareThreshold=0 to disable
 ```
 

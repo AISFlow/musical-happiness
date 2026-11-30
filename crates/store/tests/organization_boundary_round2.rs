@@ -251,12 +251,12 @@ async fn a_trash_row_under_another_orgs_parent_is_neither_listed_nor_restored() 
     let moved = [
         format!(
             "UPDATE deleted_blocks SET container_id = '{0}', \
-             block = jsonb_set(block::jsonb, '{{boardId}}', '\"{0}\"')::json WHERE id = '{1}'",
+             block = jsonb_set(block, '{{boardId}}', '\"{0}\"') WHERE id = '{1}'",
             b.board_id, card.id
         ),
         format!(
             "UPDATE deleted_containers SET workspace_id = '{0}', \
-             container = jsonb_set(container::jsonb, '{{workspaceId}}', '\"{0}\"')::json WHERE id = '{1}'",
+             container = jsonb_set(container, '{{workspaceId}}', '\"{0}\"') WHERE id = '{1}'",
             b.workspace_id, ours[1].id
         ),
     ];

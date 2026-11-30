@@ -9,6 +9,8 @@ tags: rls, performance, security, optimization
 
 Poorly written RLS policies can cause severe performance issues. Use subqueries and indexes strategically.
 
+The examples are Supabase's: `auth.uid()` is its function that reads the caller's verified JWT, and `authenticated` its role for signed-in callers. The rule is any function's or setting's: fvoci's `org_wall` wraps each `current_setting(...)` in a `SELECT` for the same reason, and has neither name.
+
 **Incorrect (function called for every row):**
 
 ```sql
@@ -29,7 +31,7 @@ create policy orders_policy on orders
 
 Use security definer functions for complex checks:
 
-`SECURITY DEFINER` functions run with the creator's privileges and bypass RLS on any tables they touch — which is what makes them useful for internal lookups, but also what makes them dangerous if misused. Always include an explicit `auth.uid()` check inside the function body, keep them in a non-exposed schema, and revoke `EXECUTE` from any role that shouldn't call them directly.
+`SECURITY DEFINER` functions run with their owner's privileges, and so pass RLS on the tables they touch only when their owner does: a superuser, a role with `BYPASSRLS`, or the table's owner on a table without `FORCE ROW LEVEL SECURITY`. An owner without these (fvoci's roles are `NOBYPASSRLS`, and its tables force RLS) is held by the policies inside the function too: its lookups are filtered, and a policy that calls the function on its own table recurses. That bypass is what makes them useful for internal lookups, and dangerous if misused. Always include an explicit check of the caller's identity inside the function body, keep them in a non-exposed schema, and let only the roles whose policies call them execute them.
 
 ```sql
 -- Create helper function in a private schema
@@ -46,12 +48,20 @@ as $$
   );
 $$;
 
--- Revoke direct execution from public roles
-revoke execute on function private.is_team_member(bigint) from PUBLIC, anon, authenticated, service_role;
+-- Nobody executes it but the role the policy is evaluated for: a policy calls it
+-- with that role's privileges, which need EXECUTE
+revoke execute on function private.is_team_member(bigint) from PUBLIC;
+grant execute on function private.is_team_member(bigint) to authenticated;
 
--- Use in policy (indexed lookup, not per-row check)
+-- Use in policy: an indexed lookup, but still one per row: team_id is the outer
+-- row's, so the subselect is no InitPlan run once
 create policy team_orders_policy on orders
   using ((select private.is_team_member(team_id)));
+
+-- For large scans, look up the user's teams once instead: a function of no outer
+-- column (here returning setof bigint, the caller's team ids) is an InitPlan
+create policy team_orders_policy_once on orders
+  using (team_id = any (select private.teams_of_current_user()));
 ```
 
 Always add indexes on columns used in RLS policies:

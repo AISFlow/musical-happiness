@@ -71,7 +71,7 @@ pub(crate) async fn change_member_of_deleted_containers(
             })
             .collect();
         let mut sql = scope.sql("UPDATE deleted_containers SET members = ");
-        sql.bind(Param::json(&kept)?)
+        sql.bind(Param::jsonb(&kept)?)
             .push_bind(" WHERE id = ", Id(&row.id(0)?));
         scope.execute(sql).await?;
     }

@@ -601,7 +601,7 @@ async fn a_place_longer_than_a_card_may_be_stored_with_is_refused_or_let_go() {
     let set_old_place = match db_type() {
         DbType::Sqlite => format!("json_set(fields, '$.order', '{too_long}')"),
         DbType::Postgres => {
-            format!("jsonb_set(fields::jsonb, '{{order}}', '\"{too_long}\"')::json")
+            format!("jsonb_set(fields, '{{order}}', '\"{too_long}\"')")
         }
     };
     test.execute_unchecked(&format!(

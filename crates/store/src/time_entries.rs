@@ -142,9 +142,9 @@ pub struct TimeEntryFilter<'a> {
     pub block_id: Option<&'a str>,
     /// Optional target container identifier filter.
     pub container_id: Option<&'a str>,
-    /// The time of the request (epoch ms), up to which a running timer runs: one that
-    /// started before `from` meets no window that begins at `now` or later. `None`
-    /// counts every such window as met.
+    /// The time of the request (epoch ms), up to which a running timer runs: it meets no
+    /// window that begins at `now` or later, wherever its start is. `None` counts every
+    /// such window as met.
     pub now: Option<i64>,
 }
 
@@ -757,12 +757,13 @@ fn push_filter(user_id: &str, open: &[String], filter: &TimeEntryFilter<'_>, sql
         .push(" AND org_id IN (")
         .bind_list(open.iter().map(|org_id| Id(org_id)))
         .push(")");
-    // The entries that meet the window: one that started in it, one that ran into it
-    // from before, and the running one, which runs until now, if the window began by
-    // then.
+    // The entries that meet the window: a finished one that started in it, one that ran
+    // into it from before, and the running one, which runs until now, if the window began
+    // by then. A running one meets no window to come by its start: a patch may have moved
+    // the start past now, and it has run no time yet.
     if let Some(from) = filter.from {
-        sql.push_bind(" AND (started_at >= ", from)
-            .push_bind(" OR ended_at > ", from);
+        sql.push_bind(" AND ((started_at >= ", from)
+            .push_bind(" AND ended_at IS NOT NULL) OR ended_at > ", from);
         if filter.now.is_none_or(|now| now > from) {
             sql.push(" OR ended_at IS NULL");
         }

@@ -132,7 +132,7 @@ pub(crate) async fn insert_workspace(
     sql.bind(Id(&workspace.id))
         .push_bind(", ", org)
         .push_bind(", ", &workspace.title)
-        .push_bind(", ", Param::json(&workspace.settings)?)
+        .push_bind(", ", Param::jsonb(&workspace.settings)?)
         .push_bind(", ", OptId(&workspace.modified_by))
         .push_bind(", ", workspace.guest_invitations)
         .push_bind(", ", now)

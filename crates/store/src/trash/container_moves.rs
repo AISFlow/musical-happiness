@@ -52,10 +52,10 @@ pub(crate) async fn delete_container(
         .push_bind(", ", now)
         .push_bind(", ", OptId(user_id))
         .push_bind(", ", Id(&deletion_id))
-        .push_bind(", ", Param::json(&in_trash)?)
-        .push_bind(", ", Param::json(&members)?)
-        .push_bind(", ", Param::json(&StoredFiles::from(files))?)
-        .push_bind(", ", Param::json(&places)?)
+        .push_bind(", ", Param::jsonb(&in_trash)?)
+        .push_bind(", ", Param::jsonb(&members)?)
+        .push_bind(", ", Param::jsonb(&StoredFiles::from(files))?)
+        .push_bind(", ", Param::jsonb(&places)?)
         .push(")");
     scope.execute(sql).await?;
     crate::card_numbers::keep_with_trashed(scope, container_id).await?;

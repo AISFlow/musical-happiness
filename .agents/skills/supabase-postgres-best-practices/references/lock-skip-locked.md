@@ -51,4 +51,25 @@ where id = (
 returning *;
 ```
 
+A worker that dies after its claim leaves the job `processing` for good: nothing else takes it. Give a claim a lease, and take back the jobs whose lease ran out:
+
+```sql
+-- Claim pending jobs and those whose worker stopped renewing its lease
+update jobs
+set status = 'processing', worker_id = $1, started_at = now(),
+    lease_until = now() + interval '5 minutes', attempts = attempts + 1
+where id = (
+  select id from jobs
+  where status = 'pending'
+     or (status = 'processing' and lease_until < now())
+  order by created_at
+  limit 1
+  for update skip locked
+)
+returning *;
+-- A worker renews lease_until while it works, and sets status = 'done' at the end.
+```
+
+A job taken back may have run in part, or whole: make each job idempotent (an effect keyed by the job's id, done once), and give up after a number of `attempts`.
+
 Reference: [SELECT FOR UPDATE SKIP LOCKED](https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE)

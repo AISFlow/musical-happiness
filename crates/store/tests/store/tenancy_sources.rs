@@ -21,9 +21,7 @@ pub(crate) fn rust_sources(directory: &Path, found: &mut Vec<std::path::PathBuf>
 /// transaction of one organization makes of all, each named for what it asks:
 /// `directory/every_organization.rs`), the records of the server's
 /// operator in each organization of a person, the deleting of a person's account (whose
-/// memberships are of several organizations), the re-anchoring of a database made
-/// before the baseline (`schema.rs`, which replaces its record of the migrations), and
-/// the one function of the server that its housekeeping works through;
+/// memberships are of several organizations), and the one function of the server that its housekeeping works through;
 /// the revisions of the cached checks, which name it to tell what its writes move;
 /// what a person was told (`notifications.rs`, and its sorting as an inbox,
 /// `notification_triage.rs`), which is theirs in whichever organization it was made, of
@@ -36,7 +34,7 @@ pub(crate) fn rust_sources(directory: &Path, found: &mut Vec<std::path::PathBuf>
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 16] = [
+    const ALLOWED: [&str; 15] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -50,7 +48,6 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/directory/sign_in.rs",
         "store/src/operator_records.rs",
         "store/src/signups.rs",
-        "store/src/schema.rs",
         "store/src/visibility.rs",
         "server/src/app/housekeeping.rs",
     ];
@@ -99,14 +96,27 @@ fn the_systems_reach_is_asked_for_in_few_places() {
 /// A transaction's wall is moved to another organization in one place: where an
 /// account's own space is stored with the account, under an identifier made there.
 /// Anywhere else, moving it would put rows into an organization the request did not
-/// name, or read them from it.
+/// name, or read them from it. The setting is found by its constant and by its name
+/// (`fvoci.org`) alike, and a setting the store makes is one of the few it knows.
 #[test]
 fn the_wall_of_a_transaction_is_moved_in_one_place() {
+    // What a statement of the store may set: its time limit, the organization of the
+    // transaction (by the constant), and the system's reach (by the constant, or by
+    // name where `the_systems_reach_is_asked_for_in_few_places` holds it). A setting
+    // named another way, by a parameter or a built string, would hide either.
+    const SETTINGS: [&str; 5] = [
+        "'statement_timeout'",
+        "'\", crate::ORG_SETTING,",
+        "'{ORG_SETTING}'",
+        "'{SYSTEM_SETTING}'",
+        "'fvoci.system'",
+    ];
     let store = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     rust_sources(&store, &mut files);
     let mut callers = Vec::new();
     let mut setting = Vec::new();
+    let mut unknown = Vec::new();
     for file in files {
         let text = std::fs::read_to_string(&file).expect("a source file");
         let name = file
@@ -127,10 +137,21 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
                     callers.push(name.clone());
                 }
             }
-            if !code.starts_with("pub(crate) const ORG_SETTING") {
+            // The setting by its constant or by its name in a literal, which would move
+            // the wall as well; reading it (`current_setting`) moves nothing.
+            let reads_alone = code.contains("current_setting(") && !code.contains("set_config(");
+            if !code.starts_with("pub(crate) const ORG_SETTING") && !reads_alone {
                 for _ in code.matches("ORG_SETTING") {
                     setting.push(name.clone());
                 }
+                for _ in code.matches("fvoci.org") {
+                    setting.push(name.clone());
+                }
+            }
+            if let Some((_, set)) = code.split_once("set_config(")
+                && !SETTINGS.iter().any(|known| set.starts_with(known))
+            {
+                unknown.push(format!("{name}: {code}"));
             }
         }
     }
@@ -143,7 +164,16 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
         ["accounts.rs"],
         "call sites of in_new_organization"
     );
-    assert_eq!(setting, ["db.rs", "lib.rs"], "uses of ORG_SETTING");
+    assert_eq!(
+        setting,
+        ["db.rs", "lib.rs"],
+        "uses of the organization's setting"
+    );
+    assert_eq!(
+        unknown,
+        Vec::<String>::new(),
+        "settings made but those known"
+    );
 }
 
 /// The files of the server that say whose rows a handle reaches: the way into a

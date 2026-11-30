@@ -129,7 +129,7 @@ pub(super) async fn forget_kept(
         }
         let mut update = scope.sql("UPDATE deleted_blocks SET block = ");
         update
-            .bind(Param::json(&block)?)
+            .bind(Param::jsonb(&block)?)
             .push_bind(" WHERE id = ", Id(&row.id(0)?));
         scope.execute(update).await?;
     }

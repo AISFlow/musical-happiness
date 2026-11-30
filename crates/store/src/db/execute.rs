@@ -20,7 +20,7 @@ macro_rules! bind_params {
         let mut query = $query;
         for param in $params {
             query = match param {
-                Param::Text(value) | Param::Json(value) | Param::Jsonb(value) => query.bind(value),
+                Param::Text(value) | Param::Jsonb(value) => query.bind(value),
                 Param::Int(value) => query.bind(value),
                 Param::Float(value) => query.bind(value),
                 Param::Bool(value) => query.bind(value),

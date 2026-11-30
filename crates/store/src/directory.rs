@@ -677,7 +677,7 @@ impl Store {
                     .bind_list(paths.iter().copied())
                     .push(")");
                 if let Some(upload_id) = except_upload {
-                    sql.push_bind(" AND id <> ", upload_id);
+                    sql.push_bind(" AND id <> ", Id(upload_id));
                 }
                 for row in scope.fetch_all(sql).await? {
                     held.insert(row.text(0)?);

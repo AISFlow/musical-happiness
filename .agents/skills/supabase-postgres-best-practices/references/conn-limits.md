@@ -29,11 +29,14 @@ show max_connections;  -- 500 (way too high for 4GB RAM)
 
 -- Recommended settings for 4GB RAM
 alter system set max_connections = 100;
+-- max_connections is read at server start only: the old limit holds until a
+-- planned restart. After it, check: show max_connections;
 
 -- Also set work_mem appropriately
--- work_mem * max_connections should not exceed 25% of RAM
-alter system set work_mem = '8MB';  -- 8MB * 100 = 800MB max
+alter system set work_mem = '8MB';
 ```
+
+`work_mem` is no limit per connection: each sort or hash node of a query may use that much, each parallel worker too, and a hash up to `work_mem` × `hash_mem_multiplier` (2 by default). `8MB × 100 connections = 800MB` is the budget of one such node per connection, not a ceiling: a query with three hash joins run by three workers can take far more. Size `work_mem` from the sorts and hashes the busiest queries run at once, and watch `temp_files` in `pg_stat_database` for what spills.
 
 Monitor connection usage:
 

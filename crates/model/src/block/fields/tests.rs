@@ -146,3 +146,30 @@ fn a_copy_leaves_out_the_attachments_it_does_not_keep_and_their_places() {
     );
     assert_eq!(elsewhere[0].fields["contentOrder"], json!(["kept", 7]));
 }
+
+/// U+0000 anywhere in the fields, in a name or in a text however deep, is refused for
+/// the block, as in its title: PostgreSQL's `jsonb` cannot store it, and SQLite answers
+/// as PostgreSQL does.
+#[test]
+fn a_nul_in_the_fields_is_refused() {
+    for fields in [
+        json!({"icon": "a\u{0}"}),
+        json!({"a\u{0}": "b"}),
+        json!({"note": ["x", {"y": "\u{0}"}]}),
+        json!({"note": {"a\u{0}b": 1}}),
+    ] {
+        let mut card = block("c", BlockType::Card, fields.clone());
+        card.container_id = "b".to_owned();
+        assert!(
+            matches!(card.validate(), Err(crate::BlockError::NulInFields)),
+            "{fields}"
+        );
+    }
+    let mut card = block(
+        "c",
+        BlockType::Card,
+        json!({"icon": "a\\u0000", "note": ["0"]}),
+    );
+    card.container_id = "b".to_owned();
+    assert_eq!(card.validate(), Ok(()), "the escape written out is text");
+}

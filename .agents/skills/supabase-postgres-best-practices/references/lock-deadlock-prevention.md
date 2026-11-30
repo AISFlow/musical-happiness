@@ -39,19 +39,7 @@ update accounts set balance = balance + 100 where id = 2;
 commit;
 ```
 
-Alternative: use a single statement to update atomically:
-
-```sql
--- Single statement acquires all locks atomically
-begin;
-update accounts
-set balance = balance + case id
-  when 1 then -100
-  when 2 then 100
-end
-where id in (1, 2);
-commit;
-```
+A single `UPDATE` of several rows is no alternative: it locks the rows one by one, in the order its plan reaches them, and two such statements can still deadlock. Every transaction that locks several of these rows takes them the same way, with `select ... order by id for update` first.
 
 Detect deadlocks in logs:
 

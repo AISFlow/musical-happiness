@@ -363,7 +363,7 @@ pub(crate) async fn write_orders(
         let mut sql = scope.sql("UPDATE blocks SET fields = ");
         match scope.dialect() {
             Dialect::Sqlite => sql.push("json_remove(fields, '$.order')"),
-            Dialect::Postgres => sql.push("(fields::jsonb - 'order')::json"),
+            Dialect::Postgres => sql.push("fields - 'order'"),
         };
         push_moved_on(scope, &mut sql);
         push_cards_named(&mut sql, board_id, chunk.iter().map(|(card_id, _)| card_id));

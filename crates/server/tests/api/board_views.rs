@@ -437,7 +437,7 @@ async fn a_view_stored_with_a_retired_member_is_answered_with_without_it() {
         DbType::Sqlite => {
             "json_remove(json_set(fields, '$.cardOrder', json('[\"a\"]')), '$.order')"
         }
-        DbType::Postgres => "(jsonb_set(fields::jsonb, '{cardOrder}', '[\"a\"]') - 'order')::json",
+        DbType::Postgres => "jsonb_set(fields, '{cardOrder}', '[\"a\"]') - 'order'",
     };
     let store_old = async || {
         ts.app

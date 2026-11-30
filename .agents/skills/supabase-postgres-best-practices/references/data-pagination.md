@@ -47,4 +47,6 @@ order by created_at, id
 limit 20;
 ```
 
+The row comparison holds only for sort columns that are `NOT NULL`: a row whose `created_at` is NULL compares to nothing, sorts after the others, and no page after the first shows it. Make the sort columns `NOT NULL`, or sort the NULLs last and walk them as a second range once the first one ends (`where created_at is null and id > $last_id order by id`).
+
 Reference: [Pagination](https://supabase.com/docs/guides/database/pagination)

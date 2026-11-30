@@ -32,12 +32,14 @@
 # mode). An `up` that brings a new image whose schema changes waits for that lock: stop
 # fvoci first (`docker compose stop fvoci`, then `up -d`).
 #
-# PostgreSQL runs on its image's defaults (shared_buffers=128MB, work_mem=4MB,
-# wal_compression=off, jit=on) and Docker's /dev/shm of 64 MiB, which holds what a
-# parallel query's workers share: enough to try fvoci, too little to serve with. On a
-# server, size it to the machine in a file of your own given after this one, to compose
-# and to the scripts below alike (-f docker/compose.yaml -f override.yaml), as
-# docs/configuration.md says, with the values for 4 CPUs and 24 GiB and why:
+# PostgreSQL compresses its large values (TOAST) with lz4 and the pages it writes whole
+# to the WAL with zstd, below, whatever the machine. Otherwise it runs on its image's
+# defaults (shared_buffers=128MB, work_mem=4MB, jit=on) and Docker's /dev/shm of 64 MiB,
+# which holds what a parallel query's workers share: enough to try fvoci, too little to
+# serve with. On a server, size it to the machine in a file of your own given after this
+# one, to compose and to the scripts below alike (-f docker/compose.yaml -f
+# override.yaml), as docs/configuration.md says, with the values for 4 CPUs and 24 GiB
+# and why. Its command replaces the one below whole: keep the two settings in it.
 #   services:
 #     postgres:
 #       shm_size: "2g"
@@ -343,6 +345,7 @@ services:
 
   postgres:
     image: postgres:18
+    command: ["postgres", "-c", "default_toast_compression=lz4", "-c", "wal_compression=zstd"]
     restart: unless-stopped
     networks: [backend]
     secrets: [postgres_password]

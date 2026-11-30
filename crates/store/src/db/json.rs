@@ -142,17 +142,16 @@ fn json_text_set(dialect: Dialect, column: &'static str, key: &'static str) -> J
             open: SqlFragment::of(&["json_set(COALESCE(", column, ", '{}'), '$.", key, "', "]),
             close: SqlFragment::of(&[")"]),
         },
-        // The column is `json`; `jsonb_set` takes `jsonb`, and the value is made a
-        // JSON string of the bound text.
+        // The value is made a JSON string of the bound text.
         Dialect::Postgres => JsonTextSet {
             open: SqlFragment::of(&[
                 "jsonb_set(COALESCE(",
                 column,
-                "::jsonb, '{}'::jsonb), '{",
+                ", '{}'), '{",
                 key,
                 "}', to_jsonb(",
             ]),
-            close: SqlFragment::of(&["::text), true)::json"]),
+            close: SqlFragment::of(&["::text), true)"]),
         },
     }
 }
@@ -165,7 +164,7 @@ fn json_elements(dialect: Dialect, column: &'static str, alias: &'static str) ->
         Dialect::Sqlite => SqlFragment::of(&["json_each(", column, ") AS ", alias]),
         // The column of the elements is named `value`, as `json_each` names it.
         Dialect::Postgres => {
-            SqlFragment::of(&["json_array_elements(", column, ") AS ", alias, "(value)"])
+            SqlFragment::of(&["jsonb_array_elements(", column, ") AS ", alias, "(value)"])
         }
     }
 }
@@ -250,9 +249,9 @@ mod tests {
         let set = json_text_set(Dialect::Postgres, "fields", "order");
         assert_eq!(
             (&set.open).into_sql_string(),
-            "jsonb_set(COALESCE(fields::jsonb, '{}'::jsonb), '{order}', to_jsonb("
+            "jsonb_set(COALESCE(fields, '{}'), '{order}', to_jsonb("
         );
-        assert_eq!((&set.close).into_sql_string(), "::text), true)::json");
+        assert_eq!((&set.close).into_sql_string(), "::text), true)");
     }
 
     #[test]
@@ -263,7 +262,7 @@ mod tests {
         );
         assert_eq!(
             (&json_elements(Dialect::Postgres, "d.files", "f")).into_sql_string(),
-            "json_array_elements(d.files) AS f(value)"
+            "jsonb_array_elements(d.files) AS f(value)"
         );
         assert_eq!(
             (&json_element_text(Dialect::Sqlite, "f", "path")).into_sql_string(),

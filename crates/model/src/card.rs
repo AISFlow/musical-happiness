@@ -326,8 +326,8 @@ impl Card {
     ///
     /// # Errors
     ///
-    /// Returns every member that is refused: an icon of more than one grapheme, and
-    /// each value of `properties` that has not the shape of one.
+    /// Returns every member that is refused: an icon of more than one grapheme or with
+    /// U+0000, and each value of `properties` that has not the shape of one.
     pub fn check_request(&self) -> Result<(), Refusals> {
         let mut refused = Refusals::new();
         refuse_icon_and_values(
@@ -344,7 +344,7 @@ impl Card {
     /// # Errors
     ///
     /// Returns [`CardError::Invalid`] naming the first problem: a missing identifier, board
-    /// or timestamp, or an icon of more than one grapheme.
+    /// or timestamp, or an icon of more than one grapheme or with U+0000.
     pub fn validate(&self) -> Result<(), CardError> {
         if self.id.is_empty() {
             return Err(CardError::Invalid(NO_ID));
@@ -553,9 +553,9 @@ impl CardPatch {
     ///
     /// # Errors
     ///
-    /// Returns every member that is refused: an icon of more than one grapheme, a new
-    /// body without `readAt`, and each value of `updatedProperties` that has not the
-    /// shape of one. A value of a property the patch also deletes is not looked at: it
+    /// Returns every member that is refused: an icon of more than one grapheme or with
+    /// U+0000, a new body without `readAt`, and each value of `updatedProperties` that
+    /// has not the shape of one. A value of a property the patch also deletes is not looked at: it
     /// is gone when the patch is applied.
     pub fn check_request(&self) -> Result<(), Refusals> {
         let mut refused = Refusals::new();
@@ -610,8 +610,9 @@ impl CardPatch {
     ///
     /// # Errors
     ///
-    /// Returns [`CardError::Invalid`] if the new icon is more than one grapheme, and
-    /// [`CardError::ReadAtMissing`] for a new body without the time it was read at.
+    /// Returns [`CardError::Invalid`] if the new icon is more than one grapheme or holds
+    /// U+0000, and [`CardError::ReadAtMissing`] for a new body without the time it was
+    /// read at.
     pub fn validate(&self) -> Result<(), CardError> {
         if !self.body.is_keep() && self.read_at.is_none() {
             return Err(CardError::ReadAtMissing);
@@ -679,6 +680,8 @@ where
 
 /// What an icon of more than one grapheme cluster is refused with.
 pub(crate) const ICON_OF_SEVERAL: &str = "an icon is at most one grapheme";
+/// What an icon of U+0000 is refused with: PostgreSQL's jsonb stores no U+0000.
+const ICON_OF_NUL: &str = "an icon holds the character U+0000";
 
 /// The words of [`CardError::Invalid`] for a card without an identifier.
 const NO_ID: &str = "the card has no identifier";
@@ -695,10 +698,13 @@ pub(crate) fn is_icon(icon: &str) -> bool {
     icon.graphemes(true).count() <= 1
 }
 
-/// Rejects an icon of more than one grapheme cluster.
+/// Rejects an icon of more than one grapheme cluster, or of U+0000.
 fn check_icon(icon: &str) -> Result<(), CardError> {
     if !is_icon(icon) {
         return Err(CardError::Invalid(ICON_OF_SEVERAL));
+    }
+    if icon.contains('\0') {
+        return Err(CardError::Invalid(ICON_OF_NUL));
     }
     Ok(())
 }
@@ -711,12 +717,8 @@ fn refuse_icon_and_values<'v>(
     values: impl IntoIterator<Item = (&'v String, &'v Value)>,
     values_member: &str,
 ) {
-    if icon.is_some_and(|icon| check_icon(icon).is_err()) {
-        refused.refuse(
-            "icon",
-            RefusalReason::Invalid,
-            CardError::Invalid(ICON_OF_SEVERAL).to_string(),
-        );
+    if let Some(Err(error)) = icon.map(check_icon) {
+        refused.refuse("icon", RefusalReason::Invalid, error.to_string());
     }
     if let Err(of_values) = check_card_property_values(values, values_member) {
         for refusal in of_values {

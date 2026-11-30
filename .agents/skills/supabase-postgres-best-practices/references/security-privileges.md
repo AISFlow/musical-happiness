@@ -17,8 +17,9 @@ Grant only the minimum permissions required. Never use superuser for application
 grant all privileges on all tables in schema public to app_user;
 grant all privileges on all sequences in schema public to app_user;
 
--- Any SQL injection becomes catastrophic
--- drop table users; cascades to everything
+-- Any SQL injection becomes catastrophic: ALL lets it truncate tables, delete
+-- every row and write anywhere. (Dropping or altering a table takes its owner or
+-- a superuser, which ALL does not make app_user, and a superuser can do it all.)
 ```
 
 **Correct (minimal, specific grants):**

@@ -717,7 +717,7 @@ async fn forget_places_in_the_trash<'c>(
         let kept: Vec<serde_json::Value> =
             places.into_iter().filter(|place| !theirs(place)).collect();
         let mut sql = scope.sql("UPDATE deleted_containers SET places = ");
-        sql.bind(Param::json(&kept)?)
+        sql.bind(Param::jsonb(&kept)?)
             .push_bind(" WHERE id = ", Id(&row.id(0)?));
         scope.execute(sql).await?;
     }

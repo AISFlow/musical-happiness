@@ -1,12 +1,11 @@
 //! Opening a session of an upload: its checks of the name, the size and what the user
 //! and the server hold back already, and the multipart upload of S3 it starts.
 
-use fvoci_model::{Upload, UploadPurpose};
+use fvoci_model::{Upload, UploadPurpose, new_id};
 
 use super::super::App;
 use super::{FileToUpload, MAX_OPEN_UPLOADS, UPLOAD_LIFETIME_MILLIS, file_to_upload};
 use crate::auth::now_millis;
-use crate::auth::secret::new_secret;
 use crate::error::{AppError, Reason};
 use crate::storage::S3Files;
 
@@ -117,7 +116,7 @@ impl App {
             UploadPurpose::Import => (String::new(), target.to_owned()),
         };
         let upload = Upload {
-            id: new_secret(),
+            id: new_id(),
             user_id: user_id.to_owned(),
             purpose,
             container_id,
