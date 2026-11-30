@@ -396,4 +396,73 @@ describe('keepCaret across editor replacement', () => {
     expect(fourth.selectedPos()).toBeUndefined();
     expect(fourth.focusCalls()).toBe(0);
   });
+
+  it('cancels pending placement when focus leaves to document.body after take() ran with external or editor focus', () => {
+    let queuedFrame: FrameRequestCallback | undefined;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      queuedFrame = cb;
+      return 31;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    // 1. External control is already focused when `take(second, false)` runs, then blurs to `document.body`.
+    const keeper = keepCaret();
+    const first = fakeEditor();
+    keeper.take(first.editor, true);
+    first.setFocused(true);
+    first.emit('focus');
+    queuedFrame?.(16);
+    keeper.leave(first.editor);
+    first.dom.remove();
+    first.setFocused(false);
+    first.emit('blur');
+    first.emit('destroy');
+
+    const externalInput = document.createElement('input');
+    document.body.appendChild(externalInput);
+    externalInput.focus();
+    expect(document.activeElement).toBe(externalInput);
+
+    const second = fakeEditor();
+    second.setEditable(false);
+    keeper.take(second.editor, false);
+
+    // External control blurs to `document.body` before `ready(second, true)` arrives.
+    externalInput.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    second.setEditable(true);
+    keeper.ready(second.editor, true);
+    expect(second.selectedPos()).toBeUndefined();
+    expect(second.focusCalls()).toBe(0);
+    expect(document.activeElement).toBe(document.body);
+
+    // 2. Editor DOM itself receives focus while read-only, then blurs to `document.body` before `ready(fourth, true)`.
+    const keeperFromEditor = keepCaret();
+    const third = fakeEditor();
+    keeperFromEditor.take(third.editor, true);
+    third.setFocused(true);
+    third.emit('focus');
+    queuedFrame?.(32);
+    keeperFromEditor.leave(third.editor);
+    third.dom.remove();
+    third.setFocused(false);
+    third.emit('blur');
+    third.emit('destroy');
+
+    const fourth = fakeEditor();
+    fourth.dom.tabIndex = 0;
+    fourth.setEditable(false);
+    keeperFromEditor.take(fourth.editor, false);
+    fourth.dom.focus();
+    expect(document.activeElement).toBe(fourth.dom);
+    fourth.dom.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    fourth.setEditable(true);
+    keeperFromEditor.ready(fourth.editor, true);
+    expect(fourth.selectedPos()).toBeUndefined();
+    expect(fourth.focusCalls()).toBe(0);
+    expect(document.activeElement).toBe(document.body);
+  });
 });

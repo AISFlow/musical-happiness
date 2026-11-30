@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  LazyChunk,
   noteChunkFailure,
   registerActiveBodySettler,
   staleBuild,
@@ -83,5 +84,28 @@ describe('stale deployment detection on chunk load failure', () => {
     expect(await noteChunkFailure()).toBe(true);
     expect(requested).toEqual(['/boards/']);
     expect(staleBuild.detected).toBe(true);
+  });
+
+  it('skips probing index.html when an in-flight LazyChunk rejects during page navigation unload', async () => {
+    setCurrentScript('/index-abc123.js');
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    let rejectImport: ((reason?: unknown) => void) | undefined;
+    const chunk = new LazyChunk(
+      () =>
+        new Promise<{ default: string }>((_resolve, reject) => {
+          rejectImport = reject;
+        }),
+    );
+    chunk.ensure();
+    window.dispatchEvent(new Event('beforeunload'));
+    rejectImport?.(new TypeError('Fetch API cannot load module'));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(chunk.failed).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(staleBuild.detected).toBe(false);
   });
 });

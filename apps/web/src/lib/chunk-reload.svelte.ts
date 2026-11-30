@@ -20,6 +20,19 @@ export function readBasePath(document: Document): string {
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal callback registry, not read in templates
 const bodySettlers = new Set<() => Promise<void>>();
 
+let pageUnloading = false;
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', (event) => {
+    if (!event.defaultPrevented) pageUnloading = true;
+  });
+  window.addEventListener('pagehide', (event) => {
+    pageUnloading = !event.persisted;
+  });
+  window.addEventListener('pageshow', () => {
+    pageUnloading = false;
+  });
+}
+
 /** Registers an active collaborative body room so its buffered edits settle before reload. */
 export function registerActiveBodySettler(settle: () => Promise<void>): () => void {
   bodySettlers.add(settle);
@@ -40,11 +53,12 @@ class StaleBuildState {
   resetForTests(): void {
     this.detected = false;
     this.#checking = undefined;
+    pageUnloading = false;
   }
 
   check(): Promise<boolean> {
     if (this.detected) return Promise.resolve(true);
-    if (typeof document === 'undefined' || typeof fetch === 'undefined') {
+    if (pageUnloading || typeof document === 'undefined' || typeof fetch === 'undefined') {
       return Promise.resolve(false);
     }
     this.#checking ??= this.#probe().finally(() => {
@@ -133,6 +147,7 @@ export class LazyChunk<T> {
         this.value = mod.default;
       })
       .catch(() => {
+        if (pageUnloading) return;
         this.failed = true;
         void noteChunkFailure();
       })

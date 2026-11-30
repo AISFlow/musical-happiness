@@ -44,9 +44,12 @@
 </script>
 
 {#if showPanel}
-  <div class="flex flex-col gap-1.5 border-t pt-2 text-xs" data-testid="course-schedule-panel">
-    <div class="flex items-center justify-between gap-2">
-      <span class="flex min-w-0 items-center gap-1.5 font-medium text-muted-foreground">
+  <div
+    class="flex flex-col gap-1.5 border-t pt-2 text-xs first:border-t-0 first:pt-0"
+    data-testid="course-schedule-panel"
+  >
+    <div class="flex items-center justify-between gap-1.5">
+      <span class="flex min-w-0 items-center gap-1 font-medium text-muted-foreground">
         <CalendarIcon class="size-3.5 shrink-0" aria-hidden="true" />
         <span class="truncate" data-testid="course-schedule-range">
           {#if schedule}
@@ -76,7 +79,7 @@
     <div class="flex flex-wrap items-center gap-1.5">
       <span
         class={[
-          'inline-flex items-center rounded-md border px-1.5 py-0.5 text-xs font-medium tabular-nums',
+          'inline-flex items-center rounded-md border px-1.5 py-0.5 text-[0.6875rem] leading-tight font-medium tabular-nums',
           todayCount > 0
             ? 'border-primary/30 bg-primary/10 text-primary'
             : 'border-border bg-muted/60 text-muted-foreground',
@@ -87,7 +90,7 @@
       </span>
       <span
         class={[
-          'inline-flex items-center rounded-md border px-1.5 py-0.5 text-xs font-medium tabular-nums',
+          'inline-flex items-center rounded-md border px-1.5 py-0.5 text-[0.6875rem] leading-tight font-medium tabular-nums',
           overdueCount > 0
             ? 'border-destructive/40 bg-destructive/10 text-destructive'
             : 'border-border bg-muted/60 text-muted-foreground',
@@ -97,15 +100,6 @@
         {m.course_schedule_overdue_count({ count: overdueCount })}
       </span>
     </div>
-
-    {#if overdueCount > 0}
-      <p
-        class="text-[0.6875rem] leading-snug text-destructive"
-        data-testid="course-schedule-no-auto-shift"
-      >
-        {m.course_schedule_no_auto_shift()}
-      </p>
-    {/if}
   </div>
 
   {#if canOpenDialog}

@@ -27,6 +27,10 @@
   import DiaryNameDialog from '$lib/features/diary/DiaryNameDialog.svelte';
   import { DeviceToday } from '$lib/features/diary/today.svelte.ts';
   import YearCell from '$lib/features/diary/YearCell.svelte';
+  import {
+    diaryBarTools,
+    registerContainerBarTools,
+  } from '$lib/features/shell/container-bar-tools.svelte.ts';
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { page } from '$lib/layout/room.svelte.ts';
@@ -75,10 +79,30 @@
     const store = diary;
     if (!store) return;
     let deactivate: (() => void) | undefined;
+    let unregisterTools: (() => void) | undefined;
     untrack(() => {
       deactivate = workspace.activateContainer(store);
+      unregisterTools = registerContainerBarTools(workspace, store.diaryId, () =>
+        !store.missing && monthDay
+          ? diaryBarTools({
+              title: store.diary?.title || m.diary_untitled(),
+              onRename: () => {
+                renaming = true;
+              },
+              onTrash: () => {
+                trash = entryTrash(store);
+                void trash.read();
+                trashOpen = true;
+              },
+              onDelete: () => {
+                deleting = true;
+              },
+            })
+          : undefined,
+      );
     });
     return () => {
+      unregisterTools?.();
       store.close();
       deactivate?.();
     };
@@ -264,7 +288,6 @@
   <div class="h-full overflow-y-auto" data-testid="diary-page" data-month-day={day}>
     <div class="mx-auto flex max-w-3xl flex-col gap-2 px-4 pt-4 pb-16 roomy:px-3">
       <DayHeader
-        {title}
         calendar={store.calendar}
         monthDay={day}
         today={today.date}
@@ -273,17 +296,6 @@
         onStep={step}
         onToday={toToday}
         onPick={pick}
-        onRename={() => {
-          renaming = true;
-        }}
-        onTrash={() => {
-          trash = entryTrash(store);
-          void trash.read();
-          trashOpen = true;
-        }}
-        onDelete={() => {
-          deleting = true;
-        }}
       />
       {#if day === '02-29'}
         <p class="text-sm text-muted-foreground">{m.diary_leap_only()}</p>

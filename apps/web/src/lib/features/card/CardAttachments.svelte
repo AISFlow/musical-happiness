@@ -15,6 +15,7 @@
   list, marked, until the reader dismisses it.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import DownloadIcon from '@lucide/svelte/icons/download';
   import FileTextIcon from '@lucide/svelte/icons/file-text';
   import PaperclipIcon from '@lucide/svelte/icons/paperclip';
@@ -36,18 +37,18 @@
   interface Props {
     board: BoardStore;
     card: CardStore;
+    over?: boolean;
   }
 
-  let { board, card }: Props = $props();
+  let { board, card, over = $bindable(false) }: Props = $props();
 
   const uid = $props.id();
   const editable = $derived(board.canEdit);
+  const expanded = $derived(card.attachments.length > 0 || card.uploads.length > 0 || over);
 
   let input = $state<HTMLInputElement>();
-  /** Files are being dragged over this part of the card. */
-  let over = $state(false);
   /** How many elements of this part the drag is inside of: it enters a child before it leaves the parent. */
-  let inside = 0;
+  let inside = untrack(() => (over ? 1 : 0));
 
   function attach(files: Iterable<File> | null | undefined): void {
     for (const file of files ?? []) void card.attach(file);
@@ -125,7 +126,42 @@
     upload.total > 0 ? Math.min(100, Math.round((upload.done / upload.total) * 100)) : 0;
 </script>
 
-{#if editable || card.attachments.length > 0}
+{#if !expanded && editable}
+  <div
+    role="group"
+    aria-label={m.card_attachments()}
+    class="inline-flex items-center"
+    data-testid="card-attachments"
+    {ondragenter}
+    {ondragover}
+    {ondragleave}
+    {ondrop}
+  >
+    <Button
+      variant="ghost"
+      size="sm"
+      class="text-muted-foreground roomy:min-h-touch"
+      data-testid="attach"
+      onclick={() => input?.click()}
+    >
+      <PaperclipIcon data-icon="inline-start" aria-hidden="true" />
+      {m['CardDetail.Attach']()}
+    </Button>
+    <input
+      bind:this={input}
+      type="file"
+      multiple
+      class="sr-only"
+      tabindex="-1"
+      aria-hidden="true"
+      data-testid="attach-input"
+      onchange={(event) => {
+        attach(event.currentTarget.files);
+        event.currentTarget.value = '';
+      }}
+    />
+  </div>
+{:else if expanded}
   <section
     aria-labelledby="{uid}-heading"
     class={[

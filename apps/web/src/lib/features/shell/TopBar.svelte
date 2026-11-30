@@ -1,70 +1,40 @@
 <!--
-  The top row of the pane: which space this is in (`SpaceBadge`), which board (or wiki) this is, who is on it, sharing it
-  (for its admins), and undo and redo, which pulse (or fade, with less
-  motion) while one asked for waits for a write.
-
-  What it shows follows the width of the pane it is in, not of the window:
-  five faces of who is here from where two kanban columns fit (two below).
-  The description is behind "ⓘ" next to the title (a line of "…" in a
-  narrow pane), so that the title keeps the room (ContainerDescription.svelte);
-  a board's editors and a wiki's admins change it there, or add one. The number of the board's members, there at every width, opens its members
-  in the sharing dialog, which shows them alone to a reader who is no admin.
-
-  Its editors find the board's deleted cards here ("Deleted cards").
-
-  A narrow pane (a phone) has room for the title only if undo, redo, the star, the
-  description and the deleted cards are lines of a menu ("…"); a phone seldom has a keyboard for
-  their keys, which work all the same; so is sharing, which a board's admins seldom need there. From
-  where two kanban columns fit they are buttons of their own. The bell (`search`) stays a button of
-  the bar at every width.
-
-  The title is a field for a reader who may change the board, and plain text
-  for one who may not; a board that can only be read says so next to it. The
-  button that slides the sidebar in stands at the left where nothing else on
-  the page opens it (a compact page).
+  The top row of the pane: which space this is in (`SpaceBadge`), the active
+  board, wiki, course, diary, or personal/today screen, container description
+  popover (`ContainerDescription`), container tools (`TopBarContainerTools`),
+  search/notifications, and undo/redo (folded into `bar-menu` on narrow panes).
 -->
 <script lang="ts">
   import CalendarCheckIcon from '@lucide/svelte/icons/calendar-check';
   import ClockIcon from '@lucide/svelte/icons/clock';
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
-  import InfoIcon from '@lucide/svelte/icons/info';
   import MenuIcon from '@lucide/svelte/icons/menu';
   import Redo2Icon from '@lucide/svelte/icons/redo-2';
-  import Share2Icon from '@lucide/svelte/icons/share-2';
   import SunIcon from '@lucide/svelte/icons/sun';
-  import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import Undo2Icon from '@lucide/svelte/icons/undo-2';
   import type { Snippet } from 'svelte';
 
-  import { shortcutKeys, shortcutLabel } from '$lib/keys.ts';
-  import PresenceRoster from './PresenceRoster.svelte';
   import { favoriteAction } from '$lib/components/favorite-toggle/favorite-action.ts';
   import FavoriteToggle from '$lib/components/favorite-toggle/FavoriteToggle.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
-  import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
-  import type { MenuAction } from '$lib/components/menu/actions.ts';
-  import { m } from '$lib/i18n/paraglide/messages.js';
-  import {
-    cardTrash,
-    isOwnSpace,
-    workspaceFavorites,
-    type Trash,
-    type Workspace,
-  } from '$lib/state/index.ts';
-
-  import { Button } from '$lib/ui/button/index.js';
-
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
+  import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { shortcutKeys, shortcutLabel } from '$lib/keys.ts';
+  import { cardTrash, workspaceFavorites, type Trash, type Workspace } from '$lib/state/index.ts';
+
+  import BoardTitle from './BoardTitle.svelte';
+  import { buildTopBarNarrowActions, containerBarToolsOf } from './container-bar-tools.svelte.ts';
   import ContainerDescription from './ContainerDescription.svelte';
   import ContainerIcon from './ContainerIcon.svelte';
-  import BoardTitle from './BoardTitle.svelte';
   import { shareDialogChunk, trashDialogChunk } from './dialog-chunks.ts';
-  import SpaceBadge from './SpaceBadge.svelte';
   import { namedAs, shownTitle } from './shown-title.ts';
+  import SpaceBadge from './SpaceBadge.svelte';
+  import TopBarContainerTools from './TopBarContainerTools.svelte';
 
   interface Props {
     workspace: Workspace;
-    /** The board or wiki on the page. */
+    /** The board, wiki, course, or diary on the page. */
     containerId: string | undefined;
     /** Whether the personal "My time" screen is shown. */
     meTime?: boolean;
@@ -103,12 +73,12 @@
   /** The sharing dialog was opened from the number of members: it begins at them. */
   let sharingMembers = $state(false);
   let trashOpen = $state(false);
-  /** The board or wiki whose description is open (ContainerDescription.svelte): another starts closed. */
+  /** The container whose description is open (`ContainerDescription`): another starts closed. */
   let describingIn = $state<string | undefined>(undefined);
   /** The deleted cards of the board, read anew each time they are shown. */
   let trash = $state.raw<Trash | undefined>(undefined);
 
-  /** The board as the list of boards has it: known before the board itself is read. */
+  /** The container as the workspace list has it: known before the container itself is read. */
   const listed = $derived(workspace.containers.find((candidate) => candidate.id === containerId));
   /** The open board, once it is read: who is on it and what the reader may do. */
   const store = $derived(
@@ -126,8 +96,15 @@
     const active = workspace.activeContainer;
     return active?.kind === 'course' && active.courseId === containerId ? active : undefined;
   });
+  /** The open diary, where the page is one. */
+  const diary = $derived.by(() => {
+    const active = workspace.activeContainer;
+    return active?.kind === 'diary' && active.diaryId === containerId ? active : undefined;
+  });
   /** The container as it is read where it is open, else as the list has it. */
-  const container = $derived(store?.board ?? wiki?.wiki ?? course?.course ?? listed);
+  const container = $derived(
+    store?.board ?? wiki?.wiki ?? course?.course ?? diary?.diary ?? listed,
+  );
   /** Whether an open wiki already renders its own `<h1>` (an open page or its not-found screen). */
   const wikiHasHeading = $derived(
     wiki?.openPage !== undefined &&
@@ -139,6 +116,8 @@
   const canShare = $derived(store?.canShare === true && store.board?.isTemplate !== true);
   /** The trash of cards is for the board's editors, as the server has it. */
   const canRestoreCards = $derived(store?.canEdit === true);
+  /** Registered container tools for an open wiki, course, or diary. */
+  const containerTools = $derived(containerBarToolsOf(workspace, containerId));
 
   /** Changes the description, for whoever may: a board's editors, a wiki's or course's admins. */
   const describe = $derived.by(() => {
@@ -171,66 +150,43 @@
     starrable && container ? favoriteAction(stars, container.id) : undefined,
   );
 
-  /** The narrow pane's menu: the same undo, redo, star and trash as the buttons it stands for. */
-  const narrowActions = $derived.by<MenuAction[]>(() => {
-    const list: MenuAction[] = [
-      {
-        id: 'undo',
-        label: m['UndoRedoHotKeys.canUndo'](),
-        icon: Undo2Icon,
-        disabled: !workspace.canUndo,
-        run: () => void workspace.undoLast(),
-      },
-      {
-        id: 'redo',
-        label: m['UndoRedoHotKeys.canRedo'](),
-        icon: Redo2Icon,
-        disabled: !workspace.canRedo,
-        run: () => void workspace.redoLast(),
-      },
-    ];
-    if (starLine) list.push({ ...starLine, separated: true });
-    if (container?.description || describe) {
-      list.push({
-        id: 'description',
-        label: container?.description ? m.shell_description() : m.shell_description_add(),
-        icon: InfoIcon,
-        separated: true,
-        run: () => {
-          describingIn = containerId;
-        },
-      });
-    }
-    if (canShare) {
-      list.push({
-        id: 'share',
-        label: m.shell_share(),
-        icon: Share2Icon,
-        separated: true,
-        afterClose: () => {
-          sharingMembers = false;
-          sharing = true;
-        },
-      });
-    }
-    if (canRestoreCards) {
-      list.push({
-        id: 'card-trash',
-        label: m.shell_trash_cards(),
-        icon: Trash2Icon,
-        separated: true,
-        run: openTrash,
-      });
-    }
-    return list;
-  });
-
   function openTrash(): void {
     if (!store) return;
     trash = cardTrash(store);
     trashOpen = true;
     void trash.read();
   }
+
+  function openShareBoard(): void {
+    sharingMembers = false;
+    sharing = true;
+  }
+
+  function openBoardMembers(): void {
+    sharingMembers = true;
+    sharing = true;
+  }
+
+  const narrowActions = $derived(
+    buildTopBarNarrowActions({
+      workspace,
+      starLine,
+      descriptionLabel:
+        container?.description || describe
+          ? container?.description
+            ? m.shell_description()
+            : m.shell_description_add()
+          : undefined,
+      onDescribe: () => {
+        describingIn = containerId;
+      },
+      canShareBoard: canShare,
+      onShareBoard: openShareBoard,
+      canRestoreCards,
+      onOpenCardTrash: openTrash,
+      containerTools,
+    }),
+  );
 </script>
 
 <header
@@ -256,16 +212,6 @@
         {m.time_title()}
       </h1>
     </div>
-  {:else if todayHub}
-    <div class="flex min-w-0 shrink items-center gap-2 pl-1">
-      <SunIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <h1
-        class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
-        data-testid="top-bar-today-hub-title"
-      >
-        {m.today_hub_title()}
-      </h1>
-    </div>
   {:else if reviewsToday}
     <div class="flex min-w-0 shrink items-center gap-2 pl-1">
       <CalendarCheckIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -284,6 +230,16 @@
         data-testid="top-bar-learning-today-title"
       >
         {m.learning_today_title()}
+      </h1>
+    </div>
+  {:else if todayHub}
+    <div class="flex min-w-0 shrink items-center gap-2 pl-1">
+      <SunIcon class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <h1
+        class="min-w-0 truncate text-base font-semibold @columns/pane:text-lg"
+        data-testid="top-bar-today-hub-title"
+      >
+        {m.today_hub_title()}
       </h1>
     </div>
   {:else if container}
@@ -315,16 +271,12 @@
             {/key}
           {:else}
             <span data-testid="board-title-text" class="min-w-0 truncate px-1.5">
-              <!-- The name of a board without one is the same wherever a name is shown; the field's placeholder is the other message. -->
               {shownTitle(container)}
             </span>
           {/if}
         </h1>
       {/if}
       {#if starrable}
-        <!-- The title keeps the room: in a narrow pane the star is a line of "…", and it has its
-             button where a view's header has one row (from 704 pixels); between, the board's line
-             of the sidebar stars it. -->
         <span class="hidden shrink-0 @view-row/pane:flex">
           <FavoriteToggle {stars} targetId={container.id} />
         </span>
@@ -366,45 +318,16 @@
 
   <div class="min-w-0 flex-1"></div>
 
-  <!-- The own space has its owner alone: nobody to see here, no members to count. -->
-  {#if store && !store.missing && !isOwnSpace(workspace.info)}
-    <PresenceRoster
-      board={store}
-      onMembers={() => {
-        sharingMembers = true;
-        sharing = true;
-      }}
-    />
-  {/if}
-
-  {#if canShare}
-    <Button
-      variant="outline"
-      size="sm"
-      data-testid="share-board"
-      aria-haspopup="dialog"
-      class="shrink-0 @max-columns/pane:hidden roomy:min-h-touch roomy:min-w-touch"
-      onclick={() => {
-        sharingMembers = false;
-        sharing = true;
-      }}
-    >
-      <Share2Icon aria-hidden="true" />
-      <span class="sr-only @header/pane:not-sr-only">{m.shell_share()}</span>
-    </Button>
-  {/if}
-
-  {#if canRestoreCards}
-    <IconButton
-      label={m.shell_trash_cards()}
-      data-testid="open-card-trash"
-      aria-haspopup="dialog"
-      class="@max-columns/pane:hidden"
-      onclick={openTrash}
-    >
-      <Trash2Icon />
-    </IconButton>
-  {/if}
+  <TopBarContainerTools
+    {workspace}
+    {store}
+    canShareBoard={canShare}
+    {canRestoreCards}
+    onOpenMembers={openBoardMembers}
+    onShareBoard={openShareBoard}
+    onOpenCardTrash={openTrash}
+    tools={containerTools}
+  />
 
   {@render search?.(workspace)}
 

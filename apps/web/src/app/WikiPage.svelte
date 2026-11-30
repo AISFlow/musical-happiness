@@ -34,6 +34,10 @@
     VersionsReading,
   } from '$lib/features/card/body-versions.svelte.ts';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
+  import {
+    registerContainerBarTools,
+    wikiBarTools,
+  } from '$lib/features/shell/container-bar-tools.svelte.ts';
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import { bodyReferences } from '$lib/features/card/body-references.ts';
   import CardBacklinks from '$lib/features/card/CardBacklinks.svelte';
@@ -109,8 +113,32 @@
     const store = wiki;
     if (!store) return;
     let deactivate: (() => void) | undefined;
+    let unregisterTools: (() => void) | undefined;
     untrack(() => {
       deactivate = workspace.activateContainer(store);
+      unregisterTools = registerContainerBarTools(workspace, store.wikiId, () =>
+        store.status === 'ready' && !store.missing
+          ? wikiBarTools({
+              title: store.wiki?.title || m.wiki_untitled(),
+              canEdit: store.canEdit,
+              canManage: store.canManage,
+              onShare: () => {
+                sharing = true;
+              },
+              onTrash: () => {
+                trash = pageTrash(store);
+                trashOpen = true;
+                void trash.read();
+              },
+              onEdit: () => {
+                settingsOpen = true;
+              },
+              onDelete: () => {
+                deleteWikiOpen = true;
+              },
+            })
+          : undefined,
+      );
       notice = undefined;
       joined = false;
       [trash, trashOpen, sharing] = [undefined, false, false];
@@ -122,6 +150,7 @@
       );
     });
     return () => {
+      unregisterTools?.();
       store.close();
       deactivate?.();
     };
@@ -285,20 +314,6 @@
         onDelete={(page: WikiPage) => {
           deleting = page;
           deleteOpen = true;
-        }}
-        onEditWiki={() => {
-          settingsOpen = true;
-        }}
-        onDeleteWiki={() => {
-          deleteWikiOpen = true;
-        }}
-        onShare={() => {
-          sharing = true;
-        }}
-        onOpenTrash={() => {
-          trash = pageTrash(wiki);
-          trashOpen = true;
-          void trash.read();
         }}
         onOpenPage={(id: string) => {
           router.openPage(id);

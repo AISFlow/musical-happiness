@@ -901,7 +901,8 @@ test('another card is shown in the same dialog', async ({ page }) => {
   await expect(page.getByTestId('card-title')).toHaveValue('Agree on the scope');
   // The copy has the body and none of the comments.
   await expect(await bodyEditor(page)).toContainText('The new sign-up screen');
-  await expect(page.getByTestId('card-comments')).toContainText('No comments yet.');
+  await expect(page.getByTestId('card-comments')).toContainText('Comments 0');
+  await expect(page.getByTestId('card-comments').locator('[data-comment]')).toHaveCount(0);
 });
 
 // --------------------------------------------------- comments, attachments
@@ -1331,7 +1332,7 @@ test.describe('in Korean', () => {
     await openTaskCard(page);
     await expect(commentField(page)).toHaveAttribute('placeholder', '댓글 추가...');
     await expect(page.getByTestId('comment-send')).toHaveText('보내기');
-    await expect(page.getByTestId('card-attachments')).toContainText('첨부 파일');
+    await expect(page.getByTestId('card-attachments')).toContainText('첨부');
     await expect(page.getByTestId('add-property')).toHaveText('+ 속성 추가');
     const editor = await bodyEditor(page);
     await editor.click();
