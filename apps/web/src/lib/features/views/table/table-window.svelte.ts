@@ -84,6 +84,8 @@ export class TableWindow {
     const windowed = this.windowed;
     const band = this.#band ?? bandFor(undefined, 0, 0);
     const opened = this.#source.opened();
+    const measured = windowed ? this.#heights.reader() : undefined;
+    const typical = this.#typical;
     return tableLayout({
       lists: this.#source.lists().map((list) => ({
         id: list.id,
@@ -93,8 +95,8 @@ export class TableWindow {
       })),
       looseAdd: this.#source.looseAdd(),
       windowed,
-      height: windowed ? (key) => this.#heights.get(key) ?? this.#typical : () => 0,
-      top: this.#typical,
+      height: measured ? (key) => measured(key) ?? typical : () => 0,
+      top: typical,
       from: band.from,
       to: band.to,
       pins: windowed ? [this.#focusId, opened ?? this.#openedLast, ...this.#source.pins()] : [],

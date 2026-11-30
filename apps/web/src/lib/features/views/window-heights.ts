@@ -19,7 +19,7 @@ export class WindowHeights {
   readonly #keys = new Map<Element, string>();
   readonly #guess: () => number;
   readonly #afterShift: (() => void) | undefined;
-  /** Tells whoever reads `get` in an effect, a frame after a row was measured anew. */
+  /** Tells whoever read `reader` in an effect, a frame after a row was measured anew. */
   readonly #subscribe: () => void;
   #update: (() => void) | undefined;
   #frame = 0;
@@ -40,10 +40,15 @@ export class WindowHeights {
     });
   }
 
-  /** How high the row of `key` was when last drawn. */
-  get(key: string): number | undefined {
+  /**
+   * How high each row was when last drawn, by its key. Read once where the
+   * window is laid out, for all of its rows: whoever reads it in an effect
+   * is told of new heights. (Each read in an effect follows the heights
+   * anew, so a read for each row would follow them as many times.)
+   */
+  reader(): (key: string) => number | undefined {
     this.#subscribe();
-    return this.#measured.get(key);
+    return (key) => this.#measured.get(key);
   }
 
   /** Forgets every height: the rows are of another shape. */
