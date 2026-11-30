@@ -105,7 +105,8 @@ fn cell(card: &Card, property: &CardPropertyDefinition, names: &CellNames) -> St
         // Stored as the text `"true"` (`validate_card_property_kinds`); a boolean of
         // before that rule reads the same.
         PropertyType::Checkbox => {
-            { matches!(value, Value::Bool(true)) || value.as_str() == Some("true") }.to_string()
+            let checked = matches!(value, Value::Bool(true)) || value.as_str() == Some("true");
+            checked.to_string()
         }
         PropertyType::Text
         | PropertyType::Number

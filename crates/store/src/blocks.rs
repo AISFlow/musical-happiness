@@ -627,7 +627,6 @@ pub(crate) async fn get_blocks(
     fetch_blocks(scope, sql).await
 }
 
-/// A count the store wrote, read back.
 /// The listed block of a row read with [`LISTED_BLOCK_COLUMNS`], then
 /// [`LAST_COMMENT_AT_COLUMN`] and, with `previews`, [`PREVIEW_COLUMNS`].
 fn listed_block_from_row(row: &Row, previews: Previews) -> Result<ListedBlock, StoreError> {
@@ -650,6 +649,7 @@ fn listed_block_from_row(row: &Row, previews: Previews) -> Result<ListedBlock, S
     })
 }
 
+/// A count the store wrote, read back.
 fn count_column(row: &Row, index: usize, column: &'static str) -> Result<u32, StoreError> {
     u32::try_from(row.int(index)?).map_err(|error| StoreError::Corrupt {
         column,
