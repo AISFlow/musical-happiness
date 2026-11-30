@@ -61,6 +61,7 @@ mod oidc_trial_binding;
 mod operator_password;
 mod order;
 mod org_admin;
+mod org_ai;
 mod org_leaving;
 mod own_space;
 mod page_copies;

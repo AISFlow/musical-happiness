@@ -7,6 +7,7 @@ mod accept_language;
 mod access;
 mod account_deletion;
 mod account_erasure;
+mod ai;
 mod api_tokens;
 mod audience;
 mod auth;
@@ -123,6 +124,7 @@ mod workspace_members;
 mod workspaces;
 
 pub use access::{ContainerAccess, DeletedContainerAccess, as_managed};
+pub use ai::{Assisting, Suggesting, ai_key_context};
 pub use audience::{Audience, Former, UnsaidByLink};
 pub use blocks::ChangeNotification;
 pub(crate) use body_markdown::comment_text_of_markdown;
@@ -349,6 +351,8 @@ struct Inner {
     file_leases: file_leases::FileLeases,
     /// The search of bodies, on the search server if one is configured.
     search: Search,
+    /// The AI assistant's client of the provider, and its limits.
+    assistant: crate::ai::Assistant,
     /// Optional fixed Unix timestamp in milliseconds for deterministic schedule timezone tests.
     #[cfg(feature = "test-util")]
     schedule_now_millis: std::sync::Mutex<Option<i64>>,
@@ -410,6 +414,8 @@ impl App {
         let collab = Collab::with_metrics(&config.collab, &metrics)
             .context("unable to find the executable to start the collab workers from")?;
         let search = Search::from_config(&config.search).context("unable to set up the search")?;
+        let assistant = crate::ai::Assistant::new(config.ai.service()?)
+            .context("unable to set up the AI assistant")?;
         // From before the first request: what changes is noted for the search server.
         if search.configured() {
             store.keep_search_outbox();
@@ -453,6 +459,7 @@ impl App {
                 shared_reads: SharedReads::default(),
                 file_leases: file_leases::FileLeases::default(),
                 search,
+                assistant,
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),
             }),

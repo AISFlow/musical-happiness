@@ -223,6 +223,7 @@ services:
       - cloudflare_api_token
       - ses_secret_access_key
       - oci_private_key
+      - anthropic_api_key
     environment:
       FVOCI_SERVER_URL: ${FVOCI_SERVER_URL:-http://localhost:8080}
       FVOCI_DATABASE_KIND: postgres
@@ -278,6 +279,13 @@ services:
       FVOCI_OCI_COMPARTMENT:
       # The server reads the key's file itself.
       FVOCI_OCI_PRIVATE_KEY_FILE: ${FVOCI_OCI_PRIVATE_KEY:+/run/secrets/oci_private_key}
+      # The AI assistant: the operator's Anthropic key, for organizations that turn it
+      # on without a key of their own (empty: only their own keys).
+      FVOCI_ANTHROPIC_API_KEY_FILE: ${FVOCI_ANTHROPIC_API_KEY:+/run/secrets/anthropic_api_key}
+      FVOCI_ANTHROPIC_API_URL:
+      FVOCI_ANTHROPIC_DEFAULT_MODEL:
+      FVOCI_AI_REQUESTS_PER_USER_HOUR:
+      FVOCI_AI_REQUESTS_PER_ORG_HOUR:
       FVOCI_LOG_FORMAT: ${FVOCI_LOG_FORMAT:-}
     volumes:
       - fvoci-data:/data
@@ -551,5 +559,7 @@ secrets:
     environment: FVOCI_SES_SECRET_ACCESS_KEY
   oci_private_key:
     environment: FVOCI_OCI_PRIVATE_KEY
+  anthropic_api_key:
+    environment: FVOCI_ANTHROPIC_API_KEY
   tunnel_token:
     environment: FVOCI_TUNNEL_TOKEN

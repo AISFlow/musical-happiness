@@ -448,7 +448,31 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         .expect("a board goes to the trash");
     common::sign_in_under_way(store, username).await;
     a_link_for_a_guest(store, &board, &user_id).await;
+    ai_settings_set(store, &user_id, username).await;
     (card.id, user_id)
+}
+
+/// The user, made an administrator of the organization, sets its AI assistant with a
+/// key of its own: one row of settings for the organization, changed by a later filling.
+async fn ai_settings_set(store: &Store, user_id: &str, username: &str) {
+    store
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' WHERE user_id = '{user_id}'"
+        ))
+        .await
+        .expect("the user administers the organization");
+    let change = fvoci_store::OrgAiChange {
+        enabled: true,
+        model: format!("model of {username}"),
+        api_key: fvoci_store::ApiKeyChange::Set {
+            sealed: format!("sealed for {username}"),
+            hint: "…abcd".to_owned(),
+        },
+    };
+    store
+        .put_org_ai_settings(&change, user_id)
+        .await
+        .expect("the settings are stored");
 }
 
 /// The user watches the comment's card, and reacts to the comment.
@@ -587,13 +611,14 @@ async fn what_two_organizations_store_stays_apart_in_every_table() {
             continue;
         }
         assert!(our_rows > 0, "{table}: the test stores a row of ours");
-        // An organization, its provider of sign-ins, the one it moved away from and
-        // its pending settings are one of each.
+        // An organization, its provider of sign-ins, the one it moved away from, its
+        // pending settings and its settings of the AI assistant are one of each.
         let one_of_each = [
             "organizations",
             "oidc_providers",
             "oidc_former_providers",
             "oidc_pending_providers",
+            "org_ai_settings",
         ];
         if one_of_each.contains(&table.as_str()) {
             assert_eq!((our_rows, their_rows), (1, 1), "each reaches its own alone");

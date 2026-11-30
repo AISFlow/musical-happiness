@@ -98,6 +98,7 @@ impl Default for Configuration {
             search: search::SearchSettings::default(),
             wiki: wiki::WikiSettings::default(),
             legal: legal::LegalSettings::default(),
+            ai: super::ai::AiSettings::default(),
             skip_template_init: false,
             skip_websocket_pings: false,
             notifications_by_hand: false,

@@ -73,7 +73,7 @@ pub(crate) const GLOBAL_TABLES: [&str; 14] = [
 /// policy `org_wall`. A test of the store reads the catalog to see that every table of
 /// the schema is in this list or in [`GLOBAL_TABLES`], and that it is so.
 #[cfg(any(test, feature = "test-util"))]
-pub(crate) const ORG_TABLES: [&str; 54] = [
+pub(crate) const ORG_TABLES: [&str; 55] = [
     "api_token_workspaces",
     "audit_log",
     "blocks",
@@ -112,6 +112,7 @@ pub(crate) const ORG_TABLES: [&str; 54] = [
     "oidc_login_flows",
     "oidc_pending_providers",
     "oidc_providers",
+    "org_ai_settings",
     "organization_members",
     "organizations",
     "public_links",

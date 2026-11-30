@@ -7,6 +7,7 @@
 //! identifiers begin with the time they were made.
 
 mod account_deletion;
+mod ai;
 mod allowlist;
 mod api_token;
 mod archive;
@@ -75,6 +76,13 @@ mod workspace;
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
     DeletionProof, Leaving, LeavingOrganization, OrganizationName,
+};
+pub use ai::{
+    AI_KEY_HINT_CHARS, AI_MAX_API_KEY_CHARS, AI_MAX_CONTEXT_CHARS, AI_MAX_LANGUAGE_CHARS,
+    AI_MAX_MODEL_CHARS, AI_MAX_OUTPUT_TOKENS, AI_MAX_PROMPT_CHARS, AiAction, AiAssistRequest,
+    AiAssistResult, AiKeySource, AiStatus, AiTestOutcome, AiUsage, DEFAULT_AI_MODEL,
+    OrgAiSettingsChange, OrgAiSettingsView, OrgAiTestRequest, OrgAiTestResult, ai_key_hint,
+    is_ai_api_key, is_ai_model_name,
 };
 pub use allowlist::{
     NodeRule, body_node_types, check_node_attributes, check_text_node, is_allowed_href, is_file_id,

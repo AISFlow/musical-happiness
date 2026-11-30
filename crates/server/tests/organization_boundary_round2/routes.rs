@@ -61,6 +61,8 @@ pub(super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/boards", "getWorkspaceBoards"),
     ("GET", "/containers", "listWorkspaceContainers"),
     ("GET", "/overview", "getWorkspaceOverview"),
+    ("GET", "/ai", "getAiStatus"),
+    ("POST", "/ai/assist", "aiAssist"),
     (
         "GET",
         "/containers/{containerId}/files",
@@ -807,6 +809,9 @@ fn route_body(operation: &str, user_id: &str, workspace: &str) -> Value {
         "importArchive" => json!({"uploadId": "missing-upload"}),
         "createImportUpload" => json!({"name": "archive.zip", "size": 0}),
         "appendCardMarkdown" => json!({"markdown": "said"}),
+        "aiAssist" => {
+            json!({"containerId": UNKNOWN_ID, "blockId": UNKNOWN_ID, "action": "summarize"})
+        }
         _ => json!({}),
     }
 }

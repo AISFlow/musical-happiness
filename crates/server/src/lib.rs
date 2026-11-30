@@ -3,6 +3,7 @@
 //! The `/api/v1` REST API, the `/ws` websocket, and the static web app, backed by SQLite
 //! or PostgreSQL.
 
+mod ai;
 pub mod api;
 pub mod app;
 pub mod auth;

@@ -678,7 +678,7 @@ pub(crate) async fn hold_organization_row<'c>(
 /// Holds the handle's organization's row as [`lock_organization`] does, for a change
 /// `actor_id` makes as its administrator: one who stopped being one meanwhile changes
 /// nothing, as if the organization were not there.
-async fn held_by_admin<'c>(
+pub(crate) async fn held_by_admin<'c>(
     scope: &mut Scope<'c>,
     actor_id: &str,
 ) -> Result<(Organization, OrganizationHeld<'c>), StoreError> {

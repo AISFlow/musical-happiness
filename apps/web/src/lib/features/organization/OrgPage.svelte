@@ -4,8 +4,9 @@
   (`OrgSso.svelte`, one line until it is set up), the members and their roles,
   its policies (`OrgPolicy.svelte`: its name, and the switches of the public
   links, of copying out and, while it takes its single sign-on alone, of
-  personal API tokens), the members' tokens that reach it
-  (`OrgApiTokens.svelte`), and what was done to the organization.
+  personal API tokens), its AI assistant (`OrgAi.svelte`), the members'
+  tokens that reach it (`OrgApiTokens.svelte`), and what was done to the
+  organization.
   An administrator manages here; what is in a workspace they read by joining
   it. A refused change is told in a line at the top; the lists show what the
   server has.
@@ -22,12 +23,14 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { OrgAdmin, OrgRefusal } from '$lib/state/org-admin.svelte.ts';
+  import type { OrgAiChange } from '$lib/state/assistant.ts';
   import type { OidcSettings } from '$lib/state/oidc.ts';
   import type { OrgMember } from '$lib/state/organization.ts';
   import { Button } from '$lib/ui/button/index.js';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import PersonProfile from '$lib/components/person/PersonProfile.svelte';
 
+  import OrgAi from './OrgAi.svelte';
   import OrgApiTokens from './OrgApiTokens.svelte';
   import OrgPolicy from './OrgPolicy.svelte';
   import OrgWorkspaces from './OrgWorkspaces.svelte';
@@ -224,6 +227,14 @@
     </section>
 
     <OrgPolicy {admin} />
+
+    {#key admin.orgId}
+      <OrgAi
+        read={() => admin.aiSettings()}
+        save={(change: OrgAiChange) => admin.saveAiSettings(change)}
+        test={(apiKey?: string, model?: string) => admin.testAi(apiKey, model)}
+      />
+    {/key}
 
     {#key admin.orgId}
       <OrgApiTokens

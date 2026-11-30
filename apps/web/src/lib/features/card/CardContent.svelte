@@ -13,6 +13,7 @@
   open) says so and can be closed.
 -->
 <script lang="ts">
+  import type { Editor as TiptapEditor } from '@tiptap/core';
   import { untrack, type Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -58,9 +59,21 @@
     onOpenCard?: (cardId: string) => void;
     /** Extra actions in the card header (e.g. personal timer), supplied by the app shell. */
     headerActions?: Snippet<[CardStore]> | undefined;
+    /** The editor of the body was made (for each document). */
+    onBodyEditor?: ((cardId: string, editor: TiptapEditor) => void) | undefined;
   }
 
-  let { board, view, card, frame, cardHref, onClose, onOpenCard, headerActions }: Props = $props();
+  let {
+    board,
+    view,
+    card,
+    frame,
+    cardHref,
+    onClose,
+    onOpenCard,
+    headerActions,
+    onBodyEditor,
+  }: Props = $props();
 
   const references = $derived(bodyReferences(board, card.cardId));
   const boardViews = $derived(embeddedBoards(board.workspace).host);
@@ -198,6 +211,7 @@
           {references}
           {boardViews}
           keep={() => keepVersion(cardVersions(board, card))}
+          onEditor={(editor: TiptapEditor) => onBodyEditor?.(card.cardId, editor)}
         />
         <CommentReactions reactions={card.reactions} blockId={card.cardId} />
         {#if !summary.fields.isTemplate}

@@ -90,6 +90,8 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly markdown = new MemoryMarkdowns(this, (signal) => this.gate('markdown', signal));
   readonly reactions = new MemoryReactions(this, () => this.gate('reactions'));
   readonly time = new MemoryTime(this, () => this.gate('time'));
+  /** No assistant in memory: nothing is sent anywhere. */
+  readonly assistant = undefined;
   readonly #categories = new MemoryCategories(this, (method, workspaceId) =>
     this.gateWorkspace(method, workspaceId),
   );
