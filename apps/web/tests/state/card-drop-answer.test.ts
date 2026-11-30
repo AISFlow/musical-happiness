@@ -31,7 +31,7 @@ describe('a drop that numbers the board anew', () => {
 
     await board.dropCards({ viewId: view.id, cardIds: [third.id], optionId: 'todo', index: 1 });
     expect(set).toHaveBeenCalledTimes(3);
-    const place = (id: string): string => cardPlace(board.card(id) ?? first);
+    const place = (id: string): string => cardPlace(board.card(id) ?? first) ?? '';
     expect(place(first.id) < place(third.id)).toBe(true);
     expect(place(third.id) < place(second.id)).toBe(true);
 
