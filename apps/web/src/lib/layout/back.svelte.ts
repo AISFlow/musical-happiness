@@ -47,6 +47,7 @@ const waiting: (() => void)[] = [];
 const WAIT_LIMIT = 2000;
 let waitTimer: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
+let draining = false;
 
 const MARK = 'fvociOverlay';
 
@@ -61,6 +62,13 @@ export function isOverlayEntry(state: unknown): boolean {
   return typeof state === 'object' && state !== null && MARK in state;
 }
 
+/** The overlay stack depth recorded on a history state, or 0 when not an overlay entry. */
+export function overlayDepth(state: unknown): number {
+  if (typeof state !== 'object' || state === null || !(MARK in state)) return 0;
+  const value = (state as Record<string, unknown>)[MARK];
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 1;
+}
+
 function onWaitTimeout(): void {
   waitTimer = undefined;
   ownSteps = 0;
@@ -72,12 +80,25 @@ function scheduleWaitLimit(): void {
   waitTimer = setTimeout(onWaitTimeout, WAIT_LIMIT);
 }
 
+function executeStepBack(steps: number): void {
+  ensureListening();
+  ownSteps += 1;
+  scheduleWaitLimit();
+  if (steps === 1) history.back();
+  else history.go(-steps);
+}
+
 function runWaiting(): void {
   clearTimeout(waitTimer);
   waitTimer = undefined;
-  while (ownSteps === 0 && waiting.length > 0) {
-    const write = waiting.shift();
-    write?.();
+  draining = true;
+  try {
+    while (ownSteps === 0 && waiting.length > 0) {
+      const write = waiting.shift();
+      write?.();
+    }
+  } finally {
+    draining = false;
   }
   if (waiting.length > 0) {
     waitTimer ??= setTimeout(onWaitTimeout, WAIT_LIMIT);
@@ -87,14 +108,42 @@ function runWaiting(): void {
 /**
  * Steps back `steps` history entries of our own (`history.back()` or `history.go(-steps)`),
  * holding subsequent `afterOwnSteps` writes until the `popstate` arrives.
+ * Serialized behind any in-flight step so back-to-back calls never collapse in browsers.
  */
 export function stepBack(steps = 1): void {
   if (steps <= 0) return;
   ensureListening();
-  ownSteps += 1;
-  scheduleWaitLimit();
-  if (steps === 1) history.back();
-  else history.go(-steps);
+  if (ownSteps > 0 || (!draining && waiting.length > 0)) {
+    waiting.push(() => {
+      executeStepBack(steps);
+    });
+    waitTimer ??= setTimeout(onWaitTimeout, WAIT_LIMIT);
+    return;
+  }
+  executeStepBack(steps);
+}
+
+/**
+ * Steps back `steps` entries and runs `write` as soon as that step lands, ahead of any
+ * writes queued after this call.
+ */
+export function stepBackThen(steps: number, write: () => void): void {
+  if (steps <= 0) {
+    afterOwnSteps(write);
+    return;
+  }
+  ensureListening();
+  const run = (): void => {
+    executeStepBack(steps);
+    waiting.unshift(write);
+    waitTimer ??= setTimeout(onWaitTimeout, WAIT_LIMIT);
+  };
+  if (ownSteps > 0 || (!draining && waiting.length > 0)) {
+    waiting.push(run);
+    waitTimer ??= setTimeout(onWaitTimeout, WAIT_LIMIT);
+    return;
+  }
+  run();
 }
 
 /**
@@ -128,7 +177,9 @@ function pushOpenEntry(close: () => void): Open {
     // Closed, or let go of by the router, before its turn came: there is nothing to add.
     const at = opened.indexOf(mine);
     if (at === -1) return;
-    history.pushState({ ...(history.state as object | null), [MARK]: at + 1 }, '');
+    const raw: unknown = history.state;
+    const base = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+    history.pushState({ ...base, [MARK]: at + 1 }, '');
     mine.entered = true;
   });
   return mine;

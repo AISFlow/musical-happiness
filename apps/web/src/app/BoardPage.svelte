@@ -153,14 +153,12 @@
     if (focusAdrift(button)) button?.focus();
   }
 
-  /** What the reader typed into the search of the view. It is theirs alone and not stored. */
-  let search = $state('');
-  // Another view starts without a search. By its identifier: the view is a
-  // new object after every change to it, and a change is not another view.
-  const viewId = $derived(view?.id);
-  $effect(() => {
-    if (viewId) search = '';
-  });
+  /** What the reader typed into the search of the view, kept on its history entry across Back. */
+  const search = $derived(
+    view && (router.route.kind === 'board' || router.route.kind === 'shared')
+      ? router.boardSearch
+      : '',
+  );
 
   const filteredCards = $derived(board && view ? board.filteredCardsOf(view) : []);
   const cards = $derived(board ? board.narrowCards(filteredCards, search) : []);
@@ -173,8 +171,8 @@
       readToken: routeReadToken,
       cardId,
     });
-  const openCard = (cardId: string): void => {
-    router.openCard(cardId);
+  const openCard = (cardId: string, options?: { replace?: boolean }): void => {
+    router.openCard(cardId, options);
   };
 
   /**
@@ -252,7 +250,12 @@
     <ViewHeader
       {board}
       {view}
-      bind:search
+      bind:search={
+        () => search,
+        (value: string) => {
+          router.setBoardSearch(value);
+        }
+      }
       viewHref={(viewId: string) => router.href({ ...router.route, viewId, cardId: undefined })}
       onOpenView={(viewId: string) => {
         router.openView(viewId);

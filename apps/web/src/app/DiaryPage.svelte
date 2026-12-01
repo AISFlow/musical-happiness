@@ -45,6 +45,7 @@
     stepMonthDay,
     writable,
     yearOf,
+    type MonthDay,
   } from '$lib/logic/diary-days.ts';
   import { displayDay, displayYear } from '$lib/logic/format.ts';
   import {
@@ -127,13 +128,14 @@
 
   /** The earliest year asked for, before the diary's first. */
   let reach = $state(Infinity);
+  const effectiveReach = $derived(Math.min(reach, router.diaryReach ?? Infinity));
   /** The year the diary was made in, on the reader's calendar. */
   const made = $derived(
     diary?.diary
       ? yearOf(dateOfInstant(diary.diary.createdAt, workspace.regional.timeZone))
       : yearOf(today.date),
   );
-  const from = $derived(Math.min(made, reach));
+  const from = $derived(Math.min(made, effectiveReach));
   const days = $derived(
     monthDay
       ? pageDays(
@@ -166,19 +168,22 @@
     const date = dateIn(Number(year), day);
     if (!date) return undefined;
     if ((diary?.entries ?? []).some((entry) => entry.date === date)) return date;
+    const start = from;
     // Checked against today as the page opened: midnight never opens another day.
-    const shown = untrack(() => pageDays(day, today.date, from, []));
+    const shown = untrack(() => pageDays(day, today.date, start, []));
     return shown.includes(date) && untrack(() => writable(date, today.date)) ? date : undefined;
   });
+
+  function defaultDateOf(day: MonthDay): CalendarDate | undefined {
+    const date = dateIn(yearOf(today.date), day);
+    return date && writable(date, today.date) ? date : undefined;
+  }
 
   /** This year's day, as the page opens on a day of the year: open if it has come. */
   const opening = $derived.by(() => {
     const day = monthDay;
     if (!day) return undefined;
-    return untrack(() => {
-      const date = dateIn(yearOf(today.date), day);
-      return date && writable(date, today.date) ? date : undefined;
-    });
+    return untrack(() => defaultDateOf(day));
   });
   /** The year the reader opened on this day of the year; resets whenever the route changes. */
   let chosen = $derived<{ route: Route; date: CalendarDate | undefined }>({
@@ -196,6 +201,17 @@
   const open = $derived(chosen.date ?? target ?? opening);
 
   function openDate(date: CalendarDate): void {
+    const yearNum = yearOf(date);
+    reach = Math.min(reach, yearNum);
+    const day = monthDayOf(date);
+    if (monthDay && monthDay === day) {
+      const queryYear = date === opening ? undefined : String(yearNum);
+      router.openDay(day, {
+        ...(queryYear ? { year: queryYear } : {}),
+        ...(effectiveReach < Infinity ? { reach: Math.min(effectiveReach, yearNum) } : {}),
+        replace: true,
+      });
+    }
     // Reading `chosen` first syncs its route dependency before overriding `date` for this route.
     chosen = { route: chosen.route, date };
   }
@@ -206,14 +222,22 @@
 
   /** A day picked from the month: its day of the year, its year shown and open. */
   function pick(date: CalendarDate): void {
-    reach = Math.min(reach, yearOf(date));
-    router.openDay(monthDayOf(date));
-    openDate(date);
+    const yearNum = yearOf(date);
+    const day = monthDayOf(date);
+    reach = Math.min(reach, yearNum);
+    const defaultDate = untrack(() => defaultDateOf(day));
+    const queryYear = date === defaultDate ? undefined : String(yearNum);
+    router.openDay(day, {
+      ...(queryYear ? { year: queryYear } : {}),
+      ...(yearNum < made ? { reach } : {}),
+    });
+    chosen = { route: chosen.route, date };
   }
 
   function toToday(): void {
-    router.openDay(monthDayOf(today.date));
-    openDate(today.date);
+    const date = today.date;
+    router.openDay(monthDayOf(date));
+    chosen = { route: chosen.route, date };
   }
 
   let renaming = $state(false);
@@ -345,6 +369,7 @@
             data-testid="diary-earlier"
             onclick={() => {
               reach = Math.min(reach, yearOf(earlier));
+              router.setDiaryReach(reach);
             }}
           >
             {m.diary_earlier_year({ year: displayYear(earlier, locale) })}

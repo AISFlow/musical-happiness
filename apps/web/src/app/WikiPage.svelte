@@ -248,11 +248,16 @@
     const id = pageId;
     if (!shown) return;
     const status = shown.status;
-    if (id !== undefined) {
-      if (status === 'loading' || status === 'ready') untrack(() => shown.showPage(id));
-    } else if (status === 'ready' && !shown.speculativePageId) {
-      untrack(() => shown.showPage(undefined));
-    }
+    untrack(() => {
+      if (versions && versions.pageId !== id) {
+        [versions, versionsOpen] = [undefined, false];
+      }
+      if (id !== undefined) {
+        if (status === 'loading' || status === 'ready') shown.showPage(id);
+      } else if (status === 'ready' && !shown.speculativePageId) {
+        shown.showPage(undefined);
+      }
+    });
   });
 </script>
 

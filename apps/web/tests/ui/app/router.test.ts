@@ -454,7 +454,7 @@ describe('moving about', () => {
     });
   });
 
-  it('opens a card as a new step and another card in its place', () => {
+  it('stacks card navigation on the same board by default and supports explicit replace', () => {
     const router = new Router('');
     const before = history.length;
     router.openCard('c1');
@@ -462,7 +462,86 @@ describe('moving about', () => {
     expect(history.length).toBe(before + 1);
     router.openCard('c2');
     expect(location.pathname).toBe('/w/t/boards/b/v/c2');
-    expect(history.length).toBe(before + 1);
+    expect(history.length).toBe(before + 2);
+    // Explicit replacement (e.g. duplicating a card) keeps the current depth.
+    router.openCard('c3', { replace: true });
+    expect(location.pathname).toBe('/w/t/boards/b/v/c3');
+    expect(history.length).toBe(before + 2);
+    // Re-opening the same card is a no-op.
+    router.openCard('c3');
+    expect(history.length).toBe(before + 2);
+  });
+
+  it('steps through stacked cards on Back/Forward and exits the whole stack on closeCard()', async () => {
+    const nextPop = (): Promise<void> =>
+      new Promise((resolve) => {
+        window.addEventListener(
+          'popstate',
+          () => {
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    const router = new Router('');
+    const stop = router.listen();
+    router.openCard('c1');
+    router.openCard('c2');
+    expect(location.pathname).toBe('/w/t/boards/b/v/c2');
+
+    let popped = nextPop();
+    history.back();
+    await popped;
+    expect(location.pathname).toBe('/w/t/boards/b/v/c1');
+    expect(cardIdOf(router.route)).toBe('c1');
+
+    popped = nextPop();
+    history.forward();
+    await popped;
+    expect(location.pathname).toBe('/w/t/boards/b/v/c2');
+    expect(cardIdOf(router.route)).toBe('c2');
+
+    popped = nextPop();
+    router.closeCard();
+    expect(cardIdOf(router.route)).toBeUndefined();
+    await popped;
+    expect(location.pathname).toBe('/w/t/boards/b/v');
+    stop();
+  });
+
+  it('closes a deep-linked card plus stacked subcard without leaving orphan card entries', async () => {
+    const nextPop = (): Promise<void> =>
+      new Promise((resolve) => {
+        window.addEventListener(
+          'popstate',
+          () => {
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    history.replaceState(null, '', '/today');
+    history.pushState(null, '', '/w/t/boards/b/v/c1');
+    const router = new Router('');
+    const stop = router.listen();
+
+    router.openCard('c2');
+    expect(location.pathname).toBe('/w/t/boards/b/v/c2');
+
+    let popped = nextPop();
+    router.closeCard();
+    expect(cardIdOf(router.route)).toBeUndefined();
+    await popped;
+    await Promise.resolve();
+    expect(location.pathname).toBe('/w/t/boards/b/v');
+
+    // One Back goes straight to /today without resurrecting c1 or c2.
+    popped = nextPop();
+    history.back();
+    await popped;
+    expect(location.pathname).toBe('/today');
+    expect(router.route).toEqual({ kind: 'todayHub' });
+    stop();
   });
 
   it('closes a card it was loaded on by replacing the address', () => {
@@ -473,6 +552,54 @@ describe('moving about', () => {
     expect(location.pathname).toBe('/w/t/boards/b/v');
     expect(history.length).toBe(before);
     expect(cardIdOf(router.route)).toBeUndefined();
+  });
+
+  it('preserves workspace context on /today and /me/time and board search across Back/Forward', async () => {
+    const nextPop = (): Promise<void> =>
+      new Promise((resolve) => {
+        window.addEventListener(
+          'popstate',
+          () => {
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    history.replaceState(null, '', '/w/ws-a/boards/b1/v1');
+    const router = new Router('');
+    router.setActiveUser('user-1');
+    const stop = router.listen();
+
+    router.setBoardSearch('needle');
+    expect(router.boardSearch).toBe('needle');
+    expect((history.state as Record<string, unknown> | null)?.fvociBoardSearch).toBe('needle');
+
+    router.go({ todayHub: true });
+    expect(router.boardSearch).toBe('');
+    expect(router.historyWorkspaceId).toBe('ws-a');
+    expect(router.historyWorkspaceUserId).toBe('user-1');
+    expect((history.state as Record<string, unknown> | null)?.fvociWorkspaceId).toBe('ws-a');
+
+    router.go({ workspaceId: 'ws-b', boardId: 'b2', viewId: 'v2', cardId: 'c2' });
+    expect(router.historyWorkspaceId).toBeUndefined();
+
+    let popped = nextPop();
+    history.back();
+    await popped;
+    expect(router.route).toEqual({ kind: 'todayHub' });
+    expect(router.historyWorkspaceId).toBe('ws-a');
+
+    popped = nextPop();
+    history.back();
+    await popped;
+    expect(router.route).toEqual({
+      kind: 'board',
+      workspaceId: 'ws-a',
+      boardId: 'b1',
+      viewId: 'v1',
+    });
+    expect(router.boardSearch).toBe('needle');
+    stop();
   });
 
   it('drops the view and the card when another board is opened', () => {

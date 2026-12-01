@@ -150,6 +150,9 @@
     const tab = activeTab;
     if (shown?.status !== 'ready') return;
     untrack(() => {
+      if (tab !== 'units' && page.versions) {
+        [page.versions, page.versionsOpen] = [undefined, false];
+      }
       shown.setActiveTab(tab);
     });
   });
@@ -374,7 +377,7 @@
     </div>
   </div>
 
-  {#if page.versions && page.versions.unitId === unitId}
+  {#if page.versions && page.versions.unitId === unitId && activeTab === 'units'}
     <BodyVersions
       bind:open={page.versionsOpen}
       reading={page.versions.reading}

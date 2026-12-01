@@ -282,6 +282,83 @@ describe('opening right after closing', () => {
     stop();
   });
 
+  it('peels one layer at a time through Card A -> Card B -> overlay -> overlay and exits cleanly on closeCard()', async () => {
+    const router = new Router('');
+    const stop = router.listen();
+    router.openCard('c1');
+    router.openCard('c2');
+    const viewer = open();
+    const detail = open();
+    await settle();
+    expect(isOverlayEntry(history.state)).toBe(true);
+
+    // 1st Back: closes top overlay (`detail`), leaving `viewer` over Card B.
+    history.back();
+    await settle();
+    expect([viewer.open, detail.open]).toEqual([true, false]);
+    expect(cardIdOf(router.route)).toBe('c2');
+
+    // 2nd Back: closes `viewer`, leaving Card B open.
+    history.back();
+    await settle();
+    expect(viewer.open).toBe(false);
+    expect(cardIdOf(router.route)).toBe('c2');
+    expect(location.pathname).toBe('/w/t/boards/b/v/c2');
+
+    // 3rd Back: returns from Card B to Card A.
+    history.back();
+    await settle();
+    expect(cardIdOf(router.route)).toBe('c1');
+    expect(location.pathname).toBe('/w/t/boards/b/v/c1');
+
+    // Forward back to Card B, open an overlay, then closeCard() clears overlay + both cards in one jump.
+    history.forward();
+    await settle();
+    expect(cardIdOf(router.route)).toBe('c2');
+    const sheet = open();
+    await settle();
+
+    router.closeCard();
+    sheet.open = false;
+    flushSync();
+    await settle();
+    await settle();
+    expect(cardIdOf(router.route)).toBeUndefined();
+    expect(location.pathname).toBe('/w/t/boards/b/v');
+    expect(isOverlayEntry(history.state)).toBe(false);
+    stop();
+  });
+
+  it('serializes simultaneous overlay closes in one flush so both overlay history entries are removed', async () => {
+    const router = new Router('');
+    const stop = router.listen();
+    const outer = open();
+    const inner = open();
+    await settle();
+    expect(isOverlayEntry(history.state)).toBe(true);
+
+    // Close both overlays synchronously in the same flush (e.g. closing narrow BodyVersions while reading a version).
+    outer.open = false;
+    inner.open = false;
+    flushSync();
+    await settle();
+    await settle();
+
+    expect(isOverlayEntry(history.state)).toBe(false);
+    expect(location.pathname).toBe('/w/t/boards/b/v');
+    expect(outer.closedByBack).toBe(0);
+    expect(inner.closedByBack).toBe(0);
+
+    // Subsequent navigation writes cleanly on top of the settled base entry.
+    router.openView('v2');
+    await settle();
+    expect(location.pathname).toBe('/w/t/boards/b/v2');
+    history.back();
+    await settle();
+    expect(location.pathname).toBe('/w/t/boards/b/v');
+    stop();
+  });
+
   it('releases queued writes after WAIT_LIMIT when popstate never arrives', () => {
     const router = new Router('');
     const stop = router.listen();

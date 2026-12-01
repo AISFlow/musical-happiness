@@ -16,7 +16,7 @@
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
-  import { onMount, untrack, type Snippet } from 'svelte';
+  import { tick, untrack, type Snippet } from 'svelte';
 
   import { display } from '$lib/display.svelte.ts';
   import { holdSaveKey } from '$lib/editor/save-key.ts';
@@ -39,8 +39,8 @@
     /** The address of a card of the board: its link to copy. */
     cardHref: (cardId: string) => string;
     onClose: () => void;
-    /** Shows another card in place of this one: the copy "Duplicate" made, a card a relation names. */
-    onOpenCard?: (cardId: string) => void;
+    /** Opens another card of the board from this dialog (sub-card, parent, relation, or copy). */
+    onOpenCard?: (cardId: string, options?: { replace?: boolean }) => void;
     /** Extra actions in the card header (e.g. personal timer), supplied by the app shell. */
     headerActions?: Snippet<[CardStore]> | undefined;
     /** The editor of the open card's body was made (for each document). */
@@ -62,20 +62,13 @@
   });
 
   // The tab is closed or put away with something not sent: send it while there is time.
-  onMount(() => {
-    const save = (): void => {
-      void board.openCard?.settleBody();
-    };
-    const whenHidden = (): void => {
-      if (document.visibilityState === 'hidden') save();
-    };
-    window.addEventListener('pagehide', save);
-    document.addEventListener('visibilitychange', whenHidden);
-    return () => {
-      window.removeEventListener('pagehide', save);
-      document.removeEventListener('visibilitychange', whenHidden);
-    };
-  });
+  function settleOnLeave(): void {
+    void board.openCard?.settleBody();
+  }
+
+  function settleWhenHidden(): void {
+    if (document.visibilityState === 'hidden') settleOnLeave();
+  }
 
   const card = $derived(board.openCard?.cardId === cardId ? board.openCard : undefined);
   const frame = $derived(cardFrame(page.stage, display.resolved.cardOpen));
@@ -85,10 +78,32 @@
   );
 
   let content = $state<HTMLElement | null>(null);
-  /** The card that was shown last, to give the focus back to where it was opened from. */
+  /** The card that was shown last, and the card this dialog visit started on, for focus on close. */
   let shown: string | undefined;
+  let openedFrom: string | undefined;
+  let wasOpen = false;
   $effect(() => {
-    if (cardId !== undefined) shown = cardId;
+    if (cardId !== undefined) {
+      if (!wasOpen) openedFrom = cardId;
+      wasOpen = true;
+      shown = cardId;
+    } else {
+      wasOpen = false;
+    }
+  });
+
+  // When switching cards inside an already-open dialog (sub-card jump or Back/Forward),
+  // `{#key card}` unmounts the previous control; recover focus onto the dialog if it fell to body.
+  $effect(() => {
+    const current = card;
+    if (!current) return;
+    void tick().then(() => {
+      if (card !== current || !content) return;
+      const active = document.activeElement;
+      if (active === null || active === document.body) {
+        content.focus({ preventScroll: true });
+      }
+    });
   });
 
   /** The card whose closing was held back once because what was written in its body had not gone. */
@@ -131,9 +146,9 @@
     });
   }
 
-  /** Shows another card in place of this one, when this one may be left. */
-  async function openOther(otherId: string): Promise<void> {
-    if (await whileHere(board, mayLeave)) onOpenCard?.(otherId);
+  /** Opens another card of this board from the dialog, when this one may be left. */
+  async function openOther(otherId: string, options?: { replace?: boolean }): Promise<void> {
+    if (await whileHere(board, mayLeave)) onOpenCard?.(otherId, options);
   }
 
   /**
@@ -153,30 +168,36 @@
     }
   }
 
-  /** Back to the card on the board: the one this was opened from, or the one shown last. */
-  function focusOnClose(event: Event): void {
-    if (shown === undefined) return;
-    const viaTitle = document.querySelector<HTMLElement>(
-      `[data-card-return="${CSS.escape(shown)}"]`,
-    );
+  function focusBoardCard(id: string | undefined, event: Event): boolean {
+    if (id === undefined) return false;
+    const viaTitle = document.querySelector<HTMLElement>(`[data-card-return="${CSS.escape(id)}"]`);
     if (viaTitle) {
       event.preventDefault();
       viaTitle.focus({ preventScroll: true });
-      return;
+      return true;
     }
-    const onBoard = document.querySelector<HTMLElement>(`[data-card="${CSS.escape(shown)}"]`);
-    if (!onBoard || onBoard.tabIndex < 0) return;
+    const onBoard = document.querySelector<HTMLElement>(`[data-card="${CSS.escape(id)}"]`);
+    if (!onBoard || onBoard.tabIndex < 0) return false;
     event.preventDefault();
     onBoard.focus();
+    return true;
+  }
+
+  /** Back to the card on the board: the one shown last, falling back to the one this visit opened from. */
+  function focusOnClose(event: Event): void {
+    if (focusBoardCard(shown, event)) return;
+    if (openedFrom !== shown) focusBoardCard(openedFrom, event);
   }
 </script>
 
 <!-- Open, the keys that keep a version of the body save no page anywhere in it. -->
 <svelte:window
+  onpagehide={settleOnLeave}
   onkeydown={(event: KeyboardEvent) => {
     if (cardId !== undefined) holdSaveKey(event);
   }}
 />
+<svelte:document onvisibilitychange={settleWhenHidden} />
 
 <Dialog.Root
   bind:open={
