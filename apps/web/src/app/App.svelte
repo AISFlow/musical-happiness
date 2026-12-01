@@ -39,7 +39,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import { acceptedRoute } from './accepted-route.ts';
-  import { followAddress } from './address.svelte.ts';
+  import { followAddress, restorableWorkspace } from './address.svelte.ts';
   import { Administered } from './administered.svelte.ts';
   import { resendLink, startBackend } from './backend.ts';
   import { earlyChunksForRoute } from './early-chunks.ts';
@@ -136,7 +136,9 @@
       workspace = made;
       const dev = (window as unknown as { fvociDev?: object }).fvociDev;
       if (dev) Object.assign(dev, { workspace: made });
-      await made.load(workspaceIdOf(router.route), followsLanguage);
+      await made.load(workspaceIdOf(router.route), followsLanguage, () =>
+        restorableWorkspace(router, made),
+      );
     });
     return () => {
       workspace?.close();
@@ -169,7 +171,10 @@
 
   /** Reads the workspace again after a failure, and follows its language as the first load does. */
   async function retryLoad(): Promise<void> {
-    await workspace?.load(workspaceIdOf(router.route), followsLanguage);
+    const current = workspace;
+    await current?.load(workspaceIdOf(router.route), followsLanguage, () =>
+      restorableWorkspace(router, current),
+    );
   }
 
   /**

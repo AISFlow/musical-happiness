@@ -24,7 +24,7 @@
     router: Router;
     cardId: string | undefined;
     cardHref: (cardId: string) => string;
-    onOpenCard: (cardId: string) => void;
+    onOpenCard: (cardId: string, options?: { replace?: boolean }) => void;
   }
 
   let { workspace, board, view, router, cardId, cardHref, onOpenCard }: Props = $props();

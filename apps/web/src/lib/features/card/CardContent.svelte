@@ -56,7 +56,7 @@
     /** The address of a card of the board: its link to copy. */
     cardHref: (cardId: string) => string;
     onClose: () => void;
-    onOpenCard?: (cardId: string) => void;
+    onOpenCard?: (cardId: string, options?: { replace?: boolean }) => void;
     /** Extra actions in the card header (e.g. personal timer), supplied by the app shell. */
     headerActions?: Snippet<[CardStore]> | undefined;
     /** The editor of the body was made (for each document). */
@@ -129,7 +129,7 @@
     // (a gap of the server, recorded in e2e-live/body.spec.ts).
     await card.settleBody();
     const copy = await whileHere(store, () => store.duplicateCard(cardId));
-    if (copy) open?.(copy.id);
+    if (copy) open?.(copy.id, { replace: true });
   }
 
   async function remove(): Promise<void> {

@@ -2,7 +2,6 @@
  * Reactive dialog/transient state and course/chapter/unit actions for
  * `CoursePage.svelte`.
  */
-import { unitVersions, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
 import type { TreeOpen } from '$lib/features/wiki/tree-open.svelte.ts';
 import type { PagePlace } from '$lib/logic/page-moves.ts';
 import { ancestorsOf, firstUnit } from '$lib/logic/page-tree.ts';
@@ -13,7 +12,6 @@ import {
   type CourseUnit,
   type PageDraft,
   type Trash,
-  type UnitStore,
   type Workspace,
 } from '$lib/state/index.ts';
 
@@ -64,8 +62,6 @@ export class CoursePageState {
   deleteCourseOpen = $state(false);
   makingMeeting = $state(false);
   makingExam = $state(false);
-  versions = $state.raw<{ unitId: string; reading: VersionsReading } | undefined>(undefined);
-  versionsOpen = $state(false);
   trash = $state.raw<Trash | undefined>(undefined);
   trashOpen = $state(false);
 
@@ -78,17 +74,9 @@ export class CoursePageState {
     this.joined = false;
     this.made = undefined;
     [this.trash, this.trashOpen, this.sharing] = [undefined, false, false];
-    [this.versions, this.versionsOpen] = [undefined, false];
     [this.makingMeeting, this.makingExam] = [false, false];
     [this.deleteOpen, this.movingOpen, this.chapterOpen, this.settingsOpen, this.deleteCourseOpen] =
       [false, false, false, false, false];
-  }
-
-  syncShownUnit(shown: CourseStore, id: string | undefined, target: string | undefined): void {
-    if (this.versions && this.versions.unitId !== id) {
-      [this.versions, this.versionsOpen] = [undefined, false];
-    }
-    shown.showUnit(target);
   }
 
   readonly dismissNotice = (): void => {
@@ -128,14 +116,6 @@ export class CoursePageState {
   openShare(store: CourseStore): void {
     this.sharing = true;
     void store.refreshProgressSummary();
-  }
-
-  openVersions(unit: UnitStore): void {
-    this.versions = {
-      unitId: unit.unitId,
-      reading: new VersionsReading(unitVersions(unit)),
-    };
-    this.versionsOpen = true;
   }
 
   async createUnit(store: CourseStore, draft: PageDraft, onCreated?: () => void): Promise<void> {
