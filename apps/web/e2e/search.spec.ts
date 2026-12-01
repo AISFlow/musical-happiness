@@ -157,7 +157,12 @@ test.describe('the search of cards and pages', () => {
     await expect(jumps).toHaveCount(1);
     await expect(jumps).toContainText('Study notes');
     // They are links beside the list of what was found, not options of it.
-    await expect(hits(page).filter({ hasText: 'Study notes' })).toHaveCount(0);
+    await expect(dialog(page).getByTestId('search-jumps').getByRole('option')).toHaveCount(0);
+    await expect(
+      hits(page)
+        .locator('[data-hit-title]')
+        .filter({ hasText: /^Study notes$/ }),
+    ).toHaveCount(0);
     await jumps.click();
     await expect(dialog(page)).toHaveCount(0);
     await expect(page).toHaveURL(ON_A_VIEW);
