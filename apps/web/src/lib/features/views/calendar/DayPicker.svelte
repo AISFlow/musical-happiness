@@ -89,7 +89,7 @@
   let announced = $state('');
   let writing = $state(0);
   let box = $state<HTMLElement | null>(null);
-  /** Card id whose time/mode draft was edited in this open session. */
+  /** Session key (`cardId:templateId`) whose time/mode draft was edited in this open session. */
   let editedFor = $state<string | undefined>(undefined);
 
   const card = $derived(cardId === undefined ? undefined : placed.card(cardId));
@@ -101,21 +101,29 @@
     card && template?.type === 'date' ? parseDateValue(cardProperty(card, template.id)) : {},
   );
 
-  // Explicit `$state` draft initialized once per `(open, cardId)` session so
+  // Explicit `$state` draft initialized once per `(open, cardId, template.id)` session so
   // unrelated WebSocket/board updates rebuilding `Placed`/`Span` never wipe edits.
   let timeOn = $state(false);
   let draftDay = $state<CalendarDate | undefined>(undefined);
   let startInstant = $state(0);
   let endInstant = $state(0);
   /** True only when the card/mode genuinely spans multiple days beyond midnight. */
-  let multiDayEnd = $state(false);
-  let sessionKey = '';
+  let multiDayEnd = false;
+  const sessionKey = $derived(
+    open && cardId !== undefined && template?.type === 'date' ? `${cardId}:${template.id}` : '',
+  );
+  let initializedSession = '';
+  let sessionTemplateId = '';
 
   $effect.pre(() => {
-    const key = open && cardId !== undefined ? cardId : '';
-    if (key === sessionKey) return;
-    sessionKey = key;
-    if (!key) return;
+    const key = sessionKey;
+    if (key === initializedSession) return;
+    initializedSession = key;
+    sessionTemplateId = key ? untrack(() => (template?.type === 'date' ? template.id : '')) : '';
+    if (!key) {
+      editedFor = undefined;
+      return;
+    }
     untrack(() => {
       const currentValue = storedValue;
       const baseDay = span?.first ?? selected;
@@ -136,7 +144,7 @@
     });
   });
 
-  const dirty = $derived(open && cardId !== undefined && editedFor === cardId);
+  const dirty = $derived(open && sessionKey !== '' && editedFor === sessionKey);
 
   const title = $derived.by(() => {
     const name = card ? placed.title(card) : '';
@@ -163,8 +171,8 @@
   const initialPlaceholder = $derived(parseDate(draftDay ?? span?.first ?? selected));
 
   function setTimeMode(timed: boolean): void {
-    if (cardId === undefined || timeOn === timed) return;
-    editedFor = cardId;
+    if (!sessionKey || timeOn === timed) return;
+    editedFor = sessionKey;
     const baseDay = draftDay ?? span?.first ?? selected;
     draftDay = baseDay;
     timeOn = timed;
@@ -187,8 +195,8 @@
   }
 
   function updateStartTime(hour: number, minute: number): void {
-    if (cardId === undefined) return;
-    editedFor = cardId;
+    if (!sessionKey) return;
+    editedFor = sessionKey;
     draftDay ??= span?.first ?? selected;
     const duration = Math.max(MIN_MS, endInstant - startInstant);
     const nextStart = withTimeOfDay(startInstant, hour, minute, zone);
@@ -197,8 +205,8 @@
   }
 
   function updateEndTime(hour: number, minute: number): void {
-    if (cardId === undefined) return;
-    editedFor = cardId;
+    if (!sessionKey) return;
+    editedFor = sessionKey;
     draftDay ??= span?.first ?? selected;
     const startDay = dateOfInstant(startInstant, zone);
     const endDay = multiDayEnd ? dateOfInstant(endInstant, zone) : startDay;
@@ -245,14 +253,20 @@
     }
     if (date === undefined && !span) return;
     open = false;
-    if (card && date !== undefined && date !== span?.first && template?.type === 'date') {
+    if (
+      card &&
+      date !== undefined &&
+      date !== span?.first &&
+      template?.type === 'date' &&
+      template.id === sessionTemplateId
+    ) {
       void commitMove(card, template, date);
     }
     if (sheet) closed();
   }
 
   function applyDraft(): void {
-    if (!board.canEdit || !card || template?.type !== 'date') {
+    if (!board.canEdit || !card || template?.type !== 'date' || template.id !== sessionTemplateId) {
       open = false;
       if (sheet) closed();
       return;

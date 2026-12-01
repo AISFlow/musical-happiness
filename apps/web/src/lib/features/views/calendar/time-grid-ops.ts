@@ -14,6 +14,7 @@ import {
 } from '$lib/logic/date-entry.ts';
 import {
   addDays,
+  dateOfInstant,
   daysBetween,
   endOfDay,
   startOfDay,
@@ -272,8 +273,9 @@ export function movedTimeValue(
 
 /**
  * Resizes the end of a timed card to `(endDay, targetEndMin)` in `timeZone`,
- * preserving the existing endpoint's DST fall-back occurrence (`earlier` vs
- * `later`) and enforcing a minimum duration of `minMinutes` so `to > from`.
+ * supporting overnight `00:00` endings, preserving DST fall-back occurrences
+ * (`earlier` vs `later`) including duration-padded same-day fall-back blocks,
+ * and enforcing a minimum duration of `minMinutes` against resolved instants.
  */
 export function resizedTimeValue(
   value: DateValue,
@@ -284,11 +286,35 @@ export function resizedTimeValue(
 ): DateValue {
   const from = value.from?.instant;
   if (from === undefined) return value;
-  const clampedEnd = Math.max(minMinutes, Math.min(MINUTES_PER_DAY, targetEndMin));
-  const anchor =
-    value.to?.instant !== undefined && value.to.instant > from ? value.to.instant : from;
-  const candidate = instantAtMinute(endDay, clampedEnd, timeZone, occurrenceOf(anchor, timeZone));
-  const to = Math.max(from + minMinutes * 60_000, candidate);
+  const clampedEnd = Math.max(0, Math.min(MINUTES_PER_DAY, targetEndMin));
+  const minMs = minMinutes * 60_000;
+
+  if (value.to?.instant !== undefined && value.to.instant > from) {
+    const startWall = wallTimeOf(from, timeZone);
+    const endWall = wallTimeOf(value.to.instant, timeZone);
+    if (startWall.date === endDay && endWall.date === endDay) {
+      const startWallMin = startWall.hour * 60 + startWall.minute;
+      const endWallMin = endWall.hour * 60 + endWall.minute;
+      if (endWallMin <= startWallMin) {
+        const to = from + Math.max(minMinutes, clampedEnd - startWallMin) * 60_000;
+        return { from: { instant: from }, to: { instant: to } };
+      }
+    }
+  }
+
+  const preferredOccurrence: Occurrence =
+    (value.to?.instant !== undefined &&
+      value.to.instant > from &&
+      occurrenceOf(value.to.instant, timeZone) === 'later') ||
+    (dateOfInstant(from, timeZone) === endDay && occurrenceOf(from, timeZone) === 'later')
+      ? 'later'
+      : 'earlier';
+  let candidate = instantAtMinute(endDay, clampedEnd, timeZone, preferredOccurrence);
+  if (candidate < from + minMs && preferredOccurrence === 'earlier') {
+    const laterCandidate = instantAtMinute(endDay, clampedEnd, timeZone, 'later');
+    if (laterCandidate >= from + minMs) candidate = laterCandidate;
+  }
+  const to = Math.max(from + minMs, candidate);
   return { from: { instant: from }, to: { instant: to } };
 }
 

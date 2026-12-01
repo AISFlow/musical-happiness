@@ -161,12 +161,90 @@ describe('TimeGrid component', () => {
 
     expect(document.querySelectorAll('[data-time-resize]')).toHaveLength(0);
     expect(document.querySelectorAll('[data-new-card]')).toHaveLength(0);
+    const blockEl = document.querySelector<HTMLElement>('[data-time-block]');
+    expect(blockEl?.className).not.toContain('[-webkit-touch-callout:none]');
     const link = document.querySelector<HTMLElement>('[data-time-block] a');
     expect(link?.getAttribute('aria-keyshortcuts')).toBeNull();
     const col = document.querySelector<HTMLElement>('[data-time-column="2026-11-10"]');
     if (!col) throw new Error('missing column');
     await fireEvent.click(col, { clientY: 600 });
     expect(onCreateTime).not.toHaveBeenCalled();
+  });
+
+  it('adds touch-callout hygiene on editable blocks, clamps preview height at midnight, and formats 00:00 resize preview cleanly', async () => {
+    const { board } = await makeDatedBoard();
+    const beta = board.realCards.find((c) => c.title === 'Beta');
+    if (!beta) throw new Error('Beta missing');
+    const days = [day('2026-11-10')];
+    const placed = new Placed(board.realCards, DUE, SEOUL, 'en-US', days);
+    const layout = buildTimeGridLayout(board.realCards, placed.spans, DUE, days, SEOUL.timeZone);
+
+    const view = render(TimeGrid, {
+      days,
+      scale: 'day-time',
+      narrow: false,
+      placed,
+      layout,
+      today: day('2026-11-10'),
+      selected: day('2026-11-10'),
+      nowMs: at('Asia/Seoul', 2026, 11, 10, 10, 0),
+      finger: false,
+      editable: true,
+      board,
+      cardHref: (id) => `#${id}`,
+      onOpenCard: vi.fn(),
+      onselect: vi.fn(),
+      onmoveDay: vi.fn(),
+      onscale: vi.fn(),
+      preview: {
+        kind: 'move',
+        id: beta.id,
+        date: day('2026-11-10'),
+        startMin: 23 * 60 + 55,
+        endMin: 24 * 60,
+      },
+    });
+
+    const blockEl = document.querySelector<HTMLElement>(`[data-time-block="${beta.id}"]`);
+    expect(blockEl?.className).toContain('select-none');
+    expect(blockEl?.className).toContain('[-webkit-touch-callout:none]');
+
+    // Preview starting at 23:55 clamps height to 5px so it never overflows 24:00 (1440px).
+    const nearMidnight = screen.getByTestId('timegrid-preview');
+    expect(nearMidnight.style.top).toBe('1435px');
+    expect(nearMidnight.style.height).toBe('5px');
+
+    // Resizing an overnight continuation segment to 00:00 renders `00:00` cleanly.
+    await view.rerender({
+      days,
+      scale: 'day-time',
+      narrow: false,
+      placed,
+      layout,
+      today: day('2026-11-10'),
+      selected: day('2026-11-10'),
+      nowMs: at('Asia/Seoul', 2026, 11, 10, 10, 0),
+      finger: false,
+      editable: true,
+      board,
+      cardHref: (id) => `#${id}`,
+      onOpenCard: vi.fn(),
+      onselect: vi.fn(),
+      onmoveDay: vi.fn(),
+      onscale: vi.fn(),
+      preview: {
+        kind: 'resize',
+        id: beta.id,
+        date: day('2026-11-10'),
+        startMin: 0,
+        endMin: 0,
+      },
+    });
+    const atZero = screen.getByTestId('timegrid-preview');
+    expect(atZero.style.top).toBe('0px');
+    expect(atZero.style.height).toBe('15px');
+    expect(atZero.textContent).toContain('00:00');
+    expect(atZero.textContent).not.toContain('00:00 – 00:00');
   });
 
   it('formats DST fall-back repeated-hour labels from actual endpoint instants while preserving 60px visual height', async () => {
@@ -568,6 +646,77 @@ describe('DayPicker all-day <-> timed switching', () => {
     const currentAlpha = board.card(alpha.id);
     expect(currentAlpha && cardProperty(currentAlpha, 'due')).toEqual({ from: '2026-11-10' });
   });
+
+  it('resets unapplied DayPicker draft when switching view.fields.dateProperty instead of writing stale dates into the new property', async () => {
+    const startProp: PropertyTemplate = { id: 'start', name: 'Start', type: 'date', options: [] };
+    const { board } = await makeDatedBoard();
+    if (!board.board) throw new Error('missing board');
+    board.board.cardProperties = [...board.board.cardProperties, startProp];
+    const alpha = board.realCards.find((c) => c.title === 'Alpha');
+    if (!alpha) throw new Error('Alpha missing');
+    await board.setCardProperty(alpha.id, 'start', { from: '2026-11-20' });
+    const days = [day('2026-11-10'), day('2026-11-20')];
+
+    const placedDue = new Placed(board.realCards, DUE, SEOUL, 'en-US', days);
+    const view = render(DayPicker, {
+      cardId: alpha.id,
+      open: true,
+      board,
+      placed: placedDue,
+      template: DUE,
+      selected: day('2026-11-10'),
+      today: day('2026-11-10'),
+      sheet: true,
+      onmoved: vi.fn(),
+      onclosed: vi.fn(),
+    });
+    await tick();
+
+    // Edit draft on `due` (`2026-11-10` -> Timed 14:00–15:00) without applying.
+    await fireEvent.click(screen.getByTestId('day-picker-mode-timed'));
+    await tick();
+    const startGroup = screen.getByRole('group', { name: 'Start time' });
+    await fireEvent.change(within(startGroup).getByRole('combobox', { name: 'Hour' }), {
+      target: { value: '14' },
+    });
+    expect(screen.getByTestId('day-picker-apply')).toBeVisible();
+
+    // Switch the calendar's active date property (`view.fields.dateProperty`) to `start`.
+    const placedStart = new Placed(board.realCards, startProp, SEOUL, 'en-US', days);
+    await view.rerender({
+      cardId: alpha.id,
+      open: true,
+      board,
+      placed: placedStart,
+      template: startProp,
+      selected: day('2026-11-20'),
+      today: day('2026-11-10'),
+      sheet: true,
+      onmoved: vi.fn(),
+      onclosed: vi.fn(),
+    });
+    await tick();
+
+    // Draft resets cleanly to `start` (All-day `2026-11-20`, Apply hidden, no stale write).
+    expect(screen.getByTestId('day-picker-mode-allday')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('day-picker-apply')).toBeNull();
+    let current = board.card(alpha.id);
+    expect(current && cardProperty(current, 'due')).toEqual({ from: '2026-11-10' });
+    expect(current && cardProperty(current, 'start')).toEqual({ from: '2026-11-20' });
+
+    // Editing and applying on `start` uses `2026-11-20` (not stale `due` 2026-11-10 14:00)
+    // and leaves `due` untouched.
+    await fireEvent.click(screen.getByTestId('day-picker-mode-timed'));
+    await tick();
+    await fireEvent.click(screen.getByTestId('day-picker-apply'));
+    await tick();
+    current = board.card(alpha.id);
+    expect(current && cardProperty(current, 'due')).toEqual({ from: '2026-11-10' });
+    expect(current && cardProperty(current, 'start')).toEqual({
+      from: at('Asia/Seoul', 2026, 11, 20, 9, 0),
+      to: at('Asia/Seoul', 2026, 11, 20, 10, 0),
+    });
+  });
 });
 
 describe('Toolbar narrow semantics, CardMaker guards, and TimeGridDrag TOCTOU/Escape', () => {
@@ -762,6 +911,122 @@ describe('Toolbar narrow semantics, CardMaker guards, and TimeGridDrag TOCTOU/Es
       } else {
         delete (document as Partial<Document>).elementsFromPoint;
       }
+    }
+  });
+
+  it('allows resizing an overnight continuation segment up to 00:00 while keeping non-continuation segments clamped to 15 min', () => {
+    const root = document.createElement('div');
+    const captured = new Set<number>();
+    root.setPointerCapture = (id: number) => captured.add(id);
+    root.releasePointerCapture = (id: number) => captured.delete(id);
+    root.hasPointerCapture = (id: number) => captured.has(id);
+
+    const col = document.createElement('div');
+    col.dataset.timeColumn = '2026-11-11';
+    const handle = document.createElement('div');
+    handle.dataset.timeResize = 'night';
+    col.append(handle);
+    root.append(col);
+    document.body.append(root);
+
+    vi.spyOn(col, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: 200,
+      bottom: 1440,
+      width: 200,
+      height: 1440,
+      toJSON: () => ({}),
+    });
+
+    const sendPointer = (
+      target: EventTarget,
+      type: string,
+      pointerId: number,
+      clientY: number,
+    ): void => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        clientX: 50,
+        clientY,
+      });
+      Object.defineProperties(event, {
+        pointerId: { value: pointerId },
+        pointerType: { value: 'mouse' },
+        isPrimary: { value: true },
+      });
+      target.dispatchEvent(event);
+    };
+
+    const onResizeTime = vi.fn();
+    let currentBlock = {
+      id: 'night',
+      date: day('2026-11-11'),
+      startMin: 0,
+      endMin: 60,
+      startInstant: at('Asia/Seoul', 2026, 11, 10, 22, 0),
+      endInstant: at('Asia/Seoul', 2026, 11, 11, 1, 0),
+      hasExplicitEnd: true,
+      continuesBefore: true,
+      continuesAfter: false,
+      column: 0,
+      colSpan: 1,
+      columnCount: 1,
+    };
+
+    const drag = new TimeGridDrag({
+      enabled: () => true,
+      templateId: () => 'due',
+      timeZone: () => 'Asia/Seoul',
+      block: () => currentBlock,
+      days: () => ({ first: day('2026-11-10'), last: day('2026-11-11') }),
+      onMoveTime: vi.fn(),
+      onResizeTime,
+      onConvertToAllDay: vi.fn(),
+      onCreateRange: vi.fn(),
+      onDropAllDay: vi.fn(),
+    });
+    const detach = drag.attach(root);
+
+    try {
+      // Overnight continuation segment (`Nov 10 22:00 – Nov 11 01:00`) resizes up to `00:00`.
+      sendPointer(handle, 'pointerdown', 1, 60);
+      sendPointer(window, 'pointermove', 1, 0);
+      expect(drag.preview).toEqual({
+        kind: 'resize',
+        id: 'night',
+        date: day('2026-11-11'),
+        startMin: 0,
+        endMin: 0,
+      });
+      sendPointer(window, 'pointerup', 1, 0);
+      expect(onResizeTime).toHaveBeenCalledWith('night', day('2026-11-11'), 0, 'due');
+
+      // Same-day block starting at `00:00` (`continuesBefore: false`) still clamps to `00:15`.
+      onResizeTime.mockClear();
+      currentBlock = {
+        ...currentBlock,
+        startInstant: at('Asia/Seoul', 2026, 11, 11, 0, 0),
+        continuesBefore: false,
+      };
+      sendPointer(handle, 'pointerdown', 2, 60);
+      sendPointer(window, 'pointermove', 2, 0);
+      expect(drag.preview).toEqual({
+        kind: 'resize',
+        id: 'night',
+        date: day('2026-11-11'),
+        startMin: 0,
+        endMin: 15,
+      });
+      sendPointer(window, 'pointerup', 2, 0);
+      expect(onResizeTime).toHaveBeenCalledWith('night', day('2026-11-11'), 15, 'due');
+    } finally {
+      detach();
+      root.remove();
     }
   });
 });

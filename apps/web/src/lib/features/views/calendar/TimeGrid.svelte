@@ -126,6 +126,9 @@
   }
 
   function previewLabel(active: TimeGridPreview): string {
+    if (active.kind === 'resize' && active.endMin === active.startMin) {
+      return formatMinuteLabel(active.endMin, locale, hourCycle);
+    }
     return m.calendar_timegrid_range({
       start: formatMinuteLabel(active.startMin, locale, hourCycle),
       end: formatMinuteLabel(active.endMin, locale, hourCycle),
@@ -415,8 +418,9 @@
                   aria-hidden={preview.kind !== 'create' ? 'true' : undefined}
                   class="pointer-events-none absolute inset-x-1 z-20 flex flex-col overflow-hidden rounded-sm border border-primary/70 bg-primary/15 px-1.5 py-0.5 text-xs text-foreground shadow-sm"
                   style:top="{minutesToPx(preview.startMin)}px"
-                  style:height="{minutesToPx(
-                    Math.max(MIN_VISUAL_MINUTES, preview.endMin - preview.startMin),
+                  style:height="{Math.min(
+                    GRID_HEIGHT_PX - minutesToPx(preview.startMin),
+                    minutesToPx(Math.max(MIN_VISUAL_MINUTES, preview.endMin - preview.startMin)),
                   )}px"
                 >
                   <span class="truncate font-medium">{previewTitle(preview)}</span>

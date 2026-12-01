@@ -453,7 +453,7 @@ test.describe('pointer drag, resize, slot create, and read-only guard', () => {
 test.describe('touch scroll vs long-press drag on time grid', () => {
   test.skip(({ hasTouch }) => !hasTouch, 'touch tests run on touch-enabled projects');
 
-  test('vertical finger swipe scrolls the grid cleanly while long-press drags a timed block', async ({
+  test('vertical finger swipe scrolls the time grid cleanly without creating or dragging', async ({
     page,
   }, info) => {
     await openCalendar(page, info);
@@ -481,12 +481,21 @@ test.describe('touch scroll vs long-press drag on time grid', () => {
       .toBeGreaterThan(beforeScroll + 40);
     await expect(page.getByTestId('timegrid-preview')).toHaveCount(0);
     await expect(dialog(page)).toHaveCount(0);
+  });
 
-    // Reset scroll to 08:00 and long-press the timed block to drag it down by 2 hours.
-    await timeScroll(page).evaluate((el) => {
-      el.scrollTop = 480;
+  test('long-press drags a timed block on touch devices', async ({ page }, info) => {
+    await openCalendar(page, info);
+    await setDates(page, {
+      'Write in the body': {
+        from: Date.parse('2026-11-10T00:00:00Z'), // 09:00 Seoul
+        to: Date.parse('2026-11-10T01:00:00Z'), // 10:00 Seoul
+      },
     });
+    await openTimeGrid(page, info, 'day-time');
+
+    const finger = await Finger.on(page);
     const card = block(page, 'Write in the body');
+    await expect(card).toBeVisible();
     const start = await pointOn(card);
     await finger.down(start);
     await expect(page.getByTestId('timegrid-preview')).toHaveAttribute('data-preview-kind', 'move');

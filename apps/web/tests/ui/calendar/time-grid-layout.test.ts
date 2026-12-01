@@ -367,6 +367,40 @@ describe('3-TZ (UTC / Asia/Seoul / America/New_York) and DST boundaries', () => 
       to: { instant: Date.UTC(2026, 10, 1, 6, 45) },
     });
 
+    // Shrinking `01:00 EST–02:30 EST` (`06:00Z..07:30Z`) into the repeated hour (`01:45`)
+    // preserves `later` from `from` -> `01:00 EST–01:45 EST` (`06:00Z..06:45Z`).
+    expect(
+      resizedTimeValue(
+        {
+          from: { instant: Date.UTC(2026, 10, 1, 6, 0) },
+          to: { instant: Date.UTC(2026, 10, 1, 7, 30) },
+        },
+        d,
+        1 * 60 + 45,
+        ny,
+      ),
+    ).toEqual({
+      from: { instant: Date.UTC(2026, 10, 1, 6, 0) },
+      to: { instant: Date.UTC(2026, 10, 1, 6, 45) },
+    });
+
+    // Resizing duration-padded `01:30 EDT–01:30 EST` (`05:30Z..06:30Z`, visual `90..150`)
+    // to `135` shrinks to `01:30 EDT–01:15 EST` (`05:30Z..06:15Z`), not `02:15 EST`.
+    expect(
+      resizedTimeValue(
+        {
+          from: { instant: Date.UTC(2026, 10, 1, 5, 30) },
+          to: { instant: Date.UTC(2026, 10, 1, 6, 30) },
+        },
+        d,
+        135,
+        ny,
+      ),
+    ).toEqual({
+      from: { instant: Date.UTC(2026, 10, 1, 5, 30) },
+      to: { instant: Date.UTC(2026, 10, 1, 6, 15) },
+    });
+
     // Moving `01:00 EST–01:30 EST` to `01:15` stays in the second (`EST`) occurrence.
     expect(movedTimeValue(secondHour, d, 1 * 60 + 15, ny)).toEqual({
       from: { instant: Date.UTC(2026, 10, 1, 6, 15) },
@@ -444,6 +478,32 @@ describe('snapping, slot creation, move, and resize math', () => {
     expect(tooShort).toEqual({
       from: { instant: at(tz, 2026, 11, 10, 10, 0) },
       to: { instant: at(tz, 2026, 11, 10, 10, 15) },
+    });
+
+    // Overnight `Nov 10 22:00 – Nov 11 01:00` resized to `00:00` on `Nov 11` ends at midnight.
+    const overnight = {
+      from: { instant: at(tz, 2026, 11, 10, 22, 0) },
+      to: { instant: at(tz, 2026, 11, 11, 1, 0) },
+    };
+    expect(resizedTimeValue(overnight, day('2026-11-11'), 0, tz)).toEqual({
+      from: { instant: at(tz, 2026, 11, 10, 22, 0) },
+      to: { instant: at(tz, 2026, 11, 11, 0, 0) },
+    });
+
+    // Short overnight `Nov 10 23:55 – Nov 11 01:00` resized to `00:00` still enforces 15-min min.
+    expect(
+      resizedTimeValue(
+        {
+          from: { instant: at(tz, 2026, 11, 10, 23, 55) },
+          to: { instant: at(tz, 2026, 11, 11, 1, 0) },
+        },
+        day('2026-11-11'),
+        0,
+        tz,
+      ),
+    ).toEqual({
+      from: { instant: at(tz, 2026, 11, 10, 23, 55) },
+      to: { instant: at(tz, 2026, 11, 11, 0, 10) },
     });
   });
 

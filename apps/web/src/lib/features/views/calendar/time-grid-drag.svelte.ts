@@ -176,10 +176,8 @@ export class TimeGridDrag {
       this.active = true;
       const activeCol = root.querySelector<HTMLElement>(`[data-time-column="${date}"]`) ?? col;
       const snapped = snapMinute(minuteInColumn(activeCol, point.y), SNAP_MINUTES);
-      const endMin = Math.min(
-        MINUTES_PER_DAY,
-        Math.max(initial.startMin + MIN_DURATION_MINUTES, snapped),
-      );
+      const minEndMin = initial.continuesBefore ? 0 : initial.startMin + MIN_DURATION_MINUTES;
+      const endMin = Math.min(MINUTES_PER_DAY, Math.max(minEndMin, snapped));
       const prev = this.preview;
       if (prev?.kind === 'resize' && prev.id === id && prev.endMin === endMin) return;
       this.preview = { kind: 'resize', id, date, startMin: initial.startMin, endMin };

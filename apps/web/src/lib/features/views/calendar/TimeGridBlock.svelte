@@ -115,6 +115,7 @@
     'group/card group/block absolute z-10 flex min-w-0 flex-col overflow-hidden rounded-sm border-l-2 border-primary bg-option-blue text-xs text-foreground shadow-xs ring-1 ring-border',
     dragged && 'opacity-40',
     editable && 'cursor-grab active:cursor-grabbing',
+    editable && 'select-none [-webkit-touch-callout:none]',
     block.continuesBefore && 'rounded-t-none border-t border-dashed border-t-primary/50',
     block.continuesAfter && 'rounded-b-none border-b border-dashed border-b-primary/50',
   ]}
