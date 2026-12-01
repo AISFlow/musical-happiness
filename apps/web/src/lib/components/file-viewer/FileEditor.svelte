@@ -114,6 +114,11 @@
         backGuard += 1;
         return;
       }
+      if (saving.name === 'lossy' || saving.name === 'confirm' || saving.name === 'stale') {
+        session.dismiss();
+        backGuard += 1;
+        return;
+      }
       close();
       if (session.busy || session.dirty) backGuard += 1;
     },

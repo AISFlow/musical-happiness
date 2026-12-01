@@ -14,6 +14,17 @@ import type { TidyLanguage } from './code-languages.ts';
 import type { TidyRequest, TidyResult, TidyWorkerMessage } from './code-tidy-types.ts';
 
 const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d];
+const PANIC_MESSAGE = /unreachable|out of memory|panicked at/i;
+
+/** Whether an error indicates a trapped/poisoned WASM runtime rather than source syntax. */
+export function isFatalFormatterError(error: unknown, message: string): boolean {
+  return (
+    error instanceof WebAssembly.RuntimeError ||
+    error instanceof RangeError ||
+    error instanceof TypeError ||
+    PANIC_MESSAGE.test(message)
+  );
+}
 
 interface TidyErrorLike {
   loc?: {
@@ -45,17 +56,20 @@ function errorLocation(error: unknown): { line: number; column: number } | undef
 /**
  * Formats one code block synchronously once WASM is initialized.
  * Strips the single trailing line feed `tidyrs-wasm` appends so ProseMirror
- * code blocks do not gain an empty trailing line and remain idempotent.
+ * code blocks do not gain an empty trailing line and remain idempotent —
+ * except in YAML when the input itself ended with `\n` (preserving block
+ * scalar trailing-newline semantics).
  */
 export function formatCodeSync(lang: TidyLanguage, text: string): TidyResult {
   if (text === '') return { ok: true, text: '' };
   try {
     const raw = format(text, { lang, eol: 'lf' });
-    const formatted = raw.endsWith('\n') ? raw.slice(0, -1) : raw;
+    const keepTrailingNewline = lang === 'yaml' && text.endsWith('\n');
+    const formatted = !keepTrailingNewline && raw.endsWith('\n') ? raw.slice(0, -1) : raw;
     return { ok: true, text: formatted };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof WebAssembly.RuntimeError) {
+    if (isFatalFormatterError(error, message)) {
       return { ok: false, reason: 'unavailable', error: message };
     }
     const loc = errorLocation(error);

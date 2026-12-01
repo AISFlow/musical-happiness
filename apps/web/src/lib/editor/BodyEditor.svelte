@@ -95,11 +95,11 @@
   let unreadable = $state(false);
   /**
    * The last thing that came of something the reader did and is to be said:
-   * an image or a file block not put in (`upload`), a formula's source not
-   * kept (which an upload's does not replace). Gone once the reader writes
-   * again.
+   * an image or a file block not put in (`upload`), whole-document tidying
+   * (`tidy`), or a formula's source not kept (`formula`, which an upload's
+   * does not replace). Gone once the reader writes again.
    */
-  let said = $state<{ text: string; upload: boolean }>();
+  let said = $state<{ text: string; kind: 'formula' | 'upload' | 'tidy' }>();
 
   const status = $derived(unreadable ? m.editor_body_unreadable() : (said?.text ?? ''));
 
@@ -194,8 +194,8 @@
       }
       if (ended.outcome !== 'gone' && ended.outcome !== 'refused') return;
       // A formula's loss, said first, is not replaced.
-      if (!(said && !said.upload)) {
-        said = { text: UPLOAD_SAID[ended.kind][ended.outcome](), upload: true };
+      if (said?.kind !== 'formula') {
+        said = { text: UPLOAD_SAID[ended.kind][ended.outcome](), kind: 'upload' };
       }
     },
   });
@@ -224,7 +224,7 @@
   /** Whole-document tidying via `/tidy`, mobile toolbar, or `Mod-Alt-F` (body-tidy.ts). */
   const tidying = BodyTidy.configure({
     onStatus: fromEditor((text: string) => {
-      said = { text, upload: false };
+      said = { text, kind: 'tidy' };
     }),
   });
 
@@ -296,7 +296,7 @@
       may: () => shared !== undefined && canWrite,
       dropped: fromEditor((why: DroppedWhy) => {
         const text = why === 'gone' ? m.editor_formula_gone() : m.editor_formula_refused();
-        said = { text, upload: false };
+        said = { text, kind: 'formula' };
       }),
     });
     // What it could not draw is gone again: the editor, which took nothing from the shared

@@ -183,4 +183,73 @@ describe('FileEditor closeOnBack', () => {
     expect(location.pathname).toBe('/w/t/boards/b1/v1/c1');
     expect(isOverlayEntry(history.state)).toBe(true);
   });
+
+  it('dismisses SaveChoice on Back without closing the editor and re-arms the Back guard', async () => {
+    const onClose = vi.fn();
+    render(FileEditor, {
+      file: stubFile(),
+      versions: stubVersions(),
+      onClose,
+    });
+    flushSync();
+
+    const frame = screen.getByTestId<HTMLIFrameElement>('file-editor-frame');
+    const frameWindow = frame.contentWindow;
+    if (!frameWindow) throw new Error('iframe has no contentWindow');
+    const postMessage = vi.spyOn(frameWindow, 'postMessage').mockImplementation(() => undefined);
+    sendFromFrame(frame, { kind: 'ready' });
+    await waitFor(() => {
+      expect(postMessage).toHaveBeenCalled();
+    });
+    sendFromFrame(frame, { kind: 'opened', pages: 1 });
+    await waitFor(() => {
+      expect(screen.getByTestId('file-editor')).toHaveAttribute('data-status', 'ready');
+    });
+
+    await fireEvent.click(screen.getByTestId('file-editor-save'));
+    await waitFor(() => {
+      expect(screen.getByTestId('file-editor')).toHaveAttribute('data-saving', 'exporting');
+    });
+
+    const exportedBytes = koreanHwpx();
+    const copy = new ArrayBuffer(exportedBytes.byteLength);
+    new Uint8Array(copy).set(exportedBytes);
+    sendFromFrame(frame, {
+      kind: 'exported',
+      request: 1,
+      bytes: copy,
+      count: 1,
+      losses: [
+        {
+          code: 'partOmitted',
+          subject: 'packagePart',
+          reason: 'unsupportedByOutputFormat',
+          path: 'Contents/extra.xml',
+        },
+      ],
+      unprotected: false,
+      recounts: [],
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('file-editor')).toHaveAttribute('data-saving', 'lossy');
+      expect(screen.getByTestId('file-editor-losses')).toBeInTheDocument();
+    });
+
+    // Pressing Back dismisses the SaveChoice prompt (matching Escape) and keeps the editor open.
+    history.back();
+    await settle();
+    await waitFor(() => {
+      expect(screen.getByTestId('file-editor')).toHaveAttribute('data-saving', 'idle');
+      expect(screen.queryByTestId('file-editor-losses')).toBeNull();
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(location.pathname).toBe('/w/t/boards/b1/v1/c1');
+    expect(isOverlayEntry(history.state)).toBe(true);
+
+    // Subsequent Back now closes cleanly because the guard was re-armed and the editor is clean.
+    history.back();
+    await settle();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(location.pathname).toBe('/w/t/boards/b1/v1/c1');
+  });
 });

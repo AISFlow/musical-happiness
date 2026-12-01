@@ -15,9 +15,11 @@
  * concurrent edits.
  */
 import { Extension, type Editor } from '@tiptap/core';
+import { closeHistory } from '@tiptap/pm/history';
 import type { Node as DocumentNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
+import { yUndoPluginKey } from '@tiptap/y-tiptap';
 
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { isComposing, isLetterKey, primaryModifier } from '$lib/keys.ts';
@@ -248,11 +250,36 @@ export function tidyStatusMessage(report: BodyTidyReport): string {
 const isViewEditable = (view: EditorView): boolean => !view.isDestroyed && view.editable;
 
 /**
+ * Dispatches a formatting transaction in its own undo step for both
+ * ProseMirror `history` (even within `newGroupDelay`) and Yjs `UndoManager`:
+ * closes any preceding open group, dispatches the formatting transaction
+ * marked with `closeHistory`, and closes Yjs capture before and after.
+ */
+export function dispatchIsolatedHistory(
+  view: EditorView,
+  build: (state: EditorState) => Transaction | null,
+): boolean {
+  const initial = build(view.state);
+  if (!initial?.docChanged) return false;
+  const yUndo = yUndoPluginKey.getState(view.state)?.undoManager;
+  yUndo?.stopCapturing();
+  view.dispatch(closeHistory(view.state.tr));
+  const next = build(view.state);
+  if (!next?.docChanged) return false;
+  view.dispatch(closeHistory(next));
+  yUndo?.stopCapturing();
+  return true;
+}
+
+/**
  * Tidies the entire document in `view` and applies all edits as one undoable
  * transaction. Lazily loads `code-tidy.ts` (and its WASM worker) only when
  * the document contains at least one supported non-empty code block.
  */
-export async function tidyDocument(view: EditorView): Promise<BodyTidyReport> {
+export async function tidyDocument(
+  view: EditorView,
+  signal?: AbortSignal,
+): Promise<BodyTidyReport> {
   if (!isViewEditable(view)) {
     return { outcome: 'readonly', changed: false, skippedCodeBlocks: 0 };
   }
@@ -262,7 +289,13 @@ export async function tidyDocument(view: EditorView): Promise<BodyTidyReport> {
   let skippedCodeBlocks = 0;
 
   if (codeBlocks.length > 0) {
-    let formatCode: ((language: string | null, text: string) => Promise<TidyResult>) | undefined;
+    let formatCode:
+      | ((
+          language: string | null,
+          text: string,
+          options?: { signal?: AbortSignal },
+        ) => Promise<TidyResult>)
+      | undefined;
     try {
       ({ formatCode } = await import('./code-tidy.ts'));
     } catch {
@@ -273,10 +306,13 @@ export async function tidyDocument(view: EditorView): Promise<BodyTidyReport> {
         if (!isViewEditable(view)) {
           return { outcome: 'readonly', changed: false, skippedCodeBlocks };
         }
-        if (view.state.doc !== startDoc) {
+        if (signal?.aborted || view.state.doc !== startDoc) {
           return { outcome: 'changed', changed: false, skippedCodeBlocks };
         }
-        const result = await formatCode(block.language, block.text);
+        const result = await formatCode(block.language, block.text, { signal });
+        if (signal?.aborted || view.state.doc !== startDoc) {
+          return { outcome: 'changed', changed: false, skippedCodeBlocks };
+        }
         if (!result.ok) {
           skippedCodeBlocks += 1;
           continue;
@@ -291,7 +327,7 @@ export async function tidyDocument(view: EditorView): Promise<BodyTidyReport> {
   if (!isViewEditable(view)) {
     return { outcome: 'readonly', changed: false, skippedCodeBlocks };
   }
-  if (view.state.doc !== startDoc) {
+  if (signal?.aborted || view.state.doc !== startDoc) {
     return { outcome: 'changed', changed: false, skippedCodeBlocks };
   }
 
@@ -299,9 +335,7 @@ export async function tidyDocument(view: EditorView): Promise<BodyTidyReport> {
   collectEmptyParagraphEdits(startDoc, edits, deletedParagraphs);
   collectTrailingWhitespaceEdits(startDoc, deletedParagraphs, edits);
 
-  const tr = applyTidyEdits(view.state, edits);
-  if (tr) {
-    view.dispatch(tr);
+  if (dispatchIsolatedHistory(view, (state) => applyTidyEdits(state, edits))) {
     return { outcome: 'tidied', changed: true, skippedCodeBlocks };
   }
   return { outcome: 'unchanged', changed: false, skippedCodeBlocks };
@@ -343,12 +377,15 @@ export const BodyTidy = Extension.create<BodyTidyOptions, BodyTidyStorage>({
   addProseMirrorPlugins() {
     const { editor, options, storage } = this;
     let running = false;
+    let activeAbort: AbortController | undefined;
 
     const trigger = (): boolean => {
       const view = editor.view;
       if (running || view.isDestroyed || !view.editable) return false;
       running = true;
-      void tidyDocument(view)
+      const controller = new AbortController();
+      activeAbort = controller;
+      void tidyDocument(view, controller.signal)
         .then((report) => {
           if (view.isDestroyed) return;
           const message = tidyStatusMessage(report);
@@ -358,6 +395,7 @@ export const BodyTidy = Extension.create<BodyTidyOptions, BodyTidyStorage>({
           if (!view.isDestroyed) options.onStatus?.(m.editor_code_tidy_failed());
         })
         .finally(() => {
+          if (activeAbort === controller) activeAbort = undefined;
           running = false;
         });
       return true;
@@ -371,8 +409,17 @@ export const BodyTidy = Extension.create<BodyTidyOptions, BodyTidyStorage>({
         key: bodyTidyKey,
         state: {
           init: () => false,
-          apply: (_tr, value) => value,
+          apply: (tr, value) => {
+            if (tr.docChanged && !fromTidy(tr)) activeAbort?.abort();
+            return value;
+          },
         },
+        view: () => ({
+          destroy: () => {
+            activeAbort?.abort();
+            activeAbort = undefined;
+          },
+        }),
         props: {
           handleKeyDown: (view, event) => {
             if (!view.editable || !isTidyShortcut(event)) return false;

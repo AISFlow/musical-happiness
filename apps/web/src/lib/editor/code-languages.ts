@@ -138,6 +138,7 @@ export const TIDY_LANGUAGES = [
   'ts',
   'tsx',
   'html',
+  'vue',
   'css',
   'scss',
   'graphql',
@@ -154,10 +155,14 @@ export const TIDY_LANGUAGES = [
 
 export type TidyLanguage = (typeof TIDY_LANGUAGES)[number];
 
+/** Highlight-only aliases that must not be formatted under their fallback highlight language. */
+const TIDY_EXCLUDED_ALIASES: ReadonlySet<string> = new Set(['svelte']);
+
 /** Fence aliases that map directly to a narrower `tidyrs-wasm` dialect. */
 const TIDY_DIALECT_ALIASES: Readonly<Record<string, TidyLanguage>> = {
   jsx: 'jsx',
   tsx: 'tsx',
+  vue: 'vue',
   jsonc: 'jsonc',
   json5: 'json5',
 };
@@ -186,6 +191,7 @@ const TIDY_BY_LANGUAGE_ID: Readonly<Record<string, TidyLanguage>> = {
 export function tidyLanguageOf(stored: unknown): TidyLanguage | undefined {
   if (typeof stored !== 'string') return undefined;
   const lower = stored.toLowerCase();
+  if (TIDY_EXCLUDED_ALIASES.has(lower)) return undefined;
   if (Object.hasOwn(TIDY_DIALECT_ALIASES, lower)) return TIDY_DIALECT_ALIASES[lower];
   const known = byName.get(lower);
   if (!known) return undefined;

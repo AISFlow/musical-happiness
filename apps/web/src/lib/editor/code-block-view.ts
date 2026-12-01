@@ -14,6 +14,7 @@ import type { EditorView, NodeView, ViewMutationRecord } from '@tiptap/pm/view';
 
 import { m } from '$lib/i18n/paraglide/messages.js';
 
+import { dispatchIsolatedHistory } from './body-tidy.ts';
 import { contentWasSplit } from './browser-edits.ts';
 import './code-block.css';
 import { copyControls, type CopyControls } from './code-copy.ts';
@@ -67,6 +68,7 @@ export class CodeBlockView implements NodeView {
   #editable: boolean;
   #formatting = false;
   #tidyTurn = 0;
+  #tidyAbort: AbortController | undefined;
   #destroyed = false;
 
   constructor(node: DocumentNode, view: EditorView, getPos: () => number | undefined) {
@@ -134,10 +136,19 @@ export class CodeBlockView implements NodeView {
     this.#tidy.hidden = !this.#editable || tidyLanguageOf(language) === undefined;
   }
 
+  /** Cancels any pending tidy job for this block so stale requests do not spin in the queue. */
+  #abortTidy(): void {
+    this.#tidyAbort?.abort();
+    this.#tidyAbort = undefined;
+  }
+
   /** The editor turned editable or read-only: the language and Format controls follow. */
   editable(editable: boolean): void {
     this.#editable = editable;
-    if (!editable) this.#tidyTurn += 1;
+    if (!editable) {
+      this.#tidyTurn += 1;
+      this.#abortTidy();
+    }
     this.dom.toggleAttribute('data-readonly', !editable);
     this.#picker.enable(editable);
     this.#syncTidy(storedLanguage(this.#node));
@@ -150,6 +161,9 @@ export class CodeBlockView implements NodeView {
     if (tidyLanguageOf(expectedLanguage) === undefined) return;
     const expectedText = expectedNode.textContent;
     const turn = (this.#tidyTurn += 1);
+    this.#abortTidy();
+    const controller = new AbortController();
+    this.#tidyAbort = controller;
 
     this.#formatting = true;
     this.#tidy.setAttribute('aria-busy', 'true');
@@ -158,7 +172,7 @@ export class CodeBlockView implements NodeView {
       let result: TidyResult;
       try {
         const { formatCode } = await import('./code-tidy.ts');
-        result = await formatCode(expectedLanguage, expectedText);
+        result = await formatCode(expectedLanguage, expectedText, { signal: controller.signal });
       } catch {
         if (!this.#destroyed && turn === this.#tidyTurn && isViewEditable(this.#view)) {
           this.#copy.say(m.editor_code_tidy_failed(), TIDY_ERROR_FOR);
@@ -172,7 +186,8 @@ export class CodeBlockView implements NodeView {
       if (pos === undefined) return;
       const current = this.#view.state.doc.nodeAt(pos);
       if (
-        current?.type !== expectedNode.type ||
+        current !== expectedNode ||
+        current.type !== expectedNode.type ||
         storedLanguage(current) !== expectedLanguage ||
         current.textContent !== expectedText
       ) {
@@ -196,16 +211,22 @@ export class CodeBlockView implements NodeView {
         this.#copy.say(m.editor_code_tidy_unchanged(), TIDY_STATUS_FOR);
         return;
       }
-      const { state } = this.#view;
       const from = pos + 1;
       const to = pos + 1 + current.content.size;
-      const tr =
-        result.text === ''
-          ? state.tr.delete(from, to)
-          : state.tr.replaceWith(from, to, state.schema.text(result.text));
-      this.#view.dispatch(tr);
-      this.#copy.say(m.editor_code_tidy_done(), TIDY_STATUS_FOR);
+      const formatted = result.text;
+      if (
+        dispatchIsolatedHistory(this.#view, (state) => {
+          const live = state.doc.nodeAt(pos);
+          if (live !== expectedNode) return null;
+          return formatted === ''
+            ? state.tr.delete(from, to)
+            : state.tr.replaceWith(from, to, state.schema.text(formatted));
+        })
+      ) {
+        this.#copy.say(m.editor_code_tidy_done(), TIDY_STATUS_FOR);
+      }
     } finally {
+      if (this.#tidyAbort === controller) this.#tidyAbort = undefined;
       this.#formatting = false;
       this.#tidy.removeAttribute('aria-busy');
       this.#tidy.removeAttribute('aria-disabled');
@@ -232,6 +253,7 @@ export class CodeBlockView implements NodeView {
     if (node.type !== this.#node.type || node.attrs.language === DIAGRAM_LANGUAGE) return false;
     if (node.attrs.language !== this.#node.attrs.language || node.content !== this.#node.content) {
       this.#tidyTurn += 1;
+      this.#abortTidy();
       this.#draw(node);
     }
     this.#node = node;
@@ -253,6 +275,7 @@ export class CodeBlockView implements NodeView {
   destroy(): void {
     this.#destroyed = true;
     this.#tidyTurn += 1;
+    this.#abortTidy();
     this.#picker.destroy();
     this.#copy.destroy();
     blocksOf.get(this.#view)?.delete(this);

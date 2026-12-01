@@ -85,7 +85,9 @@ test('loads tidy worker + WASM lazily on first Format click, formats JSON & TS, 
 
   // First click: lazily fetches same-origin worker + capped WASM and formats JSON.
   await jsonTidy.click();
-  await expect(jsonBlock.locator('pre > code')).toHaveText(expectedJson, { timeout: 30_000 });
+  await expect(jsonBlock.locator('pre > code')).toHaveJSProperty('textContent', expectedJson, {
+    timeout: 30_000,
+  });
   await expect(jsonBlock.getByRole('status')).toHaveText(/Formatted code|코드를 정돈했습니다/);
   expect(workers.some((url) => new URL(url).pathname.includes('/code-tidy-worker-'))).toBe(true);
   expect(requests.some((path) => /\/tidy-wasm-[0-9a-f]+\.wasm$/.test(path))).toBe(true);
@@ -96,14 +98,16 @@ test('loads tidy worker + WASM lazily on first Format click, formats JSON & TS, 
   await expect(jsonBlock.getByRole('status')).toHaveText(
     /Already formatted|이미 정돈되어 있습니다/,
   );
-  await expect(jsonBlock.locator('pre > code')).toHaveText(expectedJson);
+  await expect(jsonBlock.locator('pre > code')).toHaveJSProperty('textContent', expectedJson);
 
   // Format TypeScript block and verify single-step Undo restores it.
   await tsTidy.click();
-  await expect(tsBlock.locator('pre > code')).toHaveText(expectedTs, { timeout: 30_000 });
+  await expect(tsBlock.locator('pre > code')).toHaveJSProperty('textContent', expectedTs, {
+    timeout: 30_000,
+  });
   await tsBlock.locator('pre > code').click();
   await page.keyboard.press(await primaryKey(page, 'z'));
-  await expect(tsBlock.locator('pre > code')).toHaveText(messyTs);
+  await expect(tsBlock.locator('pre > code')).toHaveJSProperty('textContent', messyTs);
 
   expect(seenCsp).toEqual([]);
 });
@@ -141,8 +145,8 @@ test('preserves syntax-error code blocks with line/column status and hides Forma
   await expect(jsonBlock.getByRole('status')).toHaveText(/(?:Syntax error|구문 오류) \(\d+:\d+\)/, {
     timeout: 30_000,
   });
-  // Original invalid source stays intact.
-  await expect(jsonBlock.locator('pre > code')).toHaveText(brokenJson);
+  // Original invalid source stays intact (exact indentation and newlines).
+  await expect(jsonBlock.locator('pre > code')).toHaveJSProperty('textContent', brokenJson);
 });
 
 test('tidies the entire document via /tidy in one undoable step and skips broken/unsupported blocks', async ({
@@ -193,9 +197,12 @@ test('tidies the entire document via /tidy in one undoable step and skips broken
     { timeout: 30_000 },
   );
   await expect(body.locator('p').first()).toHaveJSProperty('textContent', 'Trailing spaces');
-  await expect(blockAt(body, 0).locator('pre > code')).toHaveText('{ "b": 2, "a": 1 }');
-  await expect(blockAt(body, 1).locator('pre > code')).toHaveText(brokenJson);
-  await expect(blockAt(body, 2).locator('pre > code')).toHaveText(rustCode);
+  await expect(blockAt(body, 0).locator('pre > code')).toHaveJSProperty(
+    'textContent',
+    '{ "b": 2, "a": 1 }',
+  );
+  await expect(blockAt(body, 1).locator('pre > code')).toHaveJSProperty('textContent', brokenJson);
+  await expect(blockAt(body, 2).locator('pre > code')).toHaveJSProperty('textContent', rustCode);
 
   // 3 consecutive empty paragraphs between "Trailing spaces" and "After blanks" collapsed to 1.
   const paragraphCountAfter = await body.locator('.ProseMirror > p').count();
@@ -203,7 +210,10 @@ test('tidies the entire document via /tidy in one undoable step and skips broken
 
   // One single Undo restores the tidied code block and collapsed empty paragraphs together.
   await page.keyboard.press(await primaryKey(page, 'z'));
-  await expect(blockAt(body, 0).locator('pre > code')).toHaveText('{"b":2,"a":1}');
+  await expect(blockAt(body, 0).locator('pre > code')).toHaveJSProperty(
+    'textContent',
+    '{"b":2,"a":1}',
+  );
   expect(await body.locator('.ProseMirror > p').count()).toBe(5);
 });
 
@@ -221,11 +231,11 @@ test('hides Format buttons and refuses Mod-Alt-F on a read-only card', async ({ 
     ],
   });
   await expect(body).toHaveAttribute('data-editor', 'reading');
-  await expect(blockAt(body, 0).locator('pre > code')).toHaveText(messyJson);
+  await expect(blockAt(body, 0).locator('pre > code')).toHaveJSProperty('textContent', messyJson);
   await expect(blockAt(body, 0).locator('button.doc-code-tidy')).toBeHidden();
 
   await body.click();
   await page.keyboard.press(await primaryKey(page, 'Alt+f'));
-  await expect(blockAt(body, 0).locator('pre > code')).toHaveText(messyJson);
+  await expect(blockAt(body, 0).locator('pre > code')).toHaveJSProperty('textContent', messyJson);
   await expect(body.locator('p').first()).toHaveJSProperty('textContent', 'Read-only   ');
 });
