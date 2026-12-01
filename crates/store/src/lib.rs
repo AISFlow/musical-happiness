@@ -320,13 +320,16 @@ const SYSTEM_SETTING: &str = "fvoci.system";
 
 /// How long a transaction of the store waits for a lock (a row, a table) before it
 /// fails, on PostgreSQL: for the transaction alone, set with its `BEGIN`. Past it, the
-/// transaction waits on something that is not coming (a writer that holds rows longer
-/// than a request should, an operator's `ALTER TABLE`) and holds a connection of the
-/// pool and what it locked meanwhile. A turn the store's transactions take one after
-/// another is waited for whole ([`db::Scope::wait_for_turn`]). The migrator and the
-/// connection of the server's lock are no transaction of the store: they wait as long
-/// as their own work takes.
-pub(crate) const LOCK_TIMEOUT: &str = "10s";
+/// transaction waits on something that is not coming (a writer that holds rows far
+/// longer than a request should, an operator's `ALTER TABLE` left open) and holds a
+/// connection of the pool and what it locked meanwhile. A minute, as an idle
+/// transaction and a streamed import get: a write held up by an operator's lock of a
+/// table may outlast the 15 seconds a shutdown waits for writes, and the server keeps
+/// its lock until it ends (`file_storage_review::lock_handover`). A turn the store's
+/// transactions take one after another is waited for whole
+/// ([`db::Scope::wait_for_turn`]). The migrator and the connection of the server's
+/// lock are no transaction of the store: they wait as long as their own work takes.
+pub(crate) const LOCK_TIMEOUT: &str = "60s";
 
 /// How long a transaction of the store may stand open with no statement under way
 /// before PostgreSQL ends its connection, on PostgreSQL: set as [`LOCK_TIMEOUT`] is.
@@ -853,7 +856,7 @@ mod tests {
     #[test]
     fn a_transaction_begins_by_saying_whose_rows_it_reaches() {
         let begin = |tenant: Tenant| tenant.begin_on_postgres().0;
-        let limits = "set_config('lock_timeout', '10s', true), \
+        let limits = "set_config('lock_timeout', '60s', true), \
              set_config('idle_in_transaction_session_timeout', '60s', true)";
         assert_eq!(
             begin(Tenant::Unset),

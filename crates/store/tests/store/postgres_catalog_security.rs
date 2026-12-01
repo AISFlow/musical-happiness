@@ -226,8 +226,8 @@ async fn the_most_churned_tables_are_vacuumed_sooner() {
     test.teardown().await;
 }
 
-/// A transaction of the store waits 10 seconds at most for a lock, and is ended when
-/// it stands open a minute with nothing under way: set with its `BEGIN`, for itself
+/// A transaction of the store waits a minute at most for a lock, and is ended when it
+/// stands open a minute with nothing under way: set with its `BEGIN`, for itself
 /// alone.
 #[tokio::test]
 async fn a_transaction_of_the_store_gives_up_on_a_lock_and_on_an_idle_wait() {
@@ -243,6 +243,6 @@ async fn a_transaction_of_the_store_gives_up_on_a_lock_and_on_an_idle_wait() {
         )
         .await
         .expect("the settings are read");
-    assert_eq!(limits, ["10s 1min"], "in a transaction of the store");
+    assert_eq!(limits, ["1min 1min"], "in a transaction of the store");
     test.teardown().await;
 }
