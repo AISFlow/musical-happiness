@@ -141,7 +141,7 @@ impl Scope<'_> {
     /// organizations). The wait is not held to the transaction's `lock_timeout`
     /// ([`crate::LOCK_TIMEOUT`]): those ahead are transactions of the store, each
     /// held to the limits itself, and a queue of them is the turn working, not a
-    /// stuck lock. The limit is set again once the turn is taken. On SQLite, whose
+    /// stuck lock. The prior limit is restored once the turn is taken. On SQLite, whose
     /// writers take turns anyway, nothing.
     ///
     /// # Errors
@@ -151,13 +151,18 @@ impl Scope<'_> {
         if self.dialect() != Dialect::Postgres {
             return Ok(());
         }
+        let sql = self.sql("SELECT current_setting('lock_timeout')");
+        let previous: String = self
+            .first(sql)
+            .await?
+            .unwrap_or_else(|| format!("{}ms", crate::LOCK_TIMEOUT.as_millis()));
         let sql = self.sql("SELECT set_config('lock_timeout', '0', true)");
         self.fetch_optional(sql).await?;
         let mut sql = self.sql("SELECT pg_advisory_xact_lock(");
         sql.bind(key).push(")");
         self.fetch_optional(sql).await?;
         let mut sql = self.sql("SELECT set_config('lock_timeout', ");
-        sql.bind(crate::LOCK_TIMEOUT).push(", true)");
+        sql.bind(previous).push(", true)");
         self.fetch_optional(sql).await?;
         Ok(())
     }

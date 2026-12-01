@@ -832,13 +832,14 @@ async fn user_preferences_are_per_user_and_ordered() {
     let patched = store
         .patch_client_state(
             &user_a,
-            &patch(&[("a", "4"), ("d", "5")], &["b", "missing"]),
+            &patch(&[("a", "4"), ("d", "5")], &["b", "c", "missing"]),
         )
         .await
         .unwrap();
     let names: Vec<&str> = patched.keys().map(String::as_str).collect();
-    assert_eq!(names, ["a", "c", "d"], "by name");
+    assert_eq!(names, ["a", "d"], "by name");
     assert_eq!(value_of(&patched, "a"), Some("4"));
+    assert_eq!(value_of(&patched, "d"), Some("5"));
 
     let stored = store.get_client_state(&user_a).await.unwrap();
     assert_eq!(

@@ -303,12 +303,13 @@ impl Tenant {
             Self::Org(org_id) => (org_id.hyphenated().to_string(), "off"),
             Self::System => (String::new(), "on"),
         };
+        let lock_timeout_ms = LOCK_TIMEOUT.as_millis();
+        let idle_timeout_ms = IDLE_IN_TRANSACTION_TIMEOUT.as_millis();
         sqlx::AssertSqlSafe(format!(
             "{begin}; SELECT set_config('{ORG_SETTING}', '{org}', true), \
              set_config('{SYSTEM_SETTING}', '{system}', true), \
-             set_config('lock_timeout', '{LOCK_TIMEOUT}', true), \
-             set_config('idle_in_transaction_session_timeout', '{IDLE_IN_TRANSACTION_TIMEOUT}', \
-             true)"
+             set_config('lock_timeout', '{lock_timeout_ms}ms', true), \
+             set_config('idle_in_transaction_session_timeout', '{idle_timeout_ms}ms', true)"
         ))
     }
 }
@@ -329,13 +330,13 @@ const SYSTEM_SETTING: &str = "fvoci.system";
 /// transactions take one after another is waited for whole
 /// ([`db::Scope::wait_for_turn`]). The migrator and the connection of the server's
 /// lock are no transaction of the store: they wait as long as their own work takes.
-pub(crate) const LOCK_TIMEOUT: &str = "60s";
+pub(crate) const LOCK_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long a transaction of the store may stand open with no statement under way
 /// before PostgreSQL ends its connection, on PostgreSQL: set as [`LOCK_TIMEOUT`] is.
 /// The one transaction that waits on something besides the database, an import that
 /// streams its blocks, is cut whole at the same 60 seconds by the server.
-const IDLE_IN_TRANSACTION_TIMEOUT: &str = "60s";
+const IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How the connection pool of a [`Store`] stands, as [`Store::pool_status`] reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -856,8 +857,8 @@ mod tests {
     #[test]
     fn a_transaction_begins_by_saying_whose_rows_it_reaches() {
         let begin = |tenant: Tenant| tenant.begin_on_postgres().0;
-        let limits = "set_config('lock_timeout', '60s', true), \
-             set_config('idle_in_transaction_session_timeout', '60s', true)";
+        let limits = "set_config('lock_timeout', '60000ms', true), \
+             set_config('idle_in_transaction_session_timeout', '60000ms', true)";
         assert_eq!(
             begin(Tenant::Unset),
             format!(

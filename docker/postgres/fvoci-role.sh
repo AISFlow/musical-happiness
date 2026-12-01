@@ -44,8 +44,10 @@ CREATE ROLE :"role";
 SET log_statement = 'none';
 SET log_min_duration_statement = -1;
 SET log_min_error_statement = panic;
+SET pg_stat_statements.track_utility = off;
 ALTER ROLE :"role" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION
     PASSWORD :'password';
+RESET pg_stat_statements.track_utility;
 RESET log_min_error_statement;
 RESET log_min_duration_statement;
 RESET log_statement;
@@ -74,5 +76,6 @@ COMMIT;
 \connect postgres
 SET client_min_messages = warning;
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+ALTER EXTENSION pg_stat_statements UPDATE;
 SQL
 echo "fvoci-role: the role fvoci, its password and its grants are set"

@@ -384,11 +384,15 @@ pub(crate) async fn record_entries_in(
     scope: &mut Scope<'_>,
     entries: &[(String, AuditEntry)],
 ) -> Result<(), StoreError> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let now = scope.now_millis();
     for chunk in entries.chunks(ENTRIES_PER_STATEMENT) {
         let mut sql = scope.sql([INSERT_ENTRY, " VALUES "]);
         for (index, (org_id, entry)) in chunk.iter().enumerate() {
             sql.push(if index == 0 { "(" } else { ", (" });
-            push_entry(&mut sql, Id(org_id), entry, scope.now_millis());
+            push_entry(&mut sql, Id(org_id), entry, now);
             sql.push(")");
         }
         scope.execute(sql).await?;

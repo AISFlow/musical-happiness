@@ -191,9 +191,10 @@ fn asks_for_the_systems_reach(line: &str) -> bool {
 
 /// A line as the checks read it: a raw identifier without its `r#` (`r#system`,
 /// `Tenant::r#System`, `App::r#housekeeping`) and the enum's path without the angle
-/// brackets that may qualify it (`<Tenant>::System`), each the name it spells.
+/// brackets that may qualify it (`<Tenant>::System`, `<crate::Tenant>::System`,
+/// `<fvoci_store::Tenant>::System`), each the name it spells.
 fn plainly(line: &str) -> String {
-    line.replace("r#", "").replace("<Tenant>::", "Tenant::")
+    line.replace("r#", "").replace("Tenant>::", "Tenant::")
 }
 
 /// Whether a line names the function `name` by its path ([`paths_named`]).
@@ -238,6 +239,8 @@ fn every_way_of_asking_for_the_systems_reach_is_found() {
         "    let tenant = Tenant::r#System;",
         "        self.r#system().begin().await?",
         "    let tenant = <Tenant>::System;",
+        "    let tenant = <crate::Tenant>::System;",
+        "    let tenant = <fvoci_store::Tenant>::System;",
     ] {
         assert!(asks_for_the_systems_reach(line), "{line}");
     }

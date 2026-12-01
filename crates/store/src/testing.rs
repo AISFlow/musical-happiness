@@ -640,6 +640,32 @@ impl Store {
         .await
     }
 
+    /// What a transaction's `lock_timeout` is after `Scope::wait_for_turn`
+    /// takes `key`, starting from the store's own limit or from `before` if given: for
+    /// the test that taking a turn leaves the transaction's limit as it found it.
+    /// PostgreSQL only.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails.
+    pub async fn lock_timeout_after_waiting_for_a_turn(
+        &self,
+        key: i64,
+        before: Option<&str>,
+    ) -> Result<String, StoreError> {
+        self.transaction(async |scope| {
+            if let Some(limit) = before {
+                let mut sql = scope.sql("SELECT set_config('lock_timeout', ");
+                sql.bind(limit).push(", true)");
+                scope.fetch_optional(sql).await?;
+            }
+            scope.wait_for_turn(key).await?;
+            let sql = scope.sql("SELECT current_setting('lock_timeout')");
+            Ok(scope.first(sql).await?.unwrap_or_default())
+        })
+        .await
+    }
+
     /// Runs one statement as this handle does its own, and returns how many rows it
     /// changed: for the tests of what the database refuses whatever the server asks.
     /// Nothing checks the text.

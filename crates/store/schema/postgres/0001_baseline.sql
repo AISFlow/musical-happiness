@@ -24,10 +24,11 @@
 -- of this file (`SET search_path FROM CURRENT`), which is that schema and then
 -- `pg_temp`, last; and nobody but its owner may call it (no EXECUTE for PUBLIC), which a
 -- trigger does not ask of whoever fires it. The tables that are written and emptied
--- the most (the queues, the log of a body's updates, the sessions) are vacuumed and
--- analyzed after a fiftieth of their rows changed, not a fifth, and keep a tenth of
--- each page for the next version of a row. The record of the migrations is written by
--- its owner alone (the end of this file).
+-- the most (the queues, the log of a body's updates, the loose objects, the sessions)
+-- are vacuumed and analyzed after a fiftieth of their rows changed, not a fifth, and
+-- `sessions` keeps a tenth of each page (`fillfactor = 90`) for HOT updates of
+-- `last_used_at`. The record of the migrations is written by its owner alone (the end
+-- of this file).
 --
 -- A migration that has been released is never edited: a change is a new file with the
 -- next number.
@@ -578,8 +579,7 @@ CREATE TABLE body_updates (
     CONSTRAINT body_updates_pkey PRIMARY KEY (block_id, org_id, seq),
     CONSTRAINT body_updates_block_org_fkey
         FOREIGN KEY (org_id, block_id) REFERENCES body_docs (org_id, block_id) ON DELETE CASCADE
-) WITH (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02,
-        autovacuum_analyze_scale_factor = 0.02);
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 ALTER TABLE body_updates ENABLE ROW LEVEL SECURITY;
 ALTER TABLE body_updates FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON body_updates USING (
@@ -1174,8 +1174,7 @@ CREATE TABLE loose_objects (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     CONSTRAINT loose_objects_pkey PRIMARY KEY (org_id, path),
     CONSTRAINT loose_objects_state_check CHECK (state IN ('writing', 'doomed'))
-) WITH (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02,
-        autovacuum_analyze_scale_factor = 0.02);
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX loose_objects_path_idx ON loose_objects (path);
 CREATE INDEX loose_objects_state_retry_at_idx ON loose_objects (state, retry_at);
 ALTER TABLE loose_objects ENABLE ROW LEVEL SECURITY;
@@ -1218,8 +1217,7 @@ CREATE TABLE notification_outbox (
     CONSTRAINT notification_outbox_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
         'added_to_container'))
-) WITH (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02,
-        autovacuum_analyze_scale_factor = 0.02);
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX notification_outbox_block_idx ON notification_outbox (block_id);
 CREATE INDEX notification_outbox_container_idx ON notification_outbox (container_id);
 CREATE INDEX notification_outbox_due_at_idx ON notification_outbox (due_at);
@@ -1511,8 +1509,7 @@ CREATE TABLE search_outbox (
     attempts bigint NOT NULL DEFAULT 0,
     CONSTRAINT search_outbox_pkey PRIMARY KEY (org_id, scope, id),
     CONSTRAINT search_outbox_scope_check CHECK (scope IN ('block', 'container'))
-) WITH (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02,
-        autovacuum_analyze_scale_factor = 0.02);
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX search_outbox_due_at_idx ON search_outbox (due_at);
 ALTER TABLE search_outbox ENABLE ROW LEVEL SECURITY;
 ALTER TABLE search_outbox FORCE ROW LEVEL SECURITY;
@@ -1887,7 +1884,7 @@ ALTER TABLE organizations ADD CONSTRAINT organizations_default_workspace_org_fke
 -- this file.
 DO $$
 DECLARE
-    record regclass := to_regclass(format('%I._sqlx_migrations', current_schema()));
+    migrations regclass := to_regclass(format('%I._sqlx_migrations', current_schema()));
     grantee text;
 BEGIN
     FOR grantee IN
@@ -1895,10 +1892,10 @@ BEGIN
         FROM pg_class AS c
         CROSS JOIN LATERAL aclexplode(c.relacl) AS a
         LEFT JOIN pg_roles AS r ON r.oid = a.grantee
-        WHERE c.oid = record AND a.grantee <> c.relowner
+        WHERE c.oid = migrations AND a.grantee <> c.relowner
           AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
     LOOP
-        EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON %s FROM %s', record,
+        EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON %s FROM %s', migrations,
                        grantee);
     END LOOP;
 END $$;
