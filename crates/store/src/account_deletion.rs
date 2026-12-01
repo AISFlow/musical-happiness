@@ -408,7 +408,7 @@ async fn own_space(
         .transpose()
 }
 
-/// Whether the account administers the instance and no other account in use does.
+/// Whether the account administers the instance and no other active account does.
 pub(crate) async fn is_last_instance_admin(
     scope: &mut Scope<'_>,
     user_id: &str,
@@ -418,11 +418,7 @@ pub(crate) async fn is_last_instance_admin(
     if !scope.exists(sql).await? {
         return Ok(false);
     }
-    let mut sql = scope.sql("SELECT 1 FROM users WHERE deleted_at IS NULL AND is_admin = ");
-    sql.bind(true)
-        .push_bind(" AND id <> ", Id(user_id))
-        .push(" LIMIT 1");
-    Ok(!scope.exists(sql).await?)
+    Ok(!crate::users::has_another_active_admin(scope, user_id).await?)
 }
 
 /// Whether the organization has an administrator besides the user whose account is in

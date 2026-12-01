@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use futures_util::StreamExt as _;
 use fvoci_model::{
     Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, Body, Container, FileKey,
     FileRecord, JsonMap, ListedFile, OLD_ATTACHMENT_FILE_FIELD, Upload, new_id,
@@ -21,7 +22,11 @@ use super::loose_objects::WrittenPlace;
 use crate::auth::now_millis;
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, OrMissing, Reason};
-use crate::storage::StorageError;
+use crate::file_text::{
+    CaptureReader, MAGIC_PREFIX_LEN, MAX_EXTRACT_INPUT_BYTES, extract_file_text_async,
+    may_have_extractable_text,
+};
+use crate::storage::{FileStream, StorageError};
 
 /// What a request misses that asks for a file that is not there.
 pub(crate) const FILE: &str = "file";
@@ -150,13 +155,23 @@ impl App {
     ) -> Result<String, AppError> {
         self.check_org_storage_room(0).await?;
         let place = self.new_file_place(container_id, filename).await?;
-        let written = self.mark_place(&place.path).await?.write(reader).await?;
+        let mut capture = CaptureReader::new(reader);
+        let written = self
+            .mark_place(&place.path)
+            .await?
+            .write(&mut capture)
+            .await?;
         let size = written.size();
         if let Err(error) = self.check_org_storage_room(size).await {
             written.give_up().await;
             return Err(error);
         }
-        let record = file_record(container_id, place, size, user_id);
+        let search_text = match capture.into_captured() {
+            Some(bytes) => extract_file_text_async(bytes).await,
+            None => String::new(),
+        };
+        let mut record = file_record(container_id, place, size, user_id);
+        record.search_text = search_text;
         written.record(&record).await?;
         Ok(record.stored_name)
     }
@@ -313,9 +328,38 @@ impl App {
         place: FilePlace,
         size: u64,
     ) -> Result<String, AppError> {
-        let record = file_record(&upload.container_id, place, size, &upload.user_id);
+        let search_text = self.extract_stored_file_text(&place.path, size).await;
+        let mut record = file_record(&upload.container_id, place, size, &upload.user_id);
+        record.search_text = search_text;
         self.store().save_file_record(&record).await?;
         Ok(record.stored_name)
+    }
+
+    /// Peeks the magic header of a stored object at `path` and, if it could be a supported
+    /// document container within [`MAX_EXTRACT_INPUT_BYTES`], reads and extracts searchable
+    /// plain text. Always fails open to an empty string so uploads and restores never fail.
+    pub(super) async fn extract_stored_file_text(&self, path: &str, size: u64) -> String {
+        let max_bytes = u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX);
+        let prefix_len = u64::try_from(MAGIC_PREFIX_LEN).unwrap_or(8);
+        if size < prefix_len || size > max_bytes {
+            return String::new();
+        }
+        let Ok(head_stream) = self.files().read(path, Some(0..prefix_len)).await else {
+            return String::new();
+        };
+        let Some(head) = read_stream_bounded(head_stream, MAGIC_PREFIX_LEN).await else {
+            return String::new();
+        };
+        if !may_have_extractable_text(&head) {
+            return String::new();
+        }
+        let Ok(full_stream) = self.files().read(path, None).await else {
+            return String::new();
+        };
+        let Some(bytes) = read_stream_bounded(full_stream, MAX_EXTRACT_INPUT_BYTES).await else {
+            return String::new();
+        };
+        extract_file_text_async(bytes).await
     }
 
     /// Stores the bytes of `upload`, read from `reader`, as [`App::save_file_by`] stores
@@ -733,7 +777,20 @@ pub(super) fn file_record(
         updated_at: None,
         version: 1,
         created_by: user_id.to_owned(),
+        search_text: String::new(),
     }
+}
+
+async fn read_stream_bounded(mut stream: FileStream, limit: usize) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.ok()?;
+        if buf.len().saturating_add(bytes.len()) > limit {
+            return None;
+        }
+        buf.extend_from_slice(&bytes);
+    }
+    Some(buf)
 }
 
 /// Points the images and file blocks of a copied body at the copies of their files. One

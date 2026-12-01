@@ -59,6 +59,8 @@ struct StoredFile {
     version: i64,
     #[serde(default)]
     created_by: String,
+    #[serde(default)]
+    search_text: String,
 }
 
 const fn first_version() -> i64 {
@@ -82,6 +84,7 @@ impl From<Vec<FileRecord>> for StoredFiles {
                     updated_at: file.updated_at,
                     version: file.version,
                     created_by: file.created_by,
+                    search_text: file.search_text,
                 })
                 .collect(),
         )
@@ -105,6 +108,7 @@ impl From<StoredFiles> for Vec<FileRecord> {
                 updated_at: file.updated_at,
                 version: file.version,
                 created_by: file.created_by,
+                search_text: file.search_text,
             })
             .collect()
     }

@@ -11,7 +11,7 @@
 //! ([`NewBodyFiles::Recorded`]): what a request checked before the write began is not
 //! collected under it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::{Block, BlockError, BlockType, FileRecord};
 
@@ -117,26 +117,43 @@ pub(crate) async fn refresh(
     if new_files == NewBodyFiles::Recorded {
         hold_new_body_files(scope, block, &names).await?;
     }
-    // What the block shows, and what the kept versions of a comment or of a room-backed
-    // body show. Because `block_type` is immutable after creation, non-comment blocks
-    // never query `comment_versions` and blocks without rooms never query `body_versions`.
-    let mut shown: BTreeSet<String> = block.shown_files().into_iter().collect();
+    // What the block shows directly (`in_block = true`) and what only kept versions of a
+    // comment or room-backed body still hold for GC (`in_block = false`). Direct refs
+    // override history refs when a file appears in both. Because `block_type` is
+    // immutable after creation, non-comment blocks never query `comment_versions` and
+    // blocks without rooms never query `body_versions`.
+    let mut shown: BTreeMap<String, bool> = BTreeMap::new();
     if block.block_type == BlockType::Comment {
-        shown.extend(comment_versions::files_of(scope, &block.id).await?);
+        for name in comment_versions::files_of(scope, &block.id).await? {
+            shown.insert(name, false);
+        }
     } else if block.block_type.has_room() {
-        shown.extend(body_versions::files_of(scope, &block.id).await?);
+        for name in body_versions::files_of(scope, &block.id).await? {
+            shown.insert(name, false);
+        }
+    }
+    for name in block.shown_files() {
+        shown.insert(name, true);
     }
     if !shown.is_empty() {
-        let mut sql = scope.sql("INSERT INTO file_refs (block_id, container_id, name) VALUES ");
-        for (index, name) in shown.iter().enumerate() {
-            sql.push(if index == 0 { "(" } else { ", (" })
-                .bind(Id(&block.id))
-                .push_bind(", ", Id(&block.container_id))
-                .push_bind(", ", name.as_str())
-                .push(")");
+        let entries: Vec<(&str, bool)> = shown
+            .iter()
+            .map(|(name, &in_block)| (name.as_str(), in_block))
+            .collect();
+        for batch in entries.chunks(MARK_BATCH) {
+            let mut sql =
+                scope.sql("INSERT INTO file_refs (block_id, container_id, name, in_block) VALUES ");
+            for (index, &(name, in_block)) in batch.iter().enumerate() {
+                sql.push(if index == 0 { "(" } else { ", (" })
+                    .bind(Id(&block.id))
+                    .push_bind(", ", Id(&block.container_id))
+                    .push_bind(", ", name)
+                    .push_bind(", ", in_block)
+                    .push(")");
+            }
+            scope.execute(sql).await?;
         }
-        scope.execute(sql).await?;
-        names.extend(shown);
+        names.extend(shown.into_keys());
     }
     if names.is_empty() {
         return Ok(());
@@ -201,20 +218,33 @@ pub(crate) async fn show_body_files(
     block_id: &str,
     names: &[String],
 ) -> Result<(), StoreError> {
-    let mut sql = scope.sql("SELECT name FROM file_refs WHERE block_id = ");
+    let mut sql = scope.sql("SELECT name, in_block FROM file_refs WHERE block_id = ");
     sql.bind(Id(block_id));
-    let shown = scope
+    let existing: BTreeMap<String, bool> = scope
         .fetch_all(sql)
         .await?
         .iter()
-        .map(|row| row.text(0))
-        .collect::<Result<BTreeSet<_>, _>>()?;
-    let new: Vec<String> = names
+        .map(|row| Ok((row.text(0)?, row.bool(1)?)))
+        .collect::<Result<_, StoreError>>()?;
+    let requested: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+    let promote: Vec<&str> = requested
         .iter()
-        .filter(|name| !shown.contains(*name))
-        .cloned()
-        .collect::<BTreeSet<_>>()
+        .copied()
+        .filter(|name| existing.get(*name) == Some(&false))
+        .collect();
+    for batch in promote.chunks(MARK_BATCH) {
+        let mut sql = scope.sql("UPDATE file_refs SET in_block = ");
+        sql.bind(true)
+            .push_bind(" WHERE block_id = ", Id(block_id))
+            .push(" AND name IN (")
+            .bind_list(batch.iter().copied())
+            .push(")");
+        scope.execute(sql).await?;
+    }
+    let new: Vec<String> = requested
         .into_iter()
+        .filter(|name| !existing.contains_key(*name))
+        .map(str::to_owned)
         .collect();
     if new.is_empty() {
         return Ok(());
@@ -245,12 +275,14 @@ pub(crate) async fn show_body_files(
     // A statement to a few hundred names: one round trip where a name each would take
     // as many as the body shows new files.
     for names in new.chunks(MARK_BATCH) {
-        let mut sql = scope.sql("INSERT INTO file_refs (block_id, container_id, name) VALUES ");
+        let mut sql =
+            scope.sql("INSERT INTO file_refs (block_id, container_id, name, in_block) VALUES ");
         for (index, name) in names.iter().enumerate() {
             sql.push(if index == 0 { "(" } else { ", (" })
                 .bind(Id(block_id))
                 .push_bind(", ", Id(&container_id))
                 .push_bind(", ", name.as_str())
+                .push_bind(", ", true)
                 .push(")");
         }
         scope.execute(sql).await?;

@@ -471,6 +471,9 @@ pub(crate) enum SignedInto {
     InUse,
     /// Waiting to be deleted: the session opens the way back and nothing else.
     Waiting,
+    /// Processing-suspended: the session opens personal-data inspection and self-deletion
+    /// without mutating memberships or discarding pending signups.
+    Suspended,
 }
 
 /// What a sign-in that holds an account was proved by.
@@ -513,8 +516,8 @@ async fn hold_account_proved_by(
     proof: Proof,
 ) -> Result<Option<SignedInto>, StoreError> {
     let mut sql = scope.sql([
-        "SELECT password_hash, deleted_at, password_locked_at FROM users \
-         WHERE (deleted_at IS NULL OR (",
+        "SELECT password_hash, deleted_at, password_locked_at, processing_suspended_at \
+         FROM users WHERE (deleted_at IS NULL OR (",
         crate::users::WAITS,
         ")) AND id = ",
     ]);
@@ -528,10 +531,12 @@ async fn hold_account_proved_by(
     {
         return Ok(None);
     }
-    Ok(Some(if row.opt_time(1)?.is_none() {
-        SignedInto::InUse
-    } else {
+    Ok(Some(if row.opt_time(1)?.is_some() {
         SignedInto::Waiting
+    } else if row.opt_time(3)?.is_some() {
+        SignedInto::Suspended
+    } else {
+        SignedInto::InUse
     }))
 }
 

@@ -1157,6 +1157,7 @@ CREATE TABLE file_refs (
     block_id uuid NOT NULL,
     container_id uuid NOT NULL,
     name text NOT NULL,
+    in_block boolean NOT NULL DEFAULT true,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     CONSTRAINT file_refs_pkey PRIMARY KEY (block_id, org_id, name)
 );
@@ -1200,6 +1201,7 @@ CREATE TABLE files (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     version bigint NOT NULL DEFAULT 1,
     created_by uuid,
+    search_text text NOT NULL DEFAULT '',
     CONSTRAINT files_pkey PRIMARY KEY (id),
     CONSTRAINT files_container_id_name_key UNIQUE (container_id, name),
     CONSTRAINT files_container_org_fkey
@@ -2048,7 +2050,8 @@ CREATE TABLE privacy_destruction_log (
         CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged')),
     CONSTRAINT privacy_destruction_log_actor_channel_check
         CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
-    CONSTRAINT privacy_destruction_log_reason_check CHECK (length(btrim(reason)) > 0),
+    CONSTRAINT privacy_destruction_log_reason_check
+        CHECK (reason IN ('grace_period_expired', 'operator_erasure', 'expired_signup_purged')),
     CONSTRAINT privacy_destruction_log_actor_user_id_fkey
         FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT
 );

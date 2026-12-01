@@ -585,18 +585,10 @@ impl Store {
                 SuspensionAction::Suspend { reason } => {
                     let mut admin_sql = scope.sql("SELECT is_admin FROM users WHERE id = ");
                     admin_sql.bind(Id(user_id));
-                    if scope.first::<bool>(admin_sql).await?.unwrap_or(false) {
-                        let mut other_sql = scope.sql(
-                            "SELECT 1 FROM users WHERE deleted_at IS NULL \
-                             AND processing_suspended_at IS NULL AND is_admin = ",
-                        );
-                        other_sql
-                            .bind(true)
-                            .push_bind(" AND id <> ", Id(user_id))
-                            .push(" LIMIT 1");
-                        if !scope.exists(other_sql).await? {
-                            return Ok(SuspensionOutcome::LastAdmin);
-                        }
+                    if scope.first::<bool>(admin_sql).await?.unwrap_or(false)
+                        && !users::has_another_active_admin(scope, user_id).await?
+                    {
+                        return Ok(SuspensionOutcome::LastAdmin);
                     }
                     let mut sql = scope.sql("UPDATE users SET processing_suspended_at = ");
                     sql.bind(Time(now))

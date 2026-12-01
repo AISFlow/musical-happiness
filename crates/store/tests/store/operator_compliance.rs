@@ -1027,3 +1027,50 @@ async fn suspended_user_excluded_from_background_notification_queries() {
     );
     test.teardown().await;
 }
+
+/// `privacy_destruction_log.reason` is locked by a SQL `CHECK` constraint to the three
+/// canonical PII-free reason codes on both SQLite and PostgreSQL.
+#[tokio::test]
+async fn privacy_destruction_log_reason_check_rejects_arbitrary_values() {
+    let test = common::setup().await;
+    let now = time_sql(wall_now_ms());
+
+    let invalid_id = new_id();
+    let rejected = test
+        .execute_unchecked(&format!(
+            "INSERT INTO privacy_destruction_log \
+             (id, subject_ref, kind, actor_channel, actor_user_id, reason, destroyed_items, created_at) \
+             VALUES ('{invalid_id}', 'sha256:bad', 'account_erased_operator', 'web_admin', NULL, \
+             'arbitrary freeform PII text', '{{}}', {now})"
+        ))
+        .await;
+    assert!(
+        rejected.is_err(),
+        "non-canonical privacy_destruction_log.reason must be rejected by SQL CHECK constraint"
+    );
+
+    for (kind, channel, reason) in [
+        (
+            "account_erased_grace",
+            "housekeeping",
+            "grace_period_expired",
+        ),
+        ("account_erased_operator", "web_admin", "operator_erasure"),
+        (
+            "expired_signup_purged",
+            "housekeeping",
+            "expired_signup_purged",
+        ),
+    ] {
+        let valid_id = new_id();
+        test.execute_unchecked(&format!(
+            "INSERT INTO privacy_destruction_log \
+             (id, subject_ref, kind, actor_channel, actor_user_id, reason, destroyed_items, created_at) \
+             VALUES ('{valid_id}', 'sha256:{reason}', '{kind}', '{channel}', NULL, '{reason}', '{{}}', {now})"
+        ))
+        .await
+        .unwrap_or_else(|error| panic!("canonical reason {reason} should succeed: {error}"));
+    }
+
+    test.teardown().await;
+}

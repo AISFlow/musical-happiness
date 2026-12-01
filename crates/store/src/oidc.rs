@@ -656,10 +656,13 @@ pub(crate) async fn admit(
             if !has_place && !auto_join {
                 return Ok(Err(OidcRefusal::JoinClosed));
             }
-            // An account that waits to be deleted is signed in to for the way back
-            // alone, through a door that is open to it: it joins nothing, and the
-            // registration at its address stays.
-            if signed_into == sessions::SignedInto::Waiting {
+            // An account that waits to be deleted or has processing suspended is signed
+            // in to without mutating memberships or discarding pending signups: it joins
+            // nothing, and the registration at its address stays.
+            if matches!(
+                signed_into,
+                sessions::SignedInto::Waiting | sessions::SignedInto::Suspended
+            ) {
                 return Ok(Ok(false));
             }
             // Let in: only now does a registration at the address go, its link held

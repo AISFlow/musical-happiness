@@ -14,10 +14,10 @@ use crate::db::{
 };
 use crate::error::StoreError;
 
-pub(crate) const FILE_COLUMNS: &str = "id, container_id, name, original_name, extension, size, path, created_at, version, created_by, updated_at";
+pub(crate) const FILE_COLUMNS: &str = "id, container_id, name, original_name, extension, size, path, created_at, version, created_by, updated_at, search_text";
 
 /// How many columns [`FILE_COLUMNS`] names: the index of a column read after them.
-pub(crate) const FILE_COLUMN_COUNT: usize = 11;
+pub(crate) const FILE_COLUMN_COUNT: usize = 12;
 
 /// How many stored names one lookup of [`recorded_names`] binds.
 const NAME_LOOKUP_CHUNK: usize = 500;
@@ -298,6 +298,7 @@ pub(crate) async fn save_file_record(
         .push_bind(", ", file.version)
         .push_bind(", ", OptId(&file.created_by))
         .push_bind(", ", OptTime(file.updated_at))
+        .push_bind(", ", &file.search_text)
         .push_bind(", ", Time(file.created_at))
         .push(")");
     scope
@@ -374,6 +375,7 @@ impl FromRow for FileRecord {
             version: row.int(8)?,
             created_by: row.id(9)?,
             updated_at: row.opt_time(10)?,
+            search_text: row.text(11)?,
         })
     }
 }

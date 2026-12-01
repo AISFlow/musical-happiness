@@ -13,6 +13,7 @@ pub mod collab;
 pub mod collab_worker;
 pub mod config;
 pub mod error;
+pub mod file_text;
 mod http_credentials;
 pub mod metrics;
 pub mod permissions;
