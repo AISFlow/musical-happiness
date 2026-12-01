@@ -407,20 +407,17 @@ async fn an_unrelated_revocation_does_not_end_a_validating_subscription() {
         .expect("card stored");
     let token = ts.share(&board.id).await;
     let mut socket = ts.anonymous().as_browser().connect_websocket().await;
-    let pause = subscribe(
-        &ts,
-        &mut socket,
-        json!({
-            "type": "subscribeBlocks", "workspaceId": TEST_WORKSPACE_ID,
-            "blockIds": [card.id], "readToken": token,
-        }),
-        Moment::Validated,
-    )
-    .await
-    .expect("the seam is installed");
+    let command = json!({
+        "type": "subscribeBlocks", "workspaceId": TEST_WORKSPACE_ID,
+        "blockIds": [card.id], "readToken": token,
+    });
+    let pause = subscribe(&ts, &mut socket, command.clone(), Moment::Validated)
+        .await
+        .expect("the seam is installed");
     EndShare::Off.apply(&ts, &unrelated.id).await;
     pause.resume();
-    barrier(&ts, &mut socket).await;
+    let came = crate::common::carried_out(ts.app.ws(), &mut socket).await;
+    acknowledged(&mut socket, &came, &command).await;
     ts.app
         .ws()
         .broadcast_block_change(TEST_WORKSPACE_ID, &card)
