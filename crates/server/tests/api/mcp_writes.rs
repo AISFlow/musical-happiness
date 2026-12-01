@@ -575,3 +575,38 @@ async fn too_many_cards_and_a_card_out_of_reach_are_refused_to_an_agent() {
     }
     th.teardown().await;
 }
+
+/// A time an agent sends is a number like any other: at either end of `i64`, past the
+/// last time a JavaScript `Date` holds or before the epoch, `updatedSince` of a listing
+/// and `readAt` of a card's or a page's write are answered or refused as the tool's own
+/// outcome, never as a failure of the server.
+#[tokio::test]
+async fn times_at_and_past_the_ends_are_the_tools_outcome_and_no_failure() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board = th
+        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
+        .await;
+    let card: Value = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "dated"}),
+        )
+        .await
+        .created_json();
+    let agent = agent_writing(&th, &th.client).await;
+    for value in [i64::MAX, i64::MIN, fvoci_model::MAX_TIME_MILLIS + 1, -1] {
+        let listing = json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": board.id,
+                             "updatedSince": value});
+        let listed = call(&agent, "list_cards", &listing).await;
+        assert!(
+            listed["isError"].is_boolean(),
+            "updatedSince {value}: {listed}"
+        );
+        let write = json!({"workspaceId": TEST_WORKSPACE_ID, "cardId": card["id"],
+                           "bodyMarkdown": "whole", "readAt": value});
+        let written = call(&agent, "save_card", &write).await;
+        assert!(written["isError"].is_boolean(), "readAt {value}: {written}");
+    }
+    th.teardown().await;
+}
