@@ -36,8 +36,8 @@ impl App {
     /// # Errors
     ///
     /// Returns a bad request if the category is not valid, has a time before the epoch or
-    /// after [`MAX_TIME_MILLIS`], or asks for a place past [`MOST_SORT_ORDER`]; or the
-    /// store's error if it cannot be written or read back.
+    /// after [`MAX_TIME_MILLIS`], or asks for a place past `i32::MAX`; or the store's
+    /// error if it cannot be written or read back.
     pub async fn create_category(&self, mut category: Category) -> Result<Category, AppError> {
         category.hydrate(now_millis());
         category.validate()?;
