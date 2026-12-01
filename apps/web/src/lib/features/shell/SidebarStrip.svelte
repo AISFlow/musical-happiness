@@ -77,6 +77,7 @@
 
 <nav
   data-testid="sidebar-strip"
+  data-print-hide
   aria-label={m.shell_boards()}
   {inert}
   class={[

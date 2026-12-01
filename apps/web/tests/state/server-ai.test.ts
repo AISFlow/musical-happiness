@@ -12,6 +12,8 @@ import { eventsOf, ServerAssistant, ServerOrgAi } from '$lib/api/ai.ts';
 import { Http } from '$lib/api/http.ts';
 import { isBackendError } from '$lib/state/index.ts';
 
+import { setup } from './support.ts';
+
 interface Sent {
   url: string;
   method: string;
@@ -131,6 +133,17 @@ describe('a suggestion of the assistant', () => {
       () => undefined,
     );
     expect(sent[0]?.body).toEqual({ containerId: 'k1', blockId: 'p1', action: 'summarize' });
+  });
+
+  it('names a course unit by its course and unit identifiers', async () => {
+    const sent = serve(() => stream(['event: done\ndata: {"result":"단원 요약","model":"m"}\n\n']));
+    const suggestion = await new ServerAssistant(new Http('')).suggest(
+      'w1',
+      { target: { kind: 'unit', courseId: 'cr1', unitId: 'u1' }, action: 'summarize' },
+      () => undefined,
+    );
+    expect(suggestion.result).toBe('단원 요약');
+    expect(sent[0]?.body).toEqual({ containerId: 'cr1', blockId: 'u1', action: 'summarize' });
   });
 
   it('rejects with the reason an error event names, after the pieces before it', async () => {
@@ -281,5 +294,54 @@ describe('the settings of an organization', () => {
       },
       { url: '/api/v1/org/o1/ai/test', method: 'POST', body: {} },
     ]);
+  });
+});
+
+describe('MemoryAssistant personal workspace guard', () => {
+  it('checks container/block/diary (404) before refusing personal workspaces with 403 ai_disabled', async () => {
+    const made = setup();
+    made.world.aiEnabled = true;
+    made.world.workspace = { ...made.world.workspace, kind: 'personal' };
+    const { assistant } = made.backend;
+    if (!assistant?.availability) throw new Error('missing memory assistant');
+
+    const board = [...made.world.containers.values()].find((one) => one.kind === 'board');
+    const card = [...made.world.blocks.values()].find(
+      (one) => one.containerId === board?.id && one.type === 'card',
+    );
+    if (!board || !card) throw new Error('missing seeded board/card');
+    made.world.containers.set('d1', { ...board, id: 'd1', kind: 'diary' });
+    made.world.members.set('d1', made.world.members.get(board.id) ?? []);
+    made.world.blocks.set('e1', { ...card, id: 'e1', containerId: 'd1', type: 'card' });
+
+    expect(await assistant.availability(made.world.workspace.id)).toBe('unavailable');
+
+    // Missing blocks and diaries return 404 before personal-workspace 403 ai_disabled, matching App::ai_assist.
+    await expect(
+      assistant.suggest(
+        made.world.workspace.id,
+        { target: { kind: 'card', boardId: board.id, cardId: 'missing' }, action: 'summarize' },
+        () => undefined,
+      ),
+    ).rejects.toSatisfy((error: unknown) => isBackendError(error) && error.status === 404);
+    await expect(
+      assistant.suggest(
+        made.world.workspace.id,
+        { target: { kind: 'card', boardId: 'd1', cardId: 'e1' }, action: 'summarize' },
+        () => undefined,
+      ),
+    ).rejects.toSatisfy((error: unknown) => isBackendError(error) && error.status === 404);
+
+    // A real readable board card in a personal workspace returns 403 ai_disabled.
+    await expect(
+      assistant.suggest(
+        made.world.workspace.id,
+        { target: { kind: 'card', boardId: board.id, cardId: card.id }, action: 'summarize' },
+        () => undefined,
+      ),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        isBackendError(error) && error.status === 403 && error.reason === 'ai_disabled',
+    );
   });
 });

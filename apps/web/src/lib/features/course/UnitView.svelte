@@ -116,8 +116,8 @@
   data-unit={unit.id}
 >
   <header class="flex flex-col items-start gap-2" data-testid="unit-heading">
-    <div class="flex w-full items-start gap-2">
-      <div class="min-w-0 flex-1">
+    <div class="flex w-full flex-wrap items-start gap-2">
+      <div class="min-w-[min(100%,14rem)] flex-1">
         {#if editable}
           <textarea
             bind:this={field}
@@ -149,7 +149,7 @@
         {/if}
       </div>
       {#if viewers !== undefined || actions !== undefined || (store.canWatch && store.watching !== undefined)}
-        <div class="flex shrink-0 items-center gap-1 pt-1">
+        <div class="ml-auto flex shrink-0 flex-wrap items-center gap-1 pt-1">
           {@render viewers?.()}
           {#if store.canWatch && store.watching !== undefined}
             <IconButton

@@ -67,6 +67,7 @@
 
   import ArchiveImportSection from './ArchiveImportSection.svelte';
   import { devReadout } from './dev.svelte.ts';
+  import { shortcutsDialogBodyChunk } from './dialog-chunks.ts';
   import NameFields from './NameFields.svelte';
   import NotificationSettings from './NotificationSettings.svelte';
   import PasswordChange from './PasswordChange.svelte';
@@ -103,6 +104,8 @@
     onOpenOperatorAdmin?: (() => void) | undefined;
     /** Opens the workspace's records. Without it (no server) they are not offered. */
     onOpenRecords?: (() => void) | undefined;
+    /** Opens the in-app keyboard shortcuts dialog. */
+    onOpenShortcuts?: (() => void) | undefined;
     /** Builds the href for a newly imported board or wiki. */
     containerHref?: ((container: ContainerPlace) => string) | undefined;
     /** Navigates to a newly imported board or wiki. */
@@ -122,6 +125,7 @@
     adminHref,
     onOpenOperatorAdmin,
     onOpenRecords,
+    onOpenShortcuts,
     containerHref,
     onOpenContainer,
   }: Props = $props();
@@ -297,6 +301,29 @@
             }}
           />
         </label>
+        {#if onOpenShortcuts}
+          <div class="flex min-h-8 items-center gap-3 roomy:min-h-touch">
+            <span class="min-w-0 flex-1 font-medium">{m.shell_shortcuts()}</span>
+            <Button
+              variant="outline"
+              class="roomy:min-h-touch"
+              aria-haspopup="dialog"
+              data-testid="settings-open-shortcuts"
+              onpointerenter={() => {
+                shortcutsDialogBodyChunk.load();
+              }}
+              onfocusin={() => {
+                shortcutsDialogBodyChunk.load();
+              }}
+              onclick={() => {
+                resetImportSession();
+                onOpenShortcuts();
+              }}
+            >
+              {m.shell_shortcuts()}
+            </Button>
+          </div>
+        {/if}
       </section>
 
       <section class="grid gap-5 border-t pt-4" aria-labelledby="{uid}-regional">

@@ -311,6 +311,7 @@
   >
     {#if narrow || outline.mode === 'button' || (reading && outline.where === 'button')}
       <div
+        data-print-hide
         class={[
           'top-0 z-10 flex min-h-9 items-center gap-1 px-2 py-1 roomy:min-h-[calc(var(--spacing-touch)+0.5rem)]',
           (narrow || outline.mode === 'button') && 'sticky bg-background/95',

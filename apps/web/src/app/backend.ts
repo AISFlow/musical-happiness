@@ -191,6 +191,8 @@ async function startMemory(): Promise<StartedBackend> {
   world.shareRooms = 'fvoci:memory-rooms';
   // `?search=0` is a client configuration that says bodies are not searched: no search box.
   world.searchEnabled = new URLSearchParams(location.search).get('search') !== '0';
+  // `?ai=1` enables the local deterministic AI assistant stub for preview/E2E.
+  world.aiEnabled = new URLSearchParams(location.search).get('ai') === '1';
   // `?copyOut=0` is an organization that lets nothing be copied out of it (`allowCopyOut` off).
   world.allowCopyOut = new URLSearchParams(location.search).get('copyOut') !== '0';
   // `?held=<ms>` holds what the rooms send that long after a stroke of a syllable (World.heldIdle).

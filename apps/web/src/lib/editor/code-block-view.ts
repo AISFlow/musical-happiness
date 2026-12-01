@@ -47,6 +47,15 @@ const isViewEditable = (view: EditorView): boolean => !view.isDestroyed && view.
 /** The code blocks of each editor, to be told when it turns read-only or editable. */
 const blocksOf = new WeakMap<EditorView, Set<CodeBlockView>>();
 
+let tidyPreloadLoader: () => Promise<unknown> = () => import('./code-tidy.ts');
+let tidyPreloaded = false;
+
+/** Replaces the `code-tidy.ts` intent-prefetch loader for unit tests; pass `undefined` to restore. */
+export function setTidyPreloadForTests(loader?: () => Promise<unknown>): void {
+  tidyPreloadLoader = loader ?? (() => import('./code-tidy.ts'));
+  tidyPreloaded = false;
+}
+
 /** Tells the code blocks of an editor that it turned editable or read-only. */
 export function codeBlocksEditable(view: EditorView): void {
   for (const block of blocksOf.get(view) ?? []) block.editable(view.editable);
@@ -87,6 +96,11 @@ export class CodeBlockView implements NodeView {
       },
     });
     this.#tidy = codeTidyButton(page, m.editor_code_tidy(), m.editor_code_tidy_label());
+    const warmTidy = (): void => {
+      this.#warmTidy();
+    };
+    this.#tidy.addEventListener('pointerenter', warmTidy);
+    this.#tidy.addEventListener('focusin', warmTidy);
     this.#tidy.addEventListener('click', (event) => {
       event.preventDefault();
       void this.#format();
@@ -134,6 +148,16 @@ export class CodeBlockView implements NodeView {
   /** Shows the Format button only when the editor is editable and the language is supported. */
   #syncTidy(language: string | null): void {
     this.#tidy.hidden = !this.#editable || tidyLanguageOf(language) === undefined;
+  }
+
+  /**
+   * Quietly preloads the light `code-tidy.ts` wrapper on pointer/focus intent
+   * when editable and visible; the WASM worker itself still boots only on click.
+   */
+  #warmTidy(): void {
+    if (!this.#editable || this.#tidy.hidden || this.#destroyed || tidyPreloaded) return;
+    tidyPreloaded = true;
+    void tidyPreloadLoader().catch(() => undefined);
   }
 
   /** Cancels any pending tidy job for this block so stale requests do not spin in the queue. */

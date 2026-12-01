@@ -258,6 +258,7 @@
   >
     {#if narrow || showBar || tabbed}
       <div
+        data-print-hide
         class={[
           'top-0 z-10 flex min-h-10 items-center gap-2 border-b bg-background/95 px-2 py-1 roomy:min-h-[calc(var(--spacing-touch)+0.5rem)]',
           (narrow || stickyBar || tabbed) && 'sticky',

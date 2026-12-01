@@ -56,4 +56,27 @@ describe('a suggestion put at the end of a body', () => {
     expect(appendMarkdown(editor, '   ')).toBe(false);
     expect(blocks(editor)).toEqual(['paragraph']);
   });
+
+  it('isolates the AI insertion from immediate prior and follow-up typing in undo history', () => {
+    const editor = create();
+    editor.view.dispatch(editor.state.tr.insertText(' 메모', editor.state.doc.content.size - 1));
+    expect(editor.getText()).toBe('회의 메모');
+
+    expect(appendMarkdown(editor, '- [ ] AI 체크리스트')).toBe(true);
+    expect(editor.getText()).toContain('회의 메모');
+    expect(editor.getText()).toContain('AI 체크리스트');
+
+    editor.view.dispatch(editor.state.tr.insertText(' 후속', editor.state.doc.content.size - 1));
+    expect(editor.getText()).toContain('후속');
+
+    // First undo reverts only the follow-up typing.
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain('후속');
+    expect(editor.getText()).toContain('AI 체크리스트');
+
+    // Second undo reverts only the AI insertion while preserving prior user typing.
+    expect(editor.commands.undo()).toBe(true);
+    expect(editor.getText()).not.toContain('AI 체크리스트');
+    expect(editor.getText()).toBe('회의 메모');
+  });
 });

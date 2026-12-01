@@ -191,6 +191,7 @@
       },
     );
   }
+  let shortcutsOpen = $state(false);
 </script>
 
 {#snippet accountSettings()}
@@ -274,6 +275,7 @@
     : undefined}
   accountSettings={privacy ? accountSettings : undefined}
   bind:settingsOpen
+  bind:shortcutsOpen
 >
   {#snippet search(shown: Workspace)}
     <TopBarTools
@@ -282,6 +284,9 @@
       {openWorkspaces}
       {onOpenLinked}
       onSso={(id: string) => onProvider(id)}
+      onOpenShortcuts={() => {
+        shortcutsOpen = true;
+      }}
     />
   {/snippet}
   {#snippet children({ workspace: shown, addBoard }: PaneTools)}

@@ -246,6 +246,8 @@ export class World {
   /** Whether cross-workspace copies out of the shared organization are allowed (`true` by default). */
   allowCopyOut = true;
   searchEnabled = true;
+  /** Whether the local preview/E2E stub AI assistant is enabled (`false` by default). */
+  aiEnabled = false;
   /** Before a card's body is written whole: what its room's editors wrote is written into the card (`rooms.ts`). */
   bodyFlushed: ((cardId: string) => void) | undefined;
   /** Whether a card's room holds what its body does not yet (`rooms.ts`). */

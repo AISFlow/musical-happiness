@@ -15,18 +15,13 @@
   `SearchDialogBody.svelte` so the workspace shell downloads the combobox,
   hit renderer, and keyboard navigation only when search is opened.
 -->
-<script lang="ts" module>
-  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
-
-  const searchDialogBodyChunk = new LazyChunk(() => import('./SearchDialogBody.svelte'));
-</script>
-
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import type { SearchHit } from '$lib/state/content-search.ts';
 
+  import { searchDialogBodyChunk } from './search-chunk.ts';
   import type { SearchSession } from './search-session.svelte.ts';
 
   interface Props {
@@ -45,6 +40,8 @@
     locale: string;
     /** What to go to at once for what is typed, above what was found. */
     jumps?: Snippet<[string]> | undefined;
+    /** Optional chunk override for deterministic lazy-loading tests. */
+    chunk?: typeof searchDialogBodyChunk | undefined;
   }
 
   let {
@@ -57,6 +54,7 @@
     withEntries = false,
     locale,
     jumps,
+    chunk = searchDialogBodyChunk,
   }: Props = $props();
 
   let inner = $state<{ focusField: () => void; leaving: () => void }>();
@@ -70,7 +68,7 @@
   }
 </script>
 
-<LazyDialog chunk={searchDialogBodyChunk} bind:open>
+<LazyDialog {chunk} bind:open>
   {#snippet children(SearchDialogBody)}
     <SearchDialogBody
       bind:open
