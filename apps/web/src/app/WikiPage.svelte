@@ -142,7 +142,6 @@
       notice = undefined;
       joined = false;
       [trash, trashOpen, sharing] = [undefined, false, false];
-      [versions, versionsOpen] = [undefined, false];
       const explicit = pageId;
       const remembered = explicit ?? workspace.rememberedWikiPage(store.wikiId);
       void store.load(
@@ -222,9 +221,14 @@
   let settingsOpen = $state(false);
   let sharing = $state(false);
   let deleteWikiOpen = $state(false);
-  /** The versions of a page, read anew each time their dialog opens; it goes with the page. */
-  let versions = $state.raw<{ pageId: string; reading: VersionsReading }>();
-  let versionsOpen = $state(false);
+  /** The versions of a page, read anew each time their dialog opens; resets when wiki or page changes. */
+  type PageVersionsState = {
+    wikiId: string | undefined;
+    pageId: string | undefined;
+    reading: VersionsReading | undefined;
+    open: boolean;
+  };
+  let versions = $derived<PageVersionsState>({ wikiId, pageId, reading: undefined, open: false });
   /** The wiki's deleted pages, read anew each time they are opened. */
   let trash = $state.raw<Trash | undefined>(undefined);
   let trashOpen = $state(false);
@@ -248,11 +252,13 @@
     const id = pageId;
     if (!shown) return;
     const status = shown.status;
-    if (id !== undefined) {
-      if (status === 'loading' || status === 'ready') untrack(() => shown.showPage(id));
-    } else if (status === 'ready' && !shown.speculativePageId) {
-      untrack(() => shown.showPage(undefined));
-    }
+    untrack(() => {
+      if (id !== undefined) {
+        if (status === 'loading' || status === 'ready') shown.showPage(id);
+      } else if (status === 'ready' && !shown.speculativePageId) {
+        shown.showPage(undefined);
+      }
+    });
   });
 </script>
 
@@ -395,10 +401,11 @@
               href={router.href({ ...router.route, pageId: page.pageId })}
               onVersions={() => {
                 versions = {
-                  pageId: page.pageId,
+                  wikiId: versions.wikiId,
+                  pageId: versions.pageId,
                   reading: new VersionsReading(pageVersions(page)),
+                  open: true,
                 };
-                versionsOpen = true;
               }}
             />
           {/if}
@@ -407,8 +414,18 @@
     </div>
   </div>
   <!-- Another page shown, the dialog of the one before goes with it. -->
-  {#if versions && versions.pageId === pageId}
-    <BodyVersions bind:open={versionsOpen} reading={versions.reading} container={wiki} of="page" />
+  {#if versions.reading}
+    <BodyVersions
+      bind:open={
+        () => versions.open,
+        (next: boolean) => {
+          versions = { ...versions, open: next };
+        }
+      }
+      reading={versions.reading}
+      container={wiki}
+      of="page"
+    />
   {/if}
   {@const title = deleting?.title || m.wiki_page_untitled()}
   <ConfirmDialog

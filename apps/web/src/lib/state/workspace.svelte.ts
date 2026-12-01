@@ -169,8 +169,12 @@ export class Workspace {
     };
   }
 
-  load(workspaceId?: string, leaves?: (settings: AccountSettings) => boolean): Promise<void> {
-    return this.#session.load(workspaceId, leaves);
+  load(
+    workspaceId?: string,
+    leaves?: (settings: AccountSettings) => boolean,
+    preferred?: () => string | undefined,
+  ): Promise<void> {
+    return this.#session.load(workspaceId, leaves, preferred);
   }
   firstChoice(): string | undefined {
     return entry.firstChoiceOf(this.workspaces, this.me && this.#lastWorkspace?.(this.me.id));

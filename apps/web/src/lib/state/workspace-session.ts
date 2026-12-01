@@ -126,7 +126,11 @@ export class WorkspaceSession {
     return refreshVisitSidebar(this.#visit);
   }
 
-  async load(workspaceId?: string, leaves?: (settings: AccountSettings) => boolean): Promise<void> {
+  async load(
+    workspaceId?: string,
+    leaves?: (settings: AccountSettings) => boolean,
+    preferred?: () => string | undefined,
+  ): Promise<void> {
     const store = this.#store;
     const session = ++this.#sessionGen;
     this.#entering += 1;
@@ -150,7 +154,7 @@ export class WorkspaceSession {
       if (leaves?.(settings)) return;
       this.#stopWatching?.();
       this.#stopWatching = store.backend.watchSelf(this.#applyChange);
-      const chosen = workspaceId ?? store.firstChoice();
+      const chosen = workspaceId ?? preferred?.() ?? store.firstChoice();
       if (chosen === undefined) this.leave(undefined, false);
       else await enterWorkspaceVisit(this.#visit, chosen, true);
       if (session === this.#sessionGen) store.status = 'ready';
