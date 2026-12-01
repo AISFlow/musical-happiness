@@ -49,7 +49,7 @@ use crate::Store;
 use crate::blocks::{self, Paging, parents_first};
 use crate::card_hierarchy;
 use crate::containers;
-use crate::db::{Id, Row, Scope, SqlFragment};
+use crate::db::{Id, Row, Scope, SqlFragment, Time};
 use crate::error::StoreError;
 use crate::org_admin;
 
@@ -123,7 +123,7 @@ impl Store {
             Ok(DeletedBlock {
                 block: block_from_json(&row, 0)?,
                 deleted_by: row.id(1)?,
-                deleted_at: row.int(2)?,
+                deleted_at: row.time(2)?,
             })
         })
         .await
@@ -221,7 +221,7 @@ impl Store {
                 cards.push(DeletedBlock {
                     block,
                     deleted_by: row.id(1)?,
-                    deleted_at: row.int(2)?,
+                    deleted_at: row.time(2)?,
                 });
             }
             Ok(cards)
@@ -317,7 +317,7 @@ impl Store {
                 container: from_json(&row, 0, "container")?,
                 members: from_json(&row, 1, "members")?,
                 deleted_by: row.id(2)?,
-                deleted_at: row.int(3)?,
+                deleted_at: row.time(3)?,
             })
         })
         .await
@@ -392,7 +392,7 @@ impl Store {
                     container,
                     members,
                     deleted_by: row.id(2)?,
-                    deleted_at: row.int(3)?,
+                    deleted_at: row.time(3)?,
                 });
             }
             Ok(deleted)
@@ -438,7 +438,7 @@ impl Store {
         self.transaction(async |scope| {
             let mut purged = remove_containers(scope, Trashed::Before(deleted_before)).await?;
             let mut sql = scope.sql("DELETE FROM deleted_blocks WHERE deleted_at < ");
-            sql.bind(deleted_before).push(" RETURNING id");
+            sql.bind(Time(deleted_before)).push(" RETURNING id");
             purged.records += remove_blocks(scope, sql).await?;
             purged.records += remove_what_they_left(scope).await?;
             Ok(purged)

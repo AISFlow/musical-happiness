@@ -12,7 +12,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
-use crate::db::{Id, Scope, Sql};
+use crate::db::{Id, Scope, Sql, Time};
 use crate::{Store, StoreError, blocks, comment_places, containers, page_places};
 
 /// What a write of a tree (of a wiki's pages, of a course's chapters and units) stored:
@@ -215,8 +215,8 @@ pub(crate) async fn page_nodes(
             block_type: BlockType::Page,
             title: row.text(2)?,
             fields: row.json_map(3, "fields")?,
-            created_at: row.int(4)?,
-            updated_at: row.int(5)?,
+            created_at: row.time(4)?,
+            updated_at: row.time(5)?,
             ..Block::default()
         }));
     }
@@ -277,8 +277,10 @@ pub(crate) fn set_order(scope: &Scope<'_>, order: String) -> Sql {
         .push(&set.close)
         .push(", updated_at = ")
         .push(&scope.greatest_open())
-        .bind(scope.now_millis())
-        .push(", updated_at + 1)");
+        .bind(Time(scope.now_millis()))
+        .push(", ")
+        .push(&scope.a_millisecond_after("updated_at"))
+        .push(")");
     sql
 }
 
@@ -307,8 +309,8 @@ async fn write_order(
         block_type: blocks::block_type_column(&row, 4, "type")?,
         title: row.text(5)?,
         fields: row.json_map(6, "fields")?,
-        created_at: row.int(7)?,
-        updated_at: row.int(8)?,
+        created_at: row.time(7)?,
+        updated_at: row.time(8)?,
         deleted_at: None,
         container_id: row.id(9)?,
         number: crate::card_numbers::number_from_row(&row, 10)?,

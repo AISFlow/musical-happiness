@@ -6,7 +6,7 @@
 use fvoci_model::{Upload, UploadPart, UploadPurpose};
 
 use crate::Store;
-use crate::db::{FromRow, Id, Row};
+use crate::db::{FromRow, Id, OptTime, Row, Time};
 use crate::error::StoreError;
 use crate::files::check_new_path;
 
@@ -67,10 +67,10 @@ impl Store {
             let mut sql = scope.sql([
                 "SELECT ",
                 UPLOAD_COLUMNS,
-                " FROM uploads WHERE (closed_at = 0 AND expires_at <= ",
+                " FROM uploads WHERE (closed_at IS NULL AND expires_at <= ",
             ]);
-            sql.bind(now)
-                .push_bind(") OR (closed_at <> 0 AND closed_at < ", closed_before)
+            sql.bind(Time(now))
+                .push_bind(") OR (closed_at < ", Time(closed_before))
                 .push(") ORDER BY expires_at");
             scope.all(sql).await
         })
@@ -121,9 +121,9 @@ impl Store {
                 .push_bind(", ", upload.size)
                 .push_bind(", ", &upload.content_type)
                 .push_bind(", ", upload.part_size)
-                .push_bind(", ", upload.created_at)
-                .push_bind(", ", upload.expires_at)
-                .push_bind(", ", upload.closed_at)
+                .push_bind(", ", Time(upload.created_at))
+                .push_bind(", ", Time(upload.expires_at))
+                .push_bind(", ", OptTime(upload.closed_at))
                 .push_bind(", ", &upload.multipart_id)
                 .push_bind(", ", &upload.path)
                 .push_bind(", ", upload.purpose.as_str())
@@ -151,7 +151,7 @@ impl Store {
             let mut sql = scope.sql(["SELECT ", UPLOAD_COLUMNS, " FROM uploads WHERE id = "]);
             sql.bind(Id(upload_id))
                 .push_bind(" AND user_id = ", Id(user_id))
-                .push_bind(" AND expires_at > ", now);
+                .push_bind(" AND expires_at > ", Time(now));
             let row = scope
                 .fetch_optional(sql)
                 .await
@@ -209,8 +209,8 @@ impl Store {
             // The upload's row is held until the part is recorded: a close, or a
             // deletion, waits for this, or this sees it. On SQLite a transaction that
             // writes holds the whole database.
-            let mut sql =
-                scope.sql("UPDATE uploads SET closed_at = closed_at WHERE closed_at = 0 AND id = ");
+            let mut sql = scope
+                .sql("UPDATE uploads SET closed_at = closed_at WHERE closed_at IS NULL AND id = ");
             sql.bind(Id(upload_id));
             if scope.execute(sql).await? == 0 {
                 return Ok(PartRecord::Closed);
@@ -249,8 +249,8 @@ impl Store {
     pub async fn close_upload(&self, upload_id: &str, now: i64) -> Result<bool, StoreError> {
         self.with_write_conn(async |scope| {
             let mut sql = scope.sql("UPDATE uploads SET closed_at = ");
-            sql.bind(now)
-                .push_bind(" WHERE closed_at = 0 AND id = ", Id(upload_id));
+            sql.bind(Time(now))
+                .push_bind(" WHERE closed_at IS NULL AND id = ", Id(upload_id));
             Ok(scope.execute(sql).await? == 1)
         })
         .await
@@ -337,9 +337,9 @@ impl FromRow for Upload {
             size: row.int(4)?,
             content_type: row.text(5)?,
             part_size: row.int(6)?,
-            created_at: row.int(7)?,
-            expires_at: row.int(8)?,
-            closed_at: row.int(9)?,
+            created_at: row.time(7)?,
+            expires_at: row.time(8)?,
+            closed_at: row.opt_time(9)?,
             multipart_id: row.text(10)?,
             path: row.text(11)?,
         })

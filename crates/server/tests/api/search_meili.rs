@@ -14,6 +14,7 @@ use crate::boards::new_board;
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::content_search::{new_card, search};
 use crate::fake_meilisearch::{FakeMeilisearch, INDEX, KEY, MARKER, document};
+use fvoci_store::testing::time_sql;
 
 /// A server that searches through `fake`, once it has seen to its index there.
 async fn started(fake: &FakeMeilisearch) -> TestServer {
@@ -443,7 +444,10 @@ async fn a_document_that_meilisearch_refuses_is_tried_again_later_and_the_others
     th.app
         .housekeeping()
         .store()
-        .execute_unchecked("UPDATE search_outbox SET due_at = 0")
+        .execute_unchecked(&format!(
+            "UPDATE search_outbox SET due_at = {}",
+            time_sql(0)
+        ))
         .await
         .expect("the row is due");
     tend(&th.app).await;

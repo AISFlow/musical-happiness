@@ -1,5 +1,6 @@
 //! The values bound to the placeholders of a statement ([`Param`]), and identifiers
-//! ([`Id`], [`OptId`]), which bind as the database keeps them ([`Bound`]).
+//! ([`Id`], [`OptId`]) and times ([`Time`], [`OptTime`]), which bind as the database
+//! keeps them ([`Bound`]).
 
 use fvoci_model::is_id;
 use sqlx::types::Uuid;
@@ -26,6 +27,11 @@ pub(crate) enum Param {
     OptText(Option<String>),
     /// Bytes, bound to a `bytea` column (`BLOB` on SQLite).
     Bytes(Vec<u8>),
+    /// A time in milliseconds since the Unix epoch, bound to a `timestamptz` column
+    /// (`INTEGER` on SQLite). Made by [`Time`].
+    Time(i64),
+    /// A time that may be `NULL`, as [`Self::Time`]. Made by [`OptTime`].
+    OptTime(Option<i64>),
 }
 
 /// An identifier as a query parameter.
@@ -41,12 +47,29 @@ pub(crate) struct Id<'a>(pub(crate) &'a str);
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OptId<'a>(pub(crate) &'a str);
 
+/// A time as a query parameter: the milliseconds since the Unix epoch, bound to a
+/// `timestamptz` column on PostgreSQL and to an `INTEGER` one on SQLite.
+///
+/// `i64::MAX` and `i64::MIN`, after and before every time, are PostgreSQL's `infinity`
+/// and `-infinity`, and are kept as they are on SQLite. Any other time that neither
+/// holds (outside [`super::time::EARLIEST_MILLIS`]`..=`[`super::time::LATEST_MILLIS`])
+/// is refused on both alike: the statement does not run, and
+/// [`StoreError::TimeOutOfRange`] says which.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Time(pub(crate) i64);
+
+/// A time that may be absent, as a query parameter: `None` binds `NULL`, a time is bound
+/// as [`Time`] binds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OptTime(pub(crate) Option<i64>);
+
 /// A parameter of a statement, and whether it carried text that is no identifier where
-/// one was needed.
+/// one was needed, or a time that no database holds.
 #[derive(Debug, Clone)]
 pub(crate) struct Bound {
     pub(super) param: Param,
     pub(super) invalid_id: Option<String>,
+    pub(super) invalid_time: Option<i64>,
 }
 
 impl<T: Into<Param>> From<T> for Bound {
@@ -54,6 +77,36 @@ impl<T: Into<Param>> From<T> for Bound {
         Self {
             param: value.into(),
             invalid_id: None,
+            invalid_time: None,
+        }
+    }
+}
+
+impl From<Time> for Bound {
+    fn from(Time(millis): Time) -> Self {
+        Self::from(OptTime(Some(millis)))
+    }
+}
+
+impl From<OptTime> for Bound {
+    fn from(OptTime(millis): OptTime) -> Self {
+        match millis {
+            Some(millis) if !super::time::holds(millis) => Self {
+                // Never sent: the statement is refused for it.
+                param: Param::OptTime(None),
+                invalid_id: None,
+                invalid_time: Some(millis),
+            },
+            Some(millis) => Self {
+                param: Param::Time(millis),
+                invalid_id: None,
+                invalid_time: None,
+            },
+            None => Self {
+                param: Param::OptTime(None),
+                invalid_id: None,
+                invalid_time: None,
+            },
         }
     }
 }
@@ -66,6 +119,7 @@ impl From<Id<'_>> for Bound {
             return Self {
                 param: Param::Id(Some(uuid)),
                 invalid_id: None,
+                invalid_time: None,
             };
         }
         // No row has the nil identifier: it is no identifier itself, so no write stores
@@ -73,6 +127,7 @@ impl From<Id<'_>> for Bound {
         Self {
             param: Param::Id(Some(Uuid::nil())),
             invalid_id: Some(text.to_owned()),
+            invalid_time: None,
         }
     }
 }
@@ -89,6 +144,7 @@ impl From<OptId<'_>> for Bound {
             Self {
                 param: Param::Id(None),
                 invalid_id: None,
+                invalid_time: None,
             }
         } else {
             Self::from(Id(text))

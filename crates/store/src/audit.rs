@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use fvoci_model::{AuditAction, AuditPerson, AuditRecord, AuditRecordActor, new_id};
 
-use crate::db::{Bound, Id, OptId, Param, Row, Scope};
+use crate::db::{Bound, Id, OptId, Param, Row, Scope, Time};
 use crate::error::StoreError;
 use crate::{Paging, Store};
 
@@ -217,7 +217,7 @@ impl Store {
                         action: action(row, 2)?,
                         target_id: row.id(3)?,
                         subject_id: row.id(4)?,
-                        created_at: row.int(5)?,
+                        created_at: row.time(5)?,
                         detail: row.text(7)?,
                         // Of the organization's records alone, which are no workspace's.
                         identity: String::new(),
@@ -341,7 +341,7 @@ fn record(row: &Row, identities: Identities) -> Result<AuditRecord, StoreError> 
         target_id: row.id(8)?,
         // A board's identifier is no workspace's: the join finds none for it.
         target_name: (!target_name.is_empty()).then_some(target_name),
-        created_at: row.int(10)?,
+        created_at: row.time(10)?,
         detail: row.opt_text(12)?,
         identity: match identities {
             Identities::Told => row.opt_text(13)?,
@@ -387,7 +387,7 @@ async fn insert_entry(
         .push_bind(", ", entry.action.as_str())
         .push_bind(", ", Id(&entry.target_id))
         .push_bind(", ", OptId(&entry.subject_id))
-        .push_bind(", ", scope.now_millis())
+        .push_bind(", ", Time(scope.now_millis()))
         .push_bind(", ", entry.actor.kind().as_str())
         .push_bind(
             ", ",

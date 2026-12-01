@@ -22,6 +22,7 @@ use tokio::sync::Barrier;
 use tokio::task::JoinSet;
 
 use crate::common;
+use fvoci_store::testing::time_sql;
 
 mod edges;
 mod races;
@@ -788,7 +789,10 @@ async fn updated_at_moves_on_with_every_change() {
     let ahead = existing_block(store, &block_id).await.updated_at + 3_600_000;
     common::execute_raw(
         &test.database_connection(),
-        &format!("UPDATE blocks SET updated_at = {ahead} WHERE id = '{block_id}'"),
+        &format!(
+            "UPDATE blocks SET updated_at = {} WHERE id = '{block_id}'",
+            time_sql(ahead)
+        ),
     )
     .await;
     store

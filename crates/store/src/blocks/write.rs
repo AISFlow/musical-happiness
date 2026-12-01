@@ -7,6 +7,7 @@ use super::{
     comment_versions, containers, find_container_id, get_block, insert_block_among,
     insert_block_inner, notification_noting,
 };
+use crate::db::Time;
 
 /// Stores the change of `existing` to `block`. Where the change completes a card that
 /// repeats, its next card is stored on the board too, by another way than `rooms`, which
@@ -36,7 +37,7 @@ pub(super) async fn update_existing_block_row(
         .push_bind(", title = ", &block.title)
         .push_bind(", fields = ", Param::jsonb(&block.fields)?)
         .push_bind(", number = ", card_numbers::number_param(block.number))
-        .push_bind(", updated_at = ", block.updated_at);
+        .push_bind(", updated_at = ", Time(block.updated_at));
     push_body(&mut sql, block.body.as_ref(), BodyColumns::Assign)?;
     sql.push_bind(" WHERE id = ", Id(&block.id))
         .push_bind(" AND container_id = ", Id(&block.container_id));
@@ -87,8 +88,8 @@ pub(crate) async fn insert_block_row(
         .push_bind(", ", block.block_type.as_str())
         .push_bind(", ", &block.title)
         .push_bind(", ", Param::jsonb(&block.fields)?)
-        .push_bind(", ", block.created_at)
-        .push_bind(", ", block.updated_at)
+        .push_bind(", ", Time(block.created_at))
+        .push_bind(", ", Time(block.updated_at))
         .push_bind(", ", Id(&block.container_id))
         .push_bind(", ", card_numbers::number_param(block.number));
     push_body(&mut sql, block.body.as_ref(), BodyColumns::List)?;

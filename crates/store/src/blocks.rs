@@ -49,14 +49,15 @@ const LISTED_BLOCK_COLUMNS: &str = "id, parent_id, created_by, modified_by, type
                              fields, created_at, updated_at, container_id, number, NULL, \
                              body IS NOT NULL, body_tasks_total, body_tasks_done";
 
-/// When the last comment on the block `blocks.id` was posted, zero for none: its
-/// comments (blocks of the type `comment` whose parent it is; deleted ones are in the
-/// trash) and their `created_at`, which writing a comment again does not change. Read
-/// after [`LISTED_BLOCK_COLUMNS`], at [`LISTED_LAST_COMMENT_AT`], and alone by
-/// [`Store::get_last_comment_at`] (and of many blocks by
-/// [`Store::get_last_comment_at_map`]). `blocks_parent_type_created_at_idx` answers it.
-const LAST_COMMENT_AT_COLUMN: &str = "COALESCE((SELECT MAX(c.created_at) FROM blocks c \
-                                      WHERE c.parent_id = blocks.id AND c.type = 'comment'), 0)";
+/// When the last comment on the block `blocks.id` was posted, `NULL` for none (which
+/// the model says as zero): its comments (blocks of the type `comment` whose parent it
+/// is; deleted ones are in the trash) and their `created_at`, which writing a comment
+/// again does not change. Read after [`LISTED_BLOCK_COLUMNS`], at
+/// [`LISTED_LAST_COMMENT_AT`], and alone by [`Store::get_last_comment_at`] (and of many
+/// blocks by [`Store::get_last_comment_at_map`]). `blocks_parent_type_created_at_idx`
+/// answers it.
+const LAST_COMMENT_AT_COLUMN: &str = "(SELECT MAX(c.created_at) FROM blocks c \
+                                      WHERE c.parent_id = blocks.id AND c.type = 'comment')";
 
 /// The column of [`LISTED_BLOCK_COLUMNS`] that says whether there is a body.
 const LISTED_HAS_BODY: usize = 12;
@@ -270,7 +271,11 @@ impl Store {
             sql.bind(Id(block_id));
             // No such block has no comments.
             let row = scope.fetch_optional(sql).await?;
-            row.map_or(Ok(0), |row| row.int(0))
+            Ok(row
+                .map(|row| row.opt_time(0))
+                .transpose()?
+                .flatten()
+                .unwrap_or_default())
         })
         .await
     }
@@ -547,7 +552,9 @@ pub(crate) async fn fetch_blocks(
         .iter()
         .map(|row| {
             let mut block = block_from_row(row)?;
-            block.edited_at = row.int(EDITED_AT)?;
+            // A block that is no comment, and a comment never written again, has none:
+            // the model says zero.
+            block.edited_at = row.opt_time(EDITED_AT)?.unwrap_or_default();
             Ok(block)
         })
         .collect()
@@ -578,8 +585,8 @@ fn block_from_row(row: &Row) -> Result<Block, StoreError> {
         block_type: block_type_column(row, 4, "type")?,
         title: row.text(5)?,
         fields: row.json_map(6, "fields")?,
-        created_at: row.int(7)?,
-        updated_at: row.int(8)?,
+        created_at: row.time(7)?,
+        updated_at: row.time(8)?,
         // A block that exists is not deleted.
         deleted_at: None,
         container_id: row.id(9)?,
@@ -624,7 +631,7 @@ fn listed_block_from_row(row: &Row, previews: Previews) -> Result<ListedBlock, S
     Ok(ListedBlock {
         block: block_from_row(row)?,
         summary,
-        last_comment_at: row.int(LISTED_LAST_COMMENT_AT)?,
+        last_comment_at: row.opt_time(LISTED_LAST_COMMENT_AT)?.unwrap_or_default(),
         preview: match previews {
             Previews::Without => None,
             Previews::With => Some(BodyPreview::from_row(row)?),

@@ -46,6 +46,44 @@ pub fn db_type_of_the_tests() -> DbType {
     }
 }
 
+/// A time, `millis` milliseconds since the Unix epoch, as a statement a test writes by
+/// hand spells it on the database of the tests ([`db_type_of_the_tests`]): the number
+/// on SQLite, which keeps the milliseconds, and the `timestamptz` it is on PostgreSQL,
+/// counted exactly from the epoch; `i64::MAX` and `i64::MIN` are its `infinity` and
+/// `-infinity`, as the store binds them.
+#[must_use]
+pub fn time_sql(millis: i64) -> String {
+    match (db_type_of_the_tests(), millis) {
+        (DbType::Sqlite, _) => millis.to_string(),
+        (DbType::Postgres, i64::MAX) => "TIMESTAMPTZ 'infinity'".to_owned(),
+        (DbType::Postgres, i64::MIN) => "TIMESTAMPTZ '-infinity'".to_owned(),
+        (DbType::Postgres, _) => {
+            format!("(TIMESTAMPTZ 'epoch' + {millis} * INTERVAL '1 millisecond')")
+        }
+    }
+}
+
+/// A length of time of `millis` milliseconds, to add to a time or take from it in a
+/// statement a test writes by hand: the number on SQLite, an `interval` on PostgreSQL.
+#[must_use]
+pub fn duration_sql(millis: i64) -> String {
+    match db_type_of_the_tests() {
+        DbType::Sqlite => millis.to_string(),
+        DbType::Postgres => format!("({millis} * INTERVAL '1 millisecond')"),
+    }
+}
+
+/// The time in `expression` as its milliseconds since the Unix epoch, a `BIGINT`, in a
+/// statement a test writes by hand: the expression on SQLite, its epoch counted in
+/// milliseconds on PostgreSQL.
+#[must_use]
+pub fn millis_sql(expression: &str) -> String {
+    match db_type_of_the_tests() {
+        DbType::Sqlite => expression.to_owned(),
+        DbType::Postgres => format!("CAST(EXTRACT(EPOCH FROM {expression}) * 1000 AS BIGINT)"),
+    }
+}
+
 /// An empty database that belongs to one test.
 #[derive(Debug)]
 pub struct TestDatabase {

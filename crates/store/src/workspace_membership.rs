@@ -348,7 +348,7 @@ impl FromRow for WorkspaceMember {
             display_name: row.text(2)?,
             name: person_names::name_from_row(row, 6)?,
             role: role_from(&row.text(3)?)?,
-            created_at: row.int(4)?,
+            created_at: row.time(4)?,
             joined_as_org_admin: row.bool(5)?,
         })
     }

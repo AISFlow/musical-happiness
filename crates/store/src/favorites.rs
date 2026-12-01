@@ -13,7 +13,7 @@
 use fvoci_model::{FavoriteKind, MAX_FAVORITES, WorkspaceRole};
 
 use crate::Store;
-use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope, SqlFragment};
+use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope, SqlFragment, Time};
 use crate::error::StoreError;
 use crate::workspace_membership::role_from;
 
@@ -147,7 +147,7 @@ impl Store {
                 .push_bind(", ", Id(&favorite.target_id))
                 .push_bind(", ", favorite.kind.as_str())
                 .push_bind(", ", last.saturating_add(1))
-                .push_bind(", ", now)
+                .push_bind(", ", Time(now))
                 .push(")");
             scope.execute(sql).await?;
             Ok(FavoriteAdded::Added)

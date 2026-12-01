@@ -8,7 +8,7 @@
 use fvoci_model::Subscription;
 
 use crate::Store;
-use crate::db::{FromRow, Id, Row, Scope, Sql};
+use crate::db::{FromRow, Id, Row, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// The columns of a subscription, in the order [`Subscription::from_row`] reads them.
@@ -195,7 +195,7 @@ impl Store {
                 .map(|row| {
                     Ok(fvoci_model::Subscriber {
                         user_id: row.id(0)?,
-                        notified_at: row.int(1)?,
+                        notified_at: row.time(1)?,
                     })
                 })
                 .collect()
@@ -241,8 +241,8 @@ impl FromRow for Subscription {
             block_type: crate::blocks::block_type_column(row, 0, "block_type")?,
             block_id: row.id(1)?,
             user_id: row.id(2)?,
-            notified_at: row.int(3)?,
-            created_at: row.int(4)?,
+            notified_at: row.time(3)?,
+            created_at: row.time(4)?,
             // A subscription that exists is not ended.
             deleted_at: None,
         })
@@ -300,8 +300,8 @@ pub(crate) async fn create_subscription(
     sql.bind(subscription.block_type.as_str())
         .push_bind(", ", Id(&subscription.block_id))
         .push_bind(", ", Id(&subscription.user_id))
-        .push_bind(", ", subscription.notified_at)
-        .push_bind(", ", subscription.created_at)
+        .push_bind(", ", Time(subscription.notified_at))
+        .push_bind(", ", Time(subscription.created_at))
         .push(") ON CONFLICT (block_id, user_id) DO UPDATE SET notified_at = ")
         .push(&notified_expr);
     scope

@@ -18,7 +18,7 @@ use serde_json::Value;
 
 use crate::Store;
 use crate::containers::{fetch_containers, lock_container_of_kind, select_containers_of_user};
-use crate::db::{Dialect, FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope};
+use crate::db::{Dialect, FromRow, Id, LockRank, OptId, OptTime, Param, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::unit_progress::require_live_unit;
 use fvoci_model::PublicContainers;
@@ -402,7 +402,7 @@ async fn lock_active_learner(
     let mut user = scope.sql("SELECT 1 FROM users WHERE id = ");
     user.bind(Id(user_id))
         .push(" AND deleted_at IS NULL")
-        .push_bind(" AND erased_at = ", 0_i64);
+        .push(" AND erased_at IS NULL");
     user.push_lock(scope.row_lock(LockRank::Users, user_id, RowLock::KeyShare));
     if !scope.exists(user).await? {
         return Err(StoreError::not_found("course"));
@@ -441,7 +441,7 @@ pub(crate) async fn upsert_schedule_row(
     } else {
         sql.push_bind(", ", bits);
     }
-    sql.push_bind(", ", now).push_bind(", ", org).push(
+    sql.push_bind(", ", Time(now)).push_bind(", ", org).push(
         ") ON CONFLICT (container_id, org_id) DO UPDATE SET \
              start_date = excluded.start_date, \
              target_date = excluded.target_date, \
@@ -545,7 +545,7 @@ async fn execute_scheduled_date_batch(
         .push(", updated_at = CASE id");
     for (id, _, updated_at) in batch {
         sql.push_bind(" WHEN ", Id(id))
-            .push_bind(" THEN ", *updated_at);
+            .push_bind(" THEN ", Time(*updated_at));
     }
     sql.push(" ELSE updated_at END WHERE container_id = ")
         .bind(Id(course_id))
@@ -577,10 +577,10 @@ async fn upsert_planned_date_row(
         .bind(Id(unit_id))
         .push_bind(", ", Id(course_id))
         .push_bind(", ", Id(user_id))
-        .push_bind(", ", Param::OptInt(None))
+        .push_bind(", ", OptTime(None))
         .push_bind(", ", Param::OptText(planned_date))
         .push_bind(", ", Param::OptText(None))
-        .push_bind(", ", now)
+        .push_bind(", ", Time(now))
         .push_bind(", ", org)
         .push(") ON CONFLICT ")
         .push(&conflict_target)
@@ -626,10 +626,10 @@ async fn upsert_personal_planned_dates_if_incomplete(
                 .bind(Id(unit_id))
                 .push_bind(", ", Id(course_id))
                 .push_bind(", ", Id(user_id))
-                .push_bind(", ", Param::OptInt(None))
+                .push_bind(", ", OptTime(None))
                 .push_bind(", ", date.to_string())
                 .push_bind(", ", Param::OptText(None))
-                .push_bind(", ", now)
+                .push_bind(", ", Time(now))
                 .push_bind(", ", org.clone())
                 .push(")");
         }
@@ -785,8 +785,8 @@ impl FromRow for NodeRow {
             block_type: crate::blocks::block_type_column(row, 2, "type")?,
             title: row.text(3)?,
             fields: fields.clone(),
-            created_at: row.int(5)?,
-            updated_at: row.int(6)?,
+            created_at: row.time(5)?,
+            updated_at: row.time(6)?,
             ..Block::default()
         });
         Ok(NodeRow { node, fields })
@@ -808,7 +808,7 @@ impl FromRow for CourseSchedule {
             start_date: row.text(0)?,
             target_date: row.text(1)?,
             study_days,
-            updated_at: row.int(3)?,
+            updated_at: row.time(3)?,
         })
     }
 }

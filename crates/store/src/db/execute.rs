@@ -9,14 +9,16 @@ use sqlx::AssertSqlSafe;
 use sqlx::sqlite::SqliteConnection;
 
 use super::{
-    ConnRef, Dialect, Param, Row, Scope, Sql, is_plain_select, locks, postgres_id, sqlite_id,
+    ConnRef, Dialect, Param, Row, Scope, Sql, is_plain_select, locks, postgres_id, postgres_time,
+    sqlite_id, sqlite_time,
 };
 use crate::error::StoreError;
 
 /// Binds every parameter of `$sql` to `$query` for one database. `$id` turns an
-/// identifier into what that database's identifier columns hold.
+/// identifier into what that database's identifier columns hold, and `$time` a time
+/// into what its time columns hold.
 macro_rules! bind_params {
-    ($query:expr, $params:expr, $id:expr) => {{
+    ($query:expr, $params:expr, $id:expr, $time:expr) => {{
         let mut query = $query;
         for param in $params {
             query = match param {
@@ -29,6 +31,8 @@ macro_rules! bind_params {
                 Param::OptInt(value) => query.bind(value),
                 Param::OptText(value) => query.bind(value),
                 Param::Bytes(value) => query.bind(value),
+                Param::Time(value) => query.bind($time(value)),
+                Param::OptTime(value) => query.bind(value.map($time)),
             };
         }
         query
@@ -39,7 +43,15 @@ impl Scope<'_> {
     /// Runs a query and returns all its rows.
     ///
     /// A value bound as an identifier that is not one matches no row.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::TimeOutOfRange`], without running the statement, if a
+    /// value bound as a time is none that the database holds.
     pub(crate) async fn fetch_all(&mut self, sql: Sql) -> Result<Vec<Row>, StoreError> {
+        if let Some(millis) = sql.invalid_time {
+            return Err(StoreError::TimeOutOfRange(millis));
+        }
         locks::check_clause(&sql);
         if !is_plain_select(&sql.text) {
             self.starts_writing(&sql);
@@ -49,13 +61,13 @@ impl Scope<'_> {
         let text = AssertSqlSafe(sql.text);
         match &mut self.conn {
             ConnRef::Sqlite(conn) => {
-                let rows = bind_params!(sqlx::query(text), sql.params, sqlite_id)
+                let rows = bind_params!(sqlx::query(text), sql.params, sqlite_id, sqlite_time)
                     .fetch_all(&mut **conn)
                     .await?;
                 Ok(rows.into_iter().map(Row::Sqlite).collect())
             }
             ConnRef::Postgres(conn) => {
-                let rows = bind_params!(sqlx::query(text), sql.params, postgres_id)
+                let rows = bind_params!(sqlx::query(text), sql.params, postgres_id, postgres_time)
                     .fetch_all(&mut **conn)
                     .await?;
                 Ok(rows.into_iter().map(Row::Postgres).collect())
@@ -128,23 +140,35 @@ impl Scope<'_> {
     /// # Errors
     ///
     /// Returns [`StoreError::InvalidId`], without running the statement, if a value
-    /// bound as an identifier is not one.
+    /// bound as an identifier is not one, and [`StoreError::TimeOutOfRange`] if one
+    /// bound as a time is none that the database holds.
     pub(crate) async fn execute(&mut self, sql: Sql) -> Result<u64, StoreError> {
         if let Some(invalid) = sql.invalid_id {
             return Err(StoreError::InvalidId(invalid));
+        }
+        if let Some(millis) = sql.invalid_time {
+            return Err(StoreError::TimeOutOfRange(millis));
         }
         locks::check_clause(&sql);
         self.starts_writing(&sql);
         let text = AssertSqlSafe(sql.text);
         match &mut self.conn {
-            ConnRef::Sqlite(conn) => Ok(bind_params!(sqlx::query(text), sql.params, sqlite_id)
-                .execute(&mut **conn)
-                .await?
-                .rows_affected()),
-            ConnRef::Postgres(conn) => Ok(bind_params!(sqlx::query(text), sql.params, postgres_id)
-                .execute(&mut **conn)
-                .await?
-                .rows_affected()),
+            ConnRef::Sqlite(conn) => {
+                Ok(
+                    bind_params!(sqlx::query(text), sql.params, sqlite_id, sqlite_time)
+                        .execute(&mut **conn)
+                        .await?
+                        .rows_affected(),
+                )
+            }
+            ConnRef::Postgres(conn) => {
+                Ok(
+                    bind_params!(sqlx::query(text), sql.params, postgres_id, postgres_time)
+                        .execute(&mut **conn)
+                        .await?
+                        .rows_affected(),
+                )
+            }
         }
     }
 }

@@ -34,9 +34,16 @@ impl Sql {
 
     /// Appends a placeholder and records its value.
     pub(crate) fn bind(&mut self, bound: impl Into<Bound>) -> &mut Self {
-        let Bound { param, invalid_id } = bound.into();
+        let Bound {
+            param,
+            invalid_id,
+            invalid_time,
+        } = bound.into();
         if self.invalid_id.is_none() {
             self.invalid_id = invalid_id;
+        }
+        if self.invalid_time.is_none() {
+            self.invalid_time = invalid_time;
         }
         let index = self.params.len() + 1;
         // PostgreSQL needs the type of a JSON parameter spelled out; SQLite stores JSON as

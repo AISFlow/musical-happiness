@@ -10,7 +10,7 @@ use crate::block_derived;
 use crate::blocks;
 use crate::category_containers::{self, ContainerPlace};
 use crate::containers;
-use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope};
+use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::files;
 use crate::members;
@@ -49,7 +49,7 @@ pub(crate) async fn delete_container(
     );
     sql.bind(Id(container_id))
         .push_bind(", ", Id(&in_trash.workspace_id))
-        .push_bind(", ", now)
+        .push_bind(", ", Time(now))
         .push_bind(", ", OptId(user_id))
         .push_bind(", ", Id(&deletion_id))
         .push_bind(", ", Param::jsonb(&in_trash)?)
@@ -148,7 +148,7 @@ pub(crate) async fn undelete_container(
     sql.bind(Id(container_id));
     scope.execute(sql).await?;
     let mut sql = scope.sql("UPDATE files SET unreferenced_at = ");
-    sql.bind(now)
+    sql.bind(Time(now))
         .push(" WHERE NOT EXISTS (SELECT 1 FROM file_refs r WHERE r.container_id = files.container_id AND r.name = files.name) AND container_id = ")
         .bind(Id(container_id));
     scope.execute(sql).await?;

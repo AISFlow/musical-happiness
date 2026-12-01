@@ -14,6 +14,7 @@ use fvoci_store::{
 
 use crate::common::{self, TestStore, db_type};
 use crate::lock_gate::{Gate, ended};
+use fvoci_store::testing::time_sql;
 
 fn password_reader(user_id: &str) -> TimeReader<'_> {
     TimeReader {
@@ -212,9 +213,11 @@ async fn summary_saturates_at_i64_max_without_sqlite_overflow() {
         }
         let _ = write!(
             values,
-            "('{}', '{}', '{user_id}', 'work', 0, {MAX_TIME_MILLIS}, '', 0, 0)",
+            "('{}', '{}', '{user_id}', 'work', {zero}, {}, '', {zero}, {zero})",
             new_id(),
             test.org_id,
+            time_sql(MAX_TIME_MILLIS),
+            zero = time_sql(0),
         );
     }
     test.execute_unchecked(&format!(
@@ -644,18 +647,17 @@ struct Logged {
 async fn store_logged(test: &TestStore, user_id: &str, entries: &[Logged]) {
     let mut values = String::new();
     for (i, entry) in entries.iter().enumerate() {
-        let ended = entry
-            .ended_at
-            .map_or_else(|| "NULL".to_owned(), |ended| ended.to_string());
+        let ended = entry.ended_at.map_or_else(|| "NULL".to_owned(), time_sql);
         let _ = write!(
             values,
-            "{}('{}', '{}', '{user_id}', '{}', {}, {ended}, '{}', 0, 0)",
+            "{}('{}', '{}', '{user_id}', '{}', {}, {ended}, '{}', {zero}, {zero})",
             if i == 0 { "" } else { ", " },
             new_id(),
             test.org_id,
             entry.kind,
-            entry.started_at,
+            time_sql(entry.started_at),
             entry.note,
+            zero = time_sql(0),
         );
     }
     test.execute_unchecked(&format!(

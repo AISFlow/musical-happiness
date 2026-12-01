@@ -18,6 +18,7 @@ use serde_json::json;
 
 use crate::common::{PASSWORD, ROOT_WORKSPACE_ID, Setup, TestServer, USER1_USERNAME};
 use crate::fake_oidc::{CLIENT_ID, CLIENT_SECRET, FakeProvider, Forgery, Person};
+use fvoci_store::testing::time_sql;
 
 /// The key the test servers seal with.
 pub(crate) fn secret_key() -> SecretKey {
@@ -1111,7 +1112,8 @@ async fn an_address_a_provider_gave_is_still_free_to_register() {
         .store()
         .system()
         .execute_unchecked(&format!(
-            "UPDATE users SET deleted_at = 1 WHERE id = '{}'",
+            "UPDATE users SET deleted_at = {} WHERE id = '{}'",
+            time_sql(1),
             owner.id
         ))
         .await
@@ -1249,7 +1251,8 @@ async fn an_organization_not_in_use_lets_nobody_in() {
         .store()
         .system()
         .execute_unchecked(&format!(
-            "UPDATE organizations SET deleted_at = 1 WHERE id = '{org_id}'"
+            "UPDATE organizations SET deleted_at = {} WHERE id = '{org_id}'",
+            time_sql(1)
         ))
         .await
         .expect("the organization is marked deleted");
@@ -1316,7 +1319,8 @@ async fn the_identity_of_a_deleted_account_lets_nobody_in() {
         .store()
         .system()
         .execute_unchecked(&format!(
-            "UPDATE users SET deleted_at = 1 WHERE id = '{}'",
+            "UPDATE users SET deleted_at = {} WHERE id = '{}'",
+            time_sql(1),
             me.id
         ))
         .await

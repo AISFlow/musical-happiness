@@ -508,8 +508,9 @@ fn as_seen(
             id: told.id.clone(),
             created_at: told.created_at,
             updated_at: told.updated_at,
-            read_at: told.read_at,
-            archived_at: told.archived_at,
+            // The wire says zero for a time that has not come.
+            read_at: told.read_at.unwrap_or_default(),
+            archived_at: told.archived_at.unwrap_or_default(),
             subject: places
                 .remove(told.id.as_str())
                 .map(|seen| subject(told, seen)),

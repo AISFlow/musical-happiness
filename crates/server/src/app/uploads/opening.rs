@@ -127,7 +127,7 @@ impl App {
             part_size,
             created_at: now,
             expires_at: now.saturating_add(UPLOAD_LIFETIME_MILLIS),
-            closed_at: 0,
+            closed_at: None,
             multipart_id: String::new(),
             path,
         };

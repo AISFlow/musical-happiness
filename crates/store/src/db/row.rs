@@ -6,7 +6,8 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::types::Uuid;
 use sqlx::{Column as _, Row as _};
 
-use super::sqlite_id;
+use super::time::PgTime;
+use super::{OptTime, Time, sqlite_id};
 use crate::error::StoreError;
 
 /// A result row from either database, read by column position.
@@ -76,6 +77,32 @@ impl Row {
                 Ok(value.map_or_default(sqlite_id))
             }
         }
+    }
+
+    /// Reads a time column, in milliseconds since the Unix epoch: `timestamptz` on
+    /// PostgreSQL, `INTEGER` on SQLite.
+    ///
+    /// # Errors
+    ///
+    /// A time read here is one the row has: [`StoreError::Corrupt`] if it is `NULL`. A
+    /// time that may be absent is read with [`Self::opt_time`].
+    pub(crate) fn time(&self, index: usize) -> Result<i64, StoreError> {
+        self.opt_time(index)?.ok_or_else(|| StoreError::Corrupt {
+            column: "(a time)",
+            reason: format!("column {index} is NULL"),
+        })
+    }
+
+    /// Reads a time column that may be `NULL`, as `None`: a time that has not come (a
+    /// notification not read yet, an upload still open).
+    pub(crate) fn opt_time(&self, index: usize) -> Result<Option<i64>, StoreError> {
+        Ok(match self {
+            Self::Sqlite(row) => row.try_get(index)?,
+            Self::Postgres(row) => {
+                let value: Option<PgTime> = row.try_get(index)?;
+                value.map(|PgTime(millis)| millis)
+            }
+        })
     }
 
     /// Reads a 64-bit integer column. Narrower PostgreSQL integer columns must be cast to
@@ -199,6 +226,20 @@ impl Column for String {
 impl Column for i64 {
     fn column(row: &Row, index: usize) -> Result<Self, StoreError> {
         row.int(index)
+    }
+}
+
+/// A time the row has, as [`Row::time`] reads it.
+impl Column for Time {
+    fn column(row: &Row, index: usize) -> Result<Self, StoreError> {
+        row.time(index).map(Time)
+    }
+}
+
+/// A time that may be `NULL`, as [`Row::opt_time`] reads it.
+impl Column for OptTime {
+    fn column(row: &Row, index: usize) -> Result<Self, StoreError> {
+        row.opt_time(index).map(OptTime)
     }
 }
 

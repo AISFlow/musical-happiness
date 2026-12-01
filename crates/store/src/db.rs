@@ -21,11 +21,12 @@ mod params;
 mod scope;
 mod sql_text;
 mod statement;
+mod time;
 
 pub(crate) use locks::{
     DeletedContainersHeld, InstanceHeld, LockRank, OrganizationHeld, RowLock, Unranked,
 };
-pub(crate) use params::{Bound, Id, OptId, Param, to_json_text};
+pub(crate) use params::{Bound, Id, OptId, OptTime, Param, Time, to_json_text};
 pub(crate) use sql_text::IntoSql;
 
 /// The SQL dialect of the connected database.
@@ -51,6 +52,8 @@ pub(crate) struct Sql {
     params: Vec<Param>,
     /// The first bound value that had to be an identifier and was not.
     invalid_id: Option<String>,
+    /// The first bound time that no database holds ([`Time`]).
+    invalid_time: Option<i64>,
     /// Set by [`Self::changing_no_access`].
     changes_no_access: bool,
     /// Whether it may hold a locking clause: one [`Self::push_lock`] ended it with, or
@@ -138,6 +141,16 @@ fn sqlite_id(uuid: Uuid) -> String {
 /// PostgreSQL has a type for them.
 fn postgres_id(uuid: Uuid) -> Uuid {
     uuid
+}
+
+/// SQLite keeps a time as its milliseconds since the Unix epoch.
+fn sqlite_time(millis: i64) -> i64 {
+    millis
+}
+
+/// PostgreSQL keeps it as a `timestamptz`.
+fn postgres_time(millis: i64) -> time::PgTime {
+    time::PgTime(millis)
 }
 
 impl<'c> Scope<'c> {

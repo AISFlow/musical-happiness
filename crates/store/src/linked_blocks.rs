@@ -31,7 +31,7 @@ fn shown_block(row: &Row) -> Result<Block, StoreError> {
         block_type: crate::blocks::block_type_column(row, 3, "type")?,
         title: row.text(4)?,
         fields: row.json_map(5, "fields")?,
-        updated_at: row.int(6)?,
+        updated_at: row.time(6)?,
         number: crate::card_numbers::number_from_row(row, 7)?,
         ..Block::default()
     })

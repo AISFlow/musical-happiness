@@ -19,6 +19,7 @@ use crate::content_search::{INDEX, new_card, search, started};
 use crate::fake_search::{FakeSearch, digest};
 use crate::metrics::{sample, scrape};
 use crate::workspaces::another_organization;
+use fvoci_store::testing::time_sql;
 
 async fn board(th: &TestServer, board_type: ContainerVisibility, title: &str) -> Container {
     th.client
@@ -291,7 +292,10 @@ async fn a_document_the_search_server_refuses_is_tried_again_later() {
     th.app
         .housekeeping()
         .store()
-        .execute_unchecked("UPDATE search_outbox SET due_at = 0")
+        .execute_unchecked(&format!(
+            "UPDATE search_outbox SET due_at = {}",
+            time_sql(0)
+        ))
         .await
         .expect("the row is due");
     tend(&th.app).await;
@@ -572,7 +576,10 @@ async fn a_board_is_sent_whole_but_for_the_document_that_was_refused() {
     th.app
         .housekeeping()
         .store()
-        .execute_unchecked("UPDATE search_outbox SET due_at = 0")
+        .execute_unchecked(&format!(
+            "UPDATE search_outbox SET due_at = {}",
+            time_sql(0)
+        ))
         .await
         .expect("the row is due");
     tend(&th.app).await;

@@ -372,7 +372,7 @@ async fn a_file_block_in_the_trash_keeps_its_file_until_it_is_gone_for_good() {
     );
     ts.app
         .store()
-        .purge_trash(i64::MAX / 2)
+        .purge_trash(i64::MAX)
         .await
         .expect("the trash is emptied");
     let collected = collected_names(&ts).await;

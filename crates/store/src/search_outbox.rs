@@ -16,7 +16,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::Store;
-use crate::db::{FromRow, Id, Row, Scope};
+use crate::db::{FromRow, Id, Row, Scope, Time};
 use crate::error::StoreError;
 
 /// Bounded parameters however many blocks one change notes.
@@ -158,7 +158,7 @@ impl Store {
                 CHANGE_COLUMNS,
                 " FROM search_outbox WHERE due_at <= ",
             ]);
-            sql.bind(now)
+            sql.bind(Time(now))
                 .push_bind(" ORDER BY due_at, scope, id LIMIT ", limit);
             scope.all(sql).await
         })
@@ -223,7 +223,7 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.with_write_conn(async |scope| {
             let mut sql = scope.sql("UPDATE search_outbox SET attempts = attempts + 1, due_at = ");
-            sql.bind(retry_at);
+            sql.bind(Time(retry_at));
             push_row(&mut sql, change);
             scope.execute(sql).await?;
             Ok(())
@@ -313,8 +313,8 @@ impl Store {
                 "INSERT INTO search_outbox (scope, id, org_id, seq, due_at) \
                  SELECT 'container', bo.id, w.org_id, ",
             );
-            sql.bind(now)
-                .push_bind(", ", now)
+            sql.bind(Time(now))
+                .push_bind(", ", Time(now))
                 .push(" FROM containers AS bo JOIN workspaces AS w ON w.id = bo.workspace_id")
                 .push(&scope.same_organization(&[("w", "bo")]))
                 // In the order every writer of several boards takes them.
@@ -369,8 +369,8 @@ pub(crate) async fn note_blocks(scope: &mut Scope<'_>, ids: &[&str]) -> Result<(
             "INSERT INTO search_outbox (scope, id, org_id, seq, due_at) \
              SELECT 'block', b.id, w.org_id, ",
         );
-        sql.bind(now)
-            .push_bind(", ", now)
+        sql.bind(Time(now))
+            .push_bind(", ", Time(now))
             .push(" FROM blocks AS b JOIN containers AS bo ON bo.id = b.container_id")
             .push(&scope.same_organization(&[("bo", "b")]))
             .push(" JOIN workspaces AS w ON w.id = bo.workspace_id")
@@ -412,8 +412,8 @@ pub(crate) async fn note_container_regardless(
         "INSERT INTO search_outbox (scope, id, org_id, seq, due_at) \
          SELECT 'container', bo.id, w.org_id, ",
     );
-    sql.bind(now)
-        .push_bind(", ", now)
+    sql.bind(Time(now))
+        .push_bind(", ", Time(now))
         .push(" FROM containers AS bo JOIN workspaces AS w ON w.id = bo.workspace_id")
         .push(&scope.same_organization(&[("w", "bo")]))
         .push_bind(" WHERE bo.id = ", Id(container_id))

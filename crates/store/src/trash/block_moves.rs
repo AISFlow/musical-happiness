@@ -9,7 +9,7 @@ use super::{block_and_kept_from_json, holds, watchers};
 use crate::block_derived;
 use crate::blocks::{self, parents_first};
 use crate::containers;
-use crate::db::{Id, OptId, Param, Scope};
+use crate::db::{Id, OptId, Param, Scope, Time};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 
@@ -98,7 +98,7 @@ pub(super) async fn put_blocks_in_trash(
                 .push_bind(", ", Id(&block.container_id))
                 .push_bind(", ", OptId(&block.parent_id))
                 .push_bind(", ", block.block_type.as_str())
-                .push_bind(", ", deleted_at)
+                .push_bind(", ", Time(deleted_at))
                 .push_bind(", ", OptId(deleted_by))
                 .push_bind(", ", Id(deletion_id))
                 .push_bind(", ", Param::jsonb(&stored)?)

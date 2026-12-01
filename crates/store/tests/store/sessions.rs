@@ -8,6 +8,7 @@ use fvoci_store::{Store, StoreError};
 use tokio::sync::Barrier;
 
 use crate::common;
+use fvoci_store::testing::time_sql;
 
 /// A time in milliseconds that the tests count from.
 const T0: i64 = 1_800_000_000_000;
@@ -246,7 +247,10 @@ async fn a_session_of_a_deactivated_user_is_not_found() {
 
     common::execute_raw(
         &test.database_connection(),
-        &format!("UPDATE users SET deleted_at = {T0} WHERE id = '{user_id}'"),
+        &format!(
+            "UPDATE users SET deleted_at = {} WHERE id = '{user_id}'",
+            time_sql(T0)
+        ),
     )
     .await;
     assert!(
@@ -564,7 +568,10 @@ async fn create_session_for_a_deactivated_user_stores_nothing() {
     let user_id = common::user(store, "leaving").await;
     common::execute_raw(
         &test.database_connection(),
-        &format!("UPDATE users SET deleted_at = {T0} WHERE id = '{user_id}'"),
+        &format!(
+            "UPDATE users SET deleted_at = {} WHERE id = '{user_id}'",
+            time_sql(T0)
+        ),
     )
     .await;
 
@@ -818,7 +825,10 @@ async fn the_live_sessions_are_those_that_would_be_found() {
     assert!(is_valid(&test, "digest-2", T0 + 1, T0).await);
     common::execute_raw(
         &test.database_connection(),
-        &format!("UPDATE users SET deleted_at = {T0} WHERE id = '{leaving_id}'"),
+        &format!(
+            "UPDATE users SET deleted_at = {} WHERE id = '{leaving_id}'",
+            time_sql(T0)
+        ),
     )
     .await;
     assert_eq!(
