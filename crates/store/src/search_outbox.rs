@@ -313,7 +313,7 @@ impl Store {
                 "INSERT INTO search_outbox (scope, id, org_id, seq, due_at) \
                  SELECT 'container', bo.id, w.org_id, ",
             );
-            sql.bind(Time(now))
+            sql.bind(now)
                 .push_bind(", ", Time(now))
                 .push(" FROM containers AS bo JOIN workspaces AS w ON w.id = bo.workspace_id")
                 .push(&scope.same_organization(&[("w", "bo")]))
@@ -369,7 +369,7 @@ pub(crate) async fn note_blocks(scope: &mut Scope<'_>, ids: &[&str]) -> Result<(
             "INSERT INTO search_outbox (scope, id, org_id, seq, due_at) \
              SELECT 'block', b.id, w.org_id, ",
         );
-        sql.bind(Time(now))
+        sql.bind(now)
             .push_bind(", ", Time(now))
             .push(" FROM blocks AS b JOIN containers AS bo ON bo.id = b.container_id")
             .push(&scope.same_organization(&[("bo", "b")]))
@@ -412,7 +412,7 @@ pub(crate) async fn note_container_regardless(
         "INSERT INTO search_outbox (scope, id, org_id, seq, due_at) \
          SELECT 'container', bo.id, w.org_id, ",
     );
-    sql.bind(Time(now))
+    sql.bind(now)
         .push_bind(", ", Time(now))
         .push(" FROM containers AS bo JOIN workspaces AS w ON w.id = bo.workspace_id")
         .push(&scope.same_organization(&[("w", "bo")]))

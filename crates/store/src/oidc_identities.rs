@@ -159,7 +159,7 @@ impl Store {
             sql.bind(Id(user_id))
                 .push_lock(scope.row_lock(LockRank::Users, user_id, RowLock::Update));
             let (password_hash, locked) = match scope.fetch_optional(sql).await? {
-                Some(row) => (row.text(0)?, row.int(1)? != 0),
+                Some(row) => (row.text(0)?, row.opt_time(1)?.is_some()),
                 None => return Ok(Unlinked::AccountChanged),
             };
             // The password was checked against the hash: a lock since leaves it proving

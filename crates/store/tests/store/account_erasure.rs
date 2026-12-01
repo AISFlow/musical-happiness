@@ -15,7 +15,7 @@ use fvoci_store::{
 };
 
 use crate::common::{self, TestStore};
-use fvoci_store::testing::time_sql;
+use fvoci_store::testing::{millis_sql, time_sql};
 
 /// A time in milliseconds that the tests count from.
 pub(crate) const T0: i64 = 1_800_000_000_000;
@@ -864,7 +864,8 @@ async fn an_erased_account_leaves_its_identifier_and_nothing_of_the_person() {
     let left = test
         .texts_unchecked(&format!(
             "SELECT username || '|' || email || '|' || display_name || '|' || password_hash \
-             || '|' || CAST(erased_at AS TEXT) FROM users WHERE id = '{leaver}'"
+             || '|' || CAST({} AS TEXT) FROM users WHERE id = '{leaver}'",
+            millis_sql("erased_at")
         ))
         .await
         .expect("read");
@@ -1002,7 +1003,7 @@ async fn the_audit_log_gives_up_who_an_identity_is_and_nothing_else() {
         "actor_id = NULL, actor_kind = 'server'".to_owned(),
         "action = 'oidc_identity_carried_over'".to_owned(),
         format!("target_id = '{}'", new_id()),
-        "created_at = 1".to_owned(),
+        format!("created_at = {}", time_sql(1)),
         "detail = 'https://another.example'".to_owned(),
         format!("workspace_id = '{workspace}', action = 'org_admin_joined'"),
     ] {

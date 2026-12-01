@@ -475,8 +475,10 @@ async fn no_invitation_names_a_space_by_any_of_its_keys() {
         };
         format!(
             "INSERT INTO invitations ({columns}) VALUES ('{}', '{org}', '{workspace}', \
-             '{role}', {container}, '{hash}', '{owner}', 1, 2)",
-            new_id()
+             '{role}', {container}, '{hash}', '{owner}', {}, {})",
+            new_id(),
+            time_sql(1),
+            time_sql(2)
         )
     };
     let update = |set: &str| format!("UPDATE invitations SET {set} WHERE id = '{}'", link.id);

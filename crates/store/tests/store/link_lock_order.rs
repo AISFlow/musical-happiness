@@ -103,7 +103,7 @@ async fn revoking_a_link_and_deleting_its_board_wait_for_each_other() {
         &test,
         "UPDATE",
         "invitations",
-        "OLD.parent_id IS NULL AND OLD.revoked_at = 0 AND NEW.revoked_at <> 0",
+        "OLD.parent_id IS NULL AND OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL",
     )
     .await;
     let deleter = gate.second_store(&test).await;
@@ -162,7 +162,7 @@ async fn turning_guest_links_off_and_deleting_their_boards_wait_for_each_other()
         &test,
         "UPDATE",
         "invitations",
-        "OLD.revoked_at = 0 AND NEW.revoked_at <> 0",
+        "OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL",
     )
     .await;
     let deleter = gate.second_store(&test).await;
