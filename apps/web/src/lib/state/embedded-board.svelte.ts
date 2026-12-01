@@ -27,7 +27,6 @@ import type { WorkspaceInfo } from './backend.ts';
 import { BoardStore } from './board.svelte.ts';
 import { orderViews } from './order.ts';
 import { isOpen } from './workspace-entry.ts';
-import { isOwnSpace } from './workspace-types.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
 /** How long a store is kept after the last view of its board is let go. */
@@ -116,18 +115,6 @@ export class EmbeddedBoards {
   evictWorkspace(workspaceId: string): void {
     for (const [boardId, it] of [...this.#held]) {
       if (this.#workspaceOf(it) === workspaceId) this.#drop(boardId, it);
-    }
-  }
-
-  evictOrg(workspaces: readonly WorkspaceInfo[], orgId: string): void {
-    for (const one of workspaces) {
-      if (one.orgId === orgId) this.evictWorkspace(one.id);
-    }
-  }
-
-  evictPersonal(workspaces: readonly WorkspaceInfo[]): void {
-    for (const one of workspaces) {
-      if (isOwnSpace(one)) this.evictWorkspace(one.id);
     }
   }
 

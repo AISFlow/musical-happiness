@@ -280,6 +280,42 @@ describe('uploads in the stack', () => {
     second.fail(new BackendError(0, { detail: 'aborted' }));
     await Promise.all([one.done, two.done]);
   });
+
+  it('does not resurrect purged uploads via UploadKept after dismissWorkspace or clear (S5)', async () => {
+    const { transfers, shell } = made();
+    const lockedUpload = held_<string>();
+    const sessionUpload = held_<string>();
+
+    const one = transfers.upload({
+      file: file('personal-diary.pdf'),
+      card: 'card-1',
+      send: lockedUpload.send,
+      retryable: true,
+    });
+    shell.info = { id: 'two' };
+    const two = transfers.upload({
+      file: file('org-spec.pdf'),
+      card: 'card-2',
+      send: sessionUpload.send,
+      retryable: true,
+    });
+
+    transfers.dismissWorkspace('one');
+    expect(lockedUpload.options.signal.aborted).toBe(true);
+    lockedUpload.fail(
+      new UploadKept(new BackendError(401, { reason: 'password_sign_in_required' })),
+    );
+    expect(await one.done).toBeUndefined();
+    expect(transfers.list.map((each) => each.name)).toEqual(['org-spec.pdf']);
+    expect(transfers.said.map((each) => each.transfer.name)).toEqual(['org-spec.pdf']);
+
+    transfers.clear();
+    expect(sessionUpload.options.signal.aborted).toBe(true);
+    sessionUpload.fail(new UploadKept(new BackendError(401, { reason: 'unauthenticated' })));
+    expect(await two.done).toBeUndefined();
+    expect(transfers.list).toEqual([]);
+    expect(transfers.said).toEqual([]);
+  });
 });
 
 describe('why an upload failed', () => {

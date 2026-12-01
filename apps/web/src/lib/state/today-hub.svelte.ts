@@ -11,7 +11,7 @@ import { streakOf } from '../logic/diary-streak.ts';
 import { doneValue } from '../logic/done-rule.ts';
 import type { Container, DoneRule } from '../logic/wire.ts';
 
-import { isOwnSpace, type AccountToday } from './backend.ts';
+import { isBackendError, isOwnSpace, type AccountToday } from './backend.ts';
 import type { TodayCardItem, TodayUnitEntry } from './authority-types.ts';
 import type { DiaryRun } from './diary-types.ts';
 import { isOpen } from './workspace-entry.ts';
@@ -86,13 +86,22 @@ export class TodayHubStore {
    * `load({ diaries: false })` never discards an in-flight diary fetch or flashes empty `[]`.
    */
   #ensureDiaries(force: boolean): Promise<void> {
+    const hasOpenOwn = this.workspace.workspaces.some((ws) => isOwnSpace(ws) && isOpen(ws));
+    if (!hasOpenOwn && this.#diariesRead) {
+      this.diaries = [];
+      this.#diariesRead = false;
+    }
     if (force || (!this.#diariesRead && !this.#diaryPending)) {
       const diaryGen = ++this.#diaryReadings;
       const run: Promise<void> = this.#readDiaries()
         .then((result) => {
-          if (!this.#isClosed() && diaryGen === this.#diaryReadings && result.ok) {
+          if (this.#isClosed() || diaryGen !== this.#diaryReadings) return;
+          if (result.kind === 'ok') {
             this.diaries = result.diaries;
             this.#diariesRead = true;
+          } else if (result.kind === 'refused') {
+            this.diaries = [];
+            this.#diariesRead = false;
           }
         })
         .finally(() => {
@@ -243,10 +252,12 @@ export class TodayHubStore {
   }
 
   /** The diaries of the reader's own space, each with its days in a row; none where it is shut. */
-  async #readDiaries(): Promise<{ ok: true; diaries: TodayDiary[] } | { ok: false }> {
+  async #readDiaries(): Promise<
+    { kind: 'ok'; diaries: TodayDiary[] } | { kind: 'refused' } | { kind: 'transient' }
+  > {
     const diariesApi = this.workspace.backend.diary;
     const own = this.workspace.workspaces.find((ws) => isOwnSpace(ws) && isOpen(ws));
-    if (!diariesApi || !own) return { ok: true, diaries: [] };
+    if (!diariesApi || !own) return { kind: 'ok', diaries: [] };
     try {
       const volumes =
         this.workspace.info?.id === own.id
@@ -265,9 +276,13 @@ export class TodayHubStore {
           };
         }),
       );
-      return { ok: true, diaries };
-    } catch {
-      return { ok: false };
+      return { kind: 'ok', diaries };
+    } catch (error) {
+      if (isBackendError(error) && error.status !== 0 && error.status < 500) {
+        this.workspace.ends(error, true);
+        return { kind: 'refused' };
+      }
+      return { kind: 'transient' };
     }
   }
 }

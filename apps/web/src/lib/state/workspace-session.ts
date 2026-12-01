@@ -13,7 +13,7 @@ import type { BoardStore } from './board.svelte.ts';
 import { peekEmbeddedBoards } from './embedded-board.svelte.ts';
 import { peekReferenceTitles } from './reference-titles.svelte.ts';
 import type { SidebarWrites } from './sidebar-writes.ts';
-import { WorkspaceCaches, type CacheLimits, type CacheSideEffects } from './workspace-caches.ts';
+import { WorkspaceCaches, type AccessLossEffects, type CacheLimits } from './workspace-caches.ts';
 import * as entry from './workspace-entry.ts';
 import { isOwnSpace, type ProblemAction } from './workspace-types.ts';
 import {
@@ -25,26 +25,29 @@ import {
 } from './workspace-visit.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
-function buildCacheSideEffects(store: Workspace): CacheSideEffects {
-  const dropWorkspace = (workspaceId: string): void => {
-    peekEmbeddedBoards(store)?.evictWorkspace(workspaceId);
-    peekReferenceTitles(store)?.evictWorkspace(workspaceId);
-    store.transfers.dismissWorkspace(workspaceId);
-  };
+function dropWorkspaceAccess(store: Workspace, workspaceId: string): void {
+  peekEmbeddedBoards(store)?.evictWorkspace(workspaceId);
+  peekReferenceTitles(store)?.evictWorkspace(workspaceId);
+  store.transfers.dismissWorkspace(workspaceId);
+}
+
+function buildAccessLossEffects(store: Workspace): AccessLossEffects {
   return {
     clear() {
       peekEmbeddedBoards(store)?.clear();
       peekReferenceTitles(store)?.close();
     },
-    evictWorkspace: dropWorkspace,
-    evictOrg(workspaces: readonly WorkspaceInfo[], orgId: string) {
+    dropWorkspace(workspaceId: string) {
+      dropWorkspaceAccess(store, workspaceId);
+    },
+    dropOrg(workspaces: readonly WorkspaceInfo[], orgId: string) {
       for (const one of workspaces) {
-        if (one.orgId === orgId) dropWorkspace(one.id);
+        if (one.orgId === orgId) dropWorkspaceAccess(store, one.id);
       }
     },
-    evictPersonal(workspaces: readonly WorkspaceInfo[]) {
+    dropPersonal(workspaces: readonly WorkspaceInfo[]) {
       for (const one of workspaces) {
-        if (isOwnSpace(one)) dropWorkspace(one.id);
+        if (isOwnSpace(one)) dropWorkspaceAccess(store, one.id);
       }
     },
     evictContainer(containerId: string) {
@@ -53,6 +56,7 @@ function buildCacheSideEffects(store: Workspace): CacheSideEffects {
     },
     pruneWorkspaces(workspaces: readonly WorkspaceInfo[]) {
       peekEmbeddedBoards(store)?.pruneWorkspaces(workspaces);
+      peekReferenceTitles(store)?.pruneWorkspaces(workspaces);
       const allowed = new Set(workspaces.filter(entry.isOpen).map((one) => one.id));
       for (const one of store.transfers.list) {
         if (one.workspaceId && !allowed.has(one.workspaceId)) {
@@ -62,6 +66,7 @@ function buildCacheSideEffects(store: Workspace): CacheSideEffects {
     },
     pruneContainers(workspaceId: string, allowed: ReadonlySet<string>) {
       peekEmbeddedBoards(store)?.pruneContainers(workspaceId, allowed);
+      peekReferenceTitles(store)?.pruneContainers(workspaceId, allowed);
     },
   };
 }
@@ -98,7 +103,7 @@ export class WorkspaceSession {
     this.#store = store;
     this.#takeSettings = takeSettings;
     this.#applyChange = applyChange;
-    this.caches = new WorkspaceCaches<BoardStore>(cacheLimits, buildCacheSideEffects(store));
+    this.caches = new WorkspaceCaches<BoardStore>(cacheLimits, buildAccessLossEffects(store));
     this.#visit = buildVisitHost(store, this.caches, sidebarWrites, {
       sessionGen: () => this.#sessionGen,
       nextEntering: () => ++this.#entering,
@@ -192,11 +197,13 @@ export class WorkspaceSession {
 
   leave(asked: string | undefined, cache = false): void {
     const store = this.#store;
+    const leavingId = store.info?.id;
     if (cache) {
       rememberVisit(this.#visit);
       this.closeBoard();
     } else {
       this.#dropActiveContainers();
+      if (leavingId !== undefined) dropWorkspaceAccess(store, leavingId);
     }
     [this.#cacheableVisit, this.#pendingResync] = [false, false];
     store.undo.clear();

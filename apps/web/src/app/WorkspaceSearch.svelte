@@ -64,7 +64,7 @@
 
   let open = $state(false);
   let session = $state.raw<SearchSession | undefined>(undefined);
-  let searchedWorkspaceId = $state<string | undefined>(undefined);
+  let searchedWorkspaceId: string | undefined;
   let dialog = $state<{ focusField: () => void; leaving: () => void }>();
   const opener = new Opener();
 

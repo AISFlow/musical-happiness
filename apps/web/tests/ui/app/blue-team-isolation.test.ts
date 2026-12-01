@@ -9,6 +9,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import App from '../../../src/app/App.svelte';
+import * as backendModule from '../../../src/app/backend.ts';
 import BoardViewHost from '../../../src/app/embedded/BoardViewHost.svelte';
 import { forgetUnscoped } from '../../../src/app/last-workspace.ts';
 import { Router } from '../../../src/app/router.svelte.ts';
@@ -24,7 +26,21 @@ import { validateDoc } from '$lib/editor/schema.ts';
 import CommentComposer from '$lib/features/card/CommentComposer.svelte';
 import { draftOf, keepDraft } from '$lib/features/card/comment-drafts.ts';
 import { keepsCopiesIn, noteCopyOut } from '$lib/state/copy-out.svelte.ts';
-import { embeddedBoards, isOpen, type Account } from '$lib/state/index.ts';
+import {
+  BackendError,
+  chooseTimeZone,
+  embeddedBoards,
+  followsDeviceTimeZone,
+  isOpen,
+  isOwnSpace,
+  newDiary,
+  noteMembership,
+  readerOf,
+  referenceTitles,
+  TodayHubStore,
+  type Account,
+  type LinkedBlock,
+} from '$lib/state/index.ts';
 import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
 
 import { doc, paragraph, text } from '../../support/body-docs.ts';
@@ -332,5 +348,296 @@ describe('editor link mark parity with schema.ts', () => {
     editor.commands.setContent(doc(paragraph(text('x'))));
     editor.commands.insertContent(overlongHost);
     expect(validateDoc(editor.getJSON())).toEqual([]);
+  });
+});
+
+describe('workspace session access-loss wiring, reference-title epochs, and TodayHub diary refusal (M1, S1-S4)', () => {
+  it('preserves running uploads and embedded boards on routine evictWorkspace, and tears them down on lock (M1, S4)', async () => {
+    const made = await openFirstBoard(setup(await loadTemplates()));
+    const { workspace, board } = made;
+    const wsId = workspace.info?.id ?? '';
+    if (!workspace.info) throw new Error('missing workspace info');
+    workspace.info = { ...workspace.info, kind: 'personal' };
+    workspace.workspaces = workspace.workspaces.map((one) =>
+      one.id === wsId ? { ...one, kind: 'personal' } : one,
+    );
+
+    const card = board.realCards[0];
+    if (!card) throw new Error('missing seed card');
+
+    let uploadSignal: AbortSignal | undefined;
+    let rejectUpload: (error: unknown) => void = () => undefined;
+    const uploading = workspace.transfers.upload({
+      file: new File(['payload'], 'routine-admin.pdf'),
+      send: ({ signal }) => {
+        uploadSignal = signal;
+        return new Promise<string>((_resolve, reject) => {
+          rejectUpload = reject;
+        });
+      },
+    });
+
+    const held = embeddedBoards(workspace).hold(board.boardId);
+    for (let i = 0; i < 20 && held.store.status !== 'ready'; i += 1) await settle();
+    const titles = referenceTitles(workspace);
+    expect(await titles.seen(card.id)).toBe(true);
+    expect(titles.of(card.id)?.title).toBe(card.title);
+
+    // M1: Routine admin cache invalidation must NOT abort uploads or drop live embedded boards.
+    workspace.evictWorkspace(wsId);
+    expect(workspace.entered).toBe('ready');
+    expect(uploadSignal?.aborted).toBe(false);
+    expect(workspace.transfers.list.map((one) => one.name)).toEqual(['routine-admin.pdf']);
+    expect(held.store.isClosed()).toBe(false);
+    expect(titles.of(card.id)?.title).toBe(card.title);
+
+    // S4: Password lock (`ends()`) aborts the workspace's uploads, closes embedded boards, and purges titles.
+    const ended = workspace.ends(new BackendError(401, { reason: 'password_sign_in_required' }));
+    expect(ended).toBe(true);
+    expect(workspace.entered).toBe('password');
+    expect(uploadSignal?.aborted).toBe(true);
+    expect(workspace.transfers.list).toEqual([]);
+    expect(held.store.isClosed()).toBe(true);
+    expect(embeddedBoards(workspace).boardIds).toEqual([]);
+
+    const resolveSpy = vi.spyOn(workspace.backend.references, 'resolve');
+    expect(titles.of(card.id)).toBeUndefined();
+    await settle();
+    expect(resolveSpy).toHaveBeenCalled();
+
+    rejectUpload(new BackendError(0, { detail: 'aborted' }));
+    await uploading.done;
+  });
+
+  it('discards in-flight ReferenceTitles reads that settle after evictWorkspace or close (S2)', async () => {
+    const { workspace, board } = await openFirstBoard(setup(await loadTemplates()));
+    const wsId = workspace.info?.id ?? '';
+    const card = board.realCards[0];
+    if (!card) throw new Error('missing seed card');
+
+    const titles = referenceTitles(workspace);
+    let resolveInFlight: (blocks: LinkedBlock[]) => void = () => undefined;
+    const resolveSpy = vi.spyOn(workspace.backend.references, 'resolve').mockImplementationOnce(
+      () =>
+        new Promise<LinkedBlock[]>((resolve) => {
+          resolveInFlight = resolve;
+        }),
+    );
+
+    expect(titles.of(card.id)).toBeUndefined();
+    await Promise.resolve();
+    expect(resolveSpy).toHaveBeenCalledTimes(1);
+
+    // Evict workspace before the in-flight resolve settles.
+    titles.evictWorkspace(wsId);
+    resolveInFlight([
+      {
+        id: card.id,
+        kind: 'card',
+        title: 'Stale Purged Secret',
+        icon: '',
+        containerId: board.boardId,
+        containerKind: 'board',
+      },
+    ]);
+    await settle();
+
+    // Asking again must NOT return the stale purged title; it must issue a fresh resolve.
+    resolveSpy.mockResolvedValueOnce([]);
+    expect(titles.of(card.id)).toBeUndefined();
+    await settle();
+    expect(resolveSpy).toHaveBeenCalledTimes(2);
+
+    // Same guarantee across `titles.close()`.
+    const secondCard = board.realCards[1] ?? card;
+    let resolveBeforeClose: (blocks: LinkedBlock[]) => void = () => undefined;
+    resolveSpy.mockImplementationOnce(
+      () =>
+        new Promise<LinkedBlock[]>((resolve) => {
+          resolveBeforeClose = resolve;
+        }),
+    );
+    expect(titles.of(secondCard.id)).toBeUndefined();
+    await Promise.resolve();
+    expect(resolveSpy).toHaveBeenCalledTimes(3);
+
+    titles.close();
+    resolveBeforeClose([
+      {
+        id: secondCard.id,
+        kind: 'card',
+        title: 'Stale Closed Secret',
+        icon: '',
+        containerId: board.boardId,
+        containerKind: 'board',
+      },
+    ]);
+    await settle();
+
+    resolveSpy.mockResolvedValueOnce([]);
+    expect(titles.of(secondCard.id)).toBeUndefined();
+    await settle();
+    expect(resolveSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it('prunes ReferenceTitles, EmbeddedBoards, and Transfers on pruneWorkspaces and pruneContainers, and cleans up on close (S3, S4)', async () => {
+    const made = await openFirstBoard(setup(await loadTemplates()));
+    const { workspace, board } = made;
+    const wsId = workspace.info?.id ?? '';
+    const card = board.realCards[0];
+    if (!card || !workspace.me) throw new Error('missing seed card or user');
+
+    const held = embeddedBoards(workspace).hold(board.boardId);
+    for (let i = 0; i < 20 && held.store.status !== 'ready'; i += 1) await settle();
+    const titles = referenceTitles(workspace);
+    expect(await titles.seen(card.id)).toBe(true);
+    expect(titles.of(card.id)?.title).toBe(card.title);
+
+    // Container disappearance during workspace re-entry (`pruneContainers` wiring) prunes EmbeddedBoards and ReferenceTitles.
+    vi.spyOn(workspace.backend, 'boards').mockResolvedValueOnce([]);
+    await workspace.enter(wsId, true);
+    expect(held.store.isClosed()).toBe(true);
+    expect(titles.of(card.id)).toBeNull();
+
+    // Re-seed embedded board, title, upload, membership, and manual time-zone choice, then pruneWorkspaces.
+    const heldAgain = embeddedBoards(workspace).hold(board.boardId);
+    for (let i = 0; i < 20 && heldAgain.store.status !== 'ready'; i += 1) await settle();
+    titles.evictWorkspace(wsId);
+    expect(await titles.seen(card.id)).toBe(true);
+    expect(titles.of(card.id)?.title).toBe(card.title);
+
+    let prunedSignal: AbortSignal | undefined;
+    let rejectPruned: (error: unknown) => void = () => undefined;
+    const prunedUpload = workspace.transfers.upload({
+      file: new File(['abc'], 'pruned.txt'),
+      send: ({ signal }) => {
+        prunedSignal = signal;
+        return new Promise<string>((_resolve, reject) => {
+          rejectPruned = reject;
+        });
+      },
+    });
+
+    workspace.workspaces = workspace.workspaces.map((one) =>
+      one.id === wsId ? { ...one, ssoRequired: true, orgId: 'org-locked' } : one,
+    );
+    workspace.pruneWorkspaces();
+
+    expect(prunedSignal?.aborted).toBe(true);
+    expect(workspace.transfers.list).toEqual([]);
+    expect(heldAgain.store.isClosed()).toBe(true);
+    const resolveAfterPrune = vi
+      .spyOn(workspace.backend.references, 'resolve')
+      .mockResolvedValueOnce([]);
+    expect(titles.of(card.id)).toBeUndefined();
+    await settle();
+    expect(resolveAfterPrune).toHaveBeenCalledTimes(1);
+    rejectPruned(new BackendError(0, { detail: 'aborted' }));
+    await prunedUpload.done;
+
+    // `workspace.close()` clears transfers, ReferenceTitles, memberships, and time-zone-sync state.
+    noteMembership(workspace, board.boardId, [
+      { containerId: board.boardId, userId: workspace.me.id, role: 'editor', synthetic: false },
+    ]);
+    expect(readerOf(workspace).memberOf.has(board.boardId)).toBe(true);
+    await chooseTimeZone(workspace, 'Europe/Oslo');
+    expect(followsDeviceTimeZone(workspace)).toBe(false);
+
+    let closedSignal: AbortSignal | undefined;
+    let rejectClosed: (error: unknown) => void = () => undefined;
+    const closedUpload = workspace.transfers.upload({
+      file: new File(['xyz'], 'closing.txt'),
+      send: ({ signal }) => {
+        closedSignal = signal;
+        return new Promise<string>((_resolve, reject) => {
+          rejectClosed = reject;
+        });
+      },
+    });
+
+    workspace.close();
+    expect(closedSignal?.aborted).toBe(true);
+    expect(workspace.transfers.list).toEqual([]);
+    expect(readerOf(workspace).memberOf.size).toBe(0);
+    workspace.settings = { ...workspace.settings, timeZone: 'auto' };
+    expect(followsDeviceTimeZone(workspace)).toBe(true);
+    rejectClosed(new BackendError(0, { detail: 'aborted' }));
+    await closedUpload.done;
+  });
+
+  it('clears cached TodayHubStore diaries on 401/403 access refusal while keeping them on transient 500 (S1)', async () => {
+    const made = await openFirstBoard(setup(await loadTemplates()));
+    const { workspace } = made;
+    const own = workspace.workspaces.find(isOwnSpace);
+    if (!own || !workspace.backend.diary)
+      throw new Error('missing personal space or diary backend');
+
+    await workspace.enter(own.id);
+    const createdDiary = await newDiary(workspace, 'Morning Pages');
+    if (!createdDiary) throw new Error('failed to create diary');
+    // Switch to shared workspace so TodayHubStore reads diaries via `diary.diaries(own.id)`.
+    const shared = workspace.workspaces.find((ws) => !isOwnSpace(ws));
+    if (shared) await workspace.enter(shared.id);
+
+    const hub = new TodayHubStore(workspace);
+    await hub.load();
+    expect(hub.diaries.map((d) => d.title)).toEqual(['Morning Pages']);
+
+    // Transient 500 preserves previously loaded diaries.
+    vi.spyOn(workspace.backend.diary, 'diaries').mockRejectedValueOnce(new BackendError(500));
+    await hub.load();
+    expect(hub.diaries.map((d) => d.title)).toEqual(['Morning Pages']);
+
+    // 401 `password_sign_in_required` clears diaries immediately and marks Personal Space locked.
+    vi.spyOn(workspace.backend.diary, 'diaries').mockRejectedValueOnce(
+      new BackendError(401, { reason: 'password_sign_in_required' }),
+    );
+    await hub.load();
+    expect(hub.diaries).toEqual([]);
+    expect(workspace.workspaces.find((ws) => ws.id === own.id)?.passwordRequired).toBe(true);
+    hub.close();
+  });
+
+  it('runs forgetUnscoped() and viewing.forget() when App transitions to signedOut on 401 (S4)', async () => {
+    const made = setup();
+    vi.spyOn(made.backend, 'me').mockRejectedValue(
+      new BackendError(401, { reason: 'unauthenticated' }),
+    );
+    vi.spyOn(backendModule, 'startBackend').mockResolvedValue({
+      backend: made.backend,
+      account: {
+        loginOptions: () =>
+          Promise.resolve({
+            registrationOpen: true,
+            mailEnabled: false,
+            emailVerification: false,
+            organizationRequired: false,
+          }),
+        legalLinks: () => Promise.resolve({}),
+      } as unknown as Account,
+      hangul: () => Promise.resolve(true),
+    });
+
+    vi.spyOn(viewerChunk, 'load').mockResolvedValue(true);
+    await viewing.open(
+      {
+        name: 'session-file.pdf',
+        size: 16,
+        read: () => Promise.resolve(new Blob(['%PDF-1.4'])),
+      },
+      () => null,
+    );
+    keepDraft('user-1:card-9', 'Confidential draft');
+    noteCopyOut('org-9', false, 'refused');
+    askToWriteToday('diary-9', Date.now());
+
+    render(App, { router: new Router('') });
+
+    await waitFor(() => {
+      expect(draftOf('user-1:card-9')).toBe('');
+      expect(viewing.file).toBeUndefined();
+    });
+    expect(keepsCopiesIn('org-9')).toBe(false);
+    expect(takeWriteToday('diary-9', Date.now())).toBe(false);
   });
 });

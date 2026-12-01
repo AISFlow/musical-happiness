@@ -188,8 +188,8 @@
         const added = attach(event.currentTarget.files);
         event.currentTarget.value = '';
         if (hadFocus && added) {
-          focusSelf = true;
-          onExpandWithFocus?.();
+          if (onExpandWithFocus) onExpandWithFocus();
+          else focusSelf = true;
         }
       }}
     />
