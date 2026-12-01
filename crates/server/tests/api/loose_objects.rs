@@ -690,3 +690,88 @@ async fn the_metrics_count_the_list_and_the_failing_removals() {
     assert_eq!(counted(&body), (Some(0.0), Some(0.0)), "{body}");
     ts.teardown().await;
 }
+
+/// A copy of a board to a workspace (`copy-to-workspace`) copies its files before it
+/// makes anything; one that fails at its second file makes nothing and leaves none of
+/// what it wrote: the first copy is removed at once, and the mark of the one that
+/// failed goes with the doomed objects.
+#[tokio::test]
+async fn a_copy_to_a_workspace_that_fails_at_a_file_leaves_none_of_its_files() {
+    use futures_util::TryStreamExt as _;
+
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let card: serde_json::Value = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &serde_json::json!({"title": "with files"}),
+        )
+        .await
+        .created_json();
+    let card_id = card["id"].as_str().expect("a card");
+    for (name, data) in [("one.txt", b"the first"), ("two.txt", b"the other")] {
+        let file_id = uploaded_id(&upload(&ts.client, &board.id, name, data).await);
+        ts.client
+            .post(
+                &format!("{TEST_WS}/boards/{}/cards/{card_id}/attachments", board.id),
+                &serde_json::json!({"fileId": file_id}),
+            )
+            .await
+            .check_created();
+    }
+    let boards = async || {
+        ts.client
+            .get(&format!("{TEST_WS}/boards"))
+            .await
+            .ok_json::<Vec<serde_json::Value>>()
+            .len()
+    };
+    let stored = async || {
+        let listed: Vec<fvoci_server::storage::StoredObject> = ts
+            .app
+            .files()
+            .list()
+            .try_collect()
+            .await
+            .expect("the storage is listed");
+        let mut paths: Vec<String> = listed.into_iter().map(|object| object.path).collect();
+        paths.sort();
+        paths
+    };
+    let (boards_before, stored_before) = (boards().await, stored().await);
+    assert_eq!(stored_before.len(), 2, "{stored_before:?}");
+    assert_eq!(all_listed(&ts).await, [], "nothing is listed before");
+
+    ts.app
+        .files()
+        .faults()
+        .expect("a test's storage takes faults")
+        .fail_after(FaultyOp::Copy, 1, 1);
+    let failed = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/containers/{}/copy-to-workspace", board.id),
+            &serde_json::json!({"targetWorkspaceId": TEST_WORKSPACE_ID}),
+        )
+        .await;
+    failed.check_status(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(boards().await, boards_before, "no copy is made");
+    assert_eq!(
+        stored().await,
+        stored_before,
+        "the first copy is removed at once"
+    );
+    let listed = all_listed(&ts).await;
+    assert_eq!(
+        paths_of(&listed, LooseState::Doomed).len(),
+        1,
+        "the mark of the copy that failed is doomed: {listed:?}"
+    );
+    remove_doomed(&ts, now_millis() + 2 * 60 * 60 * 1000).await;
+    assert_eq!(all_listed(&ts).await, [], "nothing is left listed");
+    assert_eq!(stored().await, stored_before, "nor stored");
+    ts.teardown().await;
+}
