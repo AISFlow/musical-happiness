@@ -36,7 +36,9 @@
     HOUR_HEIGHT_PX,
     HOURS_PER_DAY,
     INITIAL_SCROLL_HOUR,
+    MIN_VISUAL_MINUTES,
     minuteFromOffsetY,
+    minutesToPx,
     nowPosition,
     slotRangeFromClick,
     type TimeGridLayout,
@@ -200,7 +202,7 @@
 
   <div
     data-testid="timegrid-scroll"
-    class="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pb-(--safe-bottom)"
+    class="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pb-[calc(var(--fab-room,0px)+var(--safe-bottom))]"
     {@attach attachScroll}
   >
     <!-- Sticky day headers + all-day strip stay pixel-aligned with the scrolling columns. -->
@@ -412,8 +414,10 @@
                     : undefined}
                   aria-hidden={preview.kind !== 'create' ? 'true' : undefined}
                   class="pointer-events-none absolute inset-x-1 z-20 flex flex-col overflow-hidden rounded-sm border border-primary/70 bg-primary/15 px-1.5 py-0.5 text-xs text-foreground shadow-sm"
-                  style:top="{preview.startMin}px"
-                  style:height="{Math.max(15, preview.endMin - preview.startMin)}px"
+                  style:top="{minutesToPx(preview.startMin)}px"
+                  style:height="{minutesToPx(
+                    Math.max(MIN_VISUAL_MINUTES, preview.endMin - preview.startMin),
+                  )}px"
                 >
                   <span class="truncate font-medium">{previewTitle(preview)}</span>
                   <span class="truncate text-[0.6875rem] text-muted-foreground tabular-nums">
@@ -428,7 +432,7 @@
                   data-minute={nowPos.minute}
                   aria-label={m.calendar_timegrid_now({ time: nowLabel })}
                   class="pointer-events-none absolute inset-x-0 z-20 flex items-center"
-                  style:top="{nowPos.minute}px"
+                  style:top="{minutesToPx(nowPos.minute)}px"
                 >
                   <span class="-ml-1 size-2 shrink-0 rounded-full bg-destructive"></span>
                   <span class="h-0.5 flex-1 bg-destructive"></span>

@@ -1,81 +1,52 @@
 /**
- * Pure time-grid layout, DST-safe wall-clock arithmetic, overlap column
- * packing, and drag/resize/slot-creation calculations for the day and week
- * time-grid calendar modes.
+ * Pure time-grid layout, overlap column packing, all-day lane placement, and
+ * current-time indicator coordinates for the day and week time-grid calendar
+ * modes.
  *
  * Nothing here reads the device clock or time zone: the reader's IANA time
  * zone is always an explicit parameter, so identical inputs produce identical
  * coordinates under UTC, Asia/Seoul, America/New_York, and Pacific/Kiritimati.
  */
 import { compareSpans, type Segment, type Span } from '$lib/logic/calendar.ts';
-import { instantOfWallTime, wallTimeOf } from '$lib/logic/date-entry.ts';
-import {
-  addDays,
-  daysBetween,
-  endOfDay,
-  startOfDay,
-  type CalendarDate,
-  type DateValue,
-} from '$lib/logic/dates.ts';
+import { wallTimeOf } from '$lib/logic/date-entry.ts';
+import { daysBetween, endOfDay, startOfDay, type CalendarDate } from '$lib/logic/dates.ts';
 import { cardProperty, parseDateValue, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
 
-export const HOURS_PER_DAY = 24;
-export const MINUTES_PER_DAY = HOURS_PER_DAY * 60;
-export const HOUR_HEIGHT_PX = 60;
-export const GRID_HEIGHT_PX = HOURS_PER_DAY * HOUR_HEIGHT_PX;
-/** Initial scroll anchor: 08:00 on the 00:00–24:00 grid. */
-export const INITIAL_SCROLL_HOUR = 8;
-/** Default timed block duration when a card carries `from` without `to` (1 hour). */
-export const DEFAULT_DURATION_MINUTES = 60;
-export const DEFAULT_DURATION_MS = DEFAULT_DURATION_MINUTES * 60_000;
-/** Drag/resize snapping interval in minutes. */
-export const SNAP_MINUTES = 15;
-/** Single-click slot snapping interval in minutes. */
-export const CLICK_SNAP_MINUTES = 30;
-/** Minimum duration for a resized or dragged timed block in minutes. */
-export const MIN_DURATION_MINUTES = 15;
-/** Minimum visual span in minutes when a repeated DST hour collapses wall-clock difference. */
-const MIN_VISUAL_MINUTES = 15;
+import {
+  DEFAULT_DURATION_MS,
+  MIN_VISUAL_MINUTES,
+  MINUTES_PER_DAY,
+  clipTimedToDay,
+  type TimedBlock,
+  type TimedSegmentInput,
+} from './time-grid-ops.ts';
 
-/** One timed card segment placed on a single visible day column. */
-export interface TimedBlock {
-  id: string;
-  date: CalendarDate;
-  /** Wall-clock start minute within `date` (`0`..`1439`). */
-  startMin: number;
-  /** Wall-clock end minute within `date` (`1`..`1440`, always `> startMin`). */
-  endMin: number;
-  /** Underlying start instant of the card. */
-  startInstant: number;
-  /** Effective end instant (`to`, or `from + 1h` when `to` is absent). */
-  endInstant: number;
-  /** Whether the stored value explicitly has a `to` instant. */
-  hasExplicitEnd: boolean;
-  /** Card began before `date` (00:00). */
-  continuesBefore: boolean;
-  /** Card continues past `date` (24:00). */
-  continuesAfter: boolean;
-  /** 0-based overlap column within its connected cluster. */
-  column: number;
-  /** How many contiguous overlap columns this block spans (`>= 1`). */
-  colSpan: number;
-  /** Total overlap columns in its connected cluster (`>= 1`). */
-  columnCount: number;
-}
-
-/** Input segment before overlap column packing. */
-export interface TimedSegmentInput {
-  id: string;
-  date: CalendarDate;
-  startMin: number;
-  endMin: number;
-  startInstant: number;
-  endInstant: number;
-  hasExplicitEnd: boolean;
-  continuesBefore: boolean;
-  continuesAfter: boolean;
-  order: number;
-}
+export {
+  CLICK_SNAP_MINUTES,
+  DEFAULT_DURATION_MINUTES,
+  DEFAULT_DURATION_MS,
+  GRID_HEIGHT_PX,
+  HOUR_HEIGHT_PX,
+  HOURS_PER_DAY,
+  INITIAL_SCROLL_HOUR,
+  MIN_DURATION_MINUTES,
+  MIN_VISUAL_MINUTES,
+  MINUTES_PER_DAY,
+  SNAP_MINUTES,
+  clipTimedToDay,
+  instantAtMinute,
+  minuteFromOffsetY,
+  minutesToPx,
+  movedTimeValue,
+  projectMovedBlock,
+  resizedTimeValue,
+  slotRangeFromClick,
+  slotRangeFromDrag,
+  snapMinute,
+  type MovedBlockProjection,
+  type TimedBlock,
+  type TimedSegmentInput,
+} from './time-grid-ops.ts';
 
 /** Partitioned layout of cards across the visible columns of a time grid. */
 export interface TimeGridLayout {
@@ -93,31 +64,6 @@ export interface NowPosition {
   date: CalendarDate;
   /** Wall-clock minute of day (`0`..`1439`). */
   minute: number;
-}
-
-/**
- * Converts `(date, minuteOfDay)` in `timeZone` to an epoch millisecond instant.
- * `minuteOfDay === 1440` represents midnight at the start of the next day.
- */
-export function instantAtMinute(date: CalendarDate, minuteOfDay: number, timeZone: string): number {
-  const clamped = Math.max(0, Math.min(MINUTES_PER_DAY, Math.round(minuteOfDay)));
-  if (clamped >= MINUTES_PER_DAY) return startOfDay(addDays(date, 1), timeZone);
-  return instantOfWallTime(
-    { date, hour: Math.floor(clamped / 60), minute: clamped % 60 },
-    timeZone,
-  );
-}
-
-/** Clamps and rounds a minute value to the nearest multiple of `step`. */
-export function snapMinute(rawMinute: number, step: number = SNAP_MINUTES): number {
-  const rounded = Math.round(rawMinute / step) * step;
-  return Math.max(0, Math.min(MINUTES_PER_DAY, rounded));
-}
-
-/** Converts a vertical pixel offset inside the 24-hour grid into raw minutes (`0`..`1440`). */
-export function minuteFromOffsetY(offsetY: number, gridHeight: number): number {
-  if (gridHeight <= 0 || !Number.isFinite(offsetY)) return 0;
-  return Math.max(0, Math.min(MINUTES_PER_DAY, (offsetY / gridHeight) * MINUTES_PER_DAY));
 }
 
 /** Current-time indicator coordinates if `nowMs` falls on one of the displayed `days`. */
@@ -166,37 +112,45 @@ export function layAllDay(days: readonly CalendarDate[], spans: readonly Span[])
   });
 }
 
+/** Rendered bottom extent of a block in minutes, accounting for `MIN_VISUAL_MINUTES`. */
+function visualEnd(item: Pick<TimedSegmentInput, 'startMin' | 'endMin'>): number {
+  return Math.min(MINUTES_PER_DAY, Math.max(item.endMin, item.startMin + MIN_VISUAL_MINUTES));
+}
+
 /**
  * Packs a single day's timed segments into non-overlapping columns.
  *
  * Connected overlap clusters are solved independently so an isolated event
- * occupies 100% width (`columnCount: 1`). Within each cluster, blocks take the
- * leftmost free column and then expand rightward across any adjacent columns
- * that hold no time-overlapping block.
+ * occupies 100% width (`columnCount: 1`). Collision packing uses `visualEnd` so
+ * rendered boxes (minimum `MIN_VISUAL_MINUTES`) never visually cover adjacent
+ * blocks or resize handles. Within each cluster, blocks take the leftmost free
+ * column and then expand rightward across any adjacent columns that hold no
+ * overlapping block.
  */
 export function layoutDayBlocks(inputs: readonly TimedSegmentInput[]): TimedBlock[] {
   if (inputs.length === 0) return [];
   const sorted = [...inputs].sort(
     (a, b) =>
       a.startMin - b.startMin ||
-      b.endMin - b.startMin - (a.endMin - a.startMin) ||
+      visualEnd(b) - b.startMin - (visualEnd(a) - a.startMin) ||
       a.startInstant - b.startInstant ||
       a.order - b.order ||
       a.id.localeCompare(b.id),
   );
 
-  // Partition into connected overlap clusters.
+  // Partition into connected overlap clusters using rendered visual extents.
   const clusters: TimedSegmentInput[][] = [];
   let current: TimedSegmentInput[] = [];
   let clusterEnd = -1;
   for (const item of sorted) {
+    const end = visualEnd(item);
     if (current.length > 0 && item.startMin >= clusterEnd) {
       clusters.push(current);
       current = [];
       clusterEnd = -1;
     }
     current.push(item);
-    clusterEnd = Math.max(clusterEnd, item.endMin);
+    clusterEnd = Math.max(clusterEnd, end);
   }
   if (current.length > 0) clusters.push(current);
 
@@ -207,13 +161,14 @@ export function layoutDayBlocks(inputs: readonly TimedSegmentInput[]): TimedBloc
     const placed: { item: TimedSegmentInput; column: number }[] = [];
 
     for (const item of cluster) {
-      let col = colEnds.findIndex((end) => end <= item.startMin);
+      const end = visualEnd(item);
+      let col = colEnds.findIndex((colEnd) => colEnd <= item.startMin);
       if (col === -1) {
         col = colEnds.length;
-        colEnds.push(item.endMin);
+        colEnds.push(end);
         byColumn.push([]);
       } else {
-        colEnds[col] = item.endMin;
+        colEnds[col] = end;
       }
       byColumn[col]?.push(item);
       placed.push({ item, column: col });
@@ -221,10 +176,11 @@ export function layoutDayBlocks(inputs: readonly TimedSegmentInput[]): TimedBloc
 
     const columnCount = colEnds.length;
     for (const { item, column } of placed) {
+      const itemEnd = visualEnd(item);
       let colSpan = 1;
       for (let next = column + 1; next < columnCount; next += 1) {
         const blocked = byColumn[next]?.some(
-          (other) => other.startMin < item.endMin && other.endMin > item.startMin,
+          (other) => other.startMin < itemEnd && visualEnd(other) > item.startMin,
         );
         if (blocked) break;
         colSpan += 1;
@@ -248,61 +204,36 @@ export function layoutDayBlocks(inputs: readonly TimedSegmentInput[]): TimedBloc
   return result;
 }
 
-/** Projects one timed interval `[startInstant, endInstant)` onto a specific day's wall-clock minutes. */
-function clipTimedToDay(
-  id: string,
-  date: CalendarDate,
-  dayStart: number,
-  dayEnd: number,
-  startInstant: number,
-  endInstant: number,
-  hasExplicitEnd: boolean,
-  order: number,
+/**
+ * Actual clipped wall-clock endpoint minutes (`0`..`1440`) for formatting a
+ * block's visible and ARIA time range. Unlike `TimedBlock.endMin` (which may be
+ * padded for visual box height across a repeated DST hour), this always reflects
+ * the actual clipped `startInstant`/`endInstant` in `timeZone`.
+ */
+export function blockLabelMinutes(
+  block: Pick<
+    TimedBlock,
+    'date' | 'startInstant' | 'endInstant' | 'continuesBefore' | 'continuesAfter'
+  >,
   timeZone: string,
-): TimedSegmentInput | undefined {
-  if (startInstant >= dayEnd || endInstant <= dayStart) return undefined;
-  const continuesBefore = startInstant < dayStart;
-  const continuesAfter = endInstant > dayEnd;
-
+): { startMin: number; endMin: number } {
   let startMin: number;
-  if (continuesBefore) {
+  if (block.continuesBefore) {
     startMin = 0;
   } else {
-    const wall = wallTimeOf(startInstant, timeZone);
-    startMin = wall.date === date ? wall.hour * 60 + wall.minute : 0;
+    const wall = wallTimeOf(block.startInstant, timeZone);
+    startMin = wall.date === block.date ? wall.hour * 60 + wall.minute : 0;
   }
 
   let endMin: number;
-  if (continuesAfter || endInstant === dayEnd) {
+  if (block.continuesAfter) {
     endMin = MINUTES_PER_DAY;
   } else {
-    const wall = wallTimeOf(endInstant, timeZone);
-    endMin = wall.date === date ? wall.hour * 60 + wall.minute : MINUTES_PER_DAY;
+    const wall = wallTimeOf(block.endInstant, timeZone);
+    endMin = wall.date === block.date ? wall.hour * 60 + wall.minute : MINUTES_PER_DAY;
   }
 
-  // Across a fall-back repeated hour (e.g. 01:30 EDT -> 01:30 EST), wall-clock
-  // endMin can be <= startMin even though endInstant > startInstant.
-  if (endMin <= startMin) {
-    const realMinutes = Math.max(
-      MIN_VISUAL_MINUTES,
-      Math.round((endInstant - startInstant) / 60_000),
-    );
-    endMin = Math.min(MINUTES_PER_DAY, startMin + realMinutes);
-    if (endMin <= startMin) startMin = Math.max(0, endMin - 1);
-  }
-
-  return {
-    id,
-    date,
-    startMin,
-    endMin,
-    startInstant,
-    endInstant,
-    hasExplicitEnd,
-    continuesBefore,
-    continuesAfter,
-    order,
-  };
+  return { startMin, endMin };
 }
 
 /**
@@ -367,104 +298,4 @@ export function buildTimeGridLayout(
     byDay.set(day, layoutDayBlocks(byDayInputs.get(day) ?? []));
   }
   return { allDay, allDayLanes, byDay };
-}
-
-/** Guarantees a timed `DateValue` has `to > from` even across a DST spring-forward gap. */
-function timedRangeValue(
-  date: CalendarDate,
-  startMin: number,
-  endMin: number,
-  timeZone: string,
-  minMinutes: number,
-): DateValue {
-  const from = instantAtMinute(date, startMin, timeZone);
-  const candidateTo = instantAtMinute(date, endMin, timeZone);
-  const fallbackMs = Math.max(minMinutes, endMin - startMin) * 60_000;
-  const to = candidateTo > from ? candidateTo : from + fallbackMs;
-  return { from: { instant: from }, to: { instant: to } };
-}
-
-/** Computes a snapped 1-hour timed range for clicking an empty time slot. */
-export function slotRangeFromClick(
-  date: CalendarDate,
-  clickMin: number,
-  timeZone: string,
-  snap: number = CLICK_SNAP_MINUTES,
-): { startMin: number; endMin: number; value: DateValue } {
-  const clamped = Math.max(0, Math.min(MINUTES_PER_DAY - 1, clickMin));
-  const rawStart = Math.floor(clamped / snap) * snap;
-  const startMin = Math.min(MINUTES_PER_DAY - snap, rawStart);
-  const endMin = Math.min(MINUTES_PER_DAY, startMin + DEFAULT_DURATION_MINUTES);
-  return { startMin, endMin, value: timedRangeValue(date, startMin, endMin, timeZone, snap) };
-}
-
-/** Computes a snapped `from`~`to` timed range from dragging vertically in a day column. */
-export function slotRangeFromDrag(
-  date: CalendarDate,
-  anchorMin: number,
-  currentMin: number,
-  timeZone: string,
-  snap: number = SNAP_MINUTES,
-): { startMin: number; endMin: number; value: DateValue } {
-  const anchorSlot = Math.max(
-    0,
-    Math.min(MINUTES_PER_DAY - snap, Math.floor(anchorMin / snap) * snap),
-  );
-  let startMin: number;
-  let endMin: number;
-  if (currentMin >= anchorSlot) {
-    startMin = anchorSlot;
-    const ceiled = Math.ceil(currentMin / snap) * snap;
-    endMin = Math.min(MINUTES_PER_DAY, Math.max(startMin + snap, ceiled));
-  } else {
-    startMin = Math.max(0, Math.floor(currentMin / snap) * snap);
-    endMin = Math.min(MINUTES_PER_DAY, anchorSlot + snap);
-  }
-  return { startMin, endMin, value: timedRangeValue(date, startMin, endMin, timeZone, snap) };
-}
-
-/**
- * Moves a card's value to start on `targetDay` at `targetStartMin` (wall-clock
- * minutes in `timeZone`), preserving its real duration in milliseconds when it
- * already carries `to`. Moving an all-day or empty card onto the time grid
- * converts it to a 1-hour timed block.
- */
-export function movedTimeValue(
-  value: DateValue,
-  targetDay: CalendarDate,
-  targetStartMin: number,
-  timeZone: string,
-): DateValue {
-  const clampedStart = Math.max(
-    0,
-    Math.min(MINUTES_PER_DAY - MIN_DURATION_MINUTES, targetStartMin),
-  );
-  const from = instantAtMinute(targetDay, clampedStart, timeZone);
-  if (value.from?.instant === undefined) {
-    return { from: { instant: from }, to: { instant: from + DEFAULT_DURATION_MS } };
-  }
-  if (value.to?.instant === undefined || value.to.instant <= value.from.instant) {
-    return { from: { instant: from } };
-  }
-  const durationMs = value.to.instant - value.from.instant;
-  return { from: { instant: from }, to: { instant: from + durationMs } };
-}
-
-/**
- * Resizes the end of a timed card to `(endDay, targetEndMin)` in `timeZone`,
- * enforcing a minimum duration of `minMinutes` so `to` is strictly after `from`.
- */
-export function resizedTimeValue(
-  value: DateValue,
-  endDay: CalendarDate,
-  targetEndMin: number,
-  timeZone: string,
-  minMinutes: number = MIN_DURATION_MINUTES,
-): DateValue {
-  const from = value.from?.instant;
-  if (from === undefined) return value;
-  const clampedEnd = Math.max(minMinutes, Math.min(MINUTES_PER_DAY, targetEndMin));
-  const candidate = instantAtMinute(endDay, clampedEnd, timeZone);
-  const to = Math.max(from + minMinutes * 60_000, candidate);
-  return { from: { instant: from }, to: { instant: to } };
 }

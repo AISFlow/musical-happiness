@@ -4,6 +4,7 @@
  * that one undo takes it back (`BoardStore.setCardProperty`).
  */
 import { movedValue, resizedValue, type BarGrip, type ValueEnd } from '$lib/logic/calendar.ts';
+import { withoutTime } from '$lib/logic/date-entry.ts';
 import type { CalendarDate, DateValue } from '$lib/logic/dates.ts';
 import {
   cardProperty,
@@ -120,5 +121,18 @@ export function resizeCardTime(
 ): Promise<boolean> {
   return writeDate(board, card, template, (value) =>
     resizedTimeValue(value, day, endMin, timeZone),
+  );
+}
+
+/** Converts a timed card to all-day starting on `day`, keeping its day span in one undoable write. */
+export function moveCardToAllDay(
+  board: BoardStore,
+  card: Card,
+  template: PropertyTemplate,
+  day: CalendarDate,
+  timeZone: string,
+): Promise<boolean> {
+  return writeDate(board, card, template, (value) =>
+    withoutTime(movedValue(value, day, timeZone), timeZone),
   );
 }

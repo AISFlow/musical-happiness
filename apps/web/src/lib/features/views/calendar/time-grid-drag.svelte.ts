@@ -1,6 +1,8 @@
 /**
  * Pointer drag controller for the calendar time grid:
- * - dragging a timed block across days and times (15-min snap, preserving grab offset),
+ * - dragging a timed block (first or continuation segment) across days and
+ *   times (15-min snap, preserving grab offset and full duration preview) or up
+ *   onto the all-day strip (`withoutTime(movedValue(...))`),
  * - dragging a timed block's bottom handle to resize duration (15-min snap, min 15 min),
  * - dragging across an empty day column to create a new timed card (`from`~`to`, 15-min snap),
  * - dragging an undated card from the undated panel onto a time slot or all-day cell,
@@ -11,38 +13,31 @@
  * creating a default-duration slot), while touch waits for long-press so vertical
  * swipes scroll the 00:00–24:00 grid cleanly.
  */
-import { pointerDrag, type PointerDragSession } from '$lib/drag/pointer-drag.ts';
+import {
+  pointerDrag,
+  type PointerDragHandle,
+  type PointerDragSession,
+} from '$lib/drag/pointer-drag.ts';
 import { draggedDays, type BarGrip } from '$lib/logic/calendar.ts';
 import { daysBetween, type CalendarDate, type DateValue } from '$lib/logic/dates.ts';
 import type { Days } from '$lib/logic/dependencies.ts';
 import type { Point } from '$lib/logic/drop-target.ts';
 
+import { allDayAt, barGripAt, columnAt, defaultSlotAt, minuteInColumn } from './time-grid-hit.ts';
 import {
-  DEFAULT_DURATION_MINUTES,
   MIN_DURATION_MINUTES,
   MINUTES_PER_DAY,
   SNAP_MINUTES,
-  minuteFromOffsetY,
+  projectMovedBlock,
   slotRangeFromDrag,
   snapMinute,
+  type MovedBlockProjection,
   type TimedBlock,
 } from './time-grid-layout.ts';
 
 export type TimeGridPreview =
-  | {
-      kind: 'move' | 'resize';
-      id: string;
-      date: CalendarDate;
-      startMin: number;
-      endMin: number;
-    }
-  | {
-      kind: 'create';
-      id?: undefined;
-      date: CalendarDate;
-      startMin: number;
-      endMin: number;
-    };
+  | { kind: 'move' | 'resize'; id: string; date: CalendarDate; startMin: number; endMin: number }
+  | { kind: 'create'; id?: undefined; date: CalendarDate; startMin: number; endMin: number };
 
 export interface AllDayPreview {
   id: string;
@@ -52,79 +47,25 @@ export interface AllDayPreview {
 
 export interface TimeGridDragSource {
   enabled: () => boolean;
+  templateId: () => string | undefined;
   timeZone: () => string;
   block: (cardId: string, date: CalendarDate) => TimedBlock | undefined;
   days: (cardId: string) => Days | undefined;
-  onMoveTime: (cardId: string, date: CalendarDate, startMin: number) => void;
-  onResizeTime: (cardId: string, date: CalendarDate, endMin: number) => void;
-  onCreateRange: (date: CalendarDate, value: DateValue) => void;
-  onDropAllDay: (cardId: string, grip: BarGrip, days: Days) => void;
-}
-
-/** Finds the time column element and date under a viewport point, unless occluded. */
-function columnAt(
-  root: HTMLElement,
-  point: Point,
-): { element: HTMLElement; date: CalendarDate } | undefined {
-  const hits = document.elementsFromPoint(point.x, point.y);
-  const top = hits[0];
-  if (
-    !top ||
-    !root.contains(top) ||
-    top.closest('[data-testid="undated-panel"], [data-testid="timegrid-sticky"]')
-  ) {
-    return undefined;
-  }
-  for (const hit of hits) {
-    const col = hit.closest<HTMLElement>('[data-time-column]');
-    const date = col?.dataset.timeColumn;
-    if (col && date !== undefined && root.contains(col)) {
-      return { element: col, date: date as CalendarDate };
-    }
-  }
-  return undefined;
-}
-
-/** Finds an all-day cell under a viewport point. */
-function allDayAt(root: HTMLElement, point: Point): CalendarDate | undefined {
-  const hits = document.elementsFromPoint(point.x, point.y);
-  const top = hits[0];
-  if (!top || !root.contains(top) || top.closest('[data-testid="undated-panel"]')) {
-    return undefined;
-  }
-  for (const hit of hits) {
-    const cell = hit.closest<HTMLElement>('[data-testid="timegrid-allday"] [data-day]');
-    const day = cell?.dataset.day;
-    if (day !== undefined && root.contains(cell)) return day as CalendarDate;
-  }
-  return undefined;
-}
-
-/** Raw minute of day at `point.y` inside `column`. */
-function minuteInColumn(column: HTMLElement, y: number): number {
-  const rect = column.getBoundingClientRect();
-  return minuteFromOffsetY(y - rect.top, rect.height);
-}
-
-/** Grip end (`start` or `end`) on an all-day bar, if the pointer is on one. */
-function barGripAt(bar: HTMLElement, point: Point): BarGrip | undefined {
-  for (const grip of bar.querySelectorAll<HTMLElement>('[data-grip]')) {
-    const box = grip.getBoundingClientRect();
-    if (point.x >= box.left && point.x <= box.right) {
-      return grip.dataset.grip === 'start' ? 'start' : 'end';
-    }
-  }
-  return undefined;
+  onMoveTime: (cardId: string, date: CalendarDate, startMin: number, templateId: string) => void;
+  onResizeTime: (cardId: string, date: CalendarDate, endMin: number, templateId: string) => void;
+  onConvertToAllDay: (cardId: string, day: CalendarDate, templateId: string) => void;
+  onCreateRange: (date: CalendarDate, value: DateValue, templateId: string) => void;
+  onDropAllDay: (cardId: string, grip: BarGrip, days: Days, templateId: string) => void;
 }
 
 export class TimeGridDrag {
   readonly #source: TimeGridDragSource;
   preview = $state.raw<TimeGridPreview | undefined>(undefined);
   allDayPreview = $state.raw<AllDayPreview | undefined>(undefined);
-  at = $state.raw<Point | undefined>(undefined);
-  /** True while dragging a card from the undated panel (fades the panel out of the way). */
-  fromUndated = $state(false);
+  /** True while any time-grid drag is in motion (fades the undated drawer out of the way). */
+  active = $state(false);
   #root: HTMLElement | undefined;
+  #handle: PointerDragHandle | undefined;
 
   constructor(source: TimeGridDragSource) {
     this.#source = source;
@@ -133,40 +74,60 @@ export class TimeGridDrag {
   readonly attach = (root: HTMLElement): (() => void) => {
     this.#root = root;
     const handle = pointerDrag(root, this.#press, { immediate: true, escapeCancels: true });
+    this.#handle = handle;
     return () => {
       handle.destroy();
+      this.#handle = undefined;
       this.#root = undefined;
     };
   };
 
+  /** Cancels any active drag (for example, when the view's date property changes mid-drag). */
+  cancel(): void {
+    this.#handle?.cancel();
+    this.#clear();
+  }
+
   #clear(): void {
     this.preview = undefined;
     this.allDayPreview = undefined;
-    this.at = undefined;
-    this.fromUndated = false;
+    this.active = false;
+  }
+
+  #stillValid(pinnedTemplateId: string): boolean {
+    return this.#source.enabled() && this.#source.templateId() === pinnedTemplateId;
+  }
+
+  #previewDefaultSlot(id: string, date: CalendarDate, column: HTMLElement, y: number): void {
+    const slot = defaultSlotAt(column, y);
+    this.allDayPreview = undefined;
+    this.preview = { kind: 'move', id, date, startMin: slot.startMin, endMin: slot.endMin };
   }
 
   readonly #press = (event: PointerEvent): PointerDragSession | undefined => {
     const root = this.#root;
-    if (!root || !this.#source.enabled()) return undefined;
+    const pinnedTemplateId = this.#source.templateId();
+    if (!root || !pinnedTemplateId || !this.#source.enabled()) return undefined;
     const target = event.target instanceof Element ? event.target : null;
     if (!target || target.closest('[data-card-menu], [data-new-card], [data-more]')) {
       return undefined;
     }
 
+    const showAtOnce = event.pointerType !== 'mouse';
+
     const resizeEl = target.closest<HTMLElement>('[data-time-resize]');
     if (resizeEl?.dataset.timeResize) {
-      return this.#resizeSession(root, resizeEl);
+      return this.#resizeSession(root, resizeEl, pinnedTemplateId, showAtOnce);
     }
 
     const blockEl = target.closest<HTMLElement>('[data-time-block]');
     if (blockEl?.dataset.timeBlock) {
-      return this.#moveBlockSession(root, blockEl, event.pointerType !== 'mouse');
+      return this.#moveBlockSession(root, blockEl, pinnedTemplateId, showAtOnce);
     }
 
     const undatedLine = target.closest<HTMLElement>('[data-testid="undated-list"] [data-card]');
     if (undatedLine?.dataset.card) {
-      return this.#undatedSession(root, undatedLine.dataset.card, event.pointerType !== 'mouse');
+      return this.#undatedSession(root, undatedLine.dataset.card, pinnedTemplateId, showAtOnce);
     }
 
     const allDayBar = target.closest<HTMLElement>('[data-testid="timegrid-allday"] [data-bar]');
@@ -176,7 +137,8 @@ export class TimeGridDrag {
         root,
         allDayBar.dataset.bar,
         barGripAt(allDayBar, point) ?? 'move',
-        event.pointerType !== 'mouse',
+        pinnedTemplateId,
+        showAtOnce,
       );
     }
 
@@ -185,14 +147,20 @@ export class TimeGridDrag {
       return this.#createSlotSession(
         column,
         column.dataset.timeColumn as CalendarDate,
-        event.pointerType !== 'mouse',
+        pinnedTemplateId,
+        showAtOnce,
       );
     }
 
     return undefined;
   };
 
-  #resizeSession(root: HTMLElement, handle: HTMLElement): PointerDragSession | undefined {
+  #resizeSession(
+    root: HTMLElement,
+    handle: HTMLElement,
+    pinnedTemplateId: string,
+    showAtOnce: boolean,
+  ): PointerDragSession | undefined {
     const id = handle.dataset.timeResize;
     const col = handle.closest<HTMLElement>('[data-time-column]');
     const date = col?.dataset.timeColumn as CalendarDate | undefined;
@@ -201,29 +169,38 @@ export class TimeGridDrag {
     if (!initial) return undefined;
 
     const update = (point: Point): void => {
+      if (!this.#stillValid(pinnedTemplateId)) {
+        this.#clear();
+        return;
+      }
+      this.active = true;
       const activeCol = root.querySelector<HTMLElement>(`[data-time-column="${date}"]`) ?? col;
-      const raw = minuteInColumn(activeCol, point.y);
-      const snapped = snapMinute(raw, SNAP_MINUTES);
+      const snapped = snapMinute(minuteInColumn(activeCol, point.y), SNAP_MINUTES);
       const endMin = Math.min(
         MINUTES_PER_DAY,
         Math.max(initial.startMin + MIN_DURATION_MINUTES, snapped),
       );
-      this.at = point;
       const prev = this.preview;
       if (prev?.kind === 'resize' && prev.id === id && prev.endMin === endMin) return;
       this.preview = { kind: 'resize', id, date, startMin: initial.startMin, endMin };
     };
 
     return {
-      start: () => undefined,
+      start: (point) => {
+        if (showAtOnce) update(point);
+      },
       move: update,
       drop: (point) => {
+        if (!this.#stillValid(pinnedTemplateId)) {
+          this.#clear();
+          return;
+        }
         update(point);
         const shown = this.preview;
         this.#clear();
         if (shown?.kind !== 'resize') return;
         if (shown.endMin === initial.endMin && initial.hasExplicitEnd) return;
-        this.#source.onResizeTime(id, date, shown.endMin);
+        this.#source.onResizeTime(id, date, shown.endMin, pinnedTemplateId);
       },
       cancel: () => {
         this.#clear();
@@ -231,9 +208,30 @@ export class TimeGridDrag {
     };
   }
 
+  #setMovePreview(id: string, next: MovedBlockProjection): void {
+    const prev = this.preview;
+    if (
+      prev?.kind === 'move' &&
+      prev.id === id &&
+      prev.date === next.previewDate &&
+      prev.startMin === next.previewStartMin &&
+      prev.endMin === next.previewEndMin
+    ) {
+      return;
+    }
+    this.preview = {
+      kind: 'move',
+      id,
+      date: next.previewDate,
+      startMin: next.previewStartMin,
+      endMin: next.previewEndMin,
+    };
+  }
+
   #moveBlockSession(
     root: HTMLElement,
     blockEl: HTMLElement,
+    pinnedTemplateId: string,
     showAtOnce: boolean,
   ): PointerDragSession | undefined {
     const id = blockEl.dataset.timeBlock;
@@ -242,51 +240,73 @@ export class TimeGridDrag {
     if (!id || !originCol || !originDate) return undefined;
     const initial = this.#source.block(id, originDate);
     if (!initial) return undefined;
+    const initialDays = this.#source.days(id);
 
-    const duration = Math.max(MIN_DURATION_MINUTES, initial.endMin - initial.startMin);
-    let grabOffsetMin = 0;
+    let originPointerMin = initial.startMin;
+    let projected: MovedBlockProjection | undefined;
 
     const update = (point: Point): void => {
+      if (!this.#stillValid(pinnedTemplateId)) {
+        projected = undefined;
+        this.#clear();
+        return;
+      }
+      this.active = true;
       const hit = columnAt(root, point);
-      this.at = point;
-      if (!hit) {
-        this.preview = undefined;
+      if (hit) {
+        this.allDayPreview = undefined;
+        projected = projectMovedBlock(
+          initial,
+          originPointerMin,
+          hit.date,
+          minuteInColumn(hit.element, point.y),
+          this.#source.timeZone(),
+          SNAP_MINUTES,
+        );
+        this.#setMovePreview(id, projected);
         return;
       }
-      const rawStart = minuteInColumn(hit.element, point.y) - grabOffsetMin;
-      const startMin = Math.max(
-        0,
-        Math.min(MINUTES_PER_DAY - MIN_DURATION_MINUTES, snapMinute(rawStart, SNAP_MINUTES)),
-      );
-      const endMin = Math.min(MINUTES_PER_DAY, startMin + duration);
-      const prev = this.preview;
-      if (
-        prev?.kind === 'move' &&
-        prev.id === id &&
-        prev.date === hit.date &&
-        prev.startMin === startMin
-      ) {
-        return;
-      }
-      this.preview = { kind: 'move', id, date: hit.date, startMin, endMin };
+      projected = undefined;
+      this.preview = undefined;
+      const day = allDayAt(root, point);
+      const days = day
+        ? initialDays
+          ? draggedDays(initialDays, 'move', daysBetween(originDate, day))
+          : { first: day, last: day }
+        : undefined;
+      this.allDayPreview = days ? { id, grip: 'move', days } : undefined;
     };
 
     return {
       start: (point) => {
-        const pointerMin = minuteInColumn(originCol, point.y);
-        grabOffsetMin = Math.max(0, Math.min(duration, pointerMin - initial.startMin));
+        originPointerMin = minuteInColumn(originCol, point.y);
         if (showAtOnce) update(point);
       },
       move: update,
       drop: (point) => {
+        if (!this.#stillValid(pinnedTemplateId)) {
+          projected = undefined;
+          this.#clear();
+          return;
+        }
         update(point);
-        const shown = this.preview;
+        const committed = projected;
+        const allDay = this.allDayPreview;
+        projected = undefined;
         this.#clear();
-        if (shown?.kind !== 'move') return;
-        if (shown.date === initial.date && shown.startMin === initial.startMin) return;
-        this.#source.onMoveTime(id, shown.date, shown.startMin);
+        if (committed && !committed.unchanged) {
+          this.#source.onMoveTime(
+            id,
+            committed.targetDate,
+            committed.targetStartMin,
+            pinnedTemplateId,
+          );
+        } else if (!committed && allDay) {
+          this.#source.onConvertToAllDay(id, allDay.days.first, pinnedTemplateId);
+        }
       },
       cancel: () => {
+        projected = undefined;
         this.#clear();
       },
     };
@@ -295,20 +315,24 @@ export class TimeGridDrag {
   #createSlotSession(
     column: HTMLElement,
     date: CalendarDate,
+    pinnedTemplateId: string,
     showAtOnce: boolean,
   ): PointerDragSession {
     let anchorMin = 0;
 
     const update = (point: Point): void => {
-      const currentMin = minuteInColumn(column, point.y);
+      if (!this.#stillValid(pinnedTemplateId)) {
+        this.#clear();
+        return;
+      }
+      this.active = true;
       const range = slotRangeFromDrag(
         date,
         anchorMin,
-        currentMin,
+        minuteInColumn(column, point.y),
         this.#source.timeZone(),
         SNAP_MINUTES,
       );
-      this.at = point;
       const prev = this.preview;
       if (
         prev?.kind === 'create' &&
@@ -328,16 +352,19 @@ export class TimeGridDrag {
       },
       move: update,
       drop: (point) => {
-        const currentMin = minuteInColumn(column, point.y);
+        if (!this.#stillValid(pinnedTemplateId)) {
+          this.#clear();
+          return;
+        }
         const range = slotRangeFromDrag(
           date,
           anchorMin,
-          currentMin,
+          minuteInColumn(column, point.y),
           this.#source.timeZone(),
           SNAP_MINUTES,
         );
         this.#clear();
-        this.#source.onCreateRange(date, range.value);
+        this.#source.onCreateRange(date, range.value, pinnedTemplateId);
       },
       cancel: () => {
         this.#clear();
@@ -345,28 +372,21 @@ export class TimeGridDrag {
     };
   }
 
-  #undatedSession(root: HTMLElement, id: string, showAtOnce: boolean): PointerDragSession {
+  #undatedSession(
+    root: HTMLElement,
+    id: string,
+    pinnedTemplateId: string,
+    showAtOnce: boolean,
+  ): PointerDragSession {
     const update = (point: Point): void => {
-      this.fromUndated = true;
-      this.at = point;
+      if (!this.#stillValid(pinnedTemplateId)) {
+        this.#clear();
+        return;
+      }
+      this.active = true;
       const hit = columnAt(root, point);
       if (hit) {
-        const raw = minuteInColumn(hit.element, point.y);
-        const startMin = Math.max(
-          0,
-          Math.min(
-            MINUTES_PER_DAY - DEFAULT_DURATION_MINUTES,
-            Math.floor(raw / SNAP_MINUTES) * SNAP_MINUTES,
-          ),
-        );
-        this.allDayPreview = undefined;
-        this.preview = {
-          kind: 'move',
-          id,
-          date: hit.date,
-          startMin,
-          endMin: Math.min(MINUTES_PER_DAY, startMin + DEFAULT_DURATION_MINUTES),
-        };
+        this.#previewDefaultSlot(id, hit.date, hit.element, point.y);
         return;
       }
       const day = allDayAt(root, point);
@@ -380,14 +400,18 @@ export class TimeGridDrag {
       },
       move: update,
       drop: (point) => {
+        if (!this.#stillValid(pinnedTemplateId)) {
+          this.#clear();
+          return;
+        }
         update(point);
         const timed = this.preview;
         const allDay = this.allDayPreview;
         this.#clear();
         if (timed?.kind === 'move') {
-          this.#source.onMoveTime(id, timed.date, timed.startMin);
+          this.#source.onMoveTime(id, timed.date, timed.startMin, pinnedTemplateId);
         } else if (allDay) {
-          this.#source.onDropAllDay(id, 'move', allDay.days);
+          this.#source.onDropAllDay(id, 'move', allDay.days, pinnedTemplateId);
         }
       },
       cancel: () => {
@@ -400,6 +424,7 @@ export class TimeGridDrag {
     root: HTMLElement,
     id: string,
     grip: BarGrip,
+    pinnedTemplateId: string,
     showAtOnce: boolean,
   ): PointerDragSession | undefined {
     const initialDays = this.#source.days(id);
@@ -407,7 +432,11 @@ export class TimeGridDrag {
     let originDay: CalendarDate | undefined;
 
     const update = (point: Point): void => {
-      this.at = point;
+      if (!this.#stillValid(pinnedTemplateId)) {
+        this.#clear();
+        return;
+      }
+      this.active = true;
       const day = allDayAt(root, point);
       if (day && originDay) {
         this.preview = undefined;
@@ -418,27 +447,10 @@ export class TimeGridDrag {
         };
         return;
       }
-      if (grip === 'move') {
-        const hit = columnAt(root, point);
-        if (hit) {
-          const raw = minuteInColumn(hit.element, point.y);
-          const startMin = Math.max(
-            0,
-            Math.min(
-              MINUTES_PER_DAY - DEFAULT_DURATION_MINUTES,
-              Math.floor(raw / SNAP_MINUTES) * SNAP_MINUTES,
-            ),
-          );
-          this.allDayPreview = undefined;
-          this.preview = {
-            kind: 'move',
-            id,
-            date: hit.date,
-            startMin,
-            endMin: Math.min(MINUTES_PER_DAY, startMin + DEFAULT_DURATION_MINUTES),
-          };
-          return;
-        }
+      const hit = grip === 'move' ? columnAt(root, point) : undefined;
+      if (hit) {
+        this.#previewDefaultSlot(id, hit.date, hit.element, point.y);
+        return;
       }
       this.preview = undefined;
       this.allDayPreview = undefined;
@@ -451,17 +463,21 @@ export class TimeGridDrag {
       },
       move: update,
       drop: (point) => {
+        if (!this.#stillValid(pinnedTemplateId)) {
+          this.#clear();
+          return;
+        }
         update(point);
         const timed = this.preview;
         const allDay = this.allDayPreview;
         this.#clear();
         if (timed?.kind === 'move') {
-          this.#source.onMoveTime(id, timed.date, timed.startMin);
+          this.#source.onMoveTime(id, timed.date, timed.startMin, pinnedTemplateId);
         } else if (
           allDay &&
           (allDay.days.first !== initialDays.first || allDay.days.last !== initialDays.last)
         ) {
-          this.#source.onDropAllDay(id, grip, allDay.days);
+          this.#source.onDropAllDay(id, grip, allDay.days, pinnedTemplateId);
         }
       },
       cancel: () => {

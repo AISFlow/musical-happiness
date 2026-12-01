@@ -13,7 +13,13 @@
   import CardMenu from './CardMenu.svelte';
   import type { Placed } from './placed.ts';
   import { formatMinuteLabel } from './time-grid-format.ts';
-  import type { TimedBlock } from './time-grid-layout.ts';
+  import {
+    GRID_HEIGHT_PX,
+    MIN_VISUAL_MINUTES,
+    blockLabelMinutes,
+    minutesToPx,
+    type TimedBlock,
+  } from './time-grid-layout.ts';
 
   interface Props {
     card: Card;
@@ -51,14 +57,24 @@
   }
 
   const locale = $derived(placed.locale);
+  const timeZone = $derived(placed.regional.timeZone);
   const hourCycle = $derived(placed.regional.hourCycle);
-  const heightPx = $derived(Math.max(20, block.endMin - block.startMin));
+  const topPx = $derived(minutesToPx(block.startMin));
+  const heightPx = $derived(
+    Math.min(
+      GRID_HEIGHT_PX - topPx,
+      minutesToPx(Math.max(MIN_VISUAL_MINUTES, block.endMin - block.startMin)),
+    ),
+  );
   const compact = $derived(heightPx < 36);
+  const tight = $derived(heightPx <= 20);
+  const hasMenu = $derived(editable && onChangeDate !== undefined);
   const title = $derived(placed.title(card));
+  const labelMinutes = $derived(blockLabelMinutes(block, timeZone));
   const rangeText = $derived(
     m.calendar_timegrid_range({
-      start: formatMinuteLabel(block.startMin, locale, hourCycle),
-      end: formatMinuteLabel(block.endMin, locale, hourCycle),
+      start: formatMinuteLabel(labelMinutes.startMin, locale, hourCycle),
+      end: formatMinuteLabel(labelMinutes.endMin, locale, hourCycle),
     }),
   );
   const ariaLabel = $derived(
@@ -74,6 +90,15 @@
     }
     event.preventDefault();
     onopen(card.id);
+  }
+
+  /** Shift+F10 or the menu key opens the card's menu for keyboard users. */
+  function handleKeydown(event: KeyboardEvent): void {
+    if (!hasMenu) return;
+    const asked = event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
+    if (!asked) return;
+    event.preventDefault();
+    host?.querySelector<HTMLElement>('[data-card-menu]')?.click();
   }
 </script>
 
@@ -93,7 +118,7 @@
     block.continuesBefore && 'rounded-t-none border-t border-dashed border-t-primary/50',
     block.continuesAfter && 'rounded-b-none border-b border-dashed border-b-primary/50',
   ]}
-  style:top="{block.startMin}px"
+  style:top="{topPx}px"
   style:height="{heightPx}px"
   style:left="calc({(block.column / block.columnCount) * 100}% + 2px)"
   style:width="calc({(block.colSpan / block.columnCount) * 100}% - 4px)"
@@ -102,8 +127,13 @@
     <a
       {href}
       aria-label={ariaLabel}
-      class="flex h-full min-w-0 flex-1 flex-col overflow-hidden px-1.5 py-0.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      aria-keyshortcuts={hasMenu ? 'Shift+F10' : undefined}
+      class={[
+        'flex h-full min-w-0 flex-1 flex-col overflow-hidden px-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
+        tight ? 'justify-center py-0 text-[0.6875rem] leading-none' : 'py-0.5',
+      ]}
       onclick={handleOpen}
+      onkeydown={handleKeydown}
     >
       <span class="flex min-w-0 items-center gap-1 leading-tight font-medium">
         <CardNumber number={card.number} />
@@ -115,8 +145,8 @@
         </span>
       {/if}
     </a>
-    {#if editable && onChangeDate}
-      <span class="absolute top-0.5 right-0.5 z-20">
+    {#if hasMenu && onChangeDate}
+      <span class={['absolute z-20', tight ? 'top-0 right-0' : 'top-0.5 right-0.5']}>
         <CardMenu
           {board}
           {card}
@@ -137,7 +167,10 @@
       role="separator"
       aria-orientation="horizontal"
       aria-label={m.calendar_timegrid_resize({ title })}
-      class="absolute inset-x-0 bottom-0 z-20 flex h-2.5 cursor-ns-resize items-end justify-center pb-0.5 roomy:h-3.5"
+      class={[
+        'absolute inset-x-0 bottom-0 z-20 flex cursor-ns-resize items-end justify-center pb-0.5',
+        tight ? 'h-1.5' : 'h-2.5 roomy:h-3.5',
+      ]}
     >
       <span
         aria-hidden="true"

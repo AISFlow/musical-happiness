@@ -15,13 +15,17 @@ import {
 } from '$lib/features/views/calendar/time-grid-format.ts';
 import {
   DEFAULT_DURATION_MS,
+  HOUR_HEIGHT_PX,
+  blockLabelMinutes,
   buildTimeGridLayout,
   instantAtMinute,
   layAllDay,
   layoutDayBlocks,
   minuteFromOffsetY,
+  minutesToPx,
   movedTimeValue,
   nowPosition,
+  projectMovedBlock,
   resizedTimeValue,
   slotRangeFromClick,
   slotRangeFromDrag,
@@ -64,17 +68,26 @@ function seg(id: string, startMin: number, endMin: number, order = 0): TimedSegm
 }
 
 describe('overlap column packing (layoutDayBlocks)', () => {
-  it('keeps isolated and back-to-back events at full width', () => {
+  it('keeps isolated and back-to-back events (including 15-min blocks) at full width, and packs visually colliding sub-15-min blocks side-by-side', () => {
     const blocks = layoutDayBlocks([
       seg('a', 9 * 60, 10 * 60, 0),
       seg('b', 10 * 60, 11 * 60, 1),
-      seg('c', 14 * 60, 15 * 60, 2),
+      seg('q1', 12 * 60, 12 * 60 + 15, 2),
+      seg('q2', 12 * 60 + 15, 12 * 60 + 30, 3),
+      seg('short1', 14 * 60, 14 * 60 + 5, 4),
+      seg('short2', 14 * 60 + 5, 14 * 60 + 20, 5),
     ]);
-    expect(blocks.map((b) => [b.id, b.column, b.colSpan, b.columnCount])).toEqual([
-      ['a', 0, 1, 1],
-      ['b', 0, 1, 1],
-      ['c', 0, 1, 1],
-    ]);
+    const byId = new Map(blocks.map((b) => [b.id, b]));
+    expect(byId.get('a')).toMatchObject({ column: 0, colSpan: 1, columnCount: 1 });
+    expect(byId.get('b')).toMatchObject({ column: 0, colSpan: 1, columnCount: 1 });
+    expect(byId.get('q1')).toMatchObject({ column: 0, colSpan: 1, columnCount: 1 });
+    expect(byId.get('q2')).toMatchObject({ column: 0, colSpan: 1, columnCount: 1 });
+    // Sub-15-min block (`14:00–14:05`) has a 15-min visual minimum (`14:00–14:15`),
+    // so `14:05–14:20` splits side-by-side instead of visually overlapping.
+    expect(byId.get('short1')).toMatchObject({ column: 0, colSpan: 1, columnCount: 2 });
+    expect(byId.get('short2')).toMatchObject({ column: 1, colSpan: 1, columnCount: 2 });
+    expect(minutesToPx(60)).toBe(HOUR_HEIGHT_PX);
+    expect(minutesToPx(15)).toBe(HOUR_HEIGHT_PX / 4);
   });
 
   it('splits overlapping events side-by-side and expands into free right columns', () => {
@@ -288,6 +301,14 @@ describe('3-TZ (UTC / Asia/Seoul / America/New_York) and DST boundaries', () => 
     expect(dragged.value.from?.instant).toBeDefined();
     expect(dragged.value.to?.instant).toBeGreaterThan(dragged.value.from?.instant ?? 0);
 
+    // Dragging `02:30..03:00` exercises `candidateTo <= from` (`02:30` -> `03:30 EDT`,
+    // `03:00` -> `03:00 EDT`) and falls back to `from + 30m` (`03:30..04:00 EDT`).
+    const acrossGap = slotRangeFromDrag(d, 2 * 60 + 30, 3 * 60, ny);
+    expect(acrossGap.value).toEqual({
+      from: { instant: Date.UTC(2026, 2, 8, 7, 30) },
+      to: { instant: Date.UTC(2026, 2, 8, 8, 0) },
+    });
+
     // Moving a 1h card from March 7 onto March 8 at 09:00 lands at 09:00–10:00 EDT.
     const moved = movedTimeValue(
       { from: { instant: at(ny, 2026, 3, 7, 9, 0) }, to: { instant: at(ny, 2026, 3, 7, 10, 0) } },
@@ -301,7 +322,7 @@ describe('3-TZ (UTC / Asia/Seoul / America/New_York) and DST boundaries', () => 
     });
   });
 
-  it('America/New_York fall-back (2026-11-01, 25h day): keeps 09:00 EST aligned and handles repeated 01:30', () => {
+  it('America/New_York fall-back (2026-11-01, 25h day): keeps 09:00 EST aligned, formats repeated 01:30 accurately, and preserves `later` occurrence on resize/move', () => {
     const ny = 'America/New_York';
     const d = day('2026-11-01');
     const morning = cardWith('morning', {
@@ -319,8 +340,38 @@ describe('3-TZ (UTC / Asia/Seoul / America/New_York) and DST boundaries', () => 
     const byId = new Map((layout.byDay.get(d) ?? []).map((b) => [b.id, b]));
 
     expect(byId.get('morning')).toMatchObject({ startMin: 9 * 60, endMin: 10 * 60 });
-    expect(byId.get('repeated')).toMatchObject({ startMin: 90, endMin: 150 });
+    const repeatedBlock = byId.get('repeated');
+    expect(repeatedBlock).toMatchObject({ startMin: 90, endMin: 150 });
+    // Visual `endMin` is 150 (60px height), while label minutes stay actual 01:30–01:30.
+    expect(repeatedBlock && blockLabelMinutes(repeatedBlock, ny)).toEqual({
+      startMin: 90,
+      endMin: 90,
+    });
     expect(nowPosition(at(ny, 2026, 11, 1, 14, 30), [d], ny)?.minute).toBe(14 * 60 + 30);
+
+    // Resizing `01:00 EST–01:30 EST` (`later`) to `01:45` yields `01:45 EST`, not `01:15 EST`.
+    const secondHour = {
+      from: { instant: Date.UTC(2026, 10, 1, 6, 0) },
+      to: { instant: Date.UTC(2026, 10, 1, 6, 30) },
+    };
+    expect(resizedTimeValue(secondHour, d, 1 * 60 + 45, ny)).toEqual({
+      from: { instant: Date.UTC(2026, 10, 1, 6, 0) },
+      to: { instant: Date.UTC(2026, 10, 1, 6, 45) },
+    });
+
+    // Resizing `01:00 EST` (no explicit `to`) to `01:45` also preserves `later`.
+    expect(
+      resizedTimeValue({ from: { instant: Date.UTC(2026, 10, 1, 6, 0) } }, d, 1 * 60 + 45, ny),
+    ).toEqual({
+      from: { instant: Date.UTC(2026, 10, 1, 6, 0) },
+      to: { instant: Date.UTC(2026, 10, 1, 6, 45) },
+    });
+
+    // Moving `01:00 EST–01:30 EST` to `01:15` stays in the second (`EST`) occurrence.
+    expect(movedTimeValue(secondHour, d, 1 * 60 + 15, ny)).toEqual({
+      from: { instant: Date.UTC(2026, 10, 1, 6, 15) },
+      to: { instant: Date.UTC(2026, 10, 1, 6, 45) },
+    });
   });
 });
 
@@ -393,6 +444,51 @@ describe('snapping, slot creation, move, and resize math', () => {
     expect(tooShort).toEqual({
       from: { instant: at(tz, 2026, 11, 10, 10, 0) },
       to: { instant: at(tz, 2026, 11, 10, 10, 15) },
+    });
+  });
+
+  it('projects overnight first-segment and continuation-segment drags with full duration and offset preservation', () => {
+    const overnight = cardWith('night', {
+      from: at(tz, 2026, 11, 10, 22, 0),
+      to: at(tz, 2026, 11, 11, 6, 0),
+    });
+    const days = [day('2026-11-10'), day('2026-11-11'), day('2026-11-12')];
+    const { spans } = spansOf([overnight], DUE, tz);
+    const layout = buildTimeGridLayout([overnight], spans, DUE, days, tz);
+    const firstSeg = layout.byDay.get(day('2026-11-10'))?.[0];
+    const contSeg = layout.byDay.get(day('2026-11-11'))?.[0];
+    if (!firstSeg || !contSeg) throw new Error('missing overnight segments');
+
+    // Label minutes clip cleanly at midnight on each day.
+    expect(blockLabelMinutes(firstSeg, tz)).toEqual({ startMin: 22 * 60, endMin: 24 * 60 });
+    expect(blockLabelMinutes(contSeg, tz)).toEqual({ startMin: 0, endMin: 6 * 60 });
+
+    // Dragging the first segment (22:00–24:00 clipped) to Nov 11 10:00 previews full 8h (10:00–18:00).
+    expect(projectMovedBlock(firstSeg, 22 * 60 + 30, day('2026-11-11'), 10 * 60 + 30, tz)).toEqual({
+      targetDate: day('2026-11-11'),
+      targetStartMin: 10 * 60,
+      unchanged: false,
+      previewDate: day('2026-11-11'),
+      previewStartMin: 10 * 60,
+      previewEndMin: 18 * 60,
+    });
+
+    // Dragging the Nov 11 continuation segment from 02:00 to Nov 12 03:00 (+1d, +1h)
+    // shifts the underlying start to Nov 11 23:00 and previews 00:00–07:00 on Nov 12.
+    expect(projectMovedBlock(contSeg, 2 * 60, day('2026-11-12'), 3 * 60, tz)).toEqual({
+      targetDate: day('2026-11-11'),
+      targetStartMin: 23 * 60,
+      unchanged: false,
+      previewDate: day('2026-11-12'),
+      previewStartMin: 0,
+      previewEndMin: 7 * 60,
+    });
+
+    // Dropping the continuation segment back where grabbed is a no-op (`unchanged: true`).
+    expect(projectMovedBlock(contSeg, 2 * 60, day('2026-11-11'), 2 * 60, tz)).toMatchObject({
+      targetDate: day('2026-11-10'),
+      targetStartMin: 22 * 60,
+      unchanged: true,
     });
   });
 

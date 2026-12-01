@@ -155,7 +155,6 @@
   </IconButton>
   <IconButton
     label={timeGridToggleLabel}
-    aria-pressed={timeGrid}
     data-testid="calendar-timegrid-toggle"
     class={['shrink-0 @columns/pane:hidden', timeGrid && 'bg-secondary text-secondary-foreground']}
     onclick={toggleTimeGrid}

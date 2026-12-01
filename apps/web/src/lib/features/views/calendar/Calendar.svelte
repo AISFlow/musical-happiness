@@ -22,7 +22,6 @@
   } from '$lib/logic/calendar.ts';
   import { addDays, dateOfInstant, type CalendarDate, type DateValue } from '$lib/logic/dates.ts';
   import type { Days } from '$lib/logic/dependencies.ts';
-  import { displayDay } from '$lib/logic/format.ts';
   import type { Card } from '$lib/logic/wire.ts';
   import { registerNewCard } from '$lib/state/index.ts';
 
@@ -31,6 +30,7 @@
   import DayList from './DayList.svelte';
   import DayOverlay from './DayOverlay.svelte';
   import DayPicker from './DayPicker.svelte';
+  import DragChip from './DragChip.svelte';
   import MiniMonth from './MiniMonth.svelte';
   import MonthGrid from './MonthGrid.svelte';
   import TimeGrid from './TimeGrid.svelte';
@@ -46,7 +46,7 @@
   import { TimeGridDrag } from './time-grid-drag.svelte.ts';
   import { buildTimeGridLayout } from './time-grid-layout.ts';
   import { UndatedColumn } from './undated-column.svelte.ts';
-  import { moveCardTime, resizeCardTime, writeDays } from './write.ts';
+  import { moveCardTime, moveCardToAllDay, resizeCardTime, writeDays } from './write.ts';
 
   let { board, view, cards, cardHref, onOpenCard }: ViewProps = $props();
 
@@ -188,9 +188,11 @@
     cardId: string,
     run: (card: Card, property: NonNullable<typeof template>) => Promise<boolean>,
     settleFocus = false,
+    expectedTemplateId?: string,
   ): Promise<void> {
     const card = placed.card(cardId);
-    if (!card || !template || !datesWritable(template)) return;
+    if (!board.canEdit || !card || !template || !datesWritable(template)) return;
+    if (expectedTemplateId !== undefined && template.id !== expectedTemplateId) return;
     writing += 1;
     void run(card, template).finally(() => {
       writing -= 1;
@@ -200,11 +202,12 @@
     if (focusAdrift(undated.button)) undated.button?.focus();
   }
 
-  const dropCard = (cardId: string, grip: BarGrip, days: Days): void => {
+  const dropCard = (cardId: string, grip: BarGrip, days: Days, templateId?: string): void => {
     void applyCardWrite(
       cardId,
       (card, prop) => writeDays(board, card, prop, grip, days, regional.timeZone),
       true,
+      templateId,
     );
   };
 
@@ -216,42 +219,45 @@
 
   const timeDrag = new TimeGridDrag({
     enabled: () => creatable && timeGrid,
+    templateId: () => (template && datesWritable(template) ? template.id : undefined),
     timeZone: () => regional.timeZone,
-    block: (cardId: string, date: CalendarDate) =>
-      timeLayout?.byDay.get(date)?.find((item) => item.id === cardId),
-    days: (cardId: string) => placed.span(cardId),
-    onMoveTime: (cardId: string, date: CalendarDate, startMin: number) => {
+    block: (id, date) => timeLayout?.byDay.get(date)?.find((item) => item.id === id),
+    days: (id) => placed.span(id),
+    onMoveTime: (id, date, min, tid) => {
       void applyCardWrite(
-        cardId,
-        (card, prop) => moveCardTime(board, card, prop, date, startMin, regional.timeZone),
+        id,
+        (card, prop) => moveCardTime(board, card, prop, date, min, regional.timeZone),
         true,
+        tid,
       );
     },
-    onResizeTime: (cardId: string, date: CalendarDate, endMin: number) => {
-      void applyCardWrite(cardId, (card, prop) =>
-        resizeCardTime(board, card, prop, date, endMin, regional.timeZone),
+    onResizeTime: (id, date, min, tid) => {
+      void applyCardWrite(
+        id,
+        (card, prop) => resizeCardTime(board, card, prop, date, min, regional.timeZone),
+        false,
+        tid,
       );
     },
-    onCreateRange: (date: CalendarDate, value: DateValue) => {
-      void maker.on(date, value);
+    onConvertToAllDay: (id, day, tid) => {
+      void applyCardWrite(
+        id,
+        (card, prop) => moveCardToAllDay(board, card, prop, day, regional.timeZone),
+        true,
+        tid,
+      );
+    },
+    onCreateRange: (date, value, tid) => {
+      void maker.on(date, value, tid);
     },
     onDropAllDay: dropCard,
   });
 
-  const chip = $derived.by(() => {
-    const preview = drag.preview;
-    const card = preview ? placed.card(preview.id) : undefined;
-    if (!preview || !card) return undefined;
-    const days = preview.days;
-    const when = !days
-      ? undefined
-      : days.first === days.last
-        ? displayDay(days.first, locale)
-        : m.gantt_days_range({
-            first: displayDay(days.first, locale),
-            last: displayDay(days.last, locale),
-          });
-    return { title: placed.title(card), when };
+  let activeTemplateId: string | undefined;
+  $effect(() => {
+    const id = template?.id;
+    if (activeTemplateId !== undefined && id !== activeTemplateId) timeDrag.cancel();
+    activeTemplateId = id;
   });
 
   const maker = new CardMaker(() => ({ board, view, templates, template }), {
@@ -432,7 +438,8 @@
         data-testid="undated-panel"
         class={[
           'absolute inset-y-0 right-0 z-30 flex w-80 max-w-full flex-col border-l bg-background pb-(--safe-bottom) shadow-lg',
-          (drag.preview ?? timeDrag.fromUndated) && 'pointer-events-none opacity-30',
+          (drag.preview ?? timeDrag.preview ?? timeDrag.allDayPreview ?? timeDrag.active) &&
+            'pointer-events-none opacity-30',
         ]}
         {@attach undated.attach}
       >
@@ -470,18 +477,7 @@
   </BottomSheet>
 {/if}
 
-{#if chip && drag.at}
-  <div
-    data-testid="calendar-drag-chip"
-    aria-hidden="true"
-    class="pointer-events-none fixed z-50 flex max-w-60 flex-col rounded-sm bg-popover px-2 py-1 text-xs text-popover-foreground shadow-lg ring-1 ring-border"
-    style:left="{drag.at.x + 12}px"
-    style:top="{drag.at.y + 12}px"
-  >
-    <span class="truncate font-medium">{chip.title}</span>
-    {#if chip.when}<span class="truncate text-muted-foreground">{chip.when}</span>{/if}
-  </div>
-{/if}
+<DragChip preview={drag.preview} at={drag.at} {placed} />
 
 {#if bars && !timeGrid}
   <DayOverlay

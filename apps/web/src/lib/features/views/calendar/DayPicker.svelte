@@ -8,7 +8,7 @@
 -->
 <script lang="ts">
   import { parseDate, type DateValue as PickedDay } from '@internationalized/date';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
 
   import TimeFields from '$lib/components/properties/parts/TimeFields.svelte';
   import BottomSheet from '$lib/components/sheet/BottomSheet.svelte';
@@ -19,7 +19,9 @@
     DEFAULT_HOUR,
     hasTime,
     instantOfWallTime,
+    occurrenceOf,
     withDay,
+    withTime,
     withTimeOfDay,
     withoutTime,
   } from '$lib/logic/date-entry.ts';
@@ -27,6 +29,7 @@
     addDays,
     dateOfInstant,
     daysBetween,
+    endOfDay,
     type CalendarDate,
     type DateValue,
   } from '$lib/logic/dates.ts';
@@ -97,26 +100,42 @@
   const storedValue = $derived<DateValue>(
     card && template?.type === 'date' ? parseDateValue(cardProperty(card, template.id)) : {},
   );
-  const defaultStart = $derived.by(() => {
-    if (storedValue.from?.instant !== undefined) return storedValue.from.instant;
-    return instantOfWallTime(
-      { date: span?.first ?? selected, hour: DEFAULT_HOUR, minute: 0 },
-      zone,
-    );
-  });
-  const defaultEnd = $derived.by(() => {
-    const start = defaultStart;
-    if (storedValue.to?.instant !== undefined && storedValue.to.instant > start) {
-      return storedValue.to.instant;
-    }
-    return start + DEFAULT_DURATION_MS;
+
+  // Explicit `$state` draft initialized once per `(open, cardId)` session so
+  // unrelated WebSocket/board updates rebuilding `Placed`/`Span` never wipe edits.
+  let timeOn = $state(false);
+  let draftDay = $state<CalendarDate | undefined>(undefined);
+  let startInstant = $state(0);
+  let endInstant = $state(0);
+  /** True only when the card/mode genuinely spans multiple days beyond midnight. */
+  let multiDayEnd = $state(false);
+  let sessionKey = '';
+
+  $effect.pre(() => {
+    const key = open && cardId !== undefined ? cardId : '';
+    if (key === sessionKey) return;
+    sessionKey = key;
+    if (!key) return;
+    untrack(() => {
+      const currentValue = storedValue;
+      const baseDay = span?.first ?? selected;
+      timeOn = hasTime(currentValue);
+      draftDay = span?.first;
+      const start =
+        currentValue.from?.instant ??
+        instantOfWallTime({ date: baseDay, hour: DEFAULT_HOUR, minute: 0 }, zone);
+      const explicitEnd =
+        currentValue.to?.instant !== undefined && currentValue.to.instant > start
+          ? currentValue.to.instant
+          : undefined;
+      startInstant = start;
+      endInstant = explicitEnd ?? start + DEFAULT_DURATION_MS;
+      multiDayEnd =
+        explicitEnd !== undefined && explicitEnd > endOfDay(dateOfInstant(start, zone), zone);
+      editedFor = undefined;
+    });
   });
 
-  // Writable deriveds reset cleanly whenever the picker opens for a card (no `$effect` sync).
-  let timeOn = $derived(open && card ? hasTime(storedValue) : false);
-  let draftDay = $derived<CalendarDate | undefined>(open && card ? span?.first : undefined);
-  let startInstant = $derived(open && card ? defaultStart : 0);
-  let endInstant = $derived(open && card ? defaultEnd : 0);
   const dirty = $derived(open && cardId !== undefined && editedFor === cardId);
 
   const title = $derived.by(() => {
@@ -149,21 +168,22 @@
     const baseDay = draftDay ?? span?.first ?? selected;
     draftDay = baseDay;
     timeOn = timed;
-    if (timed) {
-      const start =
-        storedValue.from?.instant !== undefined
-          ? (withDay({ instant: storedValue.from.instant }, baseDay, zone).instant ??
-            instantOfWallTime({ date: baseDay, hour: DEFAULT_HOUR, minute: 0 }, zone))
-          : instantOfWallTime({ date: baseDay, hour: DEFAULT_HOUR, minute: 0 }, zone);
-      const duration =
-        storedValue.from?.instant !== undefined &&
-        storedValue.to?.instant !== undefined &&
-        storedValue.to.instant > storedValue.from.instant
-          ? storedValue.to.instant - storedValue.from.instant
-          : DEFAULT_DURATION_MS;
-      startInstant = start;
-      endInstant = start + duration;
+    if (!timed) {
+      multiDayEnd = false;
+      return;
     }
+    const converted = withTime(movedValue(storedValue, baseDay, zone), zone);
+    const start =
+      converted.from?.instant ??
+      instantOfWallTime({ date: baseDay, hour: DEFAULT_HOUR, minute: 0 }, zone);
+    const explicitEnd =
+      converted.to?.instant !== undefined && converted.to.instant > start
+        ? converted.to.instant
+        : undefined;
+    startInstant = start;
+    endInstant = explicitEnd ?? start + DEFAULT_DURATION_MS;
+    multiDayEnd =
+      explicitEnd !== undefined && explicitEnd > endOfDay(dateOfInstant(start, zone), zone);
   }
 
   function updateStartTime(hour: number, minute: number): void {
@@ -180,7 +200,14 @@
     if (cardId === undefined) return;
     editedFor = cardId;
     draftDay ??= span?.first ?? selected;
-    const nextEnd = withTimeOfDay(endInstant, hour, minute, zone);
+    const startDay = dateOfInstant(startInstant, zone);
+    const endDay = multiDayEnd ? dateOfInstant(endInstant, zone) : startDay;
+    const occurrence =
+      occurrenceOf(endInstant, zone) === 'later' ||
+      (!multiDayEnd && occurrenceOf(startInstant, zone) === 'later')
+        ? 'later'
+        : 'earlier';
+    const nextEnd = instantOfWallTime({ date: endDay, hour, minute }, zone, occurrence);
     endInstant = nextEnd > startInstant ? nextEnd : startInstant + MIN_MS;
   }
 
@@ -206,6 +233,11 @@
    * day updates the draft until Apply is pressed.
    */
   function pick(picked: PickedDay | undefined): void {
+    if (!board.canEdit) {
+      open = false;
+      if (sheet) closed();
+      return;
+    }
     const date = picked?.toString() as CalendarDate | undefined;
     if (dirty) {
       if (date !== undefined) shiftDraftToDay(date);
@@ -220,7 +252,11 @@
   }
 
   function applyDraft(): void {
-    if (!card || template?.type !== 'date') return;
+    if (!board.canEdit || !card || template?.type !== 'date') {
+      open = false;
+      if (sheet) closed();
+      return;
+    }
     const targetDay = draftDay ?? span?.first ?? selected;
     const nextValue: DateValue = timeOn
       ? {

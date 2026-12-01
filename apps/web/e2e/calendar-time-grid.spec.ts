@@ -19,7 +19,7 @@ import {
   setDates,
   wide,
 } from './calendar.support.ts';
-import { dialog, undo } from './kanban.support.ts';
+import { dialog, Finger, pointOn, undo } from './kanban.support.ts';
 
 test.use(CALENDAR_PAGE);
 
@@ -242,6 +242,263 @@ test.describe('pointer drag, resize, slot create, and read-only guard', () => {
     if (!col11) throw new Error('missing column');
     await page.mouse.click(col11.x + col11.width / 2, col11.y + 600);
     await expect(dialog(page)).toHaveCount(0);
+  });
+
+  test('Escape cancels block move, resize, and empty-slot create drags cleanly', async ({
+    page,
+  }, info) => {
+    await openCalendar(page, info);
+    const initial = {
+      from: Date.parse('2026-11-10T00:00:00Z'), // 09:00 Seoul
+      to: Date.parse('2026-11-10T01:00:00Z'), // 10:00 Seoul
+    };
+    await setDates(page, { 'Write in the body': initial });
+    await openTimeGrid(page, info, 'week-time');
+
+    const card = block(page, 'Write in the body');
+    const cardBox = await card.boundingBox();
+    const col11 = await column(page, '2026-11-11').boundingBox();
+    if (!cardBox || !col11) throw new Error('missing block or column');
+
+    // 1. Escape cancels move drag.
+    await page.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + 30);
+    await page.mouse.down();
+    await page.mouse.move(col11.x + col11.width / 2, col11.y + 690, { steps: 8 });
+    await expect(page.getByTestId('timegrid-preview')).toHaveAttribute('data-preview-kind', 'move');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('timegrid-preview')).toHaveCount(0);
+    await page.mouse.up();
+    expect(await dueOf(page, 'Write in the body')).toEqual(initial);
+
+    // 2. Escape cancels resize drag.
+    await card.hover();
+    const handleBox = await card.locator('[data-time-resize]').boundingBox();
+    if (!handleBox) throw new Error('missing resize handle');
+    await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 90, { steps: 8 });
+    await expect(page.getByTestId('timegrid-preview')).toHaveAttribute(
+      'data-preview-kind',
+      'resize',
+    );
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('timegrid-preview')).toHaveCount(0);
+    await page.mouse.up();
+    expect(await dueOf(page, 'Write in the body')).toEqual(initial);
+
+    // 3. Escape cancels empty-slot create drag without opening a card dialog.
+    const x = col11.x + col11.width / 2;
+    await page.mouse.move(x, col11.y + 600);
+    await page.mouse.down();
+    await page.mouse.move(x, col11.y + 720, { steps: 8 });
+    await expect(page.getByTestId('timegrid-preview')).toHaveAttribute(
+      'data-preview-kind',
+      'create',
+    );
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('timegrid-preview')).toHaveCount(0);
+    await page.mouse.up();
+    await expect(dialog(page)).toHaveCount(0);
+  });
+
+  test('supports Timed <-> All-day drag symmetry and overnight continuation-segment drags', async ({
+    page,
+  }, info) => {
+    await openCalendar(page, info);
+    const timedRange = {
+      from: Date.parse('2026-11-10T00:00:00Z'), // 09:00 Seoul
+      to: Date.parse('2026-11-10T01:00:00Z'), // 10:00 Seoul
+    };
+    await setDates(page, { 'Write in the body': timedRange });
+    await openTimeGrid(page, info, 'week-time');
+
+    // Timed -> All-day: drag timed block onto Nov 11 all-day cell.
+    const timedCard = block(page, 'Write in the body');
+    const timedStart = await pointOn(timedCard);
+    const allDay11 = await pointOn(
+      page.getByTestId('timegrid-allday').locator('[data-day="2026-11-11"]'),
+    );
+    await page.mouse.move(timedStart.x, timedStart.y);
+    await page.mouse.down();
+    await page.mouse.move(allDay11.x, allDay11.y, { steps: 12 });
+    await expect(
+      page.getByTestId('timegrid-allday').locator('[data-day="2026-11-11"]'),
+    ).toHaveAttribute('data-drop', '');
+    await page.mouse.up();
+
+    await expect.poll(() => dueOf(page, 'Write in the body')).toEqual({ from: '2026-11-11' });
+    await expect(page.getByTestId('timegrid-allday')).toContainText('Write in the body');
+
+    // Undo restores the timed range in one step.
+    await undo(page);
+    await expect.poll(() => dueOf(page, 'Write in the body')).toEqual(timedRange);
+
+    // All-day -> Timed: drag all-day bar `Open a card` (Nov 12) down onto Nov 11 10:00.
+    const allDayBar = page
+      .getByTestId('timegrid-allday')
+      .locator('[data-bar]')
+      .filter({ hasText: 'Open a card' });
+    const barStart = await pointOn(allDayBar);
+    const col11 = await column(page, '2026-11-11').boundingBox();
+    if (!col11) throw new Error('missing column 2026-11-11');
+    await page.mouse.move(barStart.x, barStart.y);
+    await page.mouse.down();
+    await page.mouse.move(col11.x + col11.width / 2, col11.y + 605, { steps: 12 });
+    await expect(page.getByTestId('timegrid-preview')).toHaveAttribute('data-preview-kind', 'move');
+    await page.mouse.up();
+
+    await expect
+      .poll(() => dueOf(page, 'Open a card'))
+      .toEqual({
+        from: Date.parse('2026-11-11T01:00:00Z'), // 10:00 Seoul
+        to: Date.parse('2026-11-11T02:00:00Z'), // 11:00 Seoul
+      });
+    await undo(page);
+    await expect.poll(() => dueOf(page, 'Open a card')).toEqual({ from: '2026-11-12' });
+
+    // Overnight continuation segment drag: Nov 10 22:00 – Nov 11 06:00 Seoul.
+    await setDates(page, {
+      'Write in the body': {
+        from: Date.parse('2026-11-10T13:00:00Z'), // Nov 10 22:00 Seoul
+        to: Date.parse('2026-11-10T21:00:00Z'), // Nov 11 06:00 Seoul
+      },
+    });
+    await timeScroll(page).evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    const contBlock = column(page, '2026-11-11')
+      .locator('[data-time-block]')
+      .filter({ hasText: 'Write in the body' });
+    const contBox = await contBlock.boundingBox();
+    const col12 = await column(page, '2026-11-12').boundingBox();
+    if (!contBox || !col12) throw new Error('missing continuation segment or Nov 12 column');
+
+    // Grab Nov 11 continuation at 02:00 (120px) and move to Nov 12 03:00 (180px) -> Nov 11 23:00–Nov 12 07:00.
+    await page.mouse.move(contBox.x + contBox.width / 2, contBox.y + 120);
+    await page.mouse.down();
+    await page.mouse.move(col12.x + col12.width / 2, col12.y + 180, { steps: 12 });
+    const preview = page.getByTestId('timegrid-preview');
+    await expect(preview).toHaveAttribute('data-start-min', '0');
+    await expect(preview).toHaveAttribute('data-end-min', '420');
+    await page.mouse.up();
+
+    await expect
+      .poll(() => dueOf(page, 'Write in the body'))
+      .toEqual({
+        from: Date.parse('2026-11-11T14:00:00Z'), // Nov 11 23:00 Seoul
+        to: Date.parse('2026-11-11T22:00:00Z'), // Nov 12 07:00 Seoul
+      });
+  });
+
+  test('drags an undated card onto the time grid and fades the undated drawer during any active drag', async ({
+    page,
+  }, info) => {
+    await openCalendar(page, info);
+    await openTimeGrid(page, info, 'week-time');
+    await page.getByTestId('calendar-undated').click();
+    const panel = page.getByTestId('undated-panel');
+    await expect(panel).toBeVisible();
+
+    // Dragging an empty slot (non-focusable) while the undated drawer is open fades the drawer.
+    const col10 = await column(page, '2026-11-10').boundingBox();
+    if (!col10) throw new Error('missing column 2026-11-10');
+    const colX = col10.x + col10.width / 2;
+    await page.mouse.move(colX, col10.y + 600);
+    await page.mouse.down();
+    await page.mouse.move(colX, col10.y + 690, { steps: 8 });
+    await expect(page.getByTestId('timegrid-preview')).toHaveAttribute(
+      'data-preview-kind',
+      'create',
+    );
+    await expect(panel).toHaveClass(/opacity-30/);
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(panel).not.toHaveClass(/opacity-30/);
+
+    // Drag first undated card onto Nov 10 at 11:00 (660px).
+    const line = panel.locator('[data-card]').first();
+    const title = ((await line.locator('a [data-title]').first().textContent()) ?? '').trim();
+    const start = await pointOn(line.locator('a').first());
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(col10.x + col10.width / 2, col10.y + 665, { steps: 12 });
+    await expect(panel).toHaveClass(/opacity-30/);
+    await expect(page.getByTestId('timegrid-preview')).toHaveAttribute('data-preview-kind', 'move');
+    await page.mouse.up();
+
+    await expect
+      .poll(() => dueOf(page, title))
+      .toEqual({
+        from: Date.parse('2026-11-10T02:00:00Z'), // 11:00 Seoul
+        to: Date.parse('2026-11-10T03:00:00Z'), // 12:00 Seoul
+      });
+    await undo(page);
+    await expect.poll(() => dueOf(page, title)).toBeNull();
+  });
+
+  test('keyboard user opens TimeGridBlock menu via Shift+F10', async ({ page }, info) => {
+    await openCalendar(page, info);
+    await openTimeGrid(page, info, 'week-time');
+
+    const link = block(page, 'Write in the body').locator('a');
+    await link.focus();
+    await page.keyboard.press('Shift+F10');
+    await page.locator('[data-action="change-date"]').click();
+    await expect(page.getByTestId('day-picker')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('day-picker')).toBeHidden();
+  });
+});
+
+test.describe('touch scroll vs long-press drag on time grid', () => {
+  test.skip(({ hasTouch }) => !hasTouch, 'touch tests run on touch-enabled projects');
+
+  test('vertical finger swipe scrolls the grid cleanly while long-press drags a timed block', async ({
+    page,
+  }, info) => {
+    await openCalendar(page, info);
+    await setDates(page, {
+      'Write in the body': {
+        from: Date.parse('2026-11-10T00:00:00Z'), // 09:00 Seoul
+        to: Date.parse('2026-11-10T01:00:00Z'), // 10:00 Seoul
+      },
+    });
+    await openTimeGrid(page, info, 'day-time');
+
+    const finger = await Finger.on(page);
+    const scrollBox = await timeScroll(page).boundingBox();
+    if (!scrollBox) throw new Error('missing timegrid-scroll');
+
+    // Quick vertical swipe scrolls the grid without showing a preview or creating a card.
+    const beforeScroll = await timeScroll(page).evaluate((el) => el.scrollTop);
+    const swipeX = scrollBox.x + scrollBox.width * 0.6;
+    await finger.down({ x: swipeX, y: scrollBox.y + scrollBox.height * 0.75 });
+    await finger.move({ x: swipeX, y: scrollBox.y + scrollBox.height * 0.35 }, 6);
+    await finger.up();
+
+    await expect
+      .poll(() => timeScroll(page).evaluate((el) => el.scrollTop))
+      .toBeGreaterThan(beforeScroll + 40);
+    await expect(page.getByTestId('timegrid-preview')).toHaveCount(0);
+    await expect(dialog(page)).toHaveCount(0);
+
+    // Reset scroll to 08:00 and long-press the timed block to drag it down by 2 hours.
+    await timeScroll(page).evaluate((el) => {
+      el.scrollTop = 480;
+    });
+    const card = block(page, 'Write in the body');
+    const start = await pointOn(card);
+    await finger.down(start);
+    await expect(page.getByTestId('timegrid-preview')).toHaveAttribute('data-preview-kind', 'move');
+    await finger.move({ x: start.x, y: start.y + 120 }, 8);
+    await finger.up();
+
+    await expect
+      .poll(() => dueOf(page, 'Write in the body'))
+      .toEqual({
+        from: Date.parse('2026-11-10T02:00:00Z'), // 11:00 Seoul
+        to: Date.parse('2026-11-10T03:00:00Z'), // 12:00 Seoul
+      });
   });
 });
 
