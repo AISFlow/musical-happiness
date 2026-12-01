@@ -610,3 +610,99 @@ async fn times_at_and_past_the_ends_are_the_tools_outcome_and_no_failure() {
     }
     th.teardown().await;
 }
+
+/// U+0000, which PostgreSQL keeps in no text, in what an agent sends: a tool that writes
+/// refuses it as the routes do (400, naming what holds it), and one that reads finds
+/// nothing by it; none fails the server.
+#[tokio::test]
+async fn u0000_is_refused_by_a_tool_that_writes_and_finds_nothing_for_one_that_reads() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board = th
+        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
+        .await;
+    let card: Value = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "plain"}),
+        )
+        .await
+        .created_json();
+    let agent = agent_writing(&th, &th.client).await;
+    let (ws, nul) = (TEST_WORKSPACE_ID, "a\u{0}b");
+    let on_board = |more: Value| {
+        let mut arguments = json!({"workspaceId": ws, "boardId": board.id});
+        arguments
+            .as_object_mut()
+            .expect("an object")
+            .extend(more.as_object().expect("an object").clone());
+        arguments
+    };
+    for (tool, arguments) in [
+        ("find_people", json!({"workspaceId": ws, "q": nul})),
+        ("search_workspace", json!({"workspaceId": ws, "q": nul})),
+        ("list_cards", on_board(json!({"q": nul}))),
+        (
+            "list_cards",
+            on_board(json!({"propertyId": nul, "propertyValue": nul, "assigneeId": nul})),
+        ),
+    ] {
+        let found = called(&agent, tool, &arguments).await;
+        let listed = found
+            .as_object()
+            .and_then(|members| members.values().find_map(Value::as_array))
+            .unwrap_or_else(|| panic!("{tool}: {found}"));
+        assert!(listed.is_empty(), "{tool}: {found}");
+    }
+    for (tool, arguments) in [
+        ("list_cards", json!({"workspaceId": ws, "boardId": nul})),
+        (
+            "list_comments",
+            json!({"workspaceId": ws, "kind": "card", "containerId": board.id, "itemId": nul}),
+        ),
+        ("get_workspace_overview", json!({"workspaceId": nul})),
+    ] {
+        let problem = refused(&agent, tool, &arguments).await;
+        assert_eq!(problem["status"], 404, "{tool}: {problem}");
+    }
+    let id = &card["id"];
+    for (tool, arguments, pointer) in [
+        ("save_card", on_board(json!({"title": nul})), "/title"),
+        (
+            "save_card",
+            json!({"workspaceId": ws, "cardId": id, "appendMarkdown": nul}),
+            "/markdown",
+        ),
+        (
+            "save_card",
+            json!({"workspaceId": ws, "cardId": id, "bodyMarkdown": nul}),
+            "/bodyMarkdown",
+        ),
+        (
+            "save_card",
+            json!({"workspaceId": ws, "cardId": id, "properties": {nul: nul}}),
+            "/updatedProperties",
+        ),
+        (
+            "post_comment",
+            json!({"workspaceId": ws, "kind": "card", "containerId": board.id,
+                   "itemId": id, "markdown": nul}),
+            "/markdown",
+        ),
+    ] {
+        let problem = refused(&agent, tool, &arguments).await;
+        assert_eq!(
+            (&problem["status"], &problem["errors"][0]["pointer"]),
+            (&json!(400), &json!(pointer)),
+            "{tool}: {problem}"
+        );
+    }
+    let kept: Value = th
+        .client
+        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
+        .await
+        .ok_json();
+    assert_eq!(kept[0]["title"], "plain", "{kept}");
+    assert_eq!(kept.as_array().map(Vec::len), Some(1), "{kept}");
+    th.teardown().await;
+}
