@@ -6,8 +6,8 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::types::Uuid;
 use sqlx::{Column as _, Row as _};
 
+use super::sqlite_id;
 use super::time::PgTime;
-use super::{OptTime, Time, sqlite_id};
 use crate::error::StoreError;
 
 /// A result row from either database, read by column position.
@@ -226,20 +226,6 @@ impl Column for String {
 impl Column for i64 {
     fn column(row: &Row, index: usize) -> Result<Self, StoreError> {
         row.int(index)
-    }
-}
-
-/// A time the row has, as [`Row::time`] reads it.
-impl Column for Time {
-    fn column(row: &Row, index: usize) -> Result<Self, StoreError> {
-        row.time(index).map(Time)
-    }
-}
-
-/// A time that may be `NULL`, as [`Row::opt_time`] reads it.
-impl Column for OptTime {
-    fn column(row: &Row, index: usize) -> Result<Self, StoreError> {
-        row.opt_time(index).map(OptTime)
     }
 }
 

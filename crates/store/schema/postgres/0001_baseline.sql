@@ -19,13 +19,26 @@
 -- alone name one row of the parent (a board's identifier, without the organization);
 -- a partial one keeps every row where the key's column is not null.
 --
+-- The functions are the triggers' alone. Each reads the tables of the schema it is made
+-- in and nothing a caller's path or temporary schema puts before them: it keeps the path
+-- of this file (`SET search_path FROM CURRENT`), which is that schema and then
+-- `pg_temp`, last; and nobody but its owner may call it (no EXECUTE for PUBLIC), which a
+-- trigger does not ask of whoever fires it. The tables that are written and emptied
+-- the most (the queues, the log of a body's updates, the loose objects, the sessions)
+-- are vacuumed and analyzed after a fiftieth of their rows changed, not a fifth, and
+-- `sessions` keeps a tenth of each page (`fillfactor = 90`) for HOT updates of
+-- `last_used_at`. The record of the migrations is written by its owner alone (the end
+-- of this file).
+--
 -- A migration that has been released is never edited: a change is a new file with the
 -- next number.
 
 SELECT set_config('fvoci.system', 'on', true);
+SELECT set_config('search_path', format('%I, pg_temp', current_schema()), true);
 
 CREATE FUNCTION audit_log_is_kept() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path FROM CURRENT
     AS $$
 BEGIN
     IF TG_OP = 'DELETE' AND (
@@ -48,9 +61,11 @@ BEGIN
     RAISE EXCEPTION 'a record of the audit log is not changed or removed'
         USING ERRCODE = 'restrict_violation';
 END $$;
+REVOKE ALL ON FUNCTION audit_log_is_kept() FROM PUBLIC;
 
 CREATE FUNCTION category_containers_container_of_its_organization() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path FROM CURRENT
     AS $$
 BEGIN
     -- A row of no organization is refused by its column, which takes no NULL.
@@ -66,9 +81,11 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+REVOKE ALL ON FUNCTION category_containers_container_of_its_organization() FROM PUBLIC;
 
 CREATE FUNCTION course_child_of_its_course() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path FROM CURRENT
     AS $$
 BEGIN
     IF EXISTS (
@@ -88,9 +105,11 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+REVOKE ALL ON FUNCTION course_child_of_its_course() FROM PUBLIC;
 
 CREATE FUNCTION diaries_are_of_a_space() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path FROM CURRENT
     AS $$
 BEGIN
     IF NEW.kind = 'diary'
@@ -101,9 +120,11 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+REVOKE ALL ON FUNCTION diaries_are_of_a_space() FROM PUBLIC;
 
 CREATE FUNCTION diaries_have_no_link() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path FROM CURRENT
     AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM containers AS c
@@ -112,17 +133,21 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+REVOKE ALL ON FUNCTION diaries_have_no_link() FROM PUBLIC;
 
 CREATE FUNCTION organizations_keep_their_kind() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path FROM CURRENT
     AS $$
 BEGIN
     RAISE EXCEPTION 'an organization does not change its kind or its owner'
         USING ERRCODE = 'restrict_violation';
 END $$;
+REVOKE ALL ON FUNCTION organizations_keep_their_kind() FROM PUBLIC;
 
 CREATE FUNCTION spaces_have_no_invitations() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path FROM CURRENT
     AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM organizations AS o
@@ -132,9 +157,11 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+REVOKE ALL ON FUNCTION spaces_have_no_invitations() FROM PUBLIC;
 
 CREATE FUNCTION spaces_take_their_owner_alone() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path FROM CURRENT
     AS $$
 BEGIN
     IF EXISTS (SELECT 1 FROM organizations AS o
@@ -145,9 +172,11 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+REVOKE ALL ON FUNCTION spaces_take_their_owner_alone() FROM PUBLIC;
 
 CREATE FUNCTION uploads_target_of_its_organization() RETURNS trigger
     LANGUAGE plpgsql
+    SET search_path FROM CURRENT
     AS $$
 BEGIN
     -- A row of no organization is refused by its column, which takes no NULL.
@@ -169,6 +198,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+REVOKE ALL ON FUNCTION uploads_target_of_its_organization() FROM PUBLIC;
 
 CREATE TABLE instance (
     id smallint NOT NULL,
@@ -549,7 +579,7 @@ CREATE TABLE body_updates (
     CONSTRAINT body_updates_pkey PRIMARY KEY (block_id, org_id, seq),
     CONSTRAINT body_updates_block_org_fkey
         FOREIGN KEY (org_id, block_id) REFERENCES body_docs (org_id, block_id) ON DELETE CASCADE
-);
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 ALTER TABLE body_updates ENABLE ROW LEVEL SECURITY;
 ALTER TABLE body_updates FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON body_updates USING (
@@ -1144,7 +1174,7 @@ CREATE TABLE loose_objects (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     CONSTRAINT loose_objects_pkey PRIMARY KEY (org_id, path),
     CONSTRAINT loose_objects_state_check CHECK (state IN ('writing', 'doomed'))
-);
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX loose_objects_path_idx ON loose_objects (path);
 CREATE INDEX loose_objects_state_retry_at_idx ON loose_objects (state, retry_at);
 ALTER TABLE loose_objects ENABLE ROW LEVEL SECURITY;
@@ -1187,7 +1217,7 @@ CREATE TABLE notification_outbox (
     CONSTRAINT notification_outbox_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
         'added_to_container'))
-);
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX notification_outbox_block_idx ON notification_outbox (block_id);
 CREATE INDEX notification_outbox_container_idx ON notification_outbox (container_id);
 CREATE INDEX notification_outbox_due_at_idx ON notification_outbox (due_at);
@@ -1479,7 +1509,7 @@ CREATE TABLE search_outbox (
     attempts bigint NOT NULL DEFAULT 0,
     CONSTRAINT search_outbox_pkey PRIMARY KEY (org_id, scope, id),
     CONSTRAINT search_outbox_scope_check CHECK (scope IN ('block', 'container'))
-);
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX search_outbox_due_at_idx ON search_outbox (due_at);
 ALTER TABLE search_outbox ENABLE ROW LEVEL SECURITY;
 ALTER TABLE search_outbox FORCE ROW LEVEL SECURITY;
@@ -1511,7 +1541,8 @@ CREATE TABLE sessions (
         OR login_issuer IS NOT NULL),
     CONSTRAINT sessions_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-);
+) WITH (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02,
+        autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX sessions_login_origin_idx ON sessions (login_org_id, login_issuer)
     WHERE login_issuer IS NOT NULL;
 CREATE UNIQUE INDEX sessions_token_hash_key ON sessions (token_hash);
@@ -1844,3 +1875,27 @@ INSERT INTO workspaces (id, settings, created_at, updated_at, org_id, name, is_s
 
 ALTER TABLE organizations ADD CONSTRAINT organizations_default_workspace_org_fkey
     FOREIGN KEY (id, default_workspace_id) REFERENCES workspaces (org_id, id);
+
+-- The record of the migrations is read, never written, by every role but its owner, the
+-- one that migrates: a server broken into does not make the schema read as another
+-- build's. The migrator made the record before this file, so a role the owner's default
+-- privileges give the tables to (the role fvoci of docker/compose.yaml) was given it as
+-- well; that is taken back here, whoever the role is, in the transaction that records
+-- this file.
+DO $$
+DECLARE
+    migrations regclass := to_regclass(format('%I._sqlx_migrations', current_schema()));
+    grantee text;
+BEGIN
+    FOR grantee IN
+        SELECT DISTINCT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END
+        FROM pg_class AS c
+        CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+        LEFT JOIN pg_roles AS r ON r.oid = a.grantee
+        WHERE c.oid = migrations AND a.grantee <> c.relowner
+          AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+    LOOP
+        EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON %s FROM %s', migrations,
+                       grantee);
+    END LOOP;
+END $$;

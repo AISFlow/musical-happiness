@@ -74,13 +74,15 @@ pub fn duration_sql(millis: i64) -> String {
 }
 
 /// The time in `expression` as its milliseconds since the Unix epoch, a `BIGINT`, in a
-/// statement a test writes by hand: the expression on SQLite, its epoch counted in
-/// milliseconds on PostgreSQL.
+/// statement a test writes by hand: the expression on SQLite, its epoch counted down
+/// to the millisecond on PostgreSQL, as the store reads a time.
 #[must_use]
 pub fn millis_sql(expression: &str) -> String {
     match db_type_of_the_tests() {
         DbType::Sqlite => expression.to_owned(),
-        DbType::Postgres => format!("CAST(EXTRACT(EPOCH FROM {expression}) * 1000 AS BIGINT)"),
+        DbType::Postgres => {
+            format!("CAST(FLOOR(EXTRACT(EPOCH FROM {expression}) * 1000) AS BIGINT)")
+        }
     }
 }
 
@@ -634,6 +636,32 @@ impl Store {
         self.with_conn(async |scope| {
             let sql = scope.sql_unchecked(query);
             scope.all(sql).await
+        })
+        .await
+    }
+
+    /// What a transaction's `lock_timeout` is after `Scope::wait_for_turn`
+    /// takes `key`, starting from the store's own limit or from `before` if given: for
+    /// the test that taking a turn leaves the transaction's limit as it found it.
+    /// PostgreSQL only.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails.
+    pub async fn lock_timeout_after_waiting_for_a_turn(
+        &self,
+        key: i64,
+        before: Option<&str>,
+    ) -> Result<String, StoreError> {
+        self.transaction(async |scope| {
+            if let Some(limit) = before {
+                let mut sql = scope.sql("SELECT set_config('lock_timeout', ");
+                sql.bind(limit).push(", true)");
+                scope.fetch_optional(sql).await?;
+            }
+            scope.wait_for_turn(key).await?;
+            let sql = scope.sql("SELECT current_setting('lock_timeout')");
+            Ok(scope.first(sql).await?.unwrap_or_default())
         })
         .await
     }

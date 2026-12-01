@@ -207,9 +207,11 @@ impl<'c> Scope<'c> {
     }
 
     /// The time in `column` as its milliseconds since the Unix epoch, a `BIGINT`: the
-    /// column on SQLite, which keeps them so, and `CAST(EXTRACT(EPOCH FROM column) *
-    /// 1000 AS BIGINT)` on PostgreSQL, whose `timestamptz` it counts exactly. For a time
-    /// written into text, as a key that Rust writes from the milliseconds too.
+    /// column on SQLite, which keeps them so, and `CAST(FLOOR(EXTRACT(EPOCH FROM column) *
+    /// 1000) AS BIGINT)` on PostgreSQL, whose `timestamptz` it counts down to the
+    /// millisecond as the store reads one ([`Row::time`](super::Row::time)), before the
+    /// epoch too: a cast alone would round a part of a millisecond to the nearer one. For a
+    /// time written into text, as a key that Rust writes from the milliseconds too.
     ///
     /// # Panics
     ///
@@ -344,9 +346,11 @@ fn time_in_millis(dialect: Dialect, column: &'static str) -> SqlFragment {
     assert_column(column);
     match dialect {
         Dialect::Sqlite => SqlFragment::of(&[column]),
-        Dialect::Postgres => {
-            SqlFragment::of(&["CAST(EXTRACT(EPOCH FROM ", column, ") * 1000 AS BIGINT)"])
-        }
+        Dialect::Postgres => SqlFragment::of(&[
+            "CAST(FLOOR(EXTRACT(EPOCH FROM ",
+            column,
+            ") * 1000) AS BIGINT)",
+        ]),
     }
 }
 
@@ -440,7 +444,7 @@ mod tests {
         );
         assert_eq!(
             text(&time_in_millis(Dialect::Postgres, "b.due_at")),
-            "CAST(EXTRACT(EPOCH FROM b.due_at) * 1000 AS BIGINT)"
+            "CAST(FLOOR(EXTRACT(EPOCH FROM b.due_at) * 1000) AS BIGINT)"
         );
     }
 

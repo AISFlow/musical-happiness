@@ -297,14 +297,13 @@ impl Store {
         idle_since: i64,
     ) -> Result<SessionsEnded, StoreError> {
         self.transaction(async |scope| {
-            let mut sql = scope.sql("SELECT id FROM sessions WHERE expires_at <= ");
-            sql.bind(Time(now))
-                .push_bind(" OR last_used_at <= ", Time(idle_since));
-            let ended: Vec<String> = scope.all(sql).await?;
+            // One statement finds and removes them: the sessions named are the ones that
+            // went, not those a read before found, of which one used since stays.
             let mut sql = scope.sql("DELETE FROM sessions WHERE expires_at <= ");
             sql.bind(Time(now))
-                .push_bind(" OR last_used_at <= ", Time(idle_since));
-            scope.execute(sql).await?;
+                .push_bind(" OR last_used_at <= ", Time(idle_since))
+                .push(" RETURNING id");
+            let ended: Vec<String> = scope.all(sql).await?;
             Ok(if ended.is_empty() {
                 SessionsEnded::none()
             } else {

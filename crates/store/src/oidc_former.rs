@@ -142,6 +142,7 @@ impl Store {
             }
             sql.push(" RETURNING org_id, issuer");
             let rows = scope.fetch_all(sql).await?;
+            let mut entries = Vec::with_capacity(rows.len());
             for row in &rows {
                 let org_id = row.id(0)?;
                 let entry = AuditEntry::by(
@@ -151,8 +152,9 @@ impl Store {
                     &org_id,
                 )
                 .with_detail(&row.text(1)?);
-                audit::record_entry_in(scope, &org_id, &entry).await?;
+                entries.push((org_id, entry));
             }
+            audit::record_entries_in(scope, &entries).await?;
             Ok(rows.len())
         })
         .await

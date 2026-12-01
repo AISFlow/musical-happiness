@@ -13,7 +13,7 @@ use fvoci_model::{FileKey, FileRecord};
 
 use crate::SYSTEM_ORG_ID;
 use crate::Store;
-use crate::db::{Dialect, FromRow, Id, OptId, Row, Scope, Time};
+use crate::db::{Dialect, FromRow, Id, OptId, Row, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::files;
 
@@ -277,30 +277,17 @@ impl Store {
         {
             return Err(StoreError::InvalidPath((*path).to_owned()));
         }
+        // A statement takes a place once, and lists a few hundred.
+        let paths: Vec<&str> = paths
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
         self.transaction(async |scope| {
-            let names_org = scope.dialect() == Dialect::Postgres && !scope.has_org();
-            let key = match scope.dialect() {
-                Dialect::Sqlite => "path",
-                Dialect::Postgres => "org_id, path",
-            };
-            let now = scope.now_millis();
             let mut listed = 0;
-            for path in paths {
-                let mut sql =
-                    scope.sql("INSERT INTO loose_objects (path, state, created_at, retry_at");
-                sql.push(if names_org { ", org_id" } else { "" })
-                    .push_bind(") SELECT ", *path)
-                    .push_bind(", ", LooseState::Doomed.as_str())
-                    .push_bind(", ", Time(now))
-                    .push_bind(", ", Time(now));
-                if names_org {
-                    let org = OptId(FileKey::parse(path).map_or("", |key| key.org_id));
-                    sql.push_bind(", COALESCE((SELECT id FROM organizations WHERE id = ", org)
-                        .push_bind("), ", Id(SYSTEM_ORG_ID))
-                        .push(")");
-                }
-                // SQLite reads an upsert after a SELECT only behind a WHERE.
-                sql.push([" WHERE true ON CONFLICT (", key, ") DO NOTHING"]);
+            for chunk in paths.chunks(DOOMED_PER_STATEMENT) {
+                let sql = unrecorded_doomed(scope, chunk);
                 listed += scope.execute(sql).await?;
             }
             Ok(listed)
@@ -341,8 +328,50 @@ impl Store {
     }
 }
 
-/// How many objects one statement of [`doom`] lists.
+/// How many objects one statement of [`doom`] and of [`Store::doom_unrecorded`] lists.
 const DOOMED_PER_STATEMENT: usize = 500;
+
+/// The statement that lists the objects at `paths` as doomed and due at once, but those
+/// listed already: by a handle that reaches every organization (PostgreSQL), each the
+/// organization's whose key it is, or the system organization's when that is no
+/// organization there is.
+fn unrecorded_doomed(scope: &Scope<'_>, paths: &[&str]) -> Sql {
+    let now = Time(scope.now_millis());
+    let doomed = LooseState::Doomed.as_str();
+    let mut sql = scope.sql("INSERT INTO loose_objects (path, state, created_at, retry_at");
+    if scope.dialect() == Dialect::Postgres && !scope.has_org() {
+        sql.push_bind(", org_id) SELECT v.column1, ", doomed)
+            .push_bind(", ", now)
+            .push_bind(", ", now)
+            .push_bind(", COALESCE(o.id, ", Id(SYSTEM_ORG_ID))
+            .push(") FROM (VALUES ");
+        for (index, path) in paths.iter().enumerate() {
+            let org = OptId(FileKey::parse(path).map_or("", |key| key.org_id));
+            sql.push_bind(if index == 0 { "(" } else { ", (" }, *path)
+                .push_bind(", ", org)
+                .push(")");
+        }
+        sql.push(
+            ") AS v LEFT JOIN organizations AS o ON o.id = v.column2 \
+             ON CONFLICT (org_id, path) DO NOTHING",
+        );
+        return sql;
+    }
+    sql.push(") VALUES ");
+    for (index, path) in paths.iter().enumerate() {
+        sql.push_bind(if index == 0 { "(" } else { ", (" }, *path)
+            .push_bind(", ", doomed)
+            .push_bind(", ", now)
+            .push_bind(", ", now)
+            .push(")");
+    }
+    let key = match scope.dialect() {
+        Dialect::Sqlite => "path",
+        Dialect::Postgres => "org_id, path",
+    };
+    sql.push([" ON CONFLICT (", key, ") DO NOTHING"]);
+    sql
+}
 
 /// Records a file whose object was written at the place it names and takes the mark of
 /// [`Store::mark_writing`] away, in the caller's transaction. Returns whether the place

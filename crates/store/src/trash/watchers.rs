@@ -205,24 +205,36 @@ pub(super) async fn watch_again(
     block_id: &str,
     watchers: &[StoredWatcher],
 ) -> Result<(), StoreError> {
-    let postgres = scope.dialect() == Dialect::Postgres;
-    for watcher in watchers {
-        let mut sql = scope.sql(if postgres {
-            "INSERT INTO subscriptions (org_id, block_type, block_id, \
-             user_id, notified_at, created_at) SELECT b.org_id, "
-        } else {
-            "INSERT INTO subscriptions (block_type, block_id, \
-             user_id, notified_at, created_at) SELECT "
-        });
-        sql.bind(watcher.block_type.as_str())
-            .push_bind(", b.id, u.id, ", Time(watcher.notified_at))
-            .push_bind(", ", Time(watcher.created_at))
-            .push_bind(
-                " FROM blocks AS b JOIN users AS u ON u.id = ",
-                Id(&watcher.user_id),
+    let org = if scope.dialect() == Dialect::Postgres {
+        "b.org_id, "
+    } else {
+        ""
+    };
+    // A statement to a few hundred subscribers, each joined to its account: the block is
+    // one, and a key of the table is a subscriber of it once.
+    for chunk in watchers.chunks(BATCH) {
+        let mut sql = scope.sql("INSERT INTO subscriptions (");
+        sql.push(if org.is_empty() { "" } else { "org_id, " })
+            .push([
+                "block_type, block_id, user_id, notified_at, created_at) SELECT ",
+                org,
+                "v.column1, b.id, u.id, v.column3, v.column4 FROM (VALUES ",
+            ]);
+        for (index, watcher) in chunk.iter().enumerate() {
+            sql.push_bind(
+                if index == 0 { "(" } else { ", (" },
+                watcher.block_type.as_str(),
             )
-            .push_bind(" WHERE u.erased_at IS NULL AND b.id = ", Id(block_id))
-            .push(" ON CONFLICT (block_id, user_id) DO NOTHING");
+            .push_bind(", ", Id(&watcher.user_id))
+            .push_bind(", ", Time(watcher.notified_at))
+            .push_bind(", ", Time(watcher.created_at))
+            .push(")");
+        }
+        sql.push_bind(
+            ") AS v JOIN users AS u ON u.id = v.column2 JOIN blocks AS b ON b.id = ",
+            Id(block_id),
+        )
+        .push(" WHERE u.erased_at IS NULL ON CONFLICT (block_id, user_id) DO NOTHING");
         scope.execute(sql).await?;
     }
     Ok(())

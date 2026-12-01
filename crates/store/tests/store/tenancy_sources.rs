@@ -43,7 +43,7 @@ pub(crate) fn rust_sources(directory: &Path, found: &mut Vec<std::path::PathBuf>
 /// an empty line parts from its `#[cfg(test)]`, one of another name or written
 /// another way (`pub mod tests {`), and a module of tests from the first of its lines
 /// that stands at the margin of its `mod` (a text written there).
-fn compiled_lines(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn compiled_lines(text: &str) -> impl Iterator<Item = &str> {
     // How far from the margin the `mod` of the inline tests being passed over stands,
     // and whether what stands above the line being read says that the item it is over
     // is compiled for tests alone.
@@ -173,8 +173,11 @@ fn the_systems_reach_is_asked_for_in_few_places() {
 /// `as` something else); by the method, called or handed on by its path; by the
 /// setting, by its name or by the constant that holds it; and by the opening of a
 /// transaction's wall (`directory::open_wall`), which sets it for whoever calls,
-/// under whatever name it is imported.
+/// under whatever name it is imported. A raw identifier and a qualified path are read
+/// as their plain spelling ([`plainly`]).
 fn asks_for_the_systems_reach(line: &str) -> bool {
+    let line = plainly(line);
+    let line = line.as_str();
     line.contains("Tenant::System")
         || line.contains("Tenant::{")
         || line.contains("Tenant::*")
@@ -184,6 +187,14 @@ fn asks_for_the_systems_reach(line: &str) -> bool {
         || line.contains("fvoci.system")
         || line.contains("SYSTEM_SETTING")
         || line.contains("open_wall")
+}
+
+/// A line as the checks read it: a raw identifier without its `r#` (`r#system`,
+/// `Tenant::r#System`, `App::r#housekeeping`) and the enum's path without the angle
+/// brackets that may qualify it (`<Tenant>::System`, `<crate::Tenant>::System`,
+/// `<fvoci_store::Tenant>::System`), each the name it spells.
+fn plainly(line: &str) -> String {
+    line.replace("r#", "").replace("Tenant>::", "Tenant::")
 }
 
 /// Whether a line names the function `name` by its path ([`paths_named`]).
@@ -224,6 +235,12 @@ fn every_way_of_asking_for_the_systems_reach_is_found() {
         "    sql.push(SYSTEM_SETTING);",
         "    let wall = directory::open_wall(scope).await?;",
         "use crate::directory::open_wall as open;",
+        // A raw identifier, and the enum by a qualified path.
+        "    let tenant = Tenant::r#System;",
+        "        self.r#system().begin().await?",
+        "    let tenant = <Tenant>::System;",
+        "    let tenant = <crate::Tenant>::System;",
+        "    let tenant = <fvoci_store::Tenant>::System;",
     ] {
         assert!(asks_for_the_systems_reach(line), "{line}");
     }
@@ -338,6 +355,7 @@ fn a_module_that_is_not_plainly_tests_is_read() {
         &["#[cfg(test)]", "fn helper() {}"],
         &["#[cfg(test)]", "#[allow(dead_code)] fn helper() {}"],
         &["#[cfg(all(test, unix))] fn helper() {}"],
+        &["#[cfg(test)] fn helper() {}"],
         &["#[cfg(test)]", ""],
         &["#[cfg(test)]", "const ONE: u8 = 1;", "#[allow(dead_code)]"],
     ] {
@@ -484,12 +502,16 @@ fn a_module_of_tests_ends_at_the_first_line_at_its_margin() {
 /// (`fvoci.org`) alike, and a setting the store makes is one of the few it knows.
 #[test]
 fn the_wall_of_a_transaction_is_moved_in_one_place() {
-    // What a statement of the store may set: its time limit, the organization of the
-    // transaction (by the constant), and the system's reach (by the constant, or by
-    // name where `the_systems_reach_is_asked_for_in_few_places` holds it). A setting
-    // named another way, by a parameter or a built string, would hide either.
-    const SETTINGS: [&str; 5] = [
+    // What a statement of the store may set: its time limits (of a statement, of a wait
+    // for a lock, of a transaction left open), the organization of the transaction (by
+    // the constant), and the system's reach (by the constant, or by name where
+    // `the_systems_reach_is_asked_for_in_few_places` holds it). A setting named another
+    // way, by a parameter or a built string, would hide either. Each setting of a line
+    // is looked at, not the first alone.
+    const SETTINGS: [&str; 7] = [
         "'statement_timeout'",
+        "'lock_timeout'",
+        "'idle_in_transaction_session_timeout'",
         "'\", crate::ORG_SETTING,",
         "'{ORG_SETTING}'",
         "'{SYSTEM_SETTING}'",
@@ -526,10 +548,11 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
                     setting.push(name.clone());
                 }
             }
-            if let Some((_, set)) = code.split_once("set_config(")
-                && !SETTINGS.iter().any(|known| set.starts_with(known))
-            {
-                unknown.push(format!("{name}: {code}"));
+            for (at, _) in code.match_indices("set_config(") {
+                let set = &code[at + "set_config(".len()..];
+                if !SETTINGS.iter().any(|known| set.starts_with(known)) {
+                    unknown.push(format!("{name}: {code}"));
+                }
             }
         }
     }
@@ -664,6 +687,8 @@ fn the_housekeepings_reach_is_taken_in_few_places() {
 /// How many times a line of code takes the housekeeping's reach: by the method, and
 /// by its path, called or handed on ([`paths_named`]).
 fn housekeeping_takings(line: &str) -> usize {
+    let line = plainly(line);
+    let line = line.as_str();
     line.matches(".housekeeping()").count() + paths_named(line, "housekeeping")
 }
 
@@ -677,12 +702,17 @@ fn every_way_of_taking_the_housekeepings_reach_is_found() {
         "    let everyone = App::housekeeping(&app);",
         "        .map(Self::housekeeping)",
         "    let take = App::housekeeping;",
+        "        let app = self.r#housekeeping();",
+        // At the end of a line, handed on to the next.
+        "    let take = App::housekeeping",
     ] {
         assert_eq!(housekeeping_takings(line), 1, "{line}");
     }
     for line in [
         "    both(&one.housekeeping(), &other.housekeeping());",
         "    both(&App::housekeeping(&one), &other.housekeeping());",
+        // Two paths on one line.
+        "    both(App::housekeeping(&one), App::r#housekeeping(&other));",
     ] {
         assert_eq!(housekeeping_takings(line), 2, "{line}");
     }
@@ -727,11 +757,12 @@ fn the_takings_of_a_file_are_those_a_server_compiles() {
 #[test]
 fn few_tests_connect_as_a_superuser() {
     // The last is this file, which names what it looks for.
-    const ALLOWED: [&str; 7] = [
+    const ALLOWED: [&str; 8] = [
         "server/tests/api/common.rs",
         "server/tests/api/organizations.rs",
         "server/tests/api/table_owner.rs",
         "store/src/testing.rs",
+        "store/tests/store/postgres_catalog_security.rs",
         "store/tests/store/table_owner.rs",
         "store/tests/store/tenancy_sources.rs",
         "store/tests/store/tenancy_tables.rs",

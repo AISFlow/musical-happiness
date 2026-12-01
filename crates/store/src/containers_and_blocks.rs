@@ -17,7 +17,7 @@ use crate::card_room::CardRooms;
 use crate::card_values;
 use crate::container_membership;
 use crate::containers;
-use crate::db::{Dialect, Scope};
+use crate::db::Scope;
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::files;
@@ -215,11 +215,7 @@ impl Store {
         }
         self.transaction(async |scope| {
             // On SQLite the transaction holds the database from its start.
-            if scope.dialect() == Dialect::Postgres {
-                let mut sql = scope.sql("SELECT pg_advisory_xact_lock(");
-                sql.bind(BUILTIN_TEMPLATES_LOCK).push(")");
-                scope.execute(sql).await?;
-            }
+            scope.wait_for_turn(BUILTIN_TEMPLATES_LOCK).await?;
             // Under READ COMMITTED, the default, the read below sees what the transaction
             // that held the lock before committed. A stricter isolation level would take
             // its snapshot before the lock is granted, and miss that.
