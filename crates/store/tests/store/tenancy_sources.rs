@@ -359,6 +359,76 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
     );
 }
 
+/// The files of the server that take the housekeeping's reach (`App::housekeeping`),
+/// which is the system's, behind a name `the_systems_reach_is_asked_for_in_few_places`
+/// does not look for: the jobs the server runs by itself (the start and the schedule
+/// in `lib.rs`, the housekeeping, the upkeep of the search index, the list of whom to
+/// tell and the notifications read long ago, the meetings that come up), the erasing
+/// of an account, which is of several organizations, and the operator's command on the
+/// administration socket. Nothing that answers the request of a session or a token is
+/// among them: a handler that took it would read every organization for whoever asked.
+#[test]
+fn the_housekeepings_reach_is_taken_in_few_places() {
+    const ALLOWED: [&str; 7] = [
+        "api/admin.rs",
+        "app/account_erasure.rs",
+        "app/course_events.rs",
+        "app/housekeeping.rs",
+        "app/notifications.rs",
+        "lib.rs",
+        "search/upkeep.rs",
+    ];
+    let server = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the crates directory")
+        .join("server/src");
+    let mut files = Vec::new();
+    rust_sources(&server, &mut files);
+    assert!(files.len() > 50, "the sources are found: {}", files.len());
+    let mut taking = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("a source file");
+        if compiled_lines(&text).any(takes_the_housekeepings_reach) {
+            taking.push(
+                file.strip_prefix(&server)
+                    .expect("under the server's sources")
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    taking.sort();
+    assert_eq!(
+        taking, ALLOWED,
+        "the files that take the housekeeping's reach"
+    );
+}
+
+/// Whether a line of code takes the housekeeping's reach: by the method, however it is
+/// called.
+fn takes_the_housekeepings_reach(line: &str) -> bool {
+    line.contains(".housekeeping()") || line.contains("::housekeeping(")
+}
+
+/// Either way of taking the housekeeping's reach is found on its own; the module of
+/// that name, and a word of a message, take nothing.
+#[test]
+fn every_way_of_taking_the_housekeepings_reach_is_found() {
+    for line in [
+        "        let app = self.housekeeping();",
+        "    let everyone = App::housekeeping(&app);",
+    ] {
+        assert!(takes_the_housekeepings_reach(line), "{line}");
+    }
+    for line in [
+        "mod housekeeping;",
+        "pub use housekeeping::TrashPurged;",
+        "    \"the housekeeping stops and the server goes down\"",
+    ] {
+        assert!(!takes_the_housekeepings_reach(line), "{line}");
+    }
+}
+
 /// The tests that connect to PostgreSQL as a superuser, whom no policy holds: those of
 /// what the server and the store make of such a role, and nothing else. A test that
 /// took that connection for convenience would show nothing of the wall.
