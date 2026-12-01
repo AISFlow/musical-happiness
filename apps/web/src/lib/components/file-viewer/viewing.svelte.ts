@@ -51,17 +51,53 @@ class Viewing {
   #back: (() => HTMLElement | null) | undefined;
   /** The same, for the viewer closed and not yet gone. */
   #returning: (() => HTMLElement | null) | undefined;
-  /** Incremented whenever the open file is closed or forgotten so in-flight chunk loads do not reopen it. */
+  /** Active container or shared-link scope supplied by the mounted shell, if any. */
+  #scopeOf: (() => string | undefined) | undefined;
+  /** Scope under which the currently open file was opened. */
+  #openedScope: string | undefined;
+  /** Incremented whenever the open file is closed, forgotten, or leaves its scope. */
   #turn = 0;
 
   #isOpen(): boolean {
     return this.file !== undefined;
   }
 
+  #currentScope(): string | undefined {
+    return this.#scopeOf ? this.#scopeOf() : `${location.pathname}${location.search}`;
+  }
+
   /**
-   * Opens the viewer on a file once it has arrived; says whether it came
-   * (the connection may have dropped). A second press while one is open,
-   * or on its way, opens no other.
+   * Ties the viewer to the active container/share scope of the mounted shell:
+   * blocks in-flight opens and forgets open files whenever the scope locks or changes.
+   */
+  followScope(readScope: () => string | undefined): void {
+    this.#scopeOf = readScope;
+    let previousScope = readScope();
+    $effect(() => {
+      this.#scopeOf = readScope;
+      const file = this.file;
+      const scope = readScope();
+      if (scope !== previousScope) {
+        previousScope = scope;
+        this.#turn += 1;
+      }
+      if (!file) return;
+      if (!scope || (this.#openedScope !== undefined && this.#openedScope !== scope)) {
+        this.forget();
+      }
+    });
+    $effect(() => () => {
+      if (this.#scopeOf === readScope) this.#scopeOf = undefined;
+    });
+  }
+
+  /**
+   * Opens the viewer on a file once it has arrived; says whether the viewer
+   * chunk arrived (`false` only when `viewerChunk.load()` failed over the
+   * network). When no active scope is open (`!initialScope`) or another file
+   * is already open, opening is refused without reporting a network failure
+   * (`true`). Any scope transition while loading (`#turn`) cancels the open,
+   * including a round-trip lock and unlock (`A -> '' -> A`).
    */
   async open(
     file: ViewedFile,
@@ -69,9 +105,18 @@ class Viewing {
     versions?: VersionsSource,
   ): Promise<boolean> {
     if (this.#isOpen()) return true;
+    const initialScope = this.#currentScope();
+    // Locked or unmounted scope: refuse quietly (`false` means chunk fetch failed).
+    if (!initialScope) return true;
     const turn = ++this.#turn;
     const arrived = await viewerChunk.load();
-    if (arrived && turn === this.#turn && !this.#isOpen()) {
+    if (
+      arrived &&
+      turn === this.#turn &&
+      this.#currentScope() === initialScope &&
+      !this.#isOpen()
+    ) {
+      this.#openedScope = this.#scopeOf ? initialScope : undefined;
       this.#back = back;
       this.versions = versions;
       this.file = file;
@@ -132,6 +177,7 @@ class Viewing {
   forget(): void {
     this.#turn += 1;
     this.#letLeaseGo();
+    this.#openedScope = undefined;
     this.file = undefined;
     this.versions = undefined;
     this.edited = undefined;

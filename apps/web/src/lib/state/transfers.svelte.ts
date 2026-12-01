@@ -252,6 +252,21 @@ export class Transfers {
     this.said = this.said.filter((one) => one.transfer.workspaceId !== workspaceId);
   }
 
+  /** Aborts and purges listed and in-flight transfers whose workspace is not in `allowed`. */
+  pruneWorkspaces(allowed: ReadonlySet<string>): void {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- transient deduplication set
+    const dropped = new Set<string>();
+    for (const one of this.list) {
+      if (one.workspaceId && !allowed.has(one.workspaceId)) dropped.add(one.workspaceId);
+    }
+    for (const running of this.#running.values()) {
+      if (running.workspaceId && !allowed.has(running.workspaceId)) {
+        dropped.add(running.workspaceId);
+      }
+    }
+    for (const workspaceId of dropped) this.dismissWorkspace(workspaceId);
+  }
+
   /** Aborts all running transfers, clears retention timers, and resets state on session close. */
   clear(): void {
     for (const [id, running] of this.#running) {

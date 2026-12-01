@@ -10,6 +10,7 @@ import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 import { isOverlayEntry, releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
 
 import LazyDialogBackHarness from './LazyDialogBackHarness.svelte';
+import SearchDialogBackHarness from './SearchDialogBackHarness.svelte';
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
 
@@ -191,5 +192,49 @@ describe('LazyDialog back navigation while chunk is pending, failed, or handed o
     });
     expect(location.pathname).toBe('/w/t/courses/c2');
     expect(isOverlayEntry(history.state)).toBe(false);
+  });
+
+  it('registers an overlay Back entry while SearchDialog is loading SearchDialogBody and pushes once on cached reopen', async () => {
+    const pushSpy = vi.spyOn(history, 'pushState');
+    try {
+      render(SearchDialogBackHarness);
+      await fireEvent.click(screen.getByTestId('open-search-dialog'));
+      flushSync();
+
+      // Synchronously before the dynamic import of `SearchDialogBody.svelte` resolves,
+      // `LazyDialog` has already registered the overlay history entry.
+      expect(screen.queryByRole('combobox')).toBeNull();
+      expect(isOverlayEntry(history.state)).toBe(true);
+      expect(pushSpy).toHaveBeenCalledTimes(1);
+
+      // Pressing Back while still loading closes SearchDialog and stays on `/w/t/courses/c1`.
+      history.back();
+      await settle();
+      expect(screen.getByTestId('search-open-state')).toHaveTextContent('false');
+      expect(location.pathname).toBe('/w/t/courses/c1');
+      expect(isOverlayEntry(history.state)).toBe(false);
+
+      // Wait for `SearchDialogBody.svelte` to finish loading in the background; stays closed.
+      await settle();
+      expect(screen.getByTestId('search-open-state')).toHaveTextContent('false');
+      expect(isOverlayEntry(history.state)).toBe(false);
+
+      // Re-open with `SearchDialogBody` already cached: pushes exactly 1 history entry total.
+      pushSpy.mockClear();
+      await fireEvent.click(screen.getByTestId('open-search-dialog'));
+      await screen.findByRole('combobox');
+      expect(pushSpy).toHaveBeenCalledTimes(1);
+      expect(isOverlayEntry(history.state)).toBe(true);
+
+      history.back();
+      await settle();
+      await waitFor(() => {
+        expect(screen.getByTestId('search-open-state')).toHaveTextContent('false');
+      });
+      expect(location.pathname).toBe('/w/t/courses/c1');
+      expect(isOverlayEntry(history.state)).toBe(false);
+    } finally {
+      pushSpy.mockRestore();
+    }
   });
 });

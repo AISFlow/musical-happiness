@@ -13,10 +13,12 @@
     chunk: LazyChunk<T>;
     /** Full-viewport fallback when rendered directly inside `#app` (`page.attach`). */
     fullPage?: boolean;
+    /** Invisible overlay/notice host: render nothing while pending or failed instead of a layout box. */
+    quiet?: boolean;
     children: Snippet<[T]>;
   }
 
-  let { chunk, fullPage = false, children }: Props = $props();
+  let { chunk, fullPage = false, quiet = false, children }: Props = $props();
 
   $effect.pre(() => {
     const current = chunk;
@@ -28,6 +30,8 @@
 
 {#if chunk.value}
   {@render children(chunk.value)}
+{:else if quiet}
+  <!-- Invisible host (`TimeHost`, `PasswordNoticeHost`): draws nothing until loaded. -->
 {:else if chunk.failed}
   <div class={['grid place-items-center p-6 text-center', fullPage ? 'min-h-dvh' : 'h-full']}>
     <div>

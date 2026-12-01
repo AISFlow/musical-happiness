@@ -157,6 +157,20 @@ export async function reloadForNewVersion(): Promise<void> {
   location.reload();
 }
 
+/** Loads an on-demand helper module, probing for a stale deployment and reporting failures. */
+export async function loadModule<M>(
+  load: () => Promise<M>,
+  onError?: (error: unknown) => void,
+): Promise<M | undefined> {
+  try {
+    return await load();
+  } catch (error) {
+    if (!isPageUnloading()) void noteChunkFailure();
+    onError?.(error);
+    return undefined;
+  }
+}
+
 /** Reactive wrapper for dynamically imported screen, view, or dialog components. */
 export class LazyChunk<T> {
   value = $state.raw<T | undefined>(undefined);
