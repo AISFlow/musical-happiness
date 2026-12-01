@@ -191,6 +191,7 @@
 
 <header
   data-testid="top-bar"
+  data-print-hide
   {inert}
   class="flex h-12 shrink-0 items-center gap-1 border-b px-1.5 @columns/pane:h-14 @columns/pane:gap-2 @columns/pane:px-3"
 >

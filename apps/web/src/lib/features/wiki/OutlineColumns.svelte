@@ -43,6 +43,7 @@
 </script>
 
 <div
+  data-outline-columns
   class={[laidOut && 'grid']}
   style:grid-template-columns={laidOut
     ? `minmax(0, 1fr) min(${outline.page}rem, 100% - ${outline.side}rem) minmax(${outline.side}rem, 1fr)`

@@ -133,7 +133,7 @@ test.describe('the top bar', () => {
       /^People viewing this board: 0, members: \d+$/,
     );
     await expect(topBar(page).getByTestId('board-presence')).toBeHidden();
-    await expect(topBar(page).getByText('The periods and the order of your tasks')).toBeHidden();
+    await expect(topBar(page).getByText('Track task dates and dependencies')).toBeHidden();
     const about = topBar(page).getByTestId('container-description');
     if (width >= 544) await expect(about).toBeVisible();
     else await expect(about).toBeHidden();
@@ -148,13 +148,13 @@ test.describe('the top bar', () => {
     await expect(about).toHaveAccessibleName('Description');
     await about.click();
     const field = page.getByTestId('container-description-field');
-    await expect(field).toHaveValue(/^The periods and the order of your tasks/);
+    await expect(field).toHaveValue(/^Track task dates and dependencies/);
     await field.fill('Where the launch stands.');
     await page.keyboard.press('Escape');
     await expect(field).toHaveCount(0);
     // Escape kept nothing of what was typed.
     await about.click();
-    await expect(field).toHaveValue(/^The periods and the order of your tasks/);
+    await expect(field).toHaveValue(/^Track task dates and dependencies/);
     await field.fill('Where the launch stands.');
     // Leaving it by a click elsewhere keeps it.
     await topBar(page).getByTestId('board-title').click();
@@ -178,7 +178,7 @@ test.describe('the top bar', () => {
     await expect(topBar(page).getByTestId('read-only')).toBeVisible();
     await about.click();
     await expect(page.getByTestId('container-description-text')).toHaveText(
-      /^One card for each thing you learn/,
+      /^Capture one concept per card/,
     );
     await expect(page.getByTestId('container-description-field')).toHaveCount(0);
   });

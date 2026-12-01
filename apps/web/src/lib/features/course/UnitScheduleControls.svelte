@@ -210,6 +210,7 @@
         role="group"
         aria-label={m.course_unit_set_schedule()}
         data-testid="unit-schedule-setting"
+        data-print-hide
         {@attach opened}
       >
         {#if editingAmount}
