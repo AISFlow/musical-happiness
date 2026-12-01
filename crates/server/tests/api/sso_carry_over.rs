@@ -850,3 +850,52 @@ async fn starting_anew_keeps_the_rules_of_a_first_sign_in() {
     old.stop();
     new.stop();
 }
+
+/// A sign-in held while the organization moves keeps the texts of the token as the
+/// sign-in takes them: an address or a name with U+0000 is none, so that the sign-in is
+/// held in PostgreSQL, which keeps U+0000 in no text, as it is in SQLite.
+#[tokio::test]
+async fn a_held_sign_in_keeps_no_text_with_u0000() {
+    let (old, new) = (FakeProvider::start().await, FakeProvider::start().await);
+    let Moved { ts, org_id, .. } = moved(&old, &new).await;
+    let mut named = Person::new("held-nul-name", "held-name@new.example.com");
+    named.name = Some("Na\0me".to_owned());
+    let mut user_named = Person::new("held-nul-user", "held-user@new.example.com");
+    user_named.preferred_username = Some("pre\0ferred".to_owned());
+    for person in [
+        named,
+        Person::new("held-nul-email", "held\0@new.example.com"),
+        user_named,
+    ] {
+        let subject = person.subject.clone();
+        new.sign_in_as(person);
+        let visitor = Visitor::new(&ts, &[&old, &new]);
+        assert_eq!(
+            visitor.sign_in(&org_id).await,
+            held_page(&org_id),
+            "{subject}"
+        );
+    }
+    let mut kept = ts
+        .app
+        .store()
+        .system()
+        .texts_unchecked(
+            "SELECT subject || '|' || email || '|' || name || '|' || preferred_username \
+             FROM oidc_held_sign_ins WHERE subject LIKE 'held-nul-%'",
+        )
+        .await
+        .expect("the held sign-ins are read");
+    kept.sort();
+    assert_eq!(
+        kept,
+        [
+            "held-nul-email||Person held-nul-email|",
+            "held-nul-name|held-name@new.example.com||",
+            "held-nul-user|held-user@new.example.com|Person held-nul-user|",
+        ]
+    );
+    ts.teardown().await;
+    old.stop();
+    new.stop();
+}
