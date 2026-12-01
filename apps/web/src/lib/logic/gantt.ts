@@ -14,9 +14,13 @@
 import { lastOf, monthOf, weekdayOf, weekOf } from './calendar.ts';
 import { addDays, calendarDate, daysBetween, type CalendarDate } from './dates.ts';
 import {
+  cascadeAutoShift,
   edgesOnLoops,
   edgesOutOfOrderByDays,
+  isDependencyViolated,
   relationEdges,
+  type AutoShiftMove,
+  type AutoShiftResult,
   type Days,
   type RelationEdge,
 } from './dependencies.ts';
@@ -46,8 +50,12 @@ export {
   arrowPath,
   arrowPoints,
   arrowsOf,
+  cascadeAutoShift,
   edgeKey,
+  isDependencyViolated,
   type Arrow,
+  type AutoShiftMove,
+  type AutoShiftResult,
   type Point,
 };
 
@@ -398,4 +406,11 @@ export function cardsBefore(edges: readonly RelationEdge[]): Map<string, string[
     else before.set(to, [from]);
   }
   return before;
+}
+
+// ------------------------------------------------ milestones & auto-shift
+
+/** Whether a card's date span represents a single-day milestone (`first === last`). */
+export function isMilestoneSpan(span: Days | undefined): boolean {
+  return span !== undefined && span.first === span.last;
 }

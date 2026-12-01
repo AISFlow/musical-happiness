@@ -21,11 +21,10 @@
   import DayPicker from '../calendar/DayPicker.svelte';
   import { UndatedColumn } from '../calendar/undated-column.svelte.ts';
   import Undated from '../calendar/Undated.svelte';
-  import { writeDays } from '../calendar/write.ts';
   import type { ViewProps } from '../props.ts';
 
   import { ArrowEdit } from './arrow-edit.svelte.ts';
-  import { BarDrag, type BarGrip } from './bar-drag.svelte.ts';
+  import { BarDrag } from './bar-drag.svelte.ts';
   import { BarFocus } from './bar-focus.svelte.ts';
   import { GanttChart } from './chart.svelte.ts';
   import { GanttDateChange } from './date-change.svelte.ts';
@@ -64,7 +63,9 @@
     titles,
     room: daysRoom,
     rem,
-    ondrop: dropBar,
+    ondrop: (cardId, grip, days) => {
+      dateChange.drop(cardId, grip, days);
+    },
   });
 
   const chart: GanttChart = new GanttChart({
@@ -80,22 +81,6 @@
   /** Bars can be dragged: by someone who may edit, where they are placed by a date to set. */
   const writable = $derived(board.canEdit && datesWritable(chart.template));
 
-  /** A bar let go on other days: its card's date is written, and the board shows it at once. */
-  function dropBar(cardId: string, grip: BarGrip, days: Days): void {
-    const card = chart.placed.card(cardId);
-    const template = chart.template;
-    if (!card || !template || !datesWritable(template)) return;
-    writing += 1;
-    void writeDays(board, card, template, grip, days, board.workspace.regional.timeZone).finally(
-      () => {
-        writing -= 1;
-      },
-    );
-  }
-
-  /** Drops being written: the chart says it is settling until they are answered. */
-  let writing = $state(0);
-
   /** The bar being dragged as it is drawn meanwhile. */
   const dragged = $derived.by(() => {
     const preview = drag.preview;
@@ -106,6 +91,7 @@
     return {
       id: preview.id,
       first: preview.days.first,
+      milestone: preview.days.first === preview.days.last,
       box: barBox(axis, preview.days),
       days,
       label: () => drag.label,
@@ -214,6 +200,9 @@
   });
 
   const dateChange = new GanttDateChange({
+    board: () => board,
+    template: () => chart.template,
+    dependency: () => chart.dependency,
     scroller: () => scroller,
     axis: () => axis,
     rem,
@@ -267,7 +256,8 @@
 
 <div
   data-testid="gantt"
-  data-settling={writing > 0 ? '' : undefined}
+  data-settling={dateChange.writing > 0 ? '' : undefined}
+  data-autoshift={writable && dateChange.autoShift ? '' : undefined}
   data-zoom={zoom}
   data-first={axis.first}
   data-last={axis.last}
@@ -276,6 +266,9 @@
   class="flex h-full min-h-0 flex-col [--gantt-row:2.25rem] [--gantt-title:7rem] @columns/pane:[--gantt-title:14rem] roomy:[--gantt-row:2.75rem]"
   style:--gantt-width="{axis.width}rem"
 >
+  <p class="sr-only" role="status" aria-live="polite" data-testid="gantt-autoshift-status">
+    {dateChange.status}
+  </p>
   <Toolbar
     ontoday={() => {
       showDay(today);
@@ -290,6 +283,9 @@
     onloop={() => void showLoop()}
     {zoom}
     onzoom={setZoom}
+    {writable}
+    autoShift={dateChange.autoShift}
+    onAutoShift={dateChange.setAutoShift}
     undated={chart.placed.undated.length}
     undatedLoops={chart.loopCount > 0 ? chart.undatedLoops.size : 0}
     undatedCard={focus.openedUndated}
@@ -342,7 +338,7 @@
   bind:cardId={dateChange.cardId}
   bind:open={dateChange.open}
   line={dateChange.row}
-  {board}
+  board={dateChange.pickerBoard}
   placed={chart.placed}
   template={chart.template}
   selected={dateChange.cardId ? (chart.placed.span(dateChange.cardId)?.first ?? today) : today}

@@ -53,6 +53,10 @@
 
   interface Props {
     line: CardLine;
+    /** Width of the chart axis in rem, used to keep milestone labels inside the canvas. */
+    axisWidth?: number;
+    /** Whether single-day point cards render as milestone diamonds (`◆`). */
+    milestones?: boolean;
     /** The Tab key stops on this bar. */
     current: boolean;
     href: string;
@@ -76,6 +80,7 @@
     dragged?: {
       /** The first day it would go to. */
       first: string;
+      milestone?: boolean;
       box: BarBox;
       days: string;
       label: () => { x: number; part: number } | undefined;
@@ -84,6 +89,8 @@
 
   let {
     line,
+    axisWidth = Infinity,
+    milestones = true,
     current,
     href,
     viaTitle,
@@ -130,9 +137,13 @@
   }
 
   const bar = $derived(dragged?.box ?? line.bar);
+  const isMilestone = $derived(
+    milestones && (dragged?.milestone ?? line.milestone) && !bar.fromBefore && !bar.toAfter,
+  );
+  const milestoneLabelWidth = $derived(axisWidth - (bar.x + bar.width + 0.625));
 
   /** The bar is wide enough for a few letters of the title; a narrower one is a plain block. */
-  const labelled = $derived(bar.width >= LABEL_MIN_WIDTH);
+  const labelled = $derived(!isMilestone && bar.width >= LABEL_MIN_WIDTH);
 
   function follow(event: MouseEvent): void {
     // A new tab or window is the browser's to open.
@@ -231,16 +242,21 @@
       type="button"
       data-bar={line.id}
       data-card={viaTitle ? undefined : line.id}
+      data-milestone={isMilestone ? '' : undefined}
       data-late={line.late ? '' : undefined}
       data-loop={line.loop ? '' : undefined}
       data-dragged={dragged ? '' : undefined}
       data-drag-first={dragged?.first}
       tabindex={current ? 0 : -1}
       aria-expanded={line.hasChildren ? !line.collapsed : undefined}
+      aria-roledescription={isMilestone ? m.gantt_milestone_role() : undefined}
       aria-label={line.name}
       title={line.name}
       class={[
-        'absolute top-1/2 flex h-6 -translate-y-1/2 items-center gap-1 rounded-sm bg-primary/80 text-left text-xs text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-dragged:z-5 data-dragged:bg-primary data-dragged:shadow-lg data-dragged:ring-2 data-dragged:ring-ring can-hover:hover:bg-primary roomy:h-8 roomy:after:absolute roomy:after:-inset-y-1.5',
+        'group/bar absolute top-1/2 flex h-6 -translate-y-1/2 items-center gap-1 rounded-sm text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background data-dragged:z-5 roomy:h-8 roomy:after:absolute roomy:after:-inset-y-1.5',
+        isMilestone
+          ? 'justify-center bg-transparent text-foreground'
+          : 'bg-primary/80 text-primary-foreground data-dragged:bg-primary data-dragged:shadow-lg data-dragged:ring-2 data-dragged:ring-ring can-hover:hover:bg-primary',
         // The room at the sides is the grips', where there are grips for a finger.
         draggable && bar.width >= GRIPS_MIN_WIDTH
           ? 'roomy:after:inset-x-0'
@@ -261,14 +277,48 @@
         onfocused(line.id, event.currentTarget);
       }}
     >
-      {#if bar.fromBefore && labelled}
-        <ChevronLeftIcon aria-hidden="true" class="size-3 shrink-0 opacity-70" />
-      {/if}
-      {#if labelled}<span class="min-w-0 truncate">{line.title}</span>{/if}
-      {#if bar.toAfter && labelled}
-        <ChevronRightIcon aria-hidden="true" class="ml-auto size-3 shrink-0 opacity-70" />
+      {#if isMilestone}
+        {#if bar.width > 1}
+          <span
+            aria-hidden="true"
+            class={[
+              'pointer-events-none h-0.5 w-full rounded-full',
+              line.late || line.loop ? 'bg-destructive/45' : 'bg-primary/35',
+            ]}
+          ></span>
+        {/if}
+        <span
+          data-milestone-diamond
+          aria-hidden="true"
+          class={[
+            'pointer-events-none absolute top-1/2 left-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] border shadow-xs transition-transform roomy:size-4',
+            line.late || line.loop
+              ? 'border-destructive bg-destructive'
+              : 'border-primary bg-primary/90 group-hover/bar:bg-primary group-hover/row:bg-primary',
+            dragged && 'scale-110 bg-primary shadow-md ring-2 ring-ring',
+          ]}
+        ></span>
+      {:else}
+        {#if bar.fromBefore && labelled}
+          <ChevronLeftIcon aria-hidden="true" class="size-3 shrink-0 opacity-70" />
+        {/if}
+        {#if labelled}<span class="min-w-0 truncate">{line.title}</span>{/if}
+        {#if bar.toAfter && labelled}
+          <ChevronRightIcon aria-hidden="true" class="ml-auto size-3 shrink-0 opacity-70" />
+        {/if}
       {/if}
     </button>
+    {#if isMilestone && !dragged && milestoneLabelWidth > 1.5}
+      <span
+        data-milestone-label
+        aria-hidden="true"
+        class="pointer-events-none absolute top-1/2 -translate-y-1/2 truncate text-xs font-medium text-foreground/85"
+        style:left="{bar.x + bar.width + 0.5}rem"
+        style:max-width="{milestoneLabelWidth}rem"
+      >
+        {line.title}
+      </span>
+    {/if}
     {#if dragged}
       <!--
         The days it would go to, by the pointer (which is always in sight; an
