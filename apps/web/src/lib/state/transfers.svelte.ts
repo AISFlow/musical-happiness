@@ -231,6 +231,25 @@ export class Transfers {
     this.list = this.list.filter((one) => one.id !== id);
   }
 
+  /** Aborts and removes all transfers belonging to `workspaceId` (on workspace lock or eviction). */
+  dismissWorkspace(workspaceId: string): void {
+    for (const one of this.list) {
+      if (one.workspaceId === workspaceId) this.dismiss(one.id);
+    }
+    this.said = this.said.filter((one) => one.transfer.workspaceId !== workspaceId);
+  }
+
+  /** Aborts all running transfers, clears retention timers, and resets state on session close. */
+  clear(): void {
+    for (const stop of this.#running.values()) stop.abort();
+    this.#running.clear();
+    for (const timer of this.#going.values()) clearTimeout(timer);
+    this.#going.clear();
+    this.#keys.clear();
+    this.list = [];
+    this.said = [];
+  }
+
   /**
    * The finished stay while `held` says the stack is held (the pointer over it,
    * the focus in it): asked when one would go, it then stays another moment.

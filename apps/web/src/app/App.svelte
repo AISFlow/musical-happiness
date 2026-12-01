@@ -35,6 +35,7 @@
     type Registration,
   } from '$lib/state/index.ts';
   import type { Organizations } from '$lib/state/organization.ts';
+  import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { acceptedRoute } from './accepted-route.ts';
@@ -47,7 +48,6 @@
   import { currentLocale, followAccountLanguage } from './locale.ts';
   import { boardPageChunk } from './page-chunks.ts';
   import Problems from './Problems.svelte';
-  import { forgetRecentPlaces } from './recent-places.ts';
   import { keepReturn, resume, takeReturn } from './return-to.ts';
   import { shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
   import { completePasswordSignIn } from './sign-in-flow.ts';
@@ -104,7 +104,7 @@
   async function toProvider(orgId: string, linkPassword?: string): Promise<void> {
     if (!account) return;
     // Started by this page's own request; the browser then goes to the provider.
-    const address = await account.startOidc(orgId, linkPassword);
+    const address = safeOidcAuthorizationUrl(await account.startOidc(orgId, linkPassword));
     keepReturn(location.pathname);
     location.assign(address);
   }
@@ -143,9 +143,12 @@
     };
   });
 
-  // A session that is over (401) forgets what was opened last, as signing out does.
+  // A session that is over (401) forgets unscoped state and open files, as signing out does.
   $effect(() => {
-    if (workspace?.status === 'signedOut') forgetRecentPlaces();
+    if (workspace?.status === 'signedOut') {
+      forgetUnscoped();
+      viewing.forget();
+    }
   });
 
   // Leaving a board screen for any non-board route parks the open board immediately (§1.4.1).
@@ -282,9 +285,14 @@
         accept={(token: string, made?: NewAccount) =>
           accounts.acceptInvitation(token, made, currentLocale())}
         onResend={resendLink}
-        onSignIn={(login: string, password: string) => accounts.signIn(login, password)}
+        onSignIn={async (login: string, password: string) => {
+          await accounts.signIn(login, password);
+          forgetUnscoped();
+          viewing.forget();
+        }}
         onSso={(orgId: string) => toProvider(orgId)}
         onJoined={(accepted: AcceptedInvitation) => {
+          viewing.forget();
           router.restart(acceptedRoute(accepted), { replace: true });
         }}
         onSessionEnded={() => {

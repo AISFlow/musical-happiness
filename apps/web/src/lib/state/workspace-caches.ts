@@ -37,15 +37,27 @@ export interface CacheLimits {
   wikis?: number;
 }
 
+export interface CacheSideEffects {
+  clear(): void;
+  evictWorkspace(workspaceId: string): void;
+  evictOrg(workspaces: readonly WorkspaceInfo[], orgId: string): void;
+  evictPersonal(workspaces: readonly WorkspaceInfo[]): void;
+  evictContainer(containerId: string): void;
+  pruneWorkspaces(workspaces: readonly WorkspaceInfo[]): void;
+  pruneContainers(workspaceId: string, allowed: ReadonlySet<string>): void;
+}
+
 export class WorkspaceCaches<B extends CacheableBoard = CacheableBoard> {
   readonly workspaces: WorkspaceCache;
   readonly boards: BoardCache<B>;
   readonly wikis: WikiCache;
+  readonly #extra: CacheSideEffects | undefined;
 
-  constructor(limits: CacheLimits = {}) {
+  constructor(limits: CacheLimits = {}, extra?: CacheSideEffects) {
     this.workspaces = new WorkspaceCache(limits.workspaces ?? MAX_CACHED_WORKSPACES);
     this.boards = new BoardCache<B>(limits.boards ?? MAX_CACHED_BOARDS);
     this.wikis = new WikiCache(limits.wikis ?? MAX_CACHED_WIKIS);
+    this.#extra = extra;
   }
 
   /** Immediately discards every cached workspace, board and wiki entry. */
@@ -53,41 +65,48 @@ export class WorkspaceCaches<B extends CacheableBoard = CacheableBoard> {
     this.workspaces.clear();
     this.boards.clear();
     this.wikis.clear();
+    this.#extra?.clear();
   }
 
   evictWorkspace(workspaceId: string, skipBoard?: B): void {
     this.workspaces.delete(workspaceId);
     this.boards.deleteWorkspace(workspaceId, skipBoard);
     this.wikis.deleteWorkspace(workspaceId);
+    this.#extra?.evictWorkspace(workspaceId);
   }
 
   evictOrg(workspaces: readonly WorkspaceInfo[], orgId: string, skipBoard?: B): void {
     this.workspaces.deleteOrg(workspaces, orgId);
     this.boards.deleteOrg(workspaces, orgId, skipBoard);
     this.wikis.deleteOrg(workspaces, orgId);
+    this.#extra?.evictOrg(workspaces, orgId);
   }
 
   evictPersonal(workspaces: readonly WorkspaceInfo[], skipBoard?: B): void {
     this.workspaces.deletePersonal(workspaces);
     this.boards.deletePersonal(workspaces, skipBoard);
     this.wikis.deletePersonal(workspaces);
+    this.#extra?.evictPersonal(workspaces);
   }
 
   evictContainer(containerId: string, skipBoard?: B): void {
     this.boards.delete(containerId, skipBoard);
     this.wikis.delete(containerId);
+    this.#extra?.evictContainer(containerId);
   }
 
   pruneWorkspaces(workspaces: readonly WorkspaceInfo[], skipBoard?: B): void {
     this.workspaces.pruneWorkspaces(workspaces);
     this.boards.pruneWorkspaces(workspaces, skipBoard);
     this.wikis.pruneWorkspaces(workspaces);
+    this.#extra?.pruneWorkspaces(workspaces);
   }
 
   pruneContainers(workspaceId: string, containers: readonly Container[], skipBoard?: B): void {
     const allowed = new Set(containers.map((container) => container.id));
     this.boards.pruneContainers(workspaceId, allowed, skipBoard);
     this.wikis.pruneContainers(workspaceId, allowed);
+    this.#extra?.pruneContainers(workspaceId, allowed);
   }
 
   /** Evicts caches affected by an SSO or personal-space password lock error. */

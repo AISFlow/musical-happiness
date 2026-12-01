@@ -109,6 +109,7 @@
     return !id || latchedSubcardsFor !== id;
   });
   const attachmentsCollapsed = $derived(card.attachments.length === 0 && card.uploads.length === 0);
+  let focusAttachForCard: string | undefined;
   /** The versions of the body, read anew each time their dialog opens. */
   let versions = $state.raw<VersionsReading>();
   let versionsOpen = $state(false);
@@ -238,14 +239,28 @@
                 card={summary}
                 {onOpenCard}
                 bind:expanded={subcardsExpanded}
-              />{/if}{#if attachmentsCollapsed}<CardAttachments {board} {card} />{/if}
+              />{/if}{#if attachmentsCollapsed}<CardAttachments
+                {board}
+                {card}
+                onExpandWithFocus={() => {
+                  focusAttachForCard = card.cardId;
+                }}
+              />{/if}
           </div>
           {#if !summary.fields.isTemplate && !subcardsCollapsed}
             <SubcardsSection {board} card={summary} {onOpenCard} bind:expanded={subcardsExpanded} />
           {/if}
           <CardBacklinks workspace={board.workspace} blockId={card.cardId} />
           {#if !attachmentsCollapsed}
-            <CardAttachments {board} {card} />
+            <CardAttachments
+              {board}
+              {card}
+              takeExpandedFocus={() => {
+                const take = focusAttachForCard === card.cardId;
+                focusAttachForCard = undefined;
+                return take;
+              }}
+            />
           {/if}
         </div>
         {#if board.workspace.backend.cardActivity}

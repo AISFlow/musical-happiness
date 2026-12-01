@@ -60,6 +60,9 @@ export class TodayHubStore {
   boards = $state.raw<readonly TodayBoard[]>([]);
 
   #readings = 0;
+  #diaryReadings = 0;
+  #diariesRead = false;
+  #diaryPending: Promise<void> | undefined;
   #closed = false;
   readonly #stop: () => void;
 
@@ -78,6 +81,30 @@ export class TodayHubStore {
     return this.#closed;
   }
 
+  /**
+   * Reads diaries when asked (`force`), or waits on / starts the initial diary read so an early
+   * `load({ diaries: false })` never discards an in-flight diary fetch or flashes empty `[]`.
+   */
+  #ensureDiaries(force: boolean): Promise<void> {
+    if (force || (!this.#diariesRead && !this.#diaryPending)) {
+      const diaryGen = ++this.#diaryReadings;
+      const run: Promise<void> = this.#readDiaries()
+        .then((result) => {
+          if (!this.#isClosed() && diaryGen === this.#diaryReadings && result.ok) {
+            this.diaries = result.diaries;
+            this.#diariesRead = true;
+          }
+        })
+        .finally(() => {
+          if (this.#diaryPending === run) this.#diaryPending = undefined;
+        });
+      this.#diaryPending = run;
+      return run;
+    }
+    if (!this.#diariesRead && this.#diaryPending) return this.#diaryPending;
+    return Promise.resolve();
+  }
+
   /** Reads it all again; the diaries' days too unless `diaries` is false. */
   async load({ diaries: withDiaries = true }: { diaries?: boolean } = {}): Promise<void> {
     if (this.#isClosed()) return;
@@ -85,13 +112,12 @@ export class TodayHubStore {
     const reading = this.#readings;
     if (!this.data) this.status = 'loading';
     try {
-      const [today, diaries] = await Promise.all([
+      const [today] = await Promise.all([
         this.workspace.backend.accountToday(),
-        withDiaries ? this.#readDiaries() : this.diaries,
+        this.#ensureDiaries(withDiaries),
       ]);
       if (this.#isClosed() || reading !== this.#readings) return;
       this.data = today;
-      this.diaries = diaries;
       this.status = 'ready';
       void this.#readBoards(today.cards, reading);
     } catch (error) {
@@ -183,6 +209,7 @@ export class TodayHubStore {
   close(): void {
     this.#closed = true;
     this.#readings += 1;
+    this.#diaryReadings += 1;
     this.#stop();
   }
 
@@ -216,17 +243,17 @@ export class TodayHubStore {
   }
 
   /** The diaries of the reader's own space, each with its days in a row; none where it is shut. */
-  async #readDiaries(): Promise<TodayDiary[]> {
+  async #readDiaries(): Promise<{ ok: true; diaries: TodayDiary[] } | { ok: false }> {
     const diariesApi = this.workspace.backend.diary;
     const own = this.workspace.workspaces.find((ws) => isOwnSpace(ws) && isOpen(ws));
-    if (!diariesApi || !own) return [];
+    if (!diariesApi || !own) return { ok: true, diaries: [] };
     try {
       const volumes =
         this.workspace.info?.id === own.id
           ? this.workspace.containers.filter((container) => container.kind === 'diary')
           : await diariesApi.diaries(own.id);
       const today = dateOfInstant(Date.now(), this.workspace.regional.timeZone);
-      return await Promise.all(
+      const diaries = await Promise.all(
         volumes.map(async (volume) => {
           const runs = await diariesApi.runs(volume.id);
           return {
@@ -238,8 +265,9 @@ export class TodayHubStore {
           };
         }),
       );
+      return { ok: true, diaries };
     } catch {
-      return [];
+      return { ok: false };
     }
   }
 }

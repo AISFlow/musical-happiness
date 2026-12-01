@@ -12,6 +12,7 @@ import {
   type SignInOrganization,
   type WorkspaceInfo,
 } from '$lib/state/index.ts';
+import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
 
 export async function signInOrganizations(
   workspaces: readonly WorkspaceInfo[],
@@ -64,7 +65,7 @@ export function signInWays(
     onOidcStart: toProvider,
     onCarryOver: async (orgId) => {
       if (!account) throw new Error('no backend to sign in to');
-      location.assign(await account.startOidcCarryOver(orgId));
+      location.assign(safeOidcAuthorizationUrl(await account.startOidcCarryOver(orgId)));
     },
     onStartAnew: async (orgId) => {
       if (!account) throw new Error('no backend to sign in to');

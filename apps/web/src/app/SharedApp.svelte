@@ -14,7 +14,7 @@
   import { untrack } from 'svelte';
 
   import FileViewerHost from '$lib/components/file-viewer/FileViewerHost.svelte';
-  import { setViewedFileSource } from '$lib/components/file-viewer/viewing.svelte.ts';
+  import { setViewedFileSource, viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pane } from '$lib/layout/room.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
@@ -46,6 +46,30 @@
   const sharedReadToken = $derived(
     router.route.kind === 'shared' ? router.route.readToken : undefined,
   );
+  const viewingScope = $derived(
+    sharedContainerId &&
+      sharedReadToken &&
+      !unstarted &&
+      workspace?.status === 'ready' &&
+      (kind === 'board' || kind === 'wiki' || kind === 'course')
+      ? `${sharedContainerId}/${sharedReadToken}`
+      : undefined,
+  );
+  let openedViewer: { file: unknown; scope: string } | undefined;
+  $effect(() => {
+    const file = viewing.file;
+    const scope = viewingScope;
+    if (!file) {
+      openedViewer = undefined;
+      return;
+    }
+    if (!scope || (openedViewer?.file === file && openedViewer.scope !== scope)) {
+      openedViewer = undefined;
+      viewing.forget();
+      return;
+    }
+    openedViewer = { file, scope };
+  });
   const container = $derived(kind === 'wiki' || kind === 'course' ? meta : workspace?.board?.board);
   const containerTitle = $derived(
     container?.title ||

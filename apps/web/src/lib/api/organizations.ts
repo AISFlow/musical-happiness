@@ -23,7 +23,7 @@ import { ServerOrgAi } from './ai.ts';
 import { ServerOrgApiTokens } from './api-tokens.ts';
 import { personNameOf, workspaceOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
-import type { OidcProvider, OidcSettings } from '../state/oidc.ts';
+import { safeOidcAuthorizationUrl, type OidcProvider, type OidcSettings } from '../state/oidc.ts';
 import type { WorkspaceInfo } from '../state/workspace-types.ts';
 
 /** How many of the newest audit records a screen shows: one page of that many. */
@@ -115,7 +115,7 @@ export class ServerOrganizations implements Organizations {
       { orgId },
       { method: 'POST' },
     );
-    return started.authorizationUrl;
+    return safeOidcAuthorizationUrl(started.authorizationUrl);
   }
 
   changeOrganization(orgId: string, patch: OrganizationPatch): Promise<Organization> {

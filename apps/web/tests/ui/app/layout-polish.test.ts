@@ -205,9 +205,11 @@ describe('TodayHubPage consolidated 3-tab switcher and route sync', () => {
     const tabReviews = screen.getByTestId('today-tab-reviews');
     expect(tabAll).toHaveAttribute('aria-selected', 'true');
 
+    const historyBeforeArrow = history.length;
     await fireEvent.keyDown(tabAll, { key: 'ArrowRight' });
     expect(tabLearning).toHaveAttribute('aria-selected', 'true');
     expect(location.pathname).toBe(`/w/${wsId}/learning/today`);
+    expect(history.length).toBe(historyBeforeArrow);
     expect(await screen.findByTestId('learning-today-view')).toBeInTheDocument();
 
     const accountTodaySpy = vi.spyOn(made.backend, 'accountToday');
@@ -231,6 +233,47 @@ describe('TodayHubPage consolidated 3-tab switcher and route sync', () => {
     expect(screen.getByTestId('today-tab-reviews')).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByTestId('today-hub-page').querySelector('h2')).toBeNull();
     deepView.unmount();
+  });
+
+  it('retains diaries and never shows today-hub-empty when switching from learning to All before initial load resolves (N2)', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const wsId = made.world.workspace.id;
+    const ownWs = (await made.backend.workspaces()).find((w) => w.kind === 'personal');
+    if (!ownWs) throw new Error('missing personal workspace');
+    await made.backend.diary.createDiary(ownWs.id, { title: 'Morning Pages' });
+
+    const origDiaries = made.backend.diary.diaries.bind(made.backend.diary);
+    let releaseDiaries: (() => void) | undefined;
+    vi.spyOn(made.backend.diary, 'diaries').mockImplementation(async (id) => {
+      if (!releaseDiaries) {
+        await new Promise<void>((resolve) => {
+          releaseDiaries = resolve;
+        });
+      }
+      return origDiaries(id);
+    });
+
+    history.replaceState(null, '', `/w/${wsId}/learning/today`);
+    const router = new Router('');
+    const view = render(TodayHubPage, { workspace: made.workspace, router });
+
+    await waitFor(() => {
+      expect(releaseDiaries).toBeDefined();
+    });
+    expect(screen.getByTestId('today-tab-learning')).toHaveAttribute('aria-selected', 'true');
+
+    // Switch to `All` tab BEFORE the initial diary fetch settles (`load({ diaries: false })` runs).
+    await fireEvent.click(screen.getByTestId('today-tab-all'));
+    expect(screen.getByTestId('today-tab-all')).toHaveAttribute('aria-selected', 'true');
+    await tick();
+    expect(screen.queryByTestId('today-hub-empty')).toBeNull();
+
+    releaseDiaries?.();
+    expect(await screen.findByText('Morning Pages')).toBeInTheDocument();
+    expect(screen.queryByTestId('today-hub-empty')).toBeNull();
+
+    view.unmount();
   });
 });
 
@@ -461,6 +504,45 @@ describe('CardContent blank-card folding and empty CardComments cleanup', () => 
     expect(document.activeElement).toBe(newInput);
 
     parentView.unmount();
+    board.closeCard();
+    await settle();
+
+    // N1: Focusing the folded Attach button and firing `change` on `attach-input` keeps focus
+    //     on the expanded section's Attach button instead of losing it to `<body>` or dialog top.
+    const focusCardSummary = await board.createCard({ title: 'Focus handoff card' });
+    if (!focusCardSummary) throw new Error('failed to create focus card');
+    const focusCard = await board.showCard(focusCardSummary.id);
+    await waitFor(() => {
+      expect(focusCard.status).toBe('ready');
+    });
+
+    const focusView = render(CardContent, {
+      board,
+      view: board.views[0],
+      card: focusCard,
+      frame: 'dialog',
+      cardHref: (id: string) => `/card/${id}`,
+      onClose: () => undefined,
+    });
+    const foldedAttachBtn = screen.getByTestId('attach');
+    expect(screen.getByTestId('card-inline-actions').contains(foldedAttachBtn)).toBe(true);
+    foldedAttachBtn.focus();
+    expect(document.activeElement).toBe(foldedAttachBtn);
+
+    const chosenFile = new File(['abc'], 'first.txt', { type: 'text/plain' });
+    await fireEvent.change(screen.getByTestId('attach-input'), {
+      target: { files: [chosenFile] },
+    });
+    await tick();
+
+    const expandedAttachments = screen.getByTestId('card-attachments');
+    expect(expandedAttachments.tagName).toBe('SECTION');
+    const expandedAttachBtn = screen.getByTestId('attach');
+    expect(expandedAttachments.contains(expandedAttachBtn)).toBe(true);
+    expect(document.activeElement).toBe(expandedAttachBtn);
+
+    await settle();
+    focusView.unmount();
     board.closeCard();
     await settle();
   });

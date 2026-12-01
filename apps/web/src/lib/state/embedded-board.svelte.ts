@@ -23,8 +23,11 @@
 import type { BoardViewHost } from '../editor/board-view-read.ts';
 import type { BoardView, Container } from '../logic/wire.ts';
 
+import type { WorkspaceInfo } from './backend.ts';
 import { BoardStore } from './board.svelte.ts';
 import { orderViews } from './order.ts';
+import { isOpen } from './workspace-entry.ts';
+import { isOwnSpace } from './workspace-types.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
 /** How long a store is kept after the last view of its board is let go. */
@@ -33,6 +36,7 @@ export const RELEASE_AFTER_MS = 30_000;
 /** A store, who holds it, and the closing that waits once nobody does. */
 interface Held {
   readonly store: BoardStore;
+  readonly workspaceId: string | undefined;
   holders: number;
   closing: ReturnType<typeof setTimeout> | undefined;
 }
@@ -52,6 +56,9 @@ export class EmbeddedBoards {
 
   constructor(workspace: Workspace) {
     this.#workspace = workspace;
+    workspace.onClose(() => {
+      this.clear();
+    });
   }
 
   /** The store of the board `boardId`, loaded when it is first held. */
@@ -59,7 +66,7 @@ export class EmbeddedBoards {
     let held = this.#held.get(boardId);
     if (!held) {
       const store = new BoardStore(this.#workspace, boardId);
-      held = { store, holders: 0, closing: undefined };
+      held = { store, workspaceId: this.#workspace.info?.id, holders: 0, closing: undefined };
       this.#held.set(boardId, held);
       void store.load();
     } else if (held.store.status === 'failed' && !held.store.missing) {
@@ -86,6 +93,61 @@ export class EmbeddedBoards {
     };
   }
 
+  #drop(boardId: string, it: Held): void {
+    clearTimeout(it.closing);
+    this.#held.delete(boardId);
+    it.store.close();
+  }
+
+  #workspaceOf(it: Held): string | undefined {
+    return it.store.board?.workspaceId ?? it.workspaceId;
+  }
+
+  /** Immediately closes and discards every held embedded board store. */
+  clear(): void {
+    for (const [boardId, it] of [...this.#held]) this.#drop(boardId, it);
+  }
+
+  evictContainer(containerId: string): void {
+    const it = this.#held.get(containerId);
+    if (it) this.#drop(containerId, it);
+  }
+
+  evictWorkspace(workspaceId: string): void {
+    for (const [boardId, it] of [...this.#held]) {
+      if (this.#workspaceOf(it) === workspaceId) this.#drop(boardId, it);
+    }
+  }
+
+  evictOrg(workspaces: readonly WorkspaceInfo[], orgId: string): void {
+    for (const one of workspaces) {
+      if (one.orgId === orgId) this.evictWorkspace(one.id);
+    }
+  }
+
+  evictPersonal(workspaces: readonly WorkspaceInfo[]): void {
+    for (const one of workspaces) {
+      if (isOwnSpace(one)) this.evictWorkspace(one.id);
+    }
+  }
+
+  pruneWorkspaces(workspaces: readonly WorkspaceInfo[]): void {
+    for (const [boardId, it] of [...this.#held]) {
+      const wsId = this.#workspaceOf(it);
+      if (!wsId || !workspaces.some((one) => isOpen(one) && one.id === wsId)) {
+        this.#drop(boardId, it);
+      }
+    }
+  }
+
+  pruneContainers(workspaceId: string, allowed: ReadonlySet<string>): void {
+    for (const [boardId, it] of [...this.#held]) {
+      if (this.#workspaceOf(it) === workspaceId && !allowed.has(boardId)) {
+        this.#drop(boardId, it);
+      }
+    }
+  }
+
   /** The boards whose stores are kept now. */
   get boardIds(): string[] {
     return [...this.#held.keys()];
@@ -93,6 +155,11 @@ export class EmbeddedBoards {
 }
 
 const registries = new WeakMap<Workspace, EmbeddedBoards>();
+
+/** Existing embedded-board registry for `workspace`, without allocating one if unused. */
+export function peekEmbeddedBoards(workspace: Workspace): EmbeddedBoards | undefined {
+  return registries.get(workspace);
+}
 
 /** The boards the board views of `workspace`'s bodies show. */
 export function embeddedBoards(workspace: Workspace): EmbeddedBoards {

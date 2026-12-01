@@ -69,6 +69,12 @@
   );
   const here = $derived(workspace.asked === routeWorkspaceId);
   const placeId = $derived(shownContainerId(router.route));
+  const showingTodayHub = $derived(
+    router.route.kind === 'todayHub' ||
+      ((router.route.kind === 'learningToday' || router.route.kind === 'reviewsToday') &&
+        shown !== undefined &&
+        Boolean(workspace.backend.course)),
+  );
 
   // Fetch `BoardPage` as soon as the route targets a board, without waiting for `shown`.
   $effect.pre(() => {
@@ -94,15 +100,16 @@
 
   // Remember the active container for this workspace, or the hub of today opened from it.
   $effect(() => {
-    const info = workspace.info;
     const me = workspace.me;
-    if (!info || !me) return;
-    if (
-      router.route.kind === 'todayHub' ||
-      router.route.kind === 'learningToday' ||
-      router.route.kind === 'reviewsToday'
-    ) {
-      rememberPlace(me.id, info.id, TODAY_PLACE);
+    if (!me) return;
+    if (router.route.kind === 'todayHub') {
+      if (workspace.entered === 'ready' && workspace.info) {
+        rememberPlace(me.id, workspace.info.id, TODAY_PLACE);
+      }
+      return;
+    }
+    if (showingTodayHub && shown) {
+      rememberPlace(me.id, shown.id, TODAY_PLACE);
       return;
     }
     const listed = workspace.containers.find((container) => container.id === placeId);
@@ -131,7 +138,7 @@
       <MyTimePage {workspace} {router} />
     {/snippet}
   </LazyView>
-{:else if router.route.kind === 'todayHub' || ((router.route.kind === 'learningToday' || router.route.kind === 'reviewsToday') && shown && Boolean(workspace.backend.course))}
+{:else if showingTodayHub}
   <LazyView chunk={todayHubChunk}>
     {#snippet children(TodayHubPage)}
       <TodayHubPage {workspace} {router} />

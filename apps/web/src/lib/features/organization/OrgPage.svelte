@@ -24,7 +24,7 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { OrgAdmin, OrgRefusal } from '$lib/state/org-admin.svelte.ts';
   import type { OrgAiChange } from '$lib/state/assistant.ts';
-  import type { OidcSettings } from '$lib/state/oidc.ts';
+  import { safeOidcAuthorizationUrl, type OidcSettings } from '$lib/state/oidc.ts';
   import type { OrgMember } from '$lib/state/organization.ts';
   import { Button } from '$lib/ui/button/index.js';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
@@ -85,7 +85,7 @@
 
   /** Sends the browser to sign in through the pending settings; it comes back to this page. */
   async function tryPending(): Promise<void> {
-    location.assign(await admin.startOidcTrial());
+    location.assign(safeOidcAuthorizationUrl(await admin.startOidcTrial()));
   }
 
   const named = (member: OrgMember): string =>

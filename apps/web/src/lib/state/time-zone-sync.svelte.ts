@@ -81,6 +81,12 @@ function recordOf(workspace: Workspace): SyncRecord {
       optimisticZone: undefined,
     };
     records.set(workspace, rec);
+    if ('onClose' in workspace && typeof workspace.onClose === 'function') {
+      workspace.onClose(() => {
+        follows.delete(workspace);
+        records.delete(workspace);
+      });
+    }
   }
   return rec;
 }
@@ -261,8 +267,10 @@ async function rollbackManualChoice(
     if (rec.manualGen === gen) {
       void syncDeviceTimeZone(workspace);
     }
-  } else {
+  } else if (base?.follows === false) {
     await persistManualFollows(workspace, rec, gen, false);
+  } else if (rec.manualGen === gen && workspace.entered === 'ready') {
+    void syncDeviceTimeZone(workspace);
   }
 }
 

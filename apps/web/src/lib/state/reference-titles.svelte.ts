@@ -1,22 +1,9 @@
 /**
- * What the references of the bodies on screen name, for the reader: asked of
- * the backend once (`References.resolve`, all that is drawn in one turn in
- * one request), then held and kept current by the change messages of the
- * boards and wikis what is drawn is on. A card or a page that is renamed
- * shows its new title, one that is deleted, or whose board or wiki the reader
- * leaves, shows as what the reader may not see; the pages of a wiki that a
- * page was deleted from are asked again, as the pages below it went with it
- * and are not told of. When the connection was away, or the reader
- * comes back to a workspace, everything held there is asked again, and when a
- * board comes into the reader's sight, what they could not see is. What
- * could not be asked shows as what the reader may not see, and is asked
- * again a while later.
- *
- * An answer never puts back what a change heard while it was asked for
- * changed: the change is newer.
- *
- * One of these belongs to a `Workspace` (`referenceTitles`); what it holds is
- * kept by the workspace entered, where an identifier is asked.
+ * What the references of the bodies on screen name (`References.resolve`,
+ * batched per turn), kept current by board/wiki change events and refreshed
+ * on reconnect or workspace re-entry. One per `Workspace` (`referenceTitles`),
+ * scoped by the entered workspace (`${workspaceId}/${id}`); a change heard
+ * while a request is in flight always wins over the stale response.
  */
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -96,7 +83,7 @@ export class ReferenceTitles {
     });
   }
 
-  /** Stops all container/self subscriptions and pending retry timers on workspace close/sign-out. */
+  /** Stops all container/self subscriptions, pending retry timers, and cached titles on close. */
   close(): void {
     this.#stopSelf?.();
     this.#stopSelf = undefined;
@@ -106,7 +93,43 @@ export class ReferenceTitles {
       clearTimeout(this.#retry);
       this.#retry = undefined;
     }
+    this.#ticks += 1;
+    this.#searches += 1;
+    this.#batch = undefined;
+    this.#entered = undefined;
+    this.#pending.clear();
+    this.#known.clear();
+    this.#changedAt.clear();
     this.#unanswered.clear();
+  }
+
+  /** Purges cached reference titles and watches belonging to `workspaceId` on lock or eviction. */
+  evictWorkspace(workspaceId: string): void {
+    const prefix = `${workspaceId}/`;
+    const tick = this.#tick();
+    for (const key of [...this.#known.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.#changedAt.set(key, tick);
+        this.#known.delete(key);
+      }
+    }
+    for (const key of [...this.#unanswered]) {
+      if (key.startsWith(prefix)) this.#unanswered.delete(key);
+    }
+    if (this.#entered === workspaceId) this.#unwatchAll();
+  }
+
+  /** Purges cached reference titles and watches for `containerId` when it is removed. */
+  evictContainer(containerId: string): void {
+    this.#watched.get(containerId)?.();
+    this.#watched.delete(containerId);
+    const tick = this.#tick();
+    for (const [key, linked] of [...this.#known]) {
+      if (linked?.containerId === containerId) {
+        this.#changedAt.set(key, tick);
+        this.#known.set(key, null);
+      }
+    }
   }
 
   /**
@@ -455,6 +478,11 @@ function recentOf(board: Pick<BoardStore, 'realCards'>): LinkedBlock[] {
 }
 
 const titles = new WeakMap<Workspace, ReferenceTitles>();
+
+/** Existing reference-title cache for `workspace`, without allocating one if unused. */
+export function peekReferenceTitles(workspace: Workspace): ReferenceTitles | undefined {
+  return titles.get(workspace);
+}
 
 /** What the references shown in a workspace name: one for all its screens. */
 export function referenceTitles(workspace: Workspace): ReferenceTitles {

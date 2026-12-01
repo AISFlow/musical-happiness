@@ -73,14 +73,14 @@
     { id: 'reviews', label: m.today_reviews_title() },
   ]);
 
-  function selectTab(next: TodayTab): void {
+  function selectTab(next: TodayTab, options?: { replace?: boolean }): void {
     if (next === activeTab || !workspaceId) return;
     if (next === 'learning') {
-      router.go({ workspaceId, learningToday: true });
+      router.go({ workspaceId, learningToday: true }, options);
     } else if (next === 'reviews') {
-      router.go({ workspaceId, reviewsToday: true });
+      router.go({ workspaceId, reviewsToday: true }, options);
     } else {
-      router.go({ todayHub: true });
+      router.go({ todayHub: true }, options);
     }
   }
 
@@ -98,7 +98,7 @@
     const next = at === undefined ? undefined : order[at];
     if (!next) return;
     event.preventDefault();
-    selectTab(next);
+    selectTab(next, { replace: true });
     const parent = (event.currentTarget as HTMLElement | null)?.parentElement;
     parent?.querySelector<HTMLButtonElement>(`[data-testid="today-tab-${next}"]`)?.focus();
   }
@@ -111,13 +111,15 @@
   });
 
   let previousTab: TodayTab = untrack(() => activeTab);
+  let previousStore: TodayHubStore | undefined;
   $effect(() => {
     const tab = activeTab;
     const current = store;
     untrack(() => {
-      if (tab === 'all' && previousTab !== 'all') {
+      if (current === previousStore && tab === 'all' && previousTab !== 'all') {
         void current.load({ diaries: false });
       }
+      previousStore = current;
       previousTab = tab;
     });
   });
