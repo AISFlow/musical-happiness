@@ -134,30 +134,28 @@
       </IconButton>
     {/snippet}
   </Popover.Trigger>
-  {#key Boolean(panelChunk.value)}
-    <Popover.Content
-      align="end"
-      role="dialog"
-      aria-label={m.notifications_title()}
-      data-testid="notifications"
-      {onCloseAutoFocus}
-      class="max-h-[min(32rem,calc(100dvh-4rem))] w-[min(24rem,calc(100vw-1rem-var(--safe-left)-var(--safe-right)))] gap-0 overflow-y-auto p-0"
-    >
-      {#if !panelChunk.value}
-        <div class="flex items-center gap-2 border-b px-3 py-2">
-          <h2 class="flex-1 font-semibold">{m.notifications_title()}</h2>
-          <Button variant="ghost" size="sm" disabled data-testid="read-all-notifications">
-            {m.notifications_read_all()}
-          </Button>
-        </div>
-      {/if}
-      <LazySurface chunk={panelChunk} loadingLabel={m.notifications_loading()}>
-        {#snippet children(Panel)}
-          <Panel mode="popover" {inbox} {locale} {now} {hrefOf} {sourceOf} {onItemClick} />
-        {/snippet}
-      </LazySurface>
-    </Popover.Content>
-  {/key}
+  <Popover.Content
+    align="end"
+    role="dialog"
+    aria-label={m.notifications_title()}
+    data-testid="notifications"
+    {onCloseAutoFocus}
+    class="max-h-[min(32rem,calc(100dvh-4rem))] w-[min(24rem,calc(100vw-1rem-var(--safe-left)-var(--safe-right)))] gap-0 overflow-y-auto p-0"
+  >
+    {#if !panelChunk.value}
+      <div class="flex items-center gap-2 border-b px-3 py-2">
+        <h2 class="flex-1 font-semibold">{m.notifications_title()}</h2>
+        <Button variant="ghost" size="sm" disabled data-testid="read-all-notifications">
+          {m.notifications_read_all()}
+        </Button>
+      </div>
+    {/if}
+    <LazySurface chunk={panelChunk} loadingLabel={m.notifications_loading()}>
+      {#snippet children(Panel)}
+        <Panel mode="popover" {inbox} {locale} {now} {hrefOf} {sourceOf} {onItemClick} />
+      {/snippet}
+    </LazySurface>
+  </Popover.Content>
 </Popover.Root>
 
 <Dialog.Root bind:open={() => sheet, sheetToggled}>

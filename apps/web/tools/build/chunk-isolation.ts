@@ -40,8 +40,14 @@ export const EXPECTED_BOOT_PRELOADS: ReadonlySet<string> = new Set([
   'wire',
 ]);
 
-/** Pre-authentication screen chunk stems that must stay isolated from the workspace shell. */
-export const PREAUTH_ENTRIES = ['App', 'SignInPage', 'InvitePage', 'AccountLeaving'] as const;
+/** Boot entry and pre-authentication chunk stems that must stay isolated from the workspace shell. */
+export const PREAUTH_ENTRIES = [
+  'index',
+  'App',
+  'SignInPage',
+  'InvitePage',
+  'AccountLeaving',
+] as const;
 
 /** Chunk stems forbidden inside any pre-authentication entry's static import closure. */
 export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
@@ -188,6 +194,10 @@ export function verifyChunkIsolation(
 
   for (const entryStem of PREAUTH_ENTRIES) {
     const roots = byStem.get(entryStem) ?? [];
+    if (roots.length === 0) {
+      problems.push(`missing expected pre-auth chunk stem "${entryStem}"`);
+      continue;
+    }
     for (const reached of staticClosure(roots, byFile)) {
       const stem = chunkStem(reached.fileName);
       if (FORBIDDEN_IN_PREAUTH.has(stem)) {
@@ -211,6 +221,10 @@ export function verifyChunkIsolation(
 
   for (const hostStem of ['WorkspaceShellHost', 'BoardPage'] as const) {
     const roots = byStem.get(hostStem) ?? [];
+    if (roots.length === 0) {
+      problems.push(`missing expected host chunk stem "${hostStem}"`);
+      continue;
+    }
     for (const reached of staticClosure(roots, byFile)) {
       for (const rawId of reached.moduleIds) {
         const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
@@ -250,8 +264,8 @@ export function checkChunkIsolation(): Plugin {
         this.error(`chunk isolation check failed:\n  ${problems.join('\n  ')}`);
       }
     },
-    async closeBundle() {
-      if (chunks.length === 0) return;
+    async closeBundle(error?: Error) {
+      if (error || chunks.length === 0) return;
       const { root, build } = this.environment.config;
       const htmlPath = path.join(path.resolve(root, build.outDir), 'index.html');
       let indexHtml: string;

@@ -65,10 +65,11 @@ export function viewExportActions(
     icon: CalendarPlusIcon,
     run: () => {
       const [currentBoard, currentView, snapshotCards] = [board, view, exportCards()];
+      const urls = new Map(snapshotCards.map((card) => [card.id, href(card.id)]));
       void loadModule(loadIcs, (error) => {
         currentBoard.workspace.report('load', error);
       }).then((mod) => {
-        mod?.saveViewIcs(currentBoard, currentView, snapshotCards, href);
+        mod?.saveViewIcs(currentBoard, currentView, snapshotCards, (id) => urls.get(id) ?? '');
       });
     },
   };

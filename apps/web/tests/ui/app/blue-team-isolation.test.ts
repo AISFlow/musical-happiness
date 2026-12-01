@@ -1501,39 +1501,59 @@ describe('PR #162 R2 probes P1-P9 and N4 lock/entry/prune mutation coverage', ()
     let currentCards = initialCards;
 
     type CsvMod = Awaited<ReturnType<NonNullable<ViewExportLoaders['csv']>>>;
+    type IcsMod = Awaited<ReturnType<NonNullable<ViewExportLoaders['ics']>>>;
     let resolveCsv: ((mod: CsvMod) => void) | undefined;
+    let resolveIcs: ((mod: IcsMod) => void) | undefined;
     const csvSaved: { viewId: string; cardIds: string[] }[] = [];
+    const icsSavedUrls: string[] = [];
+    let currentHrefPrefix = `/w/${workspace.info?.id ?? 'ws1'}/boards/${board.boardId}`;
     const actions = viewExportActions(
       board,
       updatedViewA,
       () => currentCards,
-      (id) => `/cards/${id}`,
+      (id) => `${currentHrefPrefix}?card=${id}`,
       false,
       {
         csv: () =>
           new Promise((resolve) => {
             resolveCsv = resolve;
           }),
-        ics: () => Promise.reject(new Error('chunk network drop')),
+        ics: () =>
+          new Promise((resolve) => {
+            resolveIcs = resolve;
+          }),
       },
     );
 
     const csvAction = actions.find((a) => a.id === 'export-csv');
+    const icsAction = actions.find((a) => a.id === 'export-ics');
+    expect(icsAction).toBeDefined();
     csvAction?.run?.();
-    // Mutate `currentCards` while the CSV module chunk is still in flight:
+    icsAction?.run?.();
+    // Mutate `currentCards` and `currentHrefPrefix` while both export chunks are still in flight:
     currentCards = [];
+    currentHrefPrefix = '/w/other-ws/boards/other-board';
     resolveCsv?.({
       saveViewCsv: (_b, v, cards) => {
         csvSaved.push({ viewId: v.id, cardIds: cards.map((c) => c.id) });
         return Promise.resolve();
       },
     });
+    resolveIcs?.({
+      saveViewIcs: (_b, _v, cards, hrefOf) => {
+        for (const c of cards) icsSavedUrls.push(hrefOf(c.id));
+      },
+    });
     await settle();
     expect(csvSaved).toEqual([{ viewId: updatedViewA.id, cardIds: initialCards.map((c) => c.id) }]);
+    expect(icsSavedUrls).toEqual(
+      initialCards.map(
+        (c) => `/w/${workspace.info?.id ?? 'ws1'}/boards/${board.boardId}?card=${c.id}`,
+      ),
+    );
 
     const staleSpy = vi.spyOn(staleBuild, 'check').mockResolvedValue(false);
     const reportSpy = vi.spyOn(workspace, 'report');
-    const icsAction = actions.find((a) => a.id === 'export-ics') ?? actions[0];
     const failingActions = viewExportActions(
       board,
       updatedViewA,
@@ -1545,7 +1565,6 @@ describe('PR #162 R2 probes P1-P9 and N4 lock/entry/prune mutation coverage', ()
         ics: () => Promise.reject(new Error('ics chunk drop')),
       },
     );
-    expect(icsAction).toBeDefined();
     failingActions[0]?.run?.();
     await settle();
     expect(staleSpy).toHaveBeenCalled();

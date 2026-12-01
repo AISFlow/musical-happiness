@@ -354,6 +354,21 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
         moduleIds: ['/repo/apps/web/src/app/App.svelte'],
       },
       {
+        fileName: 'static/SignInPage-0000000000000008.js',
+        imports: ['static/i18n-auth-0000000000000004.js'],
+        moduleIds: ['/repo/apps/web/src/app/SignInPage.svelte'],
+      },
+      {
+        fileName: 'static/InvitePage-0000000000000009.js',
+        imports: ['static/i18n-auth-0000000000000004.js'],
+        moduleIds: ['/repo/apps/web/src/app/InvitePage.svelte'],
+      },
+      {
+        fileName: 'static/AccountLeaving-000000000000000a.js',
+        imports: ['static/i18n-auth-0000000000000004.js'],
+        moduleIds: ['/repo/apps/web/src/app/AccountLeaving.svelte'],
+      },
+      {
         fileName: 'static/i18n-auth-0000000000000004.js',
         imports: [],
         moduleIds: ['/repo/apps/web/src/lib/i18n/paraglide/messages/login_title.js'],
@@ -410,13 +425,32 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'unexpected modulepreload',
     );
 
-    // (c) Pre-auth static closure reaching i18n-shell or WorkspaceShellHost
+    // (c) Pre-auth static closure (`index` or `App`) reaching i18n-shell or WorkspaceShellHost
+    const indexLeak = cleanGraph.map((node) =>
+      node.fileName.startsWith('static/index-')
+        ? { ...node, imports: [...node.imports, 'static/i18n-shell-0000000000000006.js'] }
+        : node,
+    );
+    expect(verifyChunkIsolation(indexLeak)[0]).toContain('pre-auth chunk "index"');
+
     const preAuthLeak = cleanGraph.map((node) =>
       node.fileName.startsWith('static/App-')
         ? { ...node, imports: [...node.imports, 'static/i18n-shell-0000000000000006.js'] }
         : node,
     );
     expect(verifyChunkIsolation(preAuthLeak)[0]).toContain('pre-auth chunk "App"');
+
+    // (e) Missing required pre-auth or host stems fail closed
+    expect(
+      verifyChunkIsolation(
+        cleanGraph.filter((node) => !node.fileName.startsWith('static/SignInPage-')),
+      )[0],
+    ).toContain('missing expected pre-auth chunk stem "SignInPage"');
+    expect(
+      verifyChunkIsolation(
+        cleanGraph.filter((node) => !node.fileName.startsWith('static/BoardPage-')),
+      )[0],
+    ).toContain('missing expected host chunk stem "BoardPage"');
 
     // (d) Lazy-split module leaking into BoardPage static closure
     const lazyLeak = cleanGraph.map((node) =>
