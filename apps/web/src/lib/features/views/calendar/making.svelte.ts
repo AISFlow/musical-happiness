@@ -17,9 +17,9 @@
  */
 import { tick } from 'svelte';
 
-import { newCardProperties } from '$lib/logic/calendar.ts';
-import type { CalendarDate } from '$lib/logic/dates.ts';
-import type { BoardView, PropertyTemplate } from '$lib/logic/wire.ts';
+import { datesWritable, newCardProperties } from '$lib/logic/calendar.ts';
+import type { CalendarDate, DateValue } from '$lib/logic/dates.ts';
+import { formatDateValue, type BoardView, type PropertyTemplate } from '$lib/logic/wire.ts';
 import { whileHere, type BoardStore } from '$lib/state/index.ts';
 
 interface Context {
@@ -62,12 +62,16 @@ export class CardMaker {
     });
   }
 
-  async on(date: CalendarDate): Promise<void> {
+  async on(date: CalendarDate, value?: DateValue): Promise<void> {
     if (this.#busy) return;
     this.#busy = true;
     try {
       const { board, view, templates, template } = this.#context();
       const properties = newCardProperties(view.fields.filter, templates, template, date);
+      if (value && template && datesWritable(template)) {
+        const formatted = formatDateValue(value);
+        if (formatted) properties[template.id] = formatted;
+      }
       const card = await whileHere(board, () => board.createCard({ properties }));
       if (!card) return;
       this.#hooks.select(date);

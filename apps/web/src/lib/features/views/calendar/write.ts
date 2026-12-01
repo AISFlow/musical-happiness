@@ -14,6 +14,8 @@ import {
 } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/index.ts';
 
+import { movedTimeValue, resizedTimeValue } from './time-grid-layout.ts';
+
 /**
  * Writes the card's value of `template` as `change` makes it from the value
  * it has, if the wire can carry it. True once the board has kept it: a change the backend refuses is
@@ -81,4 +83,42 @@ export function writeDays(
   if (grip === 'move') return moveCard(board, card, template, days.first, timeZone);
   const day = grip === 'start' ? days.first : days.last;
   return resizeCard(board, card, template, grip, day, timeZone);
+}
+
+/** Writes an explicit `DateValue` to a card in one undoable property update. */
+export function writeDateValue(
+  board: BoardStore,
+  card: Card,
+  template: PropertyTemplate,
+  next: DateValue,
+): Promise<boolean> {
+  return writeDate(board, card, template, () => next);
+}
+
+/** Moves a card on the time grid to start at `(day, startMin)` in `timeZone`. */
+export function moveCardTime(
+  board: BoardStore,
+  card: Card,
+  template: PropertyTemplate,
+  day: CalendarDate,
+  startMin: number,
+  timeZone: string,
+): Promise<boolean> {
+  return writeDate(board, card, template, (value) =>
+    movedTimeValue(value, day, startMin, timeZone),
+  );
+}
+
+/** Resizes a timed card's end to `(day, endMin)` in `timeZone`. */
+export function resizeCardTime(
+  board: BoardStore,
+  card: Card,
+  template: PropertyTemplate,
+  day: CalendarDate,
+  endMin: number,
+  timeZone: string,
+): Promise<boolean> {
+  return writeDate(board, card, template, (value) =>
+    resizedTimeValue(value, day, endMin, timeZone),
+  );
 }
