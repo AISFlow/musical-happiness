@@ -271,6 +271,7 @@
   <a
     href="#main-content"
     data-testid="skip-to-main"
+    data-print-hide
     inert={drawerOut || paneCovered() || undefined}
     class="sr-only focus:not-sr-only focus:fixed focus:top-[calc(var(--safe-top)+0.5rem)] focus:left-[calc(var(--safe-left)+0.5rem)] focus:z-50 focus:inline-flex focus:items-center focus:rounded-md focus:border focus:border-border focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-md focus:ring-2 focus:ring-ring focus:outline-none roomy:focus:min-h-touch"
     onclick={skipToMain}
@@ -299,6 +300,7 @@
       type="button"
       tabindex="-1"
       data-testid="sidebar-scrim"
+      data-print-hide
       aria-label={m.shell_close_sidebar()}
       class="fixed inset-0 z-40 animate-in cursor-default scrim duration-200 fade-in-0"
       onclick={() => (sidebar.drawerOpen = false)}
@@ -308,6 +310,7 @@
   <div
     bind:this={panel}
     data-testid="sidebar"
+    data-print-hide
     role={drawerOut ? 'dialog' : undefined}
     aria-modal={drawerOut ? 'true' : undefined}
     aria-label={m.ui_sidebar_title()}

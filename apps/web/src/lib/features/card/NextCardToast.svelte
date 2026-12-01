@@ -37,6 +37,7 @@
     aria-live="polite"
     data-testid="next-card-toast"
     data-next-card-toast
+    data-print-hide
   >
     <div
       class="pointer-events-auto flex max-w-md items-center gap-1 rounded-lg border bg-popover py-1 pr-1 pl-3 text-sm text-popover-foreground shadow-md"
