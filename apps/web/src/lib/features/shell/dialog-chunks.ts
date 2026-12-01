@@ -16,4 +16,7 @@ export const copyToWorkspaceDialogChunk = new LazyChunk(
   () => import('./CopyToWorkspaceDialog.svelte'),
 );
 export const categoryNameDialogChunk = new LazyChunk(() => import('./CategoryNameDialog.svelte'));
+export const newOrganizationDialogChunk = new LazyChunk(
+  () => import('./NewOrganizationDialog.svelte'),
+);
 export const devReadoutChunk = new LazyChunk(() => import('./DevReadout.svelte'));

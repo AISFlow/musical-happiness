@@ -1,35 +1,18 @@
 <!--
-  The header of a view: which view is shown, and what is done to it (which
-  properties its cards show, grouping, filter, sort, search, a new card).
-
-  The views are always behind one button at its start, which names the view
-  shown and opens the list of them all, and of what is done to a view (add,
-  rename, copy, delete: ViewSwitcher.svelte). It looks at the width of the
-  pane it is in, not of the window (`pane.row`). With room for all of it, it
-  is one row: that button, the tools as icons, "New". In a narrower pane it
-  folds into one row of a different make: that button, search and filter as
-  icons, the rest behind "…", and "New" as a round button at the bottom of
-  the board. A tool is an icon in both rows: its name is a tooltip and what
-  a screen reader hears, and what it has on (properties shown, conditions,
-  sorts) a count.
-
-  The two are one component, and every tool is one element in both. A tool
-  that has no button of its own (in the folded row all but search and filter;
-  "dependencies" in neither) keeps its element, unseen, on "…": what it opened stays
-  open while the pane changes its width, and stays next to the button it was
-  opened from. Whether a tool opens as a popover or as a sheet is not decided
-  here (lib/layout/presentation.ts).
-
-  A reader who may not edit the board can switch views and search. The
-  other tools change the view for everyone and are not shown.
-
-  "…" also saves the view as a CSV file (view-csv.ts), for every reader but
-  one who came by a public link: in both rows, after the tools it holds.
-
-  The view shown is said to a screen reader as it changes (a quiet status
-  with its name): chosen from the list, added, copied, or reached by the
-  browser's back.
+  The header of a view: view switcher (`ViewSwitcher`), shown properties,
+  grouping, display-by, dependencies, filter, sort, search, CSV/ICS export,
+  and "New" card button (`row` inline on wide panes, folded behind `…` and a
+  floating button on narrow panes). Heavy tool editors (`PropertiesPanel`,
+  `FilterEditor`, `SortEditor`) load lazily when first opened.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const propertiesPanelChunk = new LazyChunk(() => import('./PropertiesPanel.svelte'));
+  const filterEditorChunk = new LazyChunk(() => import('./FilterEditor.svelte'));
+  const sortEditorChunk = new LazyChunk(() => import('./SortEditor.svelte'));
+</script>
+
 <script lang="ts">
   import ArrowUpDownIcon from '@lucide/svelte/icons/arrow-up-down';
   import CalendarDaysIcon from '@lucide/svelte/icons/calendar-days';
@@ -50,19 +33,15 @@
   import PickerSurface from '$lib/components/picker-surface/PickerSurface.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pane } from '$lib/layout/room.svelte.ts';
+  import { displayProperty } from '$lib/logic/calendar.ts';
   import type { BoardView, Card, PropertyTemplate } from '$lib/logic/wire.ts';
   import type { BoardStore } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import ChoiceTool from './ChoiceTool.svelte';
   import { conditionCount } from './filter-edit.ts';
-  import FilterEditor from './FilterEditor.svelte';
-  import PropertiesPanel from './PropertiesPanel.svelte';
   import QuickFilters from './QuickFilters.svelte';
-  import SortEditor from './SortEditor.svelte';
   import { asideTools, viewTitle, type Icon } from './texts.ts';
-  import { saveViewCsv } from './view-csv.ts';
-  import { canSaveViewIcs, saveViewIcs } from './view-ics.ts';
   import {
     dependenciesChoices,
     dependenciesName,
@@ -142,6 +121,12 @@
   let dependenciesOpen = $derived<boolean>(dependencies && false); // closed when the tool goes
   let filterOpen = $state(false);
   let sortOpen = $state(false);
+
+  $effect.pre(() => {
+    if (propertiesOpen) propertiesPanelChunk.ensure();
+    if (filterOpen) filterEditorChunk.ensure();
+    if (sortOpen) sortEditorChunk.ensure();
+  });
 
   /**
    * After a tool without a button of its own closes (in the folded row; with
@@ -259,17 +244,19 @@
       icon: FileSpreadsheetIcon,
       separated: tools.length > 0,
       run: () => {
-        void saveViewCsv(board, view, cards());
+        void import('./view-csv.ts').then(({ saveViewCsv }) => saveViewCsv(board, view, cards()));
       },
     };
-    if (!cardHref || !canSaveViewIcs(board, view)) return [...tools, save];
+    if (!cardHref || !displayProperty(view.fields.dateProperty, templates)) return [...tools, save];
     const href = cardHref;
     const calendar: MenuAction = {
       id: 'export-ics',
       label: m.view_export_ics(),
       icon: CalendarPlusIcon,
       run: () => {
-        saveViewIcs(board, view, cards(), href);
+        void import('./view-ics.ts').then(({ saveViewIcs }) => {
+          saveViewIcs(board, view, cards(), href);
+        });
       },
     };
     return [...tools, save, calendar];
@@ -333,9 +320,10 @@
     {#if canEdit}
       <PickerSurface
         bind:open={
-          () => propertiesOpen,
+          () => propertiesOpen && Boolean(propertiesPanelChunk.value),
           (open: boolean) => {
             propertiesOpen = open;
+            if (open) propertiesPanelChunk.ensure();
             closedAside(open);
           }
         }
@@ -346,7 +334,10 @@
           {@const word = m['ViewHeader.properties']()}
           {@render tool(props, 'properties', EyeIcon, word, shownCount, true)}
         {/snippet}
-        <PropertiesPanel {board} {view} />
+        {#if propertiesPanelChunk.value}
+          {@const PropertiesPanel = propertiesPanelChunk.value}
+          <PropertiesPanel {board} {view} />
+        {/if}
       </PickerSurface>
 
       {#if grouping.offered}
@@ -395,7 +386,13 @@
       {/if}
 
       <PickerSurface
-        bind:open={filterOpen}
+        bind:open={
+          () => filterOpen && Boolean(filterEditorChunk.value),
+          (open: boolean) => {
+            filterOpen = open;
+            if (open) filterEditorChunk.ensure();
+          }
+        }
         presentation={pickers.current}
         title={m['ViewHeader.filter']()}
       >
@@ -403,15 +400,19 @@
           {@const word = m['ViewHeader.filter']()}
           {@render tool(props, 'filter', ListFilterIcon, word, filterCount, false)}
         {/snippet}
-        <FilterEditor {board} {view} />
+        {#if filterEditorChunk.value}
+          {@const FilterEditor = filterEditorChunk.value}
+          <FilterEditor {board} {view} />
+        {/if}
       </PickerSurface>
 
       {#if sorting}
         <PickerSurface
           bind:open={
-            () => sortOpen,
+            () => sortOpen && Boolean(sortEditorChunk.value),
             (open: boolean) => {
               sortOpen = open;
+              if (open) sortEditorChunk.ensure();
               closedAside(open);
             }
           }
@@ -422,7 +423,10 @@
             {@const word = m['ViewHeader.sort']()}
             {@render tool(props, 'sort', ArrowUpDownIcon, word, sortCount, true)}
           {/snippet}
-          <SortEditor {board} {view} />
+          {#if sortEditorChunk.value}
+            {@const SortEditor = sortEditorChunk.value}
+            <SortEditor {board} {view} />
+          {/if}
         </PickerSurface>
       {/if}
     {/if}

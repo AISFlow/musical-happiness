@@ -58,11 +58,7 @@ function buildAccessLossEffects(store: Workspace): AccessLossEffects {
       peekEmbeddedBoards(store)?.pruneWorkspaces(workspaces);
       peekReferenceTitles(store)?.pruneWorkspaces(workspaces);
       const allowed = new Set(workspaces.filter(entry.isOpen).map((one) => one.id));
-      for (const one of store.transfers.list) {
-        if (one.workspaceId && !allowed.has(one.workspaceId)) {
-          store.transfers.dismissWorkspace(one.workspaceId);
-        }
-      }
+      store.transfers.pruneWorkspaces(allowed);
     },
     pruneContainers(workspaceId: string, allowed: ReadonlySet<string>) {
       peekEmbeddedBoards(store)?.pruneContainers(workspaceId, allowed);

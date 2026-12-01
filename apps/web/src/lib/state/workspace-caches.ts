@@ -276,7 +276,7 @@ export async function refreshWorkspaceSidebar<B extends CacheableBoard>(
       return;
     }
     if (isBackendError(error) && (error.status === 403 || error.status === 404)) {
-      caches.evictWorkspace(workspace.id, host.board);
+      caches.dropMissingWorkspace(workspace.id, host.board);
       if (hooks.isCurrent(reading, workspace)) {
         hooks.leaveWithoutCaching(host.asked);
         host.entered = 'missing';

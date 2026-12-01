@@ -7,6 +7,7 @@
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
   const accountSettingsChunk = new LazyChunk(() => import('./AccountSettings.svelte'));
+  const passwordNoticeChunk = new LazyChunk(() => import('./PasswordNoticeHost.svelte'));
 </script>
 
 <script lang="ts">
@@ -17,6 +18,7 @@
   import AppShell, { type PaneTools } from '$lib/features/shell/AppShell.svelte';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
   import {
+    isOwnSpace,
     passwordChanged,
     startOrganization,
     type Account,
@@ -30,7 +32,6 @@
   import { forgetUser } from './last-workspace.ts';
   import LazyView from './LazyView.svelte';
   import { browserLocale, followAccountLanguage, locales, shownLanguage } from './locale.ts';
-  import PasswordNoticeHost from './PasswordNoticeHost.svelte';
   import { favoritePlaces } from './places.ts';
   import Problems from './Problems.svelte';
   import { placeRoute, shownContainerId, type Router } from './router.svelte.ts';
@@ -81,28 +82,14 @@
     if (settingsOpen && account) accountSettingsChunk.ensure();
   });
 
-  // Drops any open file viewer/editor when the workspace locks or navigation leaves its container.
+  // Drops any open or in-flight file viewer/editor when the workspace locks or leaves its container.
   const activeContainerId = $derived(shownContainerId(router.route));
   const viewingScope = $derived(
     workspace.entered === 'ready' && workspace.info && activeContainerId
       ? `${workspace.info.id}/${activeContainerId}`
       : undefined,
   );
-  let openedViewer: { file: unknown; scope: string } | undefined;
-  $effect(() => {
-    const file = viewing.file;
-    const scope = viewingScope;
-    if (!file) {
-      openedViewer = undefined;
-      return;
-    }
-    if (!scope || (openedViewer?.file === file && openedViewer.scope !== scope)) {
-      openedViewer = undefined;
-      viewing.forget();
-      return;
-    }
-    openedViewer = { file, scope };
-  });
+  viewing.followScope(() => viewingScope);
 
   const unlink = (identity: LinkedIdentity, password: string): Promise<void> =>
     signedIn(() => account?.unlinkIdentity(identity, password) ?? Promise.resolve());
@@ -237,8 +224,13 @@
       onSso={(orgId: string) => onProvider(orgId)}
     />
     <!-- After the pane: drawn at its foot, it comes after it when tabbing too. -->
-    {#if account}
-      <PasswordNoticeHost workspace={shown} {account} {onProvider} />
+    {#if account && (isOwnSpace(workspace.info) || passwordNoticeChunk.value)}
+      {@const currentAccount = account}
+      <LazyView chunk={passwordNoticeChunk}>
+        {#snippet children(PasswordNoticeHost)}
+          <PasswordNoticeHost workspace={shown} account={currentAccount} {onProvider} />
+        {/snippet}
+      </LazyView>
     {/if}
   {/snippet}
 </AppShell>

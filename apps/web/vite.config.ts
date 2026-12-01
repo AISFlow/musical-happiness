@@ -157,18 +157,52 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
-              // Share compiled message modules used by two or more lazy chunks without matching
-              // `paraglide/runtime.js`, which runs at boot.
-              name: 'i18n-shared',
-              test: /src\/lib\/i18n\/paraglide\/messages\//,
-              minShareCount: 2,
-              includeDependenciesRecursively: false,
-            },
-            {
               // Merge tiny zero-import leaf modules (<150 B minified) so their combined chunk
               // shrinks under gzip as well as brotli/zstd (`fvoci:precompress` checks all three).
               name: 'leaf-constants',
               test: /src[\\/](?:lib[\\/]state[\\/](?:file-versions|diary-types|course-types)|viewer-frame[\\/]yield-thread)\.ts$/,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // Boot, error, and generic UI strings needed before sign-in or shell mount.
+              name: 'i18n-boot',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:(?:app|error|problem|ui|shared|centerpanel)_|boardpage_newversion|people_deleted_user|shell_workspace_unnamed)/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // Pre-authentication, account, invitation, password-reset, legal, and lock-gate strings.
+              name: 'i18n-auth',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:account|auth|login|sign_in|register|reset|invite|verify|password|email|oidc|sso|own_space|terms|legal)_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // Signed-in workspace shell, sidebar, search, notifications, people, and trash strings.
+              name: 'i18n-shell',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:(?:shell|sidebar|deleteboarddialog|undoredohotkeys|workspace|favorites|search|notifications|people|trash|copy)_|(?:time|today_hub|today_reviews|learning_today)_title|(?:wiki|course|diary)_untitled)/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // Organization administration, team, guest, and audit strings.
+              name: 'i18n-org',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:org|audit|team|guest)_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // Course, wiki, diary, personal time, Today hub, and file viewer/editor strings.
+              name: 'i18n-docs',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:course|unit|exam|learning|today|wiki|page|diary|entry|time|viewer|editor|hangul|file)_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // Remaining shared board, card, view-header, and property strings.
+              name: 'i18n-board',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },

@@ -5,6 +5,7 @@
  * scoped by the entered workspace (`${workspaceId}/${id}`); a change heard
  * while a request is in flight always wins over the stale response.
  */
+/* eslint-disable svelte/prefer-svelte-reactivity -- only #known is reactive; internal bookkeeping sets and maps are never read by templates */
 import { SvelteMap } from 'svelte/reactivity';
 
 import { cardsNamed } from '../logic/card-numbers.ts';
@@ -58,31 +59,28 @@ export class ReferenceTitles {
   readonly #workspace: Workspace;
   places = $state.raw<ReferencePlaces>();
   readonly #known = new SvelteMap<string, LinkedBlock | null>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
   readonly #pending = new Map<string, Promise<void>>();
-  #batch: Batch | undefined;
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
   readonly #watched = new Map<string, () => void>();
+  readonly #workspaceEpochs = new Map<string, number>();
+  readonly #stampedWorkspaces = new Set<string>();
+  readonly #allowedContainers = new Map<string, Set<string>>();
+  readonly #containerEvictedAt = new Map<string, number>();
+  readonly #changedAt = new Map<string, number>();
+  readonly #unanswered = new Set<string>();
+  #batch: Batch | undefined;
   #following = false;
   #stopSelf: (() => void) | undefined;
   #session = 0;
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
-  readonly #workspaceEpochs = new Map<string, number>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
-  readonly #containerEvictedAt = new Map<string, number>();
   #searches = 0;
   #latest: Promise<LinkedBlock[]> = Promise.resolve([]);
   #entered: string | undefined;
   #ticks = 0;
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
-  readonly #changedAt = new Map<string, number>();
   #retryWait = RETRY_FIRST_MS;
   #retry: ReturnType<typeof setTimeout> | undefined;
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
-  readonly #unanswered = new Set<string>();
 
   constructor(workspace: Workspace) {
     this.#workspace = workspace;
+    this.#syncAllowedHere(workspace.info?.id ?? '');
     workspace.onClose(() => {
       this.close();
     });
@@ -97,6 +95,7 @@ export class ReferenceTitles {
     session = this.#session,
     workspaceEpoch = this.#epochOf(workspaceId),
   ): ReadStamp {
+    if (workspaceId) this.#stampedWorkspaces.add(workspaceId);
     return { session, workspaceEpoch, asked: this.#tick() };
   }
 
@@ -104,22 +103,28 @@ export class ReferenceTitles {
     return session === this.#session && workspaceEpoch === this.#epochOf(workspaceId);
   }
 
+  #syncAllowedHere(workspaceId: string): void {
+    const ready = this.#workspace.entered === 'ready' && this.#workspace.info?.id === workspaceId;
+    if (!workspaceId || !ready) return;
+    const known = this.#allowedContainers.get(workspaceId) ?? new Set<string>();
+    this.#allowedContainers.set(workspaceId, known);
+    for (const one of this.#workspace.containers) known.add(one.id);
+  }
+
   /** Stops all container/self subscriptions, pending retry timers, and cached titles on close. */
   close(): void {
     this.#stopSelf?.();
-    this.#stopSelf = undefined;
-    this.#following = false;
+    [this.#stopSelf, this.#following] = [undefined, false];
     this.#unwatchAll();
-    if (this.#retry !== undefined) {
-      clearTimeout(this.#retry);
-      this.#retry = undefined;
-    }
+    clearTimeout(this.#retry);
+    this.#retry = undefined;
     this.#session += 1;
     this.#ticks += 1;
     this.#searches += 1;
-    this.#batch = undefined;
-    this.#entered = undefined;
+    [this.#batch, this.#entered, this.#latest] = [undefined, undefined, Promise.resolve([])];
     this.#workspaceEpochs.clear();
+    this.#stampedWorkspaces.clear();
+    this.#allowedContainers.clear();
     this.#containerEvictedAt.clear();
     this.#pending.clear();
     this.#known.clear();
@@ -130,19 +135,12 @@ export class ReferenceTitles {
   /** Purges cached reference titles, pending reads, and watches for `workspaceId` on access loss. */
   evictWorkspace(workspaceId: string): void {
     this.#workspaceEpochs.set(workspaceId, this.#epochOf(workspaceId) + 1);
+    this.#stampedWorkspaces.delete(workspaceId);
+    this.#allowedContainers.delete(workspaceId);
     if (this.#batch?.workspaceId === workspaceId) this.#batch = undefined;
     const prefix = `${workspaceId}/`;
-    for (const key of [...this.#pending.keys()]) {
-      if (key.startsWith(prefix)) this.#pending.delete(key);
-    }
-    for (const key of [...this.#known.keys()]) {
-      if (key.startsWith(prefix)) this.#known.delete(key);
-    }
-    for (const key of [...this.#changedAt.keys()]) {
-      if (key.startsWith(prefix)) this.#changedAt.delete(key);
-    }
-    for (const key of [...this.#unanswered]) {
-      if (key.startsWith(prefix)) this.#unanswered.delete(key);
+    for (const col of [this.#pending, this.#known, this.#changedAt, this.#unanswered]) {
+      for (const key of [...col.keys()]) if (key.startsWith(prefix)) col.delete(key);
     }
     if (this.#entered === workspaceId) this.#unwatchAll();
   }
@@ -151,6 +149,7 @@ export class ReferenceTitles {
   evictContainer(containerId: string): void {
     this.#watched.get(containerId)?.();
     this.#watched.delete(containerId);
+    for (const set of this.#allowedContainers.values()) set.delete(containerId);
     const tick = this.#tick();
     this.#containerEvictedAt.set(containerId, tick);
     for (const [key, linked] of [...this.#known]) {
@@ -163,42 +162,36 @@ export class ReferenceTitles {
 
   /** Prunes cached titles and pending reads for workspaces that are closed or removed. */
   pruneWorkspaces(workspaces: readonly WorkspaceInfo[]): void {
-    const isAllowed = (id: string): boolean =>
-      id === '' || workspaces.some((one) => isOpen(one) && one.id === id);
-    const checkKey = (key: string): void => {
-      const slash = key.indexOf('/');
-      const wsId = slash >= 0 ? key.slice(0, slash) : '';
-      if (!isAllowed(wsId)) this.evictWorkspace(wsId);
+    const allowed = new Set(workspaces.filter(isOpen).map((one) => one.id));
+    const dropped = new Set<string>();
+    const check = (wsId: string | undefined): void => {
+      if (wsId && !allowed.has(wsId)) dropped.add(wsId);
     };
-    for (const key of [...this.#known.keys()]) checkKey(key);
-    for (const key of [...this.#pending.keys()]) checkKey(key);
-    for (const key of [...this.#unanswered]) checkKey(key);
-    if (this.#entered && !isAllowed(this.#entered)) this.evictWorkspace(this.#entered);
+    for (const wsId of [...this.#stampedWorkspaces, ...this.#allowedContainers.keys()]) check(wsId);
+    for (const key of [...this.#known.keys(), ...this.#pending.keys(), ...this.#unanswered]) {
+      const slash = key.indexOf('/');
+      check(slash >= 0 ? key.slice(0, slash) : '');
+    }
+    check(this.#entered);
+    for (const wsId of dropped) this.evictWorkspace(wsId);
   }
 
-  /** Prunes cached titles and watches in `workspaceId` for containers no longer in `allowed`. */
+  /** Prunes cached titles and watches in `workspaceId` for containers removed since the previous list. */
   pruneContainers(workspaceId: string, allowed: ReadonlySet<string>): void {
-    const prefix = `${workspaceId}/`;
-    for (const [key, linked] of [...this.#known]) {
-      if (key.startsWith(prefix) && linked && !allowed.has(linked.containerId)) {
-        this.evictContainer(linked.containerId);
-      }
-    }
-    if (this.#entered === workspaceId) {
-      for (const containerId of [...this.#watched.keys()]) {
-        if (!allowed.has(containerId)) this.evictContainer(containerId);
-      }
-    }
+    const previous = this.#allowedContainers.get(workspaceId);
+    this.#allowedContainers.set(workspaceId, new Set(allowed));
+    if (!previous) return;
+    for (const id of [...previous]) if (!allowed.has(id)) this.evictContainer(id);
   }
 
   /** Active workspace scope; re-entering a workspace refreshes known titles and drops prior watches. */
   #here(): string {
     const id = this.#workspace.info?.id ?? '';
+    this.#syncAllowedHere(id);
     if (id === this.#entered) return id;
     const back = this.#entered !== undefined;
     this.#entered = id;
     if (back) {
-      // Out of the drawing that noticed: following and unfollowing are no part of it.
       queueMicrotask(() => {
         this.#unwatchAll();
         void this.#ask(this.#knownHere(() => true));
@@ -207,11 +200,7 @@ export class ReferenceTitles {
     return id;
   }
 
-  /**
-   * What a reference shows: `undefined` while it is being asked (it is asked
-   * by this), `null` for what the reader may not see. Read in an effect, it
-   * runs again when the answer comes and whenever what it shows changes.
-   */
+  /** Returns the resolved `LinkedBlock` (`undefined` while pending, `null` if unseen/inaccessible). */
   of(id: string): LinkedBlock | null | undefined {
     const key = `${this.#here()}/${id}`;
     if (!this.#known.has(key)) {
@@ -219,7 +208,6 @@ export class ReferenceTitles {
       return undefined;
     }
     const linked = this.#known.get(key);
-    // What is drawn follows its board, from out of the drawing that reads it.
     if (linked && !this.#watched.has(linked.containerId)) {
       const { containerId } = linked;
       queueMicrotask(() => {
@@ -345,6 +333,7 @@ export class ReferenceTitles {
         batch.session !== this.#session ||
         batch.workspaceEpoch !== this.#epochOf(workspaceId)
       ) {
+        if (workspaceId) this.#stampedWorkspaces.add(workspaceId);
         const made: Batch = {
           workspaceId,
           session: this.#session,

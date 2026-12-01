@@ -53,6 +53,7 @@
 
   /** The asking now: what is told the view chosen, or none. */
   let asking = $state.raw<((viewId: string | undefined) => void) | undefined>(undefined);
+  let askingScope: string | undefined;
 
   /** The board of the card open over the page, held while it is, and the view it was opened from. */
   let opened = $state.raw<{ held: HeldBoard; view: BoardView } | undefined>(undefined);
@@ -90,17 +91,18 @@
 
   onDestroy(letCardGo);
 
-  // Drops any embedded picker or card dialog if the workspace locks or leaves the container.
+  // Drops any embedded picker or card dialog if the workspace locks or switches containers.
   $effect(() => {
     const scope = activeScope;
     if (opened && scope !== openedScope) letCardGo();
-    if (asking && !scope) answer(undefined);
+    if (asking && (!scope || scope !== askingScope)) answer(undefined);
   });
 
   /** Tells the asking what was chosen, and ends it. */
   function answer(viewId: string | undefined): void {
     const tell = asking;
     asking = undefined;
+    askingScope = undefined;
     tell?.(viewId);
   }
 
@@ -169,6 +171,12 @@
       choose: () =>
         new Promise<string | undefined>((resolve) => {
           answer(undefined);
+          const scope = activeScope;
+          if (!scope) {
+            resolve(undefined);
+            return;
+          }
+          askingScope = scope;
           asking = resolve;
         }),
       viewAt: (address) =>

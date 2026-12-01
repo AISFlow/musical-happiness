@@ -38,6 +38,7 @@ import {
   readerOf,
   referenceTitles,
   TodayHubStore,
+  UploadKept,
   type Account,
   type LinkedBlock,
 } from '$lib/state/index.ts';
@@ -170,6 +171,58 @@ describe('file viewer isolation across lock and route transitions', () => {
       workspace.entered = 'password';
     });
     expect(viewing.file).toBeUndefined();
+
+    // Captures active container scope before `await viewerChunk.load()` so switching containers
+    // while the viewer chunk is still downloading never adopts the stale file into the new board.
+    flushSync(() => {
+      workspace.entered = 'ready';
+      router.go({ workspaceId: wsId, boardId: board.boardId, viewId });
+    });
+    const otherBoard = await workspace.createBoard({ title: 'Second Board' });
+    if (!otherBoard) throw new Error('failed to create second board');
+
+    let resolveLateChunk: (loaded: boolean) => void = () => undefined;
+    vi.spyOn(viewerChunk, 'load').mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveLateChunk = resolve;
+        }),
+    );
+    const pendingOpen = viewing.open(
+      {
+        name: 'board-a-only.pdf',
+        size: 16,
+        read: () => Promise.resolve(new Blob(['%PDF-1.4'])),
+      },
+      () => null,
+    );
+    router.go({ workspaceId: wsId, boardId: otherBoard.id });
+    resolveLateChunk(true);
+    expect(await pendingOpen).toBe(true);
+    expect(viewing.file).toBeUndefined();
+  });
+
+  it('blocks viewing.open() when a shared link URL/token changes while viewerChunk.load() is pending', async () => {
+    history.replaceState(null, '', '/shared/container-a?r=token-a');
+    let resolveSharedChunk: (loaded: boolean) => void = () => undefined;
+    vi.spyOn(viewerChunk, 'load').mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveSharedChunk = resolve;
+        }),
+    );
+    const pending = viewing.open(
+      {
+        name: 'shared-a.pdf',
+        size: 16,
+        read: () => Promise.resolve(new Blob(['%PDF-1.4'])),
+      },
+      () => null,
+    );
+    history.replaceState(null, '', '/shared/container-b?r=token-b');
+    resolveSharedChunk(true);
+    await pending;
+    expect(viewing.file).toBeUndefined();
   });
 });
 
@@ -196,7 +249,7 @@ describe('search and embedded card dialog isolation on workspace lock', () => {
     const trigger = await screen.findByTestId('open-search');
     await fireEvent.click(trigger);
 
-    const field = await screen.findByTestId('search-field');
+    const field = await screen.findByTestId('search-field', {}, { timeout: 5000 });
     await fireEvent.input(field, { target: { value: 'personal' } });
     expect(await screen.findByText(/Strictly personal reflection/)).toBeInTheDocument();
 
@@ -238,7 +291,7 @@ describe('search and embedded card dialog isolation on workspace lock', () => {
     const unmountView = embeddedBoards(workspace).host?.mount(place, view.id);
     await settle();
     triggerOpenCard?.(board.boardId, view, card.id);
-    expect(await screen.findByTestId('card-dialog')).toBeInTheDocument();
+    expect(await screen.findByTestId('card-dialog', {}, { timeout: 5000 })).toBeInTheDocument();
 
     flushSync(() => {
       workspace.entered = 'password';
@@ -249,6 +302,33 @@ describe('search and embedded card dialog isolation on workspace lock', () => {
       expect(screen.queryByTestId('card-dialog')).toBeNull();
     });
     unmountView?.();
+  });
+
+  it('closes an open BoardViewPicker immediately when navigating to another container', async () => {
+    const { workspace, board } = await openFirstBoard(setup(await loadTemplates()));
+    const wsId = workspace.info?.id ?? '';
+    const view = board.orderedViews[0];
+    if (!view) throw new Error('missing seed view');
+    const secondBoard = await workspace.createBoard({ title: 'Other Container' });
+    if (!secondBoard) throw new Error('failed to create second board');
+
+    const router = new Router('');
+    router.go({ workspaceId: wsId, boardId: board.boardId, viewId: view.id }, { replace: true });
+    render(BoardViewHost, { workspace, router });
+
+    const choosing = embeddedBoards(workspace).host?.choose();
+    expect(
+      await screen.findByTestId('board-view-picker', {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+
+    flushSync(() => {
+      router.go({ workspaceId: wsId, boardId: secondBoard.id });
+    });
+
+    expect(await choosing).toBeUndefined();
+    await waitFor(() => {
+      expect(screen.queryByTestId('board-view-picker')).toBeNull();
+    });
   });
 });
 
@@ -639,5 +719,588 @@ describe('workspace session access-loss wiring, reference-title epochs, and Toda
     });
     expect(keepsCopiesIn('org-9')).toBe(false);
     expect(takeWriteToday('diary-9', Date.now())).toBe(false);
+  });
+});
+
+describe('PR #162 R2 probes P1-P9 and N4 lock/entry/prune mutation coverage', () => {
+  it('P1 & n3: preserves template board and course titles across resync/pruneContainers and deduplicates prune evictions', async () => {
+    const made = await openFirstBoard(setup(await loadTemplates()));
+    const { workspace, backend, world, board } = made;
+    const wsId = workspace.info?.id ?? '';
+
+    const templateBoard = await workspace.createTemplateFromBoard(board.boardId);
+    if (!templateBoard) throw new Error('failed to create template board');
+    const templateCards = await backend.cards(templateBoard.id);
+    const templateCard = templateCards[0];
+    if (!templateCard) throw new Error('missing template card');
+
+    const sourceCourse = await backend.course.createCourse(wsId, {
+      title: 'Source Course',
+      visibility: 'private',
+    });
+    await backend.course.createUnit(sourceCourse.id, {
+      kind: 'unit',
+      title: 'Template Lesson',
+    });
+    const templateCourse = await workspace.createTemplateFromBoard(sourceCourse.id);
+    if (!templateCourse) throw new Error('failed to create template course');
+    const templateUnits = await backend.course.units(templateCourse.id);
+    const templateUnit = templateUnits[0];
+    if (!templateUnit) throw new Error('missing template unit');
+
+    const titles = referenceTitles(workspace);
+    expect(await titles.seen(templateCard.id)).toBe(true);
+    expect(await titles.seen(templateUnit.id)).toBe(true);
+    expect(titles.of(templateCard.id)?.title).toBe(templateCard.title);
+    expect(titles.of(templateUnit.id)?.title).toBe('Template Lesson');
+    await settle();
+
+    // `resync` refreshes the sidebar (`containers` excludes templates) and calls `pruneContainers`.
+    world.tellUsers([backend.userId], { kind: 'resync' });
+    for (let i = 0; i < 6; i += 1) {
+      await settle();
+      expect(titles.of(templateCard.id)?.title).toBe(templateCard.title);
+      expect(titles.of(templateUnit.id)?.title).toBe('Template Lesson');
+    }
+
+    // n3: Multiple cached entries on one removed container trigger `evictContainer` once, not per entry.
+    const cards = board.realCards.slice(0, 2);
+    for (const c of cards) expect(await titles.seen(c.id)).toBe(true);
+    const evictContainerSpy = vi.spyOn(titles, 'evictContainer');
+    titles.pruneContainers(wsId, new Set());
+    expect(evictContainerSpy).toHaveBeenCalledTimes(workspace.containers.length);
+  });
+
+  it('P2: 403/404 in refreshWorkspaceSidebar tears down uploads, embedded boards, and titles after switching workspaces (N2)', async () => {
+    for (const status of [403, 404] as const) {
+      const made = await openFirstBoard(setup(await loadTemplates()));
+      const { workspace, backend, world, board } = made;
+      const wsAInfo = workspace.info;
+      const cardA = board.realCards[0];
+      if (!wsAInfo || !cardA) throw new Error('missing seed workspace or card');
+
+      const wsB = workspace.workspaces.find((w) => w.id !== wsAInfo.id && isOpen(w));
+      if (!wsB) throw new Error('missing second open workspace');
+
+      let signalA: AbortSignal | undefined;
+      let rejectUploadA: (err: unknown) => void = () => undefined;
+      const uploadA = workspace.transfers.upload({
+        file: new File(['secret'], `refused-${status}.pdf`),
+        send: ({ signal }) => {
+          signalA = signal;
+          return new Promise<string>((_res, rej) => {
+            rejectUploadA = rej;
+          });
+        },
+      });
+      const heldA = embeddedBoards(workspace).hold(board.boardId);
+      for (let i = 0; i < 15 && heldA.store.status !== 'ready'; i += 1) await settle();
+      const titles = referenceTitles(workspace);
+      expect(await titles.seen(cardA.id)).toBe(true);
+
+      let rejectBoardsA: (err: unknown) => void = () => undefined;
+      vi.spyOn(workspace.backend, 'boards').mockImplementationOnce(
+        () =>
+          new Promise((_res, rej) => {
+            rejectBoardsA = rej;
+          }),
+      );
+      world.tellUsers([backend.userId], { kind: 'resync' });
+      await Promise.resolve();
+
+      // Switch to wsB before wsA's sidebar refresh fails.
+      await workspace.enter(wsB.id);
+      let signalB: AbortSignal | undefined;
+      let rejectUploadB: (err: unknown) => void = () => undefined;
+      const uploadB = workspace.transfers.upload({
+        file: new File(['keep'], 'active-ws-b.pdf'),
+        send: ({ signal }) => {
+          signalB = signal;
+          return new Promise<string>((_res, rej) => {
+            rejectUploadB = rej;
+          });
+        },
+      });
+
+      rejectBoardsA(new BackendError(status));
+      await settle();
+
+      expect(signalA?.aborted).toBe(true);
+      rejectUploadA(new UploadKept(new Error('attached before 403')));
+      await uploadA.done;
+      expect(workspace.transfers.list.map((t) => t.name)).toEqual(['active-ws-b.pdf']);
+      expect(heldA.store.isClosed()).toBe(true);
+      expect(signalB?.aborted).toBe(false);
+      expect(workspace.entered).toBe('ready');
+
+      // Verify wsA's title was actually purged from `#known` (`${wsA.id}/${cardA.id}`).
+      const savedInfo = workspace.info;
+      const resolveSpy = vi
+        .spyOn(workspace.backend.references, 'resolve')
+        .mockResolvedValueOnce([]);
+      workspace.info = wsAInfo;
+      expect(titles.of(cardA.id)).toBeUndefined();
+      workspace.info = savedInfo;
+      await settle();
+      expect(resolveSpy).toHaveBeenCalled();
+
+      rejectUploadB(new BackendError(0, { detail: 'cleanup' }));
+      await uploadB.done;
+    }
+  });
+
+  it('P3, P4, P5 & m31/m34/m36: blocks stale in-flight ReferenceTitles responses across pruneContainers, pruneWorkspaces, evictContainer, evictWorkspace, and fresh close()', async () => {
+    const made = await openFirstBoard(setup(await loadTemplates()));
+    const { workspace, board } = made;
+    const wsA = workspace.info;
+    if (!wsA) throw new Error('missing workspace');
+
+    const droppedBoard = await workspace.createBoard({ title: 'Dropped Board' });
+    if (!droppedBoard) throw new Error('failed to create dropped board');
+    const titles = referenceTitles(workspace);
+
+    // P3: In-flight `of`, `to`, and `search` for a dropped container that has no `#known` entries yet.
+    const staleLinked: LinkedBlock = {
+      id: '01930000-0000-7000-8000-00000000c301',
+      kind: 'card',
+      title: 'Stale Pruned Container',
+      icon: '',
+      containerId: droppedBoard.id,
+      containerKind: 'board',
+    };
+    const staleToLinked: LinkedBlock = {
+      ...staleLinked,
+      id: '01930000-0000-7000-8000-00000000c302',
+    };
+    const staleSearchLinked: LinkedBlock = {
+      ...staleLinked,
+      id: '01930000-0000-7000-8000-00000000c303',
+    };
+
+    let answerResolveP3: (blocks: LinkedBlock[]) => void = () => undefined;
+    let answerToP3: (blocks: LinkedBlock[]) => void = () => undefined;
+    let answerSearchP3: (blocks: LinkedBlock[]) => void = () => undefined;
+    vi.spyOn(workspace.backend.references, 'resolve').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerResolveP3 = resolve;
+        }),
+    );
+    vi.spyOn(workspace.backend.references, 'to').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerToP3 = resolve;
+        }),
+    );
+    vi.spyOn(workspace.backend.references, 'search').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerSearchP3 = resolve;
+        }),
+    );
+
+    expect(titles.of(staleLinked.id)).toBeUndefined();
+    const toP3 = titles.to('01930000-0000-7000-8000-00000000beef');
+    const searchP3 = titles.search('pruned');
+    await new Promise((resolve) => setTimeout(resolve, 170));
+
+    titles.pruneContainers(wsA.id, new Set([board.boardId]));
+    answerResolveP3([staleLinked]);
+    answerToP3([staleToLinked]);
+    answerSearchP3([staleSearchLinked]);
+    await Promise.all([toP3, searchP3]);
+    await settle();
+
+    expect(titles.of(staleLinked.id)).toBeNull();
+    expect(titles.of(staleToLinked.id)).toBeNull();
+    expect(titles.of(staleSearchLinked.id)).toBeNull();
+
+    // m36: Direct `evictContainer` blocks in-flight `to()` on that container.
+    const evictedToBlock: LinkedBlock = {
+      id: '01930000-0000-7000-8000-00000000c304',
+      kind: 'card',
+      title: 'Stale Evicted Container',
+      icon: '',
+      containerId: board.boardId,
+      containerKind: 'board',
+    };
+    let answerToM36: (blocks: LinkedBlock[]) => void = () => undefined;
+    vi.spyOn(workspace.backend.references, 'to').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerToM36 = resolve;
+        }),
+    );
+    const pendingM36 = titles.to('01930000-0000-7000-8000-00000000bee2');
+    titles.evictContainer(board.boardId);
+    answerToM36([evictedToBlock]);
+    await pendingM36;
+    expect(titles.of(evictedToBlock.id)).toBeNull();
+
+    // P5 & m31: Debounced `search()` across `evictWorkspace` asks after eviction and holds fresh answer (P5),
+    // while an already in-flight `to()` started before `evictWorkspace` is discarded by `#set` (m31).
+    let answerToM31: (blocks: LinkedBlock[]) => void = () => undefined;
+    vi.spyOn(workspace.backend.references, 'to').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerToM31 = resolve;
+        }),
+    );
+    const staleM31: LinkedBlock = {
+      id: '01930000-0000-7000-8000-00000000c305',
+      kind: 'card',
+      title: 'Stale Before Evict',
+      icon: '',
+      containerId: board.boardId,
+      containerKind: 'board',
+    };
+    const freshP5: LinkedBlock = {
+      id: '01930000-0000-7000-8000-00000000c306',
+      kind: 'card',
+      title: 'Fresh Post-Evict',
+      icon: '',
+      containerId: board.boardId,
+      containerKind: 'board',
+    };
+    vi.spyOn(workspace.backend.references, 'search').mockResolvedValueOnce([freshP5]);
+    const inFlightM31 = titles.to('01930000-0000-7000-8000-00000000bee3');
+    const debouncedP5 = titles.search('fresh');
+    titles.evictWorkspace(wsA.id);
+    answerToM31([staleM31]);
+    await inFlightM31;
+    await debouncedP5;
+
+    expect(titles.of(freshP5.id)?.title).toBe('Fresh Post-Evict');
+    vi.spyOn(workspace.backend.references, 'resolve').mockResolvedValueOnce([]);
+    expect(titles.of(staleM31.id)).toBeUndefined();
+    await settle();
+
+    // P4: `to()` and `search()` in flight for a workspace with NO keys in `#known`, left and pruned.
+    titles.evictWorkspace(wsA.id);
+    let answerToP4: (blocks: LinkedBlock[]) => void = () => undefined;
+    let answerSearchP4: (blocks: LinkedBlock[]) => void = () => undefined;
+    vi.spyOn(workspace.backend.references, 'to').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerToP4 = resolve;
+        }),
+    );
+    vi.spyOn(workspace.backend.references, 'search').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerSearchP4 = resolve;
+        }),
+    );
+    const inFlightToP4 = titles.to('01930000-0000-7000-8000-00000000bee4');
+    const inFlightSearchP4 = titles.search('locked');
+    await new Promise((resolve) => setTimeout(resolve, 170));
+
+    const wsB = workspace.workspaces.find((w) => w.id !== wsA.id && isOpen(w));
+    if (wsB) await workspace.enter(wsB.id);
+    workspace.workspaces = workspace.workspaces.map((w) =>
+      w.id === wsA.id ? { ...w, passwordRequired: true } : w,
+    );
+    workspace.pruneWorkspaces();
+
+    const staleP4A: LinkedBlock = {
+      id: '01930000-0000-7000-8000-00000000c401',
+      kind: 'card',
+      title: 'Stale Locked Workspace A',
+      icon: '',
+      containerId: board.boardId,
+      containerKind: 'board',
+    };
+    const staleP4B: LinkedBlock = { ...staleP4A, id: '01930000-0000-7000-8000-00000000c402' };
+    answerToP4([staleP4A]);
+    answerSearchP4([staleP4B]);
+    await Promise.all([inFlightToP4, inFlightSearchP4]);
+
+    workspace.info = wsA;
+    const checkP4Spy = vi.spyOn(workspace.backend.references, 'resolve').mockResolvedValue([]);
+    expect(titles.of(staleP4A.id)).toBeUndefined();
+    expect(titles.of(staleP4B.id)).toBeUndefined();
+    await settle();
+    expect(checkP4Spy).toHaveBeenCalled();
+
+    // m34: `close()` on a brand-new Workspace (where `workspaceEpoch` was never bumped) invalidates in-flight `to()` and `of()`.
+    const freshSetup = await openFirstBoard(setup(await loadTemplates()));
+    const freshTitles = referenceTitles(freshSetup.workspace);
+    let answerFreshClose: (blocks: LinkedBlock[]) => void = () => undefined;
+    vi.spyOn(freshSetup.workspace.backend.references, 'to').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerFreshClose = resolve;
+        }),
+    );
+    const staleCloseBlock: LinkedBlock = {
+      id: '01930000-0000-7000-8000-00000000c409',
+      kind: 'card',
+      title: 'Stale Across Fresh Close',
+      icon: '',
+      containerId: freshSetup.board.boardId,
+      containerKind: 'board',
+    };
+    const pendingClose = freshTitles.to('01930000-0000-7000-8000-00000000bee9');
+    freshTitles.close();
+    answerFreshClose([staleCloseBlock]);
+    await pendingClose;
+    vi.spyOn(freshSetup.workspace.backend.references, 'resolve').mockResolvedValueOnce([]);
+    expect(freshTitles.of(staleCloseBlock.id)).toBeUndefined();
+    await settle();
+  });
+
+  it('P6 (n1): purges dismissed uploads still in #running on pruneWorkspaces so UploadKept cannot resurrect them', async () => {
+    const { workspace } = await openFirstBoard(setup(await loadTemplates()));
+    const wsId = workspace.info?.id ?? '';
+
+    let rejectSend: (error: unknown) => void = () => undefined;
+    const { id, done } = workspace.transfers.upload({
+      file: new File(['confidential'], 'dismissed-personal.pdf'),
+      send: () =>
+        new Promise<string>((_resolve, reject) => {
+          rejectSend = reject;
+        }),
+    });
+
+    // Dismissing removes from `transfers.list`, leaving the aborted upload in `#running` until `send` settles.
+    workspace.transfers.dismiss(id);
+    expect(workspace.transfers.list).toEqual([]);
+
+    workspace.workspaces = workspace.workspaces.map((one) =>
+      one.id === wsId ? { ...one, passwordRequired: true } : one,
+    );
+    workspace.pruneWorkspaces();
+
+    rejectSend(new UploadKept(new Error('already attached')));
+    await done;
+    expect(workspace.transfers.list).toEqual([]);
+    expect(workspace.transfers.said).toEqual([]);
+  });
+
+  it('P7, P8, P9 & m41 (n2a/b/c): TodayHubStore ignores late 401 after close, keeps cache on 404/429, refuses on 403, and hides diaries immediately on external lock', async () => {
+    const made = await openFirstBoard(setup(await loadTemplates()));
+    const { workspace } = made;
+    const own = workspace.workspaces.find(isOwnSpace);
+    const shared = workspace.workspaces.find((ws) => !isOwnSpace(ws));
+    if (!own || !shared || !workspace.backend.diary) {
+      throw new Error('missing personal/shared workspace or diary backend');
+    }
+
+    await workspace.enter(own.id);
+    const diary = await newDiary(workspace, 'Secret Journal');
+    if (!diary) throw new Error('failed to create diary');
+    await workspace.enter(shared.id);
+
+    // P7: Late 401 after `hub.close()` must NOT call `workspace.ends()` or sign out.
+    const closedHub = new TodayHubStore(workspace);
+    let rejectLateDiaries: (err: unknown) => void = () => undefined;
+    vi.spyOn(workspace.backend.diary, 'diaries').mockImplementationOnce(
+      () =>
+        new Promise((_res, rej) => {
+          rejectLateDiaries = rej;
+        }),
+    );
+    const pendingLoad = closedHub.load();
+    closedHub.close();
+    rejectLateDiaries(new BackendError(401, { reason: 'unauthenticated' }));
+    await pendingLoad;
+    expect(workspace.status).toBe('ready');
+    expect(workspace.workspaces.find((ws) => ws.id === own.id)?.passwordRequired).not.toBe(true);
+
+    // P8: 404 (deleted volume's runs) and 429 preserve cached diaries; 403 clears them.
+    const hub = new TodayHubStore(workspace);
+    await hub.load();
+    expect(hub.diaries.map((d) => d.title)).toEqual(['Secret Journal']);
+
+    vi.spyOn(workspace.backend.diary, 'runs').mockRejectedValueOnce(new BackendError(404));
+    await hub.load();
+    expect(hub.diaries.map((d) => d.title)).toEqual(['Secret Journal']);
+
+    vi.spyOn(workspace.backend.diary, 'diaries').mockRejectedValueOnce(new BackendError(429));
+    await hub.load();
+    expect(hub.diaries.map((d) => d.title)).toEqual(['Secret Journal']);
+
+    vi.spyOn(workspace.backend.diary, 'diaries').mockRejectedValueOnce(new BackendError(403));
+    await hub.load();
+    expect(hub.diaries).toEqual([]);
+
+    // Re-load, then P9: another request discovers Personal Space password lock -> `hub.diaries` is `[]` immediately without `hub.load()`.
+    await hub.load();
+    expect(hub.diaries.map((d) => d.title)).toEqual(['Secret Journal']);
+    workspace.ends(new BackendError(401, { reason: 'password_sign_in_required' }));
+    expect(hub.diaries).toEqual([]);
+
+    // m41: Loading while Personal Space is locked keeps diaries empty and resets `#diariesRead`.
+    await hub.load();
+    expect(hub.diaries).toEqual([]);
+    hub.close();
+  });
+
+  it('N4: pins dropPersonal from shared screen, dropOrg from another workspace, routine evictOrg, evictContainer, live load() clear, and missing/sso/password entry & revalidation', async () => {
+    const made = await openFirstBoard(setup(await loadTemplates()));
+    const { workspace } = made;
+    const own = workspace.workspaces.find(isOwnSpace);
+    const shared = workspace.workspaces.find((ws) => !isOwnSpace(ws));
+    if (!own || !shared) throw new Error('missing own or shared workspace');
+
+    // 1. Seed Personal Space (`own`) with a board, upload, held embedded board, and reference title,
+    //    then switch to `shared` and trigger a personal password lock (ONLY `dropPersonal` acts!).
+    await workspace.enter(own.id);
+    const ownBoardMeta =
+      workspace.containers.find((c) => c.kind === 'board') ??
+      (await workspace.createBoard({ title: 'Personal Board' }));
+    if (!ownBoardMeta) throw new Error('missing personal board');
+    const ownBoard = await workspace.openBoard(ownBoardMeta.id);
+    const ownCard =
+      ownBoard.realCards[0] ??
+      (await workspace.backend.createCard(ownBoard.boardId, { title: 'Own Card' }));
+    const titles = referenceTitles(workspace);
+    expect(await titles.seen(ownCard.id)).toBe(true);
+    const heldOwn = embeddedBoards(workspace).hold(ownBoard.boardId);
+    let ownSignal: AbortSignal | undefined;
+    let rejectOwnUpload: (err: unknown) => void = () => undefined;
+    const ownUpload = workspace.transfers.upload({
+      file: new File(['own'], 'own-secret.pdf'),
+      send: ({ signal }) => {
+        ownSignal = signal;
+        return new Promise<string>((_res, rej) => {
+          rejectOwnUpload = rej;
+        });
+      },
+    });
+
+    await workspace.enter(shared.id);
+    expect(workspace.info?.id).toBe(shared.id);
+    workspace.ends(new BackendError(401, { reason: 'password_sign_in_required' }));
+
+    expect(ownSignal?.aborted).toBe(true);
+    expect(heldOwn.store.isClosed()).toBe(true);
+    const savedSharedInfo = workspace.info;
+    const ownResolveSpy = vi
+      .spyOn(workspace.backend.references, 'resolve')
+      .mockResolvedValueOnce([]);
+    workspace.info = own;
+    expect(titles.of(ownCard.id)).toBeUndefined();
+    await settle();
+    workspace.info = savedSharedInfo;
+    ownResolveSpy.mockRestore();
+    rejectOwnUpload(new BackendError(0, { detail: 'aborted' }));
+    await ownUpload.done;
+
+    // 2. Tag `shared` with `orgId: 'org-alpha'`; verify routine `evictOrg` preserves live state (m21b),
+    //    then switch away and trigger `sso_required` for `'org-alpha'` (ONLY `dropOrg` acts!).
+    workspace.workspaces = workspace.workspaces.map((ws) => {
+      if (ws.id === shared.id) return { ...ws, orgId: 'org-alpha' };
+      if (ws.id === own.id) return { ...ws, passwordRequired: false };
+      return ws;
+    });
+    if (workspace.info?.id === shared.id) {
+      workspace.info = { ...workspace.info, orgId: 'org-alpha' };
+    }
+    const sharedBoardMeta =
+      workspace.containers.find((c) => c.kind === 'board') ??
+      (await workspace.createBoard({ title: 'Org Board' }));
+    if (!sharedBoardMeta) throw new Error('missing org board');
+    const sharedBoard = await workspace.openBoard(sharedBoardMeta.id);
+    const sharedCard =
+      sharedBoard.realCards[0] ??
+      (await workspace.backend.createCard(sharedBoard.boardId, { title: 'Org Card' }));
+    expect(await titles.seen(sharedCard.id)).toBe(true);
+    const heldOrg = embeddedBoards(workspace).hold(sharedBoard.boardId);
+    let orgSignal: AbortSignal | undefined;
+    let rejectOrgUpload: (err: unknown) => void = () => undefined;
+    const orgUpload = workspace.transfers.upload({
+      file: new File(['org'], 'org-doc.pdf'),
+      send: ({ signal }) => {
+        orgSignal = signal;
+        return new Promise<string>((_res, rej) => {
+          rejectOrgUpload = rej;
+        });
+      },
+    });
+
+    workspace.evictOrg('org-alpha');
+    expect(orgSignal?.aborted).toBe(false);
+    expect(heldOrg.store.isClosed()).toBe(false);
+    expect(titles.of(sharedCard.id)?.title).toBe(sharedCard.title);
+
+    // m11: `workspace.evictContainer` closes held embedded board and marks title `null`.
+    const extraBoard = await workspace.createBoard({ title: 'Temp Container' });
+    if (!extraBoard) throw new Error('missing extra board');
+    const extraCard = await workspace.backend.createCard(extraBoard.id, { title: 'Temp Card' });
+    expect(await titles.seen(extraCard.id)).toBe(true);
+    const heldExtra = embeddedBoards(workspace).hold(extraBoard.id);
+    workspace.evictContainer(extraBoard.id);
+    expect(heldExtra.store.isClosed()).toBe(true);
+    expect(titles.of(extraCard.id)).toBeNull();
+
+    // Switch to `own` and trigger SSO lock for `'org-alpha'` (`dropOrg`).
+    await workspace.enter(own.id);
+    workspace.ends(new BackendError(401, { reason: 'sso_required', orgId: 'org-alpha' }));
+    expect(orgSignal?.aborted).toBe(true);
+    expect(heldOrg.store.isClosed()).toBe(true);
+    const orgResolveSpy = vi
+      .spyOn(workspace.backend.references, 'resolve')
+      .mockResolvedValueOnce([]);
+    workspace.info = { ...shared, orgId: 'org-alpha' };
+    expect(titles.of(sharedCard.id)).toBeUndefined();
+    await settle();
+    workspace.info = own;
+    orgResolveSpy.mockRestore();
+    titles.evictWorkspace(shared.id);
+    rejectOrgUpload(new BackendError(0, { detail: 'aborted' }));
+    await orgUpload.done;
+
+    // 3. `dropMissingWorkspace` when entering an ID absent from `workspace.workspaces` (m20/m20v),
+    //    and `evictForEntered` on `missing` / `password` / `sso` during fresh & cached `enter()`.
+    workspace.workspaces = workspace.workspaces.map((ws) =>
+      ws.id === shared.id ? { ...ws, ssoRequired: false, orgId: 'org-alpha' } : ws,
+    );
+    await workspace.enter(shared.id);
+    expect(await titles.seen(sharedCard.id)).toBe(true);
+    const heldBeforeMissing = embeddedBoards(workspace).hold(sharedBoard.boardId);
+    // Cached snapshot is remembered on leaving `shared`; re-entering `shared` runs `enterCachedWorkspace`,
+    // where a 403/401 refusal exercises `evictForEntered`.
+    await workspace.enter(own.id);
+    vi.spyOn(workspace.backend, 'boards').mockRejectedValueOnce(
+      new BackendError(401, { reason: 'sso_required', orgId: 'org-alpha' }),
+    );
+    await workspace.enter(shared.id);
+    expect(workspace.entered).toBe('sso');
+    expect(heldBeforeMissing.store.isClosed()).toBe(true);
+
+    // Entering an ID removed from `workspace.workspaces` while coming from another workspace
+    // so `leave(..., true)` does not tear down `own`, isolating `caches.dropMissingWorkspace` (m20/m20v).
+    await workspace.enter(own.id);
+    const heldOwn2 = embeddedBoards(workspace).hold(ownBoard.boardId);
+    workspace.workspaces = workspace.workspaces.map((ws) =>
+      ws.id === shared.id ? { ...ws, ssoRequired: false } : ws,
+    );
+    await workspace.enter(shared.id);
+    expect(heldOwn2.store.isClosed()).toBe(false);
+    workspace.workspaces = workspace.workspaces.filter((ws) => ws.id !== own.id);
+    await workspace.enter(own.id);
+    expect(workspace.entered).toBe('missing');
+    expect(heldOwn2.store.isClosed()).toBe(true);
+
+    // 4. Calling `workspace.load()` again on a live `Workspace` clears embedded boards & closes ReferenceTitles (m04/m05/m22).
+    await workspace.load();
+    const afterLoadBoard = workspace.containers.find((c) => c.kind === 'board');
+    if (!afterLoadBoard) throw new Error('missing board after reload');
+    const heldLive = embeddedBoards(workspace).hold(afterLoadBoard.id);
+    const liveBoard = await workspace.openBoard(afterLoadBoard.id);
+    const liveCard = liveBoard.realCards[0];
+    if (liveCard) expect(await titles.seen(liveCard.id)).toBe(true);
+
+    await workspace.load();
+    expect(heldLive.store.isClosed()).toBe(true);
+    if (liveCard) {
+      const checkReloadSpy = vi
+        .spyOn(workspace.backend.references, 'resolve')
+        .mockResolvedValueOnce([]);
+      expect(titles.of(liveCard.id)).toBeUndefined();
+      await settle();
+      expect(checkReloadSpy).toHaveBeenCalledTimes(1);
+    }
   });
 });

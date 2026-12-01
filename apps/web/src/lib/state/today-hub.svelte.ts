@@ -51,13 +51,22 @@ function writtenOn(runs: readonly DiaryRun[], today: CalendarDate): boolean {
   return runs.some((run) => run.from <= today && today <= run.to);
 }
 
+const NO_DIARIES: readonly TodayDiary[] = [];
+
 export class TodayHubStore {
   readonly workspace: Workspace;
   status = $state<LoadStatus>('idle');
   data = $state.raw<AccountToday | undefined>(undefined);
-  diaries = $state.raw<readonly TodayDiary[]>([]);
+  #diaries = $state.raw<readonly TodayDiary[]>(NO_DIARIES);
+  readonly #hasOpenOwn = $derived.by(() =>
+    this.workspace.workspaces.some((ws) => isOwnSpace(ws) && isOpen(ws)),
+  );
   /** The boards of the cards due, as read for their rules of done. */
   boards = $state.raw<readonly TodayBoard[]>([]);
+  /** The diaries of the reader's own space; empty immediately whenever no own space is open. */
+  readonly diaries = $derived.by<readonly TodayDiary[]>(() =>
+    this.#hasOpenOwn ? this.#diaries : NO_DIARIES,
+  );
 
   #readings = 0;
   #diaryReadings = 0;
@@ -86,9 +95,8 @@ export class TodayHubStore {
    * `load({ diaries: false })` never discards an in-flight diary fetch or flashes empty `[]`.
    */
   #ensureDiaries(force: boolean): Promise<void> {
-    const hasOpenOwn = this.workspace.workspaces.some((ws) => isOwnSpace(ws) && isOpen(ws));
-    if (!hasOpenOwn && this.#diariesRead) {
-      this.diaries = [];
+    if (!this.#hasOpenOwn && this.#diariesRead) {
+      this.#diaries = NO_DIARIES;
       this.#diariesRead = false;
     }
     if (force || (!this.#diariesRead && !this.#diaryPending)) {
@@ -97,11 +105,12 @@ export class TodayHubStore {
         .then((result) => {
           if (this.#isClosed() || diaryGen !== this.#diaryReadings) return;
           if (result.kind === 'ok') {
-            this.diaries = result.diaries;
+            this.#diaries = result.diaries;
             this.#diariesRead = true;
           } else if (result.kind === 'refused') {
-            this.diaries = [];
+            this.#diaries = NO_DIARIES;
             this.#diariesRead = false;
+            this.workspace.ends(result.error, true);
           }
         })
         .finally(() => {
@@ -253,7 +262,9 @@ export class TodayHubStore {
 
   /** The diaries of the reader's own space, each with its days in a row; none where it is shut. */
   async #readDiaries(): Promise<
-    { kind: 'ok'; diaries: TodayDiary[] } | { kind: 'refused' } | { kind: 'transient' }
+    | { kind: 'ok'; diaries: TodayDiary[] }
+    | { kind: 'refused'; error: unknown }
+    | { kind: 'transient' }
   > {
     const diariesApi = this.workspace.backend.diary;
     const own = this.workspace.workspaces.find((ws) => isOwnSpace(ws) && isOpen(ws));
@@ -278,9 +289,8 @@ export class TodayHubStore {
       );
       return { kind: 'ok', diaries };
     } catch (error) {
-      if (isBackendError(error) && error.status !== 0 && error.status < 500) {
-        this.workspace.ends(error, true);
-        return { kind: 'refused' };
+      if (isBackendError(error) && (error.status === 401 || error.status === 403)) {
+        return { kind: 'refused', error };
       }
       return { kind: 'transient' };
     }

@@ -51,11 +51,44 @@ class Viewing {
   #back: (() => HTMLElement | null) | undefined;
   /** The same, for the viewer closed and not yet gone. */
   #returning: (() => HTMLElement | null) | undefined;
-  /** Incremented whenever the open file is closed or forgotten so in-flight chunk loads do not reopen it. */
+  /** Active container or shared-link scope supplied by the mounted shell, if any. */
+  #scopeOf: (() => string | undefined) | undefined;
+  /** Scope under which the currently open file was opened. */
+  #openedScope: string | undefined;
+  /** Incremented whenever the open file is closed, forgotten, or leaves its scope. */
   #turn = 0;
 
   #isOpen(): boolean {
     return this.file !== undefined;
+  }
+
+  #currentScope(): string | undefined {
+    return this.#scopeOf ? this.#scopeOf() : `${location.pathname}${location.search}`;
+  }
+
+  /**
+   * Ties the viewer to the active container/share scope of the mounted shell:
+   * blocks in-flight opens and forgets open files whenever the scope locks or changes.
+   */
+  followScope(readScope: () => string | undefined): void {
+    this.#scopeOf = readScope;
+    let previousScope = readScope();
+    $effect(() => {
+      this.#scopeOf = readScope;
+      const file = this.file;
+      const scope = readScope();
+      if (scope !== previousScope) {
+        previousScope = scope;
+        this.#turn += 1;
+      }
+      if (!file) return;
+      if (!scope || (this.#openedScope !== undefined && this.#openedScope !== scope)) {
+        this.forget();
+      }
+    });
+    $effect(() => () => {
+      if (this.#scopeOf === readScope) this.#scopeOf = undefined;
+    });
   }
 
   /**
@@ -69,9 +102,17 @@ class Viewing {
     versions?: VersionsSource,
   ): Promise<boolean> {
     if (this.#isOpen()) return true;
+    const initialScope = this.#currentScope();
+    if (!initialScope) return true;
     const turn = ++this.#turn;
     const arrived = await viewerChunk.load();
-    if (arrived && turn === this.#turn && !this.#isOpen()) {
+    if (
+      arrived &&
+      turn === this.#turn &&
+      this.#currentScope() === initialScope &&
+      !this.#isOpen()
+    ) {
+      this.#openedScope = this.#scopeOf ? initialScope : undefined;
       this.#back = back;
       this.versions = versions;
       this.file = file;
@@ -132,6 +173,7 @@ class Viewing {
   forget(): void {
     this.#turn += 1;
     this.#letLeaseGo();
+    this.#openedScope = undefined;
     this.file = undefined;
     this.versions = undefined;
     this.edited = undefined;

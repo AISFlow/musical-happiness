@@ -263,3 +263,58 @@ describe('missingAppChunkEncodings', () => {
     ]);
   });
 });
+
+describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
+  it('enforces includeDependenciesRecursively: false and minShareCount >= 2 on every codeSplitting group', async () => {
+    const { default: configFactory } = await import('../../vite.config.ts');
+    const resolved =
+      typeof configFactory === 'function'
+        ? configFactory({ command: 'build', mode: 'production' })
+        : configFactory;
+    const output = resolved.build?.rolldownOptions?.output;
+    const singleOutput = Array.isArray(output) ? output[0] : output;
+    const splitting = singleOutput?.codeSplitting;
+    const groups = typeof splitting === 'object' ? splitting.groups : [];
+    expect(groups?.length).toBeGreaterThanOrEqual(7);
+    for (const group of groups ?? []) {
+      const groupLabel = typeof group.name === 'string' ? group.name : 'dynamic-group';
+      expect(group.includeDependenciesRecursively, groupLabel).toBe(false);
+      expect(group.minShareCount ?? 0, groupLabel).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('keeps heavy shell, header, search, notification, and org subtrees behind LazyChunk or dynamic import()', () => {
+    const checkLazy = (relFile: string, forbiddenStatic: readonly string[]): void => {
+      const source = readFileSync(path.join(WEB_ROOT, relFile), 'utf8');
+      for (const spec of forbiddenStatic) {
+        expect(source, `${relFile} must not statically import ${spec}`).not.toMatch(
+          new RegExp(`^\\s*import\\s+[^;]*from\\s+['"]${spec.replaceAll('.', '\\.')}['"]`, 'm'),
+        );
+      }
+      expect(source, `${relFile} must use dynamic import() or LazyDialog/LazyView`).toMatch(
+        /\bimport\s*\(|\bLazy(?:Dialog|View|Chunk)\b/,
+      );
+    };
+
+    checkLazy('src/app/WorkspaceShellHost.svelte', ['./PasswordNoticeHost.svelte']);
+    checkLazy('src/app/TopBarTools.svelte', ['./TimeHost.svelte']);
+    checkLazy('src/app/OrgHost.svelte', ['$lib/features/organization/OrgPage.svelte']);
+    checkLazy('src/lib/features/view-header/ViewHeader.svelte', [
+      './PropertiesPanel.svelte',
+      './FilterEditor.svelte',
+      './SortEditor.svelte',
+      './view-csv.ts',
+      './view-ics.ts',
+    ]);
+    checkLazy('src/lib/features/search/SearchDialog.svelte', ['./SearchDialogBody.svelte']);
+    checkLazy('src/lib/features/notifications/NotificationBell.svelte', [
+      './NotificationBellPanel.svelte',
+    ]);
+    checkLazy('src/lib/features/shell/WorkspaceSwitcher.svelte', [
+      './NewOrganizationDialog.svelte',
+    ]);
+    expect(
+      readFileSync(path.join(WEB_ROOT, 'src/lib/features/shell/dialog-chunks.ts'), 'utf8'),
+    ).toContain("import('./NewOrganizationDialog.svelte')");
+  });
+});
