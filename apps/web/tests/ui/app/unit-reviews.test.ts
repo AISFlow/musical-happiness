@@ -257,9 +257,17 @@ describe('course unit reviews & notes UI', () => {
       expect(screen.getByTestId('unread-notifications')).toHaveTextContent('1');
     });
 
-    await fireEvent.click(screen.getByTestId('open-notifications'));
+    const bell = screen.getByTestId('open-notifications');
+    const rect = new DOMRect(0, 0, 32, 32);
+    const rectSpy = vi
+      .spyOn(bell, 'getClientRects')
+      .mockReturnValue(
+        Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) }),
+      );
+    await fireEvent.click(bell);
     const link = await screen.findByRole('link', { name: /Cell Cycle/ });
     expect(link).toHaveAttribute('href', `/w/${wsId}/courses/${course.id}/${u1.id}`);
+    rectSpy.mockRestore();
 
     await fireEvent.click(link);
     await waitFor(() => {

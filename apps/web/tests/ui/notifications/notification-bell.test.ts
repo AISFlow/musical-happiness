@@ -13,6 +13,7 @@ import { NotificationInbox } from '$lib/state/notification-inbox.svelte.ts';
 import type { Notification, Notifications } from '$lib/state/notification-types.ts';
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
 });
 
@@ -83,6 +84,10 @@ function mount(initial: Notification[]) {
       sourceOf: () => 'Roadmap · Example org',
     },
   });
+  const rect = new DOMRect(0, 0, 32, 32);
+  vi.spyOn(screen.getByTestId('open-notifications'), 'getClientRects').mockReturnValue(
+    Object.assign([rect], { item: (index: number) => (index === 0 ? rect : null) }),
+  );
   const answerNext = (): void => {
     const next = pending.shift();
     if (!next) throw new Error('no pending notifications.list() call');
