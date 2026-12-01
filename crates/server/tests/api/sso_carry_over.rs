@@ -20,6 +20,7 @@ use crate::common::{Client, ROOT_WORKSPACE_ID, TEST_WORKSPACE_ID, TestServer};
 use crate::fake_oidc::{FakeProvider, Person};
 use crate::oidc::{org_of, set_provider};
 use crate::sso_move::{records, server_for_two, settings_of};
+use fvoci_store::testing::time_sql;
 
 /// A browser of somebody who is not signed in: it follows no redirect by itself, keeps
 /// its cookies, and trusts both providers' certificates.
@@ -619,7 +620,10 @@ async fn after_the_keeping_ended_nothing_is_held_or_carried_over() {
                 .json(&json!({ "createdAt": kept_since }));
             Client::send(ended).await.check_no_content();
         } else {
-            let lapse = "UPDATE oidc_former_providers SET expires_at = 1";
+            let lapse = &format!(
+                "UPDATE oidc_former_providers SET expires_at = {}",
+                time_sql(1)
+            );
             let store = ts.app.store().system();
             store.execute_unchecked(lapse).await.expect("lapsed");
         }
@@ -661,7 +665,10 @@ async fn a_return_after_the_keeping_ended_carries_nothing_over() {
     old.sign_in_as(Person::new(ADA, "ada@old.example.com"));
     let carry_over = format!("/auth/oidc/held/carry-over?org={org_id}");
     let back = browser.to_provider(&carry_over).await.expect("started");
-    let lapse = "UPDATE oidc_former_providers SET expires_at = 1";
+    let lapse = &format!(
+        "UPDATE oidc_former_providers SET expires_at = {}",
+        time_sql(1)
+    );
     let store = ts.app.store().system();
     store.execute_unchecked(lapse).await.expect("lapsed");
 

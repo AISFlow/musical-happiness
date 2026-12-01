@@ -8,7 +8,7 @@ use fvoci_model::AuditAction;
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
-use crate::db::{FromRow, OptId, Param, Row, Scope};
+use crate::db::{FromRow, OptId, Param, Row, Scope, Time};
 use crate::error::StoreError;
 use crate::org_admin::held_by_admin;
 
@@ -78,7 +78,7 @@ impl FromRow for OrgAiSettings {
             model: row.text(2)?,
             sealed_api_key: row.opt_text(3)?,
             key_hint: row.text(4)?,
-            updated_at: row.int(5)?,
+            updated_at: row.time(5)?,
             updated_by: (!updated_by.is_empty()).then_some(updated_by),
         })
     }
@@ -177,7 +177,7 @@ impl Store {
                 .push_bind(", ", &change.model)
                 .push_bind(", ", Param::OptText(sealed))
                 .push_bind(", ", hint)
-                .push_bind(", ", now)
+                .push_bind(", ", Time(now))
                 .push_bind(", ", OptId(actor_id))
                 .push(
                     ") ON CONFLICT (org_id) DO UPDATE SET enabled = excluded.enabled, \

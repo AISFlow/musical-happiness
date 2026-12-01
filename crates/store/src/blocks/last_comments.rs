@@ -39,7 +39,7 @@ impl Store {
                 sql.bind_list(chunk.iter().map(|id| Id(id)))
                     .push(") GROUP BY parent_id");
                 for row in scope.fetch_all(sql).await? {
-                    last.insert(row.id(0)?, row.int(1)?);
+                    last.insert(row.id(0)?, row.time(1)?);
                 }
             }
             Ok(last)

@@ -195,6 +195,29 @@ impl<'c> Scope<'c> {
         greatest_of(self.dialect(), first, second)
     }
 
+    /// The time a millisecond after the time in `column` (`updated_at`): `column + 1`
+    /// on SQLite, which counts the milliseconds, and `column + interval '1
+    /// millisecond'` on PostgreSQL, whose `timestamptz` adds no number.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `column` is no column.
+    pub(crate) fn a_millisecond_after(&self, column: &'static str) -> SqlFragment {
+        a_millisecond_after(self.dialect(), column)
+    }
+
+    /// The time in `column` as its milliseconds since the Unix epoch, a `BIGINT`: the
+    /// column on SQLite, which keeps them so, and `CAST(EXTRACT(EPOCH FROM column) *
+    /// 1000 AS BIGINT)` on PostgreSQL, whose `timestamptz` it counts exactly. For a time
+    /// written into text, as a key that Rust writes from the milliseconds too.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `column` is no column.
+    pub(crate) fn time_in_millis(&self, column: &'static str) -> SqlFragment {
+        time_in_millis(self.dialect(), column)
+    }
+
     /// The target of an `ON CONFLICT` on a table whose rows carry their organization,
     /// by the columns of its key besides `org_id`: on PostgreSQL the key holds the
     /// organization too, and `org_id` is put after `columns` (an `ON CONFLICT` target
@@ -261,6 +284,7 @@ impl<'c> Scope<'c> {
             text: text.into_sql_string(),
             params: Vec::new(),
             invalid_id: None,
+            invalid_time: None,
             changes_no_access: false,
             may_lock: false,
         }
@@ -274,6 +298,7 @@ impl<'c> Scope<'c> {
             text: text.to_owned(),
             params: Vec::new(),
             invalid_id: None,
+            invalid_time: None,
             changes_no_access: false,
             may_lock: true,
         }
@@ -303,6 +328,26 @@ fn greatest_of(dialect: Dialect, first: &'static str, second: &'static str) -> S
     let mut greatest = greatest_open(dialect);
     greatest.push(first).push(", ").push(second).push(")");
     greatest
+}
+
+/// See [`Scope::a_millisecond_after`].
+fn a_millisecond_after(dialect: Dialect, column: &'static str) -> SqlFragment {
+    assert_column(column);
+    match dialect {
+        Dialect::Sqlite => SqlFragment::of(&[column, " + 1"]),
+        Dialect::Postgres => SqlFragment::of(&[column, " + interval '1 millisecond'"]),
+    }
+}
+
+/// See [`Scope::time_in_millis`].
+fn time_in_millis(dialect: Dialect, column: &'static str) -> SqlFragment {
+    assert_column(column);
+    match dialect {
+        Dialect::Sqlite => SqlFragment::of(&[column]),
+        Dialect::Postgres => {
+            SqlFragment::of(&["CAST(EXTRACT(EPOCH FROM ", column, ") * 1000 AS BIGINT)"])
+        }
+    }
 }
 
 /// See [`Scope::tenant_conflict`].
@@ -345,7 +390,8 @@ fn id_as_text(dialect: Dialect, column: &'static str) -> SqlFragment {
 mod tests {
     use super::super::IntoSql as _;
     use super::{
-        Dialect, greatest_of, greatest_open, id_as_text, tenant_conflict, tenant_update_guard,
+        Dialect, a_millisecond_after, greatest_of, greatest_open, id_as_text, tenant_conflict,
+        tenant_update_guard, time_in_millis,
     };
 
     fn text(fragment: &super::SqlFragment) -> String {
@@ -371,6 +417,30 @@ mod tests {
                 "EXCLUDED.notified_at"
             )),
             "GREATEST(subscriptions.notified_at, EXCLUDED.notified_at)"
+        );
+    }
+
+    #[test]
+    fn a_millisecond_later_is_a_number_on_sqlite_and_an_interval_on_postgres() {
+        assert_eq!(
+            text(&a_millisecond_after(Dialect::Sqlite, "updated_at")),
+            "updated_at + 1"
+        );
+        assert_eq!(
+            text(&a_millisecond_after(Dialect::Postgres, "blocks.updated_at")),
+            "blocks.updated_at + interval '1 millisecond'"
+        );
+    }
+
+    #[test]
+    fn a_time_in_milliseconds_is_the_column_on_sqlite_and_its_epoch_on_postgres() {
+        assert_eq!(
+            text(&time_in_millis(Dialect::Sqlite, "b.due_at")),
+            "b.due_at"
+        );
+        assert_eq!(
+            text(&time_in_millis(Dialect::Postgres, "b.due_at")),
+            "CAST(EXTRACT(EPOCH FROM b.due_at) * 1000 AS BIGINT)"
         );
     }
 

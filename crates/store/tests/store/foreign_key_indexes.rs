@@ -338,7 +338,7 @@ fn an_index_serves_a_key_by_its_first_columns() {
         "files",
         &["modified_by"],
         false,
-        "(deleted_at = 0)",
+        "(deleted_at IS NULL)",
     );
     assert_eq!(
         served(&by_editor, some),

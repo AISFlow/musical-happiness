@@ -9,6 +9,7 @@ use crate::common::{Client, PASSWORD, Setup};
 use crate::fake_smtp::FakeSmtp;
 use crate::metrics::{sample, scrape_until};
 use crate::rooms::{Incoming, PATIENCE, paragraphs, two_in_a_room};
+use fvoci_store::testing::time_sql;
 
 const DELETION: &str = "/users/me/deletion";
 
@@ -450,7 +451,8 @@ async fn an_account_being_erased_gets_no_reset_and_an_earlier_link_sets_nothing(
     th.app
         .store()
         .execute_unchecked(&format!(
-            "UPDATE users SET erase_started_at = 1 WHERE id = '{user2}'"
+            "UPDATE users SET erase_started_at = {} WHERE id = '{user2}'",
+            time_sql(1)
         ))
         .await
         .expect("its erasing began");
@@ -499,7 +501,7 @@ async fn an_account_being_erased_gets_no_reset_and_an_earlier_link_sets_nothing(
     th.app
         .store()
         .execute_unchecked(&format!(
-            "UPDATE users SET erase_started_at = 0 WHERE id = '{user2}'"
+            "UPDATE users SET erase_started_at = NULL WHERE id = '{user2}'"
         ))
         .await
         .expect("as if it had not begun");

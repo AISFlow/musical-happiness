@@ -168,9 +168,10 @@ pub struct Configuration {
     /// websocket connections, next to the origin of `server_url`. For development,
     /// where the web app is served by a tool of its own on another port.
     pub allowed_origins: Vec<String>,
-    /// How many days a session may go unused before it ends.
+    /// How many days a session may go unused before it ends: 1 to 1,000,000.
     pub session_idle_days: u32,
-    /// How many days after signing in a session ends, however much it is used.
+    /// How many days after signing in a session ends, however much it is used: 1 to
+    /// 1,000,000.
     pub session_max_days: u32,
     /// Whether to listen on the loopback interface only.
     pub listen_loopback_only: bool,
@@ -195,8 +196,8 @@ pub struct Configuration {
     /// Empty to use only the system roots. Loaded when the client starts.
     pub oidc_extra_ca_file: String,
     /// How many days the provider an organization moves away from (another issuer) is
-    /// kept, for its people to carry their accounts over to the new one. Zero keeps
-    /// none. An organization's limit: read through `App::limits`.
+    /// kept, for its people to carry their accounts over to the new one: 0 to 1,000,000.
+    /// Zero keeps none. An organization's limit: read through `App::limits`.
     pub oidc_former_provider_days: u32,
     /// The key the server seals what it keeps secret in the database with: the client
     /// secrets of the providers. Read from `FVOCI_SECRET_KEY` only, never from the
@@ -238,7 +239,7 @@ pub struct Configuration {
     /// the request yet.
     pub max_request_bytes: u64,
     /// How many days a deleted board or block stays in the trash, where it can be
-    /// restored from, before it is removed for good.
+    /// restored from, before it is removed for good: 1 to 1,000,000.
     pub trash_retention_days: u32,
     /// The size in bytes of every part of an upload in parts but the last. At least 5 MiB,
     /// the smallest part an S3 multipart upload takes.

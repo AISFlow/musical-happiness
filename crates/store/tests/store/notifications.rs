@@ -12,6 +12,7 @@ use fvoci_store::{
 use serde_json::json;
 
 use crate::common;
+use fvoci_store::testing::{millis_sql, time_sql};
 
 /// A time by which every row is due.
 const LATER: i64 = i64::MAX;
@@ -183,7 +184,7 @@ async fn a_write_notes_whom_it_names_with_itself_and_a_row_noted_again_is_not_ta
             theirs[0].created_at,
             theirs[0].read_at
         ),
-        (id.as_str(), 1000, 0)
+        (id.as_str(), 1000, None)
     );
     test.teardown().await;
 }
@@ -251,7 +252,7 @@ async fn what_happens_to_one_card_within_the_hour_is_one_line_that_counts_it() {
             line[0].updated_at,
             line[0].read_at
         ),
-        (1, 1, start, start + 1),
+        (1, 1, start, Some(start + 1)),
         "as it was, and read: {line:?}"
     );
     let within = noted_again(&third).await;
@@ -275,7 +276,7 @@ async fn what_happens_to_one_card_within_the_hour_is_one_line_that_counts_it() {
             line[0].updated_at,
             line[0].read_at,
         ),
-        (2, 2, third.as_str(), start, start + hour - 1, 0),
+        (2, 2, third.as_str(), start, start + hour - 1, None),
         "twice, by two, the latest by the third; unread again"
     );
 
@@ -569,7 +570,7 @@ async fn a_person_keeps_the_newest_and_the_unread_and_what_was_read_long_ago_is_
     assert_eq!(left.len(), 1, "what was not read is kept however old");
     assert_eq!(
         (left[0].id.as_str(), left[0].read_at),
-        (made[4].as_str(), 0)
+        (made[4].as_str(), None)
     );
     test.teardown().await;
 }
@@ -1011,7 +1012,8 @@ async fn a_row_joins_no_line_of_another_organization() {
             "INSERT INTO notifications (id, org_id, recipient_id, kind, source_id, block_id, \
              container_id, created_at, updated_at, times, doers, counted, read_at) VALUES \
              ('{theirs}', '{other_org}', '{named}', 'mention', '{source}', '{block_id}', \
-             '{container}', {before}, {before}, 1, '[]', '[]', 0)"
+             '{container}', {at}, {at}, 1, '[]', '[]', NULL)",
+            at = time_sql(before)
         ))
         .await
         .expect("a line of the other organization");
@@ -1020,8 +1022,9 @@ async fn a_row_joins_no_line_of_another_organization() {
     assert_ne!(id, theirs, "a line of its own organization");
     let kept = system
         .texts_unchecked(&format!(
-            "SELECT CAST(times AS TEXT) || ' ' || CAST(updated_at AS TEXT) || ' ' || \
-             CAST(org_id AS TEXT) FROM notifications WHERE id = '{theirs}'"
+            "SELECT CAST(times AS TEXT) || ' ' || CAST({} AS TEXT) || ' ' || \
+             CAST(org_id AS TEXT) FROM notifications WHERE id = '{theirs}'",
+            millis_sql("updated_at")
         ))
         .await
         .expect("read");

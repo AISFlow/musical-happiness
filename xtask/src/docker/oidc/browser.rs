@@ -471,8 +471,15 @@ mod tests {
 
     #[test]
     fn a_copy_has_the_cookies_of_the_moment_and_goes_its_own_way() {
+        use std::os::unix::fs::DirBuilderExt as _;
+
         let directory =
             std::env::temp_dir().join(format!("fvoci-xtask-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&directory)
+            .expect("a private temp root");
         let work = Work::new(&directory).expect("a folder for the step");
         let route = Route::new(PathBuf::from("/none/ca.pem"), 1);
         let browser = Browser::new(&work, "first", "http://localhost:1", &route).expect("a jar");

@@ -44,7 +44,7 @@ impl DoneWhen {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardDuePoint {
     /// Indexed `YYYY-MM-DD` date (calendar date directly, or UTC date of a timestamp).
-    pub due_at: String,
+    pub due_date: String,
     /// Exact epoch milliseconds when the date property holds a timestamp rather than a
     /// calendar day.
     pub due_millis: Option<i64>,
@@ -96,15 +96,15 @@ pub fn extract_card_due_point(
     let target = obj.get("to").unwrap_or_else(|| &obj["from"]);
     if let Some(day) = target.as_str().filter(|s| is_calendar_date(s)) {
         return Some(CardDuePoint {
-            due_at: day.to_owned(),
+            due_date: day.to_owned(),
             due_millis: None,
             due_key: format!("d:{day}"),
         });
     }
     let millis = target.as_i64()?;
-    let due_at = utc_date(millis)?;
+    let due_date = utc_date(millis)?;
     Some(CardDuePoint {
-        due_at,
+        due_date,
         due_millis: Some(millis),
         due_key: format!("t:{millis}"),
     })

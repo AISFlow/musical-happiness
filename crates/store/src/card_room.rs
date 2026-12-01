@@ -23,7 +23,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
-use crate::db::{Dialect, Id, Scope, Sql, SqlFragment};
+use crate::db::{Dialect, Id, Scope, Sql, SqlFragment, Time};
 use crate::error::StoreError;
 
 /// Whether the write of `block`, stored before as `stored` (`None` for a new block),
@@ -199,7 +199,7 @@ pub(crate) async fn refresh_renumbered(
             .bind_list(chunk.iter().copied().map(Id))
             .push(")");
         for row in scope.fetch_all(sql).await? {
-            stored.insert(row.id(0)?, (row.opt_text(1)?, row.int(2)?));
+            stored.insert(row.id(0)?, (row.opt_text(1)?, row.time(2)?));
         }
     }
     for block in blocks {
@@ -323,7 +323,7 @@ pub(crate) async fn board_places(
         cards.push(PlacedCard {
             id: row.id(0)?,
             order: row.opt_text(1)?.filter(|order| is_card_order(order)),
-            created_at: row.int(2)?,
+            created_at: row.time(2)?,
         });
     }
     sort_placed(&mut cards);
@@ -376,8 +376,10 @@ pub(crate) async fn write_orders(
 fn push_moved_on(scope: &Scope<'_>, sql: &mut Sql) {
     sql.push(", updated_at = ")
         .push(&scope.greatest_open())
-        .bind(scope.now_millis())
-        .push(", updated_at + 1)");
+        .bind(Time(scope.now_millis()))
+        .push(", ")
+        .push(&scope.a_millisecond_after("updated_at"))
+        .push(")");
 }
 
 /// Appends the condition of the cards of `board_id` named by `card_ids`.

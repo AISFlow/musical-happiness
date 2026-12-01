@@ -23,7 +23,7 @@ use subtle::ConstantTimeEq as _;
 use crate::Store;
 use crate::container_kinds;
 use crate::container_team_access;
-use crate::db::{Id, Scope, Sql};
+use crate::db::{Id, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::files;
 use crate::loose_objects::LooseState;
@@ -546,9 +546,9 @@ impl Store {
             .with_conn(async |scope| {
                 let mut sql = scope.sql(
                     "SELECT CAST(COUNT(*) AS BIGINT), CAST(COALESCE(SUM(size), 0) AS BIGINT) \
-                 FROM uploads WHERE closed_at = 0 AND expires_at > ",
+                 FROM uploads WHERE closed_at IS NULL AND expires_at > ",
                 );
-                sql.bind(now);
+                sql.bind(Time(now));
                 let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
                 Ok(OpenUploads {
                     sessions: row.int(0)?,
@@ -579,9 +579,9 @@ impl Store {
                 .bind(Id(user_id))
                 .push(
                     " THEN size ELSE 0 END), 0) AS BIGINT), CAST(COALESCE(SUM(size), 0) AS BIGINT) \
-                     FROM uploads WHERE closed_at = 0 AND expires_at > ",
+                     FROM uploads WHERE closed_at IS NULL AND expires_at > ",
                 )
-                .bind(now);
+                .bind(Time(now));
                 let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
                 Ok(UploadUsage {
                     user_sessions: row.int(0)?,
@@ -862,7 +862,7 @@ impl Store {
                     "SELECT org_id, id FROM workspaces WHERE is_system = false \
                      AND deleted_at IS NOT NULL AND deleted_at < ",
                 );
-                sql.bind(deleted_before).push(" ORDER BY org_id, id");
+                sql.bind(Time(deleted_before)).push(" ORDER BY org_id, id");
                 scope.all(sql).await
             })
             .await

@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::Store;
 // Re-exported through `containers` so newer modules avoid naming the legacy table module.
 pub(crate) use crate::container_team_access::inherited_members_source;
-use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Sql};
+use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::{block_derived, container_kinds, members, subscriptions};
 
@@ -436,8 +436,8 @@ pub(crate) fn container_from_row_at(row: &Row, base: usize) -> Result<Container,
         card_properties: card_properties_from_json(row.json(base + 14, "card_properties")?)?,
         due_date_property_id: row.opt_text(base + 18)?.filter(|id| !id.is_empty()),
         done_when: done_when_from_json(row.json(base + 19, "done_when")?)?,
-        created_at: row.int(base + 15)?,
-        updated_at: row.int(base + 16)?,
+        created_at: row.time(base + 15)?,
+        updated_at: row.time(base + 16)?,
         // A board that exists is not deleted.
         deleted_at: None,
     })
@@ -632,7 +632,7 @@ pub(crate) async fn insert_container(
                 ", done_when = ",
                 Param::opt_jsonb(container.done_when.as_ref())?,
             )
-            .push_bind(", updated_at = ", container.updated_at)
+            .push_bind(", updated_at = ", Time(container.updated_at))
             .push_bind(" WHERE id = ", Id(&container.id));
         if scope.execute(sql).await? == 0 {
             return Err(StoreError::not_found(format_args!(
@@ -675,8 +675,8 @@ pub(crate) async fn insert_container_row(
         .push_bind(", ", container.template_version)
         .push_bind(", ", Param::jsonb(&container.properties)?)
         .push_bind(", ", Param::jsonb(&container.card_properties)?)
-        .push_bind(", ", container.created_at)
-        .push_bind(", ", container.updated_at)
+        .push_bind(", ", Time(container.created_at))
+        .push_bind(", ", Time(container.updated_at))
         .push_bind(", ", container.kind.as_str())
         .push_bind(", ", Param::OptText(container.due_date_property_id.clone()))
         .push_bind(", ", Param::opt_jsonb(container.done_when.as_ref())?)

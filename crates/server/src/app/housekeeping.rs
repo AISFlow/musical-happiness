@@ -306,7 +306,7 @@ impl App {
         for _ in 0..REVIEW_NOTIFY_MAX_ROUNDS {
             let after = cursor
                 .as_ref()
-                .map(|(due_at, card, user)| (due_at.as_str(), card.as_str(), user.as_str()));
+                .map(|(due_date, card, user)| (due_date.as_str(), card.as_str(), user.as_str()));
             let batch = app
                 .store()
                 .due_soon_card_candidates(&max_due_at, after, REVIEW_NOTIFY_ROUND)
@@ -317,7 +317,7 @@ impl App {
             // The next round starts after the last one asked of: who is passed over now
             // (not yet due in their own day, or not reading the board) holds up no one.
             cursor = Some((
-                last.due_at.clone(),
+                last.due_date.clone(),
                 last.card_id.clone(),
                 last.user_id.clone(),
             ));
@@ -351,8 +351,8 @@ impl App {
         let effective_due = match candidate.due_millis {
             Some(ms) => day_at(ms, &tz)
                 .or_else(|| day_at(ms, &TimeZone::default()))
-                .unwrap_or_else(|| candidate.due_at.clone()),
-            None => candidate.due_at.clone(),
+                .unwrap_or_else(|| candidate.due_date.clone()),
+            None => candidate.due_date.clone(),
         };
         if effective_due > soon_day {
             return Ok(false);

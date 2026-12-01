@@ -19,6 +19,7 @@ use crate::fake_search::FakeSearch;
 use crate::fake_smtp::FakeSmtp;
 use crate::metrics::{sample, scrape, scrape_until};
 use crate::notifications::{board_with_owner, card_with, comment_on, give, mentioning};
+use fvoci_store::testing::time_sql;
 
 const JOBS: [&str; 6] = [
     "purge_trash",
@@ -701,7 +702,10 @@ async fn a_row_of_whom_to_tell_that_cannot_be_settled_makes_every_run_a_failed_o
     let first = scrape(&th).await;
     let kept_first = waiting(&th).await;
     store
-        .execute_unchecked("UPDATE notification_outbox SET due_at = 0")
+        .execute_unchecked(&format!(
+            "UPDATE notification_outbox SET due_at = {}",
+            time_sql(0)
+        ))
         .await
         .expect("the row is due again");
     tend_notifications(&th.app).await;

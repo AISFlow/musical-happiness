@@ -73,15 +73,7 @@ fn the_systems_reach_is_asked_for_in_few_places() {
             .lines()
             .take_while(|line| !line.trim_start().starts_with("mod tests"))
             .filter(|line| !line.trim_start().starts_with("//"))
-            .any(|line| {
-                // By the variant, also where it is imported by its bare name, and by
-                // the method, however it is called.
-                line.contains("Tenant::System")
-                    || (line.contains("Tenant::{") && line.contains("System"))
-                    || line.contains(".system()")
-                    || line.contains("::system(")
-                    || line.contains("fvoci.system")
-            });
+            .any(asks_for_the_systems_reach);
         // The test support is compiled into no server.
         if asks && name != "store/src/testing.rs" {
             asking.push(name);
@@ -91,6 +83,35 @@ fn the_systems_reach_is_asked_for_in_few_places() {
     let mut allowed = ALLOWED.map(str::to_owned).to_vec();
     allowed.sort();
     assert_eq!(asking, allowed, "the files that ask for the system's reach");
+}
+
+/// Whether a line of code asks for the system's reach: by the variant, also where it is
+/// imported by its bare name, by the method, however it is called, and by the setting,
+/// by its name or by the constant that holds it.
+fn asks_for_the_systems_reach(line: &str) -> bool {
+    line.contains("Tenant::System")
+        || (line.contains("Tenant::{") && line.contains("System"))
+        || line.contains(".system()")
+        || line.contains("::system(")
+        || line.contains("fvoci.system")
+        || line.contains("SYSTEM_SETTING")
+}
+
+/// Each of the ways of asking for the system's reach is found on its own (no line here
+/// is found by another of them), and the system organization is not the system's reach.
+#[test]
+fn every_way_of_asking_for_the_systems_reach_is_found() {
+    for line in [
+        "    let tenant = Tenant::System;",
+        "use crate::db::Tenant::{Org, System};",
+        "        self.system().begin().await?",
+        "    let scope = Scope::system(conn);",
+        "    \"SELECT set_config('fvoci.system', 'on', true)\"",
+        "    sql.push(SYSTEM_SETTING);",
+    ] {
+        assert!(asks_for_the_systems_reach(line), "{line}");
+    }
+    assert!(!asks_for_the_systems_reach("Tenant::org(SYSTEM_ORG_ID)"));
 }
 
 /// A transaction's wall is moved to another organization in one place: where an

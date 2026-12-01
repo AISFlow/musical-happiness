@@ -150,7 +150,7 @@ async fn a_session_confirms_the_password_that_is_still_its_accounts() {
 async fn confirmed_of(test: &common::TestStore, user_id: &str) -> usize {
     let query = format!(
         "SELECT CAST(id AS TEXT) FROM sessions WHERE user_id = '{user_id}' \
-         AND password_confirmed_at <> 0"
+         AND password_confirmed_at IS NOT NULL"
     );
     let confirmed = test.system().texts_unchecked(&query).await;
     confirmed.expect("read").len()

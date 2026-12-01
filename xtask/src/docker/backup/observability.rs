@@ -217,13 +217,26 @@ fn value_of(answer: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// A page of Prometheus's API, from the host, as JSON.
+/// A page of Prometheus's API, from the host, as JSON: one whose `status` is `success`
+/// (see [`successful`]).
 fn get(port: u16, path: &str) -> Result<Value> {
     let url = format!("http://127.0.0.1:{port}{path}");
     let answer = super::super::curl(&["-s", "--max-time", "5", &url])?;
     ensure!(answer.succeeded, "curl {url} failed: {}", answer.error);
-    serde_json::from_str(&answer.output)
-        .with_context(|| format!("{url} answered no JSON: {}", answer.output))
+    successful(&url, &answer.output)
+}
+
+/// What `url` of Prometheus's API answered, as JSON, if it is a success. An answer of an
+/// error (`"status": "error"`, a query Prometheus could not run) fails with the answer
+/// whole, which says why, and so does one that is no JSON.
+fn successful(url: &str, output: &str) -> Result<Value> {
+    let value: Value = serde_json::from_str(output)
+        .with_context(|| format!("{url} answered no JSON: {output}"))?;
+    ensure!(
+        value["status"] == "success",
+        "{url} answered no success: {output}"
+    );
+    Ok(value)
 }
 
 /// What `docker compose config` makes of the trial's file with `profiles`.
@@ -314,4 +327,29 @@ fn remove_prometheus(trial: &Trial) -> Result<()> {
         left.error
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::successful;
+
+    const URL: &str = "http://127.0.0.1:9090/api/v1/query";
+
+    /// Only an answer of success is one: an error that Prometheus answers in JSON fails,
+    /// saying why, and so does an answer that is no JSON.
+    #[test]
+    fn only_an_answer_of_success_is_one() {
+        let error = successful(
+            URL,
+            r#"{"status":"error","errorType":"bad_data","error":"parse error"}"#,
+        )
+        .expect_err("an error is no success");
+        assert!(format!("{error:#}").contains("parse error"), "{error:#}");
+
+        let value = successful(URL, r#"{"status":"success","data":{}}"#).expect("a success");
+        assert_eq!(value["status"], "success");
+
+        let error = successful(URL, "Service Unavailable").expect_err("no JSON");
+        assert!(format!("{error:#}").contains("no JSON"), "{error:#}");
+    }
 }

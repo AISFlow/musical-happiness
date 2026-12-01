@@ -12,6 +12,7 @@ use fvoci_store::{AdminChange, DbType, Founding, Looking, Reach, Sight, Store, S
 use serde_json::{Value, json};
 
 use crate::common;
+use fvoci_store::testing::time_sql;
 
 /// A small clock-derived count (`0..10`) for varying test user batch sizes.
 fn clock_count() -> usize {
@@ -1146,7 +1147,10 @@ async fn set_user_admin_keeps_one_administrator() {
         .expect("no failure");
     common::execute_raw(
         &test.database_connection(),
-        &format!("UPDATE users SET deleted_at = 1 WHERE id = '{admin_id}'"),
+        &format!(
+            "UPDATE users SET deleted_at = {} WHERE id = '{admin_id}'",
+            time_sql(1)
+        ),
     )
     .await;
     assert_eq!(

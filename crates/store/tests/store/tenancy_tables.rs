@@ -20,6 +20,7 @@ use sqlx::Connection as _;
 
 use crate::common;
 use crate::tenancy::board;
+use fvoci_store::testing::time_sql;
 
 /// The policies hold the role the tests connect as, on tables it owns: a table whose
 /// row-level security is forced and that has no policy reads as empty to it. A
@@ -780,7 +781,7 @@ async fn a_card_assignee_and_due_notice(
                 board_id: board.id.clone(),
                 card_id: card_id.to_owned(),
                 user_id: user_id.to_owned(),
-                due_at: "2026-11-26".to_owned(),
+                due_date: "2026-11-26".to_owned(),
                 due_millis: None,
                 user_time_zone: "auto".to_owned(),
             },
@@ -1090,11 +1091,13 @@ async fn a_row_of_one_organization_under_anothers_parent_counts_for_nothing() {
     let forgeries = [
         format!(
             "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) \
-             VALUES ('{their_workspace}', '{user_id}', 'admin', 0)"
+             VALUES ('{their_workspace}', '{user_id}', 'admin', {})",
+            time_sql(0)
         ),
         format!(
             "INSERT INTO public_links (container_id, enabled, token, updated_at) \
-             VALUES ('{their_board}', true, 'a-forged-token', 0)"
+             VALUES ('{their_board}', true, 'a-forged-token', {})",
+            time_sql(0)
         ),
     ];
     for forged in &forgeries {

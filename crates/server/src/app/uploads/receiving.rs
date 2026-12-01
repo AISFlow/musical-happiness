@@ -53,7 +53,7 @@ impl App {
                 "part {number} has {size} bytes; the request declares {length}"
             )));
         }
-        if upload.closed_at != 0 {
+        if upload.closed_at.is_some() {
             return Err(closed());
         }
         let _receiving = self
@@ -197,7 +197,7 @@ impl App {
             .get_upload(&upload.id, &upload.user_id, now_millis())
             .await
         {
-            Ok(current) if current.closed_at == 0 => Ok(()),
+            Ok(current) if current.closed_at.is_none() => Ok(()),
             Ok(_) => Err(closed()),
             Err(error) if error.is_not_found() => Err(closed()),
             Err(error) => Err(error.into()),

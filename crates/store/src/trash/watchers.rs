@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use fvoci_model::BlockType;
 use serde_json::Value;
 
-use crate::db::{Dialect, Id, Param, Scope, Sql};
+use crate::db::{Dialect, Id, Param, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// Where a block of the trash keeps its subscriptions: no member of a block's own JSON.
@@ -45,8 +45,8 @@ pub(super) async fn watchers_of(
             watchers.entry(row.id(0)?).or_default().push(StoredWatcher {
                 block_type: crate::blocks::block_type_column(&row, 1, "block_type")?,
                 user_id: row.id(2)?,
-                notified_at: row.int(3)?,
-                created_at: row.int(4)?,
+                notified_at: row.time(3)?,
+                created_at: row.time(4)?,
             });
         }
     }
@@ -215,13 +215,13 @@ pub(super) async fn watch_again(
              user_id, notified_at, created_at) SELECT "
         });
         sql.bind(watcher.block_type.as_str())
-            .push_bind(", b.id, u.id, ", watcher.notified_at)
-            .push_bind(", ", watcher.created_at)
+            .push_bind(", b.id, u.id, ", Time(watcher.notified_at))
+            .push_bind(", ", Time(watcher.created_at))
             .push_bind(
                 " FROM blocks AS b JOIN users AS u ON u.id = ",
                 Id(&watcher.user_id),
             )
-            .push_bind(" WHERE u.erased_at = 0 AND b.id = ", Id(block_id))
+            .push_bind(" WHERE u.erased_at IS NULL AND b.id = ", Id(block_id))
             .push(" ON CONFLICT (block_id, user_id) DO NOTHING");
         scope.execute(sql).await?;
     }

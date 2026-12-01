@@ -40,6 +40,7 @@ use crate::own_space::own_workspace;
 use crate::rooms::give;
 use crate::sso::{ADMIN_SUBJECT, Passwords, require_sso, through_provider, tie};
 use crate::workspaces::another_organization;
+use fvoci_store::testing::time_sql;
 
 async fn create_card(client: &Client, ws_id: &str, board_id: &str, title: &str) -> String {
     let card: Value = client
@@ -807,7 +808,8 @@ async fn leaving_organization_and_account_erasure_remove_time_entries() {
     th.app
         .store()
         .execute_unchecked(&format!(
-            "UPDATE users SET deleted_at = 1, delete_after = 1 WHERE id = '{leaver_id}'"
+            "UPDATE users SET deleted_at = {at}, delete_after = {at} WHERE id = '{leaver_id}'",
+            at = time_sql(1)
         ))
         .await
         .expect("mark for erasure");

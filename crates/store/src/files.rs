@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use fvoci_model::{Block, FileRecord};
 
 use crate::Store;
-use crate::db::{Dialect, FromRow, Id, LockRank, OptId, Row, RowLock, Scope, SqlFragment};
+use crate::db::{Dialect, FromRow, Id, LockRank, OptId, Row, RowLock, Scope, SqlFragment, Time};
 use crate::error::StoreError;
 
 pub(crate) const FILE_COLUMNS: &str =
@@ -127,7 +127,7 @@ impl Store {
                     "SELECT CAST(\
                      COALESCE((SELECT SUM(size) FROM files), 0) + \
                      COALESCE((SELECT SUM(size) FROM file_versions), 0) + \
-                     COALESCE((SELECT SUM(size) FROM uploads WHERE closed_at = 0), 0) \
+                     COALESCE((SELECT SUM(size) FROM uploads WHERE closed_at IS NULL), 0) \
                      AS BIGINT)",
                 ),
                 Dialect::Sqlite => {
@@ -151,7 +151,7 @@ impl Store {
                         .push_bind(
                             "), 0) + \
                              COALESCE((SELECT SUM(u.size) FROM uploads AS u \
-                               WHERE u.closed_at = 0 AND (\
+                               WHERE u.closed_at IS NULL AND (\
                                  u.container_id IN (SELECT c.id FROM containers AS c \
                                    JOIN workspaces AS w ON w.id = c.workspace_id \
                                    WHERE w.org_id = ",
@@ -293,10 +293,10 @@ pub(crate) async fn save_file_record(
         .push_bind(", ", &file.extension)
         .push_bind(", ", file.size)
         .push_bind(", ", &file.path)
-        .push_bind(", ", file.created_at)
+        .push_bind(", ", Time(file.created_at))
         .push_bind(", ", file.version)
         .push_bind(", ", OptId(&file.created_by))
-        .push_bind(", ", file.created_at)
+        .push_bind(", ", Time(file.created_at))
         .push(")");
     scope
         .execute(sql)
@@ -368,7 +368,7 @@ impl FromRow for FileRecord {
             extension: row.text(4)?,
             size: row.int(5)?,
             path: row.text(6)?,
-            created_at: row.int(7)?,
+            created_at: row.time(7)?,
             version: row.int(8)?,
             created_by: row.id(9)?,
         })

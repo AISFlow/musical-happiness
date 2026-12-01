@@ -15,6 +15,7 @@ use fvoci_store::{
 
 use crate::common::{self, TestStore};
 use crate::lock_gate::{Gate, ended};
+use fvoci_store::testing::time_sql;
 
 /// A time in milliseconds that the tests count from.
 const T0: i64 = 1_800_000_000_000;
@@ -1063,7 +1064,8 @@ async fn remove_org_member_refuses_self_non_admin_non_member_and_guardrails() {
     set_org_role(&test, &test.org_id, &member, OrgRole::Admin).await;
     administers_the_instance(&test, &member).await;
     test.execute_unchecked(&format!(
-        "UPDATE users SET deleted_at = {T0} WHERE id = '{founder}'"
+        "UPDATE users SET deleted_at = {} WHERE id = '{founder}'",
+        time_sql(T0)
     ))
     .await
     .expect("pending deletion");
@@ -1203,6 +1205,15 @@ async fn concurrent_remove_and_leave_serialize_so_one_admin_stays() {
     test.teardown().await;
 }
 
+/// The statement that makes `user_id` a member of `org_id` with `role`, since `at`.
+fn joins(org_id: &str, user_id: &str, role: &str, at: i64) -> String {
+    format!(
+        "INSERT INTO organization_members (org_id, user_id, role, created_at) \
+         VALUES ('{org_id}', '{user_id}', '{role}', {})",
+        time_sql(at)
+    )
+}
+
 /// `organizations_of_user` returns shared organizations oldest-first with real name and
 /// role, including organizations where the user has zero workspaces left, while
 /// excluding personal spaces, guest-only organizations, deleted organizations, and
@@ -1270,10 +1281,7 @@ async fn organizations_of_user_lists_shared_orgs_including_zero_workspace_orgs()
             .expect("second org");
         test.for_org(&second_org)
             .expect("org")
-            .execute_unchecked(&format!(
-                "INSERT INTO organization_members (org_id, user_id, role, created_at) \
-                 VALUES ('{second_org}', '{founder}', 'member', 2)"
-            ))
+            .execute_unchecked(&joins(&second_org, &founder, "member", 2))
             .await
             .expect("member of second org");
         let third_ws = Workspace {
@@ -1286,15 +1294,13 @@ async fn organizations_of_user_lists_shared_orgs_including_zero_workspace_orgs()
             .expect("deleted org");
         test.for_org(&deleted_org)
             .expect("org")
-            .execute_unchecked(&format!(
-                "INSERT INTO organization_members (org_id, user_id, role, created_at) \
-                 VALUES ('{deleted_org}', '{founder}', 'admin', 3)"
-            ))
+            .execute_unchecked(&joins(&deleted_org, &founder, "admin", 3))
             .await
             .expect("member of deleted org");
         test.system()
             .execute_unchecked(&format!(
-                "UPDATE organizations SET deleted_at = {T0} WHERE id = '{deleted_org}'"
+                "UPDATE organizations SET deleted_at = {} WHERE id = '{deleted_org}'",
+                time_sql(T0)
             ))
             .await
             .expect("deleted");

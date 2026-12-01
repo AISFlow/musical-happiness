@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use fvoci_model::{Block, Container, ContainerVisibility, DuplicateAs, User, Workspace, new_id};
 use fvoci_store::testing::TestDatabase;
+use fvoci_store::testing::millis_sql;
 use fvoci_store::{DbType, Purged, Store, StoreError};
 use sqlx::postgres::PgConnection;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -155,10 +156,12 @@ pub(crate) fn own_space() -> [Vec<String>; 4] {
 pub(crate) async fn own_space_shape(system: &Store, user_id: &str) -> [Vec<String>; 4] {
     let who = "CASE WHEN m.user_id = o.owner_id THEN 'owner' ELSE 'other' END || '|' || m.role";
     let queries = [
-        "SELECT o.kind || '|' || o.name || '|' \
-         || CASE WHEN o.deleted_at IS NULL THEN 'alive' ELSE CAST(o.deleted_at AS TEXT) END \
-         FROM organizations AS o WHERE"
-            .to_owned(),
+        format!(
+            "SELECT o.kind || '|' || o.name || '|' \
+             || CASE WHEN o.deleted_at IS NULL THEN 'alive' ELSE CAST({} AS TEXT) END \
+             FROM organizations AS o WHERE",
+            millis_sql("o.deleted_at")
+        ),
         "SELECT w.name || '|' \
          || CASE WHEN w.id = o.default_workspace_id THEN 'default' ELSE 'other' END || '|' \
          || CASE WHEN w.guest_invitations THEN 'guests' ELSE 'no guests' END \

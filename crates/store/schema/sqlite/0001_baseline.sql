@@ -6,7 +6,8 @@
 -- Every table is STRICT: a column is INTEGER, REAL, TEXT or BLOB, and a value that is
 -- not of its kind is refused, not kept. A truth is an INTEGER that its check holds to 0
 -- or 1; JSON is TEXT. Identifiers are version 7 UUIDs in their canonical text, 36
--- characters; times are milliseconds since the Unix epoch.
+-- characters; times are INTEGER milliseconds since the Unix epoch, and a time that is
+-- not there is NULL, never 0.
 --
 -- The two files of the baseline make the same tables and indexes, and each table has
 -- the same columns, but that PostgreSQL's tables of an organization's rows also have
@@ -42,16 +43,16 @@ CREATE TABLE users (
     title TEXT NOT NULL DEFAULT '',
     credentials TEXT NOT NULL DEFAULT '',
     welcomed_at INTEGER,
-    password_locked_at INTEGER NOT NULL DEFAULT 0,
-    deleted_at INTEGER CHECK (deleted_at IS NULL OR deleted_at > 0),
-    delete_after INTEGER NOT NULL DEFAULT 0 CHECK (delete_after = 0 OR (deleted_at IS NOT NULL AND deleted_at > 0)),
-    erase_started_at INTEGER NOT NULL DEFAULT 0 CHECK (erase_started_at = 0 OR (deleted_at IS NOT NULL AND deleted_at > 0)),
-    erased_at INTEGER NOT NULL DEFAULT 0 CHECK (erased_at = 0 OR erase_started_at > 0),
-    email_verified_at INTEGER NOT NULL DEFAULT 0
+    password_locked_at INTEGER,
+    deleted_at INTEGER,
+    delete_after INTEGER CHECK (delete_after IS NULL OR deleted_at IS NOT NULL),
+    erase_started_at INTEGER CHECK (erase_started_at IS NULL OR deleted_at IS NOT NULL),
+    erased_at INTEGER CHECK (erased_at IS NULL OR erase_started_at IS NOT NULL),
+    email_verified_at INTEGER
 ) STRICT;
 CREATE UNIQUE INDEX users_email_key ON users (lower(email)) WHERE email <> '';
 CREATE INDEX users_leaving_idx ON users (delete_after)
-    WHERE deleted_at IS NOT NULL AND erased_at = 0;
+    WHERE deleted_at IS NOT NULL AND erased_at IS NULL;
 CREATE UNIQUE INDEX users_username_key ON users (lower(username)) WHERE username <> '';
 
 CREATE TABLE organizations (
@@ -65,7 +66,7 @@ CREATE TABLE organizations (
     updated_at INTEGER NOT NULL,
     public_links INTEGER NOT NULL DEFAULT 1 CHECK (public_links IN (0, 1)),
     created_by TEXT REFERENCES users (id) ON DELETE SET NULL,
-    deleted_at INTEGER CHECK (deleted_at IS NULL OR deleted_at > 0),
+    deleted_at INTEGER,
     kind TEXT NOT NULL DEFAULT 'shared' CHECK (kind IN ('shared', 'personal')),
     owner_id TEXT REFERENCES users (id) CHECK ((kind = 'personal') = (owner_id IS NOT NULL) AND (NOT is_system OR kind = 'shared')),
     allow_copy_out INTEGER NOT NULL DEFAULT 1 CHECK (allow_copy_out IN (0, 1)),
@@ -91,8 +92,8 @@ CREATE TABLE workspaces (
     name TEXT NOT NULL DEFAULT '',
     is_system INTEGER NOT NULL DEFAULT 0 CHECK (is_system IN (0, 1)),
     guest_invitations INTEGER NOT NULL DEFAULT 1 CHECK (guest_invitations IN (0, 1)),
-    deleted_at INTEGER CHECK (deleted_at IS NULL OR deleted_at > 0),
-    welcomed_at INTEGER CHECK (welcomed_at IS NULL OR welcomed_at > 0)
+    deleted_at INTEGER,
+    welcomed_at INTEGER
 ) STRICT;
 CREATE INDEX workspaces_deleted_idx ON workspaces (deleted_at)
     WHERE deleted_at IS NOT NULL;
@@ -229,8 +230,8 @@ CREATE TABLE blocks (
     body_tasks_done INTEGER NOT NULL DEFAULT 0,
     number INTEGER,
     body_first_image TEXT,
-    due_at TEXT,
-    due_millis INTEGER,
+    due_date TEXT,
+    due_at INTEGER,
     is_done INTEGER NOT NULL DEFAULT 0 CHECK (is_done IN (0, 1)),
     UNIQUE (container_id, id),
     FOREIGN KEY (container_id, parent_id) REFERENCES blocks (container_id, id)
@@ -243,9 +244,9 @@ CREATE INDEX blocks_container_titled_updated_at_idx
 CREATE INDEX blocks_container_type_created_at_idx
     ON blocks (container_id, type, created_at, id);
 CREATE INDEX blocks_created_by_idx ON blocks (created_by);
-CREATE INDEX blocks_due_at_idx
-    ON blocks (container_id, due_at)
-    WHERE due_at IS NOT NULL AND is_done = FALSE;
+CREATE INDEX blocks_due_date_idx
+    ON blocks (container_id, due_date)
+    WHERE due_date IS NOT NULL AND is_done = FALSE;
 CREATE INDEX blocks_modified_by_idx ON blocks (modified_by);
 CREATE INDEX blocks_parent_type_created_at_idx ON blocks (parent_id, type, created_at);
 
@@ -616,7 +617,7 @@ CREATE TABLE invitations (
     expires_at INTEGER NOT NULL,
     max_uses INTEGER CHECK (max_uses > 0),
     uses INTEGER NOT NULL DEFAULT 0,
-    revoked_at INTEGER NOT NULL DEFAULT 0,
+    revoked_at INTEGER,
     parent_id TEXT REFERENCES invitations (id) ON DELETE CASCADE,
     recipient TEXT,
     CHECK ((role = 'guest') = (container_id IS NOT NULL)),
@@ -636,7 +637,7 @@ CREATE TABLE loose_objects (
     created_at INTEGER NOT NULL,
     retry_at INTEGER NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
-    last_attempt_at INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at INTEGER,
     last_error TEXT NOT NULL DEFAULT ''
 ) STRICT;
 CREATE INDEX loose_objects_state_retry_at_idx ON loose_objects (state, retry_at);
@@ -681,27 +682,27 @@ CREATE TABLE notifications (
     container_id TEXT NOT NULL,
     actor_id TEXT,
     created_at INTEGER NOT NULL,
-    read_at INTEGER NOT NULL DEFAULT 0,
+    read_at INTEGER,
     made_by TEXT,
-    updated_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
     times INTEGER NOT NULL DEFAULT 1,
     doers TEXT NOT NULL DEFAULT '[]',
     counted TEXT NOT NULL DEFAULT '[]',
     kind TEXT NOT NULL DEFAULT 'mention' CHECK (kind IN ('mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon', 'added_to_container')),
     actor_token_name TEXT,
-    archived_at INTEGER NOT NULL DEFAULT 0,
+    archived_at INTEGER,
     PRIMARY KEY (org_id, id)
 ) STRICT;
 CREATE INDEX notifications_block_idx ON notifications (block_id);
 CREATE INDEX notifications_container_idx ON notifications (container_id);
 CREATE INDEX notifications_id_idx ON notifications (id);
-CREATE INDEX notifications_inbox_idx ON notifications (recipient_id, updated_at DESC, id DESC) WHERE archived_at = 0;
+CREATE INDEX notifications_inbox_idx ON notifications (recipient_id, updated_at DESC, id DESC) WHERE archived_at IS NULL;
 CREATE INDEX notifications_made_by_idx ON notifications (recipient_id, made_by, created_at);
-CREATE INDEX notifications_read_at_idx ON notifications (read_at) WHERE read_at > 0;
+CREATE INDEX notifications_read_at_idx ON notifications (read_at) WHERE read_at IS NOT NULL;
 CREATE INDEX notifications_recipient_idx ON notifications (recipient_id, updated_at DESC, id DESC);
 CREATE INDEX notifications_same_idx
     ON notifications (recipient_id, block_id, kind, created_at);
-CREATE INDEX notifications_unread_idx ON notifications (recipient_id) WHERE read_at = 0;
+CREATE INDEX notifications_unread_idx ON notifications (recipient_id) WHERE read_at IS NULL;
 
 CREATE TABLE oidc_former_providers (
     org_id TEXT NOT NULL PRIMARY KEY REFERENCES organizations (id) ON DELETE CASCADE,
@@ -853,7 +854,7 @@ CREATE TABLE sessions (
     login_issuer TEXT,
     login_revision INTEGER,
     login_subject TEXT,
-    password_confirmed_at INTEGER NOT NULL DEFAULT 0
+    password_confirmed_at INTEGER
 ) STRICT;
 CREATE INDEX sessions_login_origin_idx ON sessions (login_org_id, login_issuer)
     WHERE login_issuer IS NOT NULL;
@@ -891,7 +892,7 @@ CREATE TABLE subscriptions (
     block_type TEXT NOT NULL,
     block_id TEXT NOT NULL REFERENCES blocks (id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    notified_at INTEGER NOT NULL DEFAULT 0,
+    notified_at INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
     PRIMARY KEY (block_id, user_id)
 ) STRICT;
@@ -1019,7 +1020,7 @@ CREATE TABLE uploads (
     part_size INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
-    closed_at INTEGER NOT NULL,
+    closed_at INTEGER,
     multipart_id TEXT NOT NULL,
     path TEXT NOT NULL DEFAULT '',
     purpose TEXT NOT NULL DEFAULT 'file'
@@ -1116,7 +1117,7 @@ WHEN NOT (
     AND NEW.target_id IS OLD.target_id AND NEW.subject_id IS OLD.subject_id
     AND NEW.created_at IS OLD.created_at AND NEW.detail IS OLD.detail
     AND EXISTS (SELECT 1 FROM users
-                WHERE id IN (OLD.actor_id, OLD.subject_id) AND erase_started_at > 0))
+                WHERE id IN (OLD.actor_id, OLD.subject_id) AND erase_started_at IS NOT NULL))
 BEGIN
     SELECT RAISE(ABORT, 'a record of the audit log is not changed or removed');
 END;

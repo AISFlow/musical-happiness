@@ -19,7 +19,7 @@ use crate::Store;
 use crate::block_derived::Refreshing;
 use crate::body_versions;
 use crate::comment_versions;
-use crate::db::{Dialect, FromRow, Id, LockRank, RowLock, Scope, Sql, SqlFragment, Unranked};
+use crate::db::{Dialect, FromRow, Id, LockRank, RowLock, Scope, Sql, SqlFragment, Time, Unranked};
 use crate::error::StoreError;
 use crate::files::{FILE_COLUMN_COUNT, FILE_COLUMNS};
 use crate::loose_objects;
@@ -54,7 +54,7 @@ impl Store {
                 "DELETE FROM files WHERE id IN (SELECT id FROM files \
                  WHERE unreferenced_at IS NOT NULL AND unreferenced_at < ",
             );
-            sql.bind(before)
+            sql.bind(Time(before))
                 .push(
                     " AND NOT EXISTS (SELECT 1 FROM file_refs r \
                        WHERE r.container_id = files.container_id AND r.name = files.name",
@@ -306,7 +306,7 @@ pub(crate) async fn mark(
 fn mark_statement(scope: &Scope<'_>, changing: &SqlFragment) -> Sql {
     let mut sql =
         scope.sql("UPDATE files SET unreferenced_at = CASE WHEN unreferenced_at IS NULL THEN ");
-    sql.bind(scope.now_millis())
+    sql.bind(Time(scope.now_millis()))
         .push(" ELSE NULL END WHERE ")
         .push(changing);
     sql

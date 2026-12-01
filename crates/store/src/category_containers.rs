@@ -14,7 +14,7 @@ use fvoci_model::{
 
 use crate::Store;
 use crate::categories::get_user_categories;
-use crate::db::{Id, Scope, SqlFragment};
+use crate::db::{Id, Scope, SqlFragment, Time};
 use crate::error::StoreError;
 
 impl Store {
@@ -164,7 +164,7 @@ impl Store {
             if let Some(hidden) = update.hidden {
                 let mut vis = scope.sql("UPDATE category_containers SET hidden = ");
                 vis.bind(hidden)
-                    .push_bind(", updated_at = ", scope.now_millis())
+                    .push_bind(", updated_at = ", Time(scope.now_millis()))
                     .push_bind(" WHERE user_id = ", Id(user_id))
                     .push_bind(" AND category_id = ", Id(category_id))
                     .push_bind(" AND container_id = ", Id(container_id));
@@ -276,8 +276,8 @@ pub(crate) async fn add_update_category_container(
             .push_bind(", ", Id(user_id))
             .push_bind(", ", Id(category_id))
             .push_bind(", ", Id(container_id))
-            .push_bind(", ", now)
-            .push_bind(", ", now)
+            .push_bind(", ", Time(now))
+            .push_bind(", ", Time(now))
             .push(", 0, false)");
     }
     // Moving a board to another category keeps its previous sort order and hidden flag.
@@ -388,8 +388,8 @@ pub(crate) async fn put_back(
         .push_bind(", ", Id(&place.user_id))
         .push_bind(", ", Id(&category_id))
         .push_bind(", ", Id(container_id))
-        .push_bind(", ", now)
-        .push_bind(", ", now)
+        .push_bind(", ", Time(now))
+        .push_bind(", ", Time(now))
         .push_bind(", ", sort_order)
         .push_bind(", ", place.hidden)
         .push(") ON CONFLICT ")

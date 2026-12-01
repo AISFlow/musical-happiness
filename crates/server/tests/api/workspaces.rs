@@ -16,6 +16,7 @@ use crate::common::{
     ApiResponse, Client, HIDDEN_WORKSPACE_ID, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID,
     TestServer, UNKNOWN_ID,
 };
+use fvoci_store::testing::time_sql;
 
 /// The answer to a request for the boards of a workspace that is not there for the
 /// user: the problem `not-found`, and the same words whatever the reason. What names
@@ -323,7 +324,10 @@ async fn a_workspace_of_another_organization_is_reached_by_its_members_only() {
     // The order of the list is by the age of the organization, not by its identifier:
     // made older than the server's, theirs comes first.
     let aged = theirs
-        .execute_unchecked("UPDATE organizations SET created_at = 1")
+        .execute_unchecked(&format!(
+            "UPDATE organizations SET created_at = {}",
+            time_sql(1)
+        ))
         .await
         .expect("their organization is made the older");
     assert_eq!(aged, 1, "their organization, and no other");

@@ -10,6 +10,7 @@ use fvoci_store::{DbType, Store, StoreError};
 use tokio::task::JoinSet;
 
 use crate::common;
+use fvoci_store::testing::time_sql;
 
 #[tokio::test]
 async fn connect_creates_the_schema_once_and_reopens_it() {
@@ -356,8 +357,9 @@ async fn the_schema_refuses_a_board_visibility_that_is_none() {
             "INSERT INTO containers (id, workspace_id, visibility, title, description, icon, \
              show_description, is_template, properties, card_properties, created_at, \
              updated_at) VALUES ('{}', '{workspace_id}', '{vis}', '', '', '', FALSE, FALSE, \
-             '{{}}', '[]', 1, 1)",
-            new_id()
+             '{{}}', '[]', {at}, {at})",
+            new_id(),
+            at = time_sql(1)
         )
     };
     let error = common::try_execute_raw(&test.database_connection(), &new_board("O"))
@@ -432,8 +434,9 @@ async fn the_schema_refuses_a_category_type_that_is_none() {
     let new_category = |category_type: &str| {
         format!(
             "INSERT INTO categories (id, name, user_id, workspace_id, created_at, updated_at, type) \
-             VALUES ('{}', 'New', '{user_id}', '{workspace_id}', 1, 1, '{category_type}')",
-            new_id()
+             VALUES ('{}', 'New', '{user_id}', '{workspace_id}', {at}, {at}, '{category_type}')",
+            new_id(),
+            at = time_sql(1)
         )
     };
     let error = common::try_execute_raw(&test.database_connection(), &new_category("odd"))

@@ -7,7 +7,7 @@ use super::from_json;
 use super::stored::StoredFiles;
 use super::told::{self, Gone};
 use crate::block_derived;
-use crate::db::{Id, Scope, Sql, SqlFragment};
+use crate::db::{Id, Scope, Sql, SqlFragment, Time};
 use crate::error::StoreError;
 use crate::loose_objects;
 
@@ -32,7 +32,7 @@ pub(crate) async fn remove_containers(
     let org = loose_objects::org_column(scope);
     let mut sql = scope.sql("DELETE FROM deleted_containers WHERE ");
     match which {
-        Trashed::Before(deleted_before) => sql.push_bind("deleted_at < ", deleted_before),
+        Trashed::Before(deleted_before) => sql.push_bind("deleted_at < ", Time(deleted_before)),
         Trashed::OfWorkspace(workspace_id) => sql.push_bind("workspace_id = ", Id(workspace_id)),
     };
     sql.push(" RETURNING id, files");
