@@ -37,7 +37,13 @@
   import LazyView from './LazyView.svelte';
   import NotFound from './NotFound.svelte';
   import { boardPageChunk } from './page-chunks.ts';
-  import { placeRoute, shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
+  import {
+    cardIdOf,
+    placeRoute,
+    shownContainerId,
+    workspaceIdOf,
+    type Router,
+  } from './router.svelte.ts';
 
   interface Props {
     workspace: Workspace;
@@ -78,11 +84,23 @@
         Boolean(workspace.backend.course)),
   );
 
+  const processingSuspended = $derived(Boolean(workspace.me?.processingSuspendedAt));
+
   // Fetch `BoardPage` as soon as the route targets a board, without waiting for `shown`.
   $effect.pre(() => {
-    if (router.route.kind === 'board') {
+    if (!processingSuspended && router.route.kind === 'board') {
       untrack(() => {
         boardPageChunk.ensure();
+      });
+    }
+  });
+
+  // Close any open routed card dialog if processing becomes suspended live.
+  $effect(() => {
+    if (!processingSuspended) return;
+    if (cardIdOf(router.route) !== undefined) {
+      untrack(() => {
+        router.closeCard();
       });
     }
   });
@@ -130,13 +148,15 @@
 </script>
 
 <!-- What draws and puts in the board views of the bodies shown here. -->
-<BoardViewHost {workspace} {router} />
+{#if !processingSuspended}
+  <BoardViewHost {workspace} {router} />
+{/if}
 
 {#if refused}
   <SignInNotice problem={refused} {onGoOn} {onOpenLinked} />
 {:else if router.route.kind === 'operatorAdmin'}
   <NotFound {router} />
-{:else if workspace.me?.processingSuspendedAt !== undefined}
+{:else if processingSuspended}
   <div
     class="grid h-full place-items-center p-6 text-center"
     data-testid="workspace-suspended-notice"

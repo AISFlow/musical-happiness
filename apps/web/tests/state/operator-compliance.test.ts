@@ -7,11 +7,30 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { isGone } from '$lib/logic/users.ts';
-import { confirmPassword, isBackendError, recordReconsent, Workspace } from '$lib/state/index.ts';
+import {
+  BackendError,
+  confirmPassword,
+  isBackendError,
+  recordReconsent,
+  Workspace,
+  type OperatorAuditPage,
+  type OperatorOverview,
+} from '$lib/state/index.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
+import { buildPersonalDataPackage } from '$lib/state/memory/privacy.ts';
 import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
 import { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
 
 async function setupComplianceWorld() {
   const { world, readerId } = seedWorld(await loadTemplates());
@@ -184,6 +203,200 @@ describe('PIPA data-subject privacy and operator compliance state', () => {
     await store.loadPrivileges({ reset: true });
     expect(store.privilegeEntries.length).toBeGreaterThanOrEqual(1);
 
+    workspace.close();
+  });
+
+  it('preserves newer latestUninspectedId across overlapping refreshOverview calls and never wedges load()', async () => {
+    const { world, readerId, operatorApi } = await setupComplianceWorld();
+    world.passwordConfirmedAt.set(readerId, world.now());
+
+    const baseOverview = await operatorApi.overview();
+    const overview1 = deferred<OperatorOverview>();
+    const overview2 = deferred<OperatorOverview>();
+    const audit1 = deferred<OperatorAuditPage>();
+    const audit2 = deferred<OperatorAuditPage>();
+
+    const overviewSpy = vi
+      .spyOn(operatorApi, 'overview')
+      .mockReturnValueOnce(overview1.promise)
+      .mockReturnValueOnce(overview2.promise);
+    vi.spyOn(operatorApi, 'listAudit')
+      .mockReturnValueOnce(audit1.promise)
+      .mockReturnValueOnce(audit2.promise);
+
+    const store = new OperatorAdminStore(operatorApi);
+    const loadPromise = store.load();
+    const refreshPromise = store.refreshOverview();
+
+    overview1.resolve({ ...baseOverview, uninspectedAuditCount: 1 });
+    await Promise.resolve();
+    overview2.resolve({ ...baseOverview, uninspectedAuditCount: 2 });
+    await Promise.resolve();
+
+    const newerEntry = {
+      id: 'audit-newer-cursor',
+      actorUserId: readerId,
+      actorChannel: 'web_admin' as const,
+      clientIp: '127.0.0.1',
+      userAgent: 'test',
+      action: 'search_users',
+      subjectUserId: null,
+      targetOrgId: null,
+      reason: 'newer',
+      outcome: 'succeeded' as const,
+      detail: {},
+      createdAt: world.now(),
+      inspectedAt: null,
+      inspectedBy: null,
+    };
+    audit2.resolve({ entries: [newerEntry] });
+    await refreshPromise;
+    expect(store.latestUninspectedId).toBe('audit-newer-cursor');
+
+    // Stale first load finishes late: must NOT clobber latestUninspectedId and must finish ready.
+    audit1.resolve({ entries: [] });
+    await loadPromise;
+    expect(store.status).toBe('ready');
+    expect(store.latestUninspectedId).toBe('audit-newer-cursor');
+    expect(store.overview?.uninspectedAuditCount).toBe(2);
+
+    // Two overlapping refreshOverview calls: stale #1 resolving late must preserve #2's cursor.
+    const rOverview1 = deferred<OperatorOverview>();
+    const rOverview2 = deferred<OperatorOverview>();
+    const rAudit1 = deferred<OperatorAuditPage>();
+    const rAudit2 = deferred<OperatorAuditPage>();
+    const audit1Called = deferred<undefined>();
+    overviewSpy.mockReturnValueOnce(rOverview1.promise).mockReturnValueOnce(rOverview2.promise);
+    vi.spyOn(operatorApi, 'listAudit')
+      .mockImplementationOnce(() => {
+        audit1Called.resolve(undefined);
+        return rAudit1.promise;
+      })
+      .mockReturnValueOnce(rAudit2.promise);
+
+    const p1 = store.refreshOverview();
+    rOverview1.resolve({ ...baseOverview, uninspectedAuditCount: 3 });
+    await audit1Called.promise;
+
+    const p2 = store.refreshOverview();
+    rOverview2.resolve({ ...baseOverview, uninspectedAuditCount: 4 });
+    await Promise.resolve();
+    rAudit2.resolve({ entries: [{ ...newerEntry, id: 'audit-latest-4' }] });
+    await p2;
+    expect(store.latestUninspectedId).toBe('audit-latest-4');
+
+    rAudit1.resolve({ entries: [{ ...newerEntry, id: 'audit-stale-3' }] });
+    await p1;
+    expect(store.latestUninspectedId).toBe('audit-latest-4');
+    expect(store.overview?.uninspectedAuditCount).toBe(4);
+  });
+
+  it('keeps auditUninspectedOnly synced on error, refreshes empty destructions on erase, and isolates post-erasure refresh failures', async () => {
+    const { world, readerId, otherId, operatorApi } = await setupComplianceWorld();
+    world.passwordConfirmedAt.set(readerId, world.now());
+
+    const store = new OperatorAdminStore(operatorApi);
+    await store.load();
+    await store.loadAudit({ reset: true });
+    expect(store.auditUninspectedOnly).toBe(false);
+
+    // Failing toggle must NOT commit auditUninspectedOnly = true.
+    vi.spyOn(operatorApi, 'listAudit').mockRejectedValueOnce(new BackendError(500));
+    await expect(store.loadAudit({ reset: true, uninspectedOnly: true })).rejects.toMatchObject({
+      status: 500,
+    });
+    expect(store.auditUninspectedOnly).toBe(false);
+    expect(store.auditError).toBeInstanceOf(BackendError);
+
+    // Tab 4 loaded while empty (0 entries): erasing a user still refreshes Tab 4.
+    await store.loadDestructions({ reset: true });
+    expect(store.destructionsLoaded).toBe(true);
+    expect(store.destructionEntries).toHaveLength(0);
+
+    expect(await store.eraseUser(otherId, 'PIPA Art. 36 erasure')).toBe(true);
+    expect(store.destructionEntries).toHaveLength(1);
+    expect(store.destructionEntries[0]?.kind).toBe('account_erased_operator');
+
+    // If post-erasure destruction refresh fails, eraseUser still reports true and surfaces destructionError.
+    const thirdId = [...world.users.keys()].find((id) => id !== readerId && id !== otherId);
+    if (!thirdId) throw new Error('expected third user');
+    vi.spyOn(operatorApi, 'listDestructions').mockRejectedValueOnce(new BackendError(503));
+    expect(await store.eraseUser(thirdId, 'PIPA Art. 36 second erasure')).toBe(true);
+    expect(store.destructionError).toBeInstanceOf(BackendError);
+    expect(store.destructionsLoaded).toBe(false);
+  });
+
+  it('re-checks active unsuspended admin count after await in MemoryOperatorAdmin.eraseUser and prefers workspace.orgId in buildPersonalDataPackage', async () => {
+    const { world, readerId, otherId, operatorApi } = await setupComplianceWorld();
+    world.passwordConfirmedAt.set(readerId, world.now());
+
+    // Sole active admin cannot be suspended.
+    await expect(
+      operatorApi.setSuspension(readerId, true, 'suspend sole admin'),
+    ).rejects.toMatchObject({
+      status: 409,
+      reason: 'last_admin',
+    });
+
+    // Two active admins: concurrent eraseUser must reject the second with 409 last_admin.
+    const secondAdmin = world.users.get(otherId);
+    if (!secondAdmin) throw new Error('expected second user');
+    secondAdmin.isAdmin = true;
+
+    const results = await Promise.allSettled([
+      operatorApi.eraseUser(otherId, 'concurrent admin erase A'),
+      operatorApi.eraseUser(readerId, 'concurrent admin erase B'),
+    ]);
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]?.reason).toMatchObject({
+      status: 409,
+      reason: 'last_admin',
+    });
+
+    // Build package prefers world.workspace.orgId over orgs[0]?.id.
+    const fresh = await setupComplianceWorld();
+    const orgA = '01930000-0000-7000-8000-00000000aaaa';
+    const orgB = '01930000-0000-7000-8000-00000000bbbb';
+    fresh.world.workspace.orgId = orgB;
+    fresh.world.organizations.set(fresh.readerId, [
+      { id: orgA, name: 'Org A', role: 'admin' },
+      { id: orgB, name: 'Org B', role: 'admin' },
+    ]);
+    const pkg = buildPersonalDataPackage(fresh.world, fresh.readerId);
+    expect(pkg.workspaces[0]?.orgId).toBe(orgB);
+  });
+
+  it('re-fetches me() when workspaces() returns 403 processing_suspended after me() returned unsuspended', async () => {
+    const { world, readerId, backend } = await setupComplianceWorld();
+    const reader = world.users.get(readerId);
+    if (!reader) throw new Error('expected reader user');
+
+    const origMe = backend.me.bind(backend);
+    let meCalls = 0;
+    vi.spyOn(backend, 'me').mockImplementation(async () => {
+      meCalls += 1;
+      if (meCalls === 1) {
+        const unsuspended = await origMe();
+        return { ...unsuspended, processingSuspendedAt: undefined };
+      }
+      return { ...(await origMe()), processingSuspendedAt: world.now() };
+    });
+    vi.spyOn(backend, 'workspaces').mockRejectedValue(
+      new BackendError(403, { reason: 'processing_suspended' }),
+    );
+    vi.spyOn(backend, 'settings').mockRejectedValue(
+      new BackendError(403, { reason: 'processing_suspended' }),
+    );
+
+    const workspace = new Workspace({ backend, locale: () => 'en' });
+    await workspace.load();
+    expect(meCalls).toBe(2);
+    expect(workspace.status).toBe('ready');
+    expect(workspace.me?.processingSuspendedAt).toBeDefined();
+    expect(workspace.workspaces).toEqual([]);
     workspace.close();
   });
 });

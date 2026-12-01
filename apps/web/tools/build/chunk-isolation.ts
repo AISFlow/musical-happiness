@@ -74,6 +74,7 @@ export const LAZY_SPLIT_MODULES = [
   'src/app/PasswordNoticeHost.svelte',
   'src/app/OperatorAdminHost.svelte',
   'src/lib/features/operator-admin/OperatorAdminPage.svelte',
+  'src/lib/features/operator-admin/operator-export.ts',
   'src/lib/state/operator-admin.svelte.ts',
   'src/lib/api/operator.ts',
 ] as const;
@@ -216,7 +217,10 @@ export function verifyChunkIsolation(
           norm.endsWith('src/app/WorkspaceShellHost.svelte') ||
           norm.endsWith('src/app/BoardPage.svelte') ||
           norm.endsWith('src/app/OperatorAdminHost.svelte') ||
-          norm.endsWith('src/lib/features/operator-admin/OperatorAdminPage.svelte')
+          norm.endsWith('src/lib/features/operator-admin/OperatorAdminPage.svelte') ||
+          norm.endsWith('src/lib/features/operator-admin/operator-export.ts') ||
+          norm.endsWith('src/lib/state/operator-admin.svelte.ts') ||
+          norm.endsWith('src/lib/api/operator.ts')
         ) {
           problems.push(
             `pre-auth chunk "${entryStem}" statically bundles "${norm}" via "${reached.fileName}"`,

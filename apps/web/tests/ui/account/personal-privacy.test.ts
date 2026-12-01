@@ -117,4 +117,26 @@ describe('ReconsentBanner', () => {
       expect(onAgree).toHaveBeenCalledOnce();
     });
   });
+
+  it('blocks unsafe javascript: and data: links via defense-in-depth legalHref filtering', () => {
+    const onAgree = vi.fn(() => Promise.resolve());
+    const policy: LegalPolicy = {
+      terms: 'javascript:alert(1)',
+      privacy: 'data:text/html,<script>alert(1)</script>',
+      termsVersion: '2026-05-01',
+      privacyVersion: '2026-05-01',
+    };
+
+    render(ReconsentBanner, {
+      props: {
+        policy,
+        status: { required: true, termsChanged: true, privacyChanged: true },
+        onAgree,
+      },
+    });
+
+    expect(screen.getByTestId('reconsent-banner')).toBeInTheDocument();
+    expect(screen.queryByTestId('reconsent-terms-link')).toBeNull();
+    expect(screen.queryByTestId('reconsent-privacy-link')).toBeNull();
+  });
 });

@@ -2,15 +2,22 @@
  * CSV formula-injection neutralization and formatting tests for `/admin`
  * register exports (`operator-export.ts`).
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   auditCsvText,
   destroyedItemsSummary,
   destructionCsvText,
+  operatorErrorMessage,
   privilegeCsvText,
 } from '$lib/features/operator-admin/operator-export.ts';
+import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { CSV_BOM } from '$lib/logic/csv.ts';
+import { BackendError } from '$lib/state/problems.ts';
+
+afterEach(() => {
+  void setLocale('en', { reload: false });
+});
 
 describe('operator register CSV exports', () => {
   it('escapes spreadsheet formula injection characters (=, +, -, @, tab, CR, NFKD) in audit CSV', () => {
@@ -112,5 +119,33 @@ describe('operator register CSV exports', () => {
     expect(destroyedItemsSummary({})).toBe('0');
     expect(destroyedItemsSummary(null)).toBe('0');
     expect(destroyedItemsSummary(4)).toBe('4');
+  });
+
+  it('maps last_org_admin, generalized last_admin, and 409 confirmPassword errors in en and ko', () => {
+    void setLocale('en', { reload: false });
+    expect(operatorErrorMessage(new BackendError(409, { reason: 'last_org_admin' }))).toContain(
+      'shared organization',
+    );
+    const lastAdminEn = operatorErrorMessage(new BackendError(409, { reason: 'last_admin' }));
+    expect(lastAdminEn).toContain('suspend');
+    expect(lastAdminEn).toContain('erase');
+    expect(operatorErrorMessage(new BackendError(409), { confirmingPassword: true })).toContain(
+      'Set a password',
+    );
+    expect(operatorErrorMessage(new BackendError(409), { hasPassword: false })).toContain(
+      'Set a password',
+    );
+    expect(operatorErrorMessage(new BackendError(409))).not.toContain('Set a password');
+
+    void setLocale('ko', { reload: false });
+    expect(operatorErrorMessage(new BackendError(409, { reason: 'last_org_admin' }))).toContain(
+      '공유 조직',
+    );
+    const lastAdminKo = operatorErrorMessage(new BackendError(409, { reason: 'last_admin' }));
+    expect(lastAdminKo).toContain('처리정지');
+    expect(lastAdminKo).toContain('파기');
+    expect(operatorErrorMessage(new BackendError(409), { confirmingPassword: true })).toContain(
+      '비밀번호를 설정',
+    );
   });
 });

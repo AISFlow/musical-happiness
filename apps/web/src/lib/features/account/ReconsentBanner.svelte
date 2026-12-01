@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { LegalPolicy, ReconsentStatus } from '$lib/logic/legal-links.ts';
+  import { legalHref, type LegalPolicy, type ReconsentStatus } from '$lib/logic/legal-links.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   interface Props {
@@ -20,6 +20,9 @@
 
   let working = $state(false);
   let problem = $state('');
+
+  const termsHref = $derived(legalHref(policy.terms));
+  const privacyHref = $derived(legalHref(policy.privacy));
 
   const summaryText = $derived.by(() => {
     if (status.termsChanged && status.privacyChanged) {
@@ -59,9 +62,9 @@
       <div class="grid min-w-0 flex-1 gap-1">
         <p class="font-medium text-foreground">{summaryText}</p>
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          {#if policy.terms}
+          {#if termsHref}
             <a
-              href={policy.terms}
+              href={termsHref}
               target="_blank"
               rel="noopener noreferrer"
               class="underline underline-offset-4 hover:text-foreground"
@@ -70,9 +73,9 @@
               {m.legal_terms()}<span class="sr-only"> {m.legal_new_tab()}</span>
             </a>
           {/if}
-          {#if policy.privacy}
+          {#if privacyHref}
             <a
-              href={policy.privacy}
+              href={privacyHref}
               target="_blank"
               rel="noopener noreferrer"
               class="underline underline-offset-4 hover:text-foreground"

@@ -143,26 +143,47 @@ export class WorkspaceSession {
     store.workspaces = [];
     store.status = 'loading';
     try {
-      const [me, workspaces, settings, retentionDays] = await Promise.all([
+      const [initialMe, workspacesRes, settingsRes, retentionDays] = await Promise.all([
         store.backend.me(),
-        store.backend.workspaces().catch((error: unknown) => {
-          if (isProcessingSuspended(error)) return [];
-          throw error;
-        }),
-        store.backend.settings().catch((error: unknown) => {
-          if (isProcessingSuspended(error)) return { ...DEFAULT_ACCOUNT_SETTINGS };
-          throw error;
-        }),
+        store.backend.workspaces().then(
+          (workspaces) => ({ workspaces, suspended: false }),
+          (error: unknown) => {
+            if (isProcessingSuspended(error)) return { workspaces: [], suspended: true };
+            throw error;
+          },
+        ),
+        store.backend.settings().then(
+          (settings) => ({ settings, suspended: false }),
+          (error: unknown) => {
+            if (isProcessingSuspended(error)) {
+              return { settings: { ...DEFAULT_ACCOUNT_SETTINGS }, suspended: true };
+            }
+            throw error;
+          },
+        ),
         store.backend.trashRetentionDays().catch(() => 30),
       ]);
       if (session !== this.#sessionGen) return;
+      const { workspaces } = workspacesRes;
+      const { settings } = settingsRes;
+      let me = initialMe;
+      if ((workspacesRes.suspended || settingsRes.suspended) && !me.processingSuspendedAt) {
+        const refreshed = await store.backend.me().catch((error: unknown) => {
+          if (sessionOver(error)) throw error;
+          return undefined;
+        });
+        if (session !== this.#sessionGen) return;
+        me = refreshed?.processingSuspendedAt
+          ? refreshed
+          : { ...(refreshed ?? me), processingSuspendedAt: Date.now() };
+      }
       store.me = me;
       store.workspaces = workspaces;
       store.trashRetentionDays = retentionDays;
       this.#takeSettings(settings);
       if (leaves?.(settings)) return;
       this.#stopWatching?.();
-      if (me.processingSuspendedAt === undefined) {
+      if (!me.processingSuspendedAt) {
         this.#stopWatching = store.backend.watchSelf(this.#applyChange);
         const chosen = workspaceId ?? preferred?.() ?? store.firstChoice();
         if (chosen === undefined) this.leave(undefined, false);

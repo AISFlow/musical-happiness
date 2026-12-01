@@ -31,43 +31,25 @@
   let { store, locale, timeZone }: Props = $props();
 
   const uid = $props.id();
-  let auditProblem = $state('');
-  let privilegeProblem = $state('');
+  const auditProblem = $derived(store.auditError ? operatorErrorMessage(store.auditError) : '');
+  const privilegeProblem = $derived(
+    store.privilegeError ? operatorErrorMessage(store.privilegeError) : '',
+  );
 
   async function refreshAudit(uninspectedOnly?: boolean): Promise<void> {
-    auditProblem = '';
-    try {
-      await store.loadAudit({ reset: true, uninspectedOnly });
-    } catch (error) {
-      auditProblem = operatorErrorMessage(error);
-    }
+    await store.loadAudit({ reset: true, uninspectedOnly }).catch(() => undefined);
   }
 
   async function moreAudit(): Promise<void> {
-    auditProblem = '';
-    try {
-      await store.loadAudit({ reset: false });
-    } catch (error) {
-      auditProblem = operatorErrorMessage(error);
-    }
+    await store.loadAudit({ reset: false }).catch(() => undefined);
   }
 
   async function refreshPrivileges(): Promise<void> {
-    privilegeProblem = '';
-    try {
-      await store.loadPrivileges({ reset: true });
-    } catch (error) {
-      privilegeProblem = operatorErrorMessage(error);
-    }
+    await store.loadPrivileges({ reset: true }).catch(() => undefined);
   }
 
   async function morePrivileges(): Promise<void> {
-    privilegeProblem = '';
-    try {
-      await store.loadPrivileges({ reset: false });
-    } catch (error) {
-      privilegeProblem = operatorErrorMessage(error);
-    }
+    await store.loadPrivileges({ reset: false }).catch(() => undefined);
   }
 </script>
 
@@ -85,11 +67,16 @@
         <p class="text-xs text-muted-foreground">{m.operator_audit_description()}</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <label class="flex items-center gap-2 text-xs">
+        <label class="flex items-center gap-2 text-xs roomy:min-h-touch">
           <Switch
-            checked={store.auditUninspectedOnly}
+            bind:checked={
+              () => store.auditUninspectedOnly,
+              (checked: boolean) => {
+                void refreshAudit(checked);
+              }
+            }
+            disabled={store.auditLoading}
             data-testid="operator-audit-uninspected-filter"
-            onCheckedChange={(checked: boolean) => void refreshAudit(checked)}
           />
           <span>{m.operator_audit_uninspected_only()}</span>
         </label>
@@ -97,6 +84,7 @@
           type="button"
           size="sm"
           variant="outline"
+          class="roomy:min-h-touch"
           disabled={store.auditLoading}
           data-testid="operator-audit-refresh"
           onclick={() => void refreshAudit()}
@@ -108,6 +96,7 @@
           type="button"
           size="sm"
           variant="outline"
+          class="roomy:min-h-touch"
           disabled={store.auditEntries.length === 0}
           data-testid="operator-audit-export-json"
           onclick={() => {
@@ -121,6 +110,7 @@
           type="button"
           size="sm"
           variant="outline"
+          class="roomy:min-h-touch"
           disabled={store.auditEntries.length === 0}
           data-testid="operator-audit-export-csv"
           onclick={() => {
@@ -138,7 +128,20 @@
     </div>
 
     {#if auditProblem}
-      <p class="text-sm text-destructive" role="alert">{auditProblem}</p>
+      <div class="flex flex-wrap items-center gap-3" data-testid="operator-audit-problem">
+        <p class="text-sm text-destructive" role="alert">{auditProblem}</p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          class="roomy:min-h-touch"
+          disabled={store.auditLoading}
+          data-testid="operator-audit-retry"
+          onclick={() => void refreshAudit()}
+        >
+          {m.operator_retry()}
+        </Button>
+      </div>
     {/if}
 
     <div class="overflow-x-auto rounded-md border">
@@ -156,11 +159,13 @@
         </thead>
         <tbody class="divide-y" data-testid="operator-audit-rows">
           {#if store.auditEntries.length === 0}
-            <tr>
-              <td colspan="7" class="px-3 py-4 text-center text-muted-foreground">
-                {store.auditLoading ? m.operator_loading() : m.operator_empty_register()}
-              </td>
-            </tr>
+            {#if store.auditLoading || !auditProblem}
+              <tr>
+                <td colspan="7" class="px-3 py-4 text-center text-muted-foreground">
+                  {store.auditLoading ? m.operator_loading() : m.operator_empty_register()}
+                </td>
+              </tr>
+            {/if}
           {:else}
             {#each store.auditEntries as entry (entry.id)}
               <tr>
@@ -200,6 +205,7 @@
           type="button"
           size="sm"
           variant="outline"
+          class="roomy:min-h-touch"
           disabled={store.auditLoading}
           data-testid="operator-audit-load-more"
           onclick={() => void moreAudit()}
@@ -227,6 +233,7 @@
           type="button"
           size="sm"
           variant="outline"
+          class="roomy:min-h-touch"
           disabled={store.privilegeLoading}
           data-testid="operator-privilege-refresh"
           onclick={() => void refreshPrivileges()}
@@ -238,6 +245,7 @@
           type="button"
           size="sm"
           variant="outline"
+          class="roomy:min-h-touch"
           disabled={store.privilegeEntries.length === 0}
           data-testid="operator-privilege-export-json"
           onclick={() => {
@@ -251,6 +259,7 @@
           type="button"
           size="sm"
           variant="outline"
+          class="roomy:min-h-touch"
           disabled={store.privilegeEntries.length === 0}
           data-testid="operator-privilege-export-csv"
           onclick={() => {
@@ -268,7 +277,20 @@
     </div>
 
     {#if privilegeProblem}
-      <p class="text-sm text-destructive" role="alert">{privilegeProblem}</p>
+      <div class="flex flex-wrap items-center gap-3" data-testid="operator-privilege-problem">
+        <p class="text-sm text-destructive" role="alert">{privilegeProblem}</p>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          class="roomy:min-h-touch"
+          disabled={store.privilegeLoading}
+          data-testid="operator-privilege-retry"
+          onclick={() => void refreshPrivileges()}
+        >
+          {m.operator_retry()}
+        </Button>
+      </div>
     {/if}
 
     <div class="overflow-x-auto rounded-md border">
@@ -285,11 +307,13 @@
         </thead>
         <tbody class="divide-y" data-testid="operator-privilege-rows">
           {#if store.privilegeEntries.length === 0}
-            <tr>
-              <td colspan="6" class="px-3 py-4 text-center text-muted-foreground">
-                {store.privilegeLoading ? m.operator_loading() : m.operator_empty_register()}
-              </td>
-            </tr>
+            {#if store.privilegeLoading || !privilegeProblem}
+              <tr>
+                <td colspan="6" class="px-3 py-4 text-center text-muted-foreground">
+                  {store.privilegeLoading ? m.operator_loading() : m.operator_empty_register()}
+                </td>
+              </tr>
+            {/if}
           {:else}
             {#each store.privilegeEntries as entry (entry.id)}
               <tr>
@@ -324,6 +348,7 @@
           type="button"
           size="sm"
           variant="outline"
+          class="roomy:min-h-touch"
           disabled={store.privilegeLoading}
           data-testid="operator-privilege-load-more"
           onclick={() => void morePrivileges()}

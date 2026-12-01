@@ -98,6 +98,11 @@ test('admin completes step-up password confirmation and exercises all 4 statutor
   await page.getByTestId('operator-policies-submit').click();
   await expect(page.getByTestId('operator-policies-status')).toBeVisible();
 
+  // Visit Tab 4 while empty first so erasure verifies empty-register auto-refresh too.
+  await page.getByTestId('operator-tab-destructions').click();
+  await expect(page.getByTestId('operator-destructions-tab')).toBeVisible();
+  await expect(page.getByTestId('operator-destruction-rows')).toContainText('No records found.');
+
   // Tab 2: Mandatory-reason search and 5 statutory actions.
   await page.getByTestId('operator-tab-subjects').click();
   await expect(page.getByTestId('operator-subjects-tab')).toBeVisible();
@@ -154,10 +159,19 @@ test('admin completes step-up password confirmation and exercises all 4 statutor
     'SSO enforcement released',
   );
 
-  // 4. Immediate erasure requires typing exact username.
+  // 4. Immediate erasure requires typing exact username, and Cancel + reopen resets the input.
   await page.getByTestId('operator-action-reason').fill('PIPA Art. 36 immediate erasure #5');
   await page.getByTestId('operator-action-erase').click();
   await expect(page.getByTestId('operator-erase-dialog')).toBeVisible();
+  await expect(page.getByTestId('operator-erase-confirm')).toBeDisabled();
+  await page.getByTestId('operator-erase-username-input').fill('minjun');
+  await expect(page.getByTestId('operator-erase-confirm')).toBeEnabled();
+  await page.getByTestId('operator-erase-cancel').click();
+  await expect(page.getByTestId('operator-erase-dialog')).toBeHidden();
+
+  await page.getByTestId('operator-action-erase').click();
+  await expect(page.getByTestId('operator-erase-dialog')).toBeVisible();
+  await expect(page.getByTestId('operator-erase-username-input')).toHaveValue('');
   await expect(page.getByTestId('operator-erase-confirm')).toBeDisabled();
   await page.getByTestId('operator-erase-username-input').fill('wrong');
   await expect(page.getByTestId('operator-erase-confirm')).toBeDisabled();

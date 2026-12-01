@@ -165,15 +165,17 @@
       </section>
 
       {#if store.selectedUser}
-        <SubjectActionPanel
-          {store}
-          user={store.selectedUser}
-          {locale}
-          {timeZone}
-          onErased={(username: string) => {
-            erasedNotice = m.operator_action_erase_done({ username });
-          }}
-        />
+        {#key store.selectedUser.id}
+          <SubjectActionPanel
+            {store}
+            user={store.selectedUser}
+            {locale}
+            {timeZone}
+            onErased={(username: string) => {
+              erasedNotice = m.operator_action_erase_done({ username });
+            }}
+          />
+        {/key}
       {/if}
     </div>
   {/if}

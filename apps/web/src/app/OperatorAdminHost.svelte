@@ -79,6 +79,7 @@
   <OperatorAdminPage
     {store}
     username={workspace.me?.username ?? ''}
+    hasPassword={workspace.me?.hasPassword}
     locale={workspace.locale}
     timeZone={workspace.regional.timeZone}
     homeHref={router.href({})}

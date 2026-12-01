@@ -467,29 +467,28 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     );
     expect(verifyChunkIsolation(lazyLeak)[0]).toContain('FilterEditor.svelte');
 
-    // (f) OperatorAdminHost must never leak into pre-auth entries or WorkspaceShellHost
-    const operatorPreAuthLeak = cleanGraph.map((node) =>
-      node.fileName.startsWith('static/App-')
-        ? {
-            ...node,
-            moduleIds: [...node.moduleIds, '/repo/apps/web/src/app/OperatorAdminHost.svelte'],
-          }
-        : node,
-    );
-    expect(verifyChunkIsolation(operatorPreAuthLeak)[0]).toContain('OperatorAdminHost.svelte');
+    // (f) OperatorAdminHost and operator modules must never leak into pre-auth entries or WorkspaceShellHost
+    for (const mod of [
+      '/repo/apps/web/src/app/OperatorAdminHost.svelte',
+      '/repo/apps/web/src/lib/features/operator-admin/OperatorAdminPage.svelte',
+      '/repo/apps/web/src/lib/features/operator-admin/operator-export.ts',
+      '/repo/apps/web/src/lib/state/operator-admin.svelte.ts',
+      '/repo/apps/web/src/lib/api/operator.ts',
+    ]) {
+      const preAuthModLeak = cleanGraph.map((node) =>
+        node.fileName.startsWith('static/App-')
+          ? { ...node, moduleIds: [...node.moduleIds, mod] }
+          : node,
+      );
+      expect(verifyChunkIsolation(preAuthModLeak)[0]).toContain(path.posix.basename(mod));
 
-    const operatorShellLeak = cleanGraph.map((node) =>
-      node.fileName.startsWith('static/WorkspaceShellHost-')
-        ? {
-            ...node,
-            moduleIds: [
-              ...node.moduleIds,
-              '/repo/apps/web/src/lib/features/operator-admin/OperatorAdminPage.svelte',
-            ],
-          }
-        : node,
-    );
-    expect(verifyChunkIsolation(operatorShellLeak)[0]).toContain('OperatorAdminPage.svelte');
+      const shellModLeak = cleanGraph.map((node) =>
+        node.fileName.startsWith('static/WorkspaceShellHost-')
+          ? { ...node, moduleIds: [...node.moduleIds, mod] }
+          : node,
+      );
+      expect(verifyChunkIsolation(shellModLeak)[0]).toContain(path.posix.basename(mod));
+    }
   });
 
   it('fails closeBundle via this.error when dist/index.html cannot be read instead of silently skipping preload verification', async () => {

@@ -8,6 +8,7 @@
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
+  import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
@@ -24,6 +25,7 @@
   interface Props {
     store: OperatorAdminStore;
     username: string;
+    hasPassword?: boolean | undefined;
     locale: string;
     timeZone: string;
     homeHref: string;
@@ -31,35 +33,40 @@
     onConfirmPassword: (password: string) => Promise<void>;
   }
 
-  let { store, username, locale, timeZone, homeHref, onGoHome, onConfirmPassword }: Props =
-    $props();
+  let {
+    store,
+    username,
+    hasPassword,
+    locale,
+    timeZone,
+    homeHref,
+    onGoHome,
+    onConfirmPassword,
+  }: Props = $props();
 
   nameWindow(() => [m.operator_title()]);
 
   type TabId = 'overview' | 'subjects' | 'registers' | 'destructions';
   let activeTab = $state<TabId>('overview');
-  let registersLoaded = false;
-  let destructionsLoaded = false;
 
   $effect(() => {
-    if (store.status !== 'ready' || store.stepUpModal) return;
-    if (activeTab === 'registers' && !registersLoaded) {
-      registersLoaded = true;
-      void Promise.all([
-        store.loadAudit({ reset: true }).catch(() => undefined),
-        store.loadPrivileges({ reset: true }).catch(() => undefined),
-      ]).then(() => {
-        if (store.stepUpModal) registersLoaded = false;
-      });
-    } else if (activeTab === 'destructions' && !destructionsLoaded) {
-      destructionsLoaded = true;
-      void store
-        .loadDestructions({ reset: true })
-        .catch(() => undefined)
-        .then(() => {
-          if (store.stepUpModal) destructionsLoaded = false;
-        });
-    }
+    const ready = store.status === 'ready';
+    const tab = activeTab;
+    if (!ready || store.stepUpRevision < 0) return;
+    untrack(() => {
+      if (tab === 'registers') {
+        if (!store.auditLoaded && !store.auditLoading) {
+          void store.loadAudit({ reset: true }).catch(() => undefined);
+        }
+        if (!store.privilegesLoaded && !store.privilegeLoading) {
+          void store.loadPrivileges({ reset: true }).catch(() => undefined);
+        }
+      } else if (tab === 'destructions') {
+        if (!store.destructionsLoaded && !store.destructionLoading) {
+          void store.loadDestructions({ reset: true }).catch(() => undefined);
+        }
+      }
+    });
   });
 
   function goHome(event: MouseEvent): void {
@@ -122,7 +129,7 @@
       {m.operator_loading()}
     </p>
   {:else if store.status === 'stepUp'}
-    <OperatorStepUpGate mode="inline" {username} onConfirm={onConfirmPassword} />
+    <OperatorStepUpGate mode="inline" {username} {hasPassword} onConfirm={onConfirmPassword} />
   {:else if store.status === 'failed'}
     <div class="grid justify-items-start gap-3" data-testid="operator-failed">
       <p class="text-muted-foreground" role="alert">{m.operator_load_failed()}</p>
@@ -183,5 +190,6 @@
   mode="modal"
   bind:open={store.stepUpModal}
   {username}
+  {hasPassword}
   onConfirm={onConfirmPassword}
 />

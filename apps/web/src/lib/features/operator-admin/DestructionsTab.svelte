@@ -31,7 +31,9 @@
   let { store, locale, timeZone }: Props = $props();
 
   const uid = $props.id();
-  let problem = $state('');
+  const problem = $derived(
+    store.destructionError ? operatorErrorMessage(store.destructionError) : '',
+  );
 
   const KIND_LABELS: Record<PrivacyDestructionKind, () => string> = {
     account_erased_grace: m.operator_destruction_kind_grace,
@@ -40,21 +42,11 @@
   };
 
   async function refresh(): Promise<void> {
-    problem = '';
-    try {
-      await store.loadDestructions({ reset: true });
-    } catch (error) {
-      problem = operatorErrorMessage(error);
-    }
+    await store.loadDestructions({ reset: true }).catch(() => undefined);
   }
 
   async function loadMore(): Promise<void> {
-    problem = '';
-    try {
-      await store.loadDestructions({ reset: false });
-    } catch (error) {
-      problem = operatorErrorMessage(error);
-    }
+    await store.loadDestructions({ reset: false }).catch(() => undefined);
   }
 </script>
 
@@ -75,6 +67,7 @@
         type="button"
         size="sm"
         variant="outline"
+        class="roomy:min-h-touch"
         disabled={store.destructionLoading}
         data-testid="operator-destruction-refresh"
         onclick={() => void refresh()}
@@ -86,6 +79,7 @@
         type="button"
         size="sm"
         variant="outline"
+        class="roomy:min-h-touch"
         disabled={store.destructionEntries.length === 0}
         data-testid="operator-destruction-export-json"
         onclick={() => {
@@ -99,6 +93,7 @@
         type="button"
         size="sm"
         variant="outline"
+        class="roomy:min-h-touch"
         disabled={store.destructionEntries.length === 0}
         data-testid="operator-destruction-export-csv"
         onclick={() => {
@@ -116,7 +111,20 @@
   </div>
 
   {#if problem}
-    <p class="text-sm text-destructive" role="alert">{problem}</p>
+    <div class="flex flex-wrap items-center gap-3" data-testid="operator-destruction-problem">
+      <p class="text-sm text-destructive" role="alert">{problem}</p>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        class="roomy:min-h-touch"
+        disabled={store.destructionLoading}
+        data-testid="operator-destruction-retry"
+        onclick={() => void refresh()}
+      >
+        {m.operator_retry()}
+      </Button>
+    </div>
   {/if}
 
   <div class="overflow-x-auto rounded-md border">
@@ -133,11 +141,13 @@
       </thead>
       <tbody class="divide-y" data-testid="operator-destruction-rows">
         {#if store.destructionEntries.length === 0}
-          <tr>
-            <td colspan="6" class="px-3 py-4 text-center text-muted-foreground">
-              {store.destructionLoading ? m.operator_loading() : m.operator_empty_register()}
-            </td>
-          </tr>
+          {#if store.destructionLoading || !problem}
+            <tr>
+              <td colspan="6" class="px-3 py-4 text-center text-muted-foreground">
+                {store.destructionLoading ? m.operator_loading() : m.operator_empty_register()}
+              </td>
+            </tr>
+          {/if}
         {:else}
           {#each store.destructionEntries as entry (entry.id)}
             <tr>
@@ -168,6 +178,7 @@
         type="button"
         size="sm"
         variant="outline"
+        class="roomy:min-h-touch"
         disabled={store.destructionLoading}
         data-testid="operator-destruction-load-more"
         onclick={() => void loadMore()}

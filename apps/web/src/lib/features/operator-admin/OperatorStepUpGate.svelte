@@ -21,22 +21,35 @@
     mode: 'inline' | 'modal';
     open?: boolean;
     username: string;
+    hasPassword?: boolean | undefined;
     onConfirm: (password: string) => Promise<void>;
   }
 
-  let { mode, open = $bindable(false), username, onConfirm }: Props = $props();
+  let { mode, open = $bindable(false), username, hasPassword, onConfirm }: Props = $props();
 
   const uid = $props.id();
-  let password = $state('');
-  let working = $state(false);
-  let problem = $state('');
+  let confirming = $state(false);
   let field = $state<HTMLInputElement | null>(null);
   let content = $state<HTMLElement | null>(null);
 
+  const emptyFor = (_key: boolean): string => '';
   const modalOpen = $derived(mode === 'modal' && open);
+  const resetKey = $derived(mode === 'modal' ? modalOpen : true);
+  let password = $derived(emptyFor(resetKey));
+  let problem = $derived(emptyFor(resetKey));
+  const shownProblem = $derived(
+    problem || (hasPassword === false ? m.operator_err_password_not_set() : ''),
+  );
+
+  function clearFields(): void {
+    password = '';
+    problem = '';
+  }
+
   closeOnBack(
     () => modalOpen,
     () => {
+      clearFields();
       open = false;
     },
   );
@@ -45,26 +58,23 @@
     dialogFocus.bindSurface(content);
   });
 
-  function reset(): void {
-    password = '';
-    problem = '';
-    working = false;
-  }
-
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (working) return;
-    working = true;
+    if (confirming) return;
+    confirming = true;
     problem = '';
+    const entered = password;
     try {
-      const entered = password;
       await onConfirm(entered);
-      reset();
+      clearFields();
     } catch (error) {
-      problem = operatorErrorMessage(error);
-      working = false;
-      await tick();
-      field?.focus();
+      if (mode === 'inline' || modalOpen) {
+        problem = operatorErrorMessage(error, { confirmingPassword: true, hasPassword });
+        await tick();
+        if (mode === 'inline' || modalOpen) field?.focus();
+      }
+    } finally {
+      confirming = false;
     }
   }
 
@@ -96,7 +106,7 @@
         bind:value={password}
         autocomplete="current-password"
         required
-        aria-invalid={problem ? 'true' : undefined}
+        aria-invalid={shownProblem ? 'true' : undefined}
         aria-describedby="{uid}-problem"
         data-testid="operator-step-up-password"
         class="roomy:h-touch roomy:text-base"
@@ -108,15 +118,15 @@
       role="alert"
       data-testid="operator-step-up-problem"
     >
-      {problem}
+      {shownProblem}
     </p>
     <Button
       type="submit"
       class="roomy:min-h-touch"
-      disabled={working}
+      disabled={confirming}
       data-testid="operator-step-up-submit"
     >
-      {working ? m.operator_working() : m.operator_step_up_submit()}
+      {confirming ? m.operator_working() : m.operator_step_up_submit()}
     </Button>
   </form>
 {/snippet}
@@ -137,7 +147,7 @@
   <Dialog.Root
     bind:open
     onOpenChange={(now: boolean) => {
-      if (!now) reset();
+      if (!now) clearFields();
     }}
   >
     <Dialog.Content

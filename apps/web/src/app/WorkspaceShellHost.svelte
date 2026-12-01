@@ -27,6 +27,7 @@
     startOrganization,
     type Account,
     type LinkedIdentity,
+    type PersonalPrivacy,
     type Workspace,
     type WorkspaceInfo,
   } from '$lib/state/index.ts';
@@ -89,22 +90,31 @@
   let legalPolicy = $state.raw<LegalPolicy | undefined>(undefined);
   let policyGen = 0;
 
-  $effect(() => {
-    const source = privacy;
-    const meId = workspace.me?.id;
+  async function refreshLegalPolicy(
+    source: PersonalPrivacy | undefined,
+    meId: string | undefined,
+  ): Promise<void> {
     const gen = ++policyGen;
-    if (policyRevision < 0 || !source || !meId) {
+    if (!source || !meId) {
       legalPolicy = undefined;
       return;
     }
-    void source
-      .legalPolicy()
-      .then((loaded) => {
-        if (gen === policyGen) legalPolicy = loaded;
-      })
-      .catch(() => {
-        if (gen === policyGen) legalPolicy = undefined;
-      });
+    try {
+      const loaded = await source.legalPolicy();
+      if (gen === policyGen) legalPolicy = loaded;
+    } catch {
+      if (gen === policyGen) legalPolicy = undefined;
+    }
+  }
+
+  $effect(() => {
+    const source = privacy;
+    const meId = workspace.me?.id;
+    if (policyRevision < 0) return;
+    void refreshLegalPolicy(source, meId);
+    return () => {
+      policyGen += 1;
+    };
   });
 
   const reconsentStatus = $derived(reconsentStatusOf(legalPolicy, workspace.me));
@@ -116,7 +126,10 @@
   // Drops any open or in-flight file viewer/editor when the workspace locks or leaves its container.
   const activeContainerId = $derived(shownContainerId(router.route));
   const viewingScope = $derived(
-    workspace.entered === 'ready' && workspace.info && activeContainerId
+    !workspace.me?.processingSuspendedAt &&
+      workspace.entered === 'ready' &&
+      workspace.info &&
+      activeContainerId
       ? `${workspace.info.id}/${activeContainerId}`
       : undefined,
   );

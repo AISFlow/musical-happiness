@@ -22,17 +22,20 @@
   let { open = $bindable(), user, reason, working, onConfirm }: Props = $props();
 
   const uid = $props.id();
-  let typed = $state('');
+  const emptyFor = (_key: string): string => '';
+  const resetKey = $derived(`${open ? '1' : '0'}\u0000${user.id}`);
+  let typed = $derived(emptyFor(resetKey));
   let content = $state<HTMLElement | null>(null);
 
   const matches = $derived(typed.trim() === user.username);
 
-  closeOnBack(
-    () => open,
-    () => {
-      if (!working) open = false;
-    },
-  );
+  function closeDialog(): void {
+    if (working) return;
+    typed = '';
+    open = false;
+  }
+
+  closeOnBack(() => open, closeDialog);
   const dialogFocus = provideDialogFocus(() => open);
   $effect(() => {
     dialogFocus.bindSurface(content);
@@ -93,9 +96,8 @@
           variant="outline"
           class="roomy:min-h-touch"
           disabled={working}
-          onclick={() => {
-            open = false;
-          }}
+          data-testid="operator-erase-cancel"
+          onclick={closeDialog}
         >
           {m.operator_cancel()}
         </Button>

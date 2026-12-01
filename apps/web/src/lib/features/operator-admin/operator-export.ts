@@ -183,8 +183,13 @@ export function downloadOperatorCsv(
   saveBlob(blob, name);
 }
 
+export interface OperatorErrorOptions {
+  readonly confirmingPassword?: boolean;
+  readonly hasPassword?: boolean | undefined;
+}
+
 /** Maps operator API failures into localized operator-facing explanations. */
-export function operatorErrorMessage(error: unknown): string {
+export function operatorErrorMessage(error: unknown, options: OperatorErrorOptions = {}): string {
   if (!isBackendError(error)) return m.operator_err_generic();
   switch (error.reason) {
     case 'invalid_credentials':
@@ -193,12 +198,21 @@ export function operatorErrorMessage(error: unknown): string {
       return m.operator_err_password_not_set();
     case 'last_admin':
       return m.operator_err_last_admin();
+    case 'last_org_admin':
+      return m.operator_err_last_org_admin();
     case 'not_found':
       return m.operator_err_not_found();
     case 'too_many_requests':
       return m.operator_err_too_many();
     default:
       break;
+  }
+  if (
+    error.status === 409 &&
+    error.reason === undefined &&
+    (options.confirmingPassword || options.hasPassword === false)
+  ) {
+    return m.operator_err_password_not_set();
   }
   if (error.status === 429) return m.operator_err_too_many();
   if (error.status === 404) return m.operator_err_not_found();

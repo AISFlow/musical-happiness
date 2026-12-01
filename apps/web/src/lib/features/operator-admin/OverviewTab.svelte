@@ -32,24 +32,16 @@
   let inspectStatus = $state('');
   let inspectProblem = $state('');
 
-  let termsVersion = $state('');
-  let privacyVersion = $state('');
+  const overview = $derived(store.overview);
+  const activeTermsVersion = $derived(overview?.termsVersion ?? '');
+  const activePrivacyVersion = $derived(overview?.privacyVersion ?? '');
+
+  let termsVersion = $derived(activeTermsVersion);
+  let privacyVersion = $derived(activePrivacyVersion);
   let policyReason = $state('');
   let savingPolicies = $state(false);
   let policyStatus = $state('');
   let policyProblem = $state('');
-  let syncedPolicyKey = '';
-
-  const overview = $derived(store.overview);
-
-  $effect(() => {
-    if (!overview) return;
-    const key = `${overview.termsVersion}\u0000${overview.privacyVersion}\u0000${overview.policyUpdatedAt ?? ''}`;
-    if (key === syncedPolicyKey) return;
-    syncedPolicyKey = key;
-    termsVersion = overview.termsVersion;
-    privacyVersion = overview.privacyVersion;
-  });
 
   async function submitInspect(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -88,6 +80,8 @@
         trimmedReason,
       );
       if (updated) {
+        termsVersion = updated.termsVersion;
+        privacyVersion = updated.privacyVersion;
         policyReason = '';
         policyStatus = m.operator_policies_saved();
       }

@@ -50,7 +50,7 @@ export function buildPersonalDataPackage(world: World, userId: string): Personal
   if (!user || isGone(user)) fail(404, 'no such user');
   const now = world.now();
   const orgs = sharedOrgsOf(world, userId);
-  const sharedOrgId = orgs[0]?.id ?? world.workspace.orgId ?? MEMORY_SHARED_ORG_ID;
+  const sharedOrgId = world.workspace.orgId ?? orgs[0]?.id ?? MEMORY_SHARED_ORG_ID;
   const role: 'admin' | 'member' = user.isAdmin ? 'admin' : 'member';
   const workspaces =
     world.workspace.kind !== 'personal' && world.workspaceMembers.has(userId)

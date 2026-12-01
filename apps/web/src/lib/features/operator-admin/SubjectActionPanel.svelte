@@ -12,6 +12,7 @@
   import MailCheckIcon from '@lucide/svelte/icons/mail-check';
   import PauseCircleIcon from '@lucide/svelte/icons/pause-circle';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
+  import { onDestroy } from 'svelte';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -41,9 +42,10 @@
 
   const uid = $props.id();
 
+  const defaultSsoOrgId = $derived(user.sharedOrganizations[0]?.orgId ?? '');
   let actionReason = $state('');
-  let ssoOrgId = $state('');
-  let working = $state(false);
+  let ssoOrgId = $derived(defaultSsoOrgId);
+  let workingForUserId = $state<string | undefined>(undefined);
   let statusMessage = $state('');
   let problemMessage = $state('');
 
@@ -51,20 +53,17 @@
   let verifyConfirmOpen = $state(false);
   let eraseDialogOpen = $state(false);
   let ssoConfirmOpen = $state(false);
-  let lastUserId = '';
+  let alive = true;
 
+  onDestroy(() => {
+    alive = false;
+  });
+
+  const working = $derived(workingForUserId === user.id);
   const isSuspended = $derived(
     user.processingSuspendedAt !== null && user.processingSuspendedAt !== undefined,
   );
   const isVerified = $derived(user.emailVerifiedAt !== null && user.emailVerifiedAt !== undefined);
-
-  $effect(() => {
-    if (user.id === lastUserId) return;
-    lastUserId = user.id;
-    ssoOrgId = user.sharedOrganizations[0]?.orgId ?? '';
-    statusMessage = '';
-    problemMessage = '';
-  });
 
   function requireReason(): string | undefined {
     const trimmed = actionReason.trim();
@@ -77,54 +76,62 @@
     return trimmed;
   }
 
-  async function runAction(work: () => Promise<void>): Promise<void> {
+  async function runAction(targetId: string, work: () => Promise<void>): Promise<void> {
     if (working) return;
-    working = true;
+    workingForUserId = targetId;
     statusMessage = '';
     problemMessage = '';
     try {
       await work();
     } catch (error) {
-      problemMessage = operatorErrorMessage(error);
+      if (alive && user.id === targetId) problemMessage = operatorErrorMessage(error);
     } finally {
-      working = false;
+      if (workingForUserId === targetId) workingForUserId = undefined;
     }
   }
 
   async function exportPackage(): Promise<void> {
     const reason = requireReason();
     if (!reason) return;
-    await runAction(async () => {
-      const pkg = await store.exportPersonalDataPackage(user.id, reason);
+    const targetId = user.id;
+    const targetUsername = user.username;
+    await runAction(targetId, async () => {
+      const pkg = await store.exportPersonalDataPackage(targetId, reason);
       if (!pkg) return;
-      downloadOperatorJson(pkg, `fvoci-subject-data-${user.username}`, timeZone, pkg.exportedAt);
+      const exportedName = pkg.account.username || targetUsername;
+      downloadOperatorJson(pkg, `fvoci-subject-data-${exportedName}`, timeZone, pkg.exportedAt);
+      if (!alive || user.id !== targetId) return;
       actionReason = '';
-      statusMessage = m.operator_action_export_done({ username: user.username });
+      statusMessage = m.operator_action_export_done({ username: exportedName });
     });
   }
 
   async function confirmSuspension(): Promise<void> {
     const reason = requireReason();
     if (!reason) return;
+    const targetId = user.id;
+    const targetUsername = user.username;
     const nextSuspended = !isSuspended;
-    await runAction(async () => {
-      const result = await store.setSuspension(user.id, nextSuspended, reason);
-      if (!result) return;
+    await runAction(targetId, async () => {
+      const result = await store.setSuspension(targetId, nextSuspended, reason);
+      if (!result || !alive || user.id !== targetId) return;
       actionReason = '';
       statusMessage = nextSuspended
-        ? m.operator_action_suspended_done({ username: user.username })
-        : m.operator_action_resumed_done({ username: user.username });
+        ? m.operator_action_suspended_done({ username: targetUsername })
+        : m.operator_action_resumed_done({ username: targetUsername });
     });
   }
 
   async function confirmVerifyEmail(): Promise<void> {
     const reason = requireReason();
     if (!reason) return;
-    await runAction(async () => {
-      const done = await store.verifyEmail(user.id, reason);
-      if (!done) return;
+    const targetId = user.id;
+    const targetUsername = user.username;
+    await runAction(targetId, async () => {
+      const done = await store.verifyEmail(targetId, reason);
+      if (!done || !alive || user.id !== targetId) return;
       actionReason = '';
-      statusMessage = m.operator_action_verify_done({ username: user.username });
+      statusMessage = m.operator_action_verify_done({ username: targetUsername });
     });
   }
 
@@ -134,13 +141,16 @@
       eraseDialogOpen = false;
       return;
     }
+    const targetId = user.id;
     const targetUsername = user.username;
-    await runAction(async () => {
-      const done = await store.eraseUser(user.id, reason);
-      eraseDialogOpen = false;
+    await runAction(targetId, async () => {
+      const done = await store.eraseUser(targetId, reason);
+      if (alive && user.id === targetId) eraseDialogOpen = false;
       if (!done) return;
-      actionReason = '';
-      statusMessage = m.operator_action_erase_done({ username: targetUsername });
+      if (alive && user.id === targetId) {
+        actionReason = '';
+        statusMessage = m.operator_action_erase_done({ username: targetUsername });
+      }
       onErased?.(targetUsername);
     });
   }
@@ -153,9 +163,10 @@
       problemMessage = m.operator_sso_org_required();
       return;
     }
-    await runAction(async () => {
+    const targetId = user.id;
+    await runAction(targetId, async () => {
       const done = await store.releaseOrgSso(orgId, reason);
-      if (!done) return;
+      if (!done || !alive || user.id !== targetId) return;
       actionReason = '';
       statusMessage = m.operator_action_sso_done({ orgId });
     });
@@ -248,6 +259,7 @@
               type="button"
               size="sm"
               variant="outline"
+              class="roomy:min-h-touch"
               onclick={() => {
                 ssoOrgId = org.orgId;
               }}

@@ -319,6 +319,29 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     return Promise.resolve(copy(pkg));
   }
 
+  #otherActiveAdminCount(excludeUserId: string): number {
+    return [...this.#world.users.values()].filter(
+      (u) =>
+        u.id !== excludeUserId &&
+        !isGone(u) &&
+        u.deletedAt === undefined &&
+        u.processingSuspendedAt === undefined &&
+        u.isAdmin === true,
+    ).length;
+  }
+
+  #checkErasable(userId: string): User {
+    const target = this.#world.users.get(userId);
+    if (!target || isGone(target)) fail(404, 'no such user');
+    if (target.isAdmin === true && this.#otherActiveAdminCount(userId) === 0) {
+      throw new BackendError(409, {
+        reason: 'last_admin',
+        detail: 'cannot erase the last active instance administrator',
+      });
+    }
+    return target;
+  }
+
   async setSuspension(
     userId: string,
     suspended: boolean,
@@ -328,6 +351,12 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
     const target = this.#world.users.get(userId);
     if (!target || isGone(target)) fail(404, 'no such user');
+    if (suspended && target.isAdmin === true && this.#otherActiveAdminCount(userId) === 0) {
+      throw new BackendError(409, {
+        reason: 'last_admin',
+        detail: 'the instance must keep an active administrator',
+      });
+    }
     if (suspended) {
       const now = this.#world.now();
       target.processingSuspendedAt = now;
@@ -363,20 +392,11 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   async eraseUser(userId: string, reason: string): Promise<void> {
     this.#requireStepUp();
     const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
-    const target = this.#world.users.get(userId);
-    if (!target || isGone(target)) fail(404, 'no such user');
-    const admins = [...this.#world.users.values()].filter(
-      (user) => !isGone(user) && user.deletedAt === undefined && user.isAdmin === true,
-    );
-    if (target.isAdmin && admins.length <= 1) {
-      throw new BackendError(409, {
-        reason: 'last_admin',
-        detail: 'cannot erase the last instance administrator',
-      });
-    }
+    this.#checkErasable(userId);
+    const subjectRef = await digestRef(userId);
+    const target = this.#checkErasable(userId);
     const wasAdmin = target.isAdmin === true;
     const now = this.#world.now();
-    const subjectRef = await digestRef(userId);
     eraseMemoryUser(this.#world, userId);
     this.#world.userEmailVerifiedAt.delete(userId);
     this.#world.userSuspensionReason.delete(userId);
