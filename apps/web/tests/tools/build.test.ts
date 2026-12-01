@@ -7,6 +7,12 @@ import { brotliDecompressSync, constants, gunzipSync, zstdDecompressSync } from 
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import {
+  chunkStem,
+  findChunkCycles,
+  verifyChunkIsolation,
+  type ChunkGraphNode,
+} from '../../tools/build/chunk-isolation.ts';
 import { acceptsEncoding, chooseEncoding, ENCODINGS } from '../../tools/build/encodings.ts';
 import {
   compressedForms,
@@ -265,7 +271,7 @@ describe('missingAppChunkEncodings', () => {
 });
 
 describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
-  it('enforces includeDependenciesRecursively: false and minShareCount >= 2 on every codeSplitting group', async () => {
+  it('pins the exact ordered codeSplitting groups with includeDependenciesRecursively: false and minShareCount >= 2', async () => {
     const { default: configFactory } = await import('../../vite.config.ts');
     const resolved =
       typeof configFactory === 'function'
@@ -274,9 +280,18 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     const output = resolved.build?.rolldownOptions?.output;
     const singleOutput = Array.isArray(output) ? output[0] : output;
     const splitting = singleOutput?.codeSplitting;
-    const groups = typeof splitting === 'object' ? splitting.groups : [];
-    expect(groups?.length).toBeGreaterThanOrEqual(7);
-    for (const group of groups ?? []) {
+    const groups = typeof splitting === 'object' ? (splitting.groups ?? []) : [];
+    expect(groups.map((group) => group.name)).toEqual([
+      'svelte',
+      'leaf-constants',
+      'i18n-boot',
+      'i18n-auth',
+      'i18n-shell',
+      'i18n-org',
+      'i18n-docs',
+      'i18n-board',
+    ]);
+    for (const group of groups) {
       const groupLabel = typeof group.name === 'string' ? group.name : 'dynamic-group';
       expect(group.includeDependenciesRecursively, groupLabel).toBe(false);
       expect(group.minShareCount ?? 0, groupLabel).toBeGreaterThanOrEqual(2);
@@ -292,13 +307,13 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
         );
       }
       expect(source, `${relFile} must use dynamic import() or LazyDialog/LazyView`).toMatch(
-        /\bimport\s*\(|\bLazy(?:Dialog|View|Chunk)\b/,
+        /\bimport\s*\(|\bLazy(?:Dialog|View|Surface|Chunk)\b/,
       );
     };
 
+    checkLazy('src/app/App.svelte', ['./OrgHost.svelte', './WorkspaceShellHost.svelte']);
     checkLazy('src/app/WorkspaceShellHost.svelte', ['./PasswordNoticeHost.svelte']);
     checkLazy('src/app/TopBarTools.svelte', ['./TimeHost.svelte']);
-    checkLazy('src/app/OrgHost.svelte', ['$lib/features/organization/OrgPage.svelte']);
     checkLazy('src/lib/features/view-header/ViewHeader.svelte', [
       './PropertiesPanel.svelte',
       './FilterEditor.svelte',
@@ -306,6 +321,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       './view-csv.ts',
       './view-ics.ts',
     ]);
+    checkLazy('src/lib/features/view-header/view-export.ts', ['./view-csv.ts', './view-ics.ts']);
     checkLazy('src/lib/features/search/SearchDialog.svelte', ['./SearchDialogBody.svelte']);
     checkLazy('src/lib/features/notifications/NotificationBell.svelte', [
       './NotificationBellPanel.svelte',
@@ -316,5 +332,104 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     expect(
       readFileSync(path.join(WEB_ROOT, 'src/lib/features/shell/dialog-chunks.ts'), 'utf8'),
     ).toContain("import('./NewOrganizationDialog.svelte')");
+  });
+
+  it('detects Tarjan SCC cycles, unexpected index.html preloads, pre-auth leaks, and lazy-module leaks', () => {
+    expect(chunkStem('static/chunk-reload.svelte-481f36c3a2b16276.js')).toBe('chunk-reload.svelte');
+
+    const cleanGraph: ChunkGraphNode[] = [
+      {
+        fileName: 'static/index-0000000000000001.js',
+        imports: ['static/svelte-0000000000000002.js'],
+        moduleIds: ['/repo/apps/web/src/app/main.ts'],
+      },
+      {
+        fileName: 'static/svelte-0000000000000002.js',
+        imports: [],
+        moduleIds: ['/repo/node_modules/svelte/src/index-client.js'],
+      },
+      {
+        fileName: 'static/App-0000000000000003.js',
+        imports: ['static/i18n-auth-0000000000000004.js'],
+        moduleIds: ['/repo/apps/web/src/app/App.svelte'],
+      },
+      {
+        fileName: 'static/i18n-auth-0000000000000004.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/lib/i18n/paraglide/messages/login_title.js'],
+      },
+      {
+        fileName: 'static/WorkspaceShellHost-0000000000000005.js',
+        imports: ['static/i18n-shell-0000000000000006.js'],
+        moduleIds: ['/repo/apps/web/src/app/WorkspaceShellHost.svelte'],
+      },
+      {
+        fileName: 'static/i18n-shell-0000000000000006.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/lib/i18n/paraglide/messages/shell_search.js'],
+      },
+      {
+        fileName: 'static/BoardPage-0000000000000007.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
+      },
+    ];
+    const validHtml =
+      '<link rel="modulepreload" crossorigin href="{{.BaseURL}}/static/svelte-0000000000000002.js">';
+    expect(verifyChunkIsolation(cleanGraph, validHtml)).toEqual([]);
+
+    // (a) Tarjan SCC cycle & self-loop
+    expect(
+      findChunkCycles([
+        {
+          fileName: 'static/a-1111111111111111.js',
+          imports: ['static/b-2222222222222222.js'],
+          moduleIds: [],
+        },
+        {
+          fileName: 'static/b-2222222222222222.js',
+          imports: ['static/a-1111111111111111.js'],
+          moduleIds: [],
+        },
+      ]),
+    ).toHaveLength(1);
+    expect(
+      findChunkCycles([
+        {
+          fileName: 'static/self-1111111111111111.js',
+          imports: ['static/self-1111111111111111.js'],
+          moduleIds: [],
+        },
+      ]),
+    ).toHaveLength(1);
+
+    // (b) Unexpected preload in index.html
+    const badPreloadHtml =
+      '<link rel="modulepreload" href="{{.BaseURL}}/static/WorkspaceShellHost-0000000000000005.js">';
+    expect(verifyChunkIsolation(cleanGraph, badPreloadHtml)[0]).toContain(
+      'unexpected modulepreload',
+    );
+
+    // (c) Pre-auth static closure reaching i18n-shell or WorkspaceShellHost
+    const preAuthLeak = cleanGraph.map((node) =>
+      node.fileName.startsWith('static/App-')
+        ? { ...node, imports: [...node.imports, 'static/i18n-shell-0000000000000006.js'] }
+        : node,
+    );
+    expect(verifyChunkIsolation(preAuthLeak)[0]).toContain('pre-auth chunk "App"');
+
+    // (d) Lazy-split module leaking into BoardPage static closure
+    const lazyLeak = cleanGraph.map((node) =>
+      node.fileName.startsWith('static/BoardPage-')
+        ? {
+            ...node,
+            moduleIds: [
+              ...node.moduleIds,
+              '/repo/apps/web/src/lib/features/view-header/FilterEditor.svelte',
+            ],
+          }
+        : node,
+    );
+    expect(verifyChunkIsolation(lazyLeak)[0]).toContain('FilterEditor.svelte');
   });
 });

@@ -13,18 +13,28 @@ import App from '../../../src/app/App.svelte';
 import * as backendModule from '../../../src/app/backend.ts';
 import BoardViewHost from '../../../src/app/embedded/BoardViewHost.svelte';
 import { forgetUnscoped } from '../../../src/app/last-workspace.ts';
+import LazyView from '../../../src/app/LazyView.svelte';
 import { Router } from '../../../src/app/router.svelte.ts';
 import { signInWays } from '../../../src/app/sign-in-organizations.ts';
+import TopBarTools from '../../../src/app/TopBarTools.svelte';
 import WorkspaceSearch from '../../../src/app/WorkspaceSearch.svelte';
 import WorkspaceShellHost from '../../../src/app/WorkspaceShellHost.svelte';
 import { askToWriteToday, takeWriteToday } from '../../../src/app/write-today.ts';
 import type { Administered } from '../../../src/app/administered.svelte.ts';
+import { LazyChunk, staleBuild } from '$lib/chunk-reload.svelte.ts';
 import { viewerChunk } from '$lib/components/file-viewer/chunk.svelte.ts';
 import { viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
 import BodyEditor from '$lib/editor/BodyEditor.svelte';
 import { validateDoc } from '$lib/editor/schema.ts';
 import CommentComposer from '$lib/features/card/CommentComposer.svelte';
 import { draftOf, keepDraft } from '$lib/features/card/comment-drafts.ts';
+import NotificationBell from '$lib/features/notifications/NotificationBell.svelte';
+import { NotificationInbox } from '$lib/state/notification-inbox.svelte.ts';
+import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
+import {
+  viewExportActions,
+  type ViewExportLoaders,
+} from '$lib/features/view-header/view-export.ts';
 import { keepsCopiesIn, noteCopyOut } from '$lib/state/copy-out.svelte.ts';
 import {
   BackendError,
@@ -996,7 +1006,15 @@ describe('PR #162 R2 probes P1-P9 and N4 lock/entry/prune mutation coverage', ()
     await new Promise((resolve) => setTimeout(resolve, 170));
 
     const wsB = workspace.workspaces.find((w) => w.id !== wsA.id && isOpen(w));
-    if (wsB) await workspace.enter(wsB.id);
+    if (wsB) {
+      await workspace.enter(wsB.id);
+      const wsBReadSpy = vi
+        .spyOn(workspace.backend.references, 'resolve')
+        .mockResolvedValueOnce([]);
+      titles.of('01930000-0000-7000-8000-00000000b0b0');
+      await settle();
+      wsBReadSpy.mockRestore();
+    }
     workspace.workspaces = workspace.workspaces.map((w) =>
       w.id === wsA.id ? { ...w, passwordRequired: true } : w,
     );
@@ -1302,5 +1320,271 @@ describe('PR #162 R2 probes P1-P9 and N4 lock/entry/prune mutation coverage', ()
       await settle();
       expect(checkReloadSpy).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('PR #164 R1: pins #stampedWorkspaces while loading, close() #latest reset, and A -> locked -> A viewer scope turn', async () => {
+    const made = await openFirstBoard(setup(await loadTemplates()));
+    const { workspace, board } = made;
+    const wsA = workspace.info;
+    if (!wsA) throw new Error('missing workspace A');
+
+    // 1. SF5: Start `to()` while `workspace.entered !== 'ready'` so `#allowedContainers` is empty
+    // and only `#stampedWorkspaces` tracks `wsA`; switch to `wsB`, read in `wsB`, and prune `wsA`.
+    const titles = referenceTitles(workspace);
+    titles.evictWorkspace(wsA.id);
+    workspace.entered = 'loading';
+    let answerLoadingTo: (blocks: LinkedBlock[]) => void = () => undefined;
+    vi.spyOn(workspace.backend.references, 'to').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerLoadingTo = resolve;
+        }),
+    );
+    const loadingTo = titles.to('01930000-0000-7000-8000-00000000c501');
+
+    const wsB = workspace.workspaces.find((w) => w.id !== wsA.id && isOpen(w));
+    if (wsB) {
+      await workspace.enter(wsB.id);
+      const wsBReadSpy = vi
+        .spyOn(workspace.backend.references, 'resolve')
+        .mockResolvedValueOnce([]);
+      titles.of('01930000-0000-7000-8000-00000000b1b1');
+      await settle();
+      wsBReadSpy.mockRestore();
+    }
+    workspace.workspaces = workspace.workspaces.map((w) =>
+      w.id === wsA.id ? { ...w, passwordRequired: true } : w,
+    );
+    workspace.pruneWorkspaces();
+
+    const staleLoadingHit: LinkedBlock = {
+      id: '01930000-0000-7000-8000-00000000c502',
+      kind: 'card',
+      title: 'Stale While Loading',
+      icon: '',
+      containerId: board.boardId,
+      containerKind: 'board',
+    };
+    answerLoadingTo([staleLoadingHit]);
+    await loadingTo;
+
+    workspace.info = wsA;
+    workspace.entered = 'ready';
+    const checkStampedSpy = vi
+      .spyOn(workspace.backend.references, 'resolve')
+      .mockResolvedValueOnce([]);
+    expect(titles.of(staleLoadingHit.id)).toBeUndefined();
+    await settle();
+    expect(checkStampedSpy).toHaveBeenCalledTimes(1);
+
+    // 2. SF5: Chaining `search()` across `close()` returns `[]` instead of pre-close `#latest`.
+    const priorHit: LinkedBlock = {
+      ...staleLoadingHit,
+      id: '01930000-0000-7000-8000-00000000c503',
+    };
+    vi.spyOn(workspace.backend.references, 'search').mockResolvedValueOnce([priorHit]);
+    expect(await titles.search('prior')).toEqual([priorHit]);
+
+    const superseded = titles.search('superseded');
+    titles.close();
+    expect(await superseded).toEqual([]);
+
+    // 3. Nit 6: `viewing.open()` returns `true` when scope is locked (`''`), and `A -> '' -> A`
+    // while `viewerChunk.load()` is pending cancels the pre-lock open via `#turn`.
+    let resolveRoundTrip: (ok: boolean) => void = () => undefined;
+    const roundTripSpy = vi.spyOn(viewerChunk, 'load').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRoundTrip = resolve;
+        }),
+    );
+    const dummyFile2 = {
+      name: 'roundtrip.pdf',
+      size: 32,
+      read: () => Promise.resolve(new Blob(['pdf'])),
+    };
+    const router = new Router('');
+    router.go({ workspaceId: wsA.id, boardId: board.boardId }, { replace: true });
+    const administered = {
+      orgId: undefined,
+      started: () => undefined,
+      left: () => undefined,
+    } as unknown as Administered;
+    render(WorkspaceShellHost, {
+      workspace,
+      account: undefined,
+      organizations: undefined,
+      administered,
+      router,
+      initialSearch: '',
+      openWorkspaces: [],
+      refused: null,
+      onClearRefusal: () => undefined,
+      justLinked: false,
+      linkedAsked: false,
+      onOpenLinked: () => undefined,
+      settingsOpen: false,
+      signedIn: <T>(doing: () => Promise<T>) => doing(),
+      onProvider: () => Promise.resolve(),
+      onSignOut: () => undefined,
+      onLeaveAccount: () => undefined,
+    });
+    flushSync();
+
+    // When locked (`entered = 'password'`), `viewing.open` refuses quietly (`true`, no fetch).
+    workspace.entered = 'password';
+    flushSync();
+    expect(await viewing.open(dummyFile2, () => null)).toBe(true);
+    expect(roundTripSpy).not.toHaveBeenCalled();
+    expect(viewing.file).toBeUndefined();
+
+    // Unlock (`entered = 'ready'`), start `viewing.open`, then lock & unlock (`A -> '' -> A`)
+    // while `viewerChunk.load()` is in flight: `#turn` cancels the pre-lock open.
+    workspace.entered = 'ready';
+    flushSync();
+    const inFlightOpen = viewing.open(dummyFile2, () => null);
+    workspace.entered = 'password';
+    flushSync();
+    workspace.entered = 'ready';
+    flushSync();
+
+    resolveRoundTrip(true);
+    expect(await inFlightOpen).toBe(true);
+    expect(viewing.file).toBeUndefined();
+    roundTripSpy.mockRestore();
+  });
+
+  it('PR #164 R1: quiet LazyView renders no TopBar placeholder, viewExportActions snapshots args & reports failures, and lazy popovers open immediately', async () => {
+    const made = await openFirstBoard(setup(await loadTemplates()));
+    const { workspace, board } = made;
+    const router = new Router('');
+    router.go({ workspaceId: workspace.info?.id, boardId: board.boardId }, { replace: true });
+
+    // 1. MF1: `TopBarTools` with `workspace.backend.time` renders no `role="status"` or `role="alert"` while `timeHostChunk` is pending,
+    // and `<LazyView quiet>` suppresses both loading and failed boxes.
+    const { unmount: unmountTopBar } = render(TopBarTools, {
+      props: {
+        workspace,
+        router,
+        openWorkspaces: [],
+        onOpenLinked: () => undefined,
+        onSso: () => Promise.resolve(),
+      },
+    });
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    unmountTopBar();
+
+    const failedQuietChunk = new LazyChunk<unknown>(() => Promise.reject(new Error('offline')));
+    const { unmount: unmountQuiet } = render(LazyView, {
+      props: {
+        chunk: failedQuietChunk,
+        quiet: true,
+        children: (() => undefined) as never,
+      },
+    });
+    expect(screen.queryByRole('status')).toBeNull();
+    await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+    unmountQuiet();
+
+    // 2. Codex P2 #2 + SF2: `viewExportActions` snapshots `board`, `view`, and `cards()` before `import()` resolves,
+    // and reports chunk load failures via `noteChunkFailure` + `workspace.report('load', error)`.
+    const viewA = board.orderedViews[0];
+    if (!viewA) throw new Error('missing view');
+    const datedTemplate = board.board?.cardProperties.find((p) => p.type === 'date');
+    if (datedTemplate) {
+      await board.setViewFields(viewA.id, { dateProperty: datedTemplate.id });
+    }
+    const updatedViewA = board.view(viewA.id) ?? viewA;
+    const initialCards = board.realCards.slice(0, 1);
+    let currentCards = initialCards;
+
+    type CsvMod = Awaited<ReturnType<NonNullable<ViewExportLoaders['csv']>>>;
+    let resolveCsv: ((mod: CsvMod) => void) | undefined;
+    const csvSaved: { viewId: string; cardIds: string[] }[] = [];
+    const actions = viewExportActions(
+      board,
+      updatedViewA,
+      () => currentCards,
+      (id) => `/cards/${id}`,
+      false,
+      {
+        csv: () =>
+          new Promise((resolve) => {
+            resolveCsv = resolve;
+          }),
+        ics: () => Promise.reject(new Error('chunk network drop')),
+      },
+    );
+
+    const csvAction = actions.find((a) => a.id === 'export-csv');
+    csvAction?.run?.();
+    // Mutate `currentCards` while the CSV module chunk is still in flight:
+    currentCards = [];
+    resolveCsv?.({
+      saveViewCsv: (_b, v, cards) => {
+        csvSaved.push({ viewId: v.id, cardIds: cards.map((c) => c.id) });
+        return Promise.resolve();
+      },
+    });
+    await settle();
+    expect(csvSaved).toEqual([{ viewId: updatedViewA.id, cardIds: initialCards.map((c) => c.id) }]);
+
+    const staleSpy = vi.spyOn(staleBuild, 'check').mockResolvedValue(false);
+    const reportSpy = vi.spyOn(workspace, 'report');
+    const icsAction = actions.find((a) => a.id === 'export-ics') ?? actions[0];
+    const failingActions = viewExportActions(
+      board,
+      updatedViewA,
+      () => initialCards,
+      (id) => `/cards/${id}`,
+      false,
+      {
+        csv: () => Promise.reject(new Error('csv chunk drop')),
+        ics: () => Promise.reject(new Error('ics chunk drop')),
+      },
+    );
+    expect(icsAction).toBeDefined();
+    failingActions[0]?.run?.();
+    await settle();
+    expect(staleSpy).toHaveBeenCalled();
+    expect(reportSpy).toHaveBeenCalledWith('load', expect.any(Error));
+    staleSpy.mockRestore();
+    reportSpy.mockRestore();
+
+    // 3. SF3: `NotificationBell` and `ViewHeader` open their popover shells immediately on first click.
+    if (!workspace.backend.notifications) throw new Error('missing notifications backend');
+    const inbox = new NotificationInbox(
+      workspace.backend.notifications,
+      workspace.backend,
+      () => undefined,
+    );
+    const { unmount: unmountBell } = render(NotificationBell, {
+      inbox,
+      locale: 'en',
+      hrefOf: () => '/',
+      onGo: () => undefined,
+      sourceOf: () => '',
+    });
+    await fireEvent.click(screen.getByTestId('open-notifications'));
+    expect(screen.getByTestId('notifications')).toBeInTheDocument();
+    await fireEvent.keyDown(document, { key: 'Escape' });
+    unmountBell();
+    inbox.close();
+
+    const { unmount: unmountHeader } = render(ViewHeader, {
+      board,
+      view: updatedViewA,
+      search: '',
+      viewHref: (id) => `/views/${id}`,
+      onOpenView: () => undefined,
+      onAddCard: () => undefined,
+    });
+    const filterBtn = document.querySelector<HTMLElement>('[data-tool="filter"]');
+    if (!filterBtn) throw new Error('missing filter button');
+    await fireEvent.click(filterBtn);
+    expect(document.querySelector('[data-presentation="popover"]')).not.toBeNull();
+    unmountHeader();
   });
 });

@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { svelteTesting } from '@testing-library/svelte/vite';
 import { defineConfig } from 'vitest/config';
 
+import { checkChunkIsolation } from './tools/build/chunk-isolation.ts';
 import { cspHashes } from './tools/build/inline-scripts.ts';
 import { checkHashedNames, precompress } from './tools/build/output.ts';
 import { pdfjsData } from './tools/build/pdfjs-data.ts';
@@ -86,6 +87,7 @@ export default defineConfig(({ command }) => ({
     rhwpWasm(),
     pptxRenderer(),
     thirdPartyNotices(),
+    checkChunkIsolation(),
     checkHashedNames(),
     precompress(),
     cspHashes(),

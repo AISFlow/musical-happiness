@@ -226,7 +226,7 @@
     <!-- After the pane: drawn at its foot, it comes after it when tabbing too. -->
     {#if account && (isOwnSpace(workspace.info) || passwordNoticeChunk.value)}
       {@const currentAccount = account}
-      <LazyView chunk={passwordNoticeChunk}>
+      <LazyView chunk={passwordNoticeChunk} quiet>
         {#snippet children(PasswordNoticeHost)}
           <PasswordNoticeHost workspace={shown} account={currentAccount} {onProvider} />
         {/snippet}

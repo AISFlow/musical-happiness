@@ -92,9 +92,12 @@ class Viewing {
   }
 
   /**
-   * Opens the viewer on a file once it has arrived; says whether it came
-   * (the connection may have dropped). A second press while one is open,
-   * or on its way, opens no other.
+   * Opens the viewer on a file once it has arrived; says whether the viewer
+   * chunk arrived (`false` only when `viewerChunk.load()` failed over the
+   * network). When no active scope is open (`!initialScope`) or another file
+   * is already open, opening is refused without reporting a network failure
+   * (`true`). Any scope transition while loading (`#turn`) cancels the open,
+   * including a round-trip lock and unlock (`A -> '' -> A`).
    */
   async open(
     file: ViewedFile,
@@ -103,6 +106,7 @@ class Viewing {
   ): Promise<boolean> {
     if (this.#isOpen()) return true;
     const initialScope = this.#currentScope();
+    // Locked or unmounted scope: refuse quietly (`false` means chunk fetch failed).
     if (!initialScope) return true;
     const turn = ++this.#turn;
     const arrived = await viewerChunk.load();

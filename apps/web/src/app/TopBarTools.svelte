@@ -28,7 +28,7 @@
 </script>
 
 {#if workspace.backend.time}
-  <LazyView chunk={timeHostChunk}>
+  <LazyView chunk={timeHostChunk} quiet>
     {#snippet children(TimeHost)}
       <TimeHost {workspace} {router} {openWorkspaces} {onOpenLinked} {onSso} />
     {/snippet}

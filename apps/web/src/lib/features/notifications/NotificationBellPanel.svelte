@@ -16,7 +16,6 @@
   import type { Notification } from '$lib/state/notification-types.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
-  import * as Popover from '$lib/ui/popover/index.js';
 
   import { listKeys } from './inbox-keys.ts';
   import { notificationText } from './notification-words.ts';
@@ -31,12 +30,10 @@
     now: number;
     hrefOf: (notification: Notification) => string;
     sourceOf: (notification: Notification) => string;
-    onCloseAutoFocus: (event: Event) => void;
     onItemClick: (event: MouseEvent, notification: Notification) => void;
   }
 
-  let { mode, inbox, locale, now, hrefOf, sourceOf, onCloseAutoFocus, onItemClick }: Props =
-    $props();
+  let { mode, inbox, locale, now, hrefOf, sourceOf, onItemClick }: Props = $props();
 
   const keysHintId = $props.id();
 
@@ -66,44 +63,28 @@
 </script>
 
 {#if mode === 'popover'}
-  <Popover.Content
-    align="end"
-    role="dialog"
-    aria-label={m.notifications_title()}
-    data-testid="notifications"
-    {onCloseAutoFocus}
-    class="max-h-[min(32rem,calc(100dvh-4rem))] w-[min(24rem,calc(100vw-1rem-var(--safe-left)-var(--safe-right)))] gap-0 overflow-y-auto p-0"
-  >
-    <div class="flex items-center gap-2 border-b px-3 py-2">
-      <h2 class="flex-1 font-semibold">{m.notifications_title()}</h2>
-      {@render readAll()}
-    </div>
-    {@render list()}
-  </Popover.Content>
+  <div class="flex items-center gap-2 border-b px-3 py-2">
+    <h2 class="flex-1 font-semibold">{m.notifications_title()}</h2>
+    {@render readAll()}
+  </div>
+  {@render list()}
 {:else}
-  <Dialog.Content
-    data-testid="notifications"
-    showCloseButton={false}
-    {onCloseAutoFocus}
-    class="top-0 left-0 flex h-dvh max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ring-0 sm:max-w-none"
-  >
-    <Dialog.Header class="shrink-0 flex-row items-center gap-2 border-b py-2 pr-2 pl-4">
-      <Dialog.Title class="min-w-0 flex-1 text-base font-semibold">
-        {m.notifications_title()}
-      </Dialog.Title>
-      {@render readAll()}
-      <Dialog.Close>
-        {#snippet child({ props }: { props: Record<string, unknown> })}
-          <IconButton {...props} label={m.ui_close()}>
-            <XIcon />
-          </IconButton>
-        {/snippet}
-      </Dialog.Close>
-    </Dialog.Header>
-    <div class="min-h-0 flex-1 overflow-y-auto">
-      {@render list()}
-    </div>
-  </Dialog.Content>
+  <Dialog.Header class="shrink-0 flex-row items-center gap-2 border-b py-2 pr-2 pl-4">
+    <Dialog.Title class="min-w-0 flex-1 text-base font-semibold">
+      {m.notifications_title()}
+    </Dialog.Title>
+    {@render readAll()}
+    <Dialog.Close>
+      {#snippet child({ props }: { props: Record<string, unknown> })}
+        <IconButton {...props} label={m.ui_close()}>
+          <XIcon />
+        </IconButton>
+      {/snippet}
+    </Dialog.Close>
+  </Dialog.Header>
+  <div class="min-h-0 flex-1 overflow-y-auto">
+    {@render list()}
+  </div>
 {/if}
 
 {#snippet readAll()}

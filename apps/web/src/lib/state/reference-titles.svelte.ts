@@ -5,7 +5,6 @@
  * scoped by the entered workspace (`${workspaceId}/${id}`); a change heard
  * while a request is in flight always wins over the stale response.
  */
-/* eslint-disable svelte/prefer-svelte-reactivity -- only #known is reactive; internal bookkeeping sets and maps are never read by templates */
 import { SvelteMap } from 'svelte/reactivity';
 
 import { cardsNamed } from '../logic/card-numbers.ts';
@@ -55,18 +54,29 @@ interface ReadStamp {
   readonly asked: number;
 }
 
+const plainSet = <T>(values?: Iterable<T>): Set<T> => new Set(values);
+
 export class ReferenceTitles {
   readonly #workspace: Workspace;
   places = $state.raw<ReferencePlaces>();
   readonly #known = new SvelteMap<string, LinkedBlock | null>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- in-flight batch promises, not read in templates
   readonly #pending = new Map<string, Promise<void>>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- unsubscribe callbacks, not read in templates
   readonly #watched = new Map<string, () => void>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-workspace eviction epochs, not read in templates
   readonly #workspaceEpochs = new Map<string, number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- workspaces with stamped requests, not read in templates
   readonly #stampedWorkspaces = new Set<string>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- last sidebar container sets, not read in templates
   readonly #allowedContainers = new Map<string, Set<string>>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-container eviction ticks, not read in templates
   readonly #containerEvictedAt = new Map<string, number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- per-key change ticks, not read in templates
   readonly #changedAt = new Map<string, number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- retry queue, not read in templates
   readonly #unanswered = new Set<string>();
+  #syncedContainers: readonly unknown[] | undefined;
   #batch: Batch | undefined;
   #following = false;
   #stopSelf: (() => void) | undefined;
@@ -90,13 +100,9 @@ export class ReferenceTitles {
     return this.#workspaceEpochs.get(workspaceId) ?? 0;
   }
 
-  #stamp(
-    workspaceId: string,
-    session = this.#session,
-    workspaceEpoch = this.#epochOf(workspaceId),
-  ): ReadStamp {
-    if (workspaceId) this.#stampedWorkspaces.add(workspaceId);
-    return { session, workspaceEpoch, asked: this.#tick() };
+  #stamp(wsId: string, session = this.#session, epoch = this.#epochOf(wsId)): ReadStamp {
+    if (wsId) this.#stampedWorkspaces.add(wsId);
+    return { session, workspaceEpoch: epoch, asked: this.#tick() };
   }
 
   #isValid(workspaceId: string, session: number, workspaceEpoch: number): boolean {
@@ -104,32 +110,29 @@ export class ReferenceTitles {
   }
 
   #syncAllowedHere(workspaceId: string): void {
-    const ready = this.#workspace.entered === 'ready' && this.#workspace.info?.id === workspaceId;
-    if (!workspaceId || !ready) return;
-    const known = this.#allowedContainers.get(workspaceId) ?? new Set<string>();
+    const { containers, entered, info } = this.#workspace;
+    if (!workspaceId || entered !== 'ready' || info?.id !== workspaceId) return;
+    if (this.#syncedContainers === containers && this.#allowedContainers.has(workspaceId)) return;
+    this.#syncedContainers = containers;
+    const known = this.#allowedContainers.get(workspaceId) ?? plainSet<string>();
     this.#allowedContainers.set(workspaceId, known);
-    for (const one of this.#workspace.containers) known.add(one.id);
+    for (const one of containers) known.add(one.id);
   }
 
   /** Stops all container/self subscriptions, pending retry timers, and cached titles on close. */
   close(): void {
     this.#stopSelf?.();
-    [this.#stopSelf, this.#following] = [undefined, false];
+    [this.#stopSelf, this.#following, this.#syncedContainers] = [undefined, false, undefined];
     this.#unwatchAll();
     clearTimeout(this.#retry);
-    this.#retry = undefined;
+    [this.#retry, this.#batch, this.#entered] = [undefined, undefined, undefined];
     this.#session += 1;
     this.#ticks += 1;
     this.#searches += 1;
-    [this.#batch, this.#entered, this.#latest] = [undefined, undefined, Promise.resolve([])];
-    this.#workspaceEpochs.clear();
-    this.#stampedWorkspaces.clear();
-    this.#allowedContainers.clear();
-    this.#containerEvictedAt.clear();
-    this.#pending.clear();
-    this.#known.clear();
-    this.#changedAt.clear();
-    this.#unanswered.clear();
+    this.#latest = Promise.resolve([]);
+    const state = [this.#workspaceEpochs, this.#stampedWorkspaces, this.#allowedContainers];
+    const cache = [this.#containerEvictedAt, this.#pending, this.#known, this.#changedAt];
+    for (const col of [...state, ...cache, this.#unanswered]) col.clear();
   }
 
   /** Purges cached reference titles, pending reads, and watches for `workspaceId` on access loss. */
@@ -142,7 +145,10 @@ export class ReferenceTitles {
     for (const col of [this.#pending, this.#known, this.#changedAt, this.#unanswered]) {
       for (const key of [...col.keys()]) if (key.startsWith(prefix)) col.delete(key);
     }
-    if (this.#entered === workspaceId) this.#unwatchAll();
+    if (this.#entered === workspaceId) {
+      this.#syncedContainers = undefined;
+      this.#unwatchAll();
+    }
   }
 
   /** Purges cached reference titles and watches for `containerId` when it is removed. */
@@ -162,8 +168,8 @@ export class ReferenceTitles {
 
   /** Prunes cached titles and pending reads for workspaces that are closed or removed. */
   pruneWorkspaces(workspaces: readonly WorkspaceInfo[]): void {
-    const allowed = new Set(workspaces.filter(isOpen).map((one) => one.id));
-    const dropped = new Set<string>();
+    const allowed = plainSet(workspaces.filter(isOpen).map((one) => one.id));
+    const dropped = plainSet<string>();
     const check = (wsId: string | undefined): void => {
       if (wsId && !allowed.has(wsId)) dropped.add(wsId);
     };
@@ -176,10 +182,17 @@ export class ReferenceTitles {
     for (const wsId of dropped) this.evictWorkspace(wsId);
   }
 
-  /** Prunes cached titles and watches in `workspaceId` for containers removed since the previous list. */
+  /**
+   * Evicts containers in `previous − allowed` when the sidebar refreshes:
+   * diffing against the last sidebar set preserves open template boards and
+   * courses (which `workspace.containers` omits) across `resync` while still
+   * tearing down containers removed from the sidebar.
+   */
   pruneContainers(workspaceId: string, allowed: ReadonlySet<string>): void {
     const previous = this.#allowedContainers.get(workspaceId);
-    this.#allowedContainers.set(workspaceId, new Set(allowed));
+    this.#allowedContainers.set(workspaceId, plainSet(allowed));
+    if (this.#workspace.info?.id === workspaceId)
+      this.#syncedContainers = this.#workspace.containers;
     if (!previous) return;
     for (const id of [...previous]) if (!allowed.has(id)) this.evictContainer(id);
   }
@@ -187,11 +200,13 @@ export class ReferenceTitles {
   /** Active workspace scope; re-entering a workspace refreshes known titles and drops prior watches. */
   #here(): string {
     const id = this.#workspace.info?.id ?? '';
+    if (id !== this.#entered) this.#syncedContainers = undefined;
     this.#syncAllowedHere(id);
     if (id === this.#entered) return id;
     const back = this.#entered !== undefined;
     this.#entered = id;
     if (back) {
+      // Out of the drawing that noticed: following and unfollowing are no part of it.
       queueMicrotask(() => {
         this.#unwatchAll();
         void this.#ask(this.#knownHere(() => true));
@@ -200,7 +215,11 @@ export class ReferenceTitles {
     return id;
   }
 
-  /** Returns the resolved `LinkedBlock` (`undefined` while pending, `null` if unseen/inaccessible). */
+  /**
+   * What a reference shows: `undefined` while it is being asked (it is asked
+   * by this), `null` for what the reader may not see. Read in an effect, it
+   * runs again when the answer comes and whenever what it shows changes.
+   */
   of(id: string): LinkedBlock | null | undefined {
     const key = `${this.#here()}/${id}`;
     if (!this.#known.has(key)) {
@@ -208,6 +227,7 @@ export class ReferenceTitles {
       return undefined;
     }
     const linked = this.#known.get(key);
+    // What is drawn follows its board, from out of the drawing that reads it.
     if (linked && !this.#watched.has(linked.containerId)) {
       const { containerId } = linked;
       queueMicrotask(() => {
@@ -282,8 +302,7 @@ export class ReferenceTitles {
 
   /** A new moment, after everything heard so far. */
   #tick(): number {
-    this.#ticks += 1;
-    return this.#ticks;
+    return ++this.#ticks;
   }
 
   #learn(workspaceId: string, blocks: readonly LinkedBlock[], stamp: ReadStamp): void {
@@ -304,10 +323,12 @@ export class ReferenceTitles {
 
   #watch(containerId: string): void {
     if (this.#watched.has(containerId)) return;
-    const stop = this.#workspace.backend.watchContainer(containerId, (change) => {
-      this.#heard(change);
-    });
-    this.#watched.set(containerId, stop);
+    this.#watched.set(
+      containerId,
+      this.#workspace.backend.watchContainer(containerId, (change) => {
+        this.#heard(change);
+      }),
+    );
   }
 
   #unwatchAll(): void {
@@ -317,27 +338,24 @@ export class ReferenceTitles {
 
   /** Asks for the identifiers that are not being asked, with all that is asked this turn. */
   #ask(ids: readonly string[]): Promise<void> {
-    const workspaceId = this.#here();
+    const wsId = this.#here();
+    const [s, epoch] = [this.#session, this.#epochOf(wsId)];
     this.#follow();
     const waited: Promise<void>[] = [];
     for (const id of ids) {
-      const key = `${workspaceId}/${id}`;
+      const key = `${wsId}/${id}`;
       const asked = this.#pending.get(key);
       if (asked) {
         waited.push(asked);
         continue;
       }
       let batch = this.#batch;
-      if (
-        batch?.workspaceId !== workspaceId ||
-        batch.session !== this.#session ||
-        batch.workspaceEpoch !== this.#epochOf(workspaceId)
-      ) {
-        if (workspaceId) this.#stampedWorkspaces.add(workspaceId);
+      if (batch?.workspaceId !== wsId || batch.session !== s || batch.workspaceEpoch !== epoch) {
+        if (wsId) this.#stampedWorkspaces.add(wsId);
         const made: Batch = {
-          workspaceId,
-          session: this.#session,
-          workspaceEpoch: this.#epochOf(workspaceId),
+          workspaceId: wsId,
+          session: s,
+          workspaceEpoch: epoch,
           ids: [],
           answered: Promise.resolve(),
         };
@@ -428,31 +446,25 @@ export class ReferenceTitles {
 
   /** A change of a board that something known is on. */
   #heard(change: Change): void {
-    const workspaceId = this.#here();
+    const wsId = this.#here();
     if (change.kind === 'blocks' || change.kind === 'pages' || change.kind === 'units') {
-      const updates = linkedBlocksOfChange(
-        change,
-        (id) => this.#known.get(`${workspaceId}/${id}`)?.number,
-      );
-      for (const linked of updates) {
-        const key = `${workspaceId}/${linked.id}`;
+      const numOf = (id: string): number | undefined => this.#known.get(`${wsId}/${id}`)?.number;
+      for (const linked of linkedBlocksOfChange(change, numOf)) {
+        const key = `${wsId}/${linked.id}`;
         if (!this.#held(key)) continue;
         this.#changedAt.set(key, this.#tick());
         this.#known.set(key, linked);
       }
     } else if (change.kind === 'blocksDeleted') {
-      for (const id of change.blockIds) this.#unsee(`${workspaceId}/${id}`);
+      for (const id of change.blockIds) this.#unsee(`${wsId}/${id}`);
       // A page or chapter goes with those below it, and only it is told of: the rest are asked.
-      const { containerId } = change;
-      const nested = this.#knownHere(
-        (linked) =>
-          (linked?.kind === 'page' || linked?.kind === 'unit') &&
-          linked.containerId === containerId,
-      );
+      const isNested = (l: LinkedBlock | null): boolean =>
+        (l?.kind === 'page' || l?.kind === 'unit') && l.containerId === change.containerId;
+      const nested = this.#knownHere(isNested);
       if (nested.length > 0) void this.#ask(nested);
     } else if (change.kind === 'containerDeleted') {
-      for (const id of this.#knownHere((linked) => linked?.containerId === change.containerId)) {
-        this.#unsee(`${workspaceId}/${id}`);
+      for (const id of this.#knownHere((l) => l?.containerId === change.containerId)) {
+        this.#unsee(`${wsId}/${id}`);
       }
     }
   }
@@ -478,9 +490,7 @@ export function peekReferenceTitles(workspace: Workspace): ReferenceTitles | und
 
 /** What the references shown in a workspace name: one for all its screens. */
 export function referenceTitles(workspace: Workspace): ReferenceTitles {
-  const held = titles.get(workspace);
-  if (held) return held;
-  const made = new ReferenceTitles(workspace);
-  titles.set(workspace, made);
-  return made;
+  const held = titles.get(workspace) ?? new ReferenceTitles(workspace);
+  titles.set(workspace, held);
+  return held;
 }
