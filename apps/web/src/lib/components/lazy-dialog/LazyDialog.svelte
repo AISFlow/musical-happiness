@@ -4,13 +4,17 @@
   `onCloseAutoFocus` focus restoration work identically to a static import.
   If the network drops before the module arrives, shows a small retry/close dialog.
 -->
+<script module lang="ts">
+  const pendingStack: symbol[] = [];
+</script>
+
 <script lang="ts" generics="T">
   import { untrack, type Snippet } from 'svelte';
 
   import { reloadForNewVersion, staleBuild, type LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
-  import { provideLazyCloseOnBack } from '$lib/layout/back.svelte.ts';
+  import { overlayOpen, provideLazyCloseOnBack } from '$lib/layout/back.svelte.ts';
   import { provideLazyDialogOpener } from '$lib/layout/dialog-focus.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -25,6 +29,9 @@
 
   let { chunk, open = $bindable(), backEntry = true, children }: Props = $props();
 
+  const instanceId = Symbol('lazy-dialog');
+  const isPending = $derived(open && chunk.value === undefined && !chunk.failed);
+
   provideLazyDialogOpener(() => open);
 
   $effect.pre(() => {
@@ -36,6 +43,15 @@
     }
   });
 
+  $effect.pre(() => {
+    if (!isPending) return;
+    pendingStack.push(instanceId);
+    return () => {
+      const idx = pendingStack.lastIndexOf(instanceId);
+      if (idx !== -1) pendingStack.splice(idx, 1);
+    };
+  });
+
   provideLazyCloseOnBack(
     () => backEntry && open,
     () => chunk.value !== undefined,
@@ -44,15 +60,18 @@
     },
   );
 
-  /** Cancels a pending lazy dialog immediately on Escape before its chunk resolves. */
+  const OPEN_MODAL_SELECTOR = '[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden])';
+
+  /** Cancels the topmost pending lazy dialog immediately on Escape before its chunk resolves. */
   function onPendingKeydown(event: KeyboardEvent): void {
     if (
-      !open ||
-      chunk.value !== undefined ||
-      chunk.failed ||
+      !isPending ||
       event.key !== 'Escape' ||
       event.defaultPrevented ||
-      isComposing(event)
+      isComposing(event) ||
+      pendingStack.at(-1) !== instanceId ||
+      (!backEntry && overlayOpen()) ||
+      document.querySelector(OPEN_MODAL_SELECTOR) !== null
     ) {
       return;
     }

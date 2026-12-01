@@ -114,6 +114,26 @@ describe('togglesShortcuts and platform formatting', () => {
       togglesShortcuts(keyPress({ key: 'Process', code: 'Slash', ctrlKey: true }), 'Win32'),
     ).toBe(true);
 
+    // ISO European layouts (DE/ES/IT/Nordic `Ctrl+-` / `⌘-` Zoom Out, FR AZERTY `Ctrl+!`)
+    // place printable ASCII punctuation on the physical `Slash` key and must not be hijacked.
+    expect(
+      togglesShortcuts(keyPress({ key: '-', code: 'Slash', ctrlKey: true }), 'Linux x86_64'),
+    ).toBe(false);
+    expect(togglesShortcuts(keyPress({ key: '-', code: 'Slash', metaKey: true }), 'MacIntel')).toBe(
+      false,
+    );
+    expect(
+      togglesShortcuts(keyPress({ key: '!', code: 'Slash', ctrlKey: true }), 'Linux x86_64'),
+    ).toBe(false);
+
+    // DE/Nordic `⌘/` (`Shift+Digit7` producing `/`) triggers shortcuts cleanly.
+    expect(
+      togglesShortcuts(
+        keyPress({ key: '/', code: 'Digit7', shiftKey: true, metaKey: true }),
+        'MacIntel',
+      ),
+    ).toBe(true);
+
     // Opposite platform modifier is rejected.
     expect(togglesShortcuts(keyPress({ key: '/', code: 'Slash', ctrlKey: true }), 'MacIntel')).toBe(
       false,

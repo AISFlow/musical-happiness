@@ -1051,3 +1051,64 @@ async fn a_course_unit_is_answered_while_chapters_unauthorized_courses_and_diari
     ts.stop().await.expect("the server stops");
     fake.stop();
 }
+
+/// Even when `OrgKind::Personal` has `enabled: true` seeded directly in the store
+/// (bypassing the HTTP admin guard), `App::ai_key_and_model` still refuses every
+/// personal-space request with `403 ai_disabled` and sends nothing to the provider.
+#[tokio::test]
+async fn a_personal_space_refuses_ai_even_when_enabled_in_the_store() {
+    let fake = FakeAnthropic::start().await;
+    let (ts, _org_id) = server_with(fake.settings()).await;
+    let client = &ts.client;
+    let actor_id = client.me().await.id;
+    let own = crate::own_space::own_workspace(client).await;
+    let own_ws = format!("/w/{}", own.id);
+    let own_card = a_card(client, &own_ws).await;
+    let own_page = a_page(client, &own_ws).await;
+    let (own_unit, _) = a_course_unit(client, &own_ws).await;
+
+    let own_store = ts
+        .app
+        .store()
+        .for_org(&own.org_id)
+        .expect("personal organization store");
+    let seeded = own_store
+        .put_org_ai_settings(
+            &OrgAiChange {
+                enabled: true,
+                model: String::new(),
+                api_key: ApiKeyChange::Keep,
+            },
+            &actor_id,
+        )
+        .await
+        .expect("seeded personal org AI settings");
+    assert!(
+        seeded.enabled,
+        "org_ai_settings.enabled must be true to exercise the OrgKind::Personal guard"
+    );
+
+    let status: AiStatus = client.get(&format!("{own_ws}/ai")).await.ok_json();
+    assert!(
+        !status.available,
+        "personal workspace must report unavailable even when enabled in the store"
+    );
+
+    for place in [&own_card, &own_page, &own_unit] {
+        for refused in [
+            assist(client, place, "summarize").await,
+            assist_streamed(client, place, "summarize").await,
+        ] {
+            refused.check_status(StatusCode::FORBIDDEN);
+            assert_eq!(refused.error_reason(), "ai_disabled");
+        }
+    }
+    assert_eq!(
+        fake.count(),
+        0,
+        "personal space must never reach the AI provider even when enabled in the store"
+    );
+
+    ts.stop().await.expect("the server stops");
+    fake.stop();
+}

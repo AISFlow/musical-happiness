@@ -231,4 +231,22 @@ describe('code block [Format] button intent prefetch', () => {
     // Worker/formatter itself was NOT started by hover/focus.
     expect(formatSpy).not.toHaveBeenCalled();
   });
+
+  it('does not spam repeated preload imports after an offline hover failure', async () => {
+    const preload = vi.fn(() => Promise.reject(new Error('offline')));
+    setTidyPreloadForTests(preload);
+
+    const view = render(BodyEditor, {
+      doc: doc(code('json', '{"a":1}')),
+      editable: true,
+    });
+    const jsonBtn = view.container.querySelector<HTMLButtonElement>('button.doc-code-tidy');
+    if (!jsonBtn) throw new Error('missing format button');
+
+    await fireEvent.pointerEnter(jsonBtn);
+    await Promise.resolve();
+    await fireEvent.pointerEnter(jsonBtn);
+    await fireEvent.focusIn(jsonBtn);
+    expect(preload).toHaveBeenCalledTimes(1);
+  });
 });

@@ -12,6 +12,8 @@ import { eventsOf, ServerAssistant, ServerOrgAi } from '$lib/api/ai.ts';
 import { Http } from '$lib/api/http.ts';
 import { isBackendError } from '$lib/state/index.ts';
 
+import { setup } from './support.ts';
+
 interface Sent {
   url: string;
   method: string;
@@ -292,5 +294,27 @@ describe('the settings of an organization', () => {
       },
       { url: '/api/v1/org/o1/ai/test', method: 'POST', body: {} },
     ]);
+  });
+});
+
+describe('MemoryAssistant personal workspace guard', () => {
+  it('refuses suggest with 403 ai_disabled in a personal workspace even when aiEnabled is true', async () => {
+    const made = setup();
+    made.world.aiEnabled = true;
+    made.world.workspace = { ...made.world.workspace, kind: 'personal' };
+    const { assistant } = made.backend;
+    if (!assistant?.availability) throw new Error('missing memory assistant');
+
+    expect(await assistant.availability(made.world.workspace.id)).toBe('unavailable');
+    await expect(
+      assistant.suggest(
+        made.world.workspace.id,
+        { target: { kind: 'card', boardId: 'b', cardId: 'c1' }, action: 'summarize' },
+        () => undefined,
+      ),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        isBackendError(error) && error.status === 403 && error.reason === 'ai_disabled',
+    );
   });
 });

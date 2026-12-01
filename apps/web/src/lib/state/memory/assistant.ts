@@ -47,8 +47,12 @@ export class MemoryAssistant implements Assistant {
     onText: (text: string) => void,
     signal?: AbortSignal,
   ): Promise<AiSuggestion> {
-    if (!this.#world.aiEnabled || workspaceId !== this.#world.workspace.id) {
-      fail(403, 'ai_disabled');
+    if (
+      !this.#world.aiEnabled ||
+      workspaceId !== this.#world.workspace.id ||
+      this.#world.workspace.kind === 'personal'
+    ) {
+      fail(403, 'ai_disabled', { reason: 'ai_disabled' });
     }
     const [containerId, blockId, expectedType] = targetIds(ask);
     const container = this.#world.containers.get(containerId);

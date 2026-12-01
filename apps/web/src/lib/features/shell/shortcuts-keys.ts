@@ -21,7 +21,9 @@ export function togglesShortcuts(event: KeyPress, platform?: string): boolean {
 
   if (primaryModifier(event, platform) && !event.altKey) {
     if (event.key === '/') return true;
-    return !event.shiftKey && event.code === 'Slash';
+    // Allow physical `Slash` fallback for non-Latin layouts, but never hijack
+    // another printable ASCII key (e.g. `Ctrl+-` / `⌘-` Zoom Out on ISO layouts).
+    return !event.shiftKey && event.code === 'Slash' && !/^[\x21-\x7e]$/.test(event.key);
   }
 
   if (event.ctrlKey || event.metaKey || event.altKey) return false;

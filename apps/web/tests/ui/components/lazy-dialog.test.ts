@@ -280,6 +280,81 @@ describe('LazyDialog', () => {
     }
   });
 
+  it('does not cancel a pending backEntry=false dialog underneath an open loaded overlay dialog', async () => {
+    const routedGate = deferred<{ default: typeof LazySampleDialog }>();
+    const routedChunk = new chunkReload.LazyChunk(() => routedGate.promise);
+    const routedControl = makeDialogControl(true);
+
+    const overlayChunk = new chunkReload.LazyChunk(() =>
+      Promise.resolve({ default: LazySampleDialog }),
+    );
+    const overlayControl = makeDialogControl(true);
+
+    render(LazyDialogHarness, {
+      props: { chunk: routedChunk, control: routedControl, backEntry: false, label: 'Routed' },
+    });
+    render(LazyDialogHarness, {
+      props: { chunk: overlayChunk, control: overlayControl, backEntry: true, label: 'Overlay' },
+    });
+
+    expect(await screen.findByTestId('loaded-dialog')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(isOverlayEntry(history.state)).toBe(true);
+    });
+
+    // Escape must reach the loaded overlay dialog and NOT cancel the pending routed dialog underneath.
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(routedControl.open).toBe(true);
+    await waitFor(() => {
+      expect(overlayControl.open).toBe(false);
+      expect(screen.queryByTestId('loaded-dialog')).toBeNull();
+      expect(isOverlayEntry(history.state)).toBe(false);
+    });
+
+    // Once the loaded overlay has closed, a second Escape cancels the underlying pending dialog.
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(routedControl.open).toBe(false);
+  });
+
+  it('cancels stacked pending LazyDialogs in LIFO order (top backEntry=true first, underlying backEntry=false second)', async () => {
+    const bottomGate = deferred<{ default: typeof LazySampleDialog }>();
+    const bottomChunk = new chunkReload.LazyChunk(() => bottomGate.promise);
+    const bottomControl = makeDialogControl(true);
+
+    const topGate = deferred<{ default: typeof LazySampleDialog }>();
+    const topChunk = new chunkReload.LazyChunk(() => topGate.promise);
+    const topControl = makeDialogControl(true);
+
+    render(LazyDialogHarness, {
+      props: { chunk: bottomChunk, control: bottomControl, backEntry: false, label: 'Bottom' },
+    });
+    render(LazyDialogHarness, {
+      props: { chunk: topChunk, control: topControl, backEntry: true, label: 'Top' },
+    });
+
+    await waitFor(() => {
+      expect(isOverlayEntry(history.state)).toBe(true);
+    });
+
+    // First Escape cancels ONLY the topmost pending dialog (`backEntry={true}`).
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(topControl.open).toBe(false);
+    expect(bottomControl.open).toBe(true);
+    await waitFor(() => {
+      expect(isOverlayEntry(history.state)).toBe(false);
+    });
+
+    // Second Escape cancels the underlying pending dialog (`backEntry={false}`).
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(bottomControl.open).toBe(false);
+
+    // Late arrival of both chunks must not flash either dialog open.
+    topGate.resolve({ default: LazySampleDialog });
+    bottomGate.resolve({ default: LazySampleDialog });
+    await settle();
+    expect(screen.queryByTestId('loaded-dialog')).toBeNull();
+  });
+
   it('supports idempotent silent LazyChunk.prefetch() and upgrades cleanly when ensure() is called mid-flight', async () => {
     const staleSpy = vi.spyOn(chunkReload.staleBuild, 'check').mockResolvedValue(false);
 
