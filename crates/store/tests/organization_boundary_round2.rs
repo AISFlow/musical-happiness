@@ -608,6 +608,8 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("unit_progress", "unit_progress_course_of_its_organization"),
     ("unit_reviews", "unit_reviews_course_of_its_organization"),
     ("uploads", "uploads_target_of_its_organization"),
+    // No key: statutory immutability of consent records until account erasure.
+    ("user_consent_log", "user_consent_log_is_kept"),
     ("workspace_members", "workspace_members_of_a_space"),
 ];
 

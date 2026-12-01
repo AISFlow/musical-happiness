@@ -2,18 +2,20 @@
 //! organization, until the link of their mail confirms them; removed seven days after
 //! they were made if it never does.
 
+mod types;
+
+pub use types::{Confirmed, Proof, Signup, SignupLookup, SignupStart, Started};
+
 use std::collections::BTreeSet;
 
-use fvoci_model::{PersonName, PrivacyDestructionChannel, PrivacyDestructionKind, User};
+use fvoci_model::{PrivacyDestructionChannel, PrivacyDestructionKind, User};
 
 use crate::accounts::{self, Founding, FoundingPolicy};
-use crate::db::{
-    Dialect, FromRow, Id, OptId, OptTime, Param, Row, RowLock, Scope, Sql, Time, Unranked,
-};
+use crate::db::{Dialect, FromRow, Id, OptId, OptTime, Param, RowLock, Scope, Sql, Time, Unranked};
 use crate::directory::{self, OpenedWall};
 use crate::error::{StoreError, Taken};
 use crate::link_locks::{self, Turn};
-use crate::operator_compliance::{self, NewPrivacyDestruction};
+use crate::operator_compliance::{self, NewOperatorAudit, NewPrivacyDestruction};
 use crate::{Store, users};
 
 /// A registration waits seven days for its address to be confirmed, in milliseconds.
@@ -26,140 +28,10 @@ pub const SIGNUP_LINK_LIFETIME_MILLIS: i64 = 24 * 60 * 60 * 1_000;
 /// and a registration are two tables, which no unique index holds together.
 const ACCOUNT_NAMES_LOCK: i64 = 0x6676_6f63_6e61_6d65;
 
-/// A registration whose email address is not confirmed yet.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Signup {
-    /// The account's identifier once it is confirmed.
-    pub id: String,
-    /// The login name the account will have.
-    pub username: String,
-    /// The address to be confirmed.
-    pub email: String,
-    /// The name the person wrote to be shown by (`PersonName::custom_name`); empty for
-    /// none.
-    pub custom_name: String,
-    /// An Argon2id PHC string.
-    pub password_hash: String,
-    /// The language tag of the screen it was made from, for its mail.
-    pub language: String,
-    /// What it starts once it is confirmed.
-    pub start: SignupStart,
-    /// The digest of the secret kept by the cookie of the browser it was made from;
-    /// empty for one made before browsers were told apart.
-    pub browser_hash: String,
-    /// When it was made.
-    pub created_at: i64,
-    /// When it ends unconfirmed, and is removed.
-    pub expires_at: i64,
-    /// Terms of service version accepted when registering, if any.
-    pub terms_version: Option<String>,
-    /// Privacy policy version accepted when registering, if any.
-    pub privacy_version: Option<String>,
-    /// When consent and 14+ age confirmation were recorded on signup, if any.
-    pub consented_at: Option<i64>,
-}
-
-impl std::fmt::Debug for Signup {
-    /// Leaves out the address and the password hash.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Signup")
-            .field("id", &self.id)
-            .field("start", &self.start)
-            .field("expires_at", &self.expires_at)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Signup {
-    /// The account it becomes, not stored yet.
-    #[must_use]
-    pub fn to_account(&self) -> User {
-        User {
-            id: self.id.clone(),
-            username: self.username.clone(),
-            email: self.email.clone(),
-            name: PersonName {
-                custom_name: self.custom_name.clone(),
-                ..PersonName::default()
-            },
-            password_hash: self.password_hash.clone(),
-            terms_version: self.terms_version.clone(),
-            terms_accepted_at: self.terms_version.as_ref().and(self.consented_at),
-            privacy_version: self.privacy_version.clone(),
-            privacy_accepted_at: self.privacy_version.as_ref().and(self.consented_at),
-            age_confirmed_at: self.consented_at,
-            ..User::default()
-        }
-    }
-}
-
-/// What a registration starts once it is confirmed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SignupStart {
-    /// An organization of this name, with its first workspace of the same name.
-    Organization(String),
-    /// Nothing besides the account's own space: a registration of its own that names
-    /// no organization. Stored as one whose organization has the empty name, which no
-    /// organization has.
-    Alone,
-    /// The link of an invitation it was made by, which counts it as a use: in what it
-    /// lets in once the registration is confirmed, and given back if it is not.
-    Invitation {
-        /// The link.
-        id: String,
-        /// Its organization.
-        org_id: String,
-    },
-}
-
-/// How a registration is found to be confirmed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Proof<'a> {
-    /// By the digest of the link of its mail, while the link is live.
-    Link(&'a str),
-    /// By the server's operator, by its user name, in any letter case.
-    Operator(&'a str),
-}
-
-/// What a login names a registration by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignupLookup<'a> {
-    /// Its user name, in any letter case.
-    Username(&'a str),
-    /// Its address, in any letter case.
-    Email(&'a str),
-}
-
-/// A confirmed registration: the account it became, and where it was let in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Confirmed {
-    /// The account, as it was stored.
-    pub user: User,
-    /// The organization it started or joined; its own space if it did neither.
-    pub org_id: String,
-    /// The workspace the account first sees.
-    pub workspace_id: String,
-    /// For a guest's link: the board it was let onto.
-    pub container_id: Option<String>,
-    /// What the account was let into.
-    pub start: Started,
-}
-
-/// What a confirmed registration's account was let into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Started {
-    /// The organization it started, which it administers.
-    Organization,
-    /// Its own space alone.
-    Alone,
-    /// The organization of the link it was made by.
-    Invited,
-}
-
 /// The columns of a registration, in the order [`Signup::from_row`] reads them.
 const COLUMNS: &str = "id, username, email, display_name, password_hash, language, \
     organization_name, created_at, expires_at, invitation_id, invitation_org_id, browser_hash, \
-    terms_version, privacy_version, consented_at";
+    terms_version, privacy_version, consented_at, age_confirmed";
 
 impl Store {
     /// Stores a registration whose address is to be confirmed, holding its name and
@@ -325,6 +197,24 @@ impl Store {
         policy: FoundingPolicy,
         now: i64,
     ) -> Result<Option<Confirmed>, StoreError> {
+        self.confirm_signup_with_policy_and_audit(signup, proof, policy, now, None)
+            .await
+    }
+
+    /// As [`Store::confirm_signup_with_policy`], optionally recording `operator_audit`
+    /// (with `subject_user_id` bound to the created account ID) in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::confirm_signup_with_policy`].
+    pub async fn confirm_signup_with_policy_and_audit(
+        &self,
+        signup: &Signup,
+        proof: Proof<'_>,
+        policy: FoundingPolicy,
+        now: i64,
+        operator_audit: Option<&NewOperatorAudit<'_>>,
+    ) -> Result<Option<Confirmed>, StoreError> {
         let SignupStart::Organization(name) = &signup.start else {
             return Err(StoreError::not_found("registration of its own"));
         };
@@ -333,77 +223,87 @@ impl Store {
             FoundingPolicy::FirstOnly => {
                 let place = accounts::OrgPlace::of(existing.as_deref());
                 let org_id = existing.unwrap_or_else(fvoci_model::new_id);
-                self.for_org(&org_id)?
-                    .transaction(async |scope| {
-                        if !take(scope, &signup.id, proof, now).await? {
-                            return Ok(None);
-                        }
-                        let mut user = signup.to_account();
-                        user.email_verified_at = Some(now);
-                        let workspace_id =
-                            accounts::found(scope, &mut user, name, Founding::First, place).await?;
-                        Ok(Some(Confirmed {
-                            user,
-                            org_id: org_id.clone(),
-                            workspace_id,
-                            container_id: None,
-                            start: Started::Organization,
-                        }))
-                    })
-                    .await
+                self.confirm_founding_tx(
+                    &org_id,
+                    signup,
+                    proof,
+                    now,
+                    operator_audit,
+                    async |scope, user| {
+                        accounts::found(scope, user, name, Founding::First, place).await
+                    },
+                )
+                .await
             }
             FoundingPolicy::FirstOrNew => {
                 if let Some(existing_org_id) = existing {
                     let result = self
-                        .for_org(&existing_org_id)?
-                        .transaction(async |scope| {
-                            if !take(scope, &signup.id, proof, now).await? {
-                                return Ok(None);
-                            }
-                            let mut user = signup.to_account();
-                            user.email_verified_at = Some(now);
-                            let workspace_id = accounts::found(
-                                scope,
-                                &mut user,
-                                name,
-                                Founding::First,
-                                accounts::OrgPlace::Existing,
-                            )
-                            .await?;
-                            Ok(Some(Confirmed {
-                                user,
-                                org_id: existing_org_id.clone(),
-                                workspace_id,
-                                container_id: None,
-                                start: Started::Organization,
-                            }))
-                        })
+                        .confirm_founding_tx(
+                            &existing_org_id,
+                            signup,
+                            proof,
+                            now,
+                            operator_audit,
+                            async |scope, user| {
+                                accounts::found(
+                                    scope,
+                                    user,
+                                    name,
+                                    Founding::First,
+                                    accounts::OrgPlace::Existing,
+                                )
+                                .await
+                            },
+                        )
                         .await;
                     if !matches!(result, Err(StoreError::NotFirstUser)) {
                         return result;
                     }
                 }
                 let org_id = fvoci_model::new_id();
-                self.for_org(&org_id)?
-                    .transaction(async |scope| {
-                        if !take(scope, &signup.id, proof, now).await? {
-                            return Ok(None);
-                        }
-                        let mut user = signup.to_account();
-                        user.email_verified_at = Some(now);
-                        let workspace_id =
-                            accounts::found_first_or_new(scope, &mut user, name).await?;
-                        Ok(Some(Confirmed {
-                            user,
-                            org_id: org_id.clone(),
-                            workspace_id,
-                            container_id: None,
-                            start: Started::Organization,
-                        }))
-                    })
-                    .await
+                self.confirm_founding_tx(
+                    &org_id,
+                    signup,
+                    proof,
+                    now,
+                    operator_audit,
+                    async |scope, user| accounts::found_first_or_new(scope, user, name).await,
+                )
+                .await
             }
         }
+    }
+
+    async fn confirm_founding_tx<F>(
+        &self,
+        org_id: &str,
+        signup: &Signup,
+        proof: Proof<'_>,
+        now: i64,
+        operator_audit: Option<&NewOperatorAudit<'_>>,
+        create_org: F,
+    ) -> Result<Option<Confirmed>, StoreError>
+    where
+        F: AsyncFnOnce(&mut Scope<'_>, &mut User) -> Result<String, StoreError>,
+    {
+        self.for_org(org_id)?
+            .transaction(async |scope| {
+                if !take(scope, &signup.id, proof, now).await? {
+                    return Ok(None);
+                }
+                let mut user = signup.to_account();
+                user.email_verified_at = Some(now);
+                let workspace_id = create_org(scope, &mut user).await?;
+                record_signup_audit_in_tx(scope, operator_audit, &user.id).await?;
+                Ok(Some(Confirmed {
+                    user,
+                    org_id: org_id.to_owned(),
+                    workspace_id,
+                    container_id: None,
+                    start: Started::Organization,
+                }))
+            })
+            .await
     }
 
     /// Confirms the registration `proof` names at `now`, which starts no
@@ -422,6 +322,23 @@ impl Store {
         proof: Proof<'_>,
         now: i64,
     ) -> Result<Option<Confirmed>, StoreError> {
+        self.confirm_signup_alone_with_audit(signup, proof, now, None)
+            .await
+    }
+
+    /// As [`Store::confirm_signup_alone`], optionally recording `operator_audit` (with
+    /// `subject_user_id` bound to the created account ID) in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::confirm_signup_alone`].
+    pub async fn confirm_signup_alone_with_audit(
+        &self,
+        signup: &Signup,
+        proof: Proof<'_>,
+        now: i64,
+        operator_audit: Option<&NewOperatorAudit<'_>>,
+    ) -> Result<Option<Confirmed>, StoreError> {
         if signup.start != SignupStart::Alone {
             return Err(StoreError::not_found("registration that starts nothing"));
         }
@@ -433,6 +350,7 @@ impl Store {
                 let mut user = signup.to_account();
                 user.email_verified_at = Some(now);
                 let own = accounts::alone(scope, &mut user).await?;
+                record_signup_audit_in_tx(scope, operator_audit, &user.id).await?;
                 Ok(Some(Confirmed {
                     user,
                     org_id: own.org_id,
@@ -658,6 +576,7 @@ async fn insert(scope: &mut Scope<'_>, signup: &Signup) -> Result<(), StoreError
         .push_bind(", ", Param::OptText(signup.terms_version.clone()))
         .push_bind(", ", Param::OptText(signup.privacy_version.clone()))
         .push_bind(", ", OptTime(signup.consented_at))
+        .push_bind(", ", signup.age_confirmed)
         .push(")");
     match scope.execute(sql).await {
         Ok(_) => Ok(()),
@@ -693,6 +612,19 @@ pub(crate) async fn take(
     Ok(scope.execute(sql).await? == 1)
 }
 
+pub(crate) async fn record_signup_audit_in_tx(
+    scope: &mut Scope<'_>,
+    operator_audit: Option<&NewOperatorAudit<'_>>,
+    user_id: &str,
+) -> Result<(), StoreError> {
+    if let Some(audit) = operator_audit {
+        let mut entry = audit.clone();
+        entry.subject_user_id = Some(user_id);
+        operator_compliance::record_operator_audit_in_tx(scope, &entry).await?;
+    }
+    Ok(())
+}
+
 fn push_proof(sql: &mut Sql, proof: Proof<'_>, now: i64) {
     match proof {
         Proof::Link(digest) => {
@@ -702,6 +634,9 @@ fn push_proof(sql: &mut Sql, proof: Proof<'_>, now: i64) {
         Proof::Operator(username) => {
             sql.push_bind("lower(username) = lower(", username)
                 .push(")");
+        }
+        Proof::OperatorSignupId(signup_id) => {
+            sql.push_bind("id = ", Id(signup_id));
         }
     }
 }
@@ -846,7 +781,6 @@ async fn remove_ended(
                 kind: PrivacyDestructionKind::ExpiredSignupPurged,
                 actor_channel: PrivacyDestructionChannel::Housekeeping,
                 actor_user_id: None,
-                reason: "expired unconfirmed registration purged",
                 destroyed_items: serde_json::json!({ "signup": 1 }),
                 created_at: now,
             },
@@ -916,33 +850,4 @@ async fn give_back_use(scope: &mut Scope<'_>, signup: &Signup) -> Result<(), Sto
         close_wall(scope, wall).await?;
     }
     Ok(())
-}
-
-impl FromRow for Signup {
-    fn from_row(row: &Row) -> Result<Self, StoreError> {
-        Ok(Signup {
-            id: row.id(0)?,
-            username: row.text(1)?,
-            email: row.text(2)?,
-            custom_name: row.text(3)?,
-            password_hash: row.text(4)?,
-            language: row.text(5)?,
-            start: match row.id(9)? {
-                invitation_id if invitation_id.is_empty() => match row.text(6)? {
-                    name if name.is_empty() => SignupStart::Alone,
-                    name => SignupStart::Organization(name),
-                },
-                invitation_id => SignupStart::Invitation {
-                    id: invitation_id,
-                    org_id: row.id(10)?,
-                },
-            },
-            browser_hash: row.opt_text(11)?.unwrap_or_default(),
-            created_at: row.time(7)?,
-            expires_at: row.time(8)?,
-            terms_version: row.opt_text(12)?,
-            privacy_version: row.opt_text(13)?,
-            consented_at: row.opt_time(14)?,
-        })
-    }
 }

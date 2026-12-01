@@ -18,7 +18,7 @@ use crate::db::{
     FromRow, Id, InstanceHeld, LockRank, OptTime, Param, Row, RowLock, Scope, Sql, Time,
 };
 use crate::error::{StoreError, Taken};
-use crate::operator_compliance::{self, NewAdminPrivilege, PrivilegeChange};
+use crate::operator_compliance::{self, NewAdminPrivilege, NewOperatorAudit, PrivilegeChange};
 use crate::password_reset;
 use crate::person_names;
 use crate::sessions::{self, PasswordSet, SessionsEnded};
@@ -55,6 +55,13 @@ enum Asker {
     Administrator,
     /// The operator, through the administration socket, whom no account stands for.
     Operator,
+}
+
+struct RoleChangeAudit<'a> {
+    asker: Asker,
+    reason: &'a str,
+    client_ip: &'a str,
+    operator_audit: Option<&'a NewOperatorAudit<'a>>,
 }
 
 /// The most users a search returns.
@@ -241,9 +248,12 @@ impl Store {
             user_id,
             role,
             actor_id,
-            Asker::Administrator,
-            reason,
-            client_ip,
+            RoleChangeAudit {
+                asker: Asker::Administrator,
+                reason,
+                client_ip,
+                operator_audit: None,
+            },
         )
         .await
     }
@@ -257,14 +267,30 @@ impl Store {
     ///
     /// Returns [`StoreError::Database`] if a statement fails.
     pub async fn make_admin_by_operator(&self, user_id: &str) -> Result<AdminChange, StoreError> {
-        let role = InstanceRole::Administrator;
+        self.make_admin_by_operator_with_audit(user_id, None).await
+    }
+
+    /// As [`Store::make_admin_by_operator`], optionally committing `operator_audit` into
+    /// `operator_audit_log` in the same transaction when [`AdminChange::Done`] is returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails.
+    pub async fn make_admin_by_operator_with_audit(
+        &self,
+        user_id: &str,
+        operator_audit: Option<&NewOperatorAudit<'_>>,
+    ) -> Result<AdminChange, StoreError> {
         self.change_instance_role(
             user_id,
-            role,
+            InstanceRole::Administrator,
             user_id,
-            Asker::Operator,
-            "unix socket make_admin",
-            "",
+            RoleChangeAudit {
+                asker: Asker::Operator,
+                reason: "unix socket make_admin",
+                client_ip: "",
+                operator_audit,
+            },
         )
         .await
     }
@@ -274,16 +300,14 @@ impl Store {
         user_id: &str,
         role: InstanceRole,
         actor_id: &str,
-        asker: Asker,
-        reason: &str,
-        client_ip: &str,
+        audit_ctx: RoleChangeAudit<'_>,
     ) -> Result<AdminChange, StoreError> {
         let is_admin = role == InstanceRole::Administrator;
-        let actor = match asker {
+        let actor = match audit_ctx.asker {
             Asker::Administrator => AuditActor::Person(actor_id.to_owned()),
             Asker::Operator => AuditActor::ServerOperator,
         };
-        let (priv_actor, priv_channel) = match asker {
+        let (priv_actor, priv_channel) = match audit_ctx.asker {
             Asker::Administrator => (Some(actor_id), AdminPrivilegeChannel::WebAdmin),
             Asker::Operator => (None, AdminPrivilegeChannel::UnixSocket),
         };
@@ -306,7 +330,7 @@ impl Store {
                 let Some(current) = fetch_users(scope, sql).await?.into_iter().next() else {
                     return Ok(AdminChange::NoSuchUser);
                 };
-                if asker == Asker::Administrator {
+                if audit_ctx.asker == Asker::Administrator {
                     let mut sql =
                         scope.sql("SELECT 1 FROM users WHERE deleted_at IS NULL AND is_admin = ");
                     sql.bind(true).push_bind(" AND id = ", Id(actor_id));
@@ -348,8 +372,8 @@ impl Store {
                             } else {
                                 PrivilegeChange::Revoke
                             },
-                            reason,
-                            client_ip,
+                            reason: audit_ctx.reason,
+                            client_ip: audit_ctx.client_ip,
                             created_at: now,
                         },
                     )
@@ -357,6 +381,9 @@ impl Store {
                     if follows {
                         members::follow_instance_role(scope, user_id, role, &actor).await?;
                     }
+                }
+                if let Some(entry) = audit_ctx.operator_audit {
+                    operator_compliance::record_operator_audit_in_tx(scope, entry).await?;
                 }
                 let user = get_user_by_id(scope, user_id).await?;
                 Ok(AdminChange::Done(Box::new(user)))

@@ -22,6 +22,7 @@ fn file_of(board_id: &str) -> FileRecord {
         size: 2048,
         path: format!("boards/{board_id}/stored.png"),
         created_at: 1,
+        updated_at: None,
         version: 1,
         created_by: String::new(),
     }

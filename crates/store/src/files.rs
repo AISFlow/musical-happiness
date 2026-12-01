@@ -9,14 +9,15 @@ use std::collections::HashSet;
 use fvoci_model::{Block, FileRecord};
 
 use crate::Store;
-use crate::db::{Dialect, FromRow, Id, LockRank, OptId, Row, RowLock, Scope, SqlFragment, Time};
+use crate::db::{
+    Dialect, FromRow, Id, LockRank, OptId, OptTime, Row, RowLock, Scope, SqlFragment, Time,
+};
 use crate::error::StoreError;
 
-pub(crate) const FILE_COLUMNS: &str =
-    "id, container_id, name, original_name, extension, size, path, created_at, version, created_by";
+pub(crate) const FILE_COLUMNS: &str = "id, container_id, name, original_name, extension, size, path, created_at, version, created_by, updated_at";
 
 /// How many columns [`FILE_COLUMNS`] names: the index of a column read after them.
-pub(crate) const FILE_COLUMN_COUNT: usize = 10;
+pub(crate) const FILE_COLUMN_COUNT: usize = 11;
 
 /// How many stored names one lookup of [`recorded_names`] binds.
 const NAME_LOOKUP_CHUNK: usize = 500;
@@ -296,6 +297,7 @@ pub(crate) async fn save_file_record(
         .push_bind(", ", Time(file.created_at))
         .push_bind(", ", file.version)
         .push_bind(", ", OptId(&file.created_by))
+        .push_bind(", ", OptTime(file.updated_at))
         .push_bind(", ", Time(file.created_at))
         .push(")");
     scope
@@ -371,6 +373,7 @@ impl FromRow for FileRecord {
             created_at: row.time(7)?,
             version: row.int(8)?,
             created_by: row.id(9)?,
+            updated_at: row.opt_time(10)?,
         })
     }
 }

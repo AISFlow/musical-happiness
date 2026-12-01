@@ -146,6 +146,10 @@ pub struct NewAdminPrivilege<'a> {
 }
 
 /// Input for inserting a row into `privacy_destruction_log` (0% PII).
+///
+/// The `reason` column is always derived from [`Self::kind`] as a fixed canonical code
+/// (`"operator_erasure"`, `"grace_period_expired"`, `"expired_signup_purged"`) so
+/// free-form operator text can never introduce PII into the destruction register.
 #[derive(Debug, Clone)]
 pub struct NewPrivacyDestruction<'a> {
     /// Irreversible reference digest (`sha256:<hex>`), never raw PII or raw user ID.
@@ -156,8 +160,6 @@ pub struct NewPrivacyDestruction<'a> {
     pub actor_channel: PrivacyDestructionChannel,
     /// Acting operator user ID, if triggered via `web_admin`.
     pub actor_user_id: Option<&'a str>,
-    /// Non-empty trimmed reason.
-    pub reason: &'a str,
     /// Non-PII counts and categories of destroyed items.
     pub destroyed_items: Value,
     /// Event timestamp in milliseconds since the Unix epoch.
@@ -174,10 +176,18 @@ pub struct ErasureAudit<'a> {
     pub actor_channel: PrivacyDestructionChannel,
     /// Operator account ID, if triggered via `web_admin`.
     pub actor_user_id: Option<&'a str>,
-    /// Non-empty trimmed reason for the destruction register.
-    pub reason: &'a str,
     /// Whether the erased account's personal space was removed during erasure.
     pub personal_space_destroyed: bool,
+}
+
+/// Fixed zero-PII canonical reason code stored in `privacy_destruction_log.reason`.
+#[must_use]
+pub const fn canonical_destruction_reason(kind: PrivacyDestructionKind) -> &'static str {
+    match kind {
+        PrivacyDestructionKind::AccountErasedGrace => "grace_period_expired",
+        PrivacyDestructionKind::AccountErasedOperator => "operator_erasure",
+        PrivacyDestructionKind::ExpiredSignupPurged => "expired_signup_purged",
+    }
 }
 
 /// Counts of destroyed user records captured during `finish_account_erasure`.
@@ -219,7 +229,19 @@ pub struct ReconsentInput<'a> {
     pub now: i64,
 }
 
-/// Result of `Store::operator_set_processing_suspended`.
+/// Result of [`Store::operator_set_processing_suspended`].
+#[must_use = "close ended WebSocket sessions with Hub::close"]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SuspensionOutcome {
+    /// Processing suspension state was updated (and any audit entry committed in the
+    /// same transaction).
+    Applied(SuspensionApplied),
+    /// Suspending the target account would leave the instance without an active,
+    /// unsuspended instance administrator; nothing changed.
+    LastAdmin,
+}
+
+/// Applied suspension state and ended sessions.
 #[must_use = "close ended WebSocket sessions with Hub::close"]
 #[derive(Debug, PartialEq, Eq)]
 pub struct SuspensionApplied {
@@ -269,17 +291,19 @@ impl Store {
             .await
     }
 
-    /// Updates the active instance policy versions (`terms_version`, `privacy_version`)
-    /// and stamps `policy_updated_at = now`.
+    /// Updates the active instance policy versions (`terms_version`, `privacy_version`),
+    /// stamps `policy_updated_at = now`, and optionally commits `audit` into
+    /// `operator_audit_log` in the same transaction.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if the statement fails.
+    /// Returns [`StoreError::Database`] if a statement fails.
     pub async fn update_instance_policies(
         &self,
         terms_version: &str,
         privacy_version: &str,
         now: i64,
+        audit: Option<&NewOperatorAudit<'_>>,
     ) -> Result<OperatorPolicies, StoreError> {
         self.transaction(async |scope| {
             let mut sql = scope.sql("UPDATE instance SET terms_version = ");
@@ -288,13 +312,21 @@ impl Store {
                 .push_bind(", policy_updated_at = ", Time(now))
                 .push(" WHERE id = 1");
             scope.execute(sql).await?;
-            read_instance_policies(scope).await
+            let policies = read_instance_policies(scope).await?;
+            if let Some(entry) = audit {
+                record_operator_audit_in_tx(scope, entry).await?;
+            }
+            Ok(policies)
         })
         .await
     }
 
     /// Records explicit re-consent on `users` and appends a `reconsent` entry to
     /// `user_consent_log` in the same transaction.
+    ///
+    /// Idempotent: when the account already accepted the exact requested active policy
+    /// versions and age confirmation, returns the existing user without duplicating a
+    /// `user_consent_log` row.
     ///
     /// # Errors
     ///
@@ -307,6 +339,20 @@ impl Store {
     ) -> Result<User, StoreError> {
         self.transaction(async |scope| {
             users::lock_user(scope, user_id).await?;
+            let current = users::get_user_by_id(scope, user_id).await?;
+            let terms_already = input.terms_version.is_none_or(|version| {
+                current.terms_accepted_at.is_some()
+                    && current.terms_version.as_deref() == Some(version)
+            });
+            let privacy_already = input.privacy_version.is_none_or(|version| {
+                current.privacy_accepted_at.is_some()
+                    && current.privacy_version.as_deref() == Some(version)
+            });
+            let age_already = input.age_confirmation == AgeConfirmation::NotConfirmed
+                || current.age_confirmed_at.is_some();
+            if terms_already && privacy_already && age_already {
+                return Ok(current);
+            }
             let mut sql = scope.sql("UPDATE users SET updated_at = ");
             sql.bind(Time(input.now));
             if let Some(version) = input.terms_version {
@@ -336,6 +382,21 @@ impl Store {
             )
             .await?;
             users::get_user_by_id(scope, user_id).await
+        })
+        .await
+    }
+
+    /// Returns `true` if `user_id` currently has `processing_suspended_at IS NOT NULL`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn is_processing_suspended(&self, user_id: &str) -> Result<bool, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope
+                .sql("SELECT 1 FROM users WHERE processing_suspended_at IS NOT NULL AND id = ");
+            sql.bind(Id(user_id)).push(" LIMIT 1");
+            scope.exists(sql).await
         })
         .await
     }
@@ -498,8 +559,12 @@ impl Store {
             .await
     }
 
-    /// Sets or clears processing suspension on an active account. Suspending ends active
-    /// login sessions while leaving personal API tokens in place so token calls receive
+    /// Sets or clears processing suspension on an active account, optionally committing
+    /// `audit` into `operator_audit_log` in the same transaction.
+    ///
+    /// Suspending holds the instance lock and refuses (`SuspensionOutcome::LastAdmin`) if
+    /// the target is the last active, unsuspended instance administrator. Active login
+    /// sessions are ended while personal API tokens stay in place so token calls receive
     /// `403 processing_suspended`.
     ///
     /// # Errors
@@ -511,11 +576,28 @@ impl Store {
         user_id: &str,
         action: SuspensionAction<'_>,
         now: i64,
-    ) -> Result<SuspensionApplied, StoreError> {
+        audit: Option<&NewOperatorAudit<'_>>,
+    ) -> Result<SuspensionOutcome, StoreError> {
         self.transaction(async |scope| {
+            let _held_instance = users::lock_instance(scope).await?;
             users::lock_user(scope, user_id).await?;
             match action {
                 SuspensionAction::Suspend { reason } => {
+                    let mut admin_sql = scope.sql("SELECT is_admin FROM users WHERE id = ");
+                    admin_sql.bind(Id(user_id));
+                    if scope.first::<bool>(admin_sql).await?.unwrap_or(false) {
+                        let mut other_sql = scope.sql(
+                            "SELECT 1 FROM users WHERE deleted_at IS NULL \
+                             AND processing_suspended_at IS NULL AND is_admin = ",
+                        );
+                        other_sql
+                            .bind(true)
+                            .push_bind(" AND id <> ", Id(user_id))
+                            .push(" LIMIT 1");
+                        if !scope.exists(other_sql).await? {
+                            return Ok(SuspensionOutcome::LastAdmin);
+                        }
+                    }
                     let mut sql = scope.sql("UPDATE users SET processing_suspended_at = ");
                     sql.bind(Time(now))
                         .push_bind(", processing_suspended_reason = ", reason)
@@ -523,14 +605,17 @@ impl Store {
                         .push_bind(" WHERE id = ", Id(user_id));
                     scope.execute(sql).await?;
                     let ended = sessions::end_sessions_for_suspension(scope, user_id).await?;
-                    Ok(SuspensionApplied {
+                    if let Some(entry) = audit {
+                        record_operator_audit_in_tx(scope, entry).await?;
+                    }
+                    Ok(SuspensionOutcome::Applied(SuspensionApplied {
                         result: OperatorSuspensionResult {
                             user_id: user_id.to_owned(),
                             processing_suspended_at: Some(now),
                             processing_suspended_reason: Some(reason.to_owned()),
                         },
                         ended,
-                    })
+                    }))
                 }
                 SuspensionAction::Resume => {
                     let mut sql = scope.sql(
@@ -539,21 +624,26 @@ impl Store {
                     );
                     sql.bind(Time(now)).push_bind(" WHERE id = ", Id(user_id));
                     scope.execute(sql).await?;
-                    Ok(SuspensionApplied {
+                    if let Some(entry) = audit {
+                        record_operator_audit_in_tx(scope, entry).await?;
+                    }
+                    Ok(SuspensionOutcome::Applied(SuspensionApplied {
                         result: OperatorSuspensionResult {
                             user_id: user_id.to_owned(),
                             processing_suspended_at: None,
                             processing_suspended_reason: None,
                         },
                         ended: SessionsEnded::none(),
-                    })
+                    }))
                 }
             }
         })
         .await
     }
 
-    /// Marks an active user's email address as verified at `now`.
+    /// Marks an active user's email address as verified at `now`, optionally committing
+    /// `audit` into `operator_audit_log` in the same transaction when the outcome is
+    /// [`VerifyEmailOutcome::Verified`] or [`VerifyEmailOutcome::AlreadyVerified`].
     ///
     /// # Errors
     ///
@@ -563,6 +653,7 @@ impl Store {
         &self,
         user_id: &str,
         now: i64,
+        audit: Option<&NewOperatorAudit<'_>>,
     ) -> Result<VerifyEmailOutcome, StoreError> {
         self.transaction(async |scope| {
             users::lock_user(scope, user_id).await?;
@@ -574,35 +665,21 @@ impl Store {
             if row.text(0)?.trim().is_empty() {
                 return Ok(VerifyEmailOutcome::NoEmail);
             }
-            if row.opt_time(1)?.is_some() {
-                return Ok(VerifyEmailOutcome::AlreadyVerified);
+            let outcome = if row.opt_time(1)?.is_some() {
+                VerifyEmailOutcome::AlreadyVerified
+            } else {
+                let mut update = scope.sql("UPDATE users SET email_verified_at = ");
+                update
+                    .bind(Time(now))
+                    .push_bind(", updated_at = ", Time(now))
+                    .push_bind(" WHERE id = ", Id(user_id));
+                scope.execute(update).await?;
+                VerifyEmailOutcome::Verified
+            };
+            if let Some(entry) = audit {
+                record_operator_audit_in_tx(scope, entry).await?;
             }
-            let mut update = scope.sql("UPDATE users SET email_verified_at = ");
-            update
-                .bind(Time(now))
-                .push_bind(", updated_at = ", Time(now))
-                .push_bind(" WHERE id = ", Id(user_id));
-            scope.execute(update).await?;
-            Ok(VerifyEmailOutcome::Verified)
-        })
-        .await
-    }
-
-    /// Looks up the username of a live pending signup by its identifier (`signups.id`).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn pending_signup_username_by_id(
-        &self,
-        signup_id: &str,
-        now: i64,
-    ) -> Result<Option<String>, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql("SELECT username FROM signups WHERE id = ");
-            sql.bind(Id(signup_id))
-                .push_bind(" AND expires_at > ", Time(now));
-            scope.first(sql).await
+            Ok(outcome)
         })
         .await
     }
@@ -737,6 +814,7 @@ pub(crate) async fn record_privacy_destruction_in_tx(
 ) -> Result<(), StoreError> {
     let id = new_id();
     let items_json = Param::jsonb(&entry.destroyed_items)?;
+    let reason = canonical_destruction_reason(entry.kind);
     let mut sql = scope.sql(
         "INSERT INTO privacy_destruction_log (id, subject_ref, kind, actor_channel, \
          actor_user_id, reason, destroyed_items, created_at) VALUES (",
@@ -746,7 +824,7 @@ pub(crate) async fn record_privacy_destruction_in_tx(
         .push_bind(", ", entry.kind.as_str())
         .push_bind(", ", entry.actor_channel.as_str())
         .push_bind(", ", OptId(entry.actor_user_id.unwrap_or_default()))
-        .push_bind(", ", entry.reason)
+        .push_bind(", ", reason)
         .push_bind(", ", items_json)
         .push_bind(", ", Time(entry.created_at))
         .push(")");
@@ -793,7 +871,7 @@ pub(crate) async fn record_account_erasure_registers(
                 actor_channel: AdminPrivilegeChannel::Erasure,
                 target_user_id: user_id,
                 change: PrivilegeChange::Revoke,
-                reason: audit.reason,
+                reason: canonical_destruction_reason(audit.kind),
                 client_ip: "",
                 created_at: now,
             },
@@ -808,7 +886,6 @@ pub(crate) async fn record_account_erasure_registers(
             kind: audit.kind,
             actor_channel: audit.actor_channel,
             actor_user_id: audit.actor_user_id,
-            reason: audit.reason,
             destroyed_items: json!({
                 "profile": true,
                 "identities": counts.identities,

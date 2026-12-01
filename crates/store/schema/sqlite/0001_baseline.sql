@@ -50,6 +50,9 @@ CREATE TABLE users (
     deleted_at INTEGER,
     delete_after INTEGER CHECK (delete_after IS NULL OR deleted_at IS NOT NULL),
     erase_started_at INTEGER CHECK (erase_started_at IS NULL OR deleted_at IS NOT NULL),
+    erase_kind TEXT CHECK (erase_kind IN ('account_erased_grace', 'account_erased_operator')),
+    erase_actor_channel TEXT CHECK (erase_actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
+    erase_actor_user_id TEXT REFERENCES users (id) ON DELETE RESTRICT,
     erased_at INTEGER CHECK (erased_at IS NULL OR erase_started_at IS NOT NULL),
     email_verified_at INTEGER,
     terms_version TEXT,
@@ -59,9 +62,16 @@ CREATE TABLE users (
     age_confirmed_at INTEGER,
     processing_suspended_at INTEGER,
     processing_suspended_reason TEXT,
+    CONSTRAINT users_erase_initiator_check CHECK (
+        (erase_kind IS NULL) = (erase_actor_channel IS NULL)
+        AND (erase_kind IS NULL OR erase_started_at IS NOT NULL)
+        AND (erase_actor_user_id IS NULL OR erase_actor_channel = 'web_admin')
+    ),
     CONSTRAINT users_processing_suspended_check CHECK ((processing_suspended_at IS NULL) = (processing_suspended_reason IS NULL))
 ) STRICT;
 CREATE UNIQUE INDEX users_email_key ON users (lower(email)) WHERE email <> '';
+CREATE INDEX users_erase_actor_user_idx ON users (erase_actor_user_id)
+    WHERE erase_actor_user_id IS NOT NULL;
 CREATE INDEX users_leaving_idx ON users (delete_after)
     WHERE deleted_at IS NOT NULL AND erased_at IS NULL;
 CREATE UNIQUE INDEX users_username_key ON users (lower(username)) WHERE username <> '';
@@ -606,6 +616,7 @@ CREATE TABLE files (
     size INTEGER NOT NULL,
     path TEXT NOT NULL,
     created_at INTEGER NOT NULL,
+    updated_at INTEGER,
     unreferenced_at INTEGER,
     version INTEGER NOT NULL DEFAULT 1,
     created_by TEXT,
@@ -890,6 +901,7 @@ CREATE TABLE signups (
     terms_version TEXT,
     privacy_version TEXT,
     consented_at INTEGER,
+    age_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (age_confirmed IN (0, 1)),
     CHECK ((organization_name IS NULL) <> (invitation_id IS NULL)),
     CHECK ((invitation_id IS NULL) = (invitation_org_id IS NULL)),
     CHECK ((token_hash IS NULL) = (token_expires_at IS NULL))
@@ -1088,7 +1100,7 @@ CREATE TABLE user_settings (
 
 CREATE TABLE operator_audit_log (
     id TEXT NOT NULL PRIMARY KEY,
-    actor_user_id TEXT REFERENCES users (id) ON DELETE SET NULL,
+    actor_user_id TEXT REFERENCES users (id) ON DELETE RESTRICT,
     actor_channel TEXT NOT NULL CHECK (actor_channel IN ('web_admin', 'unix_socket')),
     client_ip TEXT NOT NULL DEFAULT '',
     user_agent TEXT NOT NULL DEFAULT '',
@@ -1100,7 +1112,7 @@ CREATE TABLE operator_audit_log (
     detail TEXT NOT NULL DEFAULT '{}',
     created_at INTEGER NOT NULL,
     inspected_at INTEGER,
-    inspected_by TEXT REFERENCES users (id) ON DELETE SET NULL,
+    inspected_by TEXT REFERENCES users (id) ON DELETE RESTRICT,
     CHECK ((inspected_at IS NULL) = (inspected_by IS NULL))
 ) STRICT;
 CREATE INDEX operator_audit_log_created_at_idx ON operator_audit_log (created_at DESC, id DESC);
@@ -1115,7 +1127,7 @@ CREATE INDEX operator_audit_log_uninspected_idx ON operator_audit_log (created_a
 
 CREATE TABLE admin_privilege_log (
     id TEXT NOT NULL PRIMARY KEY,
-    actor_user_id TEXT REFERENCES users (id) ON DELETE SET NULL,
+    actor_user_id TEXT REFERENCES users (id) ON DELETE RESTRICT,
     actor_channel TEXT NOT NULL CHECK (actor_channel IN ('bootstrap', 'web_admin', 'unix_socket', 'erasure')),
     target_user_id TEXT NOT NULL,
     granted INTEGER NOT NULL CHECK (granted IN (0, 1)),
@@ -1133,7 +1145,7 @@ CREATE TABLE privacy_destruction_log (
     subject_ref TEXT NOT NULL CHECK (length(trim(subject_ref)) > 0),
     kind TEXT NOT NULL CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged')),
     actor_channel TEXT NOT NULL CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
-    actor_user_id TEXT REFERENCES users (id) ON DELETE SET NULL,
+    actor_user_id TEXT REFERENCES users (id) ON DELETE RESTRICT,
     reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
     destroyed_items TEXT NOT NULL,
     created_at INTEGER NOT NULL
@@ -1567,7 +1579,7 @@ BEGIN
 END;
 
 CREATE TRIGGER operator_audit_log_kept BEFORE DELETE ON operator_audit_log
-WHEN OLD.created_at > (CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 63072000000)
+WHEN OLD.created_at > (CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 63158400000)
 BEGIN
     SELECT RAISE(ABORT, 'a record of the operator audit log is not changed or removed');
 END;
@@ -1594,7 +1606,7 @@ BEGIN
 END;
 
 CREATE TRIGGER admin_privilege_log_kept BEFORE DELETE ON admin_privilege_log
-WHEN OLD.created_at > (CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 94608000000)
+WHEN OLD.created_at > (CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 94694400000)
 BEGIN
     SELECT RAISE(ABORT, 'a record of the admin privilege log is not changed or removed');
 END;
@@ -1605,7 +1617,7 @@ BEGIN
 END;
 
 CREATE TRIGGER privacy_destruction_log_kept BEFORE DELETE ON privacy_destruction_log
-WHEN OLD.created_at > (CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 94608000000)
+WHEN OLD.created_at > (CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 94694400000)
 BEGIN
     SELECT RAISE(ABORT, 'a record of the privacy destruction log is not changed or removed');
 END;
@@ -1613,4 +1625,15 @@ END;
 CREATE TRIGGER privacy_destruction_log_unchanged BEFORE UPDATE ON privacy_destruction_log
 BEGIN
     SELECT RAISE(ABORT, 'a record of the privacy destruction log is not changed or removed');
+END;
+
+CREATE TRIGGER user_consent_log_kept BEFORE DELETE ON user_consent_log
+WHEN EXISTS (SELECT 1 FROM users WHERE id = OLD.user_id AND erase_started_at IS NULL)
+BEGIN
+    SELECT RAISE(ABORT, 'a record of the user consent log is not changed or removed');
+END;
+
+CREATE TRIGGER user_consent_log_unchanged BEFORE UPDATE ON user_consent_log
+BEGIN
+    SELECT RAISE(ABORT, 'a record of the user consent log is not changed or removed');
 END;

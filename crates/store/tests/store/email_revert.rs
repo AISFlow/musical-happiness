@@ -356,6 +356,7 @@ async fn while_a_link_stands_nobody_else_takes_its_address() {
         terms_version: None,
         privacy_version: None,
         consented_at: None,
+        age_confirmed: false,
     };
     assert!(matches!(
         store.create_signup(&signup, None, t0 + 1).await,

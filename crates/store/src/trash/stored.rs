@@ -52,6 +52,8 @@ struct StoredFile {
     size: i64,
     path: String,
     created_at: i64,
+    #[serde(default)]
+    updated_at: Option<i64>,
     /// The file's newest version; 1 in what was stored before files had versions.
     #[serde(default = "first_version")]
     version: i64,
@@ -77,6 +79,7 @@ impl From<Vec<FileRecord>> for StoredFiles {
                     size: file.size,
                     path: file.path,
                     created_at: file.created_at,
+                    updated_at: file.updated_at,
                     version: file.version,
                     created_by: file.created_by,
                 })
@@ -99,6 +102,7 @@ impl From<StoredFiles> for Vec<FileRecord> {
                 size: file.size,
                 path: file.path,
                 created_at: file.created_at,
+                updated_at: file.updated_at,
                 version: file.version,
                 created_by: file.created_by,
             })

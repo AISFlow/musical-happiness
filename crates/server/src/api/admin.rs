@@ -72,11 +72,20 @@ async fn handle_password_reset_link(
     Path(username): Path<String>,
 ) -> ApiResult {
     let user_id = app.operator_user_id(&username).await;
+    let audit =
+        App::unix_operator_audit_entry("password_reset_link", user_id.as_deref(), None, 200);
     let result = app
-        .password_reset_link(&username)
+        .password_reset_link_with_audit(&username, Some(&audit))
         .await
         .map(|url| json_response(&serde_json::json!({"url": url})));
-    record_operator(&app, Command::PasswordResetLink(user_id.as_deref()), result).await
+    let recorded = AuditRecorded::for_atomic(&result);
+    record_operator(
+        &app,
+        Command::PasswordResetLink(user_id.as_deref()),
+        result,
+        recorded,
+    )
+    .await
 }
 
 /// The body of a request to set a password.
@@ -106,16 +115,25 @@ async fn handle_admin_set_password(
     body: Bytes,
 ) -> ApiResult {
     let user_id = app.operator_user_id(&username).await;
+    let audit = App::unix_operator_audit_entry("reset_password", user_id.as_deref(), None, 204);
     let result = async {
         // A body of `null` names no password, and is refused below as an empty one.
         let data: Option<AdminSetPasswordData> = decode_json(&body)?;
         let password = data.and_then(|data| data.password).unwrap_or_default();
         fvoci_model::check_new_password(&password)?;
-        app.reset_user_password(&username, &password).await?;
+        app.reset_user_password_with_audit(&username, &password, Some(&audit))
+            .await?;
         Ok(no_content())
     }
     .await;
-    record_operator(&app, Command::ResetPassword(user_id.as_deref()), result).await
+    let recorded = AuditRecorded::for_atomic(&result);
+    record_operator(
+        &app,
+        Command::ResetPassword(user_id.as_deref()),
+        result,
+        recorded,
+    )
+    .await
 }
 
 /// Confirms the address of the registration with the user name, as its mailed link
@@ -124,11 +142,22 @@ async fn handle_admin_set_password(
 /// organization a registration by a link for members joins, and as every command is in
 /// the log.
 async fn handle_verify_email(State(app): State<App>, Path(username): Path<String>) -> ApiResult {
-    let (user_id, result) = match app.confirm_signup_by_operator(&username).await {
+    let audit = App::unix_operator_audit_entry("verify_email", None, None, 204);
+    let (user_id, result) = match app
+        .confirm_signup_by_operator_with_audit(&username, Some(&audit))
+        .await
+    {
         Ok(user_id) => (Some(user_id), Ok(no_content())),
         Err(error) => (None, Err(error)),
     };
-    record_operator(&app, Command::VerifyEmail(user_id.as_deref()), result).await
+    let recorded = AuditRecorded::for_atomic(&result);
+    record_operator(
+        &app,
+        Command::VerifyEmail(user_id.as_deref()),
+        result,
+        recorded,
+    )
+    .await
 }
 
 /// Makes a user an administrator of the instance: the way back in when no
@@ -137,11 +166,22 @@ async fn handle_admin_make_admin(
     State(app): State<App>,
     Path(username): Path<String>,
 ) -> ApiResult {
-    let (user_id, result) = match app.make_admin_by_username(&username).await {
+    let audit = App::unix_operator_audit_entry("make_admin", None, None, 204);
+    let (user_id, result) = match app
+        .make_admin_by_username_with_audit(&username, Some(&audit))
+        .await
+    {
         Ok(user) => (Some(user.id), Ok(no_content())),
         Err(error) => (app.operator_user_id(&username).await, Err(error)),
     };
-    record_operator(&app, Command::MakeAdmin(user_id.as_deref()), result).await
+    let recorded = AuditRecorded::for_atomic(&result);
+    record_operator(
+        &app,
+        Command::MakeAdmin(user_id.as_deref()),
+        result,
+        recorded,
+    )
+    .await
 }
 
 /// Erases a user's account at once, whether its person asked for that or not: it goes
@@ -156,11 +196,15 @@ async fn handle_admin_erase_account(
     State(app): State<App>,
     Path(username): Path<String>,
 ) -> ApiResult {
-    let (user_id, erased) = app.erase_account_as_operator(&username).await;
+    let audit = App::unix_operator_audit_entry("erase_account", None, None, 204);
+    let (user_id, erased) = app.erase_account_as_operator(&username, Some(&audit)).await;
+    let result = erased.map(|()| no_content());
+    let recorded = AuditRecorded::for_atomic(&result);
     record_operator(
         &app,
         Command::EraseAccount(user_id.as_deref()),
-        erased.map(|()| no_content()),
+        result,
+        recorded,
     )
     .await
 }
@@ -171,12 +215,14 @@ async fn handle_admin_erase_account(
 /// otherwise, and the release is recorded. 204 also for an organization that takes a
 /// password already; 404 for an identifier that names no organization in use.
 async fn handle_release_sso(State(app): State<App>, Path(org_id): Path<String>) -> ApiResult {
+    let target_org = fvoci_model::is_id(&org_id).then_some(org_id.as_str());
+    let audit = App::unix_operator_audit_entry("release_sso", None, target_org, 204);
     let result = app
-        .release_sso_as_operator(&org_id)
+        .release_sso_as_operator_with_audit(&org_id, Some(&audit))
         .await
         .map(|()| no_content());
-    let org_id = fvoci_model::is_id(&org_id).then_some(org_id.as_str());
-    record_operator(&app, Command::ReleaseSso(org_id), result).await
+    let recorded = AuditRecorded::for_atomic(&result);
+    record_operator(&app, Command::ReleaseSso(target_org), result, recorded).await
 }
 
 /// The body of a request to compare the file storage with the records; none for a
@@ -218,7 +264,13 @@ async fn handle_reconcile_files(State(app): State<App>, body: Bytes) -> ApiResul
         Ok(json_response(&report))
     }
     .await;
-    record_operator(&app, Command::ReconcileFiles, result).await
+    record_operator(
+        &app,
+        Command::ReconcileFiles,
+        result,
+        AuditRecorded::Pending,
+    )
+    .await
 }
 
 /// Makes the index of the search server again and lists every board and wiki of every
@@ -232,7 +284,7 @@ async fn handle_reindex_search(State(app): State<App>) -> ApiResult {
     let result = crate::search::reindex(&app)
         .await
         .map(|containers| json_response(&serde_json::json!({"containers": containers})));
-    record_operator(&app, Command::ReindexSearch, result).await
+    record_operator(&app, Command::ReindexSearch, result, AuditRecorded::Pending).await
 }
 
 /// A command of the operator, with what it was about, as its line in the log names
@@ -287,28 +339,57 @@ impl<'a> Command<'a> {
     }
 }
 
+/// Whether `operator_audit_log` was already persisted inside the command's database
+/// transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AuditRecorded {
+    /// Already committed atomically inside the mutating store transaction.
+    InTransaction,
+    /// Must be written now by [`record_operator`] (fail-closed).
+    Pending,
+}
+
+impl AuditRecorded {
+    const fn for_atomic(result: &ApiResult) -> Self {
+        if result.is_ok() {
+            Self::InTransaction
+        } else {
+            Self::Pending
+        }
+    }
+}
+
 /// Writes one line of the log and persists one row in `operator_audit_log` for each
-/// command the socket carried out, failures of validation and hashing included: the
-/// command, its target, and its outcome. Never what was sent with it.
-async fn record_operator(app: &App, command: Command<'_>, result: ApiResult) -> ApiResult {
+/// command the socket carried out (unless already committed atomically with the
+/// mutation), propagating persistence errors fail-closed.
+async fn record_operator(
+    app: &App,
+    command: Command<'_>,
+    result: ApiResult,
+    recorded: AuditRecorded,
+) -> ApiResult {
     let status = match &result {
         Ok(response) => response.status().as_u16(),
         Err(error) => error.status(),
     };
     let (user_id, org_id) = command.target();
-    let outcome = match &result {
-        Ok(_) => OperatorAuditOutcome::Succeeded,
-        Err(error) if error.status() >= 500 => OperatorAuditOutcome::Failed,
-        Err(_) => OperatorAuditOutcome::Refused,
+    let audit_result = if recorded == AuditRecorded::Pending {
+        let outcome = match &result {
+            Ok(_) => OperatorAuditOutcome::Succeeded,
+            Err(error) if error.status() >= 500 => OperatorAuditOutcome::Failed,
+            Err(_) => OperatorAuditOutcome::Refused,
+        };
+        app.record_unix_operator_audit(
+            command.name(),
+            (!user_id.is_empty()).then_some(user_id),
+            (!org_id.is_empty()).then_some(org_id),
+            outcome,
+            status,
+        )
+        .await
+    } else {
+        Ok(())
     };
-    app.record_unix_operator_audit(
-        command.name(),
-        (!user_id.is_empty()).then_some(user_id),
-        (!org_id.is_empty()).then_some(org_id),
-        outcome,
-        status,
-    )
-    .await;
     tracing::info!(
         target: "audit",
         actor = "operator",
@@ -318,6 +399,7 @@ async fn record_operator(app: &App, command: Command<'_>, result: ApiResult) -> 
         result = if result.is_ok() { "succeeded" } else { "failed" },
         status,
     );
+    audit_result?;
     result
 }
 

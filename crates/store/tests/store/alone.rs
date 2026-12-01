@@ -628,6 +628,7 @@ fn signup(username: &str, start: SignupStart, now: i64) -> Signup {
         terms_version: None,
         privacy_version: None,
         consented_at: None,
+        age_confirmed: false,
     }
 }
 

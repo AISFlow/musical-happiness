@@ -206,7 +206,7 @@ CREATE FUNCTION operator_audit_log_is_kept() RETURNS trigger
     AS $$
 BEGIN
     IF TG_OP = 'DELETE'
-       AND OLD.created_at <= CURRENT_TIMESTAMP - INTERVAL '730 days' THEN
+       AND OLD.created_at <= CURRENT_TIMESTAMP - INTERVAL '731 days' THEN
         RETURN OLD;
     END IF;
     IF TG_OP = 'UPDATE'
@@ -233,7 +233,7 @@ CREATE FUNCTION admin_privilege_log_is_kept() RETURNS trigger
     AS $$
 BEGIN
     IF TG_OP = 'DELETE'
-       AND OLD.created_at <= CURRENT_TIMESTAMP - INTERVAL '1095 days' THEN
+       AND OLD.created_at <= CURRENT_TIMESTAMP - INTERVAL '1096 days' THEN
         RETURN OLD;
     END IF;
     RAISE EXCEPTION 'a record of the admin privilege log is not changed or removed'
@@ -247,13 +247,29 @@ CREATE FUNCTION privacy_destruction_log_is_kept() RETURNS trigger
     AS $$
 BEGIN
     IF TG_OP = 'DELETE'
-       AND OLD.created_at <= CURRENT_TIMESTAMP - INTERVAL '1095 days' THEN
+       AND OLD.created_at <= CURRENT_TIMESTAMP - INTERVAL '1096 days' THEN
         RETURN OLD;
     END IF;
     RAISE EXCEPTION 'a record of the privacy destruction log is not changed or removed'
         USING ERRCODE = 'restrict_violation';
 END $$;
 REVOKE ALL ON FUNCTION privacy_destruction_log_is_kept() FROM PUBLIC;
+
+CREATE FUNCTION user_consent_log_is_kept() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE'
+       AND NOT EXISTS (
+           SELECT 1 FROM users WHERE id = OLD.user_id AND erase_started_at IS NULL
+       ) THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'a record of the user consent log is not changed or removed'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION user_consent_log_is_kept() FROM PUBLIC;
 
 CREATE TABLE instance (
     id smallint NOT NULL,
@@ -277,6 +293,9 @@ CREATE TABLE users (
     display_name text NOT NULL DEFAULT '',
     delete_after timestamptz,
     erase_started_at timestamptz,
+    erase_kind text,
+    erase_actor_channel text,
+    erase_actor_user_id uuid,
     erased_at timestamptz,
     first_name text NOT NULL DEFAULT '',
     last_name text NOT NULL DEFAULT '',
@@ -301,10 +320,23 @@ CREATE TABLE users (
     CONSTRAINT users_delete_after_check CHECK (delete_after IS NULL OR deleted_at IS NOT NULL),
     CONSTRAINT users_erase_started_at_check CHECK (erase_started_at IS NULL
         OR deleted_at IS NOT NULL),
+    CONSTRAINT users_erase_kind_check
+        CHECK (erase_kind IN ('account_erased_grace', 'account_erased_operator')),
+    CONSTRAINT users_erase_actor_channel_check
+        CHECK (erase_actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
+    CONSTRAINT users_erase_initiator_check CHECK (
+        (erase_kind IS NULL) = (erase_actor_channel IS NULL)
+        AND (erase_kind IS NULL OR erase_started_at IS NOT NULL)
+        AND (erase_actor_user_id IS NULL OR erase_actor_channel = 'web_admin')
+    ),
+    CONSTRAINT users_erase_actor_user_id_fkey
+        FOREIGN KEY (erase_actor_user_id) REFERENCES users (id) ON DELETE RESTRICT,
     CONSTRAINT users_processing_suspended_check CHECK ((processing_suspended_at IS NULL)
         = (processing_suspended_reason IS NULL))
 );
 CREATE UNIQUE INDEX users_email_key ON users (lower(email)) WHERE email <> '';
+CREATE INDEX users_erase_actor_user_idx ON users (erase_actor_user_id)
+    WHERE erase_actor_user_id IS NOT NULL;
 CREATE INDEX users_leaving_idx ON users (delete_after)
     WHERE deleted_at IS NOT NULL AND erased_at IS NULL;
 CREATE UNIQUE INDEX users_username_key ON users (lower(username)) WHERE username <> '';
@@ -1163,6 +1195,7 @@ CREATE TABLE files (
     size bigint NOT NULL,
     path text NOT NULL,
     created_at timestamptz NOT NULL,
+    updated_at timestamptz,
     unreferenced_at timestamptz,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     version bigint NOT NULL DEFAULT 1,
@@ -1633,6 +1666,7 @@ CREATE TABLE signups (
     terms_version text,
     privacy_version text,
     consented_at timestamptz,
+    age_confirmed boolean NOT NULL DEFAULT false,
     CONSTRAINT signups_pkey PRIMARY KEY (id),
     CONSTRAINT signups_check CHECK ((organization_name IS NULL) <> (invitation_id IS NULL)),
     CONSTRAINT signups_check1 CHECK ((invitation_id IS NULL) = (invitation_org_id IS NULL)),
@@ -1958,9 +1992,9 @@ CREATE TABLE operator_audit_log (
     CONSTRAINT operator_audit_log_inspected_check
         CHECK ((inspected_at IS NULL) = (inspected_by IS NULL)),
     CONSTRAINT operator_audit_log_actor_user_id_fkey
-        FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL,
+        FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT,
     CONSTRAINT operator_audit_log_inspected_by_fkey
-        FOREIGN KEY (inspected_by) REFERENCES users (id) ON DELETE SET NULL
+        FOREIGN KEY (inspected_by) REFERENCES users (id) ON DELETE RESTRICT
 );
 CREATE INDEX operator_audit_log_created_at_idx ON operator_audit_log (created_at DESC, id DESC);
 CREATE INDEX operator_audit_log_subject_user_idx ON operator_audit_log (subject_user_id, created_at)
@@ -1989,7 +2023,7 @@ CREATE TABLE admin_privilege_log (
         CHECK (actor_channel IN ('bootstrap', 'web_admin', 'unix_socket', 'erasure')),
     CONSTRAINT admin_privilege_log_reason_check CHECK (length(btrim(reason)) > 0),
     CONSTRAINT admin_privilege_log_actor_user_id_fkey
-        FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL
+        FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT
 );
 CREATE INDEX admin_privilege_log_created_at_idx ON admin_privilege_log (created_at DESC, id DESC);
 CREATE INDEX admin_privilege_log_target_user_idx ON admin_privilege_log (target_user_id, created_at);
@@ -2016,7 +2050,7 @@ CREATE TABLE privacy_destruction_log (
         CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
     CONSTRAINT privacy_destruction_log_reason_check CHECK (length(btrim(reason)) > 0),
     CONSTRAINT privacy_destruction_log_actor_user_id_fkey
-        FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE SET NULL
+        FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT
 );
 CREATE INDEX privacy_destruction_log_created_at_idx
     ON privacy_destruction_log (created_at DESC, id DESC);
@@ -2042,6 +2076,9 @@ CREATE TABLE user_consent_log (
 );
 CREATE INDEX user_consent_log_user_created_idx
     ON user_consent_log (user_id, created_at DESC, id DESC);
+CREATE TRIGGER user_consent_log_is_kept
+    BEFORE DELETE OR UPDATE ON user_consent_log
+    FOR EACH ROW EXECUTE FUNCTION user_consent_log_is_kept();
 
 INSERT INTO instance (id, bootstrapped) VALUES (1, FALSE);
 INSERT INTO organizations (id, name, is_system, default_workspace_id, settings, created_at,

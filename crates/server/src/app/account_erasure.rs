@@ -2,7 +2,10 @@
 //! the operator's word.
 
 use fvoci_model::{PrivacyDestructionChannel, PrivacyDestructionKind};
-use fvoci_store::{DeletionStanding, Erasing, ErasureAudit, ErasureEnd, ErasureStart, LeftFrom};
+use fvoci_store::{
+    DeletionStanding, Erasing, ErasureAudit, ErasureEnd, ErasureInitiator, ErasureStart, LeftFrom,
+    NewOperatorAudit,
+};
 
 use super::App;
 use crate::auth::now_millis;
@@ -49,18 +52,17 @@ impl App {
                 kind: PrivacyDestructionKind::AccountErasedGrace,
                 actor_channel: PrivacyDestructionChannel::Housekeeping,
                 actor_user_id: None,
-                reason: "scheduled account deletion grace period expired",
                 personal_space_destroyed: false,
             },
             Erasing::AtOnce => ErasureAudit {
                 kind: PrivacyDestructionKind::AccountErasedOperator,
                 actor_channel: PrivacyDestructionChannel::UnixSocket,
                 actor_user_id: None,
-                reason: "unix socket erase_account",
                 personal_space_destroyed: false,
             },
         };
-        self.erase_account_with_audit(user_id, erasing, audit).await
+        self.erase_account_with_audit(user_id, erasing, audit, None)
+            .await
     }
 
     async fn erase_account_with_audit(
@@ -68,12 +70,18 @@ impl App {
         user_id: &str,
         erasing: Erasing,
         mut audit: ErasureAudit<'_>,
+        operator_audit: Option<&NewOperatorAudit<'_>>,
     ) -> Result<Erasure, AppError> {
         #[expect(clippy::disallowed_methods, reason = "erasure spans user orgs")]
         let app = self.housekeeping();
+        let initiator = ErasureInitiator {
+            kind: audit.kind,
+            actor_channel: audit.actor_channel,
+            actor_user_id: audit.actor_user_id.map(str::to_owned),
+        };
         let begun = app
             .store()
-            .begin_account_erasure(user_id, now_millis(), erasing)
+            .begin_account_erasure_with_initiator(user_id, now_millis(), erasing, &initiator)
             .await
             .map_err(|error| AppError::from(error).context("beginning to erase an account"))?;
         let ended = match begun {
@@ -108,7 +116,7 @@ impl App {
         audit.personal_space_destroyed = personal_space_destroyed;
         let finished = app
             .store()
-            .finish_account_erasure_with_audit(user_id, now_millis(), audit)
+            .finish_account_erasure_with_audit(user_id, now_millis(), audit, operator_audit)
             .await
             .map_err(|error| AppError::from(error).context("ending the erasing of an account"))?;
         match finished {
@@ -123,22 +131,22 @@ impl App {
     }
 
     /// Erases `user_id` immediately on behalf of a web SaaS operator (`web_admin`),
-    /// recording `privacy_destruction_log` with `actor_user_id` and `reason`.
+    /// recording `privacy_destruction_log` (fixed zero-PII reason) and `operator_audit_log`
+    /// atomically in the finishing transaction.
     pub(crate) async fn erase_account_by_id_as_web_operator(
         &self,
         user_id: &str,
         actor_user_id: &str,
-        reason: &str,
+        operator_audit: &NewOperatorAudit<'_>,
     ) -> Result<(), AppError> {
         let audit = ErasureAudit {
             kind: PrivacyDestructionKind::AccountErasedOperator,
             actor_channel: PrivacyDestructionChannel::WebAdmin,
             actor_user_id: Some(actor_user_id),
-            reason,
             personal_space_destroyed: false,
         };
         match self
-            .erase_account_with_audit(user_id, Erasing::AtOnce, audit)
+            .erase_account_with_audit(user_id, Erasing::AtOnce, audit, Some(operator_audit))
             .await?
         {
             Erasure::Erased => Ok(()),
@@ -165,13 +173,28 @@ impl App {
     pub(crate) async fn erase_account_as_operator(
         &self,
         username: &str,
+        operator_audit: Option<&NewOperatorAudit<'_>>,
     ) -> (Option<String>, Result<(), AppError>) {
         let user_id = match self.store().account_id_by_username(username).await {
             Ok(Some(user_id)) => user_id,
             Ok(None) => return (None, Err(AppError::not_found("user"))),
             Err(error) => return (None, Err(error.into())),
         };
-        let erased = match self.erase_account(&user_id, Erasing::AtOnce).await {
+        let audit = ErasureAudit {
+            kind: PrivacyDestructionKind::AccountErasedOperator,
+            actor_channel: PrivacyDestructionChannel::UnixSocket,
+            actor_user_id: None,
+            personal_space_destroyed: false,
+        };
+        let bound_audit = operator_audit.map(|entry| {
+            let mut copy = entry.clone();
+            copy.subject_user_id = Some(user_id.as_str());
+            copy
+        });
+        let erased = match self
+            .erase_account_with_audit(&user_id, Erasing::AtOnce, audit, bound_audit.as_ref())
+            .await
+        {
             Ok(Erasure::Erased) => Ok(()),
             Ok(Erasure::NotThere) => Err(AppError::not_found("user")),
             Ok(Erasure::Refused(standing)) => Err(super::account_deletion::refused(&standing)),
@@ -258,7 +281,23 @@ impl App {
             }
         };
         for user_id in due {
-            match app.erase_account(&user_id, Erasing::AfterTheWait).await {
+            let outcome = match app.store().erasure_initiator(&user_id).await {
+                Ok(Some(origin))
+                    if origin.kind == PrivacyDestructionKind::AccountErasedOperator =>
+                {
+                    let audit = ErasureAudit {
+                        kind: origin.kind,
+                        actor_channel: origin.actor_channel,
+                        actor_user_id: origin.actor_user_id.as_deref(),
+                        personal_space_destroyed: false,
+                    };
+                    app.erase_account_with_audit(&user_id, Erasing::AtOnce, audit, None)
+                        .await
+                }
+                Ok(_) => app.erase_account(&user_id, Erasing::AfterTheWait).await,
+                Err(error) => Err(error.into()),
+            };
+            match outcome {
                 Ok(Erasure::Erased | Erasure::NotThere | Erasure::Waits) => {}
                 Ok(Erasure::Refused(standing)) => {
                     let organizations: Vec<&str> = standing

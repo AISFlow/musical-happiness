@@ -191,12 +191,35 @@ impl App {
     ///
     /// Returns a not-found error if no user has that name.
     pub async fn make_admin_by_username(&self, username: &str) -> Result<User, AppError> {
+        self.make_admin_by_username_with_audit(username, None).await
+    }
+
+    /// As [`App::make_admin_by_username`], optionally committing `operator_audit` (bound
+    /// to the target `user.id`) in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::make_admin_by_username`].
+    pub(crate) async fn make_admin_by_username_with_audit(
+        &self,
+        username: &str,
+        operator_audit: Option<&fvoci_store::NewOperatorAudit<'_>>,
+    ) -> Result<User, AppError> {
         let user = self
             .store()
             .get_user_by_username(username)
             .await
             .or_missing("user")?;
-        match self.store().make_admin_by_operator(&user.id).await? {
+        let bound_audit = operator_audit.map(|entry| {
+            let mut copy = entry.clone();
+            copy.subject_user_id = Some(user.id.as_str());
+            copy
+        });
+        match self
+            .store()
+            .make_admin_by_operator_with_audit(&user.id, bound_audit.as_ref())
+            .await?
+        {
             AdminChange::Done(user) => Ok(*user),
             AdminChange::NoSuchUser => Err(AppError::not_found("user")),
             change @ (AdminChange::NotAnAdministrator | AdminChange::LastAdmin) => {

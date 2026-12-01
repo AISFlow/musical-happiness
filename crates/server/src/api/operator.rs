@@ -343,6 +343,10 @@ async fn handle_operator_release_sso(
 ///
 /// Returns one page of `operator_audit_log` (newest first, 2-year retention under PIPA
 /// Safety Measures Article 8), optionally narrowed to uninspected entries.
+///
+/// Reading this register intentionally does not insert an `operator_audit_log` row, so
+/// inspecting uninspected entries during monthly review does not generate infinite
+/// self-referential uninspected rows.
 #[utoipa::path(
     get,
     path = "/operator/registers/audit",
@@ -408,7 +412,8 @@ async fn handle_operator_inspect_audit(
 /// List administrator privilege register entries
 ///
 /// Returns one page of `admin_privilege_log` (newest first, 3-year retention under PIPA
-/// Safety Measures Article 5).
+/// Safety Measures Article 5) and records `list_privilege_register` in
+/// `operator_audit_log` before returning data.
 #[utoipa::path(
     get,
     path = "/operator/registers/privileges",
@@ -420,15 +425,27 @@ async fn handle_operator_inspect_audit(
 async fn handle_operator_list_privileges(
     State(app): State<App>,
     RequiredSession(session): RequiredSession,
+    client: Option<Extension<ClientAddress>>,
+    headers: HeaderMap,
     QueryParams(query): QueryParams<RegisterListQuery>,
 ) -> ApiResult {
     app.require_operator_step_up(&session).await?;
     let limit = parse_limit(&query.limit)?;
+    let ip = client_ip_text(client);
+    let ua = user_agent(&headers);
+    let ctx = OperatorContext {
+        actor_user_id: &session.user_id,
+        client_ip: &ip,
+        user_agent: &ua,
+    };
     let page = app
-        .operator_list_privileges(OperatorRegisterQuery {
-            limit,
-            before: parse_before(&query.before),
-        })
+        .operator_list_privileges(
+            &ctx,
+            OperatorRegisterQuery {
+                limit,
+                before: parse_before(&query.before),
+            },
+        )
         .await?;
     Ok(json_response(&page))
 }

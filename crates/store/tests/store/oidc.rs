@@ -920,6 +920,7 @@ async fn a_first_sign_in_makes_no_second_account_and_removes_no_registration_of_
         terms_version: None,
         privacy_version: None,
         consented_at: None,
+        age_confirmed: false,
     };
     test.scoped(Tenant::Unset)
         .create_signup(&waiting, None, now)

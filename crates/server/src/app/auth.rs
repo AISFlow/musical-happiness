@@ -596,12 +596,8 @@ impl App {
         username: &str,
         password: &str,
     ) -> Result<(), AppError> {
-        let set = self
-            .store()
-            .reset_user_password(username, &self.hash(password).await?)
-            .await?;
-        self.ws().close(set.ended.into_scope());
-        Ok(())
+        self.reset_user_password_with_audit(username, password, None)
+            .await
     }
 
     /// Changes a user's password after checking the old one, and ends the user's other

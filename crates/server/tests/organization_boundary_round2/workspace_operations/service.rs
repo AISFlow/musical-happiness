@@ -372,7 +372,7 @@ async fn operator_compliance(case: &mut Case, server: &TestServer) {
         &[],
         &json!({
             "upToId": newest_audit_id,
-            "reason": "parity monthly inspection"
+            "note": "parity monthly inspection"
         }),
     )
     .await;

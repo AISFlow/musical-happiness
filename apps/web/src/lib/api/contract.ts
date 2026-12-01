@@ -869,6 +869,10 @@ export interface paths {
          * List operator audit register entries
          * @description Returns one page of `operator_audit_log` (newest first, 2-year retention under PIPA
          *     Safety Measures Article 8), optionally narrowed to uninspected entries.
+         *
+         *     Reading this register intentionally does not insert an `operator_audit_log` row, so
+         *     inspecting uninspected entries during monthly review does not generate infinite
+         *     self-referential uninspected rows.
          */
         get: operations["operatorListAuditRegister"];
         put?: never;
@@ -932,7 +936,8 @@ export interface paths {
         /**
          * List administrator privilege register entries
          * @description Returns one page of `admin_privilege_log` (newest first, 3-year retention under PIPA
-         *     Safety Measures Article 5).
+         *     Safety Measures Article 5) and records `list_privilege_register` in
+         *     `operator_audit_log` before returning data.
          */
         get: operations["operatorListPrivilegeRegister"];
         put?: never;
@@ -4511,7 +4516,7 @@ export interface paths {
          *     than 255 characters, is offered under its `fileId`. The answer honours `Range` with one
          *     range, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the
          *     full file). It carries a strong `ETag` derived from the stored version and a
-         *     `Last-Modified` from when the file was created, and may be cached by the browser of who
+         *     `Last-Modified` from when the current version was written, and may be cached by the browser of who
          *     asked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request
          *     whose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before
          *     `Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.

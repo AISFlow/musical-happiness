@@ -345,6 +345,7 @@ impl Store {
                 .push(" AND o.deleted_at IS NULL")
                 .push(" AND u.deleted_at IS NULL")
                 .push(" AND u.erased_at IS NULL")
+                .push(" AND u.processing_suspended_at IS NULL")
                 .push_bind(" AND COALESCE(us.notify_due, ", true)
                 .push_bind(") = ", true)
                 .push(&scope.same_organization(&[("ca", "b"), ("b", "c"), ("c", "w"), ("wm", "w")]))

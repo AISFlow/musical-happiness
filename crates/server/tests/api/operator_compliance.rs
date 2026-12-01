@@ -5,11 +5,19 @@
 //!   while preserving data subject rights (`getMe`, `getMyPersonalData`, `reconsent`, `deletion`, `logout`)
 //! - Instance policy versions, consent capture on signup/invite/re-consent, and PII-free destruction ledger.
 
-use fvoci_model::{ContainerVisibility, IssuedApiToken, UserWorkspace};
-use reqwest::StatusCode;
+use fvoci_model::{ContainerVisibility, InstanceRole, IssuedApiToken, UserWorkspace};
+use fvoci_store::{Erasing, ErasureInitiator, SignupLookup};
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::common::{Client, PASSWORD, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::email_verification::{
+    SIGNUP_PASSWORD, complete_elsewhere, link_token, registration, verifying,
+};
+use crate::fake_oidc::FakeProvider;
+use crate::fake_smtp::FakeSmtp;
+use crate::notifications::{OWNER, board_with_owner, card_with, give, mentioning};
+use crate::oidc::{org_of, server_for, set_provider};
 
 /// Confirms the session's password (`POST /users/me/password/confirm`) and returns a
 /// client carrying the rotated session token.
@@ -184,7 +192,7 @@ async fn operator_and_self_packages_never_leak_personal_space_or_customer_conten
     let inspected: Value = operator
         .post(
             "/operator/registers/audit/inspect",
-            &json!({"upToId": newest_id, "reason": "Monthly inspection sign-off"}),
+            &json!({"upToId": newest_id, "note": "Monthly inspection sign-off"}),
         )
         .await
         .ok_json();
@@ -192,6 +200,24 @@ async fn operator_and_self_packages_never_leak_personal_space_or_customer_conten
         inspected["inspectedCount"].as_u64().unwrap_or(0) >= 2,
         "at least search + package inspected: {inspected}"
     );
+    let after_inspect: Value = operator.get("/operator/registers/audit").await.ok_json();
+    assert!(
+        after_inspect["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .any(|e| e["action"] == "inspect_audit_log"
+                && e["reason"] == "Monthly inspection sign-off"),
+        "custom inspection note must be stored on inspect_audit_log entry: {after_inspect}"
+    );
+    // Unknown field ("reason") on inspect request must be rejected with 400 (deny_unknown_fields).
+    operator
+        .post(
+            "/operator/registers/audit/inspect",
+            &json!({"upToId": newest_id, "reason": "wrong field name"}),
+        )
+        .await
+        .check_bad_request();
     ts.teardown().await;
 }
 
@@ -387,10 +413,27 @@ async fn policy_versions_enforce_consent_and_record_history() {
     assert_eq!(reconsented["privacyVersion"], json!("2026-06"));
     let pkg2: Value = ts.client2.get("/users/me/personal-data").await.ok_json();
     assert_eq!(pkg2["consents"][0]["source"], json!("reconsent"));
+    let consent_count_before = pkg2["consents"].as_array().expect("consents").len();
+
+    // Idempotent re-consent with the exact same active versions must not append a duplicate row.
+    ts.client2
+        .post(
+            "/users/me/consent",
+            &json!({"acceptedTerms": true, "acceptedPrivacy": true, "confirmedAge": true}),
+        )
+        .await
+        .check_ok();
+    let pkg2_again: Value = ts.client2.get("/users/me/personal-data").await.ok_json();
+    assert_eq!(
+        pkg2_again["consents"].as_array().expect("consents").len(),
+        consent_count_before,
+        "identical re-consent must be idempotent without duplicating user_consent_log rows"
+    );
     ts.teardown().await;
 }
 
-/// Operator verify-email, immediate erasure, privilege register, and PII-free destruction register.
+/// Operator verify-email, immediate erasure, privilege register (audited), and PII-free
+/// destruction register (never copies free-form operator reason containing PII).
 #[tokio::test]
 async fn operator_verify_email_and_erasure_write_statutory_registers() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -404,10 +447,11 @@ async fn operator_verify_email_and_erasure_write_statutory_registers() {
         )
         .await
         .check_no_content();
+    let reason_with_pii = "PIPA Art 36 erasure for victim.secret@example.org per ticket #42";
     operator
         .post(
             &format!("/operator/users/{user2_id}/erase"),
-            &json!({"reason": "PIPA Art 36 immediate erasure"}),
+            &json!({"reason": reason_with_pii}),
         )
         .await
         .check_no_content();
@@ -417,20 +461,28 @@ async fn operator_verify_email_and_erasure_write_statutory_registers() {
         .await
         .ok_json();
     let dest_text = destructions.to_string();
-    assert!(
-        !dest_text.contains("user2") && !dest_text.contains("user2@sample.com"),
-        "destruction register must contain zero PII: {dest_text}"
-    );
+    for forbidden in [
+        "user2",
+        "user2@sample.com",
+        "victim.secret@example.org",
+        "ticket #42",
+    ] {
+        assert!(
+            !dest_text.contains(forbidden),
+            "destruction register leaked {forbidden:?}: {dest_text}"
+        );
+    }
     let entries = destructions["entries"].as_array().expect("entries");
     assert!(
         entries.iter().any(|e| {
             e["kind"] == "account_erased_operator"
                 && e["actorChannel"] == "web_admin"
+                && e["reason"] == "operator_erasure"
                 && e["subjectRef"]
                     .as_str()
                     .is_some_and(|s| s.starts_with("sha256:"))
         }),
-        "expected operator erasure entry: {destructions}"
+        "expected operator erasure entry with fixed canonical reason: {destructions}"
     );
 
     let privileges: Value = operator
@@ -443,6 +495,22 @@ async fn operator_verify_email_and_erasure_write_statutory_registers() {
             .iter()
             .any(|e| e["actorChannel"] == "bootstrap" && e["granted"] == json!(true)),
         "expected bootstrap privilege grant: {privileges}"
+    );
+
+    // Operator audit log keeps the free-form justification AND records list_privilege_register.
+    let audit: Value = operator.get("/operator/registers/audit").await.ok_json();
+    let audit_entries = audit["entries"].as_array().expect("audit entries");
+    assert!(
+        audit_entries
+            .iter()
+            .any(|e| e["action"] == "erase_account" && e["reason"] == reason_with_pii),
+        "operator_audit_log keeps operator justification: {audit}"
+    );
+    assert!(
+        audit_entries
+            .iter()
+            .any(|e| e["action"] == "list_privilege_register" && e["outcome"] == "succeeded"),
+        "GET /operator/registers/privileges must write list_privilege_register audit: {audit}"
     );
     ts.teardown().await;
 }
@@ -521,4 +589,403 @@ async fn unix_socket_and_release_sso_write_statutory_audit_registers() {
         "unix socket admin privilege grant logged: {privs}"
     );
     ts.teardown().await;
+}
+
+/// Suspending the sole active unsuspended instance administrator is refused with
+/// `409 Conflict` (`reason = "last_admin"`) and audited as `refused`; once a second active
+/// unsuspended administrator exists, suspending one succeeds while suspending the last
+/// remaining unsuspended administrator is still refused.
+#[tokio::test]
+async fn sole_instance_admin_suspension_refused_until_second_active_admin_exists() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let admin1_id = ts.client.me().await.id;
+    let user2_id = ts.client2.me().await.id;
+    let operator1 = confirm_password(&ts, &ts.client).await;
+
+    let self_suspend = operator1
+        .post(
+            &format!("/operator/users/{admin1_id}/suspension"),
+            &json!({"suspended": true, "reason": "Attempt sole admin lockout"}),
+        )
+        .await;
+    self_suspend.check_status(StatusCode::CONFLICT);
+    assert_eq!(self_suspend.error_reason(), "last_admin");
+
+    let audit: Value = operator1.get("/operator/registers/audit").await.ok_json();
+    assert!(
+        audit["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .any(|e| e["action"] == "suspend_processing"
+                && e["outcome"] == "refused"
+                && e["subjectUserId"] == json!(admin1_id)),
+        "refused sole-admin suspension must be audited: {audit}"
+    );
+
+    // Promote user2 to instance administrator.
+    ts.app
+        .store()
+        .set_user_admin_with_audit(
+            &user2_id,
+            InstanceRole::Administrator,
+            &admin1_id,
+            "add backup admin",
+            "127.0.0.1",
+        )
+        .await
+        .expect("promote user2");
+
+    // Suspending user2 succeeds because admin1 remains active and unsuspended.
+    operator1
+        .post(
+            &format!("/operator/users/{user2_id}/suspension"),
+            &json!({"suspended": true, "reason": "Suspend backup admin"}),
+        )
+        .await
+        .check_ok();
+
+    // While user2 is suspended, admin1 is again the last active unsuspended admin.
+    let still_last = operator1
+        .post(
+            &format!("/operator/users/{admin1_id}/suspension"),
+            &json!({"suspended": true, "reason": "Still sole active admin"}),
+        )
+        .await;
+    still_last.check_status(StatusCode::CONFLICT);
+    assert_eq!(still_last.error_reason(), "last_admin");
+
+    // Resume user2; now user2 can suspend admin1 cleanly.
+    operator1
+        .post(
+            &format!("/operator/users/{user2_id}/suspension"),
+            &json!({"suspended": false, "reason": "Resume backup admin"}),
+        )
+        .await
+        .check_ok();
+    let user2_fresh = ts.login("user2", PASSWORD).await;
+    let operator2 = confirm_password(&ts, &user2_fresh).await;
+    operator2
+        .post(
+            &format!("/operator/users/{admin1_id}/suspension"),
+            &json!({"suspended": true, "reason": "Suspend admin1 while admin2 active"}),
+        )
+        .await
+        .check_ok();
+    ts.teardown().await;
+}
+
+/// Processing suspension (PIPA Article 37) blocks authenticated `POST /auth/oidc/start`
+/// account linking with `403 processing_suspended` and suppresses background notification
+/// delivery/auto-watch while suspended.
+#[tokio::test]
+async fn suspended_user_blocked_on_oidc_start_and_notifications() {
+    let fake = FakeProvider::start().await;
+    let ts = server_for(&fake).await;
+    let org_id = org_of(&ts).await;
+    set_provider(&ts, &org_id, &fake).await;
+    let user2_id = ts.client2.me().await.id;
+
+    let board = board_with_owner(&ts, ContainerVisibility::Open).await;
+    give(&ts, &board.id, &user2_id, "editor").await;
+
+    let operator = confirm_password(&ts, &ts.client).await;
+    operator
+        .post(
+            &format!("/operator/users/{user2_id}/suspension"),
+            &json!({"suspended": true, "reason": "PIPA Art 37 suspension"}),
+        )
+        .await
+        .check_ok();
+
+    // Suspended user logs in to get a fresh session cookie and attempts OIDC link start.
+    let login = ts
+        .anonymous()
+        .post(
+            "/login",
+            &json!({"username": "user2", "password": PASSWORD}),
+        )
+        .await;
+    login.check_no_content();
+    let cookie = login.session_cookie().expect("session cookie");
+    let oidc_start = Client::send(
+        ts.anonymous()
+            .request(Method::POST, &format!("/auth/oidc/start?org={org_id}"))
+            .header("Cookie", format!("fvoci_session={cookie}"))
+            .json(&json!({"linkPassword": PASSWORD})),
+    )
+    .await;
+    oidc_start.check_forbidden();
+    assert_eq!(oidc_start.error_reason(), "processing_suspended");
+
+    // While user2 is suspended, user1 mentions and assigns user2 on a card, and notifications tend.
+    let card = card_with(&operator, &board.id, &mentioning(&[&user2_id])).await;
+    operator
+        .patch(
+            &format!("{TEST_WS}/cards/{}", card.id),
+            &json!({"updatedProperties": { OWNER: user2_id }}),
+        )
+        .await
+        .check_ok();
+    fvoci_server::app::tend_notifications(&ts.app).await;
+
+    // Resume user2 and verify zero notifications were queued/delivered during suspension.
+    operator
+        .post(
+            &format!("/operator/users/{user2_id}/suspension"),
+            &json!({"suspended": false, "reason": "Lift suspension"}),
+        )
+        .await
+        .check_ok();
+    let resumed = ts.login("user2", PASSWORD).await;
+    let notifs: Vec<Value> = resumed.get("/notifications").await.ok_json();
+    assert!(
+        notifs.is_empty(),
+        "suspended user must not receive notifications while suspended: {notifs:?}"
+    );
+    ts.teardown().await;
+    fake.stop();
+}
+
+/// Pending email-verification signup persists `age_confirmed` explicitly so signing up with
+/// `acceptedTerms: true, confirmedAge: false` (when age confirmation is optional) preserves
+/// `ageConfirmedAt == None` and `user_consent_log.age_confirmed == false` after confirmation.
+#[tokio::test]
+async fn email_verification_signup_preserves_false_age_confirmed() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = verifying(&smtp).await;
+
+    let mut req = registration("age_opt_user", "en");
+    req["acceptedTerms"] = json!(true);
+    req["acceptedPrivacy"] = json!(true);
+    req["confirmedAge"] = json!(false);
+    th.anonymous()
+        .post("/register", &req)
+        .await
+        .check_status(StatusCode::ACCEPTED);
+
+    let token = link_token(&smtp.received(1).await[0]);
+    let confirmed = complete_elsewhere(&th, &token, SIGNUP_PASSWORD).await;
+    confirmed.check_ok();
+    let client = th.client_with_token(&confirmed.session_cookie().expect("session"));
+
+    let me: Value = client.get("/users/me").await.ok_json();
+    assert!(me["termsAcceptedAt"].is_i64(), "terms recorded: {me}");
+    assert!(me["privacyAcceptedAt"].is_i64(), "privacy recorded: {me}");
+    assert!(
+        me.get("ageConfirmedAt").is_none(),
+        "ageConfirmedAt must NOT be fabricated when confirmedAge=false: {me}"
+    );
+
+    let pkg: Value = client.get("/users/me/personal-data").await.ok_json();
+    assert_eq!(
+        pkg["consents"][0]["ageConfirmed"],
+        json!(false),
+        "user_consent_log.age_confirmed must be false: {pkg}"
+    );
+    th.teardown().await;
+    smtp.stop().await;
+}
+
+/// If the server crashes after `begin_account_erasure_with_initiator` for an operator
+/// erasure, housekeeping recovery (`App::erase_due_accounts`) preserves the persisted
+/// operator kind, channel, actor, and canonical reason in `privacy_destruction_log`.
+#[tokio::test]
+async fn operator_erasure_crash_recovery_preserves_initiator_in_destruction_register() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let admin_id = ts.client.me().await.id;
+    let user2_id = ts.client2.me().await.id;
+    let now = fvoci_server::auth::now_millis();
+
+    let initiator = ErasureInitiator::operator_web(&admin_id);
+    ts.app
+        .store()
+        .system()
+        .begin_account_erasure_with_initiator(&user2_id, now, Erasing::AtOnce, &initiator)
+        .await
+        .expect("begin erasure persisted initiator");
+
+    // Simulate process restart + housekeeping recovery without in-memory operator context.
+    ts.app.erase_due_accounts().await;
+
+    let operator = confirm_password(&ts, &ts.client).await;
+    let destructions: Value = operator
+        .get("/operator/registers/destructions")
+        .await
+        .ok_json();
+    let entries = destructions["entries"].as_array().expect("entries");
+    assert!(
+        entries.iter().any(|e| {
+            e["kind"] == "account_erased_operator"
+                && e["actorChannel"] == "web_admin"
+                && e["actorUserId"] == json!(admin_id)
+                && e["reason"] == "operator_erasure"
+        }),
+        "crash recovery must preserve operator erasure initiator: {destructions}"
+    );
+    ts.teardown().await;
+}
+
+async fn bootstrap_verifying_operator_with_invite(
+    th: &TestServer,
+    smtp: &FakeSmtp,
+) -> (Client, String) {
+    th.anonymous()
+        .post("/register", &registration("op_ada", "en"))
+        .await
+        .check_status(StatusCode::ACCEPTED);
+    let ada_token = link_token(&smtp.received(1).await[0]);
+    let ada_confirmed = complete_elsewhere(th, &ada_token, SIGNUP_PASSWORD).await;
+    ada_confirmed.check_ok();
+    let ada = th.client_with_token(&ada_confirmed.session_cookie().expect("ada session"));
+    let ws_id = ada_confirmed.value()["workspaceId"]
+        .as_str()
+        .expect("workspaceId")
+        .to_owned();
+    let invite: fvoci_model::Invitation = ada
+        .post(
+            &format!("/w/{ws_id}/invitations"),
+            &json!({"role": "member"}),
+        )
+        .await
+        .created_json();
+    let step_up = ada
+        .post(
+            "/users/me/password/confirm",
+            &json!({"password": SIGNUP_PASSWORD}),
+        )
+        .await;
+    step_up.check_no_content();
+    let operator = th.client_with_token(&step_up.session_cookie().expect("rotated cookie"));
+    (operator, invite.token.expect("invite token"))
+}
+
+async fn accept_pending_invite(
+    th: &TestServer,
+    smtp: &FakeSmtp,
+    invite_token: &str,
+    username: &str,
+    email: &str,
+    expected_mail_count: usize,
+) -> fvoci_store::Signup {
+    th.anonymous()
+        .post(
+            "/invitations/accept",
+            &json!({
+                "token": invite_token,
+                "account": {
+                    "username": username,
+                    "email": email,
+                    "password": SIGNUP_PASSWORD,
+                }
+            }),
+        )
+        .await
+        .check_status(StatusCode::ACCEPTED);
+    smtp.received(expected_mail_count).await;
+    let now = fvoci_server::auth::now_millis();
+    th.app
+        .store()
+        .live_signup(SignupLookup::Username(username), now)
+        .await
+        .expect("lookup pending signup")
+        .expect("pending signup exists")
+}
+
+/// `POST /operator/users/{id}/verify-email` binds pending signup confirmation directly to
+/// exact `signup_id` (preventing username-reuse hijack when a signup is replaced under a
+/// different ID) and records the newly created account's `user_id` in `operator_audit_log`.
+#[tokio::test]
+async fn operator_verify_email_binds_pending_signup_by_exact_id() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = verifying(&smtp).await;
+    let (operator, invite_token) = bootstrap_verifying_operator_with_invite(&th, &smtp).await;
+
+    let signup_a = accept_pending_invite(
+        &th,
+        &smtp,
+        &invite_token,
+        "bob_pending",
+        "bob1@example.test",
+        2,
+    )
+    .await;
+    // Expire signup_a and let a new registrant take the username under a different signup ID.
+    th.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE signups SET expires_at = {} WHERE id = '{}'",
+            fvoci_store::testing::time_sql(1),
+            signup_a.id
+        ))
+        .await
+        .expect("expire signup a");
+    let signup_b = accept_pending_invite(
+        &th,
+        &smtp,
+        &invite_token,
+        "bob_pending",
+        "bob2@example.test",
+        3,
+    )
+    .await;
+    assert_ne!(signup_a.id, signup_b.id, "replaced signup gets a new ID");
+    let now = fvoci_server::auth::now_millis();
+
+    // Confirming with stale signup_a.id MUST return 404 and leave signup_b unconfirmed.
+    operator
+        .post(
+            &format!("/operator/users/{}/verify-email", signup_a.id),
+            &json!({"reason": "Confirm stale signup ID"}),
+        )
+        .await
+        .check_not_found();
+    assert!(
+        th.app
+            .store()
+            .live_signup(SignupLookup::Username("bob_pending"), now)
+            .await
+            .expect("lookup b still waiting")
+            .is_some_and(|s| s.id == signup_b.id),
+        "signup_b must remain untouched when stale signup_a.id is requested"
+    );
+    assert!(
+        th.app
+            .store()
+            .get_user_by_username("bob_pending")
+            .await
+            .is_err_and(|e| e.is_not_found()),
+        "no user created from stale signup ID"
+    );
+
+    // Confirming with exact signup_b.id succeeds and records the created user_id in audit log.
+    operator
+        .post(
+            &format!("/operator/users/{}/verify-email", signup_b.id),
+            &json!({"reason": "Confirm exact pending signup"}),
+        )
+        .await
+        .check_no_content();
+    let created_user = th
+        .app
+        .store()
+        .get_user_by_username("bob_pending")
+        .await
+        .expect("bob_pending created");
+    assert_eq!(created_user.email, "bob2@example.test");
+
+    let audit: Value = operator.get("/operator/registers/audit").await.ok_json();
+    assert!(
+        audit["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .any(|e| e["action"] == "verify_email"
+                && e["outcome"] == "succeeded"
+                && e["subjectUserId"] == json!(created_user.id)),
+        "operator_audit_log must bind subjectUserId to created account ID: {audit}"
+    );
+    th.teardown().await;
+    smtp.stop().await;
 }

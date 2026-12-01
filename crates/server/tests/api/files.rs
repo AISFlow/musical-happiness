@@ -1429,3 +1429,122 @@ async fn download_new_file_version_changes_etag_and_serves_new_bytes() {
     hist.check_status(StatusCode::NOT_MODIFIED);
     ts.teardown().await;
 }
+
+/// Uploading a new file version (in a later second) updates `Last-Modified` so that
+/// `If-Modified-Since: <v1>` returns `200 OK` with v2 bytes and `Range` + `If-Range: <v1>`
+/// returns `200 OK` with the full v2 payload (never `206` with stale assumptions).
+/// Restoring an older version also advances `Last-Modified`.
+#[tokio::test]
+async fn download_new_file_version_updates_last_modified_and_if_range() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let file_id = uploaded_id(&upload(&ts.client, &board.id, "doc.txt", b"v1 content").await);
+    let url = format!("{TEST_WS}/containers/{}/files/{file_id}", board.id);
+
+    let v1 = ts.client.get(&url).await;
+    v1.check_ok();
+    assert_eq!(v1.body, b"v1 content");
+    let lm_v1 = v1.header("last-modified");
+    assert!(!lm_v1.is_empty(), "v1 has Last-Modified");
+
+    // Advance past HTTP-date 1-second granularity before recording v2.
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+
+    let candidate = uploaded_id(
+        &upload(
+            &ts.client,
+            &board.id,
+            "doc.txt",
+            b"v2 updated bytes payload",
+        )
+        .await,
+    );
+    ts.client
+        .post(
+            &format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id),
+            &json!({"baseVersion": 1, "fileId": candidate}),
+        )
+        .await
+        .check_created();
+
+    let v2 = ts.client.get(&url).await;
+    v2.check_ok();
+    assert_eq!(v2.body, b"v2 updated bytes payload");
+    let lm_v2 = v2.header("last-modified");
+    assert_ne!(
+        lm_v2, lm_v1,
+        "uploading v2 in a later second must update Last-Modified"
+    );
+
+    let ims_v1 = Client::send(
+        ts.client
+            .request(Method::GET, &url)
+            .header("If-Modified-Since", &lm_v1),
+    )
+    .await;
+    ims_v1.check_ok();
+    assert_eq!(
+        ims_v1.body, b"v2 updated bytes payload",
+        "If-Modified-Since: <v1> must serve 200 OK with v2 bytes"
+    );
+
+    let if_range_v1 = Client::send(
+        ts.client
+            .request(Method::GET, &url)
+            .header("Range", "bytes=0-3")
+            .header("If-Range", &lm_v1),
+    )
+    .await;
+    if_range_v1.check_ok();
+    assert_eq!(
+        if_range_v1.body, b"v2 updated bytes payload",
+        "Range + stale If-Range: <v1> must return full 200 OK v2 bytes, never 206"
+    );
+
+    let if_range_v2 = Client::send(
+        ts.client
+            .request(Method::GET, &url)
+            .header("Range", "bytes=0-3")
+            .header("If-Range", &lm_v2),
+    )
+    .await;
+    if_range_v2.check_status(StatusCode::PARTIAL_CONTENT);
+    assert_eq!(if_range_v2.body, b"v2 u");
+
+    let ims_v2 = Client::send(
+        ts.client
+            .request(Method::GET, &url)
+            .header("If-Modified-Since", &lm_v2),
+    )
+    .await;
+    ims_v2.check_status(StatusCode::NOT_MODIFIED);
+
+    // Restoring v1 in a later second also advances Last-Modified.
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+    ts.client
+        .post(
+            &format!(
+                "{TEST_WS}/containers/{}/files/{file_id}/versions/1/restore",
+                board.id
+            ),
+            &json!({"baseVersion": 2}),
+        )
+        .await
+        .check_ok();
+    let v3 = Client::send(
+        ts.client
+            .request(Method::GET, &url)
+            .header("If-Modified-Since", &lm_v2),
+    )
+    .await;
+    v3.check_ok();
+    assert_eq!(v3.body, b"v1 content");
+    assert_ne!(
+        v3.header("last-modified"),
+        lm_v2,
+        "restoring v1 in a later second must advance Last-Modified"
+    );
+    ts.teardown().await;
+}

@@ -103,7 +103,7 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
 /// than 255 characters, is offered under its `fileId`. The answer honours `Range` with one
 /// range, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the
 /// full file). It carries a strong `ETag` derived from the stored version and a
-/// `Last-Modified` from when the file was created, and may be cached by the browser of who
+/// `Last-Modified` from when the current version was written, and may be cached by the browser of who
 /// asked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request
 /// whose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before
 /// `Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.
@@ -152,7 +152,8 @@ pub(super) async fn serve_container_file(
     let Some(record) = app.file_record(container_id, file_id).await? else {
         return Err(AppError::not_found(FILE));
     };
-    serve_stored(app, &record, &record.path, record.created_at, headers).await
+    let modified_at = record.updated_at.unwrap_or(record.created_at);
+    serve_stored(app, &record, &record.path, modified_at, headers).await
 }
 
 /// Answers with the bytes stored at `path`, as the file `record`: its newest version, or

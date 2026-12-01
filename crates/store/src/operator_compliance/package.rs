@@ -13,6 +13,10 @@ use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 use crate::person_names;
 
+/// Upper bound on rows fetched per collection in [`PersonalDataPackage`] so one export
+/// never triggers unbounded memory growth.
+const PACKAGE_SECTION_LIMIT: i64 = 1_000;
+
 pub(super) async fn read_package(
     scope: &mut Scope<'_>,
     user_id: &str,
@@ -79,8 +83,10 @@ async fn read_identities(
 ) -> Result<Vec<PersonalDataIdentity>, StoreError> {
     let mut sql = scope
         .sql("SELECT issuer, subject, email, created_at FROM user_identities WHERE user_id = ");
-    sql.bind(Id(user_id))
-        .push(" ORDER BY created_at ASC, issuer ASC, subject ASC");
+    sql.bind(Id(user_id)).push_bind(
+        " ORDER BY created_at ASC, issuer ASC, subject ASC LIMIT ",
+        PACKAGE_SECTION_LIMIT,
+    );
     scope
         .fetch_all(sql)
         .await?
@@ -107,7 +113,10 @@ async fn read_sessions(
     );
     sql.bind(Id(user_id))
         .push_bind(" AND expires_at > ", Time(now))
-        .push(" ORDER BY created_at DESC, id DESC");
+        .push_bind(
+            " ORDER BY created_at DESC, id DESC LIMIT ",
+            PACKAGE_SECTION_LIMIT,
+        );
     scope
         .fetch_all(sql)
         .await?
@@ -135,8 +144,10 @@ async fn read_api_tokens(
         "SELECT id, name, token_prefix, scope, created_at, last_used_at, expires_at, revoked_at \
          FROM api_tokens WHERE user_id = ",
     );
-    sql.bind(Id(user_id))
-        .push(" ORDER BY created_at DESC, id DESC");
+    sql.bind(Id(user_id)).push_bind(
+        " ORDER BY created_at DESC, id DESC LIMIT ",
+        PACKAGE_SECTION_LIMIT,
+    );
     scope
         .fetch_all(sql)
         .await?
@@ -171,8 +182,10 @@ async fn read_consents(
         "SELECT id, terms_version, privacy_version, age_confirmed, source, created_at \
          FROM user_consent_log WHERE user_id = ",
     );
-    sql.bind(Id(user_id))
-        .push(" ORDER BY created_at DESC, id DESC");
+    sql.bind(Id(user_id)).push_bind(
+        " ORDER BY created_at DESC, id DESC LIMIT ",
+        PACKAGE_SECTION_LIMIT,
+    );
     scope
         .fetch_all(sql)
         .await?
@@ -209,7 +222,10 @@ async fn read_shared_organizations(
     );
     sql.bind(Id(user_id))
         .push_bind(" AND o.kind = 'shared' AND o.is_system = ", false)
-        .push(" AND o.deleted_at IS NULL ORDER BY om.created_at ASC, o.id ASC");
+        .push_bind(
+            " AND o.deleted_at IS NULL ORDER BY om.created_at ASC, o.id ASC LIMIT ",
+            PACKAGE_SECTION_LIMIT,
+        );
     scope
         .fetch_all(sql)
         .await?
@@ -246,9 +262,10 @@ async fn read_shared_workspaces(
     sql.bind(Id(user_id))
         .push(&scope.same_organization(&[("wm", "w")]))
         .push_bind(" AND o.kind = 'shared' AND o.is_system = ", false)
-        .push(
+        .push_bind(
             " AND o.deleted_at IS NULL AND w.deleted_at IS NULL \
-               ORDER BY wm.created_at ASC, w.id ASC",
+               ORDER BY wm.created_at ASC, w.id ASC LIMIT ",
+            PACKAGE_SECTION_LIMIT,
         );
     scope
         .fetch_all(sql)

@@ -410,7 +410,7 @@ impl FromStr for PrivacyDestructionChannel {
 
 /// Request to record re-consent to the currently active terms of service and privacy policy.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReconsentRequest {
     /// Whether the user agrees to the currently active terms of service.
     pub accepted_terms: bool,
@@ -620,7 +620,7 @@ pub struct OperatorPolicies {
 
 /// Request to update active instance-level policy versions.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct OperatorPoliciesRequest {
     /// New terms of service version tag (max 64 chars; empty clears it).
     pub terms_version: String,
@@ -659,7 +659,7 @@ pub struct OperatorOverview {
 
 /// Request carrying a mandatory operator reason (1-500 chars after trimming).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct OperatorReasonRequest {
     /// Mandatory operator reason recorded in `operator_audit_log` (1-500 chars).
     pub reason: String,
@@ -667,7 +667,7 @@ pub struct OperatorReasonRequest {
 
 /// Request to search data subject accounts via `POST /api/v1/operator/users/search`.
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct OperatorUserSearchRequest {
     /// Account identifier, username, email address, or display name substring (1-254 chars).
     pub query: String,
@@ -748,7 +748,7 @@ pub struct OperatorUserSearchResponse {
 
 /// Request to suspend or resume personal data processing for an account (PIPA Article 37).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct OperatorSuspensionRequest {
     /// `true` to suspend processing and end active sessions/WebSockets; `false` to resume.
     pub suspended: bool,
@@ -822,7 +822,7 @@ pub struct OperatorAuditPage {
 
 /// Request to sign off monthly inspection of `operator_audit_log` entries up to `upToId`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct OperatorAuditInspectRequest {
     /// Identifier of the newest uninspected audit entry covered by this sign-off.
     pub up_to_id: String,

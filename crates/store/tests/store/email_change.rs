@@ -283,6 +283,7 @@ async fn an_address_that_is_somebodys_is_not_taken_by_a_link() {
         terms_version: None,
         privacy_version: None,
         consented_at: None,
+        age_confirmed: false,
     };
     store
         .create_signup(&signup, None, T0)

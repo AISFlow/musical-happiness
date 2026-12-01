@@ -6289,6 +6289,7 @@
         "type": "object"
       },
       "OperatorAuditInspectRequest": {
+        "additionalProperties": false,
         "description": "Request to sign off monthly inspection of `operator_audit_log` entries up to `upToId`.",
         "properties": {
           "note": {
@@ -6449,6 +6450,7 @@
         "type": "object"
       },
       "OperatorPoliciesRequest": {
+        "additionalProperties": false,
         "description": "Request to update active instance-level policy versions.",
         "properties": {
           "privacyVersion": {
@@ -6470,6 +6472,7 @@
         "type": "object"
       },
       "OperatorReasonRequest": {
+        "additionalProperties": false,
         "description": "Request carrying a mandatory operator reason (1-500 chars after trimming).",
         "properties": {
           "reason": {
@@ -6483,6 +6486,7 @@
         "type": "object"
       },
       "OperatorSuspensionRequest": {
+        "additionalProperties": false,
         "description": "Request to suspend or resume personal data processing for an account (PIPA Article 37).",
         "properties": {
           "reason": {
@@ -6552,6 +6556,7 @@
         "type": "object"
       },
       "OperatorUserSearchRequest": {
+        "additionalProperties": false,
         "description": "Request to search data subject accounts via `POST /api/v1/operator/users/search`.",
         "properties": {
           "query": {
@@ -8836,6 +8841,7 @@
         "type": "object"
       },
       "ReconsentRequest": {
+        "additionalProperties": false,
         "description": "Request to record re-consent to the currently active terms of service and privacy policy.",
         "properties": {
           "acceptedPrivacy": {
@@ -12873,7 +12879,7 @@
     },
     "/api/v1/operator/registers/audit": {
       "get": {
-        "description": "Returns one page of `operator_audit_log` (newest first, 2-year retention under PIPA\nSafety Measures Article 8), optionally narrowed to uninspected entries.",
+        "description": "Returns one page of `operator_audit_log` (newest first, 2-year retention under PIPA\nSafety Measures Article 8), optionally narrowed to uninspected entries.\n\nReading this register intentionally does not insert an `operator_audit_log` row, so\ninspecting uninspected entries during monthly review does not generate infinite\nself-referential uninspected rows.",
         "operationId": "operatorListAuditRegister",
         "parameters": [
           {
@@ -13032,7 +13038,7 @@
     },
     "/api/v1/operator/registers/privileges": {
       "get": {
-        "description": "Returns one page of `admin_privilege_log` (newest first, 3-year retention under PIPA\nSafety Measures Article 5).",
+        "description": "Returns one page of `admin_privilege_log` (newest first, 3-year retention under PIPA\nSafety Measures Article 5) and records `list_privilege_register` in\n`operator_audit_log` before returning data.",
         "operationId": "operatorListPrivilegeRegister",
         "parameters": [
           {
@@ -21726,7 +21732,7 @@
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/files/{fileId}": {
       "get": {
-        "description": "The content of a file of the board, for the board's members. A file is asked for\nthrough its own board only: through another board it is not there.\n\nEvery file is sent as `application/octet-stream` and offered as a download\n(`Content-Disposition: attachment`) under the name it was uploaded with, which\n`getFileRecord` has: `filename*` carries that name, and `filename` the `fileId` for a\nreader that knows no `filename*`. A file whose record has no name, or one of more\nthan 255 characters, is offered under its `fileId`. The answer honours `Range` with one\nrange, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the\nfull file). It carries a strong `ETag` derived from the stored version and a\n`Last-Modified` from when the file was created, and may be cached by the browser of who\nasked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request\nwhose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before\n`Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The content of a file of the board, for the board's members. A file is asked for\nthrough its own board only: through another board it is not there.\n\nEvery file is sent as `application/octet-stream` and offered as a download\n(`Content-Disposition: attachment`) under the name it was uploaded with, which\n`getFileRecord` has: `filename*` carries that name, and `filename` the `fileId` for a\nreader that knows no `filename*`. A file whose record has no name, or one of more\nthan 255 characters, is offered under its `fileId`. The answer honours `Range` with one\nrange, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the\nfull file). It carries a strong `ETag` derived from the stored version and a\n`Last-Modified` from when the current version was written, and may be cached by the browser of who\nasked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request\nwhose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before\n`Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getFile",
         "parameters": [
           {

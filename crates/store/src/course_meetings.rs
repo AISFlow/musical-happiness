@@ -524,6 +524,7 @@ pub(crate) fn push_active_course_members_subquery(
     .push(" AND o.deleted_at IS NULL")
     .push(" AND u.deleted_at IS NULL")
     .push(" AND u.erased_at IS NULL")
+    .push(" AND u.processing_suspended_at IS NULL")
     .push(&scope.same_organization(&[("cm", "c"), ("wm", "c"), ("w", "c")]))
     .push(" UNION SELECT im.user_id FROM ")
     .push(&inherited)
@@ -540,6 +541,7 @@ pub(crate) fn push_active_course_members_subquery(
     .push(" AND w.deleted_at IS NULL")
     .push(" AND u.deleted_at IS NULL")
     .push(" AND u.erased_at IS NULL")
+    .push(" AND u.processing_suspended_at IS NULL")
     .push(&scope.same_organization(&[("im", "c"), ("c", "w")]))
     .push(")");
 }

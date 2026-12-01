@@ -1,7 +1,9 @@
 //! Per-user personal rows removed during `finish_account_erasure`.
 
+use super::UNLIKE_ANY;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
+use crate::link_locks;
 use crate::operator_compliance::ErasedCounts;
 
 /// The tables of what is a person's alone, and the column that names them: what goes
@@ -57,4 +59,76 @@ pub(super) async fn delete_personal_rows(
         }
     }
     Ok(counts)
+}
+
+/// The address of the account that is its own (`users.email`), as a list: none for an
+/// account that is not there, or has none left. What a provider gave for an identity of
+/// the account is the provider's word, checked by nobody: it may be somebody else's
+/// address, and nothing mailed to it is touched. The identities go with their rows.
+pub(super) async fn addresses_of(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+) -> Result<Vec<String>, StoreError> {
+    let mut sql = scope.sql("SELECT email FROM users WHERE id = ");
+    sql.bind(Id(user_id));
+    let mut addresses = Vec::new();
+    for row in scope.fetch_all(sql).await? {
+        let address = row.text(0)?;
+        if !address.is_empty() {
+            addresses.push(address);
+        }
+    }
+    Ok(addresses)
+}
+
+/// Holds the row of each organization that has a link mailed to one of the addresses,
+/// in the order of their identifiers: the caller holds the turn, and holds the links
+/// after this.
+pub(super) async fn hold_organizations_of_links_to(
+    scope: &mut Scope<'_>,
+    _turn: link_locks::Turn,
+    addresses: &[String],
+) -> Result<(), StoreError> {
+    if addresses.is_empty() {
+        return Ok(());
+    }
+    // The letters are folded by the database on both sides, as it folds them wherever
+    // an address is compared.
+    let mut sql = scope.sql("SELECT DISTINCT org_id FROM invitations WHERE ");
+    for (index, address) in addresses.iter().enumerate() {
+        let or = if index == 0 { "" } else { " OR " };
+        sql.push(or)
+            .push_bind("lower(recipient) = lower(", address.as_str())
+            .push(")");
+    }
+    sql.push(" ORDER BY org_id");
+    let organizations: Vec<String> = scope.all(sql).await?;
+    for org_id in &organizations {
+        link_locks::hold_organization(scope, org_id).await?;
+    }
+    Ok(())
+}
+
+/// Removes the links that were mailed to one of the addresses and that nobody used,
+/// takes the address out of those that were used, and removes the sign-ins through a
+/// provider that are held for somebody of the address to say that the account is
+/// theirs. The caller holds the organizations of the links.
+pub(super) async fn forget_addresses(
+    scope: &mut Scope<'_>,
+    addresses: &[String],
+) -> Result<(), StoreError> {
+    for address in addresses {
+        let mut sql =
+            scope.sql("DELETE FROM invitations WHERE uses = 0 AND lower(recipient) = lower(");
+        sql.bind(address.as_str()).push(")").push(UNLIKE_ANY);
+        scope.execute(sql).await?;
+        let mut sql =
+            scope.sql("UPDATE invitations SET recipient = NULL WHERE lower(recipient) = lower(");
+        sql.bind(address.as_str()).push(")");
+        scope.execute(sql).await?;
+        let mut sql = scope.sql("DELETE FROM oidc_held_sign_ins WHERE lower(email) = lower(");
+        sql.bind(address.as_str()).push(")");
+        scope.execute(sql).await?;
+    }
+    Ok(())
 }
