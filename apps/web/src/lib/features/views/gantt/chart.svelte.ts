@@ -256,10 +256,12 @@ export class GanttChart {
     ];
   }
 
+  readonly #showMilestones = $derived.by(() => this.#source.milestones?.() ?? true);
+
   readonly rows = $derived.by<ChartRow[]>(() => rowsOf(this.#lists));
 
   readonly bars = $derived.by(() =>
-    barsOf(this.axis, this.rows, (cardId) => this.placed.span(cardId)),
+    barsOf(this.axis, this.rows, (cardId) => this.placed.span(cardId), this.#showMilestones),
   );
 
   /** The cards of the rows: a card of a group the view hides has days and no row. */
@@ -417,7 +419,6 @@ export class GanttChart {
       const bar = this.bars.get(row.id);
       if (!card || !bar) return [];
       const meta = this.#groupedRows.byCardId.get(row.id);
-      const showMilestones = this.#source.milestones?.() ?? true;
       return [
         {
           kind: 'card',
@@ -428,7 +429,7 @@ export class GanttChart {
           name: this.#name(card),
           late: this.#lateEdges(row.id).length > 0,
           loop: this.relations.loopCards.has(row.id),
-          milestone: showMilestones && isMilestoneSpan(this.placed.span(row.id)),
+          milestone: this.#showMilestones && isMilestoneSpan(this.placed.span(row.id)),
           level: meta?.level ?? 0,
           hasChildren: meta?.hasChildren ?? false,
           collapsed: meta?.collapsed ?? false,

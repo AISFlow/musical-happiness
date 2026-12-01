@@ -22,6 +22,7 @@ import {
   type Card,
   type PropertyTemplate,
   type PropertyValue,
+  type StoredDateValue,
 } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/index.ts';
 
@@ -42,7 +43,7 @@ function encodeCardDate(
   card: Card,
   propertyId: string,
   change: (value: DateValue) => DateValue,
-): { from: string | number; to?: string | number } | undefined {
+): StoredDateValue | undefined {
   const next = formatDateValue(change(parseDateValue(cardProperty(card, propertyId))));
   if (!next) return undefined;
   const readBack = formatDateValue(parseDateValue(next));
@@ -53,7 +54,7 @@ function keptCardDate(
   board: BoardStore,
   cardId: string,
   propertyId: string,
-  expected: { from: string | number; to?: string | number },
+  expected: StoredDateValue,
 ): boolean {
   const now = board.card(cardId);
   if (!now) return false;
@@ -69,7 +70,7 @@ export function planAutoShiftWrites(
   rootCard: Card,
   nextRootValue: PropertyValue,
   timeZone: string,
-): { writes: { cardId: string; value: PropertyValue }[]; cycleDetected: boolean } {
+): { writes: { cardId: string; value: StoredDateValue }[]; cycleDetected: boolean } {
   if (!dependencyPropertyId || !datesWritable(template)) {
     return { writes: [], cycleDetected: false };
   }
@@ -86,6 +87,7 @@ export function planAutoShiftWrites(
 
   const byId = Object.create(null) as Record<string, Card | undefined>;
   const spans = Object.create(null) as Record<string, Days | undefined>;
+  const encoded = Object.create(null) as Record<string, StoredDateValue | undefined>;
   for (const card of cards) {
     byId[card.id] = card;
     const span = cardDays(card, template, timeZone);
@@ -98,14 +100,20 @@ export function planAutoShiftWrites(
     rootCard.id,
     nextRootDays,
     previousRootDays,
+    (id, nextDays) => {
+      const card = byId[id];
+      if (!card) return false;
+      const value = encodeCardDate(card, template.id, (current) =>
+        movedValue(current, nextDays.first, timeZone),
+      );
+      if (!value) return false;
+      encoded[id] = value;
+      return true;
+    },
   );
   const writes = moves.flatMap((move) => {
-    const card = byId[move.cardId];
-    if (!card) return [];
-    const value = encodeCardDate(card, template.id, (current) =>
-      movedValue(current, move.to.first, timeZone),
-    );
-    return value ? [{ cardId: card.id, value }] : [];
+    const value = encoded[move.cardId];
+    return value ? [{ cardId: move.cardId, value }] : [];
   });
   return { writes, cycleDetected };
 }
@@ -124,6 +132,13 @@ export class GanttDateChange {
 
   constructor(source: GanttDateChangeSource) {
     this.#source = source;
+    $effect(() => {
+      if (!this.open && this.cardId === undefined) return;
+      const board = source.board();
+      const template = source.template();
+      if (board.canEdit && datesWritable(template)) return;
+      this.#closePicker();
+    });
   }
 
   readonly setAutoShift = (next: boolean): void => {
@@ -143,16 +158,11 @@ export class GanttDateChange {
             groupId?: string,
           ): Promise<void> => {
             const template = this.#source.template();
+            if (!target.canEdit || !template || !datesWritable(template)) return;
+            if (template.id !== propertyId) return;
             const card = target.card(cardId);
             const parsed = formatDateValue(parseDateValue(value));
-            if (
-              groupId === undefined &&
-              this.autoShift &&
-              parsed !== undefined &&
-              card &&
-              template?.id === propertyId &&
-              datesWritable(template)
-            ) {
+            if (groupId === undefined && this.autoShift && parsed !== undefined && card) {
               await this.#applyDateChange(target, card, template, parsed);
               return;
             }
@@ -169,11 +179,18 @@ export class GanttDateChange {
   });
 
   /** Writes a dragged bar's new days, cascading to violated successors when Auto-shift is enabled. */
-  readonly drop = (cardId: string, grip: BarGrip, days: Days): void => {
+  readonly drop = (
+    cardId: string,
+    grip: BarGrip,
+    days: Days,
+    expectedTemplateId?: string,
+  ): void => {
     const board = this.#source.board();
-    const card = board.card(cardId);
     const template = this.#source.template();
-    if (!card || !template || !datesWritable(template)) return;
+    if (!board.canEdit || !template || !datesWritable(template)) return;
+    if (expectedTemplateId !== undefined && template.id !== expectedTemplateId) return;
+    const card = board.card(cardId);
+    if (!card) return;
     const timeZone = board.workspace.regional.timeZone;
     const nextValue = encodeCardDate(card, template.id, (value) =>
       grip === 'move'
@@ -191,8 +208,9 @@ export class GanttDateChange {
     board: BoardStore,
     rootCard: Card,
     template: PropertyTemplate,
-    nextRootValue: { from: string | number; to?: string | number },
+    nextRootValue: StoredDateValue,
   ): Promise<void> {
+    if (!board.canEdit || !datesWritable(template)) return;
     this.status = '';
     const dependency = this.#source.dependency();
     if (!this.autoShift || !dependency) {
@@ -210,26 +228,83 @@ export class GanttDateChange {
     );
     if (writes.length === 0) {
       await board.setCardProperty(rootCard.id, template.id, nextRootValue);
-    } else {
-      await board.inOneStep(async (groupId) => {
-        await Promise.all([
-          board.setCardProperty(rootCard.id, template.id, nextRootValue, groupId),
-          ...writes.map(({ cardId, value }) =>
-            board.setCardProperty(cardId, template.id, value, groupId),
-          ),
-        ]);
-      });
+      if (!keptCardDate(board, rootCard.id, template.id, nextRootValue)) return;
+      if (cycleDetected) this.status = m.gantt_autoshift_cycle_stopped();
+      return;
     }
-    if (!keptCardDate(board, rootCard.id, template.id, nextRootValue)) return;
+    const priorValues = Object.create(null) as Record<string, PropertyValue | undefined>;
+    priorValues[rootCard.id] = cardProperty(rootCard, template.id);
+    for (const { cardId } of writes) {
+      const existing = board.card(cardId);
+      if (existing) priorValues[cardId] = cardProperty(existing, template.id);
+    }
+    const { keptWrites, rolledBack } = await board.inOneStep(async (groupId) => {
+      await board.setCardProperty(rootCard.id, template.id, nextRootValue, groupId);
+      if (!keptCardDate(board, rootCard.id, template.id, nextRootValue)) {
+        return { keptWrites: 0, rolledBack: false };
+      }
+      await Promise.all(
+        writes.map(({ cardId, value }) =>
+          board.setCardProperty(cardId, template.id, value, groupId),
+        ),
+      );
+      const rootKept = keptCardDate(board, rootCard.id, template.id, nextRootValue);
+      const succeeded = writes.filter(({ cardId, value }) =>
+        keptCardDate(board, cardId, template.id, value),
+      );
+      if (!rootKept || succeeded.length < writes.length) {
+        const revert: [string, PropertyValue | undefined][] = [
+          ...(rootKept
+            ? [[rootCard.id, priorValues[rootCard.id]] as [string, PropertyValue | undefined]]
+            : []),
+          ...succeeded.map(({ cardId }): [string, PropertyValue | undefined] => [
+            cardId,
+            priorValues[cardId],
+          ]),
+        ];
+        await Promise.all(
+          revert.map(([cardId, previous]) =>
+            board.setCardProperty(cardId, template.id, previous, groupId),
+          ),
+        );
+        return { keptWrites: 0, rolledBack: true };
+      }
+      return { keptWrites: succeeded.length, rolledBack: false };
+    });
+    if (rolledBack || !keptCardDate(board, rootCard.id, template.id, nextRootValue)) return;
+    const shifted =
+      keptWrites === 1
+        ? m.gantt_autoshift_shifted_one()
+        : keptWrites > 1
+          ? m.gantt_autoshift_shifted_other({ count: keptWrites })
+          : undefined;
     const messages = [
-      writes.length > 0 ? m.gantt_autoshift_shifted({ count: writes.length }) : undefined,
+      shifted,
       cycleDetected ? m.gantt_autoshift_cycle_stopped() : undefined,
     ].filter((part) => part !== undefined);
     if (messages.length > 0) this.status = messages.join(' ');
   }
 
+  #closePicker(): void {
+    const wasActive = this.open || this.cardId !== undefined;
+    this.open = false;
+    this.cardId = undefined;
+    this.row = null;
+    if (!wasActive) return;
+    void tick().then(() => {
+      if (this.open || this.cardId !== undefined) return;
+      const active = document.activeElement;
+      if (active === null || active === document.body) {
+        void this.closed();
+      }
+    });
+  }
+
   /** "Change date" in a card's "…": the picker opens by the card's row. */
   readonly change = async (cardId: string): Promise<void> => {
+    const board = this.#source.board();
+    const template = this.#source.template();
+    if (!board.canEdit || !datesWritable(template)) return;
     this.row =
       this.#source.scroller()?.querySelector<HTMLElement>(`[data-row="${CSS.escape(cardId)}"]`) ??
       null;
@@ -237,6 +312,14 @@ export class GanttDateChange {
     this.cardId = cardId;
     this.#changed = cardId;
     await tick();
+    if (
+      this.cardId !== cardId ||
+      !this.#source.board().canEdit ||
+      !datesWritable(this.#source.template())
+    ) {
+      this.#closePicker();
+      return;
+    }
     this.open = true;
   };
 

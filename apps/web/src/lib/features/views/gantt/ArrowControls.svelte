@@ -11,8 +11,8 @@
   All editable arrow triggers share one roving Tab stop (walking with Arrow
   keys, Home, and End), matching `BarFocus`. Invisible default `FS 0` triggers
   remain `pointer-events-none` until hovered/focused/selected so they never
-  block bars beneath them. In read-only mode, static badges are
-  `pointer-events-none` and no edit controls are rendered.
+  block bars beneath them. In read-only mode, static badges accept pointer hover
+  for tooltips while no edit controls are rendered.
 -->
 <script lang="ts">
   import RepeatIcon from '@lucide/svelte/icons/repeat';
@@ -212,7 +212,8 @@
               class="size-2.5 shrink-0"
               aria-hidden="true"
             />
-          {:else if arrow.loop}
+          {/if}
+          {#if arrow.loop}
             <RepeatIcon data-arrow-icon="loop" class="size-2.5 shrink-0" aria-hidden="true" />
           {/if}
           <span aria-hidden="true">{arrow.badge || 'FS'}</span>
@@ -231,7 +232,7 @@
           aria-label={arrow.label}
           title={arrow.label}
           class={[
-            'pointer-events-none absolute inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[0.6875rem] leading-none font-medium whitespace-nowrap tabular-nums shadow-xs',
+            'pointer-events-auto absolute inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[0.6875rem] leading-none font-medium whitespace-nowrap tabular-nums shadow-xs',
             warning
               ? 'border-destructive/80 bg-background/95 text-destructive'
               : 'border-border bg-background/95 text-foreground',
@@ -246,7 +247,8 @@
               class="size-2.5 shrink-0"
               aria-hidden="true"
             />
-          {:else if arrow.loop}
+          {/if}
+          {#if arrow.loop}
             <RepeatIcon data-arrow-icon="loop" class="size-2.5 shrink-0" aria-hidden="true" />
           {/if}
           <span aria-hidden="true">{arrow.badge || 'FS'}</span>

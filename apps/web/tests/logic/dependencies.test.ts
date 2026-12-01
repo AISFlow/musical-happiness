@@ -457,7 +457,7 @@ describe('cascadeAutoShift', () => {
     ]);
   });
 
-  it('resolves diamond DAGs in topological order using the maximum required shift', () => {
+  it('resolves diamond DAGs in topological order using the maximum required shift in both edge orders', () => {
     // A -> B (FS +1), A -> C (FS +4), B -> D (FS 0), C -> D (FS +2)
     const spans: Record<string, Days> = {
       a: span('2026-05-01', '2026-05-02'),
@@ -465,27 +465,81 @@ describe('cascadeAutoShift', () => {
       c: span('2026-05-06', '2026-05-07'),
       d: span('2026-05-09', '2026-05-12'),
     };
-    const edges = [
+    // Binding predecessor (`c -> d`) second vs first must yield identical final shifts for `d`.
+    const bindingSecond = [
       edge('a', 'b', 'fs', 1),
       edge('a', 'c', 'fs', 4),
       edge('b', 'd', 'fs', 0),
       edge('c', 'd', 'fs', 2),
     ];
-    // Delay A to May 05..06:
-    // B needs May 07..09 (+4) -> D needs >= May 09 (0 from B)
-    // C needs May 10..11 (+4) -> D needs >= May 13 (+4 from C!)
-    const result = cascadeAutoShift(
-      edges,
+    const bindingFirst = [
+      edge('a', 'c', 'fs', 4),
+      edge('a', 'b', 'fs', 1),
+      edge('c', 'd', 'fs', 2),
+      edge('b', 'd', 'fs', 0),
+    ];
+    for (const [label, edges] of [
+      ['binding-second', bindingSecond],
+      ['binding-first', bindingFirst],
+    ] as const) {
+      // Delay A to May 05..06:
+      // B needs May 07..09 (+4) -> D needs >= May 09 (0 from B)
+      // C needs May 10..11 (+4) -> D needs >= May 13 (+4 from C!)
+      const result = cascadeAutoShift(
+        edges,
+        (id) => spans[id],
+        'a',
+        span('2026-05-05', '2026-05-06'),
+        spans.a,
+      );
+      expect(result.cycleDetected, label).toBe(false);
+      const byCard = Object.fromEntries(
+        result.moves.map((m) => [m.cardId, [m.to.first, m.to.last]]),
+      );
+      expect(byCard, label).toEqual({
+        b: ['2026-05-07', '2026-05-09'],
+        c: ['2026-05-10', '2026-05-11'],
+        d: ['2026-05-13', '2026-05-16'],
+      });
+    }
+  });
+
+  it('stops propagating to downstream successors when canAccept rejects a candidate shift', () => {
+    const spans: Record<string, Days> = {
+      a: span('2026-05-01', '2026-05-02'),
+      b: span('2026-05-03', '2026-05-04'),
+      c: span('2026-05-04', '2026-05-05'),
+      e: span('2026-05-03', '2026-05-04'),
+      d: span('2026-05-04', '2026-05-06'),
+    };
+    // Chain a -> b -> c: rejecting b stops c from shifting
+    const chainResult = cascadeAutoShift(
+      [edge('a', 'b', 'fs', 0), edge('b', 'c', 'fs', 0)],
       (id) => spans[id],
       'a',
-      span('2026-05-05', '2026-05-06'),
+      span('2026-05-06', '2026-05-07'),
       spans.a,
+      (id) => id !== 'b',
     );
-    expect(result.cycleDetected).toBe(false);
-    expect(result.moves.map((m) => [m.cardId, m.to.first, m.to.last])).toEqual([
-      ['b', '2026-05-07', '2026-05-09'],
-      ['c', '2026-05-10', '2026-05-11'],
-      ['d', '2026-05-13', '2026-05-16'],
+    expect(chainResult).toEqual({ moves: [], cycleDetected: false });
+
+    // Diamond a -> b -> d (b rejected, would need +10) and a -> e -> d (e accepted, needs +4)
+    const diamondResult = cascadeAutoShift(
+      [
+        edge('a', 'b', 'fs', 5),
+        edge('b', 'd', 'fs', 5),
+        edge('a', 'e', 'fs', 0),
+        edge('e', 'd', 'fs', 0),
+      ],
+      (id) => spans[id],
+      'a',
+      span('2026-05-06', '2026-05-07'),
+      spans.a,
+      (id) => id !== 'b',
+    );
+    expect(diamondResult.moves.map((m) => [m.cardId, m.to.first, m.to.last])).toEqual([
+      ['e', '2026-05-07', '2026-05-08'],
+      ['d', '2026-05-08', '2026-05-10'],
     ]);
   });
 
@@ -550,7 +604,7 @@ describe('cascadeAutoShift', () => {
     expect(ringResult).toEqual({ moves: [], cycleDetected: true });
   });
 
-  it('always terminates and preserves durations on generated graphs with cycles and all 4 kinds', () => {
+  it('always terminates, preserves durations, and satisfies post-shift acyclic constraints on generated graphs', () => {
     const arbEdge = fc.record({
       from: fc.nat(5).map(String),
       to: fc.nat(5).map(String),
@@ -581,10 +635,15 @@ describe('cascadeAutoShift', () => {
             rootNext,
             rootBefore,
           );
+          const finalDays = new Map<string, Days>(initial);
+          finalDays.set('0', rootNext);
+          const changed = new Set<string>(['0']);
           const seen = new Set<string>();
           for (const move of result.moves) {
             expect(seen.has(move.cardId)).toBe(false);
             seen.add(move.cardId);
+            changed.add(move.cardId);
+            finalDays.set(move.cardId, move.to);
             expect(move.shiftDays).toBeGreaterThan(0);
             const beforeLen = addDays(move.from.first, 0);
             expect(beforeLen).toBe(move.from.first);
@@ -592,6 +651,14 @@ describe('cascadeAutoShift', () => {
             expect(addDays(move.to.first, 0) > move.from.first).toBe(true);
             expect(addDays(move.from.first, move.shiftDays)).toBe(move.to.first);
             expect(addDays(move.from.last, move.shiftDays)).toBe(move.to.last);
+          }
+          // Every acyclic edge leaving a shifted node must satisfy its dependency constraint
+          const loopNodes = new Set(edgesOnLoops(edges).flatMap(({ from, to }) => [from, to]));
+          for (const e of edges) {
+            if (!changed.has(e.from) || e.to === '0' || loopNodes.has(e.to)) continue;
+            expect(
+              isDependencyViolated(finalDays.get(e.from), finalDays.get(e.to), e.kind, e.lagDays),
+            ).toBe(false);
           }
         },
       ),

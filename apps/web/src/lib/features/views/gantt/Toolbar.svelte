@@ -48,7 +48,7 @@
     onloop: () => void;
     zoom: GanttZoom;
     onzoom: (zoom: GanttZoom) => void;
-    /** Dates can be changed on the chart: offers the Auto-shift toggle. */
+    /** Dates can be changed on the chart: offers the Auto-shift toggle when dependencies are set. */
     writable?: boolean;
     /** Whether delaying a predecessor cascades forward to violated successors. */
     autoShift?: boolean;
@@ -179,7 +179,7 @@
     >
       <ZoomInIcon />
     </IconButton>
-    {#if writable && onAutoShift}
+    {#if writable && related && onAutoShift}
       <Button
         variant="outline"
         data-testid="gantt-autoshift"

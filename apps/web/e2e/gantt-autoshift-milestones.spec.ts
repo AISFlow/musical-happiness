@@ -8,6 +8,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   arrowEnds,
   bar,
+  chooseDependencies,
   dayScale,
   gantt,
   openRelated,
@@ -219,38 +220,98 @@ test('Auto-shift toggle cascades topological shifts across FS/SS/FF with lag, re
   await expect(page.getByTestId('gantt-autoshift-status')).toContainText(
     'Stopped auto-shift safely at a dependency loop.',
   );
+
+  // Turning dependencies off hides the Auto-shift toggle and clears data-autoshift
+  await chooseDependencies(page, '(none)');
+  await expect(page.getByTestId('gantt-autoshift')).toHaveCount(0);
+  await expect(gantt(page)).not.toHaveAttribute('data-autoshift');
 });
 
-test('single-day cards render as Milestone diamonds (`◆`) with right-side labels and support arrows, drag, resize, and keyboard navigation', async ({
+test('single-day cards render as Milestone diamonds (`◆`) with right-side labels, tip-anchored arrows, and clean diamond-tip click/drag at week and month zoom', async ({
   page,
   hasTouch,
 }, info) => {
   await openRelated(page, info);
+  await setAfterLinks(page, {
+    'Open a card': [{ card: 'Write in the body', kind: 'fs', lagDays: 0 }],
+    'Keep your documents in a wiki': [{ card: 'Open a card', kind: 'fs', lagDays: 0 }],
+  });
   const milestoneRow = row(page, 'Open a card');
   const milestoneBar = bar(page, 'Open a card');
+  const milestoneDiamond = milestoneRow.locator('[data-milestone-diamond]');
   const rangeBar = bar(page, 'Filter, sort and group');
 
   // 1-day card has diamond marker + right-side label; multi-day card does not
   await expect(milestoneBar).toHaveAttribute('data-milestone', '');
   await expect(milestoneBar).toHaveAttribute('aria-roledescription', 'Milestone');
-  await expect(milestoneRow.locator('[data-milestone-diamond]')).toBeVisible();
+  await expect(milestoneDiamond).toBeVisible();
   await expect(milestoneRow.locator('[data-milestone-label]')).toHaveText('Open a card');
   await expect(rangeBar).not.toHaveAttribute('data-milestone');
 
-  // Dependency arrow leaves the milestone cleanly into its successor
-  await bar(page, 'Keep your documents in a wiki').scrollIntoViewIfNeeded();
-  const ends = await arrowEnds(page, 'Open a card', 'Keep your documents in a wiki');
-  const mBox = await milestoneBar.boundingBox();
-  if (!mBox) throw new Error('missing milestone box');
-  expect(Math.abs(ends.start.x - (mBox.x + mBox.width))).toBeLessThan(2);
+  // Incoming & outgoing dependency arrows anchor at the diamond's outer visual tips at week AND month zoom
+  const checkMilestoneArrows = async (): Promise<void> => {
+    await centre(page, milestoneBar);
+    const incoming = await arrowEnds(page, 'Write in the body', 'Open a card');
+    const outgoing = await arrowEnds(page, 'Open a card', 'Keep your documents in a wiki');
+    const dBox = await milestoneDiamond.boundingBox();
+    if (!dBox) throw new Error('missing milestone diamond box');
+    expect(Math.abs(incoming.end.x - dBox.x)).toBeLessThan(2);
+    expect(Math.abs(outgoing.start.x - (dBox.x + dBox.width))).toBeLessThan(2);
+  };
+  await checkMilestoneArrows();
 
-  // Dragging the milestone moves it while keeping it a milestone diamond
-  await dragTargetByDays(page, hasTouch, milestoneBar, 2);
-  await expect(page.locator('[data-settling]')).toHaveCount(0);
-  expect(await due(page, 'Open a card')).toEqual({ from: '2026-11-14' });
-  await expect(milestoneBar).toHaveAttribute('data-milestone', '');
+  // Clicking the outer left/right tips of the milestone diamond opens the card instead of resizing
+  if (!hasTouch) {
+    for (const zoomOut of [false, true]) {
+      if (zoomOut) {
+        await page.getByTestId('gantt-zoom-out').click();
+        await expect(gantt(page)).toHaveAttribute('data-zoom', 'month');
+        await checkMilestoneArrows();
+      }
+      await centre(page, milestoneBar);
+      const dBox = await milestoneDiamond.boundingBox();
+      if (!dBox) throw new Error('missing milestone diamond box');
+      const tipY = dBox.y + dBox.height / 2;
+      // Click right outer tip inside the diamond (1px inside right edge) -> opens card, stays 1-day
+      await page.mouse.click(dBox.x + dBox.width - 1, tipY);
+      await expect(dialog(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog(page)).toHaveCount(0);
+      // Click left outer tip inside the diamond (1px inside left edge) -> opens card, stays 1-day
+      await page.mouse.click(dBox.x + 1, tipY);
+      await expect(dialog(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog(page)).toHaveCount(0);
+      expect(await due(page, 'Open a card')).toEqual({ from: '2026-11-12' });
+    }
+    // Zoom back to week for drag/resize assertions
+    await page.getByTestId('gantt-zoom-in').click();
+    await expect(gantt(page)).toHaveAttribute('data-zoom', 'week');
 
-  // Dragging its end grip stretches it into a multi-day range bar (no longer a milestone)
+    // Dragging from the right tip of the diamond MOVES the milestone (does NOT resize it)
+    await centre(page, milestoneBar);
+    const { width } = await dayScale(page);
+    const dBox = await milestoneDiamond.boundingBox();
+    if (!dBox) throw new Error('missing milestone diamond box');
+    const tipX = dBox.x + dBox.width - 1;
+    const tipY = dBox.y + dBox.height / 2;
+    await page.mouse.move(tipX, tipY);
+    await page.mouse.down();
+    await page.mouse.move(tipX + 2 * width, tipY, { steps: 12 });
+    await page.mouse.up();
+    await expect(dragged(page)).toHaveCount(0);
+    await expect(page.locator('[data-settling]')).toHaveCount(0);
+    expect(await due(page, 'Open a card')).toEqual({ from: '2026-11-14' });
+    await expect(milestoneBar).toHaveAttribute('data-milestone', '');
+  } else {
+    // Dragging the milestone moves it while keeping it a milestone diamond
+    await dragTargetByDays(page, hasTouch, milestoneBar, 2);
+    await expect(page.locator('[data-settling]')).toHaveCount(0);
+    expect(await due(page, 'Open a card')).toEqual({ from: '2026-11-14' });
+    await expect(milestoneBar).toHaveAttribute('data-milestone', '');
+  }
+
+  // Dragging its end grip (outside the diamond tip) stretches it into a multi-day range bar
   if (!hasTouch) {
     await milestoneRow.hover();
     await dragTargetByDays(page, false, grip(page, 'Open a card', 'end'), 2);

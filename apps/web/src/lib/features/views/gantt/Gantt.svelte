@@ -59,12 +59,13 @@
     axis: (): Axis => chart.axis,
     days: (cardId: string) => chart.placed.span(cardId),
     enabled: () => writable,
+    templateId: () => chart.template?.id,
     scroller: () => scroller,
     titles,
     room: daysRoom,
     rem,
-    ondrop: (cardId, grip, days) => {
-      dateChange.drop(cardId, grip, days);
+    ondrop: (cardId, grip, days, templateId) => {
+      dateChange.drop(cardId, grip, days, templateId);
     },
   });
 
@@ -257,7 +258,9 @@
 <div
   data-testid="gantt"
   data-settling={dateChange.writing > 0 ? '' : undefined}
-  data-autoshift={writable && dateChange.autoShift ? '' : undefined}
+  data-autoshift={writable && chart.dependency !== undefined && dateChange.autoShift
+    ? ''
+    : undefined}
   data-zoom={zoom}
   data-first={axis.first}
   data-last={axis.last}

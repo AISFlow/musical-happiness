@@ -26,6 +26,7 @@ import {
 } from './dependencies.ts';
 import {
   ARROW_GAP,
+  MILESTONE_HALF_DIAGONAL,
   TURN_INSET,
   arrowHead,
   arrowHitPoints,
@@ -43,6 +44,7 @@ import type { Card, PropertyTemplate } from './wire.ts';
 
 export {
   ARROW_GAP,
+  MILESTONE_HALF_DIAGONAL,
   TURN_INSET,
   arrowHead,
   arrowHitPoints,
@@ -288,6 +290,8 @@ export function barBox(axis: Axis, span: Days): BarBox {
 export interface Bar extends BarBox {
   id: string;
   row: number;
+  /** Single-day unclipped point rendered as a milestone diamond (`◆`). */
+  milestone?: boolean;
 }
 
 /** The bars of the card rows; a card without days has none. */
@@ -295,12 +299,21 @@ export function barsOf(
   axis: Axis,
   rows: readonly ChartRow[],
   daysOf: (cardId: string) => Days | undefined,
+  milestones = true,
 ): Map<string, Bar> {
   const bars = new Map<string, Bar>();
   for (const row of rows) {
     if (row.kind !== 'card') continue;
     const days = daysOf(row.id);
-    if (days) bars.set(row.id, { id: row.id, row: row.row, ...barBox(axis, days) });
+    if (!days) continue;
+    const box = barBox(axis, days);
+    const milestone = milestones && isMilestoneSpan(days) && !box.fromBefore && !box.toAfter;
+    bars.set(row.id, {
+      id: row.id,
+      row: row.row,
+      ...box,
+      ...(milestone ? { milestone: true } : {}),
+    });
   }
   return bars;
 }

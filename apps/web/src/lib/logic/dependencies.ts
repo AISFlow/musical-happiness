@@ -366,6 +366,10 @@ function buildReachableDag(
  * Computes cascading forward shifts for successor cards in topological order
  * when `rootId` is delayed to `nextRootDays`, preserving each card's duration
  * and stopping safely without infinite loops whenever a cycle is encountered.
+ *
+ * When `canAccept` is provided, each candidate shift is validated before being
+ * recorded or propagated to downstream successors (e.g. to prevent an
+ * unencodable year-9999 timestamp shift from pushing downstream cards).
  */
 export function cascadeAutoShift(
   edges: readonly RelationEdge[],
@@ -373,6 +377,7 @@ export function cascadeAutoShift(
   rootId: string,
   nextRootDays: Days,
   previousRootDays?: Days,
+  canAccept?: (cardId: string, nextDays: Days) => boolean,
 ): AutoShiftResult {
   if (
     previousRootDays &&
@@ -407,9 +412,11 @@ export function cascadeAutoShift(
           first: addDays(before.first, shiftDays),
           last: addDays(before.last, shiftDays),
         };
-        currentDays.set(id, shifted);
-        changed.add(id);
-        moves.push({ cardId: id, from: before, to: shifted, shiftDays });
+        if (canAccept === undefined || canAccept(id, shifted)) {
+          currentDays.set(id, shifted);
+          changed.add(id);
+          moves.push({ cardId: id, from: before, to: shifted, shiftDays });
+        }
       }
     }
     for (const edge of dag.outgoing.get(id) ?? []) {
