@@ -95,13 +95,40 @@ impl App {
         role: InstanceRole,
         actor_id: &str,
     ) -> Result<User, AppError> {
+        self.set_user_admin_with_ip(user_id, role, actor_id, None)
+            .await
+    }
+
+    /// As [`App::set_user_admin`], recording `client_ip` into `admin_privilege_log`.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::set_user_admin`].
+    pub async fn set_user_admin_with_ip(
+        &self,
+        user_id: &str,
+        role: InstanceRole,
+        actor_id: &str,
+        client_ip: Option<std::net::IpAddr>,
+    ) -> Result<User, AppError> {
         if role != InstanceRole::Administrator
             && let Ok(Some(org)) = self.instance_org().await
         {
             org.collab()
                 .narrowing_access(&org, &AccessScope::organization().of_user(user_id));
         }
-        match self.store().set_user_admin(user_id, role, actor_id).await? {
+        let ip_text = client_ip.map_or_default(|ip| ip.to_string());
+        match self
+            .store()
+            .set_user_admin_with_audit(
+                user_id,
+                role,
+                actor_id,
+                "instance admin role updated",
+                &ip_text,
+            )
+            .await?
+        {
             AdminChange::Done(user) => {
                 if role != InstanceRole::Administrator {
                     self.left_instance_org_workspaces(user_id).await;

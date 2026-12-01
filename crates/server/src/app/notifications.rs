@@ -480,6 +480,7 @@ impl App {
     /// ninety days ago. It takes the housekeeping's reach itself; what fails is
     /// logged, and left for the next run.
     pub async fn forget_old_notifications(&self) {
+        #[expect(clippy::disallowed_methods, reason = "scheduled notification purge")]
         let app = self.housekeeping();
         if let Err(error) = app.require_server_lock() {
             tracing::warn!(%error, "the notifications read long ago are not forgotten");
@@ -680,6 +681,7 @@ async fn work_off(app: &App) -> Result<JobOutcome, AppError> {
 /// row that was due could not be settled (it is tried again later).
 pub async fn tend(app: &App) {
     let _turn = app.inner.telling.lock().await;
+    #[expect(clippy::disallowed_methods, reason = "notification dispatch job")]
     let app = app.housekeeping();
     let outcome = if app.holds_server_lock() {
         work_off(&app).await.unwrap_or_else(|error| {

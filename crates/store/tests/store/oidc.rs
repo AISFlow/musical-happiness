@@ -917,6 +917,9 @@ async fn a_first_sign_in_makes_no_second_account_and_removes_no_registration_of_
         browser_hash: String::new(),
         created_at: now,
         expires_at: i64::MAX,
+        terms_version: None,
+        privacy_version: None,
+        consented_at: None,
     };
     test.scoped(Tenant::Unset)
         .create_signup(&waiting, None, now)

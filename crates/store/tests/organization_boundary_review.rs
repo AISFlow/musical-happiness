@@ -1,5 +1,10 @@
 //! The row's organization must agree with its workspace, even below server checks.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
+)]
+
 #[expect(
     dead_code,
     reason = "the existing store harness is shared with other suites"

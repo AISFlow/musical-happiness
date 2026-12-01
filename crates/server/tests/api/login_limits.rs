@@ -393,6 +393,9 @@ async fn an_address_makes_only_so_many_attempts_a_minute() {
         display_name: String::new(),
         organization_name: "The Firm".to_owned(),
         language: String::new(),
+        accepted_terms: false,
+        accepted_privacy: false,
+        confirmed_age: false,
     };
 
     // A registration, a success, and two failures at accounts that do not exist.

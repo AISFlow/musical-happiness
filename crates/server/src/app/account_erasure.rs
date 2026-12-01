@@ -1,7 +1,8 @@
 //! Erasing accounts: those whose wait ran out, by the housekeeping, and one at once on
 //! the operator's word.
 
-use fvoci_store::{DeletionStanding, Erasing, ErasureEnd, ErasureStart, LeftFrom};
+use fvoci_model::{PrivacyDestructionChannel, PrivacyDestructionKind};
+use fvoci_store::{DeletionStanding, Erasing, ErasureAudit, ErasureEnd, ErasureStart, LeftFrom};
 
 use super::App;
 use crate::auth::now_millis;
@@ -43,6 +44,32 @@ impl App {
         user_id: &str,
         erasing: Erasing,
     ) -> Result<Erasure, AppError> {
+        let audit = match erasing {
+            Erasing::AfterTheWait => ErasureAudit {
+                kind: PrivacyDestructionKind::AccountErasedGrace,
+                actor_channel: PrivacyDestructionChannel::Housekeeping,
+                actor_user_id: None,
+                reason: "scheduled account deletion grace period expired",
+                personal_space_destroyed: false,
+            },
+            Erasing::AtOnce => ErasureAudit {
+                kind: PrivacyDestructionKind::AccountErasedOperator,
+                actor_channel: PrivacyDestructionChannel::UnixSocket,
+                actor_user_id: None,
+                reason: "unix socket erase_account",
+                personal_space_destroyed: false,
+            },
+        };
+        self.erase_account_with_audit(user_id, erasing, audit).await
+    }
+
+    async fn erase_account_with_audit(
+        &self,
+        user_id: &str,
+        erasing: Erasing,
+        mut audit: ErasureAudit<'_>,
+    ) -> Result<Erasure, AppError> {
+        #[expect(clippy::disallowed_methods, reason = "erasure spans user orgs")]
         let app = self.housekeeping();
         let begun = app
             .store()
@@ -63,6 +90,7 @@ impl App {
             .map_err(|error| {
                 AppError::from(error).context("reading the organizations of an account to erase")
             })?;
+        let mut personal_space_destroyed = false;
         for org_id in organizations {
             let org = self.in_organization(&org_id)?;
             let erased = org
@@ -72,11 +100,15 @@ impl App {
                 .map_err(|error| {
                     AppError::from(error).context("erasing an account from an organization")
                 })?;
+            if erased.removed_own_space {
+                personal_space_destroyed = true;
+            }
             org.after_erasure_from(&org_id, user_id, erased).await;
         }
+        audit.personal_space_destroyed = personal_space_destroyed;
         let finished = app
             .store()
-            .finish_account_erasure(user_id, now_millis())
+            .finish_account_erasure_with_audit(user_id, now_millis(), audit)
             .await
             .map_err(|error| AppError::from(error).context("ending the erasing of an account"))?;
         match finished {
@@ -87,6 +119,34 @@ impl App {
             // Another run ended it meanwhile: the housekeeping's, or the operator's.
             ErasureEnd::ErasedBefore => Ok(Erasure::Erased),
             ErasureEnd::StillPlaced | ErasureEnd::NotBegun => Ok(Erasure::Unfinished),
+        }
+    }
+
+    /// Erases `user_id` immediately on behalf of a web SaaS operator (`web_admin`),
+    /// recording `privacy_destruction_log` with `actor_user_id` and `reason`.
+    pub(crate) async fn erase_account_by_id_as_web_operator(
+        &self,
+        user_id: &str,
+        actor_user_id: &str,
+        reason: &str,
+    ) -> Result<(), AppError> {
+        let audit = ErasureAudit {
+            kind: PrivacyDestructionKind::AccountErasedOperator,
+            actor_channel: PrivacyDestructionChannel::WebAdmin,
+            actor_user_id: Some(actor_user_id),
+            reason,
+            personal_space_destroyed: false,
+        };
+        match self
+            .erase_account_with_audit(user_id, Erasing::AtOnce, audit)
+            .await?
+        {
+            Erasure::Erased => Ok(()),
+            Erasure::NotThere => Err(AppError::not_found("user")),
+            Erasure::Refused(standing) => Err(super::account_deletion::refused(&standing)),
+            Erasure::Waits | Erasure::Unfinished => Err(AppError::conflict(
+                "the erasing of the account did not end; it is taken up again",
+            )),
         }
     }
 
@@ -184,6 +244,7 @@ impl App {
     /// because something would be left without an administrator is logged for the
     /// operator and asked again at the next run; so is one that failed.
     pub async fn erase_due_accounts(&self) {
+        #[expect(clippy::disallowed_methods, reason = "scheduled account erasure")]
         let app = self.housekeeping();
         if let Err(error) = app.require_server_lock() {
             tracing::warn!(%error, "the accounts that wait to be deleted are not erased");

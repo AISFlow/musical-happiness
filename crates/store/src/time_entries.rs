@@ -172,6 +172,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "active timer spans user open orgs"
+    )]
     pub async fn active_time_entry(
         &self,
         reader: TimeReader<'_>,
@@ -198,6 +202,10 @@ impl Store {
     /// Returns [`StoreError::UserNotFound`] if the user does not exist or is being erased,
     /// [`StoreError::NotFound`] if the user is no longer in an active `org_id`,
     /// [`StoreError::InvalidId`] if any identifier is invalid, or [`StoreError::Database`].
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "timer start stops active across orgs"
+    )]
     pub async fn start_time_entry(
         &self,
         reader: TimeReader<'_>,
@@ -245,6 +253,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`] if a statement fails.
+    #[expect(clippy::disallowed_methods, reason = "timer stop spans user open orgs")]
     pub async fn stop_time_entry(
         &self,
         reader: TimeReader<'_>,
@@ -319,6 +328,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`] if a query fails.
+    #[expect(clippy::disallowed_methods, reason = "time log spans user open orgs")]
     pub async fn list_time_entries(
         &self,
         reader: TimeReader<'_>,
@@ -384,6 +394,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`] if a statement fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "time entry edit spans user open orgs"
+    )]
     pub async fn patch_time_entry(
         &self,
         reader: TimeReader<'_>,
@@ -437,6 +451,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`] if a statement fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "time entry delete spans user orgs"
+    )]
     pub async fn delete_time_entry(
         &self,
         reader: TimeReader<'_>,
@@ -470,6 +488,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "resolves caller personal workspace"
+    )]
     pub async fn own_space_workspace_of(
         &self,
         user_id: &str,
@@ -499,6 +521,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "resolves time target across user orgs"
+    )]
     pub async fn workspace_of_time_target(
         &self,
         user_id: &str,

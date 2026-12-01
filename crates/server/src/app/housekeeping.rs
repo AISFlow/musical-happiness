@@ -44,6 +44,7 @@ impl App {
     /// takes the housekeeping's reach itself; what fails is logged, and left for the
     /// next run.
     pub async fn end_lapsed_former_providers(&self) {
+        #[expect(clippy::disallowed_methods, reason = "scheduled provider cleanup")]
         let app = self.housekeeping();
         if let Err(error) = app.require_server_lock() {
             tracing::warn!(%error, "the former providers that lapsed are not removed");
@@ -194,6 +195,7 @@ impl App {
     ///
     /// Returns an error if the server lock is not held or a database query fails.
     pub async fn notify_due_reviews(&self, now: i64) -> Result<u64, AppError> {
+        #[expect(clippy::disallowed_methods, reason = "scheduled review reminders")]
         let app = self.housekeeping();
         app.require_server_lock()?;
         let utc_day = day_at(now, &TimeZone::default())
@@ -294,6 +296,7 @@ impl App {
     ///
     /// Returns an error if the server lock is not held or a database query fails.
     pub async fn notify_due_soon_cards(&self, now: i64) -> Result<u64, AppError> {
+        #[expect(clippy::disallowed_methods, reason = "scheduled due reminders")]
         let app = self.housekeeping();
         app.require_server_lock()?;
         let utc_day = day_at(now, &TimeZone::default())

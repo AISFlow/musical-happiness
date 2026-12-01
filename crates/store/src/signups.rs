@@ -4,13 +4,16 @@
 
 use std::collections::BTreeSet;
 
-use fvoci_model::{PersonName, User};
+use fvoci_model::{PersonName, PrivacyDestructionChannel, PrivacyDestructionKind, User};
 
 use crate::accounts::{self, Founding, FoundingPolicy};
-use crate::db::{Dialect, FromRow, Id, OptId, Param, Row, RowLock, Scope, Sql, Time, Unranked};
+use crate::db::{
+    Dialect, FromRow, Id, OptId, OptTime, Param, Row, RowLock, Scope, Sql, Time, Unranked,
+};
 use crate::directory::{self, OpenedWall};
 use crate::error::{StoreError, Taken};
 use crate::link_locks::{self, Turn};
+use crate::operator_compliance::{self, NewPrivacyDestruction};
 use crate::{Store, users};
 
 /// A registration waits seven days for its address to be confirmed, in milliseconds.
@@ -48,6 +51,12 @@ pub struct Signup {
     pub created_at: i64,
     /// When it ends unconfirmed, and is removed.
     pub expires_at: i64,
+    /// Terms of service version accepted when registering, if any.
+    pub terms_version: Option<String>,
+    /// Privacy policy version accepted when registering, if any.
+    pub privacy_version: Option<String>,
+    /// When consent and 14+ age confirmation were recorded on signup, if any.
+    pub consented_at: Option<i64>,
 }
 
 impl std::fmt::Debug for Signup {
@@ -74,6 +83,11 @@ impl Signup {
                 ..PersonName::default()
             },
             password_hash: self.password_hash.clone(),
+            terms_version: self.terms_version.clone(),
+            terms_accepted_at: self.terms_version.as_ref().and(self.consented_at),
+            privacy_version: self.privacy_version.clone(),
+            privacy_accepted_at: self.privacy_version.as_ref().and(self.consented_at),
+            age_confirmed_at: self.consented_at,
             ..User::default()
         }
     }
@@ -144,7 +158,8 @@ pub enum Started {
 
 /// The columns of a registration, in the order [`Signup::from_row`] reads them.
 const COLUMNS: &str = "id, username, email, display_name, password_hash, language, \
-    organization_name, created_at, expires_at, invitation_id, invitation_org_id, browser_hash";
+    organization_name, created_at, expires_at, invitation_id, invitation_org_id, browser_hash, \
+    terms_version, privacy_version, consented_at";
 
 impl Store {
     /// Stores a registration whose address is to be confirmed, holding its name and
@@ -159,6 +174,10 @@ impl Store {
     /// Returns [`StoreError::Conflict`] if an account, deleted or not, or another
     /// registration that has not ended has the name or the address, in any letter
     /// case; and [`StoreError::Database`] if a statement fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "signup checks invite across orgs"
+    )]
     pub async fn create_signup(
         &self,
         signup: &Signup,
@@ -432,6 +451,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "signup discard updates invite org"
+    )]
     pub async fn discard_signup(&self, proof: Proof<'_>, now: i64) -> Result<bool, StoreError> {
         self.system()
             .transaction(async |scope| {
@@ -496,6 +519,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails; nothing is removed then.
+    #[expect(clippy::disallowed_methods, reason = "expired signup sweep spans orgs")]
     pub async fn remove_ended_signups(&self, now: i64) -> Result<u64, StoreError> {
         self.system()
             .transaction(async |scope| {
@@ -630,7 +654,11 @@ async fn insert(scope: &mut Scope<'_>, signup: &Signup) -> Result<(), StoreError
         .push_bind(", ", OptId(invitation_id))
         .push_bind(", ", OptId(invitation_org_id))
         .push_bind(", NULLIF(", &signup.browser_hash)
-        .push(", ''))");
+        .push(", '')")
+        .push_bind(", ", Param::OptText(signup.terms_version.clone()))
+        .push_bind(", ", Param::OptText(signup.privacy_version.clone()))
+        .push_bind(", ", OptTime(signup.consented_at))
+        .push(")");
     match scope.execute(sql).await {
         Ok(_) => Ok(()),
         Err(StoreError::Database(error)) => Err(users::unique_violation(error)),
@@ -793,7 +821,7 @@ async fn remove_ended(
         SignupStart::Organization(_) | SignupStart::Alone => None,
     }));
     hold_organizations(scope, turn, &organizations).await?;
-    let mut removed = 0;
+    let mut purged_ids = Vec::new();
     for signup in &held {
         // Its organization's row is held already.
         hold_link_of(scope, signup, None).await?;
@@ -802,12 +830,30 @@ async fn remove_ended(
             .push_bind(" AND expires_at <= ", Time(now));
         if scope.execute(sql).await? == 1 {
             give_back_use(scope, signup).await?;
-            removed += 1;
+            purged_ids.push(signup.id.clone());
         }
     }
     let mut sql = scope.sql("DELETE FROM signups WHERE invitation_id IS NULL AND expires_at <= ");
-    sql.bind(Time(now));
-    Ok(removed + scope.execute(sql).await?)
+    sql.bind(Time(now)).push(" RETURNING id");
+    let uninvited_purged: Vec<String> = scope.all(sql).await?;
+    purged_ids.extend(uninvited_purged);
+    for signup_id in &purged_ids {
+        let subject_ref = operator_compliance::subject_ref_hash("signup", signup_id);
+        operator_compliance::record_privacy_destruction_in_tx(
+            scope,
+            &NewPrivacyDestruction {
+                subject_ref: &subject_ref,
+                kind: PrivacyDestructionKind::ExpiredSignupPurged,
+                actor_channel: PrivacyDestructionChannel::Housekeeping,
+                actor_user_id: None,
+                reason: "expired unconfirmed registration purged",
+                destroyed_items: serde_json::json!({ "signup": 1 }),
+                created_at: now,
+            },
+        )
+        .await?;
+    }
+    Ok(u64::try_from(purged_ids.len()).unwrap_or(u64::MAX))
 }
 
 /// Holds the row of each of `organizations`, in their order: under the `turn` if the
@@ -894,6 +940,9 @@ impl FromRow for Signup {
             browser_hash: row.opt_text(11)?.unwrap_or_default(),
             created_at: row.time(7)?,
             expires_at: row.time(8)?,
+            terms_version: row.opt_text(12)?,
+            privacy_version: row.opt_text(13)?,
+            consented_at: row.opt_time(14)?,
         })
     }
 }

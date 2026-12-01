@@ -280,6 +280,9 @@ async fn an_address_that_is_somebodys_is_not_taken_by_a_link() {
         browser_hash: String::new(),
         created_at: T0,
         expires_at: T0 + SIGNUP_LIFETIME_MILLIS,
+        terms_version: None,
+        privacy_version: None,
+        consented_at: None,
     };
     store
         .create_signup(&signup, None, T0)

@@ -1244,3 +1244,188 @@ async fn a_range_on_an_empty_file_is_ignored() {
     }
     ts.teardown().await;
 }
+
+/// Authorized file downloads expose a strong hashed `ETag` and real `Last-Modified`,
+/// answer matching `If-None-Match` / `If-Modified-Since` with `304 Not Modified`,
+/// and evaluate `If-Range` according to RFC 9110 §13.1.5.
+#[tokio::test]
+async fn download_revalidates_with_etag_and_if_range() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (board, file_id) = board_with_attachment(&ts).await;
+    let url = format!("{TEST_WS}/containers/{}/files/{file_id}", board.id);
+
+    let first = ts.client.get(&url).await;
+    first.check_ok();
+    assert_eq!(first.body, b"hello world, a file\n");
+    assert_eq!(first.header("cache-control"), "private, no-cache");
+    let etag = first.header("etag");
+    let last_modified = first.header("last-modified");
+    assert!(
+        etag.starts_with('"') && etag.ends_with('"'),
+        "strong quoted ETag: {etag}"
+    );
+    assert_eq!(etag.len(), 66, "quoted SHA-256 hex digest: {etag}");
+    assert!(
+        !etag.contains(&board.id),
+        "ETag never leaks raw storage path: {etag}"
+    );
+    assert!(!last_modified.is_empty(), "Last-Modified set");
+
+    // Exact ETag, multi-ETag list, weak ETag, and matching Last-Modified all return 304.
+    for (header, value) in [
+        ("If-None-Match", etag.as_str()),
+        ("If-None-Match", &format!("\"other\", {etag}")),
+        ("If-None-Match", &format!("W/{etag}")),
+        ("If-Modified-Since", last_modified.as_str()),
+    ] {
+        let req = ts.client.request(Method::GET, &url).header(header, value);
+        let res = Client::send(req).await;
+        res.check_status(StatusCode::NOT_MODIFIED);
+        assert!(res.body.is_empty(), "{header}={value} returns empty body");
+        assert_eq!(res.header("etag"), etag);
+        assert_eq!(res.header("cache-control"), "private, no-cache");
+    }
+
+    // Per RFC 9110 §13.1.3, non-matching If-None-Match overrides If-Modified-Since.
+    let mismatch = Client::send(
+        ts.client
+            .request(Method::GET, &url)
+            .header("If-None-Match", "\"0000\"")
+            .header("If-Modified-Since", &last_modified),
+    )
+    .await;
+    mismatch.check_ok();
+    assert_eq!(mismatch.body, b"hello world, a file\n");
+
+    // If-Range: strong ETag and matching HTTP-date honor Range; mismatch or weak ETag returns 200 full.
+    for (if_range, expected_status, expected_body) in [
+        (etag.as_str(), StatusCode::PARTIAL_CONTENT, &b"hello"[..]),
+        (
+            last_modified.as_str(),
+            StatusCode::PARTIAL_CONTENT,
+            &b"hello"[..],
+        ),
+        ("\"stale\"", StatusCode::OK, &b"hello world, a file\n"[..]),
+        (
+            &format!("W/{etag}"),
+            StatusCode::OK,
+            &b"hello world, a file\n"[..],
+        ),
+        (
+            "Sat, 01 Jan 2000 00:00:00 GMT",
+            StatusCode::OK,
+            &b"hello world, a file\n"[..],
+        ),
+    ] {
+        let res = Client::send(
+            ts.client
+                .request(Method::GET, &url)
+                .header("Range", "bytes=0-4")
+                .header("If-Range", if_range),
+        )
+        .await;
+        res.check_status(expected_status);
+        assert_eq!(res.body, expected_body, "If-Range={if_range}");
+    }
+    ts.teardown().await;
+}
+
+/// Revoking board access invalidates conditional downloads immediately: presenting a
+/// previously valid `If-None-Match` or `If-Modified-Since` MUST return 403/404, NEVER 304.
+#[tokio::test]
+async fn download_revoked_access_never_returns_304_with_cached_etag() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (board, file_id) = board_with_attachment(&ts).await;
+    let url = format!("{TEST_WS}/containers/{}/files/{file_id}", board.id);
+
+    let initial = ts.client2.get(&url).await;
+    initial.check_ok();
+    let etag = initial.header("etag");
+    let last_modified = initial.header("last-modified");
+
+    // Revoke client2's access by turning the board private.
+    ts.client
+        .patch(
+            &format!("{TEST_WS}/containers/{}", board.id),
+            &json!({"visibility": "private"}),
+        )
+        .await
+        .check_ok();
+
+    for (header, value) in [
+        ("If-None-Match", etag.as_str()),
+        ("If-None-Match", "*"),
+        ("If-Modified-Since", last_modified.as_str()),
+    ] {
+        let res = Client::send(ts.client2.request(Method::GET, &url).header(header, value)).await;
+        assert!(
+            res.status == StatusCode::FORBIDDEN || res.status == StatusCode::NOT_FOUND,
+            "revoked user with {header}={value} got {} instead of 403/404",
+            res.status
+        );
+    }
+    ts.teardown().await;
+}
+
+/// Adding a new file version assigns a new `ETag`, so a client revalidating with the
+/// old version's `If-None-Match` receives `200 OK` and the new bytes.
+#[tokio::test]
+async fn download_new_file_version_changes_etag_and_serves_new_bytes() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let file_id = uploaded_id(&upload(&ts.client, &board.id, "doc.txt", b"v1 content").await);
+    let url = format!("{TEST_WS}/containers/{}/files/{file_id}", board.id);
+
+    let v1 = ts.client.get(&url).await;
+    v1.check_ok();
+    assert_eq!(v1.body, b"v1 content");
+    let etag_v1 = v1.header("etag");
+
+    let candidate =
+        uploaded_id(&upload(&ts.client, &board.id, "doc.txt", b"v2 updated bytes").await);
+    ts.client
+        .post(
+            &format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id),
+            &json!({"baseVersion": 1, "fileId": candidate}),
+        )
+        .await
+        .check_created();
+
+    let v2 = Client::send(
+        ts.client
+            .request(Method::GET, &url)
+            .header("If-None-Match", &etag_v1),
+    )
+    .await;
+    v2.check_ok();
+    assert_eq!(v2.body, b"v2 updated bytes");
+    let etag_v2 = v2.header("etag");
+    assert_ne!(etag_v2, etag_v1, "new version must change ETag");
+
+    let v2_cached = Client::send(
+        ts.client
+            .request(Method::GET, &url)
+            .header("If-None-Match", &etag_v2),
+    )
+    .await;
+    v2_cached.check_status(StatusCode::NOT_MODIFIED);
+    assert_eq!(v2_cached.body, b"");
+
+    // Historical version 1 keeps its original ETag and also revalidates cleanly.
+    let hist = Client::send(
+        ts.client
+            .request(
+                Method::GET,
+                &format!(
+                    "{TEST_WS}/containers/{}/files/{file_id}/versions/1",
+                    board.id
+                ),
+            )
+            .header("If-None-Match", &etag_v1),
+    )
+    .await;
+    hist.check_status(StatusCode::NOT_MODIFIED);
+    ts.teardown().await;
+}

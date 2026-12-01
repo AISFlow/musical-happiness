@@ -23,6 +23,9 @@ fn signup(username: &str, email: &str, now: i64) -> Signup {
         browser_hash: String::new(),
         created_at: now,
         expires_at: now + SIGNUP_LIFETIME_MILLIS,
+        terms_version: None,
+        privacy_version: None,
+        consented_at: None,
     }
 }
 

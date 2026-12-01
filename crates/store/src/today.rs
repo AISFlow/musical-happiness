@@ -56,7 +56,7 @@ pub struct TodayWindow<'a, F> {
     pub soon_date: &'a str,
     /// Upper bound SQL `due_date` (`YYYY-MM-DD`) accounting for UTC+14/UTC-12 offset on
     /// timestamp due dates (`soon_date + 1 day`).
-    pub sql_max_due_at: &'a str,
+    pub sql_max_due_date: &'a str,
     /// Current epoch milliseconds (lower bound for upcoming meetings).
     pub now_millis: i64,
     /// Upper bound epoch milliseconds for upcoming meetings (e.g. `now + 48h`).
@@ -70,7 +70,7 @@ impl<F> std::fmt::Debug for TodayWindow<'_, F> {
         f.debug_struct("TodayWindow")
             .field("today", &self.today)
             .field("soon_date", &self.soon_date)
-            .field("sql_max_due_at", &self.sql_max_due_at)
+            .field("sql_max_due_date", &self.sql_max_due_date)
             .field("now_millis", &self.now_millis)
             .field("meetings_until_millis", &self.meetings_until_millis)
             .finish_non_exhaustive()
@@ -189,7 +189,7 @@ impl Store {
                 .push_bind(" AND b.type = ", BlockType::Card.as_str())
                 .push_bind(" AND b.is_done = ", false)
                 .push(" AND b.due_date IS NOT NULL")
-                .push_bind(" AND b.due_date <= ", window.sql_max_due_at)
+                .push_bind(" AND b.due_date <= ", window.sql_max_due_date)
                 .push_bind(" AND w.org_id = ", org.clone())
                 .push(" AND w.deleted_at IS NULL")
                 .push(" AND o.deleted_at IS NULL")
@@ -303,10 +303,10 @@ impl Store {
         .await
     }
 
-    /// Lists up to `limit` un-notified incomplete card assignments whose `due_at <=
-    /// max_due_at` across all live shared AND personal organizations reachable by this
+    /// Lists up to `limit` un-notified incomplete card assignments whose `due_date <=
+    /// max_due_date` across all live shared AND personal organizations reachable by this
     /// handle, filtering out users who disabled `notify_due` (`user_settings.notify_due =
-    /// FALSE`), in the order of `(due_at, card_id, user_id)`: those after `after` when it
+    /// FALSE`), in the order of `(due_date, card_id, user_id)`: those after `after` when it
     /// is given, so that a caller who passes over some goes on to the next.
     ///
     /// # Errors
@@ -314,7 +314,7 @@ impl Store {
     /// Returns [`StoreError::Database`] if the query fails.
     pub async fn due_soon_card_candidates(
         &self,
-        max_due_at: &str,
+        max_due_date: &str,
         after: Option<(&str, &str, &str)>,
         limit: i64,
     ) -> Result<Vec<DueSoonCardCandidate>, StoreError> {
@@ -338,7 +338,7 @@ impl Store {
             sql.bind(BlockType::Card.as_str())
                 .push_bind(" AND b.is_done = ", false)
                 .push(" AND b.due_date IS NOT NULL")
-                .push_bind(" AND b.due_date <= ", max_due_at)
+                .push_bind(" AND b.due_date <= ", max_due_date)
                 .push_bind(" AND c.kind = ", ContainerKind::Board.as_str())
                 .push_bind(" AND c.is_template = ", false)
                 .push(" AND w.deleted_at IS NULL")
@@ -509,11 +509,11 @@ where
     if fields.says_template() {
         return Ok(None);
     }
-    let stored_due_at = row.text(7)?;
+    let stored_due_date = row.text(7)?;
     let due_at_millis = row.opt_time(8)?;
     let due_date = match due_at_millis {
-        Some(ms) => day_of_millis(ms).unwrap_or(stored_due_at),
-        None => stored_due_at,
+        Some(ms) => day_of_millis(ms).unwrap_or(stored_due_date),
+        None => stored_due_date,
     };
     if due_date.as_str() > soon_date {
         return Ok(None);

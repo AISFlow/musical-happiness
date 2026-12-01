@@ -792,6 +792,269 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/orgs/{orgId}/release-sso": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release SSO enforcement for a shared organization
+         * @description Clears `sso_required` on a live shared organization so administrators can regain access
+         *     when their identity provider is unavailable. Personal spaces return 404.
+         */
+        post: operations["operatorReleaseOrgSso"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Operator compliance overview
+         * @description Returns active/suspended/pending-deletion user counts, shared organization count
+         *     (personal spaces are never counted), uninspected audit count, and active policy versions.
+         *     Requires an instance administrator session with recent password confirmation
+         *     (`confirmPassword`); otherwise returns 403 (`admin_required` or
+         *     `password_confirmation_required`).
+         */
+        get: operations["operatorOverview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update active policy versions
+         * @description Updates `termsVersion` and `privacyVersion` on `instance`, immediately reflected in
+         *     `getClientConfig`, and records the change in `operator_audit_log`.
+         */
+        put: operations["operatorUpdatePolicies"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/registers/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List operator audit register entries
+         * @description Returns one page of `operator_audit_log` (newest first, 2-year retention under PIPA
+         *     Safety Measures Article 8), optionally narrowed to uninspected entries.
+         */
+        get: operations["operatorListAuditRegister"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/registers/audit/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign off monthly inspection of operator audit entries
+         * @description Marks uninspected `operator_audit_log` entries up to and including `upToId` as
+         *     inspected (permitted once per entry by the database immutability trigger) and records
+         *     the inspection sign-off in `operator_audit_log`.
+         */
+        post: operations["operatorInspectAuditRegister"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/registers/destructions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List personal data destruction register entries
+         * @description Returns one page of `privacy_destruction_log` (newest first, 3-year retention under
+         *     PIPA Article 21; contains irreversible SHA-256 reference keys and counts only, 0% PII).
+         */
+        get: operations["operatorListDestructionRegister"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/registers/privileges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List administrator privilege register entries
+         * @description Returns one page of `admin_privilege_log` (newest first, 3-year retention under PIPA
+         *     Safety Measures Article 5).
+         */
+        get: operations["operatorListPrivilegeRegister"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/users/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search data subject accounts
+         * @description Searches non-erased accounts by identifier, username, email, or display name using POST
+         *     so PII queries are never logged in URLs. Returns account metadata and shared
+         *     organization memberships only (never personal spaces, diaries, or customer content).
+         *     Requires a non-empty `reason` (1-500 chars) and records every call in `operator_audit_log`.
+         */
+        post: operations["operatorSearchUsers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/users/{userId}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Immediately erase an account
+         * @description Erases `userId` immediately while enforcing `last_admin` and `last_org_admin`
+         *     invariants, removing personal spaces and PII, and atomically recording
+         *     `privacy_destruction_log` (0% PII) and `operator_audit_log`.
+         */
+        post: operations["operatorEraseUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/users/{userId}/personal-data-package": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export a data subject's personal data package
+         * @description Generates a PIPA Article 35 personal data metadata package for `userId` (account
+         *     metadata, OIDC identities, session metadata without hashes, API token metadata without
+         *     hashes, consent history, and shared organization/workspace memberships only; personal
+         *     spaces, diaries, and customer content are excluded). Requires a non-empty `reason`.
+         */
+        post: operations["operatorGetPersonalDataPackage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/users/{userId}/suspension": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suspend or resume personal data processing for an account
+         * @description Sets or clears `processing_suspended_at` under PIPA Article 37. Suspending ends active
+         *     sessions and WebSocket connections and blocks general API, workspace, container, MCP,
+         *     and WebSocket access with 403 (`processing_suspended`), while keeping `getMe`,
+         *     `getMyPersonalData`, `reconsent`, account deletion, and `logout` accessible.
+         */
+        post: operations["operatorSetUserSuspension"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/users/{userId}/verify-email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify an account's email address
+         * @description Confirms a pending registration by ID or marks an active user's email address verified
+         *     without mail delivery, recording the action in `operator_audit_log`.
+         */
+        post: operations["operatorVerifyUserEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org": {
         parameters: {
             query?: never;
@@ -1957,6 +2220,28 @@ export interface paths {
         patch: operations["patchClientState"];
         trace?: never;
     };
+    "/api/v1/users/me/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record re-consent to active policies
+         * @description Records agreement to the currently active terms of service and privacy policy versions
+         *     (and 14+ age confirmation) in `users` and `user_consent_log`. Remains accessible while
+         *     the account's processing is suspended (`processing_suspended`).
+         */
+        post: operations["reconsent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/me/deletion": {
         parameters: {
             query?: never;
@@ -2299,6 +2584,30 @@ export interface paths {
          *     is 409 too.
          */
         post: operations["confirmPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/personal-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export own personal data package
+         * @description Returns the caller's PIPA Article 35 personal data disclosure and portability package
+         *     (account profile, email verification state, linked OIDC identities, active session
+         *     metadata without token hashes, personal API token metadata without hashes, consent
+         *     history, and shared organization/workspace memberships). Remains accessible while the
+         *     account's processing is suspended (`processing_suspended`).
+         */
+        get: operations["getMyPersonalData"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4199,11 +4508,13 @@ export interface paths {
          *     (`Content-Disposition: attachment`) under the name it was uploaded with, which
          *     `getFileRecord` has: `filename*` carries that name, and `filename` the `fileId` for a
          *     reader that knows no `filename*`. A file whose record has no name, or one of more
-         *     than 255 characters, is offered under its `fileId`. The answer honours `Range` with one range,
-         *     unless the request has `If-Range`. It may be cached by the browser of who asked but
-         *     must be revalidated (`Cache-Control: private, no-cache`), and revalidating saves no
-         *     download: the `Last-Modified` of an answer is the time of that answer, so a request
-         *     with the `If-Modified-Since` of an earlier answer gets the whole file again.
+         *     than 255 characters, is offered under its `fileId`. The answer honours `Range` with one
+         *     range, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the
+         *     full file). It carries a strong `ETag` derived from the stored version and a
+         *     `Last-Modified` from when the file was created, and may be cached by the browser of who
+         *     asked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request
+         *     whose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before
+         *     `Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -7549,6 +7860,40 @@ export interface components {
             isAdmin: boolean;
         };
         /**
+         * @description Channel through which instance administrator privileges were granted or revoked.
+         * @enum {string}
+         */
+        AdminPrivilegeChannel: "bootstrap" | "web_admin" | "unix_socket" | "erasure";
+        /** @description Entry from the `admin_privilege_log` legal register (3-year retention). */
+        AdminPrivilegeEntry: {
+            /** @description Channel through which the privilege changed. */
+            actorChannel: components["schemas"]["AdminPrivilegeChannel"];
+            /** @description Actor account identifier, if performed by an administrator account. */
+            actorUserId?: string | null;
+            /** @description Client IP address, if performed over HTTP. */
+            clientIp: string;
+            /**
+             * Format: int64
+             * @description When the change occurred, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description `true` if administrator privilege was granted; `false` if revoked. */
+            granted: boolean;
+            /** @description Record identifier. */
+            id: string;
+            /** @description Recorded reason for the privilege change. */
+            reason: string;
+            /** @description Target account identifier whose privilege changed. */
+            targetUserId: string;
+        };
+        /** @description One page of `admin_privilege_log` entries, newest first. */
+        AdminPrivilegePage: {
+            /** @description Entries in descending `(createdAt, id)` order. */
+            entries: components["schemas"]["AdminPrivilegeEntry"][];
+            /** @description Cursor identifier to pass as `before` for the next page, if more entries remain. */
+            nextBefore?: string | null;
+        };
+        /**
          * @description What the assistant is asked to do with a card or a page.
          * @enum {string}
          */
@@ -8469,6 +8814,8 @@ export interface components {
              *     for none.
              */
             privacyUrl: string | null;
+            /** @description Active privacy policy version tag set by the instance operator; empty when unversioned. */
+            privacyVersion: string;
             /**
              * @description Whether what cards and pages say can be searched (`searchWorkspaceContent`):
              *     always, on this server. It searches its search server, or its database where none
@@ -8483,6 +8830,8 @@ export interface components {
              *     or older.
              */
             termsUrl: string | null;
+            /** @description Active terms of service version tag set by the instance operator; empty when unversioned. */
+            termsVersion: string;
             /**
              * Format: int32
              * @description How many whole days deleted items stay in the trash before housekeeping purges
@@ -8626,6 +8975,29 @@ export interface components {
             /** @description The account's password. */
             password: string;
         };
+        /** @description A recorded consent event in `user_consent_log`. */
+        ConsentRecord: {
+            /** @description Whether the 14+ age confirmation was recorded. */
+            ageConfirmed: boolean;
+            /**
+             * Format: int64
+             * @description When the consent was recorded, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Identifier of the consent record. */
+            id: string;
+            /** @description Privacy policy version accepted at the time; empty if unversioned. */
+            privacyVersion: string;
+            /** @description How the consent was collected. */
+            source: components["schemas"]["ConsentSource"];
+            /** @description Terms of service version accepted at the time; empty if unversioned. */
+            termsVersion: string;
+        };
+        /**
+         * @description How a user's consent record was collected.
+         * @enum {string}
+         */
+        ConsentSource: "signup" | "invite_accept" | "reconsent";
         /** @description A board: a set of blocks and the property definitions of its cards. */
         Container: {
             /** @description The property definitions of the board's cards, in display order. */
@@ -9843,6 +10215,11 @@ export interface components {
          */
         Me: components["schemas"]["User"] & {
             /**
+             * Format: int64
+             * @description When the account confirmed being at least 14 years old, in milliseconds since the Unix epoch.
+             */
+            ageConfirmedAt?: number | null;
+            /**
              * @description The email address of the account, which nobody else is answered; empty for an
              *     account that has none.
              */
@@ -9858,6 +10235,26 @@ export interface components {
              *     becomes `email` by the link mailed to it; left out when it waits for none.
              */
             pendingEmail?: string | null;
+            /**
+             * Format: int64
+             * @description When the account accepted the privacy policy, in milliseconds since the Unix epoch.
+             */
+            privacyAcceptedAt?: number | null;
+            /** @description Version of the privacy policy the account accepted; omitted when none is recorded. */
+            privacyVersion?: string | null;
+            /**
+             * Format: int64
+             * @description When processing of the account's personal data was suspended under PIPA Article 37,
+             *     in milliseconds since the Unix epoch; omitted while active.
+             */
+            processingSuspendedAt?: number | null;
+            /**
+             * Format: int64
+             * @description When the account accepted the terms of service, in milliseconds since the Unix epoch.
+             */
+            termsAcceptedAt?: number | null;
+            /** @description Version of the terms of service the account accepted; omitted when none is recorded. */
+            termsVersion?: string | null;
         };
         /** @description One member's attendance record on a study meeting. */
         MeetingAttendance: {
@@ -9983,6 +10380,21 @@ export interface components {
          *     without having one.
          */
         NewAccount: {
+            /**
+             * @description Whether the registrant agreed to the privacy policy (required when `privacyUrl`
+             *     or `privacyVersion` is configured).
+             */
+            acceptedPrivacy?: boolean;
+            /**
+             * @description Whether the registrant agreed to the terms of service (required when `termsUrl`
+             *     or `termsVersion` is configured).
+             */
+            acceptedTerms?: boolean;
+            /**
+             * @description Whether the registrant confirmed being at least 14 years old (required when policy
+             *     consent is configured).
+             */
+            confirmedAge?: boolean;
             /**
              * @description The name to be shown by; may be left out or empty for none, not `null`. Checked
              *     as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
@@ -10612,6 +11024,240 @@ export interface components {
              */
             linkPassword?: string;
         };
+        /**
+         * @description Channel through which an operator action was invoked.
+         * @enum {string}
+         */
+        OperatorAuditChannel: "web_admin" | "unix_socket";
+        /** @description Entry from the `operator_audit_log` legal register (2-year retention). */
+        OperatorAuditEntry: {
+            /** @description Action name. */
+            action: string;
+            /** @description Channel used to perform the action. */
+            actorChannel: components["schemas"]["OperatorAuditChannel"];
+            /** @description Operator account identifier, if performed over `web_admin`. */
+            actorUserId?: string | null;
+            /** @description Client IP address recorded for the action; empty on Unix socket. */
+            clientIp: string;
+            /**
+             * Format: int64
+             * @description When the entry was recorded, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Non-PII structured detail object. */
+            detail: unknown;
+            /** @description Record identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When this entry was signed off during monthly inspection, if inspected.
+             */
+            inspectedAt?: number | null;
+            /** @description Operator who signed off the inspection, if inspected. */
+            inspectedBy?: string | null;
+            /** @description Outcome of the action. */
+            outcome: components["schemas"]["OperatorAuditOutcome"];
+            /** @description Recorded operator reason. */
+            reason: string;
+            /** @description Target data subject account identifier, if applicable. */
+            subjectUserId?: string | null;
+            /** @description Target shared organization identifier, if applicable. */
+            targetOrgId?: string | null;
+            /** @description Client `User-Agent` recorded for the action; empty on Unix socket. */
+            userAgent: string;
+        };
+        /** @description Request to sign off monthly inspection of `operator_audit_log` entries up to `upToId`. */
+        OperatorAuditInspectRequest: {
+            /** @description Optional inspection note recorded in the resulting audit sign-off entry (max 500 chars). */
+            note?: string;
+            /** @description Identifier of the newest uninspected audit entry covered by this sign-off. */
+            upToId: string;
+        };
+        /** @description Result of an `operator_audit_log` inspection sign-off. */
+        OperatorAuditInspectResult: {
+            /**
+             * Format: int64
+             * @description Timestamp recorded on the inspected entries, in milliseconds since the Unix epoch.
+             */
+            inspectedAt: number;
+            /**
+             * Format: int64
+             * @description Number of previously uninspected entries marked inspected.
+             */
+            inspectedCount: number;
+        };
+        /**
+         * @description Outcome of an operator action recorded in `operator_audit_log`.
+         * @enum {string}
+         */
+        OperatorAuditOutcome: "succeeded" | "refused" | "failed";
+        /** @description One page of `operator_audit_log` entries, newest first. */
+        OperatorAuditPage: {
+            /** @description Entries in descending `(createdAt, id)` order. */
+            entries: components["schemas"]["OperatorAuditEntry"][];
+            /** @description Cursor identifier to pass as `before` for the next page, if more entries remain. */
+            nextBefore?: string | null;
+        };
+        /**
+         * @description SaaS operator compliance overview (metadata counts and policy versions only; excludes
+         *     personal spaces and customer content).
+         */
+        OperatorOverview: {
+            /**
+             * Format: int64
+             * @description Active, non-deleted accounts.
+             */
+            activeUserCount: number;
+            /**
+             * Format: int64
+             * @description Most recent audit inspection timestamp, if any.
+             */
+            lastAuditInspectedAt?: number | null;
+            /**
+             * Format: int64
+             * @description Accounts awaiting end of grace period before erasure.
+             */
+            pendingDeletionUserCount: number;
+            /**
+             * Format: int64
+             * @description When policy versions were last updated, if ever.
+             */
+            policyUpdatedAt?: number | null;
+            /** @description Active privacy policy version tag; empty if unversioned. */
+            privacyVersion: string;
+            /**
+             * Format: int64
+             * @description Active shared organizations (excludes system and personal spaces).
+             */
+            sharedOrganizationCount: number;
+            /**
+             * Format: int64
+             * @description Active accounts currently under processing suspension.
+             */
+            suspendedUserCount: number;
+            /** @description Active terms of service version tag; empty if unversioned. */
+            termsVersion: string;
+            /**
+             * Format: int64
+             * @description Entries in `operator_audit_log` awaiting monthly inspection sign-off.
+             */
+            uninspectedAuditCount: number;
+        };
+        /** @description Active instance-level policy versions stored in `instance`. */
+        OperatorPolicies: {
+            /**
+             * Format: int64
+             * @description When policy versions were last updated, in milliseconds since the Unix epoch.
+             */
+            policyUpdatedAt?: number | null;
+            /** @description Active privacy policy version tag; empty if unversioned. */
+            privacyVersion: string;
+            /** @description Active terms of service version tag; empty if unversioned. */
+            termsVersion: string;
+        };
+        /** @description Request to update active instance-level policy versions. */
+        OperatorPoliciesRequest: {
+            /** @description New privacy policy version tag (max 64 chars; empty clears it). */
+            privacyVersion?: string;
+            /** @description Mandatory operator reason recorded in `operator_audit_log` (1-500 chars). */
+            reason: string;
+            /** @description New terms of service version tag (max 64 chars; empty clears it). */
+            termsVersion?: string;
+        };
+        /** @description Request carrying a mandatory operator reason (1-500 chars after trimming). */
+        OperatorReasonRequest: {
+            /** @description Mandatory operator reason recorded in `operator_audit_log` (1-500 chars). */
+            reason: string;
+        };
+        /** @description Request to suspend or resume personal data processing for an account (PIPA Article 37). */
+        OperatorSuspensionRequest: {
+            /** @description Mandatory operator reason recorded in `operator_audit_log` (1-500 chars). */
+            reason: string;
+            /** @description `true` to suspend processing and end active sessions/WebSockets; `false` to resume. */
+            suspended: boolean;
+        };
+        /** @description Resulting processing suspension state of an account. */
+        OperatorSuspensionResult: {
+            /**
+             * Format: int64
+             * @description When processing was suspended, or omitted when active.
+             */
+            processingSuspendedAt?: number | null;
+            /** @description Reason recorded for suspension, or omitted when active. */
+            processingSuspendedReason?: string | null;
+            /** @description Target account identifier. */
+            userId: string;
+        };
+        /** @description Shared organization membership summary shown in operator user search results. */
+        OperatorUserOrganization: {
+            /** @description Shared organization name. */
+            name: string;
+            /** @description Shared organization identifier. */
+            orgId: string;
+            /** @description Role in the shared organization. */
+            role: components["schemas"]["OrgRole"];
+        };
+        /** @description Request to search data subject accounts via `POST /api/v1/operator/users/search`. */
+        OperatorUserSearchRequest: {
+            /** @description Account identifier, username, email address, or display name substring (1-254 chars). */
+            query: string;
+            /** @description Mandatory operator reason recorded in `operator_audit_log` (1-500 chars). */
+            reason: string;
+        };
+        /** @description Response of `POST /api/v1/operator/users/search`. */
+        OperatorUserSearchResponse: {
+            /** @description Matching non-erased accounts with shared organization memberships only. */
+            users: components["schemas"]["OperatorUserSummary"][];
+        };
+        /**
+         * @description Account metadata summary returned by operator user search (never exposes personal
+         *     spaces, diaries, or customer workspace content).
+         */
+        OperatorUserSummary: {
+            /**
+             * Format: int64
+             * @description Account creation timestamp in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description When scheduled account deletion becomes eligible for erasure, if any.
+             */
+            deleteAfter?: number | null;
+            /**
+             * Format: int64
+             * @description When the account was deactivated or scheduled for deletion, if any.
+             */
+            deletedAt?: number | null;
+            /** @description Display name. */
+            displayName: string;
+            /** @description Email address. */
+            email: string;
+            /**
+             * Format: int64
+             * @description When the email address was verified, if verified.
+             */
+            emailVerifiedAt?: number | null;
+            /** @description Account identifier. */
+            id: string;
+            /** @description Whether the account administers the instance. */
+            isAdmin: boolean;
+            /** @description Accepted privacy policy version, if recorded. */
+            privacyVersion?: string | null;
+            /**
+             * Format: int64
+             * @description When processing was suspended under PIPA Article 37, if currently suspended.
+             */
+            processingSuspendedAt?: number | null;
+            /** @description Reason recorded when processing was suspended, if currently suspended. */
+            processingSuspendedReason?: string | null;
+            /** @description Shared organizations the account belongs to (excludes personal spaces). */
+            sharedOrganizations: components["schemas"]["OperatorUserOrganization"][];
+            /** @description Accepted terms of service version, if recorded. */
+            termsVersion?: string | null;
+            /** @description Login name. */
+            username: string;
+        };
         /** @description What an administrator sets of the organization's AI assistant. */
         OrgAiSettingsChange: {
             /**
@@ -11025,6 +11671,241 @@ export interface components {
             title: components["schemas"]["Title"] | null;
         };
         /**
+         * @description Account metadata inside a personal data disclosure/portability package (never includes
+         *     credentials, password hashes, or customer workspace content).
+         */
+        PersonalDataAccount: components["schemas"]["PersonName"] & {
+            /**
+             * Format: int64
+             * @description When 14+ age confirmation was recorded, if any.
+             */
+            ageConfirmedAt?: number | null;
+            /**
+             * Format: int64
+             * @description Account creation timestamp in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description When the grace period ends for scheduled deletion, if any.
+             */
+            deleteAfter?: number | null;
+            /**
+             * Format: int64
+             * @description When the account was deactivated or scheduled for deletion, if any.
+             */
+            deletedAt?: number | null;
+            /** @description Display name shown to others. */
+            displayName: string;
+            /** @description Email address; empty if none. */
+            email: string;
+            /**
+             * Format: int64
+             * @description When the email address was verified, in milliseconds since the Unix epoch.
+             */
+            emailVerifiedAt?: number | null;
+            /** @description Account identifier. */
+            id: string;
+            /** @description Whether the account administers the instance. */
+            isAdmin: boolean;
+            /**
+             * Format: int64
+             * @description When the privacy policy was accepted, if recorded.
+             */
+            privacyAcceptedAt?: number | null;
+            /** @description Version of privacy policy accepted, if recorded. */
+            privacyVersion?: string | null;
+            /**
+             * Format: int64
+             * @description When processing was suspended under PIPA Article 37, if currently suspended.
+             */
+            processingSuspendedAt?: number | null;
+            /**
+             * Format: int64
+             * @description When terms of service were accepted, if recorded.
+             */
+            termsAcceptedAt?: number | null;
+            /** @description Version of terms of service accepted, if recorded. */
+            termsVersion?: string | null;
+            /**
+             * Format: int64
+             * @description Last modification timestamp in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+            /** @description Login name. */
+            username: string;
+        };
+        /** @description Personal API token metadata in a personal data package (excludes token hashes). */
+        PersonalDataApiToken: {
+            /**
+             * Format: int64
+             * @description When the token was created, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description When the token expires, in milliseconds since the Unix epoch.
+             */
+            expiresAt: number;
+            /** @description Token identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When the token was last used, if ever.
+             */
+            lastUsedAt?: number | null;
+            /** @description Label chosen by the user. */
+            name: string;
+            /**
+             * Format: int64
+             * @description When the token was revoked, if revoked.
+             */
+            revokedAt?: number | null;
+            /** @description Token access scope. */
+            scope: components["schemas"]["ApiTokenScope"];
+            /** @description Non-secret prefix used to identify the token. */
+            tokenPrefix: string;
+        };
+        /** @description Connected OpenID Connect identity metadata in a personal data package. */
+        PersonalDataIdentity: {
+            /**
+             * Format: int64
+             * @description When the identity was linked, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Email address associated with the identity. */
+            email: string;
+            /** @description Provider issuer URL. */
+            issuer: string;
+            /** @description Subject identifier from the provider. */
+            subject: string;
+        };
+        /** @description Shared organization membership in a personal data package (excludes personal spaces). */
+        PersonalDataOrganization: {
+            /** @description Shared organization identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When membership began, in milliseconds since the Unix epoch.
+             */
+            joinedAt: number;
+            /** @description Shared organization name. */
+            name: string;
+            /** @description Member role in the shared organization. */
+            role: components["schemas"]["OrgRole"];
+        };
+        /**
+         * @description Personal data disclosure and portability package (PIPA Article 35). Contains account
+         *     metadata, identities, session metadata, API token metadata, consent history, and shared
+         *     organization/workspace memberships only. Never exposes personal spaces, diaries, or
+         *     customer workspace content.
+         */
+        PersonalDataPackage: {
+            /** @description Account metadata and consent/suspension state. */
+            account: components["schemas"]["PersonalDataAccount"];
+            /** @description Personal API token metadata without secret hashes. */
+            apiTokens: components["schemas"]["PersonalDataApiToken"][];
+            /** @description Recorded consent and re-consent history, newest first. */
+            consents: components["schemas"]["ConsentRecord"][];
+            /**
+             * Format: int64
+             * @description Timestamp when this package was generated, in milliseconds since the Unix epoch.
+             */
+            exportedAt: number;
+            /** @description Linked OpenID Connect identities. */
+            identities: components["schemas"]["PersonalDataIdentity"][];
+            /** @description Shared organizations the account belongs to (excludes personal spaces). */
+            organizations: components["schemas"]["PersonalDataOrganization"][];
+            /** @description Active session metadata without secret hashes. */
+            sessions: components["schemas"]["PersonalDataSession"][];
+            /** @description Shared workspaces the account belongs to (excludes personal spaces). */
+            workspaces: components["schemas"]["PersonalDataWorkspace"][];
+        };
+        /** @description Active session metadata in a personal data package (excludes token hashes). */
+        PersonalDataSession: {
+            /**
+             * Format: int64
+             * @description When the session was created, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description Absolute session expiration time, in milliseconds since the Unix epoch.
+             */
+            expiresAt: number;
+            /** @description Session identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When the session was last seen in use, in milliseconds since the Unix epoch.
+             */
+            lastUsedAt: number;
+            /** @description Issuer URL of the OIDC login provider, if any. */
+            loginIssuer?: string | null;
+            /** @description Organization identifier of the OIDC login provider, if any. */
+            loginOrgId?: string | null;
+            /** @description Client `User-Agent` recorded when the session was created. */
+            userAgent: string;
+        };
+        /**
+         * @description Shared workspace membership in a personal data package (excludes personal spaces and
+         *     diaries).
+         */
+        PersonalDataWorkspace: {
+            /** @description Workspace identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When membership began, in milliseconds since the Unix epoch.
+             */
+            joinedAt: number;
+            /** @description Workspace display name. */
+            name: string;
+            /** @description Owning shared organization identifier. */
+            orgId: string;
+            /** @description Role in the workspace. */
+            role: components["schemas"]["WorkspaceRole"];
+        };
+        /**
+         * @description Channel through which a personal data destruction event occurred.
+         * @enum {string}
+         */
+        PrivacyDestructionChannel: "housekeeping" | "web_admin" | "unix_socket";
+        /** @description Entry from the `privacy_destruction_log` legal register (3-year retention, 0% PII). */
+        PrivacyDestructionEntry: {
+            /** @description Channel through which destruction occurred. */
+            actorChannel: components["schemas"]["PrivacyDestructionChannel"];
+            /** @description Operator account identifier, if triggered via `web_admin`. */
+            actorUserId?: string | null;
+            /**
+             * Format: int64
+             * @description When destruction occurred, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Counts and categories of destroyed items without personal data. */
+            destroyedItems: unknown;
+            /** @description Record identifier. */
+            id: string;
+            /** @description Destruction trigger kind. */
+            kind: components["schemas"]["PrivacyDestructionKind"];
+            /** @description Recorded reason for destruction. */
+            reason: string;
+            /** @description Irreversible reference digest (`sha256:<hex>`), never raw email, username, or user ID. */
+            subjectRef: string;
+        };
+        /**
+         * @description Kind of personal data destruction event recorded in `privacy_destruction_log`.
+         * @enum {string}
+         */
+        PrivacyDestructionKind: "account_erased_grace" | "account_erased_operator" | "expired_signup_purged";
+        /** @description One page of `privacy_destruction_log` entries, newest first. */
+        PrivacyDestructionPage: {
+            /** @description Entries in descending `(createdAt, id)` order. */
+            entries: components["schemas"]["PrivacyDestructionEntry"][];
+            /** @description Cursor identifier to pass as `before` for the next page, if more entries remain. */
+            nextBefore?: string | null;
+        };
+        /**
          * @description The JSON body the server sends with every error status of the API, as
          *     `application/problem+json` (RFC 9457).
          *
@@ -11186,6 +12067,15 @@ export interface components {
              */
             size: number;
         };
+        /** @description Request to record re-consent to the currently active terms of service and privacy policy. */
+        ReconsentRequest: {
+            /** @description Whether the user agrees to the currently active privacy policy. */
+            acceptedPrivacy?: boolean;
+            /** @description Whether the user agrees to the currently active terms of service. */
+            acceptedTerms?: boolean;
+            /** @description Whether the user confirms being at least 14 years old. */
+            confirmedAge?: boolean;
+        };
         /**
          * @description How a card repeats: every `every` days, weeks, months or years, counted from its due
          *     date or from the day it was completed.
@@ -11243,6 +12133,21 @@ export interface components {
         ReferenceIds: string[];
         /** @description A request to register a new user. */
         RegisterRequest: {
+            /**
+             * @description Whether the registrant agreed to the privacy policy (required when `privacyUrl`
+             *     or `privacyVersion` is configured).
+             */
+            acceptedPrivacy?: boolean;
+            /**
+             * @description Whether the registrant agreed to the terms of service (required when `termsUrl`
+             *     or `termsVersion` is configured).
+             */
+            acceptedTerms?: boolean;
+            /**
+             * @description Whether the registrant confirmed being at least 14 years old (required when policy
+             *     consent is configured).
+             */
+            confirmedAge?: boolean;
             /**
              * @description The name to be shown by; may be left out or empty for none, not `null`. Checked
              *     as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
@@ -13413,6 +14318,412 @@ export interface operations {
             };
         };
     };
+    operatorReleaseOrgSso: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a live shared organization. Personal spaces are 404. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description SSO enforcement was released. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorOverview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator compliance overview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorOverview"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorUpdatePolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorPoliciesRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated active policy versions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorPolicies"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorListAuditRegister: {
+        parameters: {
+            query?: {
+                /** @description Maximum register entries per page (1-200, default 50). */
+                limit?: number;
+                /** @description Exclusive cursor entry identifier from `nextBefore` of the previous page. */
+                before?: string;
+                /** @description `true` lists only `operator_audit_log` entries awaiting monthly inspection (`inspectedAt` is absent). */
+                uninspectedOnly?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of operator audit log entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorAuditPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorInspectAuditRegister: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorAuditInspectRequest"];
+            };
+        };
+        responses: {
+            /** @description Monthly inspection sign-off result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorAuditInspectResult"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorListDestructionRegister: {
+        parameters: {
+            query?: {
+                /** @description Maximum register entries per page (1-200, default 50). */
+                limit?: number;
+                /** @description Exclusive cursor entry identifier from `nextBefore` of the previous page. */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of privacy destruction entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrivacyDestructionPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorListPrivilegeRegister: {
+        parameters: {
+            query?: {
+                /** @description Maximum register entries per page (1-200, default 50). */
+                limit?: number;
+                /** @description Exclusive cursor entry identifier from `nextBefore` of the previous page. */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of administrator privilege entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminPrivilegePage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorSearchUsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorUserSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Matching accounts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorUserSearchResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorEraseUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the target data subject account or pending registration. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The account was erased. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorGetPersonalDataPackage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the target data subject account or pending registration. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description Personal data package. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalDataPackage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorSetUserSuspension: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the target data subject account or pending registration. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorSuspensionRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated processing suspension state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorSuspensionResult"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorVerifyUserEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the target data subject account or pending registration. */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The account's email address is verified. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     createOrganization: {
         parameters: {
             query?: never;
@@ -15125,6 +16436,39 @@ export interface operations {
             };
         };
     };
+    reconsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReconsentRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated user account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getAccountDeletion: {
         parameters: {
             query?: never;
@@ -15575,6 +16919,35 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getMyPersonalData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's personal data package. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonalDataPackage"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
@@ -18692,14 +20065,14 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description Only for a request with `If-None-Match: *`, or with an `If-Modified-Since` that is not before the time of the answer. No body. */
+            /** @description The request's `If-None-Match` matches the file's `ETag` (or is `*`), or `If-None-Match` is absent and `If-Modified-Since` is not before `Last-Modified`. No body. */
             304: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description The request has an `If-Unmodified-Since` before the time of the answer. */
+            /** @description The request has an `If-Unmodified-Since` before `Last-Modified`. */
             412: {
                 headers: {
                     [name: string]: unknown;

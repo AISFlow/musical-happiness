@@ -4,7 +4,7 @@
 //! use back. Their links are held in the order acceptances hold them: what the link
 //! hangs from (`link_locks::hold_for_letting_in`), the link, then the registration.
 
-use fvoci_model::{AuditAction, InstanceRole, Invitation, WorkspaceRole};
+use fvoci_model::{AuditAction, ConsentSource, InstanceRole, Invitation, WorkspaceRole};
 
 use crate::audit::{self, AuditActor, AuditEntry};
 use crate::db::{Id, LockRank, RowLock, Scope};
@@ -156,7 +156,13 @@ impl Store {
             }
             let mut user = signup.to_account();
             user.email_verified_at = Some(now);
-            accounts::insert_account(scope, &mut user, InstanceRole::User).await?;
+            accounts::insert_account_with_consent_source(
+                scope,
+                &mut user,
+                InstanceRole::User,
+                ConsentSource::InviteAccept,
+            )
+            .await?;
             let_in(scope, &link, &user.id, inviter.of_container).await?;
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
             if matches!(proof, Proof::Operator(_)) && link.role == WorkspaceRole::Member {

@@ -198,6 +198,8 @@ fn describe_reason(reason: Reason) -> &'static str {
             "Status 403, asking to delete an account that has no password (`requestAccountDeletion`) or to give it its first one (`setPassword`): the session was not made through a provider in the last five minutes. Sign in through the provider again (`startOidcLogin`) and send the request from the session that comes of it."
         }
         Reason::AdminRequired
+        | Reason::PasswordConfirmationRequired
+        | Reason::ProcessingSuspended
         | Reason::TeamSelfJoining
         | Reason::GuestRoleLimit
         | Reason::GuestCannotJoinTeam
@@ -797,6 +799,12 @@ async fn handle_problems(OriginalUri(asked): OriginalUri) -> Response {
 fn describe_access(reason: Reason) -> Option<&'static str> {
     Some(match reason {
         Reason::AdminRequired => "Status 403. Only an administrator of the server may do this.",
+        Reason::PasswordConfirmationRequired => {
+            "Status 403, on SaaS operator endpoints (`/api/v1/operator/*`): the administrator session has not confirmed its password recently. Call `confirmPassword` and retry."
+        }
+        Reason::ProcessingSuspended => {
+            "Status 403: personal data processing for this account is suspended under PIPA Article 37. Workspace, container, API token, MCP, and WebSocket operations are blocked while `getMe`, `getMyPersonalData`, `reconsent`, account deletion, and `logout` remain available."
+        }
         Reason::TeamSelfJoining => {
             "Status 403. While joined as organization administrator, you cannot add yourself to a team. Another workspace administrator may add you. Direct board roles end with the administrative joining."
         }

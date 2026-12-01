@@ -315,7 +315,9 @@ impl Setup {
 
     /// Starts the test server and waits until it is listening.
     pub(crate) async fn start(self) -> TestServer {
-        self.try_start().await.expect("the test server starts")
+        Box::pin(self.try_start())
+            .await
+            .expect("the test server starts")
     }
 
     /// Starts the server, or returns why it would not start.
@@ -600,6 +602,9 @@ impl TestServer {
                 display_name: String::new(),
                 organization_name: ORG_NAME.to_owned(),
                 language: String::new(),
+                accepted_terms: false,
+                accepted_privacy: false,
+                confirmed_age: false,
             };
             self.anonymous()
                 .post("/register", &request)

@@ -36,6 +36,9 @@ fn registration(username: &str, browser: &str, expires_at: i64) -> Signup {
         browser_hash: browser.to_owned(),
         created_at: NOW,
         expires_at,
+        terms_version: None,
+        privacy_version: None,
+        consented_at: None,
     }
 }
 

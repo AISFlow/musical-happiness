@@ -119,6 +119,8 @@ pub struct LiveApiToken {
     pub allow_personal_space: bool,
     /// Whether the owner is told of what it does.
     pub notify_self: bool,
+    /// Whether processing of the owner's account is currently suspended (PIPA Article 37).
+    pub processing_suspended: bool,
     /// The provider of the session that made it, if any.
     pub origin_provider_id: Option<String>,
     /// When its use was last recorded.
@@ -160,6 +162,7 @@ impl Store {
     /// Returns [`StoreError::InvalidId`] for an identifier that is none, and
     /// [`StoreError::Database`] if a statement fails, also for a digest another token
     /// is stored under.
+    #[expect(clippy::disallowed_methods, reason = "token issuance verifies org SSO")]
     pub async fn issue_api_token(&self, token: &TokenToIssue<'_>) -> Result<Issuance, StoreError> {
         self.system()
             .transaction(async |scope| {
@@ -249,7 +252,7 @@ impl Store {
             let mut sql = scope.sql(
                 "SELECT t.id, t.user_id, t.name, t.scope, t.allow_personal_space, \
                  t.notify_self, t.origin_provider_id, t.last_used_at, t.created_at, \
-                 t.expires_at \
+                 t.expires_at, u.processing_suspended_at \
                  FROM api_tokens AS t JOIN users AS u ON u.id = t.user_id \
                  WHERE t.token_hash = ",
             );
@@ -268,6 +271,7 @@ impl Store {
                 scope: scope_of(&row, 3)?,
                 allow_personal_space: row.bool(4)?,
                 notify_self: row.bool(5)?,
+                processing_suspended: row.opt_time(10)?.is_some(),
                 origin_provider_id: Some(origin_provider_id).filter(|id| !id.is_empty()),
                 last_used_at: row.opt_time(7)?,
                 created_at: row.time(8)?,
@@ -343,6 +347,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a query fails.
+    #[expect(clippy::disallowed_methods, reason = "user token list checks org SSO")]
     pub async fn api_tokens_of_user(&self, user_id: &str) -> Result<Vec<ApiToken>, StoreError> {
         self.system()
             .with_conn(async |scope| {
@@ -451,6 +456,7 @@ impl Store {
     ///
     /// Returns [`StoreError::NoOrganization`] for a handle of none, and
     /// [`StoreError::Database`] if a statement fails.
+    #[expect(clippy::disallowed_methods, reason = "org admin revokes member token")]
     pub async fn revoke_api_token_of_organization(
         &self,
         actor_id: &str,

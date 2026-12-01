@@ -4,8 +4,9 @@ use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
 use fvoci_model::InstanceRole;
 use fvoci_model::{
-    ClientStatePatch, ContainerMember, LinkedIdentity, Me, PersonNameChange, Problem,
-    UnlinkRequest, User, UserOrganization, UserSettings, UserSettingsPatch,
+    ClientStatePatch, ContainerMember, LinkedIdentity, Me, PersonNameChange, PersonalDataPackage,
+    Problem, ReconsentRequest, UnlinkRequest, User, UserOrganization, UserSettings,
+    UserSettingsPatch,
 };
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
@@ -17,8 +18,8 @@ use super::contract::tag;
 
 use super::auth::address_of;
 use super::{
-    ApiResult, RequiredSession, decode_json, decode_object, json_object, json_response, no_content,
-    require_admin,
+    ApiResult, RequiredSession, RightsSession, decode_json, decode_object, json_object,
+    json_response, no_content, require_admin,
 };
 use crate::app::App;
 use crate::client_address::ClientAddress;
@@ -27,6 +28,8 @@ use crate::error::AppError;
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_me, handle_patch_me))
+        .routes(routes!(handle_reconsent))
+        .routes(routes!(handle_get_my_personal_data))
         .routes(routes!(handle_get_my_memberships))
         .routes(routes!(handle_get_my_organizations))
         .routes(routes!(handle_get_client_state, handle_patch_client_state))
@@ -65,12 +68,54 @@ fn user_not_found(error: AppError) -> AppError {
     tag = tag::USERS,
     responses((status = 200, description = "The user.", body = Me)),
 )]
-async fn handle_get_me(
-    State(app): State<App>,
-    RequiredSession(session): RequiredSession,
-) -> ApiResult {
+async fn handle_get_me(State(app): State<App>, RightsSession(session): RightsSession) -> ApiResult {
     let me = app.me(&session.user_id).await.map_err(user_not_found)?;
     Ok(json_response(&me))
+}
+
+/// Record re-consent to active policies
+///
+/// Records agreement to the currently active terms of service and privacy policy versions
+/// (and 14+ age confirmation) in `users` and `user_consent_log`. Remains accessible while
+/// the account's processing is suspended (`processing_suspended`).
+#[utoipa::path(
+    post,
+    path = "/users/me/consent",
+    operation_id = "reconsent",
+    tag = tag::USERS,
+    request_body = ReconsentRequest,
+    responses((status = 200, description = "The updated user account.", body = Me)),
+)]
+async fn handle_reconsent(
+    State(app): State<App>,
+    RightsSession(session): RightsSession,
+    body: Bytes,
+) -> ApiResult {
+    let request: ReconsentRequest = decode_object(&body)?;
+    let me = app.record_reconsent(&session.user_id, &request).await?;
+    Ok(json_response(&me))
+}
+
+/// Export own personal data package
+///
+/// Returns the caller's PIPA Article 35 personal data disclosure and portability package
+/// (account profile, email verification state, linked OIDC identities, active session
+/// metadata without token hashes, personal API token metadata without hashes, consent
+/// history, and shared organization/workspace memberships). Remains accessible while the
+/// account's processing is suspended (`processing_suspended`).
+#[utoipa::path(
+    get,
+    path = "/users/me/personal-data",
+    operation_id = "getMyPersonalData",
+    tag = tag::USERS,
+    responses((status = 200, description = "The caller's personal data package.", body = PersonalDataPackage)),
+)]
+async fn handle_get_my_personal_data(
+    State(app): State<App>,
+    RightsSession(session): RightsSession,
+) -> ApiResult {
+    let package = app.my_personal_data(&session.user_id).await?;
+    Ok(json_response(&package))
 }
 
 /// Change the user's account
@@ -251,6 +296,7 @@ async fn handle_set_user_admin(
     State(app): State<App>,
     RequiredSession(session): RequiredSession,
     Path(user_id): Path<String>,
+    client: Option<Extension<ClientAddress>>,
     body: Bytes,
 ) -> ApiResult {
     // Who administers the instance administers its own organization too.
@@ -267,7 +313,9 @@ async fn handle_set_user_admin(
         }
     };
 
-    let mut user = app.set_user_admin(&user_id, role, &session.user_id).await?;
+    let mut user = app
+        .set_user_admin_with_ip(&user_id, role, &session.user_id, address_of(client))
+        .await?;
     if user.id == session.user_id {
         crate::app::sanitize(&mut user);
     } else {

@@ -5,6 +5,11 @@
 //! A binary of its own, as `oidc_secret_log.rs` is and for its reason: the log is
 //! caught by a subscriber of this thread.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
+)]
+
 #[path = "api/fake_oidc.rs"]
 mod fake_oidc;
 #[path = "api/socket_path.rs"]

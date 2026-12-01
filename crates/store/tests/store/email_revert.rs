@@ -353,6 +353,9 @@ async fn while_a_link_stands_nobody_else_takes_its_address() {
         browser_hash: String::new(),
         created_at: t0 + 1,
         expires_at: t0 + 1 + SIGNUP_LIFETIME_MILLIS,
+        terms_version: None,
+        privacy_version: None,
+        consented_at: None,
     };
     assert!(matches!(
         store.create_signup(&signup, None, t0 + 1).await,

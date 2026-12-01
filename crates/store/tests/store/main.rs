@@ -6,6 +6,11 @@
 //! test then works in a schema of its own. The role of the URL and the third variable
 //! one test needs are described in `fvoci_store::testing`.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
+)]
+
 mod account_deletion;
 mod account_erasure;
 mod account_erasure_organizations;
@@ -60,6 +65,7 @@ mod oidc_former;
 mod oidc_held;
 mod oidc_pending;
 mod oidc_trial_binding;
+mod operator_compliance;
 mod operator_password;
 mod order;
 mod org_admin;

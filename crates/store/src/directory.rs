@@ -308,6 +308,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "directory search spans visible orgs"
+    )]
     pub async fn search_users_in_sight(
         &self,
         sight: Sight<'_>,
@@ -330,6 +334,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "directory lookup spans visible orgs"
+    )]
     pub async fn get_users_in_sight(
         &self,
         sight: Sight<'_>,
@@ -354,6 +362,10 @@ impl Store {
     /// Returns [`StoreError::InvalidId`] if the workspace's identifier is not one, and
     /// [`StoreError::Database`] if a statement fails, as it does on an SQLite database
     /// that holds an organization already.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "org creation writes global directory"
+    )]
     pub async fn create_organization(
         &self,
         name: &str,
@@ -372,6 +384,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(clippy::disallowed_methods, reason = "instance org lookup spans orgs")]
     pub async fn instance_organization(&self) -> Result<Option<String>, StoreError> {
         self.system()
             .with_conn(async |scope| oldest_organization(scope).await)
@@ -381,6 +394,7 @@ impl Store {
     /// Returns a pre-existing shared organization when the instance has not yet had its
     /// first user (`bootstrapped = false`), or `None` once bootstrapped or on a fresh
     /// multi-organization database.
+    #[expect(clippy::disallowed_methods, reason = "bootstrap checks unclaimed org")]
     pub(crate) async fn unclaimed_instance_organization(
         &self,
     ) -> Result<Option<String>, StoreError> {
@@ -408,6 +422,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "resolves user personal space org"
+    )]
     pub(crate) async fn space_of(&self, user_id: &str) -> Result<Option<String>, StoreError> {
         self.system()
             .with_conn(async |scope| space_of(scope, user_id).await)
@@ -422,6 +440,7 @@ impl Store {
     ///
     /// Returns [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`]
     /// if a stored role is none.
+    #[expect(clippy::disallowed_methods, reason = "resolves workspace org and role")]
     pub async fn resolve_workspace(
         &self,
         user_id: &str,
@@ -477,6 +496,10 @@ impl Store {
     ///
     /// Returns [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`]
     /// if a stored role is none.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lists user workspaces across orgs"
+    )]
     pub async fn workspaces_of_user(
         &self,
         user_id: &str,
@@ -503,6 +526,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(clippy::disallowed_methods, reason = "resolves required OIDC provider")]
     pub async fn required_provider_for(
         &self,
         user_id: &str,
@@ -541,6 +565,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "counts active uploads across orgs"
+    )]
     pub async fn open_uploads(&self, now: i64) -> Result<OpenUploads, StoreError> {
         self.system()
             .with_conn(async |scope| {
@@ -570,6 +598,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "counts user upload usage across orgs"
+    )]
     pub async fn upload_usage(&self, user_id: &str, now: i64) -> Result<UploadUsage, StoreError> {
         self.system()
             .with_conn(async |scope| {
@@ -601,6 +633,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "checks legacy file path spellings"
+    )]
     pub async fn other_spellings_stored(&self) -> Result<bool, StoreError> {
         let found = self
             .inner
@@ -637,6 +673,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "checks held file paths across orgs"
+    )]
     pub async fn held_objects(
         &self,
         paths: &[&str],
@@ -697,6 +737,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lists user containers across orgs"
+    )]
     pub async fn container_memberships_of_user(
         &self,
         user_id: &str,
@@ -717,6 +761,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if either lookup fails.
+    #[expect(clippy::disallowed_methods, reason = "resolves shared block via token")]
     pub async fn board_of_shared_block(
         &self,
         workspace_id: &str,
@@ -760,6 +805,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "resolves shared container via token"
+    )]
     pub async fn shared_container(
         &self,
         container_id: &str,
@@ -822,6 +871,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(clippy::disallowed_methods, reason = "resolves org of live invitation")]
     pub async fn org_of_live_invitation(
         &self,
         token_hash: &str,
@@ -852,6 +902,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "lists trashed workspaces across orgs"
+    )]
     pub async fn workspaces_to_purge(
         &self,
         deleted_before: i64,
@@ -877,6 +931,7 @@ impl Store {
     ///
     /// Returns [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`]
     /// if the stored role is none.
+    #[expect(clippy::disallowed_methods, reason = "resolves user role in named org")]
     pub async fn org_role_of_user(
         &self,
         user_id: &str,
@@ -909,6 +964,7 @@ impl Store {
     ///
     /// Returns [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`]
     /// if a stored role is none.
+    #[expect(clippy::disallowed_methods, reason = "lists organizations of caller")]
     pub async fn organizations_of_user(
         &self,
         user_id: &str,

@@ -802,6 +802,32 @@ async fn heard(socket: &mut super::common::WebSocket) -> Vec<String> {
     messages
 }
 
+/// Reads text frames until every identifier in `expected` has appeared or `deadline`
+/// elapses, avoiding premature exit when parallel load spaces frames > 300ms apart.
+async fn heard_all(
+    socket: &mut super::common::WebSocket,
+    expected: &[&str],
+    limit: Duration,
+) -> Vec<String> {
+    let deadline = tokio::time::Instant::now() + limit;
+    let mut messages: Vec<String> = Vec::new();
+    while !expected
+        .iter()
+        .all(|id| messages.iter().any(|message| message.contains(id)))
+    {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, socket.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => messages.push(text.to_string()),
+            Ok(Some(Ok(_))) => {}
+            _ => break,
+        }
+    }
+    messages
+}
+
 /// The room of the entry's body opens to the owner, and to nobody else: who asks for it
 /// is refused as who asks for the room of nothing, under either workspace.
 async fn check_the_room_of_the_entry(
@@ -902,10 +928,16 @@ async fn a_change_in_a_space_is_told_to_its_owner_alone() {
     }
 
     let (card_id, made) = make_space_changes(&space).await;
-    let told = heard(&mut owner).await;
-    for id in [&card_id, &space.entry.id, &made, &space.unit.id] {
+    let expected = [
+        card_id.as_str(),
+        space.entry.id.as_str(),
+        made.as_str(),
+        space.unit.id.as_str(),
+    ];
+    let told = heard_all(&mut owner, &expected, Duration::from_secs(5)).await;
+    for id in expected {
         assert!(
-            told.iter().any(|message| message.contains(id.as_str())),
+            told.iter().any(|message| message.contains(id)),
             "the owner's connection is told of {id}: {told:?}"
         );
     }

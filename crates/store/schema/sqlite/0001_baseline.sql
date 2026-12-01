@@ -22,7 +22,10 @@
 
 CREATE TABLE instance (
     id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
-    bootstrapped INTEGER NOT NULL DEFAULT 0 CHECK (bootstrapped IN (0, 1))
+    bootstrapped INTEGER NOT NULL DEFAULT 0 CHECK (bootstrapped IN (0, 1)),
+    terms_version TEXT NOT NULL DEFAULT '',
+    privacy_version TEXT NOT NULL DEFAULT '',
+    policy_updated_at INTEGER
 ) STRICT;
 
 CREATE TABLE users (
@@ -48,7 +51,15 @@ CREATE TABLE users (
     delete_after INTEGER CHECK (delete_after IS NULL OR deleted_at IS NOT NULL),
     erase_started_at INTEGER CHECK (erase_started_at IS NULL OR deleted_at IS NOT NULL),
     erased_at INTEGER CHECK (erased_at IS NULL OR erase_started_at IS NOT NULL),
-    email_verified_at INTEGER
+    email_verified_at INTEGER,
+    terms_version TEXT,
+    terms_accepted_at INTEGER,
+    privacy_version TEXT,
+    privacy_accepted_at INTEGER,
+    age_confirmed_at INTEGER,
+    processing_suspended_at INTEGER,
+    processing_suspended_reason TEXT,
+    CONSTRAINT users_processing_suspended_check CHECK ((processing_suspended_at IS NULL) = (processing_suspended_reason IS NULL))
 ) STRICT;
 CREATE UNIQUE INDEX users_email_key ON users (lower(email)) WHERE email <> '';
 CREATE INDEX users_leaving_idx ON users (delete_after)
@@ -876,6 +887,9 @@ CREATE TABLE signups (
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     browser_hash TEXT,
+    terms_version TEXT,
+    privacy_version TEXT,
+    consented_at INTEGER,
     CHECK ((organization_name IS NULL) <> (invitation_id IS NULL)),
     CHECK ((invitation_id IS NULL) = (invitation_org_id IS NULL)),
     CHECK ((token_hash IS NULL) = (token_expires_at IS NULL))
@@ -1071,6 +1085,75 @@ CREATE TABLE user_settings (
     notify_meetings INTEGER NOT NULL DEFAULT 1 CHECK (notify_meetings IN (0, 1)),
     notify_due INTEGER NOT NULL DEFAULT 1 CHECK (notify_due IN (0, 1))
 ) STRICT;
+
+CREATE TABLE operator_audit_log (
+    id TEXT NOT NULL PRIMARY KEY,
+    actor_user_id TEXT REFERENCES users (id) ON DELETE SET NULL,
+    actor_channel TEXT NOT NULL CHECK (actor_channel IN ('web_admin', 'unix_socket')),
+    client_ip TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    subject_user_id TEXT,
+    target_org_id TEXT,
+    reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+    outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'refused', 'failed')),
+    detail TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL,
+    inspected_at INTEGER,
+    inspected_by TEXT REFERENCES users (id) ON DELETE SET NULL,
+    CHECK ((inspected_at IS NULL) = (inspected_by IS NULL))
+) STRICT;
+CREATE INDEX operator_audit_log_created_at_idx ON operator_audit_log (created_at DESC, id DESC);
+CREATE INDEX operator_audit_log_subject_user_idx ON operator_audit_log (subject_user_id, created_at)
+    WHERE subject_user_id IS NOT NULL;
+CREATE INDEX operator_audit_log_actor_user_idx ON operator_audit_log (actor_user_id)
+    WHERE actor_user_id IS NOT NULL;
+CREATE INDEX operator_audit_log_inspected_by_idx ON operator_audit_log (inspected_by)
+    WHERE inspected_by IS NOT NULL;
+CREATE INDEX operator_audit_log_uninspected_idx ON operator_audit_log (created_at)
+    WHERE inspected_at IS NULL;
+
+CREATE TABLE admin_privilege_log (
+    id TEXT NOT NULL PRIMARY KEY,
+    actor_user_id TEXT REFERENCES users (id) ON DELETE SET NULL,
+    actor_channel TEXT NOT NULL CHECK (actor_channel IN ('bootstrap', 'web_admin', 'unix_socket', 'erasure')),
+    target_user_id TEXT NOT NULL,
+    granted INTEGER NOT NULL CHECK (granted IN (0, 1)),
+    reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+    client_ip TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX admin_privilege_log_created_at_idx ON admin_privilege_log (created_at DESC, id DESC);
+CREATE INDEX admin_privilege_log_target_user_idx ON admin_privilege_log (target_user_id, created_at);
+CREATE INDEX admin_privilege_log_actor_user_idx ON admin_privilege_log (actor_user_id)
+    WHERE actor_user_id IS NOT NULL;
+
+CREATE TABLE privacy_destruction_log (
+    id TEXT NOT NULL PRIMARY KEY,
+    subject_ref TEXT NOT NULL CHECK (length(trim(subject_ref)) > 0),
+    kind TEXT NOT NULL CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged')),
+    actor_channel TEXT NOT NULL CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
+    actor_user_id TEXT REFERENCES users (id) ON DELETE SET NULL,
+    reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+    destroyed_items TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX privacy_destruction_log_created_at_idx
+    ON privacy_destruction_log (created_at DESC, id DESC);
+CREATE INDEX privacy_destruction_log_actor_user_idx ON privacy_destruction_log (actor_user_id)
+    WHERE actor_user_id IS NOT NULL;
+
+CREATE TABLE user_consent_log (
+    id TEXT NOT NULL PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    terms_version TEXT NOT NULL DEFAULT '',
+    privacy_version TEXT NOT NULL DEFAULT '',
+    age_confirmed INTEGER NOT NULL CHECK (age_confirmed IN (0, 1)),
+    source TEXT NOT NULL CHECK (source IN ('signup', 'invite_accept', 'reconsent')),
+    created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX user_consent_log_user_created_idx
+    ON user_consent_log (user_id, created_at DESC, id DESC);
 
 INSERT INTO instance (id, bootstrapped) VALUES (1, FALSE);
 INSERT INTO organizations (id, name, is_system, settings, created_at, updated_at)
@@ -1481,4 +1564,53 @@ WHEN NOT EXISTS (
 )
 BEGIN
     SELECT RAISE(ABORT, 'the course of a course record is not a course of its organization');
+END;
+
+CREATE TRIGGER operator_audit_log_kept BEFORE DELETE ON operator_audit_log
+WHEN OLD.created_at > (CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 63072000000)
+BEGIN
+    SELECT RAISE(ABORT, 'a record of the operator audit log is not changed or removed');
+END;
+
+CREATE TRIGGER operator_audit_log_unchanged BEFORE UPDATE ON operator_audit_log
+WHEN NOT (
+    OLD.inspected_at IS NULL
+    AND NEW.inspected_at IS NOT NULL
+    AND NEW.inspected_by IS NOT NULL
+    AND NEW.id IS OLD.id
+    AND NEW.actor_user_id IS OLD.actor_user_id
+    AND NEW.actor_channel IS OLD.actor_channel
+    AND NEW.client_ip IS OLD.client_ip
+    AND NEW.user_agent IS OLD.user_agent
+    AND NEW.action IS OLD.action
+    AND NEW.subject_user_id IS OLD.subject_user_id
+    AND NEW.target_org_id IS OLD.target_org_id
+    AND NEW.reason IS OLD.reason
+    AND NEW.outcome IS OLD.outcome
+    AND NEW.detail IS OLD.detail
+    AND NEW.created_at IS OLD.created_at)
+BEGIN
+    SELECT RAISE(ABORT, 'a record of the operator audit log is not changed or removed');
+END;
+
+CREATE TRIGGER admin_privilege_log_kept BEFORE DELETE ON admin_privilege_log
+WHEN OLD.created_at > (CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 94608000000)
+BEGIN
+    SELECT RAISE(ABORT, 'a record of the admin privilege log is not changed or removed');
+END;
+
+CREATE TRIGGER admin_privilege_log_unchanged BEFORE UPDATE ON admin_privilege_log
+BEGIN
+    SELECT RAISE(ABORT, 'a record of the admin privilege log is not changed or removed');
+END;
+
+CREATE TRIGGER privacy_destruction_log_kept BEFORE DELETE ON privacy_destruction_log
+WHEN OLD.created_at > (CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 94608000000)
+BEGIN
+    SELECT RAISE(ABORT, 'a record of the privacy destruction log is not changed or removed');
+END;
+
+CREATE TRIGGER privacy_destruction_log_unchanged BEFORE UPDATE ON privacy_destruction_log
+BEGIN
+    SELECT RAISE(ABORT, 'a record of the privacy destruction log is not changed or removed');
 END;

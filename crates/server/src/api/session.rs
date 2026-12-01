@@ -20,9 +20,26 @@ use crate::error::{AppError, ErrorKind, Reason};
 use crate::http_credentials::{self, bearer_token};
 
 /// The session of a request to a route that needs one. Extraction fails with 401 if the
-/// request carries no valid session token.
+/// request carries no valid session token, and with 403 (`processing_suspended`) while
+/// the account's personal data processing is suspended.
 #[derive(Debug)]
 pub(crate) struct RequiredSession(pub(crate) Session);
+
+/// The session of a data subject rights route (`getMe`, `getMyPersonalData`, `reconsent`,
+/// `requestAccountDeletion`) that remains reachable while the account's personal data
+/// processing is suspended (`processing_suspended_at IS NOT NULL`).
+#[derive(Debug)]
+pub(crate) struct RightsSession(pub(crate) Session);
+
+impl FromRequestParts<App> for RightsSession {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Self::Rejection> {
+        raw_session_of(app, &parts.headers, &parts.extensions)
+            .await
+            .map(Self)
+    }
+}
 
 /// The session of a request to a route that also serves whoever has none: the
 /// acceptance of an invitation, which makes an account for them. `None` if the request
@@ -90,7 +107,7 @@ impl FromRequestParts<App> for AccountSession {
     type Rejection = AppError;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Self::Rejection> {
-        match session_of(app, &parts.headers, &parts.extensions).await {
+        match raw_session_of(app, &parts.headers, &parts.extensions).await {
             Ok(session) => Ok(Self {
                 session,
                 leaving: None,
@@ -126,17 +143,30 @@ pub(crate) fn claims_session(app: &App, headers: &HeaderMap) -> bool {
 }
 
 /// The session of a request, from the token in its `Authorization` header or in its
-/// session cookie.
-///
-/// If this lookup is the one that writes down the use of a session that came in a
-/// cookie, the cookie is due for renewal: that is noted in the request's
-/// [`CookieRenewal`], where [`renew_session_cookie`] finds it.
+/// session cookie, refusing accounts whose processing is suspended (`403`
+/// `processing_suspended`).
 ///
 /// # Errors
 ///
-/// Returns a 401 if the request carries no token or one that is no session's, and the
-/// store's error if the session cannot be looked up.
+/// Returns a 401 if the request carries no token or one that is no session's, 403
+/// (`processing_suspended`) if processing is suspended, and the store's error if the
+/// session cannot be looked up.
 pub(crate) async fn session_of(
+    app: &App,
+    headers: &HeaderMap,
+    extensions: &Extensions,
+) -> Result<Session, AppError> {
+    let session = raw_session_of(app, headers, extensions).await?;
+    if session.processing_suspended_at.is_some() {
+        return Err(AppError::processing_suspended());
+    }
+    Ok(session)
+}
+
+/// The session of a request without enforcing processing suspension: used for PIPA data
+/// subject rights routes (`getMe`, `getMyPersonalData`, `reconsent`, account deletion,
+/// and `logout`).
+async fn raw_session_of(
     app: &App,
     headers: &HeaderMap,
     extensions: &Extensions,

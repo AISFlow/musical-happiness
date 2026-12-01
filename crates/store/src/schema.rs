@@ -46,17 +46,21 @@ pub enum SchemaCheck {
 /// The tables that are no organization's: the accounts and what is true of the
 /// installation. Every other table of the schema is one of [`ORG_TABLES`].
 #[cfg(any(test, feature = "test-util"))]
-pub(crate) const GLOBAL_TABLES: [&str; 13] = [
+pub(crate) const GLOBAL_TABLES: [&str; 17] = [
     "_sqlx_migrations",
+    "admin_privilege_log",
     "api_tokens",
     "email_changes",
     "email_reverts",
     "instance",
+    "operator_audit_log",
     "password_resets",
+    "privacy_destruction_log",
     "search_index_state",
     "sessions",
     "signups",
     "user_client_state",
+    "user_consent_log",
     "user_identities",
     "user_settings",
     "users",

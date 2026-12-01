@@ -62,6 +62,7 @@ mod oidc_pending;
 mod oidc_purpose;
 mod oidc_settings;
 mod onboarding;
+mod operator_compliance;
 mod org_admin;
 mod organizations;
 mod overview;
@@ -164,6 +165,9 @@ pub use oidc::{
 };
 pub use oidc_carry::HELD_SIGN_IN_LIFETIME_MILLIS;
 pub use oidc_settings::secret_context;
+pub use operator_compliance::{
+    OPERATOR_STEP_UP_WINDOW_MILLIS, OperatorAuditFilter, OperatorContext, OperatorRegisterQuery,
+};
 pub use overview::OverviewReader;
 pub use pages::{
     CREATE_PAGE_DENIED, DELETE_PAGE_DENIED, DUPLICATE_PAGE_DENIED, MOVE_PAGE_DENIED,
@@ -883,8 +887,24 @@ impl App {
             search_enabled: true,
             terms_url: link(legal.terms.as_ref()),
             privacy_url: link(legal.privacy.as_ref()),
+            terms_version: String::new(),
+            privacy_version: String::new(),
             allow_hwp_viewer: config.legal.allow_hwp_viewer,
         }
+    }
+
+    /// The client configuration including the currently active `termsVersion` and
+    /// `privacyVersion` stored on the instance row.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if the active policy versions cannot be read.
+    pub async fn current_client_config(&self) -> Result<ClientConfig, AppError> {
+        let mut config = self.client_config();
+        let policies = self.store().instance_policies().await?;
+        config.terms_version = policies.terms_version;
+        config.privacy_version = policies.privacy_version;
+        Ok(config)
     }
 
     /// What `ping` reports.

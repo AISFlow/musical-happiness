@@ -706,5 +706,11 @@ fn waiting(
         browser_hash: token_digest(marker.secret()),
         created_at: now,
         expires_at: now.saturating_add(SIGNUP_LIFETIME_MILLIS),
+        terms_version: user.terms_version.clone(),
+        privacy_version: user.privacy_version.clone(),
+        consented_at: user
+            .age_confirmed_at
+            .or(user.terms_accepted_at)
+            .or(user.privacy_accepted_at),
     }
 }

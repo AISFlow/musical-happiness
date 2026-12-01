@@ -10,8 +10,8 @@ use utoipa_axum::routes;
 
 use super::auth::address_of;
 use super::contract::tag;
-use super::session::AccountSession;
-use super::{ApiResult, RequiredSession, decode_object, json_response, no_content};
+use super::session::{AccountSession, RightsSession};
+use super::{ApiResult, decode_object, json_response, no_content};
 use crate::app::App;
 use crate::client_address::ClientAddress;
 use crate::error::AppError;
@@ -116,7 +116,7 @@ async fn handle_get_account_deletion(State(app): State<App>, account: AccountSes
 )]
 async fn handle_request_account_deletion(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    RightsSession(session): RightsSession,
     client: Option<Extension<ClientAddress>>,
     body: Bytes,
 ) -> ApiResult {

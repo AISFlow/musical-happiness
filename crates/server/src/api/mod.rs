@@ -48,6 +48,7 @@ mod notifications;
 mod oidc;
 mod oidc_held;
 mod onboarding;
+mod operator;
 mod org;
 mod org_admin;
 mod org_ai;
@@ -102,7 +103,7 @@ pub(crate) use body::{
 };
 pub(crate) use delegated::{Delegated, Read, Write};
 pub(crate) use limits::WEBSOCKET_MESSAGE_LIMIT;
-pub(crate) use session::{OptionalSession, RequiredSession};
+pub(crate) use session::{OptionalSession, RequiredSession, RightsSession};
 
 use limits::{
     BodyLimit, SessionBodyLimit, UNAUTHENTICATED_BODY_LIMIT, limit_request_body,
@@ -146,6 +147,7 @@ struct Routes {
 fn routes() -> Routes {
     let json = OpenApiRouter::new()
         .merge(account_deletion::routes())
+        .merge(operator::routes())
         .merge(api_tokens::routes())
         .merge(archive::routes())
         .merge(auth::routes())

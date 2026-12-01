@@ -330,6 +330,18 @@ impl AppError {
         Self::new(ErrorKind::Unauthorized, message)
     }
 
+    /// A 403 error requiring recent password confirmation before operator endpoints.
+    pub fn password_confirmation_required() -> Self {
+        Self::forbidden("recent password confirmation is required for operator actions")
+            .with_reason(Reason::PasswordConfirmationRequired)
+    }
+
+    /// A 403 error when personal data processing is suspended for the account (PIPA Art. 37).
+    pub fn processing_suspended() -> Self {
+        Self::forbidden("personal data processing is suspended for this account")
+            .with_reason(Reason::ProcessingSuspended)
+    }
+
     /// The 401 of a session that is good and does not open what is the organization
     /// `org_id`'s: that one takes only sessions made through its provider. The answer
     /// names the organization, which the sign-in that opens it is started for.
@@ -779,6 +791,10 @@ impl From<StoreError> for AppError {
             }
             // What was not found is in the store's message, which names identifiers; the
             // answer does not repeat it. Routes say what kind of thing they miss.
+            StoreError::CopyOutDisabled => {
+                Self::forbidden("copying containers outside this organization is disabled")
+                    .with_reason(Reason::CopyOutDisabled)
+            }
             StoreError::NotFound(_) | StoreError::NotAllFound { .. } | StoreError::NoRows => {
                 tracing::debug!(%error, "not found in the store");
                 Self::new(ErrorKind::NotFound, "not found")

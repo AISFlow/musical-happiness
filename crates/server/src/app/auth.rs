@@ -530,6 +530,39 @@ impl App {
         if had || registered || kept {
             return Err(email_taken());
         }
+        let policies = self.store().instance_policies().await?;
+        let legal = self.settings().legal();
+        let terms_required = legal.terms.is_some() || !policies.terms_version.is_empty();
+        let privacy_required = legal.privacy.is_some() || !policies.privacy_version.is_empty();
+        let age_required = terms_required || privacy_required;
+        let mut refused = fvoci_model::Refusals::new();
+        if terms_required && !account.accepted_terms() {
+            refused.refuse(
+                "acceptedTerms",
+                fvoci_model::RefusalReason::Required,
+                "agreement to the terms of service is required",
+            );
+        }
+        if privacy_required && !account.accepted_privacy() {
+            refused.refuse(
+                "acceptedPrivacy",
+                fvoci_model::RefusalReason::Required,
+                "agreement to the privacy policy is required",
+            );
+        }
+        if age_required && !account.confirmed_age() {
+            refused.refuse(
+                "confirmedAge",
+                fvoci_model::RefusalReason::Required,
+                "confirmation of age 14 or older is required",
+            );
+        }
+        refused.into_result()?;
+
+        let consented_now = now_millis();
+        let record_terms = terms_required || account.accepted_terms();
+        let record_privacy = privacy_required || account.accepted_privacy();
+        let record_age = age_required || account.confirmed_age();
         Ok(User {
             id: new_id(),
             username: account.username().to_owned(),
@@ -539,6 +572,11 @@ impl App {
                 ..PersonName::default()
             },
             password_hash: self.hash(account.password()).await?,
+            terms_version: record_terms.then(|| policies.terms_version.clone()),
+            terms_accepted_at: record_terms.then_some(consented_now),
+            privacy_version: record_privacy.then(|| policies.privacy_version.clone()),
+            privacy_accepted_at: record_privacy.then_some(consented_now),
+            age_confirmed_at: record_age.then_some(consented_now),
             ..User::default()
         })
     }

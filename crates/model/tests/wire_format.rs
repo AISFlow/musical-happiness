@@ -579,6 +579,13 @@ fn user_json_hides_credentials_and_carries_the_name() {
         updated_at: 5,
         deleted_at: None,
         is_admin: true,
+        terms_version: Some("2026-04-01".to_owned()),
+        terms_accepted_at: Some(100),
+        privacy_version: Some("2026-04-01".to_owned()),
+        privacy_accepted_at: Some(101),
+        age_confirmed_at: Some(102),
+        processing_suspended_at: Some(103),
+        processing_suspended_reason: Some("subject request".to_owned()),
     };
     assert_eq!(
         to_json(&user),
@@ -588,7 +595,20 @@ fn user_json_hides_credentials_and_carries_the_name() {
             "customName": "Alice A.", "nameShown": "custom_name", "title": "dr",
             "credentials": ["phd", "kr_attorney"], "createdAt": 0, "updatedAt": 5,
             "isAdmin": true
-        })
+        }),
+        "public User never leaks credentials, consent metadata, or processing suspension state"
+    );
+
+    let me_json = to_json(&fvoci_model::Me::of(user.clone(), None));
+    assert_eq!(me_json["termsVersion"], json!("2026-04-01"));
+    assert_eq!(me_json["termsAcceptedAt"], json!(100));
+    assert_eq!(me_json["privacyVersion"], json!("2026-04-01"));
+    assert_eq!(me_json["privacyAcceptedAt"], json!(101));
+    assert_eq!(me_json["ageConfirmedAt"], json!(102));
+    assert_eq!(me_json["processingSuspendedAt"], json!(103));
+    assert!(
+        me_json.get("processingSuspendedReason").is_none(),
+        "internal suspension reason stays off Me"
     );
 
     let debug = format!("{user:?}");
@@ -694,7 +714,8 @@ fn config_error_and_request_json_members() {
             "allowPublicLinks": true,
             "nameDisplay": "username", "featureFlags": {}, "maxFileBytes": 7,
             "maxImportBytes": 9, "searchEnabled": false, "trashRetentionDays": 0,
-            "termsUrl": null, "privacyUrl": null, "allowHwpViewer": false
+            "termsUrl": null, "privacyUrl": null, "termsVersion": "", "privacyVersion": "",
+            "allowHwpViewer": false
         })
     );
 

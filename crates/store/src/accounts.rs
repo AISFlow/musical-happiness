@@ -9,10 +9,16 @@
 //! organization gets that and nothing else (`alone`), and starts an organization
 //! later, as an account that is there ([`Store::start_organization`]).
 
-use fvoci_model::{InstanceRole, OrgRole, User, Workspace, WorkspaceRole, new_id};
+use fvoci_model::{
+    AdminPrivilegeChannel, ConsentSource, InstanceRole, OrgRole, User, Workspace, WorkspaceRole,
+    new_id,
+};
 
 use crate::db::{Id, Scope, Sql, Time};
 use crate::error::{StoreError, Taken};
+use crate::operator_compliance::{
+    self, AgeConfirmation, NewAdminPrivilege, NewConsent, PrivilegeChange,
+};
 use crate::users;
 use crate::{Store, Tenant};
 use crate::{directory, signups, workspaces};
@@ -413,6 +419,15 @@ pub(crate) async fn insert_account(
     user: &mut User,
     role: InstanceRole,
 ) -> Result<OwnSpace, StoreError> {
+    insert_account_with_consent_source(scope, user, role, ConsentSource::Signup).await
+}
+
+pub(crate) async fn insert_account_with_consent_source(
+    scope: &mut Scope<'_>,
+    user: &mut User,
+    role: InstanceRole,
+    consent_source: ConsentSource,
+) -> Result<OwnSpace, StoreError> {
     let now = scope.now_millis();
     signups::claim_account_names(scope).await?;
     if let Some(taken) = signups::signup_has_names(scope, &user.username, &user.email, now).await? {
@@ -428,6 +443,47 @@ pub(crate) async fn insert_account(
     user.is_admin = role == InstanceRole::Administrator;
     user.display_name = user.name.shown();
     users::insert_user_row(scope, user).await?;
+    if role == InstanceRole::Administrator {
+        operator_compliance::record_admin_privilege_in_tx(
+            scope,
+            &NewAdminPrivilege {
+                actor_user_id: None,
+                actor_channel: AdminPrivilegeChannel::Bootstrap,
+                target_user_id: &user.id,
+                change: PrivilegeChange::Grant,
+                reason: "first user bootstrap",
+                client_ip: "",
+                created_at: now,
+            },
+        )
+        .await?;
+    }
+    if user.terms_accepted_at.is_some()
+        || user.privacy_accepted_at.is_some()
+        || user.age_confirmed_at.is_some()
+    {
+        let consented_at = user
+            .terms_accepted_at
+            .or(user.privacy_accepted_at)
+            .or(user.age_confirmed_at)
+            .unwrap_or(now);
+        operator_compliance::record_user_consent_in_tx(
+            scope,
+            &NewConsent {
+                user_id: &user.id,
+                terms_version: user.terms_version.as_deref().unwrap_or_default(),
+                privacy_version: user.privacy_version.as_deref().unwrap_or_default(),
+                age_confirmation: if user.age_confirmed_at.is_some() {
+                    AgeConfirmation::Confirmed
+                } else {
+                    AgeConfirmation::NotConfirmed
+                },
+                source: consent_source,
+                created_at: consented_at,
+            },
+        )
+        .await?;
+    }
     make_own_space(scope, &user.id).await
 }
 

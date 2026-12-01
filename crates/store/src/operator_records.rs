@@ -24,6 +24,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::UserNotFound`] if no user has that name.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "operator reset records per user org"
+    )]
     pub async fn reset_user_password(
         &self,
         username: &str,
@@ -54,6 +58,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails; nothing is stored then.
+    #[expect(clippy::disallowed_methods, reason = "password reset spans user orgs")]
     pub async fn create_password_reset_by_operator(
         &self,
         user_id: &str,

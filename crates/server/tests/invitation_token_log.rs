@@ -6,6 +6,11 @@
 //! interest of `tracing` in each place that logs is shared by the whole process, so
 //! that tests on other threads, without a subscriber, could leave it out.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
+)]
+
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

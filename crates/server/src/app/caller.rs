@@ -123,6 +123,9 @@ impl App {
     ) -> Result<Caller, AppError> {
         let now = now_millis();
         let live = self.live_token(token, address, now).await?;
+        if live.processing_suspended {
+            return Err(AppError::processing_suspended());
+        }
         self.authenticator()
             .token_limits()
             .admit_token(&live.id, Instant::now())?;
@@ -159,6 +162,9 @@ impl App {
         address: Option<IpAddr>,
     ) -> Result<bool, AppError> {
         let live = self.live_token(token, address, now_millis()).await?;
+        if live.processing_suspended {
+            return Err(AppError::processing_suspended());
+        }
         Ok(live.scope.covers(ApiTokenScope::Write))
     }
 

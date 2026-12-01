@@ -90,7 +90,7 @@ async fn handle_get_file_version(
         .app
         .kept_file_version(&container_id, &file_id, version_number(&version)?)
         .await?;
-    serve_stored(&ws.app, &record, &kept.path, &headers).await
+    serve_stored(&ws.app, &record, &kept.path, kept.created_at, &headers).await
 }
 
 /// Write a new version of a file

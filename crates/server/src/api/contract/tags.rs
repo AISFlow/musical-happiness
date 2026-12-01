@@ -25,10 +25,11 @@ pub(crate) mod tag {
     pub(crate) const API_TOKENS: &str = "api-tokens";
     pub(crate) const MCP: &str = "mcp";
     pub(crate) const AI: &str = "ai";
+    pub(crate) const OPERATOR: &str = "operator";
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 22] = [
+pub(super) const TAGS: [(&str, &str); 23] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -130,5 +131,12 @@ pub(super) const TAGS: [(&str, &str); 22] = [
          the suggestions it makes about a card or a wiki page its members read. Nothing is \
          sent to the provider until an administrator turns it on, and nothing of a diary \
          ever is.",
+    ),
+    (
+        tag::OPERATOR,
+        "SaaS operator compliance endpoints for instance administrators with recent \
+         password confirmation (`confirmPassword`). Handles account/organization metadata \
+         and immutable Korean PIPA legal registers only; never exposes customer content, \
+         personal spaces, or diaries.",
     ),
 ];

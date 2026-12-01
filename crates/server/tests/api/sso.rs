@@ -589,6 +589,10 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     // Listing the account's organizations is the account's own, so settings can show
     // and leave an organization even when it takes only sessions through its provider.
     "getMyOrganizations",
+    // PIPA Article 35 self-service personal data export carries account metadata,
+    // consent history, and shared organization/workspace membership names only (zero
+    // organization content, matching `getMyOrganizations` and `getMyWorkspaces`).
+    "getMyPersonalData",
     "getMyWorkspaces",
     // What the account was told, in every organization its session opens: those of
     // one it does not open are left out of the list and of the count, and are not
@@ -614,6 +618,22 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     "listTimeEntries",
     "login",
     "logout",
+    // Instance SaaS operator compliance endpoints require `users.is_admin` + recent
+    // `confirmPassword` step-up, read only global account metadata and immutable PIPA
+    // registers (zero customer content or personal spaces), and include emergency SSO
+    // recovery (`operatorReleaseOrgSso`).
+    "operatorEraseUser",
+    "operatorGetPersonalDataPackage",
+    "operatorInspectAuditRegister",
+    "operatorListAuditRegister",
+    "operatorListDestructionRegister",
+    "operatorListPrivilegeRegister",
+    "operatorOverview",
+    "operatorReleaseOrgSso",
+    "operatorSearchUsers",
+    "operatorSetUserSuspension",
+    "operatorUpdatePolicies",
+    "operatorVerifyUserEmail",
     "patchClientState",
     "patchMe",
     "patchTimeEntry",
@@ -637,6 +657,8 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     "unarchiveNotification",
     "unreadNotification",
     "ready",
+    // Recording updated terms/privacy/age consent is the account's own (`user_consent_log`).
+    "reconsent",
     "register",
     "requestAccountDeletion",
     "requestEmailChange",
