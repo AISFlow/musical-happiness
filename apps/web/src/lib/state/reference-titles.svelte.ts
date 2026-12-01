@@ -1,32 +1,25 @@
 /**
- * What the references of the bodies on screen name, for the reader: asked of
- * the backend once (`References.resolve`, all that is drawn in one turn in
- * one request), then held and kept current by the change messages of the
- * boards and wikis what is drawn is on. A card or a page that is renamed
- * shows its new title, one that is deleted, or whose board or wiki the reader
- * leaves, shows as what the reader may not see; the pages of a wiki that a
- * page was deleted from are asked again, as the pages below it went with it
- * and are not told of. When the connection was away, or the reader
- * comes back to a workspace, everything held there is asked again, and when a
- * board comes into the reader's sight, what they could not see is. What
- * could not be asked shows as what the reader may not see, and is asked
- * again a while later.
- *
- * An answer never puts back what a change heard while it was asked for
- * changed: the change is newer.
- *
- * One of these belongs to a `Workspace` (`referenceTitles`); what it holds is
- * kept by the workspace entered, where an identifier is asked.
+ * What the references of the bodies on screen name (`References.resolve`,
+ * batched per turn), kept current by board/wiki change events and refreshed
+ * on reconnect or workspace re-entry. One per `Workspace` (`referenceTitles`),
+ * scoped by the entered workspace (`${workspaceId}/${id}`); a change heard
+ * while a request is in flight always wins over the stale response.
  */
 import { SvelteMap } from 'svelte/reactivity';
 
 import { cardsNamed } from '../logic/card-numbers.ts';
-import { cardIcon, type Card } from '../logic/wire.ts';
 
-import { isBackendError, isCardBlock, type Change } from './backend.ts';
+import { isBackendError, type Change, type WorkspaceInfo } from './backend.ts';
 import type { BoardStore } from './board.svelte.ts';
-import { REFERENCES_AT_ONCE, type LinkedBlock } from './references.ts';
+import {
+  linkedBlocksOfChange,
+  linkedOfCard,
+  recentLinkedCards,
+  REFERENCES_AT_ONCE,
+  type LinkedBlock,
+} from './references.ts';
 import type { Paging } from './trash-reads.ts';
+import { isOpen } from './workspace-entry.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
 /** Where a reference leads. The app hands it in: it has the address bar. */
@@ -41,8 +34,6 @@ export interface ReferencePlaces {
 
 /** How long a search waits for the next letter before it asks. */
 const SEARCH_WAIT_MS = 150;
-/** How many cards of the open board are offered before anything is typed. */
-const OFFERED_UNASKED = 8;
 /** How long what could not be asked waits before it is asked again, the first time. */
 const RETRY_FIRST_MS = 5_000;
 /** The longest wait between two tries of what could not be asked. */
@@ -51,41 +42,42 @@ const RETRY_LONGEST_MS = 60_000;
 /** The identifiers asked together in one turn, and the answer they wait for. */
 interface Batch {
   workspaceId: string;
+  session: number;
+  workspaceEpoch: number;
   ids: string[];
   answered: Promise<void>;
 }
 
+interface ReadStamp {
+  readonly session: number;
+  readonly workspaceEpoch: number;
+  readonly asked: number;
+}
+
 export class ReferenceTitles {
   readonly #workspace: Workspace;
-  /** Where references lead, once the app has said. */
   places = $state.raw<ReferencePlaces>();
-  /**
-   * What is known, by workspace and identifier: `null` for what the reader may
-   * not see. Whoever reads an entry where state is followed reads it again
-   * when it changes.
-   */
   readonly #known = new SvelteMap<string, LinkedBlock | null>();
-  /** What is being asked. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
   readonly #pending = new Map<string, Promise<void>>();
   #batch: Batch | undefined;
-  /** The boards whose changes are followed, each with what stops that. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
   readonly #watched = new Map<string, () => void>();
   #following = false;
   #stopSelf: (() => void) | undefined;
+  #session = 0;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
+  readonly #workspaceEpochs = new Map<string, number>();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
+  readonly #containerEvictedAt = new Map<string, number>();
   #searches = 0;
   #latest: Promise<LinkedBlock[]> = Promise.resolve([]);
-  /** The workspace that was entered when something was last asked. */
   #entered: string | undefined;
-  /** Counts what happens to what is known: asking, and hearing of a change. */
   #ticks = 0;
-  /** When a change to each entry was last heard (`#ticks`). */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
   readonly #changedAt = new Map<string, number>();
   #retryWait = RETRY_FIRST_MS;
   #retry: ReturnType<typeof setTimeout> | undefined;
-  /** What could not be asked, by workspace and identifier, for the next try. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
   readonly #unanswered = new Set<string>();
 
@@ -96,7 +88,23 @@ export class ReferenceTitles {
     });
   }
 
-  /** Stops all container/self subscriptions and pending retry timers on workspace close/sign-out. */
+  #epochOf(workspaceId: string): number {
+    return this.#workspaceEpochs.get(workspaceId) ?? 0;
+  }
+
+  #stamp(
+    workspaceId: string,
+    session = this.#session,
+    workspaceEpoch = this.#epochOf(workspaceId),
+  ): ReadStamp {
+    return { session, workspaceEpoch, asked: this.#tick() };
+  }
+
+  #isValid(workspaceId: string, session: number, workspaceEpoch: number): boolean {
+    return session === this.#session && workspaceEpoch === this.#epochOf(workspaceId);
+  }
+
+  /** Stops all container/self subscriptions, pending retry timers, and cached titles on close. */
   close(): void {
     this.#stopSelf?.();
     this.#stopSelf = undefined;
@@ -106,15 +114,84 @@ export class ReferenceTitles {
       clearTimeout(this.#retry);
       this.#retry = undefined;
     }
+    this.#session += 1;
+    this.#ticks += 1;
+    this.#searches += 1;
+    this.#batch = undefined;
+    this.#entered = undefined;
+    this.#workspaceEpochs.clear();
+    this.#containerEvictedAt.clear();
+    this.#pending.clear();
+    this.#known.clear();
+    this.#changedAt.clear();
     this.#unanswered.clear();
   }
 
-  /**
-   * The workspace an identifier is asked in; a reader by a link has none. A
-   * workspace that is entered again may have changed while another was shown,
-   * and its boards were not followed meanwhile: what is held of it is asked
-   * again, and the boards of the one left are no more followed.
-   */
+  /** Purges cached reference titles, pending reads, and watches for `workspaceId` on access loss. */
+  evictWorkspace(workspaceId: string): void {
+    this.#workspaceEpochs.set(workspaceId, this.#epochOf(workspaceId) + 1);
+    if (this.#batch?.workspaceId === workspaceId) this.#batch = undefined;
+    const prefix = `${workspaceId}/`;
+    for (const key of [...this.#pending.keys()]) {
+      if (key.startsWith(prefix)) this.#pending.delete(key);
+    }
+    for (const key of [...this.#known.keys()]) {
+      if (key.startsWith(prefix)) this.#known.delete(key);
+    }
+    for (const key of [...this.#changedAt.keys()]) {
+      if (key.startsWith(prefix)) this.#changedAt.delete(key);
+    }
+    for (const key of [...this.#unanswered]) {
+      if (key.startsWith(prefix)) this.#unanswered.delete(key);
+    }
+    if (this.#entered === workspaceId) this.#unwatchAll();
+  }
+
+  /** Purges cached reference titles and watches for `containerId` when it is removed. */
+  evictContainer(containerId: string): void {
+    this.#watched.get(containerId)?.();
+    this.#watched.delete(containerId);
+    const tick = this.#tick();
+    this.#containerEvictedAt.set(containerId, tick);
+    for (const [key, linked] of [...this.#known]) {
+      if (linked?.containerId === containerId) {
+        this.#changedAt.set(key, tick);
+        this.#known.set(key, null);
+      }
+    }
+  }
+
+  /** Prunes cached titles and pending reads for workspaces that are closed or removed. */
+  pruneWorkspaces(workspaces: readonly WorkspaceInfo[]): void {
+    const isAllowed = (id: string): boolean =>
+      id === '' || workspaces.some((one) => isOpen(one) && one.id === id);
+    const checkKey = (key: string): void => {
+      const slash = key.indexOf('/');
+      const wsId = slash >= 0 ? key.slice(0, slash) : '';
+      if (!isAllowed(wsId)) this.evictWorkspace(wsId);
+    };
+    for (const key of [...this.#known.keys()]) checkKey(key);
+    for (const key of [...this.#pending.keys()]) checkKey(key);
+    for (const key of [...this.#unanswered]) checkKey(key);
+    if (this.#entered && !isAllowed(this.#entered)) this.evictWorkspace(this.#entered);
+  }
+
+  /** Prunes cached titles and watches in `workspaceId` for containers no longer in `allowed`. */
+  pruneContainers(workspaceId: string, allowed: ReadonlySet<string>): void {
+    const prefix = `${workspaceId}/`;
+    for (const [key, linked] of [...this.#known]) {
+      if (key.startsWith(prefix) && linked && !allowed.has(linked.containerId)) {
+        this.evictContainer(linked.containerId);
+      }
+    }
+    if (this.#entered === workspaceId) {
+      for (const containerId of [...this.#watched.keys()]) {
+        if (!allowed.has(containerId)) this.evictContainer(containerId);
+      }
+    }
+  }
+
+  /** Active workspace scope; re-entering a workspace refreshes known titles and drops prior watches. */
   #here(): string {
     const id = this.#workspace.info?.id ?? '';
     if (id === this.#entered) return id;
@@ -162,10 +239,10 @@ export class ReferenceTitles {
   /** What names the block, a page of it; what is read is known from then on. */
   async to(blockId: string, paging?: Paging): Promise<LinkedBlock[]> {
     const workspaceId = this.#here();
-    const asked = this.#tick();
+    const stamp = this.#stamp(workspaceId);
     try {
       const found = await this.#workspace.backend.references.to(workspaceId, blockId, paging);
-      this.#learn(workspaceId, found, asked);
+      this.#learn(workspaceId, found, stamp);
       return found;
     } catch (error) {
       this.#failed(error);
@@ -173,29 +250,23 @@ export class ReferenceTitles {
     }
   }
 
-  /**
-   * What may be named whose title has the words of `term`. Asked once the
-   * typing rests, and only the last term typed is: an earlier one is answered
-   * as the last. Before anything is typed, the cards of `board` changed last;
-   * without a board (in a page of a wiki), what the server has changed last.
-   * What is offered is known from then on: taken, it is drawn without asking.
-   */
+  /** Searches referenceable blocks matching `term` (debounced; empty query uses recent board cards). */
   search(term: string, board?: Pick<BoardStore, 'realCards'>): Promise<LinkedBlock[]> {
     this.#searches += 1;
     const mine = this.#searches;
     const workspaceId = this.#here();
     const found = (async (): Promise<LinkedBlock[]> => {
       if (term.trim() === '' && board) {
-        const recent = recentOf(board);
-        this.#learn(workspaceId, recent, this.#tick());
+        const recent = recentLinkedCards(board.realCards);
+        this.#learn(workspaceId, recent, this.#stamp(workspaceId));
         return recent;
       }
       await new Promise((resolve) => setTimeout(resolve, SEARCH_WAIT_MS));
       if (mine !== this.#searches) return this.#latest;
       try {
-        const asked = this.#tick();
+        const stamp = this.#stamp(workspaceId);
         const blocks = await this.#workspace.backend.references.search(workspaceId, term);
-        this.#learn(workspaceId, blocks, asked);
+        this.#learn(workspaceId, blocks, stamp);
         return mine === this.#searches ? blocks : await this.#latest;
       } catch (error) {
         this.#failed(error);
@@ -206,16 +277,12 @@ export class ReferenceTitles {
     return found;
   }
 
-  /**
-   * The cards of `board` but `around` that what was typed after `#` names
-   * (`cardsNamed`): of what the board holds, without asking. What is offered
-   * is known from then on: taken, it is drawn without asking.
-   */
+  /** Cards of `board` (excluding `around`) matching `#` input `typed`. */
   onBoard(typed: string, board: Pick<BoardStore, 'realCards'>, around?: string): LinkedBlock[] {
     const workspaceId = this.#here();
     const others = board.realCards.filter((card) => card.id !== around);
-    const found = cardsNamed(others, typed).map(linkedOf);
-    this.#learn(workspaceId, found, this.#tick());
+    const found = cardsNamed(others, typed).map(linkedOfCard);
+    this.#learn(workspaceId, found, this.#stamp(workspaceId));
     return found;
   }
 
@@ -231,14 +298,19 @@ export class ReferenceTitles {
     return this.#ticks;
   }
 
-  #learn(workspaceId: string, blocks: readonly LinkedBlock[], asked: number): void {
-    for (const linked of blocks) this.#set(workspaceId, linked.id, linked, asked);
+  #learn(workspaceId: string, blocks: readonly LinkedBlock[], stamp: ReadStamp): void {
+    for (const linked of blocks) this.#set(workspaceId, linked.id, linked, stamp);
   }
 
-  /** Holds what was answered when `asked`, unless a change heard since says otherwise. */
-  #set(workspaceId: string, id: string, linked: LinkedBlock | null, asked: number): void {
+  /** Holds what was answered for `stamp`, unless evicted or superseded by a newer change. */
+  #set(workspaceId: string, id: string, linked: LinkedBlock | null, stamp: ReadStamp): void {
+    if (!this.#isValid(workspaceId, stamp.session, stamp.workspaceEpoch)) return;
     const key = `${workspaceId}/${id}`;
-    if ((this.#changedAt.get(key) ?? 0) > asked) return;
+    if ((this.#changedAt.get(key) ?? 0) > stamp.asked) return;
+    if (linked && (this.#containerEvictedAt.get(linked.containerId) ?? 0) > stamp.asked) {
+      this.#known.set(key, null);
+      return;
+    }
     this.#known.set(key, linked);
   }
 
@@ -268,11 +340,21 @@ export class ReferenceTitles {
         continue;
       }
       let batch = this.#batch;
-      if (batch?.workspaceId !== workspaceId) {
-        const made: Batch = { workspaceId, ids: [], answered: Promise.resolve() };
+      if (
+        batch?.workspaceId !== workspaceId ||
+        batch.session !== this.#session ||
+        batch.workspaceEpoch !== this.#epochOf(workspaceId)
+      ) {
+        const made: Batch = {
+          workspaceId,
+          session: this.#session,
+          workspaceEpoch: this.#epochOf(workspaceId),
+          ids: [],
+          answered: Promise.resolve(),
+        };
         made.answered = Promise.resolve().then(() => {
           if (this.#batch === made) this.#batch = undefined;
-          return this.#read(made.workspaceId, made.ids);
+          return this.#read(made);
         });
         this.#batch = batch = made;
       }
@@ -283,39 +365,42 @@ export class ReferenceTitles {
     return Promise.all(waited).then(() => undefined);
   }
 
-  async #read(workspaceId: string, ids: readonly string[]): Promise<void> {
+  async #read(batch: Batch): Promise<void> {
+    const { workspaceId, session, workspaceEpoch, ids, answered } = batch;
     let start = 0;
     try {
       for (; start < ids.length; start += REFERENCES_AT_ONCE) {
+        if (!this.#isValid(workspaceId, session, workspaceEpoch)) return;
         const part = ids.slice(start, start + REFERENCES_AT_ONCE);
-        const asked = this.#tick();
+        const stamp = this.#stamp(workspaceId, session, workspaceEpoch);
         const found = await this.#workspace.backend.references.resolve(workspaceId, part);
+        if (!this.#isValid(workspaceId, session, workspaceEpoch)) return;
         for (const id of part) {
-          this.#set(workspaceId, id, found.find((linked) => linked.id === id) ?? null, asked);
+          this.#set(workspaceId, id, found.find((linked) => linked.id === id) ?? null, stamp);
         }
       }
       this.#retryWait = RETRY_FIRST_MS;
     } catch (error) {
+      if (!this.#isValid(workspaceId, session, workspaceEpoch)) return;
       this.#failed(error);
-      // A refusal is the server's answer about the workspace, and the same next time.
       const again = !isBackendError(error) || error.status >= 500;
-      this.#notAnswered(workspaceId, ids.slice(start), again);
+      this.#notAnswered(batch, ids.slice(start), again);
     } finally {
-      for (const id of ids) this.#pending.delete(`${workspaceId}/${id}`);
+      for (const id of ids) {
+        const key = `${workspaceId}/${id}`;
+        if (this.#pending.get(key) === answered) this.#pending.delete(key);
+      }
     }
   }
 
-  /**
-   * What could not be asked: shown as what the reader may not see (no title,
-   * no link) rather than waited for, and, when the server or the way to it
-   * failed (`again`), asked again a while later with whatever else failed
-   * meanwhile, a longer while each time it fails again.
-   */
-  #notAnswered(workspaceId: string, ids: readonly string[], again: boolean): void {
-    const asked = this.#tick();
+  /** Marks unanswered IDs as unseen and schedules exponential-backoff retry for transient errors. */
+  #notAnswered(batch: Batch, ids: readonly string[], again: boolean): void {
+    const { workspaceId, session, workspaceEpoch } = batch;
+    if (!this.#isValid(workspaceId, session, workspaceEpoch)) return;
+    const stamp = this.#stamp(workspaceId, session, workspaceEpoch);
     for (const id of ids) {
       const key = `${workspaceId}/${id}`;
-      if (!this.#known.has(key)) this.#set(workspaceId, id, null, asked);
+      if (!this.#known.has(key)) this.#set(workspaceId, id, null, stamp);
       if (again) this.#unanswered.add(key);
     }
     if (!again || this.#retry !== undefined) return;
@@ -355,54 +440,16 @@ export class ReferenceTitles {
   /** A change of a board that something known is on. */
   #heard(change: Change): void {
     const workspaceId = this.#here();
-    if (change.kind === 'blocks') {
-      for (const block of change.blocks) {
-        const key = `${workspaceId}/${block.id}`;
-        if (!this.#held(key) || !isCardBlock(block)) continue;
-        const { id, title, containerId } = block;
-        const icon = cardIcon(block);
-        const number = block.number ?? this.#known.get(key)?.number;
-        this.#changedAt.set(key, this.#tick());
-        this.#known.set(key, {
-          id,
-          kind: 'card',
-          title,
-          icon,
-          containerId,
-          containerKind: 'board',
-          ...(number === undefined ? {} : { number }),
-        });
-      }
-    } else if (change.kind === 'pages') {
-      for (const page of change.pages) {
-        const key = `${workspaceId}/${page.id}`;
+    if (change.kind === 'blocks' || change.kind === 'pages' || change.kind === 'units') {
+      const updates = linkedBlocksOfChange(
+        change,
+        (id) => this.#known.get(`${workspaceId}/${id}`)?.number,
+      );
+      for (const linked of updates) {
+        const key = `${workspaceId}/${linked.id}`;
         if (!this.#held(key)) continue;
-        const { id, title, icon, wikiId } = page;
         this.#changedAt.set(key, this.#tick());
-        this.#known.set(key, {
-          id,
-          kind: 'page',
-          title,
-          icon,
-          containerId: wikiId,
-          containerKind: 'wiki',
-        });
-      }
-    } else if (change.kind === 'units') {
-      for (const unit of change.units) {
-        if (unit.kind !== 'unit') continue;
-        const key = `${workspaceId}/${unit.id}`;
-        if (!this.#held(key)) continue;
-        const { id, title, courseId } = unit;
-        this.#changedAt.set(key, this.#tick());
-        this.#known.set(key, {
-          id,
-          kind: 'unit',
-          title,
-          icon: '',
-          containerId: courseId,
-          containerKind: 'course',
-        });
+        this.#known.set(key, linked);
       }
     } else if (change.kind === 'blocksDeleted') {
       for (const id of change.blockIds) this.#unsee(`${workspaceId}/${id}`);
@@ -433,28 +480,12 @@ export class ReferenceTitles {
   }
 }
 
-/** A card of a board the reader holds, as a reference shows it. */
-function linkedOf(card: Card): LinkedBlock {
-  return {
-    id: card.id,
-    kind: 'card',
-    title: card.title,
-    icon: cardIcon(card),
-    containerId: card.containerId,
-    containerKind: 'board',
-    ...(card.number === undefined ? {} : { number: card.number }),
-  };
-}
-
-/** The cards of the board that were changed last, as references show them; templates left out. */
-function recentOf(board: Pick<BoardStore, 'realCards'>): LinkedBlock[] {
-  return [...board.realCards]
-    .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
-    .slice(0, OFFERED_UNASKED)
-    .map(linkedOf);
-}
-
 const titles = new WeakMap<Workspace, ReferenceTitles>();
+
+/** Existing reference-title cache for `workspace`, without allocating one if unused. */
+export function peekReferenceTitles(workspace: Workspace): ReferenceTitles | undefined {
+  return titles.get(workspace);
+}
 
 /** What the references shown in a workspace name: one for all its screens. */
 export function referenceTitles(workspace: Workspace): ReferenceTitles {

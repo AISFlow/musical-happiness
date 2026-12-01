@@ -2,12 +2,20 @@
  * Session lifecycle, error/closing recovery, and cache eviction coordinator for
  * `Workspace` (`workspace.svelte.ts`).
  */
-import { isBackendError, sessionOver, type AccountSettings, type Change } from './backend.ts';
+import {
+  isBackendError,
+  sessionOver,
+  type AccountSettings,
+  type Change,
+  type WorkspaceInfo,
+} from './backend.ts';
 import type { BoardStore } from './board.svelte.ts';
+import { peekEmbeddedBoards } from './embedded-board.svelte.ts';
+import { peekReferenceTitles } from './reference-titles.svelte.ts';
 import type { SidebarWrites } from './sidebar-writes.ts';
-import { WorkspaceCaches, type CacheLimits } from './workspace-caches.ts';
+import { WorkspaceCaches, type AccessLossEffects, type CacheLimits } from './workspace-caches.ts';
 import * as entry from './workspace-entry.ts';
-import type { ProblemAction } from './workspace-types.ts';
+import { isOwnSpace, type ProblemAction } from './workspace-types.ts';
 import {
   buildVisitHost,
   enterWorkspaceVisit,
@@ -16,6 +24,52 @@ import {
   type WorkspaceVisitHost,
 } from './workspace-visit.ts';
 import type { Workspace } from './workspace.svelte.ts';
+
+function dropWorkspaceAccess(store: Workspace, workspaceId: string): void {
+  peekEmbeddedBoards(store)?.evictWorkspace(workspaceId);
+  peekReferenceTitles(store)?.evictWorkspace(workspaceId);
+  store.transfers.dismissWorkspace(workspaceId);
+}
+
+function buildAccessLossEffects(store: Workspace): AccessLossEffects {
+  return {
+    clear() {
+      peekEmbeddedBoards(store)?.clear();
+      peekReferenceTitles(store)?.close();
+    },
+    dropWorkspace(workspaceId: string) {
+      dropWorkspaceAccess(store, workspaceId);
+    },
+    dropOrg(workspaces: readonly WorkspaceInfo[], orgId: string) {
+      for (const one of workspaces) {
+        if (one.orgId === orgId) dropWorkspaceAccess(store, one.id);
+      }
+    },
+    dropPersonal(workspaces: readonly WorkspaceInfo[]) {
+      for (const one of workspaces) {
+        if (isOwnSpace(one)) dropWorkspaceAccess(store, one.id);
+      }
+    },
+    evictContainer(containerId: string) {
+      peekEmbeddedBoards(store)?.evictContainer(containerId);
+      peekReferenceTitles(store)?.evictContainer(containerId);
+    },
+    pruneWorkspaces(workspaces: readonly WorkspaceInfo[]) {
+      peekEmbeddedBoards(store)?.pruneWorkspaces(workspaces);
+      peekReferenceTitles(store)?.pruneWorkspaces(workspaces);
+      const allowed = new Set(workspaces.filter(entry.isOpen).map((one) => one.id));
+      for (const one of store.transfers.list) {
+        if (one.workspaceId && !allowed.has(one.workspaceId)) {
+          store.transfers.dismissWorkspace(one.workspaceId);
+        }
+      }
+    },
+    pruneContainers(workspaceId: string, allowed: ReadonlySet<string>) {
+      peekEmbeddedBoards(store)?.pruneContainers(workspaceId, allowed);
+      peekReferenceTitles(store)?.pruneContainers(workspaceId, allowed);
+    },
+  };
+}
 
 export class WorkspaceSession {
   readonly #store: Workspace;
@@ -49,7 +103,7 @@ export class WorkspaceSession {
     this.#store = store;
     this.#takeSettings = takeSettings;
     this.#applyChange = applyChange;
-    this.caches = new WorkspaceCaches<BoardStore>(cacheLimits);
+    this.caches = new WorkspaceCaches<BoardStore>(cacheLimits, buildAccessLossEffects(store));
     this.#visit = buildVisitHost(store, this.caches, sidebarWrites, {
       sessionGen: () => this.#sessionGen,
       nextEntering: () => ++this.#entering,
@@ -143,11 +197,13 @@ export class WorkspaceSession {
 
   leave(asked: string | undefined, cache = false): void {
     const store = this.#store;
+    const leavingId = store.info?.id;
     if (cache) {
       rememberVisit(this.#visit);
       this.closeBoard();
     } else {
       this.#dropActiveContainers();
+      if (leavingId !== undefined) dropWorkspaceAccess(store, leavingId);
     }
     [this.#cacheableVisit, this.#pendingResync] = [false, false];
     store.undo.clear();
@@ -161,6 +217,7 @@ export class WorkspaceSession {
     store.activeContainer = undefined;
     if (active && active !== store.board) active.close();
     this.caches.dropBoard(store);
+    peekEmbeddedBoards(store)?.clear();
   }
 
   #over(status: 'signedOut' | 'leaving'): void {
@@ -182,6 +239,7 @@ export class WorkspaceSession {
     this.#stopWatching = undefined;
     this.#dropActiveContainers();
     this.caches.clear();
+    this.#store.transfers.clear();
     for (const dispose of [...this.#disposers]) dispose();
   }
 

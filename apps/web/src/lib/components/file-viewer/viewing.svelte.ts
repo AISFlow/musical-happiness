@@ -51,6 +51,12 @@ class Viewing {
   #back: (() => HTMLElement | null) | undefined;
   /** The same, for the viewer closed and not yet gone. */
   #returning: (() => HTMLElement | null) | undefined;
+  /** Incremented whenever the open file is closed or forgotten so in-flight chunk loads do not reopen it. */
+  #turn = 0;
+
+  #isOpen(): boolean {
+    return this.file !== undefined;
+  }
 
   /**
    * Opens the viewer on a file once it has arrived; says whether it came
@@ -62,8 +68,10 @@ class Viewing {
     back: () => HTMLElement | null,
     versions?: VersionsSource,
   ): Promise<boolean> {
+    if (this.#isOpen()) return true;
+    const turn = ++this.#turn;
     const arrived = await viewerChunk.load();
-    if (arrived && !this.file) {
+    if (arrived && turn === this.#turn && !this.#isOpen()) {
       this.#back = back;
       this.versions = versions;
       this.file = file;
@@ -122,6 +130,7 @@ class Viewing {
 
   /** Lets the file go, the focus where it is: the screen it was shown over is gone. */
   forget(): void {
+    this.#turn += 1;
     this.#letLeaseGo();
     this.file = undefined;
     this.versions = undefined;

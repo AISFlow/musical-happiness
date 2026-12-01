@@ -36,15 +36,19 @@
   interface Props {
     board: BoardStore;
     card: CardStore;
+    onExpandWithFocus?: (() => void) | undefined;
+    takeExpandedFocus?: (() => boolean) | undefined;
   }
 
-  let { board, card }: Props = $props();
+  let { board, card, onExpandWithFocus, takeExpandedFocus }: Props = $props();
 
   const uid = $props.id();
   const editable = $derived(board.canEdit);
   const hasItems = $derived(card.attachments.length > 0 || card.uploads.length > 0);
 
+  let root = $state<HTMLElement>();
   let input = $state<HTMLInputElement>();
+  let focusSelf = false;
   /** Files are being dragged over this part of the card. */
   let over = $state(false);
   /** How many elements of this part the drag is inside of: it enters a child before it leaves the parent. */
@@ -55,8 +59,13 @@
     over = false;
   }
 
-  function attach(files: Iterable<File> | null | undefined): void {
-    for (const file of files ?? []) void card.attach(file);
+  function attach(files: Iterable<File> | null | undefined): boolean {
+    let added = false;
+    for (const file of files ?? []) {
+      added = true;
+      void card.attach(file);
+    }
+    return added;
   }
 
   const carriesFiles = (event: DragEvent): boolean =>
@@ -135,6 +144,7 @@
 
 {#if !hasItems && editable}
   <div
+    bind:this={root}
     role="group"
     aria-label={m.card_attachments()}
     class={[
@@ -174,8 +184,13 @@
       aria-hidden="true"
       data-testid="attach-input"
       onchange={(event) => {
-        attach(event.currentTarget.files);
+        const hadFocus = root?.contains(document.activeElement) ?? false;
+        const added = attach(event.currentTarget.files);
         event.currentTarget.value = '';
+        if (hadFocus && added) {
+          if (onExpandWithFocus) onExpandWithFocus();
+          else focusSelf = true;
+        }
       }}
     />
   </div>
@@ -204,6 +219,11 @@
           class="roomy:min-h-touch"
           data-testid="attach"
           onclick={() => input?.click()}
+          {@attach (node: HTMLElement) => {
+            const take = focusSelf || (takeExpandedFocus?.() ?? false);
+            focusSelf = false;
+            if (take) node.focus();
+          }}
         >
           <PaperclipIcon data-icon="inline-start" aria-hidden="true" />
           {m['CardDetail.Attach']()}

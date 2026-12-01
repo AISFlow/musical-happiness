@@ -450,5 +450,52 @@ describe("the device's time zone", () => {
       expect(followsDeviceTimeZone(workspace)).toBe(true);
       expect((await backend.screenState())[FOLLOWS_DEVICE]).toBe('1');
     });
+
+    it('preserves server FOLLOWS_DEVICE when a manual pick is refused before initial screenState read settles (N3)', async () => {
+      // Server has FOLLOWS_DEVICE='1', while `syncDeviceTimeZone` has not read `screenState` yet (`persistedFollows === 'unknown'`).
+      const { workspace, backend } = await entered('Asia/Seoul', true);
+      const patchScreenSpy = vi.spyOn(backend, 'patchScreenState');
+
+      backend.failNext('patchSettings', new BackendError(500));
+      await chooseTimeZone(workspace, 'Europe/Oslo');
+
+      expect(workspace.settings.timeZone).toBe('Asia/Seoul');
+      expect((await backend.screenState())[FOLLOWS_DEVICE]).toBe('1');
+      expect(patchScreenSpy).not.toHaveBeenCalled();
+
+      // Also verify when `syncDeviceTimeZone`'s initial `screenState()` is still in flight when the manual pick fails.
+      const next = await entered('Asia/Seoul', true);
+      next.workspace.entered = 'ready';
+      browserTravelsTo('America/Lima');
+      const origScreen = next.backend.screenState.bind(next.backend);
+      let releaseInitialScreen: (() => void) | undefined;
+      vi.spyOn(next.backend, 'screenState').mockImplementation(async () => {
+        if (!releaseInitialScreen) {
+          await new Promise<void>((resolve) => {
+            releaseInitialScreen = resolve;
+          });
+        }
+        return origScreen();
+      });
+      const nextPatchScreenSpy = vi.spyOn(next.backend, 'patchScreenState');
+
+      const startupSync = syncDeviceTimeZone(next.workspace);
+      await vi.waitFor(() => {
+        expect(releaseInitialScreen).toBeDefined();
+      });
+
+      next.backend.failNext('patchSettings', new BackendError(500));
+      const failedManual = chooseTimeZone(next.workspace, 'Europe/Oslo');
+      releaseInitialScreen?.();
+      await Promise.all([startupSync, failedManual]);
+
+      expect((await next.backend.screenState())[FOLLOWS_DEVICE]).toBe('1');
+      expect(nextPatchScreenSpy).not.toHaveBeenCalled();
+      await vi.waitFor(async () => {
+        expect((await next.backend.settings()).timeZone).toBe('America/Lima');
+      });
+      expect(followsDeviceTimeZone(next.workspace)).toBe(true);
+      next.workspace.close();
+    });
   });
 });

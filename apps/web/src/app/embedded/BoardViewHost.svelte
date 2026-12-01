@@ -23,7 +23,7 @@
 </script>
 
 <script lang="ts">
-  import { getAllContexts, mount, onDestroy, unmount } from 'svelte';
+  import { getAllContexts, mount, onDestroy, unmount, untrack } from 'svelte';
 
   import { noteChunkFailure, reloadForNewVersion, staleBuild } from '$lib/chunk-reload.svelte.ts';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
@@ -38,7 +38,7 @@
     type Workspace,
   } from '$lib/state/index.ts';
 
-  import { workspaceIdOf, type Router } from '../router.svelte.ts';
+  import { shownContainerId, workspaceIdOf, type Router } from '../router.svelte.ts';
   import type EmbeddedView from './EmbeddedView.svelte';
 
   interface Props {
@@ -57,26 +57,45 @@
   /** The board of the card open over the page, held while it is, and the view it was opened from. */
   let opened = $state.raw<{ held: HeldBoard; view: BoardView } | undefined>(undefined);
   let openedCard = $state<string | undefined>(undefined);
+  let openedScope = $state<string | undefined>(undefined);
+
+  const viewOf = (fallback: BoardView): BoardView => opened?.view ?? fallback;
+
+  const activeScope = $derived(
+    workspace.entered === 'ready' && workspace.info && shownContainerId(router.route)
+      ? `${workspace.info.id}/${shownContainerId(router.route)}`
+      : undefined,
+  );
 
   function openCard(boardId: string, view: BoardView, cardId: string): void {
+    const scope = activeScope;
+    if (!scope) return;
     if (opened?.held.store.boardId === boardId) {
       opened = { ...opened, view };
     } else {
       letCardGo();
       opened = { held: embeddedBoards(workspace).hold(boardId), view };
     }
+    openedScope = scope;
     openedCard = cardId;
   }
 
   /** Closes the card: what was written in its body is sent as it leaves (`closeCard`). */
   function letCardGo(): void {
     const was = opened;
-    [opened, openedCard] = [undefined, undefined];
+    [opened, openedCard, openedScope] = [undefined, undefined, undefined];
     was?.held.store.closeCard();
     was?.held.release();
   }
 
   onDestroy(letCardGo);
+
+  // Drops any embedded picker or card dialog if the workspace locks or leaves the container.
+  $effect(() => {
+    const scope = activeScope;
+    if (opened && scope !== openedScope) letCardGo();
+    if (asking && !scope) answer(undefined);
+  });
 
   /** Tells the asking what was chosen, and ends it. */
   function answer(viewId: string | undefined): void {
@@ -202,35 +221,40 @@
 </LazyDialog>
 
 {#if opened}
-  {@const { store } = opened.held}
-  {@const view = opened.view}
-  {@const viewId = view.id}
-  <LazyDialog
-    chunk={cardDialogChunk}
-    bind:open={
-      () => openedCard !== undefined,
-      (open: boolean) => {
-        if (!open) letCardGo();
-      }
-    }
-  >
-    {#snippet children(CardDialog)}
-      <CardDialog
-        board={store}
-        {view}
-        cardId={openedCard}
-        cardHref={(cardId: string) =>
-          router.href({
-            workspaceId: workspaceIdOf(router.route),
-            boardId: store.boardId,
-            viewId,
-            cardId,
-          })}
-        onOpenCard={(cardId: string) => {
-          openedCard = cardId;
-        }}
-        onClose={letCardGo}
-      />
-    {/snippet}
-  </LazyDialog>
+  {#key opened.held}
+    {@const heldStore = untrack(() => opened?.held.store)}
+    {@const initialView = untrack(() => opened?.view)}
+    {#if heldStore && initialView}
+      {@const view = viewOf(initialView)}
+      {@const viewId = view.id}
+      <LazyDialog
+        chunk={cardDialogChunk}
+        bind:open={
+          () => openedCard !== undefined,
+          (open: boolean) => {
+            if (!open) letCardGo();
+          }
+        }
+      >
+        {#snippet children(CardDialog)}
+          <CardDialog
+            board={heldStore}
+            {view}
+            cardId={openedCard}
+            cardHref={(cardId: string) =>
+              router.href({
+                workspaceId: workspaceIdOf(router.route),
+                boardId: heldStore.boardId,
+                viewId,
+                cardId,
+              })}
+            onOpenCard={(cardId: string) => {
+              openedCard = cardId;
+            }}
+            onClose={letCardGo}
+          />
+        {/snippet}
+      </LazyDialog>
+    {/if}
+  {/key}
 {/if}

@@ -17,6 +17,8 @@ import type {
   WorkspaceInfo,
 } from '../state/backend.ts';
 
+import { safeOidcAuthorizationUrl } from '../state/oidc.ts';
+
 import { userOf, workspacesOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 
@@ -141,7 +143,7 @@ export class AccountRequests {
       {},
       { method: 'POST', query: { org: orgId }, json: body },
     );
-    return started.authorizationUrl;
+    return safeOidcAuthorizationUrl(started.authorizationUrl);
   }
 
   async startOidcCarryOver(orgId: string): Promise<string> {
@@ -150,7 +152,7 @@ export class AccountRequests {
       {},
       { method: 'POST', query: { org: orgId } },
     );
-    return started.authorizationUrl;
+    return safeOidcAuthorizationUrl(started.authorizationUrl);
   }
 
   async finishHeldSignIn(orgId: string): Promise<void> {

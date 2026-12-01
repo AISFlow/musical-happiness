@@ -11,6 +11,7 @@
 
 <script lang="ts">
   import FileViewerHost from '$lib/components/file-viewer/FileViewerHost.svelte';
+  import { viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
   import { daysLeft } from '$lib/features/account/account-deletion.ts';
   import NextCardToast from '$lib/features/card/NextCardToast.svelte';
   import AppShell, { type PaneTools } from '$lib/features/shell/AppShell.svelte';
@@ -78,6 +79,29 @@
 
   $effect.pre(() => {
     if (settingsOpen && account) accountSettingsChunk.ensure();
+  });
+
+  // Drops any open file viewer/editor when the workspace locks or navigation leaves its container.
+  const activeContainerId = $derived(shownContainerId(router.route));
+  const viewingScope = $derived(
+    workspace.entered === 'ready' && workspace.info && activeContainerId
+      ? `${workspace.info.id}/${activeContainerId}`
+      : undefined,
+  );
+  let openedViewer: { file: unknown; scope: string } | undefined;
+  $effect(() => {
+    const file = viewing.file;
+    const scope = viewingScope;
+    if (!file) {
+      openedViewer = undefined;
+      return;
+    }
+    if (!scope || (openedViewer?.file === file && openedViewer.scope !== scope)) {
+      openedViewer = undefined;
+      viewing.forget();
+      return;
+    }
+    openedViewer = { file, scope };
   });
 
   const unlink = (identity: LinkedIdentity, password: string): Promise<void> =>
@@ -163,8 +187,8 @@
   todayHub={{
     active:
       router.route.kind === 'todayHub' ||
-      router.route.kind === 'learningToday' ||
-      router.route.kind === 'reviewsToday',
+      (Boolean(workspace.backend.course) &&
+        (router.route.kind === 'learningToday' || router.route.kind === 'reviewsToday')),
     onOpen: openTodayHub,
   }}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}

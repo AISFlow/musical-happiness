@@ -16,6 +16,7 @@ afterEach(() => {
   staleBuild.resetForTests();
   document.head.replaceChildren();
   document.body.replaceChildren();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -194,5 +195,62 @@ describe('stale deployment detection on chunk load failure', () => {
       expect(chunk.value).toBe('LoadedView');
     });
     expect(chunk.failed).toBe(false);
+  });
+
+  it('resumes stale-build probing on chunk failure after pagehide -> pageshow restoration (N4a)', async () => {
+    setCurrentScript('/index-old111.js');
+    const fetchSpy = vi.fn(() =>
+      Promise.resolve(
+        new Response('<!doctype html><script type="module" src="/index-new222.js"></script>', {
+          headers: { 'Content-Type': 'text/html' },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchSpy);
+
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    expect(await noteChunkFailure()).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // `pageshow` clears `pageHidden`, allowing subsequent chunk failures to probe `index.html`.
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    const chunk = new LazyChunk<string>(() => Promise.reject(new TypeError('stale chunk 404')));
+    chunk.ensure();
+    await vi.waitFor(() => {
+      expect(chunk.failed).toBe(true);
+      expect(staleBuild.detected).toBe(true);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('recovers stale-build probing automatically once uncanceled beforeunload passes the 1,500ms grace window (N4b)', async () => {
+    setCurrentScript('/index-old111.js');
+    const fetchSpy = vi.fn(() =>
+      Promise.resolve(
+        new Response('<!doctype html><script type="module" src="/index-new222.js"></script>', {
+          headers: { 'Content-Type': 'text/html' },
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchSpy);
+
+    let now = 1_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+
+    // Uncanceled `beforeunload` (e.g. HTTP 204 / attachment download that leaves the document open).
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    now = 2_499;
+    expect(await noteChunkFailure()).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Past the 1,500ms grace window (`now >= 1_000 + 1_500`), probing recovers without any user event.
+    now = 2_500;
+    const chunk = new LazyChunk<string>(() => Promise.reject(new TypeError('stale chunk 404')));
+    chunk.ensure();
+    await vi.waitFor(() => {
+      expect(chunk.failed).toBe(true);
+      expect(staleBuild.detected).toBe(true);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });
