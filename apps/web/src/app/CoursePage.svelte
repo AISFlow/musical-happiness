@@ -12,6 +12,7 @@
 
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import BodyVersions from '$lib/features/card/BodyVersions.svelte';
+  import { unitVersions, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
   import CourseExamsTab from '$lib/features/course/CourseExamsTab.svelte';
   import CourseMeetingsTab from '$lib/features/course/CourseMeetingsTab.svelte';
   import CourseProgressBar from '$lib/features/course/CourseProgressBar.svelte';
@@ -94,6 +95,20 @@
     course: () => course,
     open: () => open,
   });
+  /** The versions of the open unit; resets automatically on course, unit, or tab change. */
+  let versions = $derived<{
+    courseId: string | undefined;
+    unitId: string | undefined;
+    tab: CourseTab;
+    reading: VersionsReading | undefined;
+    open: boolean;
+  }>({
+    courseId,
+    unitId,
+    tab: activeTab,
+    reading: undefined,
+    open: false,
+  });
 
   $effect(() => {
     const store = course;
@@ -150,9 +165,6 @@
     const tab = activeTab;
     if (shown?.status !== 'ready') return;
     untrack(() => {
-      if (tab !== 'units' && page.versions) {
-        [page.versions, page.versionsOpen] = [undefined, false];
-      }
       shown.setActiveTab(tab);
     });
   });
@@ -213,7 +225,7 @@
     if (shown?.status !== 'ready') return;
     const target = id && shown.unit(id)?.kind === 'chapter' ? undefined : id;
     untrack(() => {
-      page.syncShownUnit(shown, id, target);
+      shown.showUnit(target);
     });
   });
 
@@ -362,7 +374,13 @@
               unit={shown}
               {openings}
               onVersions={() => {
-                page.openVersions(unit);
+                versions = {
+                  courseId: versions.courseId,
+                  unitId: versions.unitId,
+                  tab: versions.tab,
+                  reading: new VersionsReading(unitVersions(unit)),
+                  open: true,
+                };
               }}
             />
           {/if}
@@ -377,10 +395,15 @@
     </div>
   </div>
 
-  {#if page.versions && page.versions.unitId === unitId && activeTab === 'units'}
+  {#if versions.reading && activeTab === 'units'}
     <BodyVersions
-      bind:open={page.versionsOpen}
-      reading={page.versions.reading}
+      bind:open={
+        () => versions.open,
+        (next: boolean) => {
+          versions = { ...versions, open: next };
+        }
+      }
+      reading={versions.reading}
       container={store}
       of="unit"
     />

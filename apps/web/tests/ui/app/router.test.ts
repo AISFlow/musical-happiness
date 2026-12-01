@@ -572,10 +572,11 @@ describe('moving about', () => {
 
     router.setBoardSearch('needle');
     expect(router.boardSearch).toBe('needle');
-    expect((history.state as Record<string, unknown> | null)?.fvociBoardSearch).toBe('needle');
+    expect(router.boardSearchUser).toBe('user-1');
 
     router.go({ todayHub: true });
     expect(router.boardSearch).toBe('');
+    expect(router.boardSearchUser).toBeUndefined();
     expect(router.historyWorkspaceId).toBe('ws-a');
     expect(router.historyWorkspaceUserId).toBe('user-1');
     expect((history.state as Record<string, unknown> | null)?.fvociWorkspaceId).toBe('ws-a');
@@ -599,7 +600,126 @@ describe('moving about', () => {
       viewId: 'v1',
     });
     expect(router.boardSearch).toBe('needle');
+    expect(router.boardSearchUser).toBe('user-1');
+    expect((history.state as Record<string, unknown> | null)?.fvociBoardSearch).toBe('needle');
+    expect((history.state as Record<string, unknown> | null)?.fvociBoardSearchUser).toBe('user-1');
     stop();
+  });
+
+  it('coalesces board search replaceState writes, flushes on pagehide, and survives throttled SecurityError (SF-1)', () => {
+    vi.useFakeTimers();
+    const router = new Router('');
+    router.setActiveUser('user-1');
+    const stop = router.listen();
+    const replaceSpy = vi.spyOn(history, 'replaceState');
+    try {
+      const alphabet = 'abcdefghijklmnopqrstuvwxyz';
+      for (let i = 1; i <= alphabet.length; i += 1) {
+        router.setBoardSearch(alphabet.slice(0, i));
+      }
+      for (let i = alphabet.length - 1; i >= 0; i -= 1) {
+        router.setBoardSearch(alphabet.slice(0, i));
+      }
+      // 52 keystrokes must not stamp synchronously on every input event.
+      expect(replaceSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(349);
+      expect(replaceSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(replaceSpy).toHaveBeenCalledTimes(1);
+
+      // pagehide flushes a pending search query immediately.
+      router.setBoardSearch('flushed-on-hide');
+      expect(replaceSpy).toHaveBeenCalledTimes(1);
+      window.dispatchEvent(new Event('pagehide'));
+      expect(replaceSpy).toHaveBeenCalledTimes(2);
+      expect((history.state as Record<string, unknown> | null)?.fvociBoardSearch).toBe(
+        'flushed-on-hide',
+      );
+
+      // When the browser rate-limits replaceState with SecurityError, input and openView still work.
+      replaceSpy.mockImplementation(() => {
+        throw new DOMException(
+          'Attempt to use history.replaceState() more than 100 times',
+          'SecurityError',
+        );
+      });
+      expect(() => {
+        router.setBoardSearch('throttled-query');
+        vi.advanceTimersByTime(400);
+      }).not.toThrow();
+      expect(router.boardSearch).toBe('throttled-query');
+
+      router.setBoardSearch('before-view-switch');
+      expect(() => {
+        router.openView('v2');
+      }).not.toThrow();
+      expect(location.pathname).toBe('/w/t/boards/b/v2');
+      expect(router.route).toMatchObject({ kind: 'board', viewId: 'v2' });
+    } finally {
+      replaceSpy.mockRestore();
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves board search and history.length when closing a board-origin card directly or after Back/Forward (M9/Q1)', async () => {
+    const nextPop = (): Promise<void> =>
+      new Promise((resolve) => {
+        window.addEventListener(
+          'popstate',
+          () => {
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    const router = new Router('');
+    router.setActiveUser('user-1');
+    const stop = router.listen();
+    try {
+      router.setBoardSearch('Alpha');
+      router.openCard('c1');
+      const lengthWithCard = history.length;
+
+      // Direct close from board-origin card steps back onto the original board entry without replaceState.
+      const replaceSpy = vi.spyOn(history, 'replaceState');
+      let popped = nextPop();
+      router.closeCard();
+      await popped;
+      expect(replaceSpy).not.toHaveBeenCalled();
+      replaceSpy.mockRestore();
+
+      expect(location.pathname).toBe('/w/t/boards/b/v');
+      expect(history.length).toBe(lengthWithCard);
+      expect(router.boardSearch).toBe('Alpha');
+      expect(router.boardSearchUser).toBe('user-1');
+      expect((history.state as Record<string, unknown> | null)?.fvociBoardSearch).toBe('Alpha');
+
+      // Re-open, step Back -> Forward, then closeCard(): board search and history.length remain intact.
+      router.openCard('c1');
+      const lengthAfterReopen = history.length;
+      popped = nextPop();
+      history.back();
+      await popped;
+      expect(router.boardSearch).toBe('Alpha');
+
+      popped = nextPop();
+      history.forward();
+      await popped;
+      expect(cardIdOf(router.route)).toBe('c1');
+
+      popped = nextPop();
+      router.closeCard();
+      await popped;
+      expect(location.pathname).toBe('/w/t/boards/b/v');
+      expect(history.length).toBe(lengthAfterReopen);
+      expect(router.boardSearch).toBe('Alpha');
+      expect((history.state as Record<string, unknown> | null)?.fvociBoardSearch).toBe('Alpha');
+    } finally {
+      stop();
+    }
   });
 
   it('drops the view and the card when another board is opened', () => {

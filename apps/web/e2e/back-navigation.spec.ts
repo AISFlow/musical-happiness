@@ -224,21 +224,30 @@ test('3. board view search query and filtered cards restore on goBack() from ano
 test('4. course tabs (Units -> Meetings -> Exams) and diary past-year expansion restore on goBack()', async ({
   page,
 }) => {
-  // Part A: Diary past-year expansion restored after navigating away and pressing Back.
+  // Part A: Diary past-year expansion restored via history.state on Back without mutating URL ?year=.
   await openDiary(page, MORNING);
+  await page.getByTestId('diary-previous').click();
+  await expect(page).toHaveURL(/\/11-20$/u);
+  await expect(year(page, '2025-11-20')).toHaveCount(0);
+
+  await page.getByTestId('diary-next').click();
+  await expect(page).toHaveURL(/\/11-21$/u);
   await page.getByTestId('diary-earlier').click();
   const pastYear = year(page, '2025-11-21');
   await expect(pastYear.getByTestId('entry-blank')).toBeVisible();
   await pastYear.getByTestId('entry-blank').click();
   await expect(pastYear).toHaveAttribute('data-open', '');
-  await expect(page).toHaveURL(/\/11-21\?year=2025$/u);
+  await expect(page).toHaveURL(/\/11-21$/u);
 
-  // Move to another day and press Back -> 2025-11-21 stays open.
+  // Move to next day and press Back -> 2025-11-21 stays open; one more Back -> 11-20 has no leaked 2025.
   await page.getByTestId('diary-next').click();
   await expect(page).toHaveURL(/\/11-22$/u);
   await page.goBack();
-  await expect(page).toHaveURL(/\/11-21\?year=2025$/u);
+  await expect(page).toHaveURL(/\/11-21$/u);
   await expect(year(page, '2025-11-21')).toHaveAttribute('data-open', '');
+  await page.goBack();
+  await expect(page).toHaveURL(/\/11-20$/u);
+  await expect(year(page, '2025-11-20')).toHaveCount(0);
 
   // Part B: Course Units -> Meetings -> Exams tabs + unit context across Back/Forward.
   const courseIds = await page.evaluate(async (wsId) => {

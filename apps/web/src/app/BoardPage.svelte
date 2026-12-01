@@ -153,9 +153,13 @@
     if (focusAdrift(button)) button?.focus();
   }
 
-  /** What the reader typed into the search of the view, kept on its history entry across Back. */
+  /** What the reader typed into the search of the view, kept on its history entry for the same account. */
   const search = $derived(
-    view && (router.route.kind === 'board' || router.route.kind === 'shared')
+    view &&
+      (router.route.kind === 'board' || router.route.kind === 'shared') &&
+      (isSharedRoute(router.route)
+        ? router.boardSearchUser === undefined
+        : workspace.me !== undefined && router.boardSearchUser === workspace.me.id)
       ? router.boardSearch
       : '',
   );
@@ -201,6 +205,7 @@
 
 <svelte:window
   onpagehide={() => {
+    router.flushBoardSearch();
     void board?.openCard?.settleBody();
   }}
 />
@@ -253,7 +258,7 @@
       bind:search={
         () => search,
         (value: string) => {
-          router.setBoardSearch(value);
+          router.setBoardSearch(value, workspace.me?.id);
         }
       }
       viewHref={(viewId: string) => router.href({ ...router.route, viewId, cardId: undefined })}

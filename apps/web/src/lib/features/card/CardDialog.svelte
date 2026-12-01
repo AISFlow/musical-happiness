@@ -233,7 +233,8 @@
           {frame}
           {cardHref}
           onClose={close}
-          onOpenCard={(otherId: string) => void openOther(otherId)}
+          onOpenCard={(otherId: string, options?: { replace?: boolean }) =>
+            void openOther(otherId, options)}
           {headerActions}
           {onBodyEditor}
         />
