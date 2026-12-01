@@ -16,7 +16,7 @@
 use std::sync::atomic::Ordering;
 
 use crate::Store;
-use crate::db::{FromRow, Id, Row, Scope, Time};
+use crate::db::{FromRow, Id, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
 
 /// Bounded parameters however many blocks one change notes.
@@ -181,8 +181,10 @@ impl Store {
 
     /// Takes a batch of rows off the list in one transaction once the search server
     /// holds what was stored when they were read. Rows noted again since (`seq`
-    /// advanced) stay on the list for the next round. Returns how many rows were
-    /// deleted.
+    /// advanced) stay on the list for the next round, and so do those a write holds
+    /// now (on PostgreSQL), which it is noting again: they are skipped, not waited for,
+    /// so a write that notes several rows and this, which takes several off, never
+    /// wait for each other. Returns how many rows were deleted.
     ///
     /// # Errors
     ///
@@ -194,7 +196,11 @@ impl Store {
         self.transaction(async |scope| {
             let mut total = 0_u64;
             for chunk in changes.chunks(SETTLE_BATCH) {
-                let mut sql = scope.sql("DELETE FROM search_outbox WHERE ");
+                let skip_held = scope.skipping_held(RowLock::Update);
+                let mut sql = scope.sql(
+                    "DELETE FROM search_outbox WHERE (org_id, scope, id) IN \
+                     (SELECT org_id, scope, id FROM search_outbox WHERE ",
+                );
                 for (index, change) in chunk.iter().enumerate() {
                     sql.push(if index == 0 { "(" } else { " OR (" })
                         .push_bind("org_id = ", Id(&change.org_id))
@@ -203,6 +209,7 @@ impl Store {
                         .push_bind(" AND seq = ", change.seq)
                         .push(")");
                 }
+                sql.push_lock(skip_held).push(")");
                 total += scope.execute(sql).await?;
             }
             Ok(total)

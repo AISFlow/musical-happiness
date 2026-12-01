@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use fvoci_model::{AuditAction, AuditPerson, AuditRecord, AuditRecordActor, new_id};
 
-use crate::db::{Bound, Id, OptId, Param, Row, Scope, Time};
+use crate::db::{Bound, Id, OptId, Param, Row, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::{Paging, Store};
 
@@ -371,15 +371,49 @@ pub(crate) async fn record_entry_in(
     insert_entry(scope, Id(org_id), entry).await
 }
 
+/// How many records one statement of [`record_entries_in`] writes: eleven values each,
+/// far within what either database binds to one statement.
+const ENTRIES_PER_STATEMENT: usize = 500;
+
+/// Writes the records `entries`, each in the organization it is paired with, at this
+/// moment, a few hundred to a statement: as [`record_entry_in`] writes one, for a
+/// handle with the system's reach, in one round trip where that would take one a
+/// record. The same as to whom it may write: the caller chose each organization by
+/// what it read in the same transaction.
+pub(crate) async fn record_entries_in(
+    scope: &mut Scope<'_>,
+    entries: &[(String, AuditEntry)],
+) -> Result<(), StoreError> {
+    for chunk in entries.chunks(ENTRIES_PER_STATEMENT) {
+        let mut sql = scope.sql([INSERT_ENTRY, " VALUES "]);
+        for (index, (org_id, entry)) in chunk.iter().enumerate() {
+            sql.push(if index == 0 { "(" } else { ", (" });
+            push_entry(&mut sql, Id(org_id), entry, scope.now_millis());
+            sql.push(")");
+        }
+        scope.execute(sql).await?;
+    }
+    Ok(())
+}
+
+/// The statement that writes records, up to its values.
+const INSERT_ENTRY: &str = "INSERT INTO audit_log (id, org_id, workspace_id, actor_id, action, \
+     target_id, subject_id, created_at, actor_kind, detail, identity)";
+
 async fn insert_entry(
     scope: &mut Scope<'_>,
     org: impl Into<Bound>,
     entry: &AuditEntry,
 ) -> Result<(), StoreError> {
-    let mut sql = scope.sql(
-        "INSERT INTO audit_log (id, org_id, workspace_id, actor_id, action, target_id, \
-         subject_id, created_at, actor_kind, detail, identity) VALUES (",
-    );
+    let mut sql = scope.sql([INSERT_ENTRY, " VALUES ("]);
+    push_entry(&mut sql, org, entry, scope.now_millis());
+    sql.push(")");
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// The values of one record, under a new identifier, written at `now`.
+fn push_entry(sql: &mut Sql, org: impl Into<Bound>, entry: &AuditEntry, now: i64) {
     sql.bind(Id(&new_id()))
         .push_bind(", ", org)
         .push_bind(", ", OptId(&entry.workspace_id))
@@ -387,7 +421,7 @@ async fn insert_entry(
         .push_bind(", ", entry.action.as_str())
         .push_bind(", ", Id(&entry.target_id))
         .push_bind(", ", OptId(&entry.subject_id))
-        .push_bind(", ", Time(scope.now_millis()))
+        .push_bind(", ", Time(now))
         .push_bind(", ", entry.actor.kind().as_str())
         .push_bind(
             ", ",
@@ -396,8 +430,5 @@ async fn insert_entry(
         .push_bind(
             ", ",
             Param::OptText((!entry.identity.is_empty()).then(|| entry.identity.clone())),
-        )
-        .push(")");
-    scope.execute(sql).await?;
-    Ok(())
+        );
 }

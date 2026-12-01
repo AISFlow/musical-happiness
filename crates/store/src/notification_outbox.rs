@@ -11,7 +11,7 @@
 use fvoci_model::{NotificationKind, new_id};
 
 use crate::Store;
-use crate::db::{FromRow, Id, OptId, Param, Row, Scope, Sql, Time};
+use crate::db::{FromRow, Id, OptId, Param, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::notifications::kind_from_row;
 
@@ -77,8 +77,8 @@ pub enum Told {
     /// Nothing: whoever did it made as many lines for the person as one may
     /// ([`NotificationLimits::most_made_by_one`]).
     OverTheLimit,
-    /// Nothing: the row was noted again since it was read (another `seq`), and stays
-    /// for the next round.
+    /// Nothing: the row was noted again since it was read (another `seq`), or a write
+    /// holds it now (on PostgreSQL), and stays for the next round.
     NotedAgain,
 }
 
@@ -339,8 +339,16 @@ fn first_counted(source: &str, doer: &str) -> String {
 
 /// Takes the row of `event` off the list, if it is as it was read.
 async fn take_off(scope: &mut Scope<'_>, event: &NotificationEvent) -> Result<bool, StoreError> {
-    let mut sql = scope.sql("DELETE FROM notification_outbox");
+    // A row a write holds (on PostgreSQL) is being noted again, or changed or removed
+    // with its recipient: it is skipped, not waited for, as one noted again is, and
+    // the transaction that tells holds no row of the list while it waits on another.
+    let skip_held = scope.skipping_held(RowLock::Update);
+    let mut sql = scope.sql(
+        "DELETE FROM notification_outbox WHERE (org_id, recipient_id, kind, source_id) IN \
+         (SELECT org_id, recipient_id, kind, source_id FROM notification_outbox",
+    );
     push_event(&mut sql, event);
+    sql.push_lock(skip_held).push(")");
     Ok(scope.execute(sql).await? > 0)
 }
 

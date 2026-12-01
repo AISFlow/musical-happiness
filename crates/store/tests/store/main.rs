@@ -72,6 +72,7 @@ mod page_trash;
 mod pages;
 mod password_reset;
 mod person_names;
+mod postgres_catalog_security;
 mod provider_tokens;
 mod public_links;
 mod reactions;

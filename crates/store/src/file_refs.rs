@@ -242,12 +242,17 @@ pub(crate) async fn show_body_files(
             source: BlockError::BodyFileNotOfContainer,
         });
     }
-    for name in &new {
-        let mut sql = scope.sql("INSERT INTO file_refs (block_id, container_id, name) VALUES (");
-        sql.bind(Id(block_id))
-            .push_bind(", ", Id(&container_id))
-            .push_bind(", ", name.as_str())
-            .push(")");
+    // A statement to a few hundred names: one round trip where a name each would take
+    // as many as the body shows new files.
+    for names in new.chunks(MARK_BATCH) {
+        let mut sql = scope.sql("INSERT INTO file_refs (block_id, container_id, name) VALUES ");
+        for (index, name) in names.iter().enumerate() {
+            sql.push(if index == 0 { "(" } else { ", (" })
+                .bind(Id(block_id))
+                .push_bind(", ", Id(&container_id))
+                .push_bind(", ", name.as_str())
+                .push(")");
+        }
         scope.execute(sql).await?;
     }
     mark(scope, Some((&container_id, &new))).await

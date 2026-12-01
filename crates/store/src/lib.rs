@@ -305,7 +305,7 @@ impl Tenant {
         };
         sqlx::AssertSqlSafe(format!(
             "{begin}; SELECT set_config('{ORG_SETTING}', '{org}', true), \
-             set_config('{SYSTEM_SETTING}', '{system}', true)"
+             set_config('{SYSTEM_SETTING}', '{system}', true), {TRANSACTION_LIMITS}"
         ))
     }
 }
@@ -314,6 +314,17 @@ impl Tenant {
 /// organization whose rows it reaches, and `on` if it reaches those of all.
 pub(crate) const ORG_SETTING: &str = "fvoci.org";
 const SYSTEM_SETTING: &str = "fvoci.system";
+
+/// How long a transaction of the store waits for a lock (a row, a table, an advisory
+/// lock) before it fails, and how long it may stand open with no statement under way
+/// before PostgreSQL ends its connection, on PostgreSQL: for the transaction alone, set
+/// with its `BEGIN`. Past either, the transaction waits on something that is not coming
+/// (a writer that went away with its rows held, an operator's `ALTER TABLE`) and holds
+/// a connection of the pool and what it locked meanwhile. The migrator and the
+/// connection of the server's lock are no transaction of the store: they wait as long
+/// as their own work takes.
+const TRANSACTION_LIMITS: &str = "set_config('lock_timeout', '10s', true), \
+     set_config('idle_in_transaction_session_timeout', '60s', true)";
 
 /// How the connection pool of a [`Store`] stands, as [`Store::pool_status`] reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -834,20 +845,37 @@ mod tests {
     #[test]
     fn a_transaction_begins_by_saying_whose_rows_it_reaches() {
         let begin = |tenant: Tenant| tenant.begin_on_postgres().0;
+        let limits = "set_config('lock_timeout', '10s', true), \
+             set_config('idle_in_transaction_session_timeout', '60s', true)";
         assert_eq!(
             begin(Tenant::Unset),
-            "BEGIN; SELECT set_config('fvoci.org', '', true), \
-             set_config('fvoci.system', 'off', true)"
+            format!(
+                "BEGIN; SELECT set_config('fvoci.org', '', true), \
+                 set_config('fvoci.system', 'off', true), {limits}"
+            )
         );
         assert_eq!(
             begin(Tenant::org("01890000-0000-7000-8000-000000000001").expect("an identifier")),
-            "BEGIN; SELECT set_config('fvoci.org', '01890000-0000-7000-8000-000000000001', true), \
-             set_config('fvoci.system', 'off', true)"
+            format!(
+                "BEGIN; SELECT set_config('fvoci.org', '01890000-0000-7000-8000-000000000001', \
+                 true), set_config('fvoci.system', 'off', true), {limits}"
+            )
         );
         assert_eq!(
             begin(Tenant::System),
-            "BEGIN; SELECT set_config('fvoci.org', '', true), \
-             set_config('fvoci.system', 'on', true)"
+            format!(
+                "BEGIN; SELECT set_config('fvoci.org', '', true), \
+                 set_config('fvoci.system', 'on', true), {limits}"
+            )
+        );
+        assert_eq!(
+            Tenant::System.begin_read_snapshot_on_postgres().0,
+            format!(
+                "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT \
+                 set_config('fvoci.org', '', true), set_config('fvoci.system', 'on', true), \
+                 {limits}"
+            ),
+            "a snapshot is held to the same limits"
         );
     }
 

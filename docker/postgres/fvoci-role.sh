@@ -12,7 +12,14 @@
 # sequences, those there now and, by default
 # privileges, those the migrations make later. So the row-level security policies that
 # keep organizations apart hold it, and it cannot turn them off: only an owner may alter
-# a table. It may connect to no other database.
+# a table. It may connect to no other database. Its privileges are given and taken back
+# in one transaction: no session of it sees them half set (writing the record of the
+# migrations, say, between the grant to all tables and its taking back).
+#
+# The database `postgres`, which no role but the superuser connects to, holds the view
+# of pg_stat_statements (docker/compose.yaml loads the module): what the statements of
+# every database cost, read there by the superuser, with no function of the extension
+# in fvoci's schema.
 #
 #   POSTGRES_PASSWORD_FILE  the superuser's password (a Docker secret)
 #   FVOCI_DB_PASSWORD_FILE  the role's password (a Docker secret)
@@ -43,6 +50,7 @@ RESET log_min_error_statement;
 RESET log_min_duration_statement;
 RESET log_statement;
 \unset password
+BEGIN;
 REVOKE ALL ON DATABASE :"DBNAME" FROM PUBLIC;
 GRANT CONNECT ON DATABASE :"DBNAME" TO :"role";
 REVOKE CONNECT, TEMPORARY ON DATABASE postgres, template1 FROM PUBLIC;
@@ -55,11 +63,15 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"USER" IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE :"USER" IN SCHEMA public
     GRANT USAGE, SELECT ON SEQUENCES TO :"role";
 -- The record of the migrations is read, never written, by the server: a server broken
--- into does not make the schema read as another build's. (Made by the first `migrate`,
--- after the first `roles`: taken back from the next `up` on.)
+-- into does not make the schema read as another build's. The grant to all tables above
+-- gave it again; the first `migrate`, which makes it after the first `roles`, takes it
+-- back from every role but the superuser as it records the baseline.
 SELECT to_regclass('public._sqlx_migrations') IS NOT NULL AS recorded \gset
 \if :recorded
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public._sqlx_migrations FROM :"role";
 \endif
+COMMIT;
+\connect postgres
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 SQL
 echo "fvoci-role: the role fvoci, its password and its grants are set"

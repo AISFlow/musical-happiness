@@ -309,7 +309,7 @@ mod tests {
             "CREATE TABLE notes (id UUID PRIMARY KEY, container_id UUID REFERENCES containers (id));",
             "INSERT INTO instance (id) VALUES (2);",
             "UPDATE users SET display_name = '' -- not from containers",
-            "UPDATE users SET updated_at = (EXTRACT(EPOCH FROM now()) * 1000)::BIGINT;",
+            "UPDATE users SET updated_at = now(), delete_after = NULL;",
             "DELETE FROM sessions WHERE user_id IN (SELECT id FROM (SELECT id FROM users) AS u)",
         ] {
             assert_eq!(

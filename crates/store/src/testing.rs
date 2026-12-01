@@ -74,13 +74,15 @@ pub fn duration_sql(millis: i64) -> String {
 }
 
 /// The time in `expression` as its milliseconds since the Unix epoch, a `BIGINT`, in a
-/// statement a test writes by hand: the expression on SQLite, its epoch counted in
-/// milliseconds on PostgreSQL.
+/// statement a test writes by hand: the expression on SQLite, its epoch counted down
+/// to the millisecond on PostgreSQL, as the store reads a time.
 #[must_use]
 pub fn millis_sql(expression: &str) -> String {
     match db_type_of_the_tests() {
         DbType::Sqlite => expression.to_owned(),
-        DbType::Postgres => format!("CAST(EXTRACT(EPOCH FROM {expression}) * 1000 AS BIGINT)"),
+        DbType::Postgres => {
+            format!("CAST(FLOOR(EXTRACT(EPOCH FROM {expression}) * 1000) AS BIGINT)")
+        }
     }
 }
 

@@ -33,13 +33,18 @@
 # fvoci first (`docker compose stop fvoci`, then `up -d`).
 #
 # PostgreSQL compresses its large values (TOAST) with lz4 and the pages it writes whole
-# to the WAL with zstd, below, whatever the machine. Otherwise it runs on its image's
+# to the WAL with zstd, below, whatever the machine; counts the time and rows of each
+# statement a client sends (pg_stat_statements, the view in the database `postgres`,
+# for the superuser: `SELECT query, calls, mean_exec_time FROM pg_stat_statements ORDER
+# BY total_exec_time DESC`); and ends a session that holds a transaction open with
+# nothing under way for 5 minutes, whoever left it so (fvoci's own transactions give up
+# after a minute). Otherwise it runs on its image's
 # defaults (shared_buffers=128MB, work_mem=4MB, jit=on) and Docker's /dev/shm of 64 MiB,
 # which holds what a parallel query's workers share: enough to try fvoci, too little to
 # serve with. On a server, size it to the machine in a file of your own given after this
 # one, to compose and to the scripts below alike (-f docker/compose.yaml -f
 # override.yaml), as docs/configuration.md says, with the values for 4 CPUs and 24 GiB
-# and why. Its command replaces the one below whole: keep the two settings in it.
+# and why. Its command replaces the one below whole: keep the five settings in it.
 #   services:
 #     postgres:
 #       shm_size: "2g"
@@ -345,7 +350,10 @@ services:
 
   postgres:
     image: postgres:18
-    command: ["postgres", "-c", "default_toast_compression=lz4", "-c", "wal_compression=zstd"]
+    command: ["postgres", "-c", "default_toast_compression=lz4", "-c", "wal_compression=zstd",
+              "-c", "shared_preload_libraries=pg_stat_statements",
+              "-c", "pg_stat_statements.track=top",
+              "-c", "idle_in_transaction_session_timeout=5min"]
     restart: unless-stopped
     networks: [backend]
     secrets: [postgres_password]
