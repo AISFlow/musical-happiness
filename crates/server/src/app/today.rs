@@ -39,11 +39,11 @@ impl App {
             .parse()
             .map_err(|_| AppError::internal("computed today date is invalid"))?;
         let soon_date = add_days(&today_str, 1).unwrap_or_else(|| today_str.clone());
-        let sql_max_due_at = add_days(&soon_date, 1).unwrap_or_else(|| soon_date.clone());
+        let sql_max_due_date = add_days(&soon_date, 1).unwrap_or_else(|| soon_date.clone());
         let window = TodayWindow {
             today,
             soon_date: &soon_date,
-            sql_max_due_at: &sql_max_due_at,
+            sql_max_due_at: &sql_max_due_date,
             now_millis: now,
             meetings_until_millis: now.saturating_add(MEETINGS_LOOKAHEAD_MILLIS),
             day_of_millis: |ms| day_at(ms, &tz).or_else(|| day_at(ms, &TimeZone::default())),
@@ -98,11 +98,11 @@ impl App {
             .parse()
             .map_err(|_| AppError::internal("computed today date is invalid"))?;
         let soon_date = add_days(&today_str, 1).unwrap_or_else(|| today_str.clone());
-        let sql_max_due_at = add_days(&soon_date, 1).unwrap_or_else(|| soon_date.clone());
+        let sql_max_due_date = add_days(&soon_date, 1).unwrap_or_else(|| soon_date.clone());
         let window = TodayWindow {
             today,
             soon_date: &soon_date,
-            sql_max_due_at: &sql_max_due_at,
+            sql_max_due_at: &sql_max_due_date,
             now_millis: now,
             meetings_until_millis: now.saturating_add(MEETINGS_LOOKAHEAD_MILLIS),
             day_of_millis: |ms| day_at(ms, &tz).or_else(|| day_at(ms, &TimeZone::default())),

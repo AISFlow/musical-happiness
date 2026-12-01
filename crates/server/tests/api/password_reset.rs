@@ -87,7 +87,7 @@ async fn reset_links_end_sessions_and_collaborative_rooms_and_cannot_be_replayed
 #[cfg(unix)]
 #[tokio::test]
 async fn only_the_unix_socket_can_issue_reset_links() {
-    let socket = std::env::temp_dir().join(format!("fvoci-reset-{}.socket", fvoci_model::new_id()));
+    let socket = crate::socket_path::socket_path("reset");
     let th = Setup::native()
         .admin_socket(&socket)
         .start()
@@ -201,10 +201,9 @@ async fn a_reset_password_does_not_open_an_organization_that_takes_none() {
 #[tokio::test]
 async fn the_operators_reset_link_is_recorded_in_each_organization_of_the_person() {
     use crate::fake_smtp::FakeSmtp;
-    use fvoci_model::new_id;
     use fvoci_store::DbType;
 
-    let socket = std::env::temp_dir().join(format!("fvoci-reset-{}.socket", new_id()));
+    let socket = crate::socket_path::socket_path("reset");
     let smtp = FakeSmtp::start_on(0).await;
     let th = Setup::native()
         .admin_socket(&socket)

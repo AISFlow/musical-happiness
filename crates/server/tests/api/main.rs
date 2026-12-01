@@ -206,6 +206,8 @@ mod shared_course;
 mod shared_wiki;
 mod sidebar;
 mod sidebar_messages;
+#[cfg(unix)]
+mod socket_path;
 mod sso;
 mod sso_carry_over;
 mod sso_identity_shown;
