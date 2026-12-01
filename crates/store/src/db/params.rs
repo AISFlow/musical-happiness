@@ -206,3 +206,48 @@ pub(crate) fn to_json_text(value: &impl serde::Serialize) -> Result<String, Stor
         reason: error.to_string(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::time::{EARLIEST_MILLIS, LATEST_MILLIS};
+    use super::{Bound, OptTime, Param, Time};
+
+    /// A time neither database holds is caught as it is bound, and never sent: the
+    /// statement is refused for it. A time either holds, and the two ends that are no
+    /// time, are bound as they are.
+    #[test]
+    fn a_time_no_database_holds_is_caught_as_it_is_bound() {
+        for millis in [
+            EARLIEST_MILLIS - 1,
+            LATEST_MILLIS + 1,
+            i64::MIN + 1,
+            i64::MAX - 1,
+        ] {
+            for bound in [
+                Bound::from(Time(millis)),
+                Bound::from(OptTime(Some(millis))),
+            ] {
+                assert_eq!(bound.invalid_time, Some(millis), "{millis} is refused");
+                assert!(
+                    matches!(bound.param, Param::OptTime(None)),
+                    "{millis} is not sent"
+                );
+            }
+        }
+        for millis in [0, -1, EARLIEST_MILLIS, LATEST_MILLIS, i64::MIN, i64::MAX] {
+            for bound in [
+                Bound::from(Time(millis)),
+                Bound::from(OptTime(Some(millis))),
+            ] {
+                assert_eq!(bound.invalid_time, None, "{millis} is held");
+                assert!(
+                    matches!(bound.param, Param::Time(sent) if sent == millis),
+                    "{millis} is sent as it is"
+                );
+            }
+        }
+        let none = Bound::from(OptTime(None));
+        assert_eq!(none.invalid_time, None, "no time is NULL");
+        assert!(matches!(none.param, Param::OptTime(None)));
+    }
+}

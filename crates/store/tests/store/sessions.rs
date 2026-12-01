@@ -716,6 +716,32 @@ async fn touch_session_does_not_move_the_time_backwards() {
     test.teardown().await;
 }
 
+/// A time no database holds is refused before either is asked, by a read and by a write
+/// alike, on SQLite as on PostgreSQL: the answer names the time, and nothing is changed.
+#[tokio::test]
+async fn a_time_no_database_holds_is_refused_by_a_read_and_a_write() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let user_id = common::user(store, "user").await;
+    let session = session_of(&user_id);
+    open(store, &session, "digest").await;
+    let at = i64::MAX - 1;
+
+    let read = store.get_session("digest", at, T0 - 1).await;
+    assert!(
+        matches!(read, Err(StoreError::TimeOutOfRange(refused)) if refused == at),
+        "a read: {read:?}"
+    );
+    let write = store.touch_session(&session.id, at).await;
+    assert!(
+        matches!(write, Err(StoreError::TimeOutOfRange(refused)) if refused == at),
+        "a write: {write:?}"
+    );
+    assert_eq!(last_used(store, "digest").await, T0, "nothing is changed");
+
+    test.teardown().await;
+}
+
 /// The clean-up says which sessions it deleted: their identifiers, each once, and no
 /// session that it left. A session that ends at this very moment has ended.
 #[tokio::test]

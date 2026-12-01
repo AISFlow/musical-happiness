@@ -471,6 +471,39 @@ fn check_rejects_what_the_server_cannot_honor() {
     assert!(error(r#"{"session_max_days": 0}"#).contains("session_max_days"));
 }
 
+/// A number of days is counted from now into a time a database keeps, so each is at
+/// most a million (some 2,700 years): more would reach past what a `timestamptz` holds,
+/// and every time counted by it would be refused.
+#[test]
+fn a_number_of_days_is_at_most_a_million() {
+    let check = |text: &str| {
+        Configuration::parse(text, no_env)
+            .expect("valid JSON")
+            .check()
+    };
+    for key in [
+        "session_idle_days",
+        "session_max_days",
+        "trash_retention_days",
+        "oidc_former_provider_days",
+    ] {
+        for days in ["1000001", "4294967295"] {
+            let error = check(&format!(r#"{{"{key}": {days}}}"#))
+                .expect_err("more than a million days is refused")
+                .to_string();
+            assert!(
+                error.contains(key) && error.contains("1000000"),
+                "{key} = {days}: {error}"
+            );
+        }
+    }
+    check(
+        r#"{"session_idle_days": 1000000, "session_max_days": 1000000,
+            "trash_retention_days": 1000000, "oidc_former_provider_days": 1000000}"#,
+    )
+    .expect("a million days is accepted");
+}
+
 #[test]
 fn a_wait_is_at_least_a_second_and_at_most_ten_years() {
     let error = |text: &str| {

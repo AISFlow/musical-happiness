@@ -8,6 +8,11 @@ use super::{
     TrustedProxies, settings,
 };
 
+/// The most days a setting that is a number of days may have: a million, some 2,700
+/// years, which keeps a time counted from now by them well inside what a `timestamptz`
+/// holds.
+const MOST_DAYS: u64 = 1_000_000;
+
 impl Configuration {
     /// Checks that the configuration only asks for what this server supports, and reads
     /// the settings that are text into what they name.
@@ -19,9 +24,9 @@ impl Configuration {
     ///
     /// Returns an error naming the first setting this server cannot honor: an unknown
     /// `org_creation` or `database_kind`, a metrics address that is no `host:port`, a
-    /// `server_url` that is no URL, port 0, a limit of zero, a ping period out of its
-    /// range, an unknown file backend, or a page of the terms that is no
-    /// [`LegalUrl`](super::LegalUrl).
+    /// `server_url` that is no URL, port 0, a limit of zero, a number of days over a
+    /// million, a ping period out of its range, an unknown file backend, or a page of the
+    /// terms that is no [`LegalUrl`](super::LegalUrl).
     pub fn check(self) -> anyhow::Result<(Settings, Vec<String>)> {
         let org_creation: OrgCreation = self.org_creation.parse()?;
         let database_kind: fvoci_store::DbType = self.database_kind.parse()?;
@@ -58,14 +63,7 @@ impl Configuration {
         let trusted_proxies =
             TrustedProxies::parse(&self.trusted_proxies).map_err(anyhow::Error::msg)?;
         self.check_login_limits()?;
-        // Zero would end every session as it starts.
-        if self.session_idle_days == 0 || self.session_max_days == 0 {
-            bail!("session_idle_days and session_max_days must be at least 1");
-        }
-        // Zero would empty the trash as it fills: deleting could not be undone.
-        if self.trash_retention_days == 0 {
-            bail!("trash_retention_days must be at least 1");
-        }
+        self.check_days()?;
         let largest = self.check_upload_limits()?;
         self.smtp.check()?;
         self.mail.check(&self.smtp)?;
@@ -157,6 +155,34 @@ impl Configuration {
             );
         }
         warnings
+    }
+
+    /// Checks the settings that are numbers of days: each is at most [`MOST_DAYS`], and
+    /// those that cannot be none are at least one.
+    fn check_days(&self) -> anyhow::Result<()> {
+        // Zero would end every session as it starts.
+        if self.session_idle_days == 0 || self.session_max_days == 0 {
+            bail!("session_idle_days and session_max_days must be at least 1");
+        }
+        // Zero would empty the trash as it fills: deleting could not be undone.
+        if self.trash_retention_days == 0 {
+            bail!("trash_retention_days must be at least 1");
+        }
+        // Each is counted from now, forward or back, into a time a database keeps: a
+        // `timestamptz` holds none after 294276 AD nor before 4714 BC, and a time past
+        // either is refused, so that more days would turn every sign-in or clean-up
+        // away.
+        for (name, days) in [
+            ("session_idle_days", self.session_idle_days),
+            ("session_max_days", self.session_max_days),
+            ("trash_retention_days", self.trash_retention_days),
+            ("oidc_former_provider_days", self.oidc_former_provider_days),
+        ] {
+            if u64::from(days) > MOST_DAYS {
+                bail!("{name} must not be more than {MOST_DAYS} (some 2,700 years), not {days}");
+            }
+        }
+        Ok(())
     }
 
     /// Checks the settings of the login limits and of the queue of password work.
