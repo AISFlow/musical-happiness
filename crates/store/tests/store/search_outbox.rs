@@ -820,7 +820,8 @@ async fn a_row_a_write_holds_is_left_for_the_next_round() {
     .await
     .expect("the held row is skipped, not waited for")
     .expect("settled");
-    assert_eq!(settled, (read.len() - 1) as u64, "all but the held row");
+    let all_but_one = u64::try_from(read.len() - 1).expect("a count");
+    assert_eq!(settled, all_but_one, "all but the held row");
     assert_eq!(
         listed(store).await,
         [(SearchTarget::Block, held.id.clone())]

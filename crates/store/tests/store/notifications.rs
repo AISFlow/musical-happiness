@@ -1079,7 +1079,11 @@ async fn a_row_a_write_holds_is_told_in_the_next_round() {
     .expect("the held row is skipped, not waited for")
     .expect("asked");
     assert_eq!(told_now, Told::NotedAgain, "nothing is told of it yet");
-    assert_eq!(events(store).await, [event.clone()], "the row stays");
+    assert_eq!(
+        events(store).await,
+        std::slice::from_ref(&event),
+        "the row stays"
+    );
     sqlx::raw_sql("ROLLBACK")
         .execute(&mut holder)
         .await
