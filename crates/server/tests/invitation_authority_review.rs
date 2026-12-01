@@ -1,5 +1,10 @@
 //! Independent PostgreSQL regressions for changes of admission during pending writes.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
+)]
+
 #[path = "api/common.rs"]
 mod common;
 

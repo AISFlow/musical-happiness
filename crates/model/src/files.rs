@@ -18,6 +18,11 @@ pub struct FileRecord {
     pub stored_name: String,
     /// Creation time in milliseconds since the Unix epoch.
     pub created_at: i64,
+    /// When the current version was written, in milliseconds since the Unix epoch;
+    /// `None` while still on the initial upload (effective `Last-Modified` is `created_at`).
+    /// Never sent to clients in this record.
+    #[serde(skip)]
+    pub updated_at: Option<i64>,
     /// Where the file lives in the file storage. Never sent to clients.
     #[serde(skip)]
     pub path: String,
@@ -74,6 +79,7 @@ impl Default for FileRecord {
             container_id: String::new(),
             stored_name: String::new(),
             created_at: 0,
+            updated_at: None,
             path: String::new(),
             name: String::new(),
             extension: String::new(),
@@ -180,6 +186,7 @@ mod tests {
             container_id: "board".to_owned(),
             stored_name: "random.png".to_owned(),
             created_at: 1,
+            updated_at: Some(2),
             path: "org/board/random".to_owned(),
             name: "picture.png".to_owned(),
             extension: ".png".to_owned(),

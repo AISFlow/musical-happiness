@@ -104,9 +104,12 @@ pub(crate) fn sqlite_settings(connection: &str) -> Result<SqliteSettings, StoreE
             .journal_mode(SqliteJournalMode::Wal)
             .synchronous(SqliteSynchronous::Full)
     };
-    // SQLite enforces foreign keys only where a connection asks for it. The schema
-    // relies on them: said here, and not left to the driver's default.
-    options = options.foreign_keys(true).busy_timeout(busy_timeout);
+    // SQLite enforces foreign keys and fires BEFORE DELETE triggers on INSERT OR REPLACE
+    // only where a connection asks for them. The schema relies on both.
+    options = options
+        .foreign_keys(true)
+        .pragma("recursive_triggers", "ON")
+        .busy_timeout(busy_timeout);
     Ok(SqliteSettings {
         options,
         in_memory,

@@ -95,13 +95,40 @@ impl App {
         role: InstanceRole,
         actor_id: &str,
     ) -> Result<User, AppError> {
+        self.set_user_admin_with_ip(user_id, role, actor_id, None)
+            .await
+    }
+
+    /// As [`App::set_user_admin`], recording `client_ip` into `admin_privilege_log`.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::set_user_admin`].
+    pub async fn set_user_admin_with_ip(
+        &self,
+        user_id: &str,
+        role: InstanceRole,
+        actor_id: &str,
+        client_ip: Option<std::net::IpAddr>,
+    ) -> Result<User, AppError> {
         if role != InstanceRole::Administrator
             && let Ok(Some(org)) = self.instance_org().await
         {
             org.collab()
                 .narrowing_access(&org, &AccessScope::organization().of_user(user_id));
         }
-        match self.store().set_user_admin(user_id, role, actor_id).await? {
+        let ip_text = client_ip.map_or_default(|ip| ip.to_string());
+        match self
+            .store()
+            .set_user_admin_with_audit(
+                user_id,
+                role,
+                actor_id,
+                "instance admin role updated",
+                &ip_text,
+            )
+            .await?
+        {
             AdminChange::Done(user) => {
                 if role != InstanceRole::Administrator {
                     self.left_instance_org_workspaces(user_id).await;
@@ -164,12 +191,35 @@ impl App {
     ///
     /// Returns a not-found error if no user has that name.
     pub async fn make_admin_by_username(&self, username: &str) -> Result<User, AppError> {
+        self.make_admin_by_username_with_audit(username, None).await
+    }
+
+    /// As [`App::make_admin_by_username`], optionally committing `operator_audit` (bound
+    /// to the target `user.id`) in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::make_admin_by_username`].
+    pub(crate) async fn make_admin_by_username_with_audit(
+        &self,
+        username: &str,
+        operator_audit: Option<&fvoci_store::NewOperatorAudit<'_>>,
+    ) -> Result<User, AppError> {
         let user = self
             .store()
             .get_user_by_username(username)
             .await
             .or_missing("user")?;
-        match self.store().make_admin_by_operator(&user.id).await? {
+        let bound_audit = operator_audit.map(|entry| {
+            let mut copy = entry.clone();
+            copy.subject_user_id = Some(user.id.as_str());
+            copy
+        });
+        match self
+            .store()
+            .make_admin_by_operator_with_audit(&user.id, bound_audit.as_ref())
+            .await?
+        {
             AdminChange::Done(user) => Ok(*user),
             AdminChange::NoSuchUser => Err(AppError::not_found("user")),
             change @ (AdminChange::NotAnAdministrator | AdminChange::LastAdmin) => {

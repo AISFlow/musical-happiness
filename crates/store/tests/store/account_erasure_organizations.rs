@@ -22,6 +22,7 @@ fn file_of(board_id: &str) -> FileRecord {
         size: 2048,
         path: format!("boards/{board_id}/stored.png"),
         created_at: 1,
+        updated_at: None,
         version: 1,
         created_by: String::new(),
     }
@@ -405,7 +406,7 @@ async fn an_organization_that_has_nobody_else_goes_with_the_account() {
     // one that does not: but for the records of the leaving where the account was a
     // member besides, and what the storage is still to be told, no table has grown.
     for (table, rows) in rows_of_every_table(&system).await {
-        if ["audit_log", "loose_objects"].contains(&table.as_str()) {
+        if KEPT_ON_ERASURE.contains(&table.as_str()) {
             continue;
         }
         assert!(
@@ -419,6 +420,15 @@ async fn an_organization_that_has_nobody_else_goes_with_the_account() {
     }
     test.teardown().await;
 }
+
+/// Tables permitted to grow during account erasure (audit/loose-object markers and
+/// statutory immutable PIPA registers).
+const KEPT_ON_ERASURE: [&str; 4] = [
+    "audit_log",
+    "loose_objects",
+    "privacy_destruction_log",
+    "admin_privilege_log",
+];
 
 /// Somebody who came into the organization during the wait keeps it: the account is
 /// then the only administrator of an organization with other people, and is not

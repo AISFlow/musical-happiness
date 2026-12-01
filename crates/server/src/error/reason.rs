@@ -65,6 +65,11 @@ reasons! {
     SignInAgain => "sign_in_again", "Sign in again";
     /// Only an administrator of the instance may do this.
     AdminRequired => "admin_required", "Administrator required";
+    /// Recent password re-confirmation (`POST /users/me/password/confirm`) is required before
+    /// invoking SaaS operator compliance endpoints.
+    PasswordConfirmationRequired => "password_confirmation_required", "Password confirmation required";
+    /// Personal data processing is suspended for this account under PIPA Article 37.
+    ProcessingSuspended => "processing_suspended", "Processing suspended";
     /// A guest of the workspace is given no role on a board above editor.
     GuestRoleLimit => "guest_role_limit", "A guest is no more than an editor";
     /// A guest of the workspace cannot be added to a team.

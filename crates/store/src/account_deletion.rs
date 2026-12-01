@@ -74,6 +74,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "deletion standing spans user orgs"
+    )]
     pub async fn account_deletion_standing(
         &self,
         user_id: &str,
@@ -155,6 +159,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "deletion request spans user orgs"
+    )]
     pub async fn request_account_deletion(
         &self,
         user_id: &str,
@@ -216,6 +224,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the statement fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "deletion cancel opens user space"
+    )]
     pub async fn cancel_account_deletion(
         &self,
         user_id: &str,

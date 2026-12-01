@@ -88,6 +88,8 @@ async fn get_client_config() {
             "trashRetentionDays": 30,
             "termsUrl": null,
             "privacyUrl": null,
+            "termsVersion": "",
+            "privacyVersion": "",
             "allowHwpViewer": true,
         }),
         "the client configuration"

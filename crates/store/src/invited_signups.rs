@@ -4,7 +4,7 @@
 //! use back. Their links are held in the order acceptances hold them: what the link
 //! hangs from (`link_locks::hold_for_letting_in`), the link, then the registration.
 
-use fvoci_model::{AuditAction, InstanceRole, Invitation, WorkspaceRole};
+use fvoci_model::{AuditAction, ConsentSource, InstanceRole, Invitation, WorkspaceRole};
 
 use crate::audit::{self, AuditActor, AuditEntry};
 use crate::db::{Id, LockRank, RowLock, Scope};
@@ -13,6 +13,7 @@ use crate::invitations::{
     COLUMNS_OF_I, count_uses, hold_live_link, inviter_still, let_in, push_invites, take_use,
 };
 use crate::link_locks;
+use crate::operator_compliance::NewOperatorAudit;
 use crate::signups::{self, Confirmed, Proof, Signup, SignupStart, Started};
 use crate::{Acceptance, Accepted, Inviter, Store, accounts};
 
@@ -131,6 +132,24 @@ impl Store {
         inviter: Option<Inviter<'_>>,
         now: i64,
     ) -> Result<InvitedConfirmation, StoreError> {
+        self.confirm_invited_signup_with_audit(signup, proof, inviter, now, None)
+            .await
+    }
+
+    /// As [`Store::confirm_invited_signup`], optionally recording `operator_audit` (with
+    /// `subject_user_id` bound to the created account ID) in the same transaction.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::confirm_invited_signup`].
+    pub async fn confirm_invited_signup_with_audit(
+        &self,
+        signup: &Signup,
+        proof: Proof<'_>,
+        inviter: Option<Inviter<'_>>,
+        now: i64,
+        operator_audit: Option<&NewOperatorAudit<'_>>,
+    ) -> Result<InvitedConfirmation, StoreError> {
         let SignupStart::Invitation { id, .. } = &signup.start else {
             return Err(StoreError::not_found("registration by a link"));
         };
@@ -156,10 +175,18 @@ impl Store {
             }
             let mut user = signup.to_account();
             user.email_verified_at = Some(now);
-            accounts::insert_account(scope, &mut user, InstanceRole::User).await?;
+            accounts::insert_account_with_consent_source(
+                scope,
+                &mut user,
+                InstanceRole::User,
+                ConsentSource::InviteAccept,
+            )
+            .await?;
             let_in(scope, &link, &user.id, inviter.of_container).await?;
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
-            if matches!(proof, Proof::Operator(_)) && link.role == WorkspaceRole::Member {
+            if matches!(proof, Proof::Operator(_) | Proof::OperatorSignupId(_))
+                && link.role == WorkspaceRole::Member
+            {
                 let entry = AuditEntry::by(
                     &AuditActor::ServerOperator,
                     "",
@@ -169,6 +196,7 @@ impl Store {
                 .with_subject(&user.id);
                 audit::record_entry_in(scope, &org_id, &entry).await?;
             }
+            signups::record_signup_audit_in_tx(scope, operator_audit, &user.id).await?;
             Ok(InvitedConfirmation::Confirmed(Box::new(Confirmed {
                 user,
                 org_id,

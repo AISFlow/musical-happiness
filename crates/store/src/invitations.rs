@@ -378,14 +378,26 @@ impl Store {
             let user_id = match acceptor {
                 Acceptor::Account(user_id) => user_id.to_owned(),
                 Acceptor::NewAccount(user) => {
-                    accounts::insert_account(scope, user, InstanceRole::User).await?;
+                    accounts::insert_account_with_consent_source(
+                        scope,
+                        user,
+                        InstanceRole::User,
+                        fvoci_model::ConsentSource::InviteAccept,
+                    )
+                    .await?;
                     user.id.clone()
                 }
                 Acceptor::Replacing { user, .. } => {
                     if let Some((browser, turn)) = replacing {
                         signups::discard_of_browser(scope, browser, turn).await?;
                     }
-                    accounts::insert_account(scope, user, InstanceRole::User).await?;
+                    accounts::insert_account_with_consent_source(
+                        scope,
+                        user,
+                        InstanceRole::User,
+                        fvoci_model::ConsentSource::InviteAccept,
+                    )
+                    .await?;
                     user.id.clone()
                 }
             };

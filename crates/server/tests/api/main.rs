@@ -1,6 +1,11 @@
 //! API integration tests: an in-process server on an ephemeral port driven over HTTP
 //! and WebSocket, organized by feature area.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
+)]
+
 mod batch_last_comments;
 mod block_insert;
 mod common;
@@ -133,6 +138,7 @@ mod oidc_link;
 mod oidc_races;
 mod oidc_settings;
 mod onboarding;
+mod operator_compliance;
 mod org_admin;
 mod org_admin_review;
 mod org_leaving;

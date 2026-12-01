@@ -214,6 +214,10 @@ async fn the_hourly_clean_up_removes_the_registrations_that_ended() {
         language: String::new(),
         start: fvoci_store::SignupStart::Organization("Old".to_owned()),
         browser_hash: String::new(),
+        terms_version: None,
+        privacy_version: None,
+        consented_at: None,
+        age_confirmed: false,
         created_at: long_ago - 1,
         expires_at: long_ago,
     };

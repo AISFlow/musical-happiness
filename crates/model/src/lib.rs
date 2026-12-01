@@ -26,6 +26,7 @@ mod card_revert;
 mod category;
 mod client_config;
 mod comment_version;
+mod compliance;
 mod container;
 mod container_copy;
 mod container_teams;
@@ -157,6 +158,21 @@ pub use category::{
 };
 pub use client_config::ClientConfig;
 pub use comment_version::CommentVersion;
+pub use compliance::{
+    AdminPrivilegeChannel, AdminPrivilegeEntry, AdminPrivilegePage, ConsentRecord, ConsentSource,
+    OPERATOR_NOTE_MAX_CHARS, OPERATOR_REASON_MAX_CHARS, OPERATOR_REGISTER_DEFAULT_LIMIT,
+    OPERATOR_REGISTER_MAX_LIMIT, OPERATOR_SEARCH_MAX_RESULTS, OPERATOR_SEARCH_QUERY_MAX_CHARS,
+    OperatorAuditChannel, OperatorAuditEntry, OperatorAuditInspectRequest,
+    OperatorAuditInspectResult, OperatorAuditOutcome, OperatorAuditPage, OperatorOverview,
+    OperatorPolicies, OperatorPoliciesRequest, OperatorReasonRequest, OperatorSuspensionRequest,
+    OperatorSuspensionResult, OperatorUserOrganization, OperatorUserSearchRequest,
+    OperatorUserSearchResponse, OperatorUserSummary, POLICY_VERSION_MAX_CHARS,
+    ParseComplianceValueError, PersonalDataAccount, PersonalDataApiToken, PersonalDataIdentity,
+    PersonalDataOrganization, PersonalDataPackage, PersonalDataSession, PersonalDataWorkspace,
+    PrivacyDestructionChannel, PrivacyDestructionEntry, PrivacyDestructionKind,
+    PrivacyDestructionPage, ReconsentRequest, operator_note, operator_reason,
+    operator_search_query, policy_version,
+};
 pub use container::{
     Container, ContainerError, ContainerKind, ContainerKinds, ContainerMember,
     ContainerMemberPatch, ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility,

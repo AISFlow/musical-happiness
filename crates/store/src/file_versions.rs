@@ -526,6 +526,7 @@ async fn write(
     sql.bind(version)
         .push_bind(", path = ", bytes.path)
         .push_bind(", size = ", bytes.size)
+        .push_bind(", updated_at = ", Time(created_at))
         .push_bind(" WHERE id = ", Id(&file.id))
         .push_bind(" AND version = ", file.version);
     if scope.execute(sql).await? != 1 {

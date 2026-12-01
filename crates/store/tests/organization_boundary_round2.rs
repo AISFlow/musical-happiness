@@ -4,6 +4,11 @@
 //! another organization's, as a mistaken write below the server's checks would: what
 //! the row may then take, block, read, restore or keep alive of the other's.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
+)]
+
 #[expect(
     dead_code,
     reason = "the existing store harness is shared by many suites"
@@ -568,6 +573,8 @@ async fn a_category_takes_a_board_of_its_organization_or_a_template() {
 
 /// The keys of the organizations' tables, from the catalog: each that does not name the
 const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
+    // No key: statutory 3-year immutability of admin privilege changes.
+    ("admin_privilege_log", "admin_privilege_log_is_kept"),
     // No key: what keeps a record of the audit log from being changed, or
     // removed but with its workspace.
     ("audit_log", "audit_log_kept"),
@@ -587,16 +594,22 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // No key says who may be in a space: its owner alone, and no link leads
     // into one.
     ("invitations", "invitations_of_a_space"),
+    // No key: statutory 2-year immutability + one-time inspection of operator audit rows.
+    ("operator_audit_log", "operator_audit_log_is_kept"),
     ("organization_members", "organization_members_of_a_space"),
     // No key says a row stays what it was: an organization keeps its kind and
     // the account whose space it is.
     ("organizations", "organizations_keep_their_kind"),
+    // No key: statutory 3-year immutability of PII-free privacy destruction rows.
+    ("privacy_destruction_log", "privacy_destruction_log_is_kept"),
     // Nor that no link leads into a diary.
     ("public_links", "public_links_of_no_diary"),
     ("unit_notes", "unit_notes_course_of_its_organization"),
     ("unit_progress", "unit_progress_course_of_its_organization"),
     ("unit_reviews", "unit_reviews_course_of_its_organization"),
     ("uploads", "uploads_target_of_its_organization"),
+    // No key: statutory immutability of consent records until account erasure.
+    ("user_consent_log", "user_consent_log_is_kept"),
     ("workspace_members", "workspace_members_of_a_space"),
 ];
 

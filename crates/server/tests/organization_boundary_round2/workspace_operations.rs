@@ -201,7 +201,7 @@ impl Case {
         }
         self.assert_is_ours(operation, &response.body);
         // Instance authority is intentionally different from organization ownership.
-        if operation == "setUserAdmin" {
+        if operation == "setUserAdmin" || operation.starts_with("operator") {
             return;
         }
         let body = serde_json::from_slice(&response.body).unwrap_or_else(|_| {
@@ -325,6 +325,31 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         Some(403),
         "later founder has only organization authority"
     );
+    for (op, expected_ok) in [
+        ("operatorOverview", 200),
+        ("operatorUpdatePolicies", 200),
+        ("operatorSearchUsers", 200),
+        ("operatorGetPersonalDataPackage", 200),
+        ("operatorSetUserSuspension", 200),
+        ("operatorVerifyUserEmail", 204),
+        ("operatorEraseUser", 204),
+        ("operatorReleaseOrgSso", 204),
+        ("operatorListAuditRegister", 200),
+        ("operatorInspectAuditRegister", 200),
+        ("operatorListPrivilegeRegister", 200),
+        ("operatorListDestructionRegister", 200),
+    ] {
+        assert_eq!(
+            first.seen.remove(op),
+            Some(expected_ok),
+            "first founder has SaaS operator authority for {op}"
+        );
+        assert_eq!(
+            second.seen.remove(op),
+            Some(403),
+            "later founder has only organization authority for {op}"
+        );
+    }
     assert_eq!(
         first.seen, second.seen,
         "all operations return the same successful status in each organization"

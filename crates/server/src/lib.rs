@@ -152,11 +152,14 @@ impl Server {
         // The bodies of documents that a run that ended did not write to their cards,
         // in the background: each takes the worker's time, which a start does not wait
         // for.
+        #[expect(clippy::disallowed_methods, reason = "startup cross-org recovery")]
         let everyone = app.housekeeping();
         app.spawn_background(async move {
             everyone.collab().recover(&everyone).await;
         });
-        match app.housekeeping().sweep_temporary_files().await {
+        #[expect(clippy::disallowed_methods, reason = "startup temp sweep")]
+        let swept = app.housekeeping().sweep_temporary_files().await;
+        match swept {
             Ok(0) => {}
             Ok(removed) => tracing::info!(removed, "removed left-over temporary files"),
             Err(error) => tracing::error!(%error, "unable to sweep the temporary files"),
@@ -541,6 +544,7 @@ pub async fn keep_house(app: &App) {
 /// absolute limit. What such a session still has open is closed. Then deletes the
 /// registrations that were not confirmed in time.
 async fn clean_up_sessions(app: &App) -> JobOutcome {
+    #[expect(clippy::disallowed_methods, reason = "scheduled session cleanup")]
     let app = &app.housekeeping();
     if let Err(error) = app.require_server_lock() {
         tracing::warn!(%error, "the sessions that ended are not cleaned up");
@@ -577,6 +581,7 @@ async fn clean_up_sessions(app: &App) -> JobOutcome {
 /// The objects of the files of the boards that go are doomed with their records, and
 /// removed by [`remove_doomed_objects`].
 async fn purge_trash(app: &App) -> JobOutcome {
+    #[expect(clippy::disallowed_methods, reason = "scheduled trash purge")]
     let app = &app.housekeeping();
     if let Err(error) = app.require_server_lock() {
         tracing::warn!(%error, "the trash is not purged");
@@ -624,6 +629,7 @@ async fn purge_trash(app: &App) -> JobOutcome {
 /// as long as the trash keeps what is deleted. Their objects
 /// are doomed with them, and removed by [`remove_doomed_objects`].
 async fn collect_unreferenced_files(app: &App) -> JobOutcome {
+    #[expect(clippy::disallowed_methods, reason = "scheduled orphan file sweep")]
     let app = &app.housekeeping();
     if let Err(error) = app.require_server_lock() {
         tracing::warn!(%error, "the files no block shows are not collected");
@@ -650,6 +656,7 @@ async fn collect_unreferenced_files(app: &App) -> JobOutcome {
 /// Removes the objects of the file storage that are doomed, trying again later what
 /// cannot be removed now.
 async fn remove_doomed_objects(app: &App) -> JobOutcome {
+    #[expect(clippy::disallowed_methods, reason = "scheduled object cleanup")]
     let app = &app.housekeeping();
     match app.remove_doomed_objects(auth::now_millis()).await {
         Ok(done) => {
@@ -716,6 +723,7 @@ fn start_trash_purge(app: &App) -> RecurringTask {
 
 /// Throws away the upload sessions that have ended, with their parts.
 async fn clean_up_uploads(app: &App) {
+    #[expect(clippy::disallowed_methods, reason = "scheduled upload cleanup")]
     let app = &app.housekeeping();
     let outcome = match app.clean_up_uploads(auth::now_millis()).await {
         Ok(cleaned) => {
@@ -833,11 +841,19 @@ async fn websocket_identity(
         // Sent on purpose: it is a session's, or the handshake is refused.
         Some(Credential::Bearer(token)) => {
             let session = auth.find_session(&token).await?;
+            if session.processing_suspended_at.is_some() {
+                return Err(AppError::processing_suspended());
+            }
             Ok(Some(realtime::Identity { session, token }))
         }
         Some(Credential::Cookie(token)) if from_a_browser => {
             match auth.find_session(&token).await {
-                Ok(session) => Ok(Some(realtime::Identity { session, token })),
+                Ok(session) => {
+                    if session.processing_suspended_at.is_some() {
+                        return Err(AppError::processing_suspended());
+                    }
+                    Ok(Some(realtime::Identity { session, token }))
+                }
                 // A cookie that outlived its session: the page may still follow a shared
                 // board.
                 Err(error) if error.kind() == ErrorKind::Unauthorized => Ok(None),

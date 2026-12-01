@@ -147,12 +147,16 @@ impl Store {
     }
 
     /// Records in the handle's organization's audit log that `actor_id` copied
-    /// `container_id` out to another organization or personal space (`detail`).
+    /// `container_id` out to another organization or personal space (`detail`). Locks the
+    /// organization row (`FOR SHARE` on PostgreSQL, write transaction on SQLite) and
+    /// re-checks `allow_copy_out` atomically so concurrent admin disabling blocks the copy.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NoOrganization`] if the handle names none, and
-    /// [`StoreError::Database`] if the statement fails.
+    /// Returns [`StoreError::CopyOutDisabled`] if `allow_copy_out` is currently disabled,
+    /// [`StoreError::NotFound`] if the organization is no longer live,
+    /// [`StoreError::NoOrganization`] if the handle names none, and
+    /// [`StoreError::Database`] if a statement fails.
     pub async fn record_container_copied_out(
         &self,
         actor_id: &str,
@@ -161,8 +165,21 @@ impl Store {
     ) -> Result<(), StoreError> {
         let entry = AuditEntry::new("", actor_id, AuditAction::ContainerCopiedOut, container_id)
             .with_detail(detail);
-        self.with_write_conn(async |scope| audit::record_entry(scope, &entry).await)
-            .await
+        self.transaction(async |scope| {
+            let org_key = scope.org_id().ok_or(StoreError::NoOrganization)?;
+            let mut sql = scope
+                .sql("SELECT allow_copy_out FROM organizations WHERE deleted_at IS NULL AND id = ");
+            sql.bind(scope.org()?);
+            sql.push_lock(scope.row_lock(LockRank::Organization, &org_key, RowLock::Share));
+            let Some(row) = scope.fetch_optional(sql).await? else {
+                return Err(StoreError::not_found("organization"));
+            };
+            if !row.bool(0)? {
+                return Err(StoreError::CopyOutDisabled);
+            }
+            audit::record_entry(scope, &entry).await
+        })
+        .await
     }
 
     /// One page of the members of the handle's organization, the oldest member first:
@@ -245,7 +262,8 @@ impl Store {
             // administers the instance, and who stops does not, or they would make
             // themselves, or anybody, its administrator again past this log. Of
             // another organization, a role is that organization's alone.
-            if the_instances && !users::follow_org_role(scope, held_instance, user_id, role).await?
+            if the_instances
+                && !users::follow_org_role(scope, held_instance, user_id, role, actor_id).await?
             {
                 return Ok(OrgRoleChange::LastAdmin);
             }

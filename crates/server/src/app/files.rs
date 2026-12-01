@@ -216,6 +216,7 @@ impl App {
                 stored_name: format!("{secret}{}", source.extension),
                 path: key.to_string(),
                 created_at: now,
+                updated_at: None,
                 version: 1,
                 created_by: created_by.to_owned(),
                 ..source.clone()
@@ -669,12 +670,14 @@ impl App {
             container_id,
             secret: &secret,
         };
+        let now = now_millis();
         let copy = FileRecord {
             id: new_id(),
             container_id: container_id.to_owned(),
             stored_name: format!("{secret}{}", source.extension),
             path: key.to_string(),
-            created_at: now_millis(),
+            created_at: now,
+            updated_at: None,
             // A file of its own, with the newest bytes of the one it copies as its
             // only version, by nobody.
             version: 1,
@@ -717,6 +720,7 @@ pub(super) fn file_record(
     size: u64,
     user_id: &str,
 ) -> FileRecord {
+    let now = now_millis();
     FileRecord {
         id: new_id(),
         container_id: container_id.to_owned(),
@@ -725,7 +729,8 @@ pub(super) fn file_record(
         size: size_to_i64(size),
         name: place.name,
         extension: place.extension,
-        created_at: now_millis(),
+        created_at: now,
+        updated_at: None,
         version: 1,
         created_by: user_id.to_owned(),
     }

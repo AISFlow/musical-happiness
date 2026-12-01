@@ -200,9 +200,83 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION uploads_target_of_its_organization() FROM PUBLIC;
 
+CREATE FUNCTION operator_audit_log_is_kept() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE'
+       AND OLD.created_at <= CURRENT_TIMESTAMP - INTERVAL '731 days' THEN
+        RETURN OLD;
+    END IF;
+    IF TG_OP = 'UPDATE'
+       AND OLD.inspected_at IS NULL
+       AND NEW.inspected_at IS NOT NULL
+       AND NEW.inspected_by IS NOT NULL
+       AND (NEW.id, NEW.actor_user_id, NEW.actor_channel, NEW.client_ip, NEW.user_agent,
+            NEW.action, NEW.subject_user_id, NEW.target_org_id, NEW.reason, NEW.outcome,
+            NEW.detail, NEW.created_at)
+           IS NOT DISTINCT FROM
+           (OLD.id, OLD.actor_user_id, OLD.actor_channel, OLD.client_ip, OLD.user_agent,
+            OLD.action, OLD.subject_user_id, OLD.target_org_id, OLD.reason, OLD.outcome,
+            OLD.detail, OLD.created_at) THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'a record of the operator audit log is not changed or removed'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION operator_audit_log_is_kept() FROM PUBLIC;
+
+CREATE FUNCTION admin_privilege_log_is_kept() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE'
+       AND OLD.created_at <= CURRENT_TIMESTAMP - INTERVAL '1096 days' THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'a record of the admin privilege log is not changed or removed'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION admin_privilege_log_is_kept() FROM PUBLIC;
+
+CREATE FUNCTION privacy_destruction_log_is_kept() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE'
+       AND OLD.created_at <= CURRENT_TIMESTAMP - INTERVAL '1096 days' THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'a record of the privacy destruction log is not changed or removed'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION privacy_destruction_log_is_kept() FROM PUBLIC;
+
+CREATE FUNCTION user_consent_log_is_kept() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE'
+       AND NOT EXISTS (
+           SELECT 1 FROM users WHERE id = OLD.user_id AND erase_started_at IS NULL
+       ) THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'a record of the user consent log is not changed or removed'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION user_consent_log_is_kept() FROM PUBLIC;
+
 CREATE TABLE instance (
     id smallint NOT NULL,
     bootstrapped boolean NOT NULL DEFAULT false,
+    terms_version text NOT NULL DEFAULT '',
+    privacy_version text NOT NULL DEFAULT '',
+    policy_updated_at timestamptz,
     CONSTRAINT instance_pkey PRIMARY KEY (id),
     CONSTRAINT instance_id_check CHECK (id = 1)
 );
@@ -219,6 +293,9 @@ CREATE TABLE users (
     display_name text NOT NULL DEFAULT '',
     delete_after timestamptz,
     erase_started_at timestamptz,
+    erase_kind text,
+    erase_actor_channel text,
+    erase_actor_user_id uuid,
     erased_at timestamptz,
     first_name text NOT NULL DEFAULT '',
     last_name text NOT NULL DEFAULT '',
@@ -231,13 +308,35 @@ CREATE TABLE users (
     welcomed_at timestamptz,
     password_locked_at timestamptz,
     email_verified_at timestamptz,
+    terms_version text,
+    terms_accepted_at timestamptz,
+    privacy_version text,
+    privacy_accepted_at timestamptz,
+    age_confirmed_at timestamptz,
+    processing_suspended_at timestamptz,
+    processing_suspended_reason text,
     CONSTRAINT users_pkey PRIMARY KEY (id),
     CONSTRAINT users_check2 CHECK (erased_at IS NULL OR erase_started_at IS NOT NULL),
     CONSTRAINT users_delete_after_check CHECK (delete_after IS NULL OR deleted_at IS NOT NULL),
     CONSTRAINT users_erase_started_at_check CHECK (erase_started_at IS NULL
-        OR deleted_at IS NOT NULL)
+        OR deleted_at IS NOT NULL),
+    CONSTRAINT users_erase_kind_check
+        CHECK (erase_kind IN ('account_erased_grace', 'account_erased_operator')),
+    CONSTRAINT users_erase_actor_channel_check
+        CHECK (erase_actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
+    CONSTRAINT users_erase_initiator_check CHECK (
+        (erase_kind IS NULL) = (erase_actor_channel IS NULL)
+        AND (erase_kind IS NULL OR erase_started_at IS NOT NULL)
+        AND (erase_actor_user_id IS NULL OR erase_actor_channel = 'web_admin')
+    ),
+    CONSTRAINT users_erase_actor_user_id_fkey
+        FOREIGN KEY (erase_actor_user_id) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT users_processing_suspended_check CHECK ((processing_suspended_at IS NULL)
+        = (processing_suspended_reason IS NULL))
 );
 CREATE UNIQUE INDEX users_email_key ON users (lower(email)) WHERE email <> '';
+CREATE INDEX users_erase_actor_user_idx ON users (erase_actor_user_id)
+    WHERE erase_actor_user_id IS NOT NULL;
 CREATE INDEX users_leaving_idx ON users (delete_after)
     WHERE deleted_at IS NOT NULL AND erased_at IS NULL;
 CREATE UNIQUE INDEX users_username_key ON users (lower(username)) WHERE username <> '';
@@ -1096,6 +1195,7 @@ CREATE TABLE files (
     size bigint NOT NULL,
     path text NOT NULL,
     created_at timestamptz NOT NULL,
+    updated_at timestamptz,
     unreferenced_at timestamptz,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     version bigint NOT NULL DEFAULT 1,
@@ -1563,6 +1663,10 @@ CREATE TABLE signups (
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
     browser_hash text,
+    terms_version text,
+    privacy_version text,
+    consented_at timestamptz,
+    age_confirmed boolean NOT NULL DEFAULT false,
     CONSTRAINT signups_pkey PRIMARY KEY (id),
     CONSTRAINT signups_check CHECK ((organization_name IS NULL) <> (invitation_id IS NULL)),
     CONSTRAINT signups_check1 CHECK ((invitation_id IS NULL) = (invitation_org_id IS NULL)),
@@ -1863,6 +1967,118 @@ CREATE TABLE user_settings (
     CONSTRAINT user_settings_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
+
+CREATE TABLE operator_audit_log (
+    id uuid NOT NULL,
+    actor_user_id uuid,
+    actor_channel text NOT NULL,
+    client_ip text NOT NULL DEFAULT '',
+    user_agent text NOT NULL DEFAULT '',
+    action text NOT NULL,
+    subject_user_id uuid,
+    target_org_id uuid,
+    reason text NOT NULL,
+    outcome text NOT NULL,
+    detail jsonb NOT NULL DEFAULT '{}',
+    created_at timestamptz NOT NULL,
+    inspected_at timestamptz,
+    inspected_by uuid,
+    CONSTRAINT operator_audit_log_pkey PRIMARY KEY (id),
+    CONSTRAINT operator_audit_log_actor_channel_check
+        CHECK (actor_channel IN ('web_admin', 'unix_socket')),
+    CONSTRAINT operator_audit_log_reason_check CHECK (length(btrim(reason)) > 0),
+    CONSTRAINT operator_audit_log_outcome_check
+        CHECK (outcome IN ('succeeded', 'refused', 'failed')),
+    CONSTRAINT operator_audit_log_inspected_check
+        CHECK ((inspected_at IS NULL) = (inspected_by IS NULL)),
+    CONSTRAINT operator_audit_log_actor_user_id_fkey
+        FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT operator_audit_log_inspected_by_fkey
+        FOREIGN KEY (inspected_by) REFERENCES users (id) ON DELETE RESTRICT
+);
+CREATE INDEX operator_audit_log_created_at_idx ON operator_audit_log (created_at DESC, id DESC);
+CREATE INDEX operator_audit_log_subject_user_idx ON operator_audit_log (subject_user_id, created_at)
+    WHERE subject_user_id IS NOT NULL;
+CREATE INDEX operator_audit_log_actor_user_idx ON operator_audit_log (actor_user_id)
+    WHERE actor_user_id IS NOT NULL;
+CREATE INDEX operator_audit_log_inspected_by_idx ON operator_audit_log (inspected_by)
+    WHERE inspected_by IS NOT NULL;
+CREATE INDEX operator_audit_log_uninspected_idx ON operator_audit_log (created_at)
+    WHERE inspected_at IS NULL;
+CREATE TRIGGER operator_audit_log_is_kept
+    BEFORE DELETE OR UPDATE ON operator_audit_log
+    FOR EACH ROW EXECUTE FUNCTION operator_audit_log_is_kept();
+
+CREATE TABLE admin_privilege_log (
+    id uuid NOT NULL,
+    actor_user_id uuid,
+    actor_channel text NOT NULL,
+    target_user_id uuid NOT NULL,
+    granted boolean NOT NULL,
+    reason text NOT NULL,
+    client_ip text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL,
+    CONSTRAINT admin_privilege_log_pkey PRIMARY KEY (id),
+    CONSTRAINT admin_privilege_log_actor_channel_check
+        CHECK (actor_channel IN ('bootstrap', 'web_admin', 'unix_socket', 'erasure')),
+    CONSTRAINT admin_privilege_log_reason_check CHECK (length(btrim(reason)) > 0),
+    CONSTRAINT admin_privilege_log_actor_user_id_fkey
+        FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT
+);
+CREATE INDEX admin_privilege_log_created_at_idx ON admin_privilege_log (created_at DESC, id DESC);
+CREATE INDEX admin_privilege_log_target_user_idx ON admin_privilege_log (target_user_id, created_at);
+CREATE INDEX admin_privilege_log_actor_user_idx ON admin_privilege_log (actor_user_id)
+    WHERE actor_user_id IS NOT NULL;
+CREATE TRIGGER admin_privilege_log_is_kept
+    BEFORE DELETE OR UPDATE ON admin_privilege_log
+    FOR EACH ROW EXECUTE FUNCTION admin_privilege_log_is_kept();
+
+CREATE TABLE privacy_destruction_log (
+    id uuid NOT NULL,
+    subject_ref text NOT NULL,
+    kind text NOT NULL,
+    actor_channel text NOT NULL,
+    actor_user_id uuid,
+    reason text NOT NULL,
+    destroyed_items jsonb NOT NULL,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT privacy_destruction_log_pkey PRIMARY KEY (id),
+    CONSTRAINT privacy_destruction_log_subject_ref_check CHECK (length(btrim(subject_ref)) > 0),
+    CONSTRAINT privacy_destruction_log_kind_check
+        CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged')),
+    CONSTRAINT privacy_destruction_log_actor_channel_check
+        CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
+    CONSTRAINT privacy_destruction_log_reason_check CHECK (length(btrim(reason)) > 0),
+    CONSTRAINT privacy_destruction_log_actor_user_id_fkey
+        FOREIGN KEY (actor_user_id) REFERENCES users (id) ON DELETE RESTRICT
+);
+CREATE INDEX privacy_destruction_log_created_at_idx
+    ON privacy_destruction_log (created_at DESC, id DESC);
+CREATE INDEX privacy_destruction_log_actor_user_idx ON privacy_destruction_log (actor_user_id)
+    WHERE actor_user_id IS NOT NULL;
+CREATE TRIGGER privacy_destruction_log_is_kept
+    BEFORE DELETE OR UPDATE ON privacy_destruction_log
+    FOR EACH ROW EXECUTE FUNCTION privacy_destruction_log_is_kept();
+
+CREATE TABLE user_consent_log (
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    terms_version text NOT NULL DEFAULT '',
+    privacy_version text NOT NULL DEFAULT '',
+    age_confirmed boolean NOT NULL,
+    source text NOT NULL,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT user_consent_log_pkey PRIMARY KEY (id),
+    CONSTRAINT user_consent_log_source_check
+        CHECK (source IN ('signup', 'invite_accept', 'reconsent')),
+    CONSTRAINT user_consent_log_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE INDEX user_consent_log_user_created_idx
+    ON user_consent_log (user_id, created_at DESC, id DESC);
+CREATE TRIGGER user_consent_log_is_kept
+    BEFORE DELETE OR UPDATE ON user_consent_log
+    FOR EACH ROW EXECUTE FUNCTION user_consent_log_is_kept();
 
 INSERT INTO instance (id, bootstrapped) VALUES (1, FALSE);
 INSERT INTO organizations (id, name, is_system, default_workspace_id, settings, created_at,

@@ -3,19 +3,20 @@
 use axum::body::Body;
 use std::io;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use axum::extract::multipart::{Field, MultipartRejection};
 use axum::extract::{Multipart, Path};
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE,
-    IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, IF_UNMODIFIED_SINCE, LAST_MODIFIED, RANGE,
+    ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, IF_UNMODIFIED_SINCE, LAST_MODIFIED, RANGE,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use futures_util::stream;
 use fvoci_model::{FileRecord, Problem};
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 use tokio_util::io::StreamReader;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -33,6 +34,7 @@ use crate::app::App;
 use crate::app::{FILE, MAX_UPLOAD_NAME_CHARS, check_file_name};
 use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
+use crate::storage::StorageError;
 
 /// Content types that must not be served as themselves, because a browser would run
 /// them; they are served as plain text instead.
@@ -98,11 +100,13 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
 /// (`Content-Disposition: attachment`) under the name it was uploaded with, which
 /// `getFileRecord` has: `filename*` carries that name, and `filename` the `fileId` for a
 /// reader that knows no `filename*`. A file whose record has no name, or one of more
-/// than 255 characters, is offered under its `fileId`. The answer honours `Range` with one range,
-/// unless the request has `If-Range`. It may be cached by the browser of who asked but
-/// must be revalidated (`Cache-Control: private, no-cache`), and revalidating saves no
-/// download: the `Last-Modified` of an answer is the time of that answer, so a request
-/// with the `If-Modified-Since` of an earlier answer gets the whole file again.
+/// than 255 characters, is offered under its `fileId`. The answer honours `Range` with one
+/// range, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the
+/// full file). It carries a strong `ETag` derived from the stored version and a
+/// `Last-Modified` from when the current version was written, and may be cached by the browser of who
+/// asked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request
+/// whose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before
+/// `Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/containers/{containerId}/files/{fileId}",
@@ -112,8 +116,8 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
     responses(
         (status = 200, description = "The file.", body = inline(Binary), content_type = "application/octet-stream"),
         (status = 206, description = "The range of the file that was asked for.", body = inline(Binary), content_type = "application/octet-stream"),
-        (status = 304, description = "Only for a request with `If-None-Match: *`, or with an `If-Modified-Since` that is not before the time of the answer. No body."),
-        (status = 412, description = "The request has an `If-Unmodified-Since` before the time of the answer.", body = Problem, content_type = "application/problem+json"),
+        (status = 304, description = "The request's `If-None-Match` matches the file's `ETag` (or is `*`), or `If-None-Match` is absent and `If-Modified-Since` is not before `Last-Modified`. No body."),
+        (status = 412, description = "The request has an `If-Unmodified-Since` before `Last-Modified`.", body = Problem, content_type = "application/problem+json"),
         (status = 416, description = "The range is not in the file, or is no range. A range that is not in the file is answered with a `Content-Range` that tells the file's length.", body = Problem, content_type = "application/problem+json"),
     ),
 )]
@@ -148,7 +152,8 @@ pub(super) async fn serve_container_file(
     let Some(record) = app.file_record(container_id, file_id).await? else {
         return Err(AppError::not_found(FILE));
     };
-    serve_stored(app, &record, &record.path, headers).await
+    let modified_at = record.updated_at.unwrap_or(record.created_at);
+    serve_stored(app, &record, &record.path, modified_at, headers).await
 }
 
 /// Answers with the bytes stored at `path`, as the file `record`: its newest version, or
@@ -157,14 +162,16 @@ pub(super) async fn serve_stored(
     app: &App,
     record: &FileRecord,
     path: &str,
+    created_at: i64,
     headers: &HeaderMap,
 ) -> ApiResult {
-    if !app.files().exists(path).await? {
-        return Err(AppError::not_found(FILE));
-    }
-    let size = app.files().size(path).await?.unwrap_or(0);
+    let size = match app.files().size(path).await {
+        Ok(Some(size)) => size,
+        Ok(None) | Err(StorageError::InvalidPath(_)) => return Err(AppError::not_found(FILE)),
+        Err(error) => return Err(error.into()),
+    };
     let name = DownloadName::of(&record.stored_name, &record.name);
-    serve_content(app, name, path, size, "", headers).await
+    serve_content(app, name, path, size, created_at, "", headers).await
 }
 
 /// What a download is called.
@@ -481,12 +488,14 @@ async fn serve_content(
     name: DownloadName<'_>,
     path: &str,
     size: u64,
+    created_at: i64,
     mime_type: &str,
     request_headers: &HeaderMap,
 ) -> ApiResult {
-    let modtime = SystemTime::now();
+    let modtime = millis_to_system_time(created_at);
+    let etag = strong_etag(path);
     let content_type = content_type_for(mime_type);
-    let mut headers = base_headers(name, &content_type, modtime);
+    let mut headers = base_headers(name, &content_type, modtime, &etag);
 
     // Preconditions, in the order RFC 9110 §13.2.2 evaluates them.
     if let Some(since) = http_date(request_headers, &IF_UNMODIFIED_SINCE)
@@ -497,7 +506,7 @@ async fn serve_content(
         )
         .with_header("If-Unmodified-Since"));
     }
-    if if_none_match_star(request_headers) || not_modified(request_headers, modtime) {
+    if if_none_match_matches(request_headers, &etag) || not_modified(request_headers, modtime) {
         headers.remove(CONTENT_TYPE);
         return Ok((StatusCode::NOT_MODIFIED, headers, Body::empty()).into_response());
     }
@@ -507,7 +516,7 @@ async fn serve_content(
     let range_header = request_headers
         .get(RANGE)
         .and_then(|value| value.to_str().ok())
-        .filter(|_| request_headers.get(IF_RANGE).is_none());
+        .filter(|_| if_range_allows_range(request_headers, &etag, modtime));
     match range_header.map(|header| parse_range(header, size)) {
         None | Some(RangeResult::Full) => {
             headers.insert(CONTENT_LENGTH, header_value(&size.to_string()));
@@ -547,7 +556,12 @@ fn range_error(message: &str) -> AppError {
 }
 
 /// The headers every download carries before range and conditional handling.
-fn base_headers(name: DownloadName<'_>, content_type: &str, modtime: SystemTime) -> HeaderMap {
+fn base_headers(
+    name: DownloadName<'_>,
+    content_type: &str,
+    modtime: SystemTime,
+    etag: &str,
+) -> HeaderMap {
     let disposition = name.disposition(content_type);
     let mut headers = HeaderMap::new();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
@@ -565,6 +579,7 @@ fn base_headers(name: DownloadName<'_>, content_type: &str, modtime: SystemTime)
         "content-security-policy",
         HeaderValue::from_static("sandbox; frame-ancestors 'none'"),
     );
+    headers.insert(ETAG, header_value(etag));
     headers.insert(
         LAST_MODIFIED,
         header_value(&httpdate::fmt_http_date(modtime)),
@@ -676,12 +691,74 @@ fn satisfiable(start: u64, end: u64, size: u64) -> RangeResult {
     }
 }
 
-/// Whether an `If-None-Match: *` is present, which a GET answers with 304.
-fn if_none_match_star(headers: &HeaderMap) -> bool {
+/// Converts a Unix timestamp in milliseconds to a [`SystemTime`], clamping negative or
+/// out-of-range values to [`SystemTime::UNIX_EPOCH`].
+fn millis_to_system_time(created_at: i64) -> SystemTime {
+    u64::try_from(created_at)
+        .ok()
+        .and_then(|millis| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(millis)))
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+/// Builds a strong quoted `ETag` from the SHA-256 digest of the immutable storage `path`
+/// without exposing the raw path itself.
+fn strong_etag(path: &str) -> String {
+    let digest = Sha256::digest(path.as_bytes());
+    let mut tag = String::with_capacity(2 + digest.len() * 2);
+    tag.push('"');
+    for byte in digest {
+        tag.push(lower_hex_digit(byte >> 4));
+        tag.push(lower_hex_digit(byte & 0x0f));
+    }
+    tag.push('"');
+    tag
+}
+
+/// The lower-case hexadecimal digit of a nibble.
+fn lower_hex_digit(nibble: u8) -> char {
+    char::from_digit(u32::from(nibble), 16).unwrap_or('0')
+}
+
+/// Whether `If-None-Match` matches `current_etag` under RFC 9110 §13.1.2 (weak
+/// comparison over comma-separated entity-tags, or `*`).
+fn if_none_match_matches(headers: &HeaderMap, current_etag: &str) -> bool {
     headers
-        .get(IF_NONE_MATCH)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.trim() == "*")
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|value| {
+            let trimmed = value.trim();
+            if trimmed == "*" {
+                return true;
+            }
+            trimmed.split(',').any(|part| {
+                let candidate = part.trim();
+                let opaque = candidate.strip_prefix("W/").unwrap_or(candidate);
+                opaque == current_etag
+            })
+        })
+}
+
+/// Whether `If-Range` (RFC 9110 §13.1.5) permits honouring `Range`: true when absent,
+/// when a strong `ETag` matches exactly, or when an HTTP-date matches `modtime` to the
+/// second. Weak `ETag` values or mismatches cause the full representation to be sent.
+fn if_range_allows_range(headers: &HeaderMap, current_etag: &str, modtime: SystemTime) -> bool {
+    let mut values = headers.get_all(IF_RANGE).iter();
+    let Some(first) = values.next() else {
+        return true;
+    };
+    if values.next().is_some() {
+        return false;
+    }
+    let Ok(value) = first.to_str() else {
+        return false;
+    };
+    let trimmed = value.trim();
+    if trimmed.starts_with('"') {
+        return trimmed == current_etag;
+    }
+    httpdate::parse_http_date(trimmed)
+        .is_ok_and(|date| truncate_to_seconds(modtime) == truncate_to_seconds(date))
 }
 
 /// Whether the file counts as not modified since the request's `If-Modified-Since`.

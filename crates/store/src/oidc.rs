@@ -254,12 +254,29 @@ impl Store {
     /// Returns [`StoreError::NoOrganization`] if the handle names none, and
     /// [`StoreError::Database`] if a statement fails.
     pub async fn release_sso_by_operator(&self) -> Result<Option<StoredProvider>, StoreError> {
+        self.release_sso_by_operator_with_audit(None).await
+    }
+
+    /// As [`Store::release_sso_by_operator`], optionally committing `operator_audit` into
+    /// `operator_audit_log` in the same transaction (including when `sso_required` was
+    /// already `false`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::release_sso_by_operator`].
+    pub async fn release_sso_by_operator_with_audit(
+        &self,
+        operator_audit: Option<&crate::operator_compliance::NewOperatorAudit<'_>>,
+    ) -> Result<Option<StoredProvider>, StoreError> {
         self.transaction(async |scope| {
             hold_provider_of_organization(scope).await?;
             let mut sql = scope.sql("SELECT updated_at FROM oidc_providers WHERE org_id = ");
             sql.bind(scope.org()?)
                 .push_bind(" AND sso_required = ", true);
             let Some(row) = scope.fetch_optional(sql).await? else {
+                if let Some(entry) = operator_audit {
+                    crate::operator_compliance::record_operator_audit_in_tx(scope, entry).await?;
+                }
                 return Ok(None);
             };
             // Another state of the provider, with a later time, as every change is.
@@ -278,6 +295,9 @@ impl Store {
                 &stored.org_id,
             );
             audit::record_entry(scope, &entry).await?;
+            if let Some(entry) = operator_audit {
+                crate::operator_compliance::record_operator_audit_in_tx(scope, entry).await?;
+            }
             Ok(Some(stored))
         })
         .await

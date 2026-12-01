@@ -222,6 +222,7 @@ fn register(username: &str, email: &str, password: &str) -> Result<(), String> {
         display_name: String::new(),
         organization_name: "The Firm".to_owned(),
         language: String::new(),
+        ..RegisterRequest::default()
     }
     .validate()
     .map_err(|error| error.to_string())
@@ -239,6 +240,7 @@ fn a_checked_registration_is_the_tidied_request_that_is_accepted() {
         display_name: String::new(),
         organization_name: organization_name.to_owned(),
         language: "ko".to_owned(),
+        ..RegisterRequest::default()
     };
     let registration = request(" alice ", "  우리 팀  ")
         .check_as_first()
@@ -269,6 +271,7 @@ fn a_checked_registration_is_the_tidied_request_that_is_accepted() {
         email: "bob@example.com".to_owned(),
         password: "12345678".to_owned(),
         display_name: String::new(),
+        ..NewAccount::default()
     };
     assert_eq!(
         account.clone().check().expect("an account").username(),
@@ -297,6 +300,7 @@ fn a_registration_names_its_organization_or_none() {
         display_name: String::new(),
         organization_name: organization_name.to_owned(),
         language: String::new(),
+        ..RegisterRequest::default()
     };
     let named = |organization_name: &str| {
         request(organization_name)

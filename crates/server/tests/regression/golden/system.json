@@ -61,8 +61,10 @@
       "maxImportBytes": 268435456,
       "nameDisplay": "username",
       "privacyUrl": null,
+      "privacyVersion": "",
       "searchEnabled": true,
       "termsUrl": null,
+      "termsVersion": "",
       "trashRetentionDays": 30
     }
   },
@@ -79,8 +81,10 @@
       "maxImportBytes": 268435456,
       "nameDisplay": "username",
       "privacyUrl": null,
+      "privacyVersion": "",
       "searchEnabled": true,
       "termsUrl": null,
+      "termsVersion": "",
       "trashRetentionDays": 30
     }
   },

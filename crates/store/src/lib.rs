@@ -82,6 +82,7 @@ mod oidc_held;
 mod oidc_identities;
 mod oidc_pending;
 mod open;
+mod operator_compliance;
 mod operator_records;
 mod org_admin;
 mod org_ai;
@@ -130,7 +131,7 @@ use sqlx::sqlite::SqlitePool;
 
 pub use account_deletion::{DeletionAsking, DeletionStanding};
 pub use account_erasure::{
-    Erasing, ErasureEnd, ErasureStart, HandedOver, LeftFrom, RemovedOrganization,
+    Erasing, ErasureEnd, ErasureInitiator, ErasureStart, HandedOver, LeftFrom, RemovedOrganization,
 };
 pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
@@ -191,6 +192,12 @@ pub use oidc_former::{FormerEnd, FormerProvider};
 pub use oidc_held::{CarriedOver, CarryOver, CarryOverRefusal, HeldSignIn};
 pub use oidc_identities::{LinkRefusal, Linked, LinkingSession, TiedIdentity, Unlinked};
 pub use oidc_pending::{Applied, Binding, PendingProvider, PendingSettings, Trial, Tried};
+pub use operator_compliance::{
+    AgeConfirmation, AuditListScope, ErasureAudit, NewAdminPrivilege, NewConsent, NewOperatorAudit,
+    NewPrivacyDestruction, PrivilegeChange, ReconsentInput, RegisterQuery, SuspensionAction,
+    SuspensionApplied, SuspensionOutcome, VerifyEmailOutcome, canonical_destruction_reason,
+    subject_ref_hash,
+};
 pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{AI_PROVIDER_ANTHROPIC, ApiKeyChange, OrgAiChange, OrgAiSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};

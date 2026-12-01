@@ -208,6 +208,18 @@ pub struct RegisterRequest {
     /// language of the mail that confirms the address, where the server asks for that
     /// (English, Korean); English for any other.
     pub language: String,
+    /// Whether the registrant agreed to the terms of service (required when `termsUrl`
+    /// or `termsVersion` is configured).
+    #[serde(rename = "acceptedTerms")]
+    pub accepted_terms: bool,
+    /// Whether the registrant agreed to the privacy policy (required when `privacyUrl`
+    /// or `privacyVersion` is configured).
+    #[serde(rename = "acceptedPrivacy")]
+    pub accepted_privacy: bool,
+    /// Whether the registrant confirmed being at least 14 years old (required when policy
+    /// consent is configured).
+    #[serde(rename = "confirmedAge")]
+    pub confirmed_age: bool,
 }
 
 impl RegisterRequest {
@@ -281,6 +293,9 @@ impl RegisterRequest {
             display_name: account.display_name,
             organization_name,
             language: self.language,
+            accepted_terms: self.accepted_terms,
+            accepted_privacy: self.accepted_privacy,
+            confirmed_age: self.confirmed_age,
         }
     }
 
@@ -292,6 +307,9 @@ impl RegisterRequest {
             email: self.email.clone(),
             password: self.password.clone(),
             display_name: self.display_name.clone(),
+            accepted_terms: self.accepted_terms,
+            accepted_privacy: self.accepted_privacy,
+            confirmed_age: self.confirmed_age,
         }
     }
 
@@ -328,6 +346,9 @@ impl RegisterRequest {
                 email: self.email,
                 password: self.password,
                 display_name: self.display_name,
+                accepted_terms: self.accepted_terms,
+                accepted_privacy: self.accepted_privacy,
+                confirmed_age: self.confirmed_age,
             }),
             organization_name,
             language: self.language,
@@ -382,6 +403,18 @@ pub struct NewAccount {
     /// as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
     #[serde(rename = "displayName")]
     pub display_name: String,
+    /// Whether the registrant agreed to the terms of service (required when `termsUrl`
+    /// or `termsVersion` is configured).
+    #[serde(rename = "acceptedTerms")]
+    pub accepted_terms: bool,
+    /// Whether the registrant agreed to the privacy policy (required when `privacyUrl`
+    /// or `privacyVersion` is configured).
+    #[serde(rename = "acceptedPrivacy")]
+    pub accepted_privacy: bool,
+    /// Whether the registrant confirmed being at least 14 years old (required when policy
+    /// consent is configured).
+    #[serde(rename = "confirmedAge")]
+    pub confirmed_age: bool,
 }
 
 impl fmt::Debug for NewAccount {
@@ -426,6 +459,24 @@ impl CheckedAccount {
     #[must_use]
     pub fn display_name(&self) -> &str {
         &self.0.display_name
+    }
+
+    /// Whether the registrant agreed to the terms of service.
+    #[must_use]
+    pub const fn accepted_terms(&self) -> bool {
+        self.0.accepted_terms
+    }
+
+    /// Whether the registrant agreed to the privacy policy.
+    #[must_use]
+    pub const fn accepted_privacy(&self) -> bool {
+        self.0.accepted_privacy
+    }
+
+    /// Whether the registrant confirmed being at least 14 years old.
+    #[must_use]
+    pub const fn confirmed_age(&self) -> bool {
+        self.0.confirmed_age
     }
 }
 

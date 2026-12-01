@@ -47,6 +47,9 @@ fn registration(username: &str) -> Value {
         display_name: String::new(),
         organization_name: format!("{username}'s firm"),
         language: String::new(),
+        accepted_terms: false,
+        accepted_privacy: false,
+        confirmed_age: false,
     })
     .expect("a registration is JSON")
 }

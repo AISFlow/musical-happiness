@@ -169,6 +169,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(clippy::disallowed_methods, reason = "user inbox spans open orgs")]
     pub async fn unread_notifications_of_user(
         &self,
         reader: NotificationReader<'_>,
@@ -193,6 +194,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(clippy::disallowed_methods, reason = "user inbox checks gated orgs")]
     pub async fn notifications_kept_from(
         &self,
         reader: NotificationReader<'_>,
@@ -233,6 +235,10 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "user notification read spans orgs"
+    )]
     pub async fn read_notification(
         &self,
         reader: NotificationReader<'_>,
@@ -271,6 +277,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the statement fails.
+    #[expect(clippy::disallowed_methods, reason = "user bulk read spans open orgs")]
     pub async fn read_notifications_of_user(
         &self,
         reader: NotificationReader<'_>,

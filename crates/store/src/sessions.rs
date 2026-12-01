@@ -190,7 +190,8 @@ impl Store {
                 STORED_COLUMNS,
                 ", ",
                 CONFIRMED_COLUMN,
-                " FROM sessions WHERE token_hash = ",
+                ", (SELECT users.processing_suspended_at FROM users WHERE users.id = sessions.user_id) \
+                 FROM sessions WHERE token_hash = ",
             ]);
             sql.bind(token_digest)
                 .push_bind(" AND expires_at > ", Time(now))
@@ -337,6 +338,7 @@ impl FromRow for Session {
             user_agent: row.text(5)?,
             login: login_origin(row)?,
             password_confirmed_at: row.opt_time(11)?,
+            processing_suspended_at: row.opt_time(12)?,
         })
     }
 }
@@ -373,6 +375,19 @@ pub(crate) async fn delete_sessions_of_user(
     let sql = delete_sessions_where_user(scope, user_id);
     scope.execute(sql).await?;
     api_tokens::revoke_of_user(scope, user_id).await?;
+    Ok(SessionsEnded::new(EndedSessionScope::User(
+        user_id.to_owned(),
+    )))
+}
+
+/// Ends every interactive session of a user whose processing was suspended while keeping
+/// personal API tokens intact so API/MCP callers receive `403 processing_suspended`.
+pub(crate) async fn end_sessions_for_suspension(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+) -> Result<SessionsEnded, StoreError> {
+    let sql = delete_sessions_where_user(scope, user_id);
+    scope.execute(sql).await?;
     Ok(SessionsEnded::new(EndedSessionScope::User(
         user_id.to_owned(),
     )))
@@ -530,7 +545,8 @@ pub(crate) async fn session_by_digest(
         STORED_COLUMNS,
         ", ",
         CONFIRMED_COLUMN,
-        " FROM sessions WHERE token_hash = ",
+        ", (SELECT users.processing_suspended_at FROM users WHERE users.id = sessions.user_id) \
+         FROM sessions WHERE token_hash = ",
     ]);
     sql.bind(token_digest);
     scope.first(sql).await

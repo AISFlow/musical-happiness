@@ -99,6 +99,7 @@ impl Outcome {
             | StoreError::NoOrganization => Self::Failed,
             StoreError::TeamSelfJoining
             | StoreError::GuestCannotJoinTeam
+            | StoreError::CopyOutDisabled
             | StoreError::DuplicateReorderId(_)
             | StoreError::NotFound(_)
             | StoreError::TooManyClientStateEntries { .. }

@@ -43,7 +43,7 @@ impl App {
         let window = TodayWindow {
             today,
             soon_date: &soon_date,
-            sql_max_due_at: &sql_max_due_date,
+            sql_max_due_date: &sql_max_due_date,
             now_millis: now,
             meetings_until_millis: now.saturating_add(MEETINGS_LOOKAHEAD_MILLIS),
             day_of_millis: |ms| day_at(ms, &tz).or_else(|| day_at(ms, &TimeZone::default())),
@@ -102,7 +102,7 @@ impl App {
         let window = TodayWindow {
             today,
             soon_date: &soon_date,
-            sql_max_due_at: &sql_max_due_date,
+            sql_max_due_date: &sql_max_due_date,
             now_millis: now,
             meetings_until_millis: now.saturating_add(MEETINGS_LOOKAHEAD_MILLIS),
             day_of_millis: |ms| day_at(ms, &tz).or_else(|| day_at(ms, &TimeZone::default())),

@@ -18,6 +18,10 @@ pub enum StoreError {
     #[error("a workspace guest cannot be added to a team")]
     GuestCannotJoinTeam,
 
+    /// Copying containers outside the source organization was disabled (`allow_copy_out = false`).
+    #[error("copying containers outside this organization is disabled")]
+    CopyOutDisabled,
+
     /// A reorder request listed the same identifier more than once.
     #[error("reorder list contains duplicate identifier {0}")]
     DuplicateReorderId(String),
