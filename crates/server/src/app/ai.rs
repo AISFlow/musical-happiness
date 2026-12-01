@@ -1,5 +1,6 @@
 //! The AI assistant of an organization: its settings as its administrators read and
-//! change them, the try of a key, and what a member asks of it about a card or a page.
+//! change them, the try of a key, and what a member asks of it about a card, a page,
+//! or a course unit.
 //!
 //! What a member asks about is found as reading it finds it, behind the wall the
 //! handle was entered by: a request enters through the wall of the shared containers
@@ -308,22 +309,28 @@ impl App {
         Ok(AiStatus { available })
     }
 
-    /// The card or page `request` names, as `user_id` reads it through this handle: a
-    /// block of another container, of another type, or of a container that is not
-    /// there for the handle (a diary, behind its wall) is not found.
+    /// The card, page, or course unit `request` names, as `user_id` reads it through this
+    /// handle: a block of another container, of another type (a chapter, comment, or
+    /// entry), or of a container that is not there for the handle (a diary, behind its
+    /// `InShared` wall) is not found.
     async fn ai_block(&self, user_id: &str, request: &AiAssistRequest) -> Result<Block, AppError> {
         const WHAT: &str = "block";
         let on = self.reach(user_id, &request.container_id).await?;
         on.require_through(ContainerPermission::View, READ_DENIED, WHAT)?;
         let block = self.block(&request.block_id).await.or_missing(WHAT)?;
-        if !on.holds(&block) || !matches!(block.block_type, BlockType::Card | BlockType::Page) {
+        if !on.holds(&block)
+            || !matches!(
+                block.block_type,
+                BlockType::Card | BlockType::Page | BlockType::Unit
+            )
+        {
             return Err(AppError::not_found(WHAT));
         }
         Ok(block)
     }
 
-    /// Asks the assistant what `request` asks about a card or a page `user_id` reads,
-    /// in the handle's organization, of `kind`: the answer begins to stream.
+    /// Asks the assistant what `request` asks about a card, page, or course unit `user_id`
+    /// reads, in the handle's organization, of `kind`: the answer begins to stream.
     ///
     /// # Errors
     ///

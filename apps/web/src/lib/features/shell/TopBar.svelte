@@ -51,6 +51,8 @@
     onOpenSidebar: (event: MouseEvent) => void;
     /** The buttons of the search and of the notifications, where there are any. */
     search?: Snippet<[Workspace]>;
+    /** Opens the keyboard shortcuts dialog from narrow `bar-menu`. */
+    onOpenShortcuts?: (() => void) | undefined;
     /** Kept away: a drawer of the screen below is out. */
     inert?: boolean;
   }
@@ -66,6 +68,7 @@
     menuButton,
     onOpenSidebar,
     search,
+    onOpenShortcuts,
     inert = false,
   }: Props = $props();
 
@@ -185,6 +188,7 @@
       canRestoreCards,
       onOpenCardTrash: openTrash,
       containerTools,
+      onOpenShortcuts,
     }),
   );
 </script>

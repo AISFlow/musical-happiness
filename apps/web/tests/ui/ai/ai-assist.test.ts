@@ -424,6 +424,47 @@ describe('the AI assistant of a card or a page', () => {
     expect(statusNode).not.toBeNull();
     expect(statusNode).toHaveTextContent(/end of the body/);
   });
+
+  it('targets a course unit symmetrically for both editor and read-only reader', async () => {
+    const unitTarget = { kind: 'unit', courseId: 'cr1', unitId: 'u1' } as const;
+    const editorAssistant = assistantOf(true, ['- [ ] 소유권 ', '복습']);
+    const insert = vi.fn(() => Promise.resolve(true));
+    const editorView = render(AiAssist, {
+      props: {
+        assistant: editorAssistant,
+        workspaceId: 'w1',
+        target: unitTarget,
+        canEdit: true,
+        insert,
+      },
+    });
+    await open();
+    await fireEvent.click(screen.getByTestId('ai-assist-checklist'));
+    await fireEvent.click(await screen.findByTestId('ai-assist-insert'));
+    await waitFor(() => {
+      expect(insert).toHaveBeenCalledWith('- [ ] 소유권 복습');
+    });
+    expect(editorAssistant.asks).toEqual([{ target: unitTarget, action: 'checklist', prompt: '' }]);
+    editorView.unmount();
+
+    const viewerAssistant = assistantOf(true, ['핵심 요약']);
+    render(AiAssist, {
+      props: {
+        assistant: viewerAssistant,
+        workspaceId: 'w1',
+        target: unitTarget,
+        canEdit: false,
+        insert,
+      },
+    });
+    await open();
+    expect(screen.queryByTestId('ai-assist-improve')).toBeNull();
+    expect(screen.queryByTestId('ai-assist-checklist')).toBeNull();
+    await fireEvent.click(screen.getByTestId('ai-assist-summarize'));
+    await screen.findByTestId('ai-assist-copy');
+    expect(screen.queryByTestId('ai-assist-insert')).toBeNull();
+    expect(viewerAssistant.asks).toEqual([{ target: unitTarget, action: 'summarize', prompt: '' }]);
+  });
 });
 
 describe('where the assistant is offered at all', () => {

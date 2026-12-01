@@ -257,6 +257,41 @@ describe('code block Format button', () => {
     expect(yRender.container.querySelector('p')?.textContent).toBe('hi');
     yRender.unmount();
   });
+
+  it('isolates immediate adjacent typing inside the formatted code block within 500ms into a separate ProseMirror undo group', async () => {
+    const { container } = render(BodyEditor, {
+      doc: doc(code('json', '{"a":1}')),
+    });
+    const editor = editorIn(container);
+    const btn = container.querySelector<HTMLButtonElement>('button.doc-code-tidy');
+    if (!btn) throw new Error('missing format button');
+
+    // Type right before clicking Format (within newGroupDelay).
+    editor.view.dispatch(editor.state.tr.insertText(' ', 2));
+    expect(stored(editor)).toEqual(doc(code('json', '{ "a":1}')));
+
+    await fireEvent.click(btn);
+    await vi.waitFor(() => {
+      expect(stored(editor)).toEqual(doc(code('json', '{ "a": 1 }')));
+    });
+
+    // Immediately type adjacent to the formatted text inside the SAME code block (< 500ms).
+    const endOfCode = 1 + '{ "a": 1 }'.length;
+    editor.view.dispatch(editor.state.tr.insertText('\n', endOfCode));
+    expect(stored(editor)).toEqual(doc(code('json', '{ "a": 1 }\n')));
+
+    // 1st undo reverts ONLY the post-format typing, keeping the formatted code intact.
+    expect(editor.commands.undo()).toBe(true);
+    expect(stored(editor)).toEqual(doc(code('json', '{ "a": 1 }')));
+
+    // 2nd undo reverts ONLY the formatting step.
+    expect(editor.commands.undo()).toBe(true);
+    expect(stored(editor)).toEqual(doc(code('json', '{ "a":1}')));
+
+    // 3rd undo reverts the pre-format typing.
+    expect(editor.commands.undo()).toBe(true);
+    expect(stored(editor)).toEqual(doc(code('json', '{"a":1}')));
+  });
 });
 
 describe('BodyEditor whole-document tidy triggers', () => {

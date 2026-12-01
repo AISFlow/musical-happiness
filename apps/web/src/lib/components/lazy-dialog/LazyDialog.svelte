@@ -9,6 +9,7 @@
 
   import { reloadForNewVersion, staleBuild, type LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { isComposing } from '$lib/keys.ts';
   import { provideLazyCloseOnBack } from '$lib/layout/back.svelte.ts';
   import { provideLazyDialogOpener } from '$lib/layout/dialog-focus.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -42,7 +43,26 @@
       open = false;
     },
   );
+
+  /** Cancels a pending lazy dialog immediately on Escape before its chunk resolves. */
+  function onPendingKeydown(event: KeyboardEvent): void {
+    if (
+      !open ||
+      chunk.value !== undefined ||
+      chunk.failed ||
+      event.key !== 'Escape' ||
+      event.defaultPrevented ||
+      isComposing(event)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    open = false;
+  }
 </script>
+
+<svelte:window onkeydowncapture={onPendingKeydown} />
 
 {#if chunk.value}
   {@render children(chunk.value)}

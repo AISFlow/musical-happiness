@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
+  import type { Editor as TiptapEditor } from '@tiptap/core';
   import type { Attachment } from 'svelte/attachments';
 
   import { bodyReferences } from '$lib/features/card/body-references.ts';
@@ -34,9 +35,11 @@
     /** What the unit's menu opens below its head: a review planned here. */
     openings: UnitOpenings;
     outlined: Attachment<HTMLElement>;
+    /** The room's body editor once created (used to append AI suggestions). */
+    onEditor?: ((editor: TiptapEditor) => void) | undefined;
   }
 
-  let { workspace, store, unit, openings, outlined }: Props = $props();
+  let { workspace, store, unit, openings, outlined, onEditor }: Props = $props();
 
   let startedNoteFor = $state<string | undefined>(undefined);
   const reviewStore = $derived(courseReviews(store));
@@ -55,6 +58,7 @@
     references={bodyReferences(store, unit.unitId)}
     boardViews={embeddedBoards(workspace).host}
     keep={() => keepVersion(unitVersions(unit))}
+    {onEditor}
   />
 </div>
 {#if unit.status === 'ready'}

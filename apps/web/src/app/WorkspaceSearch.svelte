@@ -29,6 +29,7 @@
 
   import SearchIcon from '@lucide/svelte/icons/search';
 
+  import type { LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import {
     opensSearch,
@@ -38,6 +39,7 @@
   import { findNumbered, type NumberedSearch } from '$lib/features/search/numbered-search.ts';
   import { SearchSession } from '$lib/features/search/search-session.svelte.ts';
   import { SearchSwitch } from '$lib/features/search/search-switch.svelte.ts';
+  import { searchDialogBodyChunk } from '$lib/features/search/search-chunk.ts';
   import SearchDialog from '$lib/features/search/SearchDialog.svelte';
   import { favoriteTitle, shownTitle } from '$lib/features/shell/shown-title.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -60,7 +62,14 @@
   import SearchJumps from './SearchJumps.svelte';
   import SearchPlaces from './SearchPlaces.svelte';
 
-  let { workspace, router }: { workspace: Workspace; router: Router } = $props();
+  interface Props {
+    workspace: Workspace;
+    router: Router;
+    /** Optional chunk override for intent-prefetch tests. */
+    dialogChunk?: Pick<LazyChunk<unknown>, 'load'> | undefined;
+  }
+
+  let { workspace, router, dialogChunk = searchDialogBodyChunk }: Props = $props();
 
   let open = $state(false);
   let session = $state.raw<SearchSession | undefined>(undefined);
@@ -234,6 +243,10 @@
     }
     return '';
   }
+  function warmSearch(): void {
+    if (!enabled.on || workspace.entered !== 'ready' || !workspace.info?.id) return;
+    dialogChunk.load();
+  }
 </script>
 
 <svelte:window {onkeydown} />
@@ -278,6 +291,8 @@
     data-testid="open-search"
     aria-haspopup="dialog"
     aria-keyshortcuts={searchKeysNames()}
+    onpointerenter={warmSearch}
+    onfocusin={warmSearch}
     onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
       openSearch(event.currentTarget);
     }}

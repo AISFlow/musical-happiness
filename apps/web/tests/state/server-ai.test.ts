@@ -133,6 +133,17 @@ describe('a suggestion of the assistant', () => {
     expect(sent[0]?.body).toEqual({ containerId: 'k1', blockId: 'p1', action: 'summarize' });
   });
 
+  it('names a course unit by its course and unit identifiers', async () => {
+    const sent = serve(() => stream(['event: done\ndata: {"result":"단원 요약","model":"m"}\n\n']));
+    const suggestion = await new ServerAssistant(new Http('')).suggest(
+      'w1',
+      { target: { kind: 'unit', courseId: 'cr1', unitId: 'u1' }, action: 'summarize' },
+      () => undefined,
+    );
+    expect(suggestion.result).toBe('단원 요약');
+    expect(sent[0]?.body).toEqual({ containerId: 'cr1', blockId: 'u1', action: 'summarize' });
+  });
+
   it('rejects with the reason an error event names, after the pieces before it', async () => {
     serve(() =>
       stream([

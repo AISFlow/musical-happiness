@@ -242,4 +242,90 @@ describe('LazyDialog', () => {
     expect(pushSpy).not.toHaveBeenCalled();
     expect(isOverlayEntry(history.state)).toBe(false);
   });
+
+  it('cancels a pending LazyDialog immediately on Escape before its chunk resolves and ignores IME composition', async () => {
+    const gate = deferred<{ default: typeof LazySampleDialog }>();
+    const load = vi.fn(() => gate.promise);
+    const chunk = new chunkReload.LazyChunk(load);
+    const control = makeDialogControl(true);
+
+    const outerEscape = vi.fn();
+    document.addEventListener('keydown', outerEscape);
+    try {
+      render(LazyDialogHarness, { props: { chunk, control } });
+      expect(load).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(isOverlayEntry(history.state)).toBe(true);
+      });
+
+      // Composing Escape (IME) must not cancel the pending dialog.
+      await fireEvent.keyDown(document.body, { key: 'Escape', isComposing: true });
+      expect(control.open).toBe(true);
+
+      // Plain Escape cancels immediately and stops propagation so an underlying dialog stays open.
+      outerEscape.mockClear();
+      await fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(control.open).toBe(false);
+      expect(outerEscape).not.toHaveBeenCalled();
+      await waitFor(() => {
+        expect(isOverlayEntry(history.state)).toBe(false);
+      });
+
+      // Late arrival of the chunk must not flash the dialog open.
+      gate.resolve({ default: LazySampleDialog });
+      await settle();
+      expect(screen.queryByTestId('loaded-dialog')).toBeNull();
+    } finally {
+      document.removeEventListener('keydown', outerEscape);
+    }
+  });
+
+  it('supports idempotent silent LazyChunk.prefetch() and upgrades cleanly when ensure() is called mid-flight', async () => {
+    const staleSpy = vi.spyOn(chunkReload.staleBuild, 'check').mockResolvedValue(false);
+
+    // 1. Silent prefetch failure does not set failed/loading or trigger staleBuild probe; repeat prefetch is a no-op.
+    const first = deferred<{ default: typeof LazySampleDialog }>();
+    const second = deferred<{ default: typeof LazySampleDialog }>();
+    let calls = 0;
+    const load = vi.fn(() => {
+      calls += 1;
+      return calls === 1 ? first.promise : second.promise;
+    });
+    const chunk = new chunkReload.LazyChunk(load);
+    chunk.load();
+    chunk.load();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(chunk.loading).toBe(false);
+
+    first.reject(new Error('offline during hover'));
+    await settle();
+    expect(chunk.failed).toBe(false);
+    expect(staleSpy).not.toHaveBeenCalled();
+
+    // Repeated hover after failed prefetch does not spam fetches.
+    chunk.load();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // Explicit ensure() retries and surfaces errors properly.
+    chunk.ensure();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(chunk.loading).toBe(true);
+    second.resolve({ default: LazySampleDialog });
+    await settle();
+    expect(chunk.value).toBe(LazySampleDialog);
+    expect(chunk.failed).toBe(false);
+
+    // 2. Calling ensure() while prefetch() is still in flight avoids duplicate fetch and surfaces rejection.
+    const inflight = deferred<{ default: typeof LazySampleDialog }>();
+    const load2 = vi.fn(() => inflight.promise);
+    const chunk2 = new chunkReload.LazyChunk(load2);
+    chunk2.prefetch();
+    chunk2.ensure();
+    expect(load2).toHaveBeenCalledTimes(1);
+    expect(chunk2.loading).toBe(true);
+    inflight.reject(new Error('dropped after click'));
+    await settle();
+    expect(chunk2.failed).toBe(true);
+    expect(staleSpy).toHaveBeenCalledTimes(1);
+  });
 });
