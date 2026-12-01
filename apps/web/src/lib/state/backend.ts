@@ -42,6 +42,7 @@ import type {
 import type { DocRooms } from './body-doc.ts';
 import type { Category, CategoryDraft, CategoryPatch } from './category-types.ts';
 import type { ChangeListener } from './changes.ts';
+import type { PrivacyOfBackend } from './compliance-types.ts';
 import type { ContentSearchOfBackend } from './content-search.ts';
 import type { CoursesOfBackend } from './course-types.ts';
 import type { DiariesOfBackend } from './diary-types.ts';
@@ -63,6 +64,7 @@ import type { UserOrganization, WorkspaceInfo } from './workspace-types.ts';
 export * from './authority-types.ts';
 export type * from './account-types.ts';
 export type * from './backend-model.ts';
+export type * from './compliance-types.ts';
 export type { DeletedItem, Paging, TrashReads } from './trash-reads.ts';
 export * from './content-search.ts';
 export type * from './notification-types.ts';
@@ -101,6 +103,7 @@ export interface Backend
     TimeOfBackend,
     AssistantOfBackend,
     VersionsOfFiles,
+    PrivacyOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;

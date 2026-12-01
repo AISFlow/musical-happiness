@@ -48,6 +48,7 @@
     openWorkspaces: readonly (WorkspaceInfo & { href: string })[];
     onSso: (orgId: string) => Promise<void>;
     onAddBoard?: (() => void) | undefined;
+    onOpenSettings?: (() => void) | undefined;
   }
 
   let {
@@ -59,6 +60,7 @@
     openWorkspaces,
     onSso,
     onAddBoard,
+    onOpenSettings,
   }: Props = $props();
 
   const routeWorkspaceId = $derived(workspaceIdOf(router.route));
@@ -132,6 +134,31 @@
 
 {#if refused}
   <SignInNotice problem={refused} {onGoOn} {onOpenLinked} />
+{:else if router.route.kind === 'operatorAdmin'}
+  <NotFound {router} />
+{:else if workspace.me?.processingSuspendedAt !== undefined}
+  <div
+    class="grid h-full place-items-center p-6 text-center"
+    data-testid="workspace-suspended-notice"
+  >
+    <div class="grid max-w-md justify-items-center gap-3">
+      <p class="text-base font-medium text-destructive" role="alert">
+        {m.account_privacy_suspended_title()}
+      </p>
+      <p class="text-sm text-muted-foreground">
+        {m.account_privacy_suspended_workspace_hint()}
+      </p>
+      {#if onOpenSettings}
+        <Button
+          class="roomy:min-h-touch"
+          data-testid="suspended-open-settings"
+          onclick={onOpenSettings}
+        >
+          {m.account_privacy_open_settings()}
+        </Button>
+      {/if}
+    </div>
+  </div>
 {:else if router.route.kind === 'meTime'}
   <LazyView chunk={myTimePageChunk}>
     {#snippet children(MyTimePage)}

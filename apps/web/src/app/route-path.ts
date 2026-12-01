@@ -20,6 +20,7 @@ export type Route =
   | { readonly kind: 'emailRevert' }
   | { readonly kind: 'invite'; readonly invitation?: string }
   | { readonly kind: 'org'; readonly orgId: string }
+  | { readonly kind: 'operatorAdmin' }
   | { readonly kind: 'meTime' }
   | { readonly kind: 'todayHub' }
   | {
@@ -73,6 +74,7 @@ export interface RouteFields {
   readonly emailConfirm?: boolean | undefined;
   readonly emailRevert?: boolean | undefined;
   readonly orgId?: string | undefined;
+  readonly operatorAdmin?: boolean | undefined;
   readonly meTime?: boolean | undefined;
   readonly todayHub?: boolean | undefined;
   readonly workspaceId?: string | undefined;
@@ -205,6 +207,9 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (segments[0] === 'org') {
     return segments.length === 2 ? { kind: 'org', orgId: segments[1] ?? '' } : { kind: 'unknown' };
   }
+  if (segments[0] === 'admin') {
+    return segments.length === 1 ? { kind: 'operatorAdmin' } : { kind: 'unknown' };
+  }
   if (segments[0] === 'me' && segments[1] === 'time' && segments.length === 2) {
     return { kind: 'meTime' };
   }
@@ -287,6 +292,7 @@ export function settled(target: RouteTarget): Route {
     return route.invitation ? { kind: 'invite', invitation: route.invitation } : { kind: 'invite' };
   }
   if (route.orgId) return { kind: 'org', orgId: route.orgId };
+  if (route.kind === 'operatorAdmin' || route.operatorAdmin) return { kind: 'operatorAdmin' };
   if (route.kind === 'meTime' || route.meTime) return { kind: 'meTime' };
   if (route.kind === 'todayHub' || route.todayHub) return { kind: 'todayHub' };
   const readToken = route.readToken || undefined;
@@ -398,6 +404,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       );
     case 'org':
       return buildUrl(`/org/${encodeURIComponent(next.orgId)}`, basePath);
+    case 'operatorAdmin':
+      return buildUrl('/admin', basePath);
     case 'meTime':
       return buildUrl('/me/time', basePath);
     case 'todayHub':

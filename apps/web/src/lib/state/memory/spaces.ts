@@ -84,6 +84,7 @@ export function confirmPassword(world: World, userId: string, password: string):
     const refusal = { detail: 'the password is wrong', reason: 'invalid_credentials' };
     throw new BackendError(400, { ...refusal, errors: [{ ...refusal, pointer: '/password' }] });
   }
+  world.passwordConfirmedAt.set(userId, world.now());
   ownSpaceOf(world, userId).passwordRequired = false;
 }
 

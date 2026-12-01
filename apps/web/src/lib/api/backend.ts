@@ -4,7 +4,12 @@
  */
 import type { CardPreview } from '../editor/card-preview.ts';
 import type { DocNode } from '../editor/schema.ts';
-import { legalLinksOf, type LegalLinks } from '../logic/legal-links.ts';
+import {
+  legalLinksOf,
+  legalPolicyOf,
+  type LegalLinks,
+  type LegalPolicy,
+} from '../logic/legal-links.ts';
 import type {
   BlockPatch,
   BoardView,
@@ -46,6 +51,7 @@ import type {
   DownloadedFile,
   DownloadOptions,
   ImportOptions,
+  PersonalPrivacy,
   PublicLink,
   PublicLinkChange,
   UploadedFile,
@@ -74,6 +80,7 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   readonly #live: LiveChanges;
   readonly presence: Backend['presence'];
   readonly search: Backend['search'];
+  readonly privacy: PersonalPrivacy;
   readonly #config: ClientConfig;
   readonly #sidebar: ServerSidebar;
   readonly #containers: ServerContainers;
@@ -119,6 +126,11 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
       },
     });
     this.presence = this.#live.presence;
+    this.privacy = {
+      personalData: () => this.personalData(),
+      reconsent: (request) => this.reconsent(request),
+      legalPolicy: () => this.legalPolicy(),
+    };
   }
 
   async signIn(login: string, password: string): Promise<void> {
@@ -233,6 +245,12 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   }
   async legalLinks(): Promise<LegalLinks> {
     return legalLinksOf(await this.#config.read());
+  }
+  async legalPolicy(): Promise<LegalPolicy> {
+    return legalPolicyOf(await this.#config.read());
+  }
+  invalidateConfig(): void {
+    this.#config.invalidate();
   }
   /** Whether Hangul documents are opened (`allowHwpViewer`). */
   async allowsHwpViewer(): Promise<boolean> {

@@ -169,3 +169,22 @@ export function sessionOver(error: unknown): 'signedOut' | 'leaving' | undefined
 export function isConflict(error: unknown): error is BackendError {
   return isBackendError(error) && error.status === 409;
 }
+
+/** `/api/v1/operator/*` requires recent password confirmation (`POST /users/me/password/confirm`). */
+export function isPasswordConfirmationRequired(error: unknown): error is BackendError {
+  return (
+    isBackendError(error) &&
+    error.status === 403 &&
+    error.reason === 'password_confirmation_required'
+  );
+}
+
+/** Personal data processing is suspended under PIPA Article 37 (403 `processing_suspended`). */
+export function isProcessingSuspended(error: unknown): error is BackendError {
+  return isBackendError(error) && error.status === 403 && error.reason === 'processing_suspended';
+}
+
+/** Instance administrator privilege is required (403 `admin_required`). */
+export function isAdminRequired(error: unknown): error is BackendError {
+  return isBackendError(error) && error.status === 403 && error.reason === 'admin_required';
+}

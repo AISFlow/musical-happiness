@@ -71,6 +71,9 @@
     accountSettings?: Snippet;
     settingsOpen?: boolean;
     orgHref?: string;
+    adminHref?: string | undefined;
+    onOpenOperatorAdmin?: (() => void) | undefined;
+    banner?: Snippet | undefined;
     onSwitchWorkspace?: (workspaceId: string) => void;
     onCreateOrganization?: (name: string) => Promise<void>;
     readRecords?: (workspaceId: string) => Promise<AuditRecord[]>;
@@ -101,6 +104,9 @@
     accountSettings,
     settingsOpen = $bindable(false),
     orgHref,
+    adminHref,
+    onOpenOperatorAdmin,
+    banner,
     onSwitchWorkspace,
     onCreateOrganization,
     readRecords,
@@ -343,6 +349,7 @@
       onAddBoard={addBoard}
       onOpenSettings={openSettings}
       {orgHref}
+      onOpenOperatorAdmin={closeDrawerThen(onOpenOperatorAdmin)}
       {onSwitchWorkspace}
       {onCreateOrganization}
     />
@@ -369,6 +376,9 @@
       {search}
       inert={paneCovered()}
     />
+    {#if banner}
+      {@render banner()}
+    {/if}
     <div class="relative min-h-0 flex-1">
       {@render children({ workspace, addBoard: isGuest(workspace) ? undefined : addBoard })}
     </div>
@@ -388,6 +398,8 @@
   {onSignOut}
   {onChangePassword}
   {accountSettings}
+  {adminHref}
+  {onOpenOperatorAdmin}
   {containerHref}
   onOpenContainer={openContainer}
   onCreate={(kind: NewKind, draft: ContainerDraft) => void addNew(kind, draft)}

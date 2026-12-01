@@ -2,8 +2,11 @@
  * Session lifecycle, error/closing recovery, and cache eviction coordinator for
  * `Workspace` (`workspace.svelte.ts`).
  */
+import { DEFAULT_ACCOUNT_SETTINGS } from '../logic/account-settings.ts';
+
 import {
   isBackendError,
+  isProcessingSuspended,
   sessionOver,
   type AccountSettings,
   type Change,
@@ -142,8 +145,14 @@ export class WorkspaceSession {
     try {
       const [me, workspaces, settings, retentionDays] = await Promise.all([
         store.backend.me(),
-        store.backend.workspaces(),
-        store.backend.settings(),
+        store.backend.workspaces().catch((error: unknown) => {
+          if (isProcessingSuspended(error)) return [];
+          throw error;
+        }),
+        store.backend.settings().catch((error: unknown) => {
+          if (isProcessingSuspended(error)) return { ...DEFAULT_ACCOUNT_SETTINGS };
+          throw error;
+        }),
         store.backend.trashRetentionDays().catch(() => 30),
       ]);
       if (session !== this.#sessionGen) return;
@@ -153,10 +162,14 @@ export class WorkspaceSession {
       this.#takeSettings(settings);
       if (leaves?.(settings)) return;
       this.#stopWatching?.();
-      this.#stopWatching = store.backend.watchSelf(this.#applyChange);
-      const chosen = workspaceId ?? preferred?.() ?? store.firstChoice();
-      if (chosen === undefined) this.leave(undefined, false);
-      else await enterWorkspaceVisit(this.#visit, chosen, true);
+      if (me.processingSuspendedAt === undefined) {
+        this.#stopWatching = store.backend.watchSelf(this.#applyChange);
+        const chosen = workspaceId ?? preferred?.() ?? store.firstChoice();
+        if (chosen === undefined) this.leave(undefined, false);
+        else await enterWorkspaceVisit(this.#visit, chosen, true);
+      } else {
+        this.leave(undefined, false);
+      }
       if (session === this.#sessionGen) store.status = 'ready';
     } catch (error) {
       if (session !== this.#sessionGen) return;

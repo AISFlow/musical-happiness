@@ -97,6 +97,10 @@
     onChangePassword?: (oldPassword: string, newPassword: string) => Promise<void>;
     /** What else is the account's, below the password: the app's to fill. */
     account?: Snippet;
+    /** Instance operator compliance console link (`/admin`), shown only when `me.isAdmin === true`. */
+    adminHref?: string | undefined;
+    /** Navigates to `/admin` in-app when clicked. */
+    onOpenOperatorAdmin?: (() => void) | undefined;
     /** Opens the workspace's records. Without it (no server) they are not offered. */
     onOpenRecords?: (() => void) | undefined;
     /** Builds the href for a newly imported board or wiki. */
@@ -115,6 +119,8 @@
     onSignOut,
     onChangePassword,
     account,
+    adminHref,
+    onOpenOperatorAdmin,
     onOpenRecords,
     containerHref,
     onOpenContainer,
@@ -405,6 +411,33 @@
           {/if}
 
           {@render account?.()}
+
+          {#if workspace.me?.isAdmin === true && adminHref}
+            <div class="flex min-h-8 items-center gap-3 border-t pt-4 roomy:min-h-touch">
+              <a
+                href={adminHref}
+                data-testid="settings-operator-admin"
+                class="font-medium underline underline-offset-4 hover:text-foreground roomy:py-2"
+                onclick={(event: MouseEvent) => {
+                  if (
+                    !onOpenOperatorAdmin ||
+                    event.button !== 0 ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
+                  onOpenOperatorAdmin();
+                  open = false;
+                }}
+              >
+                {m.shell_operator_admin()}
+              </a>
+            </div>
+          {/if}
 
           {#if onSignOut}
             <div class="flex min-h-8 items-center gap-3 border-t pt-4 roomy:min-h-touch">

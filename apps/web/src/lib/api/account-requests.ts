@@ -11,6 +11,8 @@ import type {
   LinkedIdentity,
   LoginOptions,
   NewAccount,
+  PersonalDataPackage,
+  ReconsentRequest,
   Registration,
   User,
   UserOrganization,
@@ -29,6 +31,33 @@ function accountOf(account: NewAccount): Schemas['NewAccount'] {
     email: account.email,
     password: account.password,
     ...(account.displayName ? { displayName: account.displayName } : {}),
+  };
+}
+
+/** Converts a `Me` wire payload into the domain `User` with self-only compliance fields. */
+function meOf(me: Schemas['Me']): User {
+  const {
+    email,
+    pendingEmail,
+    hasPassword,
+    termsVersion,
+    termsAcceptedAt,
+    privacyVersion,
+    privacyAcceptedAt,
+    ageConfirmedAt,
+    processingSuspendedAt,
+  } = me;
+  return {
+    ...userOf(me),
+    email,
+    pendingEmail: pendingEmail ?? undefined,
+    hasPassword,
+    termsVersion: termsVersion ?? undefined,
+    termsAcceptedAt: termsAcceptedAt ?? undefined,
+    privacyVersion: privacyVersion ?? undefined,
+    privacyAcceptedAt: privacyAcceptedAt ?? undefined,
+    ageConfirmedAt: ageConfirmedAt ?? undefined,
+    processingSuspendedAt: processingSuspendedAt ?? undefined,
   };
 }
 
@@ -208,8 +237,28 @@ export class AccountRequests {
   async me(): Promise<User> {
     const me = await this.#http.request<Schemas['Me']>('/api/v1/users/me');
     this.#userId = me.id;
-    const { email, pendingEmail, hasPassword } = me;
-    return { ...userOf(me), email, pendingEmail: pendingEmail ?? undefined, hasPassword };
+    return meOf(me);
+  }
+
+  /** Exports the caller's PIPA Article 35 personal data package. */
+  personalData(): Promise<PersonalDataPackage> {
+    return this.#http.request<Schemas['PersonalDataPackage']>('/api/v1/users/me/personal-data');
+  }
+
+  /** Records explicit re-consent to active policies and returns the updated `Me`. */
+  async reconsent(request: ReconsentRequest): Promise<User> {
+    const json: Schemas['ReconsentRequest'] = {
+      acceptedTerms: request.acceptedTerms,
+      acceptedPrivacy: request.acceptedPrivacy,
+      confirmedAge: request.confirmedAge,
+    };
+    const me = await this.#http.request<Schemas['Me']>(
+      '/api/v1/users/me/consent',
+      {},
+      { method: 'POST', json },
+    );
+    this.#userId = me.id;
+    return meOf(me);
   }
 
   /**

@@ -9,10 +9,15 @@ import type { DocNode } from '../../editor/schema.ts';
 import type { Block, Container, ContainerMember, BoardView, Card } from '../../logic/wire.ts';
 import type {
   AccountSettings,
+  AdminPrivilegeEntry,
   Category,
   Change,
   ChangeListener,
   CommentVersion,
+  ConsentRecord,
+  OperatorAuditEntry,
+  OperatorPolicies,
+  PrivacyDestructionEntry,
   PublicLink,
   UserOrganization,
   WorkspaceInfo,
@@ -147,6 +152,31 @@ export class World {
   readonly organizations = new Map<string, UserOrganization[]>();
   /** The password of each user that has one (`spaces.ts`): the world signs nobody in by it. */
   readonly passwords = new Map<string, string>();
+  /** When each user last confirmed their password (ms), for operator step-up auth (15 min). */
+  readonly passwordConfirmedAt = new Map<string, number>();
+  /** Server-configured terms/privacy links for memory-mode consent tests. */
+  legalUrls: { termsUrl: string | null; privacyUrl: string | null } = {
+    termsUrl: null,
+    privacyUrl: null,
+  };
+  /** Operator-managed active policy versions (`PUT /api/v1/operator/policies`). */
+  policies: OperatorPolicies = { termsVersion: '', privacyVersion: '' };
+  /** Recorded consent history per user, newest first. */
+  readonly consents = new Map<string, ConsentRecord[]>();
+  /** Operator audit register (`operator_audit_log`). */
+  readonly operatorAuditLog: OperatorAuditEntry[] = [];
+  /** Administrator privilege register (`admin_privilege_log`). */
+  readonly adminPrivilegeLog: AdminPrivilegeEntry[] = [];
+  /** De-identified personal data destruction register (`privacy_destruction_log`). */
+  readonly privacyDestructionLog: PrivacyDestructionEntry[] = [];
+  /** Shared organizations with SSO enforcement enabled (for operator `release-sso`). */
+  readonly orgSsoRequired = new Map<string, boolean>();
+  /** Email verification timestamps by user ID. */
+  readonly userEmailVerifiedAt = new Map<string, number>();
+  /** Active PIPA Art. 37 processing suspension reason by user ID. */
+  readonly userSuspensionReason = new Map<string, string>();
+  /** Scheduled account deletion deadline (`deleteAfter`) by user ID. */
+  readonly userDeleteAfter = new Map<string, number>();
   readonly users = new Map<string, User>();
   readonly containers = new Map<string, Container>();
   readonly members = new Map<string, ContainerMember[]>();
