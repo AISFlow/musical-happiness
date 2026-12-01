@@ -16,6 +16,37 @@ pub(crate) fn rust_sources(directory: &Path, found: &mut Vec<std::path::PathBuf>
     }
 }
 
+/// The lines of a source file that are compiled into a server: all but its comments
+/// and the unit tests it holds, an inline `#[cfg(test)] mod tests { ... }` from its
+/// first line to the `}` that closes it, as far from the margin as its `mod`.
+///
+/// What follows such a module is read again, and a `mod tests;` ends nothing: it names
+/// the tests of a file of their own, and the rest of this file is the server's. A
+/// `mod tests` that no `#[cfg(...test...)]` stands right above is compiled into the
+/// server, and read.
+fn compiled_lines(text: &str) -> impl Iterator<Item = &str> {
+    // The line that closes the inline tests being passed over, and whether the line
+    // before this one says that what it stands above is compiled for tests alone.
+    let mut closing: Option<String> = None;
+    let mut for_tests = false;
+    text.lines().filter(move |line| {
+        if let Some(end) = &closing {
+            if line.trim_end() == end {
+                closing = None;
+            }
+            return false;
+        }
+        let code = line.trim_start();
+        let opens_tests = for_tests && code.starts_with("mod tests") && code.ends_with('{');
+        for_tests = code.starts_with("#[cfg(") && code.contains("test");
+        if opens_tests {
+            let margin = &line[..line.len() - code.len()];
+            closing = Some(format!("{margin}}}"));
+        }
+        !opens_tests && !code.starts_with("//")
+    })
+}
+
 /// The files that may ask for the system's reach, by which a handle reaches the rows of
 /// every organization: the store itself, the directory (and the two reads of it that a
 /// transaction of one organization makes of all, each named for what it asks:
@@ -67,13 +98,9 @@ fn the_systems_reach_is_asked_for_in_few_places() {
             .to_string_lossy()
             .replace('\\', "/");
         let text = std::fs::read_to_string(&file).expect("a source file");
-        // A file's unit tests, in its `mod tests` at the end, are compiled into no
-        // server; an item that is `#[cfg(test)]` alone among the rest is still read.
-        let asks = text
-            .lines()
-            .take_while(|line| !line.trim_start().starts_with("mod tests"))
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .any(asks_for_the_systems_reach);
+        // A file's unit tests are compiled into no server; an item that is
+        // `#[cfg(test)]` alone among the rest is still read.
+        let asks = compiled_lines(&text).any(asks_for_the_systems_reach);
         // The test support is compiled into no server.
         if asks && name != "store/src/testing.rs" {
             asking.push(name);
@@ -86,8 +113,9 @@ fn the_systems_reach_is_asked_for_in_few_places() {
 }
 
 /// Whether a line of code asks for the system's reach: by the variant, also where it is
-/// imported by its bare name, by the method, however it is called, and by the setting,
-/// by its name or by the constant that holds it.
+/// imported by its bare name, by the method, however it is called, by the setting, by
+/// its name or by the constant that holds it, and by the opening of a transaction's
+/// wall (`directory::open_wall`), which sets it for whoever calls.
 fn asks_for_the_systems_reach(line: &str) -> bool {
     line.contains("Tenant::System")
         || (line.contains("Tenant::{") && line.contains("System"))
@@ -95,6 +123,7 @@ fn asks_for_the_systems_reach(line: &str) -> bool {
         || line.contains("::system(")
         || line.contains("fvoci.system")
         || line.contains("SYSTEM_SETTING")
+        || line.contains("open_wall(")
 }
 
 /// Each of the ways of asking for the system's reach is found on its own (no line here
@@ -108,10 +137,94 @@ fn every_way_of_asking_for_the_systems_reach_is_found() {
         "    let scope = Scope::system(conn);",
         "    \"SELECT set_config('fvoci.system', 'on', true)\"",
         "    sql.push(SYSTEM_SETTING);",
+        "    let wall = directory::open_wall(scope).await?;",
     ] {
         assert!(asks_for_the_systems_reach(line), "{line}");
     }
     assert!(!asks_for_the_systems_reach("Tenant::org(SYSTEM_ORG_ID)"));
+}
+
+/// What is read of a file goes on past the tests it names or holds: the server's code
+/// that follows a `mod tests;` or the end of an inline `mod tests` asks for the system's
+/// reach as any other does, and so does a `mod tests` that is compiled into the server.
+#[test]
+fn what_follows_the_tests_of_a_file_is_read() {
+    let declared = [
+        "#[cfg(test)]",
+        "mod tests;",
+        "",
+        "fn reach(store: &Store) -> Store {",
+        "    store.system()",
+        "}",
+    ]
+    .join("\n");
+    assert!(
+        compiled_lines(&declared).any(asks_for_the_systems_reach),
+        "the code after a `mod tests;`"
+    );
+    let inline = [
+        "fn before() {}",
+        "",
+        "#[cfg(test)]",
+        "mod tests {",
+        "    const ONE: Tenant = Tenant::System;",
+        "",
+        "    fn helper() {",
+        "    }",
+        "}",
+        "",
+        "// store.system()",
+        "fn after(store: &Store) -> Store {",
+        "    store.system()",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(
+        compiled_lines(&inline).collect::<Vec<_>>(),
+        [
+            "fn before() {}",
+            "",
+            "#[cfg(test)]",
+            "",
+            "fn after(store: &Store) -> Store {",
+            "    store.system()",
+            "}",
+        ],
+        "all but the comments and the inline tests"
+    );
+    let nested = [
+        "mod inner {",
+        "    #[cfg(all(test, debug_assertions))]",
+        "    mod tests {",
+        "        fn helper() {",
+        "        }",
+        "    }",
+        "",
+        "    fn after() {}",
+        "}",
+    ]
+    .join("\n");
+    assert_eq!(
+        compiled_lines(&nested).collect::<Vec<_>>(),
+        [
+            "mod inner {",
+            "    #[cfg(all(test, debug_assertions))]",
+            "",
+            "    fn after() {}",
+            "}",
+        ],
+        "a module ends where its own brace closes"
+    );
+    let compiled = [
+        "mod tests {",
+        "    const ONE: Tenant = Tenant::System;",
+        "}",
+    ]
+    .join("\n");
+    assert!(
+        compiled_lines(&compiled).any(asks_for_the_systems_reach),
+        "a `mod tests` that is no test's"
+    );
 }
 
 /// A transaction's wall is moved to another organization in one place: where an
@@ -145,14 +258,8 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
             .expect("under the sources")
             .to_string_lossy()
             .replace('\\', "/");
-        for line in text
-            .lines()
-            .take_while(|line| !line.trim_start().starts_with("mod tests"))
-        {
+        for line in compiled_lines(&text) {
             let code = line.trim_start();
-            if code.starts_with("//") {
-                continue;
-            }
             if !code.starts_with("pub(crate) async fn in_new_organization") {
                 for _ in code.matches("in_new_organization(") {
                     callers.push(name.clone());
@@ -371,12 +478,7 @@ fn system_queries_on_org_tables_scope_by_caller_or_open_organization() {
     let store_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for rel in SYSTEM_READERS {
         let text = std::fs::read_to_string(store_src.join(rel)).expect("system reader source");
-        let prod: String = text
-            .lines()
-            .take_while(|line| !line.trim_start().starts_with("mod tests"))
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let prod: String = compiled_lines(&text).collect::<Vec<_>>().join("\n");
         let mentions_org_table = fvoci_store::testing::ORG_TABLES.iter().any(|table| {
             prod.contains(&format!("FROM {table} "))
                 || prod.contains(&format!("FROM {table}\n"))
