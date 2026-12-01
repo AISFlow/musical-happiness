@@ -1,6 +1,13 @@
 //! The files that may reach past the wall between organizations: the sources are read,
 //! and those that ask for the system's reach, name an organization for a handle, or
 //! connect as a superuser are the few listed here.
+//!
+//! The sources are read as lines of text, as `cargo fmt` writes them, not as Rust. What
+//! these tests therefore do not see: the enum under a `type` of another name, the
+//! variant as `Self::System` in an `impl` for it, a function of a listed file that
+//! hands the reach on to a caller elsewhere, and code among the lines of a text that
+//! looks like the start of a file's tests. They hold a reach that is taken in the
+//! open to the files that take it; they are no proof against one that is hidden.
 
 use std::path::Path;
 
@@ -17,34 +24,82 @@ pub(crate) fn rust_sources(directory: &Path, found: &mut Vec<std::path::PathBuf>
 }
 
 /// The lines of a source file that are compiled into a server: all but its comments
-/// and the unit tests it holds, an inline `#[cfg(test)] mod tests { ... }` from its
-/// first line to the `}` that closes it, as far from the margin as its `mod`.
+/// and the unit tests it holds, an inline `mod tests { ... }` that is compiled for
+/// tests alone.
 ///
-/// What follows such a module is read again, and a `mod tests;` ends nothing: it names
-/// the tests of a file of their own, and the rest of this file is the server's. A
-/// `mod tests` that no `#[cfg(...test...)]` stands right above is compiled into the
-/// server, and read.
+/// Such a module begins at a line that is `mod tests {` and nothing more, under a
+/// `#[cfg(test)]` or a `#[cfg(all(test, ...))]` with nothing between them but other
+/// attributes and comments. It is passed over while its lines stand farther from the
+/// margin than its `mod`. The first line that does not ends it, and is read as any
+/// other unless it is the brace that closes the module (`}`, or `} // ...`).
+///
+/// Whatever is not that is read, as the server's. A `mod tests;` ends nothing: it
+/// names the tests of a file of their own, and the rest of this file is the server's.
+/// A `mod tests` under a `#[cfg(...)]` that only names tests (`not(test)`,
+/// `any(test, ...)`) or names none is compiled into a server. So is one that an item
+/// parts from a `#[cfg(test)]` above it, which is that item's.
+///
+/// What the reader cannot tell, it reads, though it be a file's tests: a module that
+/// an empty line parts from its `#[cfg(test)]`, one of another name or written
+/// another way (`pub mod tests {`), and a module of tests from the first of its lines
+/// that stands at the margin of its `mod` (a text written there).
 fn compiled_lines(text: &str) -> impl Iterator<Item = &str> {
-    // The line that closes the inline tests being passed over, and whether the line
-    // before this one says that what it stands above is compiled for tests alone.
-    let mut closing: Option<String> = None;
+    // How far from the margin the `mod` of the inline tests being passed over stands,
+    // and whether what stands above the line being read says that the item it is over
+    // is compiled for tests alone.
+    let mut tests_at: Option<usize> = None;
     let mut for_tests = false;
     text.lines().filter(move |line| {
-        if let Some(end) = &closing {
-            if line.trim_end() == end {
-                closing = None;
-            }
-            return false;
-        }
         let code = line.trim_start();
-        let opens_tests = for_tests && code.starts_with("mod tests") && code.ends_with('{');
-        for_tests = code.starts_with("#[cfg(") && code.contains("test");
+        let margin = line.len() - code.len();
+        if let Some(at) = tests_at {
+            if code.is_empty() || margin > at {
+                return false;
+            }
+            tests_at = None;
+            if code == "}" || code.starts_with("} //") {
+                return false;
+            }
+        }
+        let opens_tests = for_tests && code == "mod tests {";
+        if is_for_tests_alone(code) {
+            for_tests = true;
+        } else if !(is_an_attribute(code) || code.starts_with("//")) {
+            for_tests = false;
+        }
         if opens_tests {
-            let margin = &line[..line.len() - code.len()];
-            closing = Some(format!("{margin}}}"));
+            tests_at = Some(margin);
         }
         !opens_tests && !code.starts_with("//")
     })
+}
+
+/// Whether a line is an attribute that leaves what it stands over out of every
+/// server: `#[cfg(test)]`, or `#[cfg(all(test, ...))]`, which asks for more besides.
+/// One that names tests another way (`not(test)`, `any(test, ...)`) does not.
+fn is_for_tests_alone(code: &str) -> bool {
+    code == "#[cfg(test)]" || (code.starts_with("#[cfg(all(test,") && is_an_attribute(code))
+}
+
+/// Whether a line is an attribute and nothing after it: with an item after it on the
+/// line (`#[allow(dead_code)] fn helper() {}`), the line is that item's.
+fn is_an_attribute(code: &str) -> bool {
+    code.starts_with("#[") && code.ends_with(']')
+}
+
+/// Whether what a server compiles of a file asks for the system's reach.
+fn file_asks(text: &str) -> bool {
+    compiled_lines(text).any(asks_for_the_systems_reach)
+}
+
+/// How many times what a server compiles of a file takes the housekeeping's reach.
+fn file_takes(text: &str) -> usize {
+    compiled_lines(text).map(housekeeping_takings).sum()
+}
+
+/// A source file of the lines given, for the tests of what is read of one.
+fn source(lines: &[&str]) -> String {
+    lines.join("\n")
 }
 
 /// The files that may ask for the system's reach, by which a handle reaches the rows of
@@ -100,7 +155,7 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         let text = std::fs::read_to_string(&file).expect("a source file");
         // A file's unit tests are compiled into no server; an item that is
         // `#[cfg(test)]` alone among the rest is still read.
-        let asks = compiled_lines(&text).any(asks_for_the_systems_reach);
+        let asks = file_asks(&text);
         // The test support is compiled into no server.
         if asks && name != "store/src/testing.rs" {
             asking.push(name);
@@ -112,36 +167,76 @@ fn the_systems_reach_is_asked_for_in_few_places() {
     assert_eq!(asking, allowed, "the files that ask for the system's reach");
 }
 
-/// Whether a line of code asks for the system's reach: by the variant, also where it is
-/// imported by its bare name, by the method, however it is called, by the setting, by
-/// its name or by the constant that holds it, and by the opening of a transaction's
-/// wall (`directory::open_wall`), which sets it for whoever calls.
+/// Whether a line of code asks for the system's reach: by the variant; by an import
+/// under which the variant goes by its bare name or the enum by another (its variants
+/// by a list, which may name the variant on a later line, or all of them, or the enum
+/// `as` something else); by the method, called or handed on by its path; by the
+/// setting, by its name or by the constant that holds it; and by the opening of a
+/// transaction's wall (`directory::open_wall`), which sets it for whoever calls,
+/// under whatever name it is imported.
 fn asks_for_the_systems_reach(line: &str) -> bool {
     line.contains("Tenant::System")
-        || (line.contains("Tenant::{") && line.contains("System"))
+        || line.contains("Tenant::{")
+        || line.contains("Tenant::*")
+        || line.contains("Tenant as ")
         || line.contains(".system()")
-        || line.contains("::system(")
+        || names_path(line, "system")
         || line.contains("fvoci.system")
         || line.contains("SYSTEM_SETTING")
-        || line.contains("open_wall(")
+        || line.contains("open_wall")
+}
+
+/// Whether a line names the function `name` by its path ([`paths_named`]).
+fn names_path(line: &str, name: &str) -> bool {
+    paths_named(line, name) > 0
+}
+
+/// How many times a line names the function `name` by its path: called
+/// (`Type::name(`) or handed on (`.map(Type::name)`, as clippy asks a closure that
+/// only calls it to be written). A module of that name (`name::Item`) and a longer
+/// name (`Type::name_of`) are not this.
+fn paths_named(line: &str, name: &str) -> usize {
+    line.match_indices(name)
+        .filter(|&(at, _)| {
+            let after = line[at + name.len()..].chars().next();
+            line[..at].ends_with("::")
+                && !after.is_some_and(|next| next.is_alphanumeric() || next == '_' || next == ':')
+        })
+        .count()
 }
 
 /// Each of the ways of asking for the system's reach is found on its own (no line here
-/// is found by another of them), and the system organization is not the system's reach.
+/// is found by another of them), and the system organization is not the system's
+/// reach, nor is a module or a longer name that only begins as the method does.
 #[test]
 fn every_way_of_asking_for_the_systems_reach_is_found() {
     for line in [
         "    let tenant = Tenant::System;",
-        "use crate::db::Tenant::{Org, System};",
+        // The first line of a list that names the variant on a later one.
+        "use fvoci_store::Tenant::{",
+        "use fvoci_store::Tenant::*;",
+        "use fvoci_store::Tenant as Reach;",
         "        self.system().begin().await?",
         "    let scope = Scope::system(conn);",
+        "        .map(fvoci_store::Store::system)",
+        "    let reach = Store::system;",
         "    \"SELECT set_config('fvoci.system', 'on', true)\"",
         "    sql.push(SYSTEM_SETTING);",
         "    let wall = directory::open_wall(scope).await?;",
+        "use crate::directory::open_wall as open;",
     ] {
         assert!(asks_for_the_systems_reach(line), "{line}");
     }
-    assert!(!asks_for_the_systems_reach("Tenant::org(SYSTEM_ORG_ID)"));
+    for line in [
+        "Tenant::org(SYSTEM_ORG_ID)",
+        "    let tenant: Tenant = Tenant::Org(org_id);",
+        "use crate::system::Clock;",
+        "    let limits = Store::system_limits(conn);",
+        "    let order = Order::systematic(rows);",
+        "    let part = subsystem();",
+    ] {
+        assert!(!asks_for_the_systems_reach(line), "{line}");
+    }
 }
 
 /// What is read of a file goes on past the tests it names or holds: the server's code
@@ -158,10 +253,7 @@ fn what_follows_the_tests_of_a_file_is_read() {
         "}",
     ]
     .join("\n");
-    assert!(
-        compiled_lines(&declared).any(asks_for_the_systems_reach),
-        "the code after a `mod tests;`"
-    );
+    assert!(file_asks(&declared), "the code after a `mod tests;`");
     let inline = [
         "fn before() {}",
         "",
@@ -221,9 +313,167 @@ fn what_follows_the_tests_of_a_file_is_read() {
         "}",
     ]
     .join("\n");
-    assert!(
-        compiled_lines(&compiled).any(asks_for_the_systems_reach),
-        "a `mod tests` that is no test's"
+    assert!(file_asks(&compiled), "a `mod tests` that is no test's");
+}
+
+/// A `mod tests` that is not plainly a file's tests is read. One a server holds:
+/// under a `#[cfg(...)]` that names no tests or only names them, or under a
+/// `#[cfg(test)]` that is another item's, on its own line or on the attribute's. And
+/// one the reader cannot tell: parted from its `#[cfg(test)]` by an empty line, of a
+/// name that only begins as `tests` does, or written another way than `mod tests {`.
+#[test]
+fn a_module_that_is_not_plainly_tests_is_read() {
+    let body = [
+        "mod tests {",
+        "    fn reach(app: &App) -> Store {",
+        "        app.housekeeping().store().system()",
+        "    }",
+        "}",
+    ];
+    for above in [
+        &["#[cfg(unix)]"][..],
+        &["#[cfg(not(test))]"],
+        &["#[cfg(any(test, debug_assertions))]"],
+        &["#[cfg(any(test, feature = \"test-util\"))]"],
+        &["#[cfg(test)]", "fn helper() {}"],
+        &["#[cfg(test)]", "#[allow(dead_code)] fn helper() {}"],
+        &["#[cfg(all(test, unix))] fn helper() {}"],
+        &["#[cfg(test)]", ""],
+        &["#[cfg(test)]", "const ONE: u8 = 1;", "#[allow(dead_code)]"],
+    ] {
+        let text = source(&[above, &body[..]].concat());
+        assert!(file_asks(&text), "the system's reach under {above:?}");
+        assert_eq!(file_takes(&text), 1, "the housekeeping's under {above:?}");
+    }
+    for line in ["mod tests_of_reach {", "pub(crate) mod tests {"] {
+        let other = source(&[
+            "#[cfg(test)]",
+            line,
+            "    const ONE: Tenant = Tenant::System;",
+            "}",
+        ]);
+        assert!(file_asks(&other), "a module that begins `{line}`");
+    }
+}
+
+/// The tests of a file are passed over under a `#[cfg(test)]` or a
+/// `#[cfg(all(test, ...))]` that other attributes and comments part from the module,
+/// to their last line: an empty line in them ends nothing, and nothing of them is
+/// counted as the server's.
+#[test]
+fn the_tests_of_a_file_are_passed_over_under_other_attributes() {
+    let body = [
+        "mod tests {",
+        "    const ONE: Tenant = Tenant::System;",
+        "",
+        "    fn reach(app: &App) -> Store {",
+        "        app.housekeeping().store().system()",
+        "    }",
+        "}",
+        "",
+        "fn after() {}",
+    ];
+    for above in [
+        &["#[cfg(test)]"][..],
+        &["#[cfg(test)]", "#[allow(dead_code)]"],
+        &["#[cfg(test)]", "// The tests of the reach."],
+        &[
+            "#[cfg(test)]",
+            "/// The tests of the reach.",
+            "#[allow(dead_code)]",
+        ],
+        &["#[cfg(all(test, debug_assertions))]"],
+        &[
+            "#[cfg(all(test, debug_assertions))]",
+            "#[expect(clippy::too_many_lines, reason = \"one table\")]",
+        ],
+        &["#[allow(dead_code)]", "#[cfg(test)]"],
+    ] {
+        let text = source(&[above, &body[..]].concat());
+        assert!(!file_asks(&text), "the system's reach under {above:?}");
+        assert_eq!(file_takes(&text), 0, "the housekeeping's under {above:?}");
+        assert_eq!(
+            compiled_lines(&text).last(),
+            Some("fn after() {}"),
+            "what follows the tests under {above:?}"
+        );
+    }
+}
+
+/// A module of tests ends at the first line that stands no farther from the margin
+/// than its `mod`, and what follows is the server's: after a closing brace that a
+/// comment follows, after a module that opens and closes on one line, and from a line
+/// of the module itself that stands at the margin, which is then read too.
+#[test]
+fn a_module_of_tests_ends_at_the_first_line_at_its_margin() {
+    let commented = source(&[
+        "mod inner {",
+        "    #[cfg(all(test, debug_assertions))]",
+        "    mod tests {",
+        "        const ONE: Tenant = Tenant::System;",
+        "    } // tests",
+        "",
+        "    fn reach(app: &App) -> Store {",
+        "        app.housekeeping().store().system()",
+        "    }",
+        "}",
+    ]);
+    assert_eq!(
+        compiled_lines(&commented).collect::<Vec<_>>(),
+        [
+            "mod inner {",
+            "    #[cfg(all(test, debug_assertions))]",
+            "",
+            "    fn reach(app: &App) -> Store {",
+            "        app.housekeeping().store().system()",
+            "    }",
+            "}",
+        ],
+        "a closing brace that a comment follows"
+    );
+    assert!(file_asks(&commented), "after `}} // tests`");
+    assert_eq!(file_takes(&commented), 1, "after `}} // tests`");
+
+    let one_line = source(&[
+        "#[cfg(all(test, debug_assertions))]",
+        "mod tests {} // {",
+        "",
+        "impl App {",
+        "    fn reach(&self) -> Store {",
+        "        self.housekeeping().store().system()",
+        "    }",
+        "}",
+    ]);
+    assert!(file_asks(&one_line), "after `mod tests {{}} // {{`");
+    assert_eq!(file_takes(&one_line), 1, "after `mod tests {{}} // {{`");
+
+    // A text of a test written at the margin: the reader takes the module to end
+    // there, and reads that line and the rest of the tests as the server's.
+    let at_the_margin = source(&[
+        "#[cfg(test)]",
+        "mod tests {",
+        "    const TEXT: &str = \"",
+        "store.system()",
+        "\";",
+        "",
+        "    fn reach(app: &App) -> App {",
+        "        app.housekeeping()",
+        "    }",
+        "}",
+    ]);
+    assert_eq!(
+        compiled_lines(&at_the_margin).collect::<Vec<_>>(),
+        [
+            "#[cfg(test)]",
+            "store.system()",
+            "\";",
+            "",
+            "    fn reach(app: &App) -> App {",
+            "        app.housekeeping()",
+            "    }",
+            "}",
+        ],
+        "from the line at the margin on"
     );
 }
 
@@ -367,16 +617,21 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
 /// of an account, which is of several organizations, and the operator's command on the
 /// administration socket. Nothing that answers the request of a session or a token is
 /// among them: a handler that took it would read every organization for whoever asked.
+///
+/// Each file is held to the number of times it takes the reach today. Three of them
+/// (`app/account_erasure.rs`, `app/course_events.rs`, `app/notifications.rs`) hold
+/// what answers a session beside their jobs, and one more taking in any of them would
+/// be as a handler's: it fails here, to be counted in by whoever read it.
 #[test]
 fn the_housekeepings_reach_is_taken_in_few_places() {
-    const ALLOWED: [&str; 7] = [
-        "api/admin.rs",
-        "app/account_erasure.rs",
-        "app/course_events.rs",
-        "app/housekeeping.rs",
-        "app/notifications.rs",
-        "lib.rs",
-        "search/upkeep.rs",
+    const TAKEN: [(&str, usize); 7] = [
+        ("api/admin.rs", 1),
+        ("app/account_erasure.rs", 2),
+        ("app/course_events.rs", 1),
+        ("app/housekeeping.rs", 3),
+        ("app/notifications.rs", 2),
+        ("lib.rs", 7),
+        ("search/upkeep.rs", 3),
     ];
     let server = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -388,45 +643,82 @@ fn the_housekeepings_reach_is_taken_in_few_places() {
     let mut taking = Vec::new();
     for file in files {
         let text = std::fs::read_to_string(&file).expect("a source file");
-        if compiled_lines(&text).any(takes_the_housekeepings_reach) {
-            taking.push(
-                file.strip_prefix(&server)
-                    .expect("under the server's sources")
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            );
+        let times = file_takes(&text);
+        if times > 0 {
+            let name = file
+                .strip_prefix(&server)
+                .expect("under the server's sources")
+                .to_string_lossy()
+                .replace('\\', "/");
+            taking.push((name, times));
         }
     }
     taking.sort();
+    let taken = TAKEN.map(|(file, times)| (file.to_owned(), times));
     assert_eq!(
-        taking, ALLOWED,
-        "the files that take the housekeeping's reach"
+        taking, taken,
+        "the files that take the housekeeping's reach, and how many times each does"
     );
 }
 
-/// Whether a line of code takes the housekeeping's reach: by the method, however it is
-/// called.
-fn takes_the_housekeepings_reach(line: &str) -> bool {
-    line.contains(".housekeeping()") || line.contains("::housekeeping(")
+/// How many times a line of code takes the housekeeping's reach: by the method, and
+/// by its path, called or handed on ([`paths_named`]).
+fn housekeeping_takings(line: &str) -> usize {
+    line.matches(".housekeeping()").count() + paths_named(line, "housekeeping")
 }
 
-/// Either way of taking the housekeeping's reach is found on its own; the module of
-/// that name, and a word of a message, take nothing.
+/// Each way of taking the housekeeping's reach is found on its own, and each taking of
+/// a line is counted; the module of that name, a longer name, and a word of a message
+/// take nothing.
 #[test]
 fn every_way_of_taking_the_housekeepings_reach_is_found() {
     for line in [
         "        let app = self.housekeeping();",
         "    let everyone = App::housekeeping(&app);",
+        "        .map(Self::housekeeping)",
+        "    let take = App::housekeeping;",
     ] {
-        assert!(takes_the_housekeepings_reach(line), "{line}");
+        assert_eq!(housekeeping_takings(line), 1, "{line}");
+    }
+    for line in [
+        "    both(&one.housekeeping(), &other.housekeeping());",
+        "    both(&App::housekeeping(&one), &other.housekeeping());",
+    ] {
+        assert_eq!(housekeeping_takings(line), 2, "{line}");
     }
     for line in [
         "mod housekeeping;",
         "pub use housekeeping::TrashPurged;",
+        "use super::housekeeping::TrashPurged;",
+        "    let job = Job::housekeeping_of(&app);",
         "    \"the housekeeping stops and the server goes down\"",
     ] {
-        assert!(!takes_the_housekeepings_reach(line), "{line}");
+        assert_eq!(housekeeping_takings(line), 0, "{line}");
     }
+}
+
+/// What is counted of a file is each taking a server compiles of it, after the tests
+/// it names as before them: two of one line are two, and one in a comment is none.
+/// (Those of its inline tests are none either:
+/// `the_tests_of_a_file_are_passed_over_under_other_attributes`.)
+#[test]
+fn the_takings_of_a_file_are_those_a_server_compiles() {
+    let text = source(&[
+        "fn before(app: &App) -> App {",
+        "    app.housekeeping()",
+        "}",
+        "",
+        "#[cfg(test)]",
+        "mod tests;",
+        "",
+        "impl App {",
+        "    fn both(&self) -> (Self, Self) {",
+        "        (self.housekeeping(), App::housekeeping(self))",
+        "    }",
+        "    // self.housekeeping()",
+        "}",
+    ]);
+    assert_eq!(file_takes(&text), 3);
 }
 
 /// The tests that connect to PostgreSQL as a superuser, whom no policy holds: those of
