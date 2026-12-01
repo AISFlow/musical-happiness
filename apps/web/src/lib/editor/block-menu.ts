@@ -14,6 +14,7 @@ import type { Editor } from '@tiptap/core';
 
 import { m } from '$lib/i18n/paraglide/messages.js';
 
+import { runEditorTidy } from './body-tidy.ts';
 import { CALLOUT } from './callout.ts';
 import { canOpenBlockFormula, openBlockFormula } from './math-nodes.ts';
 import { DEFAULT_TONE } from './schema-rules.ts';
@@ -132,6 +133,16 @@ function fileEntry(): SlashEntry {
   };
 }
 
+/** The entry that tidies the whole document (body-tidy.ts), when the editor is editable. */
+function tidyEntry(): SlashEntry {
+  return {
+    value: 'tidy',
+    label: m.editor_slash_tidy(),
+    words: ['tidy', 'format', 'clean', 'prettify', '정돈', '포맷', '정리', '문서 정돈'],
+    run: (chosen) => runEditorTidy(chosen),
+  };
+}
+
 /**
  * Everything the slash menu offers where the reader is now. `boardViews`
  * gives the entry of a board view where the body may show one (board-view.ts).
@@ -144,9 +155,10 @@ export function slashEntries(
   const tables = tableEntries(editor);
   const files = uploads ? [fileEntry()] : [];
   const views = boardViews?.(editor) ?? [];
+  const tidy = editor.isEditable ? [tidyEntry()] : [];
   // Outside a table its one entry makes one; inside, its entries change it, and come first.
   const inTable = tables.some((entry) => entry.value !== 'table');
   return inTable
-    ? [...tables, ...blockEntries(editor), ...files]
-    : [...blockEntries(editor), ...tables, ...views, ...files];
+    ? [...tables, ...blockEntries(editor), ...files, ...tidy]
+    : [...blockEntries(editor), ...tables, ...views, ...files, ...tidy];
 }

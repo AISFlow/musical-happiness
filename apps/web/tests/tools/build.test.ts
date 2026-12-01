@@ -8,6 +8,7 @@ import { brotliDecompressSync, constants, gunzipSync, zstdDecompressSync } from 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
+  checkChunkIsolation,
   chunkStem,
   findChunkCycles,
   verifyChunkIsolation,
@@ -465,5 +466,78 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
         : node,
     );
     expect(verifyChunkIsolation(lazyLeak)[0]).toContain('FilterEditor.svelte');
+  });
+
+  it('fails closeBundle via this.error when dist/index.html cannot be read instead of silently skipping preload verification', async () => {
+    const cache = path.join(WEB_ROOT, 'node_modules/.cache');
+    mkdirSync(cache, { recursive: true });
+    const emptyOutDir = mkdtempSync(path.join(cache, 'chunk-isolation-missing-html-'));
+    try {
+      const plugin = checkChunkIsolation();
+      const generate =
+        typeof plugin.generateBundle === 'function'
+          ? plugin.generateBundle
+          : plugin.generateBundle?.handler;
+      const close =
+        typeof plugin.closeBundle === 'function' ? plugin.closeBundle : plugin.closeBundle?.handler;
+      if (!generate || !close) throw new Error('expected generateBundle and closeBundle hooks');
+      const errors: string[] = [];
+      const ctx = {
+        environment: { config: { root: emptyOutDir, build: { outDir: 'dist' } } },
+        error(message: string): never {
+          errors.push(message);
+          throw new Error(message);
+        },
+      };
+      const bundle = {
+        'static/index-0000000000000001.js': {
+          type: 'chunk' as const,
+          fileName: 'static/index-0000000000000001.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/main.ts'],
+        },
+        'static/App-0000000000000002.js': {
+          type: 'chunk' as const,
+          fileName: 'static/App-0000000000000002.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/App.svelte'],
+        },
+        'static/SignInPage-0000000000000003.js': {
+          type: 'chunk' as const,
+          fileName: 'static/SignInPage-0000000000000003.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/SignInPage.svelte'],
+        },
+        'static/InvitePage-0000000000000004.js': {
+          type: 'chunk' as const,
+          fileName: 'static/InvitePage-0000000000000004.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/InvitePage.svelte'],
+        },
+        'static/AccountLeaving-0000000000000005.js': {
+          type: 'chunk' as const,
+          fileName: 'static/AccountLeaving-0000000000000005.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/AccountLeaving.svelte'],
+        },
+        'static/WorkspaceShellHost-0000000000000006.js': {
+          type: 'chunk' as const,
+          fileName: 'static/WorkspaceShellHost-0000000000000006.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/WorkspaceShellHost.svelte'],
+        },
+        'static/BoardPage-0000000000000007.js': {
+          type: 'chunk' as const,
+          fileName: 'static/BoardPage-0000000000000007.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
+        },
+      };
+      await generate.call(ctx as never, {} as never, bundle as never, false);
+      await expect(close.call(ctx as never)).rejects.toThrow(/could not read .*index\.html/);
+      expect(errors).toHaveLength(1);
+    } finally {
+      rmSync(emptyOutDir, { recursive: true, force: true });
+    }
   });
 });

@@ -81,6 +81,7 @@ test('a table is made, written in and changed with the keyboard alone', async ({
     'Table',
     'Board view',
     'File or image',
+    'Tidy document',
   ]);
   await page.keyboard.press('Escape');
   await page.keyboard.press('Backspace');
