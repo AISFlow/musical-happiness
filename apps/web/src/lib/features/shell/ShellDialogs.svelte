@@ -26,6 +26,7 @@
     templatePickerChunk,
   } from './dialog-chunks.ts';
   import { shownSpaceName } from './space-names.ts';
+  import ShortcutsDialog from './ShortcutsDialog.svelte';
   import Transfers from './Transfers.svelte';
 
   interface Props {
@@ -33,6 +34,7 @@
     picking: boolean;
     settingsOpen: boolean;
     recordsOpen: boolean;
+    shortcutsOpen?: boolean;
     worksHere: boolean;
     locales?: readonly string[] | undefined;
     language?: string | undefined;
@@ -53,6 +55,7 @@
     picking = $bindable(),
     settingsOpen = $bindable(),
     recordsOpen = $bindable(),
+    shortcutsOpen = $bindable(false),
     worksHere,
     locales,
     language,
@@ -112,6 +115,12 @@
             recordsOpen = true;
           }
         : undefined}
+      onOpenShortcuts={worksHere
+        ? () => {
+            settingsOpen = false;
+            shortcutsOpen = true;
+          }
+        : undefined}
     />
   {/snippet}
 </LazyDialog>
@@ -134,3 +143,5 @@
   {@const DevReadout = devReadoutChunk.value}
   <DevReadout />
 {/if}
+
+<ShortcutsDialog bind:open={shortcutsOpen} />

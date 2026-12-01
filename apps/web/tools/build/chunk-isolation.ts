@@ -69,6 +69,7 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/view-header/view-csv.ts',
   'src/lib/features/view-header/view-ics.ts',
   'src/lib/features/shell/NewOrganizationDialog.svelte',
+  'src/lib/features/shell/ShortcutsDialogBody.svelte',
   'src/app/TimeHost.svelte',
   'src/app/PasswordNoticeHost.svelte',
 ] as const;

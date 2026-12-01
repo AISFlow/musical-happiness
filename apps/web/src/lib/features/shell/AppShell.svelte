@@ -19,7 +19,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
   import type { Container } from '$lib/logic/wire.ts';
-  import { closeOnBack } from '$lib/layout/back.svelte.ts';
+  import { closeOnBack, overlayOpen } from '$lib/layout/back.svelte.ts';
   import { focusRevealed, Opener } from '$lib/focus.ts';
   import { sidebarShape } from '$lib/layout/presentation.ts';
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
@@ -40,6 +40,7 @@
   import { devReadout } from './dev.svelte.ts';
   import { shellLayout } from './layout.ts';
   import ShellDialogs from './ShellDialogs.svelte';
+  import { togglesShortcuts } from './shortcuts-keys.ts';
   import { SidebarState } from './sidebar-state.svelte.ts';
   import Sidebar from './Sidebar.svelte';
   import type { FavoritePlaces } from './favorite-places.ts';
@@ -70,6 +71,7 @@
     onChangePassword?: (oldPassword: string, newPassword: string) => Promise<void>;
     accountSettings?: Snippet;
     settingsOpen?: boolean;
+    shortcutsOpen?: boolean;
     orgHref?: string;
     onSwitchWorkspace?: (workspaceId: string) => void;
     onCreateOrganization?: (name: string) => Promise<void>;
@@ -100,6 +102,7 @@
     onChangePassword,
     accountSettings,
     settingsOpen = $bindable(false),
+    shortcutsOpen = $bindable(false),
     orgHref,
     onSwitchWorkspace,
     onCreateOrganization,
@@ -243,11 +246,35 @@
     if (made) openContainer(made);
   }
 
+  $effect(() => {
+    if (shortcutsOpen && (workspace.entered !== 'ready' || !workspace.info)) {
+      shortcutsOpen = false;
+    }
+  });
+
+  function otherOverlayOpen(): boolean {
+    const other =
+      '[aria-modal="true"]:not([data-card-dialog], [data-state="closed"]), [role="alertdialog"]:not([data-state="closed"])';
+    return overlayOpen() || document.querySelector(other) !== null;
+  }
+
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && drawerOut && !event.defaultPrevented) {
       if (event.target instanceof Node && panel?.contains(event.target)) {
         event.preventDefault();
         sidebar.drawerOpen = false;
+      }
+      return;
+    }
+    if (togglesShortcuts(event)) {
+      if (shortcutsOpen) {
+        event.preventDefault();
+        shortcutsOpen = false;
+        return;
+      }
+      if (workspace.entered === 'ready' && workspace.info && !otherOverlayOpen()) {
+        event.preventDefault();
+        shortcutsOpen = true;
       }
       return;
     }
@@ -370,6 +397,11 @@
       menuButton={layout.menuButton}
       onOpenSidebar={openDrawer}
       {search}
+      onOpenShortcuts={workspace.entered === 'ready' && workspace.info
+        ? () => {
+            shortcutsOpen = true;
+          }
+        : undefined}
       inert={paneCovered()}
     />
     <div class="relative min-h-0 flex-1">
@@ -383,6 +415,7 @@
   bind:picking
   bind:settingsOpen
   bind:recordsOpen
+  bind:shortcutsOpen
   {worksHere}
   {locales}
   {language}

@@ -38,6 +38,8 @@ export interface BodyTidyStorage {
   tidy: () => boolean;
   /** Whether tidying is currently in progress. */
   busy: () => boolean;
+  /** Dispatches a single edit in its own ProseMirror and Yjs undo step. */
+  runIsolated: (build: (state: EditorState) => Transaction | null) => boolean;
 }
 
 declare module '@tiptap/core' {
@@ -267,6 +269,7 @@ export function dispatchIsolatedHistory(
   const next = build(view.state);
   if (!next?.docChanged) return false;
   view.dispatch(closeHistory(next));
+  view.dispatch(closeHistory(view.state.tr));
   yUndo?.stopCapturing();
   return true;
 }
@@ -371,6 +374,7 @@ export const BodyTidy = Extension.create<BodyTidyOptions, BodyTidyStorage>({
     return {
       tidy: () => false,
       busy: () => false,
+      runIsolated: () => false,
     };
   },
 
@@ -403,6 +407,8 @@ export const BodyTidy = Extension.create<BodyTidyOptions, BodyTidyStorage>({
 
     storage.tidy = trigger;
     storage.busy = () => running;
+    storage.runIsolated = (build) =>
+      isViewEditable(editor.view) ? dispatchIsolatedHistory(editor.view, build) : false;
 
     return [
       new Plugin<boolean>({

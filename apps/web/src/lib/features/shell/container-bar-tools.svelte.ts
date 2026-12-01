@@ -8,6 +8,7 @@
  */
 import ClipboardCheckIcon from '@lucide/svelte/icons/clipboard-check';
 import InfoIcon from '@lucide/svelte/icons/info';
+import KeyboardIcon from '@lucide/svelte/icons/keyboard';
 import PencilIcon from '@lucide/svelte/icons/pencil';
 import Redo2Icon from '@lucide/svelte/icons/redo-2';
 import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
@@ -296,6 +297,7 @@ export function buildTopBarNarrowActions(options: {
   canRestoreCards: boolean;
   onOpenCardTrash: () => void;
   containerTools: ContainerBarTools | undefined;
+  onOpenShortcuts?: (() => void) | undefined;
 }): MenuAction[] {
   const {
     workspace,
@@ -307,6 +309,7 @@ export function buildTopBarNarrowActions(options: {
     canRestoreCards,
     onOpenCardTrash,
     containerTools,
+    onOpenShortcuts,
   } = options;
   const list: MenuAction[] = [
     {
@@ -353,5 +356,14 @@ export function buildTopBarNarrowActions(options: {
     });
   }
   list.push(...narrowContainerActions(containerTools));
+  if (onOpenShortcuts) {
+    list.push({
+      id: 'shortcuts',
+      label: m.shell_shortcuts(),
+      icon: KeyboardIcon,
+      separated: true,
+      afterClose: onOpenShortcuts,
+    });
+  }
   return list;
 }

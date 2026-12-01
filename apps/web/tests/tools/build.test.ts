@@ -330,9 +330,16 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     checkLazy('src/lib/features/shell/WorkspaceSwitcher.svelte', [
       './NewOrganizationDialog.svelte',
     ]);
+    checkLazy('src/lib/features/shell/ShortcutsDialog.svelte', ['./ShortcutsDialogBody.svelte']);
     expect(
       readFileSync(path.join(WEB_ROOT, 'src/lib/features/shell/dialog-chunks.ts'), 'utf8'),
     ).toContain("import('./NewOrganizationDialog.svelte')");
+    expect(
+      readFileSync(path.join(WEB_ROOT, 'src/lib/features/shell/dialog-chunks.ts'), 'utf8'),
+    ).toContain("import('./ShortcutsDialogBody.svelte')");
+    expect(
+      readFileSync(path.join(WEB_ROOT, 'src/lib/features/search/search-chunk.ts'), 'utf8'),
+    ).toContain("import('./SearchDialogBody.svelte')");
   });
 
   it('detects Tarjan SCC cycles, unexpected index.html preloads, pre-auth leaks, and lazy-module leaks', () => {

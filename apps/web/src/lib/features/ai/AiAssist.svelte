@@ -1,9 +1,9 @@
 <!--
-  The AI assistant of a card or a page ("AI 도우미"): a button that opens a
-  panel, shown only where the workspace's organization turned it on and has a
-  key (`Assistant.available`). Never put by a diary's entry: what it is asked
-  about is a card or a page (`AiTarget`), and the server sends nothing of a
-  diary.
+  The AI assistant of a card, a wiki page, or a course unit ("AI 도우미"): a
+  button that opens a panel, shown only where the workspace's organization
+  turned it on and has a key (`Assistant.available`). Never put by a diary's
+  entry: what it is asked about is a card, a page, or a unit (`AiTarget`), and
+  the server sends nothing of a diary.
 
   The reader picks what to do with the text; one who may only read summarizes,
   one who may edit also has it improved or made a checklist of. The answer

@@ -8,9 +8,11 @@
   `BodyVersions`), and `features/shell/` (`TrashDialog`, `ShareDialog`).
 -->
 <script lang="ts">
+  import type { Editor as TiptapEditor } from '@tiptap/core';
   import { untrack, type Snippet } from 'svelte';
 
   import { holdSaveKey } from '$lib/editor/save-key.ts';
+  import AiAssist from '$lib/features/ai/AiAssist.svelte';
   import BodyVersions from '$lib/features/card/BodyVersions.svelte';
   import { unitVersions, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
   import CourseExamsTab from '$lib/features/course/CourseExamsTab.svelte';
@@ -35,6 +37,7 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { courseTreeRules, type PagePlace } from '$lib/logic/page-moves.ts';
   import { ancestorsOf, firstUnit } from '$lib/logic/page-tree.ts';
+  import { offersAssistant } from '$lib/state/assistant.ts';
   import {
     CourseStore,
     referenceTitles,
@@ -71,6 +74,17 @@
   );
 
   const course = $derived(courseId ? new CourseStore(workspace, courseId) : undefined);
+
+  /** The editor of the shown unit's body, once its room's editor is made: not reactive on purpose. */
+  let unitEditor: { unitId: string; editor: TiptapEditor } | undefined;
+
+  /** Puts a suggestion of the assistant at the end of the unit's body, as the reader's own change. */
+  async function insertInto(targetUnitId: string, markdown: string): Promise<boolean> {
+    const held = unitEditor;
+    if (held?.unitId !== targetUnitId) return false;
+    const { appendMarkdown } = await import('$lib/editor/append-markdown.ts');
+    return appendMarkdown(held.editor, markdown);
+  }
   // Named here alone, by the unit shown (the course's first where the address names none).
   nameWindow(() => {
     const openUnit = course?.openUnit;
@@ -360,6 +374,19 @@
         {#snippet unitActions(unit: UnitStore)}
           {@const shown = store.unit(unit.unitId)}
           {#if shown?.kind === 'unit'}
+            {@const assistant = workspace.backend.assistant}
+            {@const workspaceId = store.course?.workspaceId}
+            {#if assistant && workspaceId && offersAssistant(workspace.info) && !isSharedRoute(router.route) && workspace.me?.id}
+              {#key unit.unitId}
+                <AiAssist
+                  {assistant}
+                  {workspaceId}
+                  target={{ kind: 'unit', courseId: store.courseId, unitId: unit.unitId }}
+                  canEdit={store.canEdit}
+                  insert={(markdown: string) => insertInto(unit.unitId, markdown)}
+                />
+              {/key}
+            {/if}
             {#if !isSharedRoute(router.route) && !store.course?.isTemplate && workspace.backend.time && workspace.me?.id}
               <TimeTargetControl
                 {workspace}
@@ -389,7 +416,16 @@
           <NotFound {router} />
         {/snippet}
         {#snippet body(unit: UnitStore)}
-          <CourseUnitContent {workspace} {store} {unit} {openings} outlined={outline.source} />
+          <CourseUnitContent
+            {workspace}
+            {store}
+            {unit}
+            {openings}
+            outlined={outline.source}
+            onEditor={(editor: TiptapEditor) => {
+              unitEditor = { unitId: unit.unitId, editor };
+            }}
+          />
         {/snippet}
       </CourseScreen>
     </div>

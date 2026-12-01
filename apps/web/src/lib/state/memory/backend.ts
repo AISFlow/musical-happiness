@@ -6,6 +6,7 @@
 import type { FileDetails } from '../../editor/files.ts';
 import type { NameChange } from '../../logic/person-names.ts';
 import type { BoardView, Container, ContainerMember, ContainerPatch } from '../../logic/wire.ts';
+import type { Assistant } from '../assistant.ts';
 import type {
   AccountSettings,
   AccountSettingsPatch,
@@ -40,6 +41,7 @@ import type {
 } from '../backend.ts';
 
 import { changeName, keepSettings, settingsOf } from './account.ts';
+import { MemoryAssistant } from './assistant.ts';
 import { MemoryBoardBackend } from './backend-board.ts';
 import * as boardAuth from './board-authority.ts';
 import { openMemoryRoom } from './bodies.ts';
@@ -90,8 +92,7 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly markdown = new MemoryMarkdowns(this, (signal) => this.gate('markdown', signal));
   readonly reactions = new MemoryReactions(this, () => this.gate('reactions'));
   readonly time = new MemoryTime(this, () => this.gate('time'));
-  /** No assistant in memory: nothing is sent anywhere. */
-  readonly assistant = undefined;
+  readonly #assistant: MemoryAssistant;
   readonly #categories = new MemoryCategories(this, (method, workspaceId) =>
     this.gateWorkspace(method, workspaceId),
   );
@@ -101,6 +102,12 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     this.presence = new MemoryPresence(world, userId);
     this.bodyVersions = new MemoryBodyVersions(world, userId, () => this.gate('bodyVersions'));
     this.search = new MemoryContentSearch(world, userId, () => this.gate('search'));
+    this.#assistant = new MemoryAssistant(world, userId);
+  }
+
+  /** Absent in memory by default (`world.aiEnabled === false`): nothing is sent anywhere. */
+  get assistant(): Assistant | undefined {
+    return this.world.aiEnabled ? this.#assistant : undefined;
   }
 
   as(userId: string): MemoryBackend {
