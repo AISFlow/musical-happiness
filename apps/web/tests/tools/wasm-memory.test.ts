@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { rhwpWasmBytes, RHWP_MEMORY_LIMIT_BYTES } from '../../tools/build/rhwp-wasm.ts';
+import { tidyWasmBytes, TIDY_MEMORY_LIMIT_BYTES } from '../../tools/build/tidy-wasm.ts';
 import { WASM_PAGE, withMemoryLimit } from '../../tools/build/wasm-memory.ts';
 
 /** A module of one memory of `pages` pages at least, exported as `memory`. */
@@ -38,5 +39,16 @@ describe("a WebAssembly module's memory given a maximum", () => {
     expect(pages).toBe(16_384);
     // The memory section: one memory, a minimum (79 pages in rhwp 0.9.0) and 16384 at most.
     expect(Buffer.from(rhwpWasmBytes()).toString('hex')).toContain('050601014f808001');
+  });
+
+  it("tidyrs-wasm's, as the build emits it for the worker, is capped at 256 MiB", async () => {
+    const pages = TIDY_MEMORY_LIMIT_BYTES / WASM_PAGE;
+    expect(pages).toBe(4_096);
+    const bytes = tidyWasmBytes();
+    // Valid WebAssembly module that fails re-limiting because its maximum is already set.
+    expect(WebAssembly.validate(bytes)).toBe(true);
+    expect(() => withMemoryLimit(bytes, 512 * 1024 * 1024)).toThrow(/minimum alone/);
+    // Confirm the encoded maximum page limit (4096 = 0x1000 -> LEB128 0x80 0x20) is present.
+    expect(Buffer.from(bytes).toString('hex')).toContain('8020');
   });
 });

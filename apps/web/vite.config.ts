@@ -12,6 +12,7 @@ import { pdfjsData } from './tools/build/pdfjs-data.ts';
 import { rhwpWasm } from './tools/build/rhwp-wasm.ts';
 import { studioVersion } from './tools/build/rhwp-studio.ts';
 import { pptxRenderer } from './tools/build/pptx-renderer.ts';
+import { tidyWasm } from './tools/build/tidy-wasm.ts';
 import { thirdPartyNotices } from './tools/licenses/notices.ts';
 import { workerPackages } from './tools/licenses/worker-packages.ts';
 import { vitestWorkers } from './tools/test-cpus.ts';
@@ -85,6 +86,7 @@ export default defineConfig(({ command }) => ({
     svelteTesting(),
     pdfjsData(),
     rhwpWasm(),
+    tidyWasm(),
     pptxRenderer(),
     thirdPartyNotices(),
     checkChunkIsolation(),
@@ -219,7 +221,7 @@ export default defineConfig(({ command }) => ({
   worker: {
     format: 'iife',
     // What each worker bundles, for the notices (their step does not see inside a worker).
-    plugins: () => [rhwpWasm(), workerPackages()],
+    plugins: () => [rhwpWasm(), tidyWasm(), workerPackages()],
     rolldownOptions: { output: OUTPUT_NAMES },
   },
   test: {

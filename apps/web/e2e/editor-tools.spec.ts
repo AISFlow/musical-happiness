@@ -139,6 +139,7 @@ test('"/" offers the kinds of block, found by what is typed, Korean too', async 
     'Table',
     'Board view',
     'File or image',
+    'Tidy document',
   ]);
   await picture(page, 'slash-menu');
   await page.keyboard.press('Escape');

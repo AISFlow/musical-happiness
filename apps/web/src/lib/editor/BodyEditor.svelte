@@ -36,6 +36,7 @@
 
   import { slashEntries } from './block-menu.ts';
   import { boardViewEntry, type BoardViewOptions } from './board-view.ts';
+  import { BodyTidy, fromTidy } from './body-tidy.ts';
   import EditorTools from './EditorTools.svelte';
   import { BODY_FIELD, type BodyEditorProps, type BodyReferences } from './body-editor.ts';
   import { CheckedCollaboration, hasInvalidContent } from './content-check.ts';
@@ -220,6 +221,13 @@
     render: suggestionList({ kind: 'slash', label: m.editor_slash_label }),
   });
 
+  /** Whole-document tidying via `/tidy`, mobile toolbar, or `Mod-Alt-F` (body-tidy.ts). */
+  const tidying = BodyTidy.configure({
+    onStatus: fromEditor((text: string) => {
+      said = { text, upload: false };
+    }),
+  });
+
   /** What binds the editor to a shared document, keeps the reader's moves through what the others do, and shows their carets. */
   const sharing = (shared: NonNullable<BodyEditorProps['collab']>) => [
     CheckedCollaboration.configure({ document: shared, field: BODY_FIELD }),
@@ -266,13 +274,15 @@
           },
         }),
         uploading,
+        tidying,
         slashMenu,
       ],
       editorProps: { attributes: rootAttributes() },
       onTransaction: fromEditor(({ transaction }: { transaction: Transaction }) => {
         changes += 1;
         // The reader writes again: what was said of before is over.
-        const reader = !fromShared(transaction) && !fromUpload(transaction);
+        const reader =
+          !fromShared(transaction) && !fromUpload(transaction) && !fromTidy(transaction);
         if (transaction.docChanged && reader) said = undefined;
       }),
       onUpdate: fromEditor(({ editor: current }: { editor: Editor }) =>

@@ -271,8 +271,11 @@ export function checkChunkIsolation(): Plugin {
       let indexHtml: string;
       try {
         indexHtml = await readFile(htmlPath, 'utf8');
-      } catch {
-        return;
+      } catch (readError) {
+        const message = readError instanceof Error ? readError.message : String(readError);
+        this.error(
+          `chunk isolation check failed: could not read ${htmlPath} to verify modulepreload entries (${message})`,
+        );
       }
       const problems = verifyChunkIsolation(chunks, indexHtml);
       if (problems.length > 0) {
