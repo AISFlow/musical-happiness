@@ -3,9 +3,10 @@
  *
  * Normalises dark and light themes onto white paper (#ffffff) with high-contrast
  * dark ink (#111111) and crisp borders (#d4d4d8), hides application and editor
- * chrome, unlocks viewport-locked scroll containers so multi-page documents
- * print in full, isolates an open card dialog from the board behind it, and
- * keeps blocks and headings from splitting awkwardly across page boundaries.
+ * chrome, unlocks viewport-locked scroll containers (including all five board
+ * views and embedded views) so multi-page documents print in full, isolates an
+ * open card dialog from the board behind it, and keeps blocks and headings from
+ * splitting awkwardly across page boundaries.
  */
 @page {
   margin: 15mm;
@@ -14,11 +15,12 @@
 @media print {
   /* ------------------------------------------------ colour & paper tokens */
 
+  /* Double class/attribute specificity outranks `.dark` declared later in `app.css`, including scoped subtrees. */
   :root:root,
   :root.dark,
   :root[data-theme='dark'],
-  .dark,
-  [data-theme='dark'] {
+  .dark.dark,
+  [data-theme='dark'][data-theme='dark'] {
     color-scheme: light;
 
     --background: #ffffff;
@@ -154,8 +156,30 @@
   [data-testid='page-add-icon'],
   [data-testid='card-add-icon'],
   [data-testid='add-property'],
+  [data-testid='unit-complete-toggle'],
+  [data-testid='unit-last-position-add'],
+  [data-testid='unit-last-position-clear'],
+  [data-testid='unit-schedule-add'],
   [data-testid='unit-notes-add'],
   [data-testid='comment-composer'],
+  [data-testid='view-header'],
+  [data-testid='view-shown'],
+  [data-testid='quick-filters'],
+  [data-testid='column-tabs'],
+  [data-column-add],
+  [data-column-menu],
+  [data-column-new],
+  [data-testid='table'] [data-row^='add:'],
+  [data-testid='gantt-toolbar'],
+  [data-testid='gantt-tools'],
+  [data-testid='calendar-previous'],
+  [data-testid='calendar-next'],
+  [data-testid='calendar-today'],
+  [data-testid='calendar-scale'],
+  [data-testid='calendar-scale-toggle'],
+  [data-testid='calendar-undated'],
+  [data-testid='day-new-card'],
+  [data-testid='calendar'] [data-new-card],
   [data-testid='new-card'][data-round],
   [data-testid='diary-previous'],
   [data-testid='diary-today'],
@@ -170,13 +194,22 @@
   [data-slot='alert-dialog-overlay'],
   [data-slot='dialog-close'],
   [data-slot='sheet-close'],
+  [data-slot='dialog-content']:not([data-card-dialog]),
+  [data-card-dialog][data-state='closed'],
+  [data-slot='alert-dialog-content'],
+  [data-slot='sheet-content'],
+  [data-slot='popover-content'],
+  [data-slot='dropdown-menu-content'],
+  [data-slot='dropdown-menu-sub-content'],
+  [data-slot='select-content'],
+  [data-bits-floating-content-wrapper],
   [data-testid='card-close'],
   [data-testid='card-back'],
   [data-testid='card-menu'],
   [data-testid='card-save-state'],
   [data-testid='card-header'] button,
   [data-testid='page-heading'] > div > button:not([data-testid='page-icon']),
-  [data-testid='unit-heading'] > div > div:last-child button,
+  [data-testid='unit-heading'] > div:first-child > div:last-child button,
   .doc-keyboard-bar,
   [data-testid='mobile-editor-toolbar'],
   .doc-bubble,
@@ -195,24 +228,18 @@
     display: none !important;
   }
 
-  /* Collapse sticky sub-bars over wiki/course content when their controls are hidden. */
-  [data-testid='wiki-screen'] > div > .sticky,
-  [data-testid='course-screen'] > div > .sticky,
-  [data-testid='shared-page'] > .sticky,
-  [data-testid='shared-unit'] > .sticky {
-    display: none !important;
+  /* Strip remote collaborator selection shading without hiding the selected text. */
+  .doc-caret-selection {
+    background: transparent !important;
   }
 
   /* With the side outline hidden, let the article column take the normal document width. */
-  [data-testid='wiki-screen'] [style*='grid-template-columns'],
-  [data-testid='course-screen'] [style*='grid-template-columns'],
-  [data-testid='shared-page'] [style*='grid-template-columns'],
-  [data-testid='shared-unit'] [style*='grid-template-columns'] {
+  [data-outline-columns] {
     display: block !important;
   }
 
   /* On a diary's open day, hide unchosen mood buttons and empty weather/place fields. */
-  [data-testid^='mood-']:not([aria-pressed='true']),
+  button[data-testid^='mood-'][aria-pressed='false'],
   [data-testid='entry-notes'] label:has(input:placeholder-shown) {
     display: none !important;
   }
@@ -239,6 +266,28 @@
   [data-testid='shared-page'],
   [data-testid='shared-unit'],
   [data-testid='board-page'],
+  [data-testid='board-page'] > div,
+  [data-testid='board-page'] > div > div,
+  [data-testid='kanban'],
+  [data-testid='kanban-board'],
+  [data-column],
+  [data-column-cards],
+  [data-testid='table-view'],
+  [data-testid='table'],
+  [data-testid='gallery'],
+  [data-testid='calendar'],
+  [data-testid='calendar'] > div,
+  [data-testid='calendar'] > div > div,
+  [data-testid='month-grid'],
+  [data-testid='month-grid'] > div,
+  [data-testid='week-agenda'],
+  [data-testid='week-agenda'] > div,
+  [data-testid='day-list'],
+  [data-testid='day-list'] > ul,
+  [data-testid='gantt'],
+  [data-testid='gantt'] > div,
+  [data-testid='gantt-scroller'],
+  .doc-body .embedded-view-scroll,
   [data-testid='card-scroll'],
   [data-testid='diary-page'] {
     height: auto !important;
@@ -258,6 +307,65 @@
     padding: 0 !important;
   }
 
+  /* Flow Kanban columns onto paper instead of clipping horizontally. */
+  [data-testid='kanban-board'] {
+    flex-wrap: wrap !important;
+    padding-inline: 0 !important;
+  }
+
+  [data-column] {
+    flex: 1 1 15rem !important;
+    width: auto !important;
+    max-width: 100% !important;
+  }
+
+  /* Keep board tables, Gantt blocks, and embedded views readable without sticky overlap or clipping. */
+  [data-testid='table'] {
+    --table-title: 11rem !important;
+  }
+
+  [data-testid='table'] > div {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  [data-testid='table'] [role='row'],
+  [data-testid='gantt-scroller'] [role='presentation'] {
+    content-visibility: visible !important;
+  }
+
+  [data-testid='table'] [data-sticky],
+  [data-testid='table'] [role='columnheader'],
+  [data-testid='table'] [role='gridcell'],
+  .doc-body .embedded-table thead th,
+  .doc-body .embedded-table .embedded-first {
+    position: static !important;
+  }
+
+  [data-testid='table'] [role='columnheader'],
+  [data-testid='table'] [role='gridcell'] {
+    min-width: 0 !important;
+    white-space: normal !important;
+    overflow-wrap: anywhere !important;
+  }
+
+  .doc-body .embedded-columns {
+    flex-wrap: wrap !important;
+    width: auto !important;
+  }
+
+  .doc-body .embedded-table {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .doc-body .embedded-table :is(td, th) {
+    max-width: none !important;
+    overflow: visible !important;
+    white-space: normal !important;
+    text-overflow: clip !important;
+  }
+
   /* Expand folded past-year diary entries in full without preview height caps or fade masks. */
   [data-testid='entry-preview'] {
     max-height: none !important;
@@ -266,12 +374,19 @@
     mask-image: none !important;
   }
 
-  /* Keep editable document titles, code blocks, tables and diagrams unclipped on paper. */
+  /* Keep editable document titles unclipped without overriding `autosize.ts` inline heights on browsers without `field-sizing`. */
   textarea[data-testid='page-title'],
   textarea[data-testid='unit-title'],
   textarea[data-testid='card-title'] {
-    height: auto !important;
     overflow: visible !important;
+  }
+
+  @supports (field-sizing: content) {
+    textarea[data-testid='page-title'],
+    textarea[data-testid='unit-title'],
+    textarea[data-testid='card-title'] {
+      height: auto !important;
+    }
   }
 
   .doc-body pre,
@@ -290,13 +405,18 @@
     contain: none !important;
   }
 
+  /* Contrast rescue if synchronous printing snapshots a dark-mode Mermaid SVG before light re-render finishes. */
+  .doc-body .doc-diagram[data-diagram-dark] svg {
+    filter: invert(0.92) hue-rotate(180deg);
+  }
+
   /* -------------------------------------------------- open card isolation */
 
-  body:has([data-card-dialog]) > #app {
+  body:has([data-card-dialog]:not([data-state='closed'])) > #app {
     display: none !important;
   }
 
-  [data-card-dialog] {
+  [data-card-dialog]:not([data-state='closed']) {
     position: static !important;
     inset: auto !important;
     display: block !important;
@@ -323,6 +443,10 @@
 
   /* ------------------------------------------------- page-break protection */
 
+  thead {
+    display: table-header-group;
+  }
+
   h1,
   h2,
   h3,
@@ -330,15 +454,13 @@
   [data-testid='page-heading'],
   [data-testid='unit-heading'],
   [data-testid='card-heading'],
-  [data-testid='diary-head'] {
+  [data-testid='diary-head'],
+  [data-column] > header {
     break-after: avoid;
     page-break-after: avoid;
   }
 
-  pre,
-  .doc-body .doc-code,
   blockquote,
-  table,
   tr,
   .katex-display,
   .doc-body div.doc-math,
@@ -349,7 +471,7 @@
   .doc-body .doc-diagram-block,
   .doc-body [data-file-block],
   [data-property],
-  [data-testid='diary-year'] {
+  [data-column] [data-card] {
     break-inside: avoid;
     page-break-inside: avoid;
   }

@@ -164,6 +164,7 @@
       aria-pressed={completed}
       disabled={busy}
       data-testid="unit-complete-toggle"
+      data-print-hide
       onclick={() => void toggleComplete()}
     >
       {#if completed}
@@ -180,6 +181,7 @@
         class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5"
         onsubmit={(event) => void submitPosition(event)}
         data-testid="unit-last-position-form"
+        data-print-hide
       >
         <Input
           bind:ref={inputRef}
@@ -251,6 +253,7 @@
           label={m.course_last_position_clear()}
           disabled={busy}
           data-testid="unit-last-position-clear"
+          data-print-hide
           class="size-6 shrink-0 text-muted-foreground hover:text-foreground"
           onclick={() => void clearPosition()}
         >
@@ -265,6 +268,7 @@
         class="text-muted-foreground roomy:min-h-touch"
         disabled={busy}
         data-testid="unit-last-position-add"
+        data-print-hide
         onclick={() => void startEditing()}
       >
         <BookmarkIcon aria-hidden="true" />
@@ -273,7 +277,7 @@
     {/if}
   </div>
   {#if showingSuggestion}
-    <div class="order-last w-full">
+    <div class="order-last w-full" data-print-hide>
       <ReviewIntervalPicker
         intervals={reviewIntervals}
         suggested={suggestedDays}
