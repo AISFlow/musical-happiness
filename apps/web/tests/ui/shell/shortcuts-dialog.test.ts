@@ -266,11 +266,13 @@ describe('AppShell shortcuts keyboard triggers and modal collision guard', () =>
       expect(screen.queryByTestId('shortcuts-dialog')).toBeNull();
     });
 
-    // When another modal dialog is open (`SettingsDialog`), neither `?` nor `Mod+/` opens ShortcutsDialog over it.
+    // When another modal dialog is open (`SettingsDialog`), neither `Mod+/` nor `?` opens ShortcutsDialog over it.
     await fireEvent.click(screen.getByTestId('open-settings'));
     expect(await screen.findByTestId('settings-dialog')).toBeInTheDocument();
-    await fireEvent.keyDown(document.body, { key: '?', shiftKey: true });
     await fireEvent.keyDown(document.body, { key: '/', code: 'Slash', ctrlKey: true });
+    await settle();
+    expect(screen.queryByTestId('shortcuts-dialog')).toBeNull();
+    await fireEvent.keyDown(document.body, { key: '?', shiftKey: true });
     await settle();
     expect(screen.queryByTestId('shortcuts-dialog')).toBeNull();
   });

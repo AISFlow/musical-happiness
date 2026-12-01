@@ -115,10 +115,12 @@
             recordsOpen = true;
           }
         : undefined}
-      onOpenShortcuts={() => {
-        settingsOpen = false;
-        shortcutsOpen = true;
-      }}
+      onOpenShortcuts={worksHere
+        ? () => {
+            settingsOpen = false;
+            shortcutsOpen = true;
+          }
+        : undefined}
     />
   {/snippet}
 </LazyDialog>

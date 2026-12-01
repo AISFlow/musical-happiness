@@ -109,6 +109,7 @@ test.describe('keyboard shortcuts help dialog', () => {
     await sidebar(page).getByTestId('open-settings').click();
     await expect(page.getByTestId('settings-dialog')).toBeVisible();
     await page.keyboard.press(modSlash);
+    await expect(dialog).toHaveCount(0);
     await page.keyboard.press('Shift+Slash');
     await expect(dialog).toHaveCount(0);
     await page.keyboard.press('Escape');

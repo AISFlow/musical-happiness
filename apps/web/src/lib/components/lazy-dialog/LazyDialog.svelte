@@ -5,7 +5,25 @@
   If the network drops before the module arrives, shows a small retry/close dialog.
 -->
 <script module lang="ts">
-  const pendingStack: symbol[] = [];
+  interface PendingEntry {
+    id: symbol;
+    backEntry: boolean;
+  }
+
+  const pendingStack: PendingEntry[] = [];
+  const OPEN_MODAL_SELECTOR =
+    '[role="dialog"]:not([hidden], [data-state="closed"]), [role="alertdialog"]:not([hidden], [data-state="closed"])';
+
+  function isTopPending(id: symbol, backEntry: boolean): boolean {
+    if (backEntry) {
+      for (let i = pendingStack.length - 1; i >= 0; i -= 1) {
+        if (pendingStack[i]?.backEntry) return pendingStack[i]?.id === id;
+      }
+      return false;
+    }
+    if (pendingStack.some((entry) => entry.backEntry)) return false;
+    return pendingStack.at(-1)?.id === id;
+  }
 </script>
 
 <script lang="ts" generics="T">
@@ -31,6 +49,7 @@
 
   const instanceId = Symbol('lazy-dialog');
   const isPending = $derived(open && chunk.value === undefined && !chunk.failed);
+  let preExistingModals = new Set<Element>();
 
   provideLazyDialogOpener(() => open);
 
@@ -45,10 +64,13 @@
 
   $effect.pre(() => {
     if (!isPending) return;
-    pendingStack.push(instanceId);
+    const entry: PendingEntry = { id: instanceId, backEntry };
+    pendingStack.push(entry);
+    preExistingModals = new Set(document.querySelectorAll(OPEN_MODAL_SELECTOR));
     return () => {
-      const idx = pendingStack.lastIndexOf(instanceId);
+      const idx = pendingStack.lastIndexOf(entry);
       if (idx !== -1) pendingStack.splice(idx, 1);
+      preExistingModals = new Set();
     };
   });
 
@@ -60,7 +82,12 @@
     },
   );
 
-  const OPEN_MODAL_SELECTOR = '[role="dialog"]:not([hidden]), [role="alertdialog"]:not([hidden])';
+  function hasNewerOpenModal(): boolean {
+    for (const modal of document.querySelectorAll(OPEN_MODAL_SELECTOR)) {
+      if (!preExistingModals.has(modal)) return true;
+    }
+    return false;
+  }
 
   /** Cancels the topmost pending lazy dialog immediately on Escape before its chunk resolves. */
   function onPendingKeydown(event: KeyboardEvent): void {
@@ -69,9 +96,9 @@
       event.key !== 'Escape' ||
       event.defaultPrevented ||
       isComposing(event) ||
-      pendingStack.at(-1) !== instanceId ||
+      !isTopPending(instanceId, backEntry) ||
       (!backEntry && overlayOpen()) ||
-      document.querySelector(OPEN_MODAL_SELECTOR) !== null
+      hasNewerOpenModal()
     ) {
       return;
     }

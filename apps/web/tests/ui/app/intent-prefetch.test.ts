@@ -73,6 +73,7 @@ describe('top-bar trigger intent prefetch', () => {
       props: { workspace: made.workspace, router, dialogChunk: searchChunk },
     });
     const searchBtn = await screen.findByTestId('open-search');
+    expect(searchLoad).not.toHaveBeenCalled();
     await fireEvent.pointerEnter(searchBtn);
     await fireEvent.focusIn(searchBtn);
     await fireEvent.pointerEnter(searchBtn);
@@ -96,6 +97,7 @@ describe('top-bar trigger intent prefetch', () => {
       },
     });
     const bellBtn = screen.getByTestId('open-notifications');
+    expect(bellLoad).not.toHaveBeenCalled();
     await fireEvent.pointerEnter(bellBtn);
     await fireEvent.focusIn(bellBtn);
     await fireEvent.pointerEnter(bellBtn);
@@ -119,6 +121,7 @@ describe('top-bar trigger intent prefetch', () => {
       },
     });
     const shortcutsBtn = await screen.findByTestId('open-shortcuts');
+    expect(shortcutsLoad).not.toHaveBeenCalled();
     await fireEvent.pointerEnter(shortcutsBtn);
     await fireEvent.focusIn(shortcutsBtn);
     await fireEvent.pointerEnter(shortcutsBtn);

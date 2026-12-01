@@ -47,16 +47,10 @@ export class MemoryAssistant implements Assistant {
     onText: (text: string) => void,
     signal?: AbortSignal,
   ): Promise<AiSuggestion> {
-    if (
-      !this.#world.aiEnabled ||
-      workspaceId !== this.#world.workspace.id ||
-      this.#world.workspace.kind === 'personal'
-    ) {
-      fail(403, 'ai_disabled', { reason: 'ai_disabled' });
-    }
     const [containerId, blockId, expectedType] = targetIds(ask);
     const container = this.#world.containers.get(containerId);
     if (
+      workspaceId !== this.#world.workspace.id ||
       container?.workspaceId !== workspaceId ||
       container.kind === 'diary' ||
       !reads(this.#world, this.#userId, containerId)
@@ -66,6 +60,9 @@ export class MemoryAssistant implements Assistant {
     const block = this.#world.blocks.get(blockId);
     if (block?.containerId !== containerId || block.type !== expectedType) {
       fail(404, 'not found');
+    }
+    if (!this.#world.aiEnabled || this.#world.workspace.kind === 'personal') {
+      fail(403, 'ai_disabled', { reason: 'ai_disabled' });
     }
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const title = block.title || expectedType;

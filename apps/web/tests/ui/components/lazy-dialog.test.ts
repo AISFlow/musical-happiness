@@ -355,6 +355,93 @@ describe('LazyDialog', () => {
     expect(screen.queryByTestId('loaded-dialog')).toBeNull();
   });
 
+  it('cancels a newly opened pending backEntry=true dialog over an already-open loaded backEntry=false dialog without closing the underlying dialog', async () => {
+    const cardChunk = new chunkReload.LazyChunk(() =>
+      Promise.resolve({ default: LazySampleDialog }),
+    );
+    const cardControl = makeDialogControl(true);
+
+    const overlayGate = deferred<{ default: typeof LazySampleDialog }>();
+    const overlayChunk = new chunkReload.LazyChunk(() => overlayGate.promise);
+    const overlayControl = makeDialogControl(false);
+
+    render(LazyDialogHarness, {
+      props: { chunk: cardChunk, control: cardControl, backEntry: false, label: 'Card' },
+    });
+    expect(await screen.findByTestId('loaded-dialog')).toBeInTheDocument();
+    expect(isOverlayEntry(history.state)).toBe(false);
+
+    render(LazyDialogHarness, {
+      props: { chunk: overlayChunk, control: overlayControl, backEntry: true, label: 'Overlay' },
+    });
+    overlayControl.open = true;
+    flushSync();
+    await waitFor(() => {
+      expect(isOverlayEntry(history.state)).toBe(true);
+    });
+
+    // First Escape cancels ONLY the pending overlay dialog and leaves the underlying card dialog open.
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(overlayControl.open).toBe(false);
+    expect(cardControl.open).toBe(true);
+    expect(screen.getByTestId('loaded-dialog')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(isOverlayEntry(history.state)).toBe(false);
+    });
+
+    // Late arrival of the overlay chunk must not flash a second dialog open.
+    overlayGate.resolve({ default: LazySampleDialog });
+    await settle();
+    expect(screen.getAllByTestId('loaded-dialog')).toHaveLength(1);
+
+    // Second Escape now reaches the underlying card dialog and closes it.
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => {
+      expect(cardControl.open).toBe(false);
+      expect(screen.queryByTestId('loaded-dialog')).toBeNull();
+    });
+  });
+
+  it('cancels a pending backEntry=true dialog mounted before a pending backEntry=false dialog without deadlocking', async () => {
+    const overlayGate = deferred<{ default: typeof LazySampleDialog }>();
+    const overlayChunk = new chunkReload.LazyChunk(() => overlayGate.promise);
+    const overlayControl = makeDialogControl(true);
+
+    const routedGate = deferred<{ default: typeof LazySampleDialog }>();
+    const routedChunk = new chunkReload.LazyChunk(() => routedGate.promise);
+    const routedControl = makeDialogControl(true);
+
+    // Mount `backEntry={true}` BEFORE `backEntry={false}` so `backEntry={false}` sits at the end of `pendingStack`.
+    render(LazyDialogHarness, {
+      props: { chunk: overlayChunk, control: overlayControl, backEntry: true, label: 'Overlay' },
+    });
+    render(LazyDialogHarness, {
+      props: { chunk: routedChunk, control: routedControl, backEntry: false, label: 'Routed' },
+    });
+
+    await waitFor(() => {
+      expect(isOverlayEntry(history.state)).toBe(true);
+    });
+
+    // First Escape cancels ONLY the pending `backEntry={true}` overlay dialog.
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(overlayControl.open).toBe(false);
+    expect(routedControl.open).toBe(true);
+    await waitFor(() => {
+      expect(isOverlayEntry(history.state)).toBe(false);
+    });
+
+    // Second Escape cancels the pending `backEntry={false}` routed dialog.
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(routedControl.open).toBe(false);
+
+    // Late arrival of both chunks must not flash either dialog open.
+    overlayGate.resolve({ default: LazySampleDialog });
+    routedGate.resolve({ default: LazySampleDialog });
+    await settle();
+    expect(screen.queryByTestId('loaded-dialog')).toBeNull();
+  });
+
   it('supports idempotent silent LazyChunk.prefetch() and upgrades cleanly when ensure() is called mid-flight', async () => {
     const staleSpy = vi.spyOn(chunkReload.staleBuild, 'check').mockResolvedValue(false);
 
