@@ -305,7 +305,10 @@ impl Tenant {
         };
         sqlx::AssertSqlSafe(format!(
             "{begin}; SELECT set_config('{ORG_SETTING}', '{org}', true), \
-             set_config('{SYSTEM_SETTING}', '{system}', true), {TRANSACTION_LIMITS}"
+             set_config('{SYSTEM_SETTING}', '{system}', true), \
+             set_config('lock_timeout', '{LOCK_TIMEOUT}', true), \
+             set_config('idle_in_transaction_session_timeout', '{IDLE_IN_TRANSACTION_TIMEOUT}', \
+             true)"
         ))
     }
 }
@@ -315,16 +318,21 @@ impl Tenant {
 pub(crate) const ORG_SETTING: &str = "fvoci.org";
 const SYSTEM_SETTING: &str = "fvoci.system";
 
-/// How long a transaction of the store waits for a lock (a row, a table, an advisory
-/// lock) before it fails, and how long it may stand open with no statement under way
-/// before PostgreSQL ends its connection, on PostgreSQL: for the transaction alone, set
-/// with its `BEGIN`. Past either, the transaction waits on something that is not coming
-/// (a writer that went away with its rows held, an operator's `ALTER TABLE`) and holds
-/// a connection of the pool and what it locked meanwhile. The migrator and the
+/// How long a transaction of the store waits for a lock (a row, a table) before it
+/// fails, on PostgreSQL: for the transaction alone, set with its `BEGIN`. Past it, the
+/// transaction waits on something that is not coming (a writer that holds rows longer
+/// than a request should, an operator's `ALTER TABLE`) and holds a connection of the
+/// pool and what it locked meanwhile. A turn the store's transactions take one after
+/// another is waited for whole ([`db::Scope::wait_for_turn`]). The migrator and the
 /// connection of the server's lock are no transaction of the store: they wait as long
 /// as their own work takes.
-const TRANSACTION_LIMITS: &str = "set_config('lock_timeout', '10s', true), \
-     set_config('idle_in_transaction_session_timeout', '60s', true)";
+pub(crate) const LOCK_TIMEOUT: &str = "10s";
+
+/// How long a transaction of the store may stand open with no statement under way
+/// before PostgreSQL ends its connection, on PostgreSQL: set as [`LOCK_TIMEOUT`] is.
+/// The one transaction that waits on something besides the database, an import that
+/// streams its blocks, is cut whole at the same 60 seconds by the server.
+const IDLE_IN_TRANSACTION_TIMEOUT: &str = "60s";
 
 /// How the connection pool of a [`Store`] stands, as [`Store::pool_status`] reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

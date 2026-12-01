@@ -1046,3 +1046,46 @@ async fn a_row_joins_no_line_of_another_organization() {
     );
     test.teardown().await;
 }
+
+/// A row a write holds is skipped, not waited for (PostgreSQL): the worker tells nobody
+/// of it and leaves it for the next round, which tells once the write is done.
+#[tokio::test]
+async fn a_row_a_write_holds_is_told_in_the_next_round() {
+    if common::db_type() != fvoci_store::DbType::Postgres {
+        return;
+    }
+    let test = common::setup().await;
+    let store = &test.store;
+    let (board_id, writer, named) = board_and_two(store).await;
+    let mut block = card(&board_id, mentioning(&named));
+    store
+        .insert_block(&mut block, &writer)
+        .await
+        .expect("the card is stored");
+    let event = events(store).await.remove(0);
+    let mut holder = common::connect_past_the_store(&test.database_connection()).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "BEGIN; SELECT source_id FROM notification_outbox WHERE source_id = '{}' FOR UPDATE",
+        block.id
+    )))
+    .execute(&mut holder)
+    .await
+    .expect("the write holds the row");
+    let told_now = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        store.tell_of(&event, 10, LIMITS),
+    )
+    .await
+    .expect("the held row is skipped, not waited for")
+    .expect("asked");
+    assert_eq!(told_now, Told::NotedAgain, "nothing is told of it yet");
+    assert_eq!(events(store).await, [event.clone()], "the row stays");
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut holder)
+        .await
+        .expect("the write lets go");
+    made(store.tell_of(&event, 10, LIMITS).await.expect("told"));
+    assert_eq!(events(store).await, [], "taken off with the telling");
+    assert_eq!(told(store, &named).await.len(), 1);
+    test.teardown().await;
+}

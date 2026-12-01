@@ -72,6 +72,7 @@ REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public._sqlx_migrations FROM :"role";
 \endif
 COMMIT;
 \connect postgres
+SET client_min_messages = warning;
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 SQL
 echo "fvoci-role: the role fvoci, its password and its grants are set"

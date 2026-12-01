@@ -135,6 +135,33 @@ impl Scope<'_> {
         Ok(self.fetch_all(sql).await?.into_iter().next())
     }
 
+    /// Takes the turn `key` until the transaction ends, on PostgreSQL: an advisory lock
+    /// of the whole database that transactions of the store take one after another
+    /// (the built-in templates, the names of accounts, the links of several
+    /// organizations). The wait is not held to the transaction's `lock_timeout`
+    /// ([`crate::LOCK_TIMEOUT`]): those ahead are transactions of the store, each
+    /// held to the limits itself, and a queue of them is the turn working, not a
+    /// stuck lock. The limit is set again once the turn is taken. On SQLite, whose
+    /// writers take turns anyway, nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails.
+    pub(crate) async fn wait_for_turn(&mut self, key: i64) -> Result<(), StoreError> {
+        if self.dialect() != Dialect::Postgres {
+            return Ok(());
+        }
+        let sql = self.sql("SELECT set_config('lock_timeout', '0', true)");
+        self.fetch_optional(sql).await?;
+        let mut sql = self.sql("SELECT pg_advisory_xact_lock(");
+        sql.bind(key).push(")");
+        self.fetch_optional(sql).await?;
+        let mut sql = self.sql("SELECT set_config('lock_timeout', ");
+        sql.bind(crate::LOCK_TIMEOUT).push(", true)");
+        self.fetch_optional(sql).await?;
+        Ok(())
+    }
+
     /// Runs a statement that writes and returns the number of rows it affected.
     ///
     /// # Errors

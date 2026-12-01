@@ -536,12 +536,7 @@ impl Store {
 /// asked of two tables, and one of them is written. SQLite's writers wait for each
 /// other already.
 pub(crate) async fn claim_account_names(scope: &mut Scope<'_>) -> Result<(), StoreError> {
-    if scope.dialect() == Dialect::Postgres {
-        let mut sql = scope.sql("SELECT pg_advisory_xact_lock(");
-        sql.bind(ACCOUNT_NAMES_LOCK).push(")");
-        scope.fetch_optional(sql).await?;
-    }
-    Ok(())
+    scope.wait_for_turn(ACCOUNT_NAMES_LOCK).await
 }
 
 /// Which of the name and the address a registration that has not ended by `now`

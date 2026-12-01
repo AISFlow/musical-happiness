@@ -34,7 +34,7 @@
 use fvoci_model::Invitation;
 
 use crate::NewLink;
-use crate::db::{Dialect, Id, LockRank, OrganizationHeld, RowLock, Scope, Time};
+use crate::db::{Id, LockRank, OrganizationHeld, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::{containers, org_admin};
 
@@ -51,11 +51,7 @@ pub(crate) struct Turn(());
 /// holds the links of any.
 pub(crate) async fn take_turn(scope: &mut Scope<'_>) -> Result<Turn, StoreError> {
     scope.record_lock(LockRank::LinkTurn, "links", RowLock::Update);
-    if scope.dialect() == Dialect::Postgres {
-        let mut sql = scope.sql("SELECT pg_advisory_xact_lock(");
-        sql.bind(SEVERAL_LINKS_LOCK).push(")");
-        scope.fetch_optional(sql).await?;
-    }
+    scope.wait_for_turn(SEVERAL_LINKS_LOCK).await?;
     Ok(Turn(()))
 }
 
