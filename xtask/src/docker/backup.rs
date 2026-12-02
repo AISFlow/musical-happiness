@@ -5,6 +5,7 @@
 //! down. `offsite.sh` copies the backup into the profile `s3`'s `SeaweedFS` and back;
 //! then the profile `observability` scrapes the updated server.
 
+mod integrity;
 mod observability;
 mod offsite;
 mod update;
@@ -23,13 +24,14 @@ use super::scenario::{self, Client};
 use super::{Trial, no_secret_in, no_values_in, script_output, secrets_file};
 use crate::steps::{capture, say};
 
-/// What the tables hold, table by table, as PostgreSQL's superuser counts; but the
-/// queue of changes for the search server, which the restore's new index fills and the
-/// server empties in the seconds after.
+/// What the tables hold, table by table, as PostgreSQL's superuser counts; excluding
+/// `search_outbox` (which the restore's new index fills and drains) and
+/// `operator_audit_log` (which gains the two fail-closed admin-socket entries written by
+/// `restore.sh` and is verified separately by [`integrity`]).
 const COUNT_ROWS: &str = "SELECT table_name || '=' || (xpath('/row/c/text()', \
      query_to_xml(format('SELECT count(*) AS c FROM public.%I', table_name), false, true, '')))[1]::text \
      FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' \
-     AND table_name <> 'search_outbox' ORDER BY table_name";
+     AND table_name NOT IN ('search_outbox', 'operator_audit_log') ORDER BY table_name";
 
 /// Every file of the files' volume with its SHA-256, as fvoci's image lists them; the
 /// readiness check's file and files being written are not the installation's.
@@ -65,6 +67,7 @@ pub(super) fn round_trip(trial: &Trial, directory: &Path) -> Result<()> {
     let backups = folder(directory).join("main");
     let kept = Kept::write(trial, directory)?;
     let rows = counted_rows(trial)?;
+    let audit_before = integrity::operator_audit_rows(trial)?;
     for table in KEPT_TABLES {
         ensure!(
             rows_in(&rows, table).is_some_and(|count| count > 0),
@@ -114,6 +117,11 @@ pub(super) fn round_trip(trial: &Trial, directory: &Path) -> Result<()> {
         rows_now == rows,
         "the rows differ after the restore:\nbefore {rows}\nafter  {rows_now}"
     );
+    integrity::verify_operator_audit_after_restore(
+        &audit_before,
+        &integrity::operator_audit_rows(trial)?,
+    )?;
+    integrity::verify_post_restore_security(trial)?;
     let files_now = listed_files(trial)?;
     ensure!(
         files_now == files,

@@ -251,8 +251,17 @@ async function startMemory(): Promise<StartedBackend> {
   };
   // `?hwp=0` is a client configuration that does not let Hangul documents be opened.
   const hangul = params.get('hwp') !== '0';
+  // `?org=1` wires an in-memory organization admin stub so `/org/<orgId>` can be previewed/swept without a server.
+  const organizations =
+    params.get('org') === '1'
+      ? new (await import('$lib/state/memory/organizations.ts')).MemoryOrganizations(
+          world,
+          readerId,
+        )
+      : undefined;
   return {
     backend,
+    ...(organizations ? { organizations } : {}),
     loadOperatorAdmin: async () => {
       const { MemoryOperatorAdmin, ensureSeedComplianceLogs } =
         await import('$lib/state/memory/operator.ts');
