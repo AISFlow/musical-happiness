@@ -44,6 +44,15 @@ pub struct FileRecord {
     /// Never sent to clients in this record.
     #[serde(skip)]
     pub search_text: String,
+    /// Whether text extraction completed for the file's current version (distinguishing a
+    /// confirmed empty/encrypted/unsupported file from an unextracted legacy record).
+    /// Never sent to clients in this record.
+    #[serde(skip)]
+    pub search_text_extracted: bool,
+    /// Whether text extraction or storage byte caps truncated `search_text`.
+    /// Never sent to clients in this record.
+    #[serde(skip)]
+    pub search_text_truncated: bool,
 }
 
 /// A file of a board or a wiki as a list of them gives it.
@@ -91,6 +100,8 @@ impl Default for FileRecord {
             version: 1,
             created_by: String::new(),
             search_text: String::new(),
+            search_text_extracted: false,
+            search_text_truncated: false,
         }
     }
 }
@@ -199,6 +210,8 @@ mod tests {
             version: 3,
             created_by: "somebody".to_owned(),
             search_text: "secret extracted text".to_owned(),
+            search_text_extracted: true,
+            search_text_truncated: true,
         };
         let encoded = serde_json::to_value(&record).expect("a file record serializes");
         assert_eq!(

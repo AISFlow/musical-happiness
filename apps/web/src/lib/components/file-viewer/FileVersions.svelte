@@ -81,24 +81,27 @@
 
   const diffable = $derived(isTextDiffableExtension(accept) && source.diff !== undefined);
 
-  function loadVersionDiff(
-    fromVersion: number,
-    toVersion: number,
-    signal?: AbortSignal,
-  ): Promise<FileVersionDiff> {
-    if (!source.diff) {
-      return Promise.resolve({
-        fromVersion,
-        toVersion,
-        supported: false,
-        truncated: false,
-        addedLines: 0,
-        removedLines: 0,
-        hunks: [],
-      });
-    }
-    return source.diff(fromVersion, toVersion, signal);
-  }
+  const loadVersionDiff = $derived.by(() => {
+    const currentSource = source;
+    return (
+      fromVersion: number,
+      toVersion: number,
+      signal?: AbortSignal,
+    ): Promise<FileVersionDiff> => {
+      if (!currentSource.diff) {
+        return Promise.resolve({
+          fromVersion,
+          toVersion,
+          supported: false,
+          truncated: false,
+          addedLines: 0,
+          removedLines: 0,
+          hunks: [],
+        });
+      }
+      return currentSource.diff(fromVersion, toVersion, signal);
+    };
+  });
 
   const context = $derived.by(() => {
     const locale = getLocale();

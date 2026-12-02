@@ -27,7 +27,29 @@ pub(crate) struct CaptureReader<'a> {
 enum CaptureState {
     Peeking,
     Capturing,
-    Abandoned,
+    NotCandidate,
+    TooLarge,
+}
+
+/// Outcome of streaming upload magic-header sniffing and bounded capture.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum CapturedUpload {
+    /// Captured full payload of a candidate document container within [`MAX_EXTRACT_INPUT_BYTES`].
+    Bytes(Vec<u8>),
+    /// Matched a candidate document header but exceeded [`MAX_EXTRACT_INPUT_BYTES`].
+    TooLarge,
+    /// Stream did not match a ZIP or OLE2 document header.
+    NotCandidate,
+}
+
+impl std::fmt::Debug for CapturedUpload {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Bytes(bytes) => formatter.debug_tuple("Bytes").field(&bytes.len()).finish(),
+            Self::TooLarge => formatter.write_str("TooLarge"),
+            Self::NotCandidate => formatter.write_str("NotCandidate"),
+        }
+    }
 }
 
 impl<'a> CaptureReader<'a> {
@@ -42,20 +64,24 @@ impl<'a> CaptureReader<'a> {
         }
     }
 
-    /// Consumes the reader and returns captured bytes if the entire stream matched a
-    /// candidate document header and stayed within [`MAX_EXTRACT_INPUT_BYTES`].
-    pub(crate) fn into_captured(self) -> Option<Vec<u8>> {
+    /// Consumes the reader and classifies the observed upload payload.
+    pub(crate) fn into_captured(self) -> CapturedUpload {
         match self.state {
-            CaptureState::Capturing if !self.buf.is_empty() => Some(self.buf),
+            CaptureState::Capturing if !self.buf.is_empty() => CapturedUpload::Bytes(self.buf),
             CaptureState::Peeking if may_have_extractable_text(&self.head[..self.head_len]) => {
-                Some(self.head[..self.head_len].to_vec())
+                CapturedUpload::Bytes(self.head[..self.head_len].to_vec())
             }
-            _ => None,
+            CaptureState::TooLarge => CapturedUpload::TooLarge,
+            _ => CapturedUpload::NotCandidate,
         }
     }
 
     fn observe(&mut self, mut chunk: &[u8]) {
-        if self.state == CaptureState::Abandoned || chunk.is_empty() {
+        if matches!(
+            self.state,
+            CaptureState::NotCandidate | CaptureState::TooLarge
+        ) || chunk.is_empty()
+        {
             return;
         }
         if self.state == CaptureState::Peeking {
@@ -71,7 +97,7 @@ impl<'a> CaptureReader<'a> {
                 self.state = CaptureState::Capturing;
                 self.buf.extend_from_slice(&self.head);
             } else {
-                self.state = CaptureState::Abandoned;
+                self.state = CaptureState::NotCandidate;
                 return;
             }
         }
@@ -80,7 +106,7 @@ impl<'a> CaptureReader<'a> {
                 self.buf.extend_from_slice(chunk);
             } else {
                 self.buf = Vec::new();
-                self.state = CaptureState::Abandoned;
+                self.state = CaptureState::TooLarge;
             }
         }
     }

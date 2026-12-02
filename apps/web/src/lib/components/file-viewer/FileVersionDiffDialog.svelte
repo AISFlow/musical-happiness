@@ -47,59 +47,59 @@
   const uid = $props.id();
   const compact = $derived(page.stage === 'compact');
 
-  let status = $state<'idle' | 'loading' | 'ready' | 'failed'>('idle');
-  let diff = $state.raw<FileVersionDiff>();
   let retryTick = $state(0);
 
-  /** Monotonic token invalidating in-flight requests on change, close, or unmount. */
-  let requestGeneration = 0;
+  /**
+   * Self-contained reactive request session for one `(fromVersion, toVersion)` fetch.
+   * Each reactive parameter change derives a fresh instance while `$effect` teardown
+   * aborts and closes the previous one, so stale responses never reach the UI and no
+   * `$state` is mutated inside an `$effect`.
+   */
+  class DiffFetch {
+    status = $state<'loading' | 'ready' | 'failed'>('loading');
+    diff = $state.raw<FileVersionDiff>();
+    readonly #controller = new AbortController();
+    #closed = false;
+
+    constructor(from: number, to: number, fetcher: Props['loadDiff']) {
+      void fetcher(from, to, this.#controller.signal).then(
+        (result) => {
+          if (this.#closed || this.#controller.signal.aborted) return;
+          this.diff = result;
+          this.status = 'ready';
+        },
+        () => {
+          if (this.#closed || this.#controller.signal.aborted) return;
+          this.diff = undefined;
+          this.status = 'failed';
+        },
+      );
+    }
+
+    close(): void {
+      this.#closed = true;
+      this.#controller.abort();
+    }
+  }
 
   /** Versions sorted ascending so selectors read naturally from oldest to newest. */
   const orderedVersions = $derived([...versions].sort((a, b) => a.version - b.version));
 
-  function fetchComparison(
-    from: number,
-    to: number,
-    fetcher: Props['loadDiff'],
-    signal: AbortSignal,
-    generation: number,
-  ): void {
-    status = 'loading';
-    void fetcher(from, to, signal).then(
-      (result) => {
-        if (generation !== requestGeneration || signal.aborted) return;
-        diff = result;
-        status = 'ready';
-      },
-      () => {
-        if (generation !== requestGeneration || signal.aborted) return;
-        diff = undefined;
-        status = 'failed';
-      },
-    );
-  }
+  const activeFetch = $derived.by(() => {
+    const attempt = retryTick;
+    if (!open || attempt < 0) return undefined;
+    return new DiffFetch(fromVersion, toVersion, loadDiff);
+  });
 
   $effect(() => {
-    const isOpen = open;
-    const from = fromVersion;
-    const to = toVersion;
-    const fetcher = loadDiff;
-    if (!isOpen || retryTick < 0) {
-      requestGeneration += 1;
-      status = 'idle';
-      diff = undefined;
-      return;
-    }
-
-    const generation = ++requestGeneration;
-    const controller = new AbortController();
-    fetchComparison(from, to, fetcher, controller.signal, generation);
-
+    const current = activeFetch;
     return () => {
-      requestGeneration += 1;
-      controller.abort();
+      current?.close();
     };
   });
+
+  const status = $derived(activeFetch?.status ?? 'idle');
+  const diff = $derived(activeFetch?.diff);
 
   function swapVersions(): void {
     const prevFrom = fromVersion;
@@ -311,10 +311,10 @@
             role="status"
             data-testid="file-version-diff-empty"
           >
-            {m.file_version_diff_empty()}
+            {diff.truncated ? m.file_version_diff_empty_truncated() : m.file_version_diff_empty()}
           </p>
         {:else}
-          <div class="grid min-w-0 gap-3" data-testid="file-version-diff-hunks">
+          <div class="grid min-w-0 grid-cols-1 gap-3" data-testid="file-version-diff-hunks">
             {#each diff.hunks as hunk (`${hunk.fromStart}:${hunk.fromCount}:${hunk.toStart}:${hunk.toCount}`)}
               <section
                 class="min-w-0 overflow-hidden rounded-md border"
@@ -326,7 +326,7 @@
                     toStart: hunk.toStart,
                   })}
                 </h3>
-                <ol class="grid min-w-0 divide-y divide-border/40">
+                <ol class="grid min-w-0 grid-cols-1 divide-y divide-border/40">
                   {#each hunk.lines as line (`${line.kind}:${line.fromLine ?? 'x'}:${line.toLine ?? 'x'}`)}
                     <li
                       class={[
@@ -337,13 +337,13 @@
                       data-testid="file-version-diff-line"
                     >
                       <span
-                        class="w-7 shrink-0 text-right text-muted-foreground tabular-nums select-none"
+                        class="min-w-9 shrink-0 text-right text-muted-foreground tabular-nums select-none"
                         aria-hidden="true"
                       >
                         {line.fromLine ?? ''}
                       </span>
                       <span
-                        class="w-7 shrink-0 text-right text-muted-foreground tabular-nums select-none"
+                        class="min-w-9 shrink-0 text-right text-muted-foreground tabular-nums select-none"
                         aria-hidden="true"
                       >
                         {line.toLine ?? ''}

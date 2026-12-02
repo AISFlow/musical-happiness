@@ -89,37 +89,9 @@ pub fn compute_line_diff(from: &str, to: &str) -> DiffSummary {
 
 fn compute_line_diff_with_limits(from: &str, to: &str, limits: Limits) -> DiffSummary {
     let mut truncated = false;
-    let from_slice = slice_utf8_bytes(from, limits.max_input_bytes, &mut truncated);
-    let to_slice = slice_utf8_bytes(to, limits.max_input_bytes, &mut truncated);
-
-    let mut from_lines: Vec<&str> = from_slice.lines().collect();
-    let mut to_lines: Vec<&str> = to_slice.lines().collect();
-
-    if from_lines.len() > limits.max_lines {
-        from_lines.truncate(limits.max_lines);
-        truncated = true;
-    }
-    if to_lines.len() > limits.max_lines {
-        to_lines.truncate(limits.max_lines);
-        truncated = true;
-    }
-
-    let prefix = from_lines
-        .iter()
-        .zip(&to_lines)
-        .take_while(|(left, right)| left == right)
-        .count();
-
-    let from_rem = from_lines.len() - prefix;
-    let to_rem = to_lines.len() - prefix;
-    let suffix = from_lines[prefix..]
-        .iter()
-        .rev()
-        .zip(to_lines[prefix..].iter().rev())
-        .take(from_rem.min(to_rem))
-        .take_while(|(left, right)| left == right)
-        .count();
-
+    let from_lines = bounded_lines(from, limits, &mut truncated);
+    let to_lines = bounded_lines(to, limits, &mut truncated);
+    let (prefix, suffix) = common_affixes(&from_lines, &to_lines);
     let from_mid_end = from_lines.len() - suffix;
     let to_mid_end = to_lines.len() - suffix;
 
@@ -142,19 +114,15 @@ fn compute_line_diff_with_limits(from: &str, to: &str, limits: Limits) -> DiffSu
 
     let from_mid = &from_lines[prefix..from_mid_end];
     let to_mid = &to_lines[prefix..to_mid_end];
-
+    let mut middle_omitted = false;
     if from_mid.is_empty() {
-        for offset in 0..to_mid.len() {
-            edits.push(Edit::Added {
-                to_idx: prefix + offset,
-            });
-        }
+        edits.extend((0..to_mid.len()).map(|offset| Edit::Added {
+            to_idx: prefix + offset,
+        }));
     } else if to_mid.is_empty() {
-        for offset in 0..from_mid.len() {
-            edits.push(Edit::Removed {
-                from_idx: prefix + offset,
-            });
-        }
+        edits.extend((0..from_mid.len()).map(|offset| Edit::Removed {
+            from_idx: prefix + offset,
+        }));
     } else if let Some(mid_edits) = myers_diff(
         from_mid,
         to_mid,
@@ -166,7 +134,7 @@ fn compute_line_diff_with_limits(from: &str, to: &str, limits: Limits) -> DiffSu
         edits.extend(mid_edits);
     } else {
         truncated = true;
-        append_coarse_fallback(
+        middle_omitted = append_coarse_fallback(
             &mut edits,
             prefix,
             from_mid.len(),
@@ -175,16 +143,47 @@ fn compute_line_diff_with_limits(from: &str, to: &str, limits: Limits) -> DiffSu
         );
     }
 
-    for offset in 0..suffix {
-        edits.push(Edit::Equal {
+    // Only attach matching trailing lines when the middle was not omitted; otherwise the
+    // trailing context would jump over omitted line numbers inside the same hunk.
+    if !middle_omitted {
+        edits.extend((0..suffix).map(|offset| Edit::Equal {
             from_idx: from_mid_end + offset,
             to_idx: to_mid_end + offset,
-        });
+        }));
     }
 
     let mut summary = build_hunks(&edits, &from_lines, &to_lines, limits);
     summary.truncated |= truncated;
     summary
+}
+
+/// Slices `text` to `limits.max_input_bytes` on a UTF-8 boundary and truncates to `limits.max_lines`.
+fn bounded_lines<'a>(text: &'a str, limits: Limits, truncated: &mut bool) -> Vec<&'a str> {
+    let slice = slice_utf8_bytes(text, limits.max_input_bytes, truncated);
+    let mut lines = split_lines(slice);
+    if lines.len() > limits.max_lines {
+        lines.truncate(limits.max_lines);
+        *truncated = true;
+    }
+    lines
+}
+
+/// Counts non-overlapping matching prefix and suffix lines of `from_lines` and `to_lines`.
+fn common_affixes(from_lines: &[&str], to_lines: &[&str]) -> (usize, usize) {
+    let prefix = from_lines
+        .iter()
+        .zip(to_lines)
+        .take_while(|(left, right)| left == right)
+        .count();
+    let max_suffix = (from_lines.len() - prefix).min(to_lines.len() - prefix);
+    let suffix = from_lines[prefix..]
+        .iter()
+        .rev()
+        .zip(to_lines[prefix..].iter().rev())
+        .take(max_suffix)
+        .take_while(|(left, right)| left == right)
+        .count();
+    (prefix, suffix)
 }
 
 /// Slices `text` to at most `max_bytes` on a valid UTF-8 character boundary.
@@ -196,20 +195,71 @@ fn slice_utf8_bytes<'a>(text: &'a str, max_bytes: usize, truncated: &mut bool) -
     &text[..text.floor_char_boundary(max_bytes)]
 }
 
+/// Splits `text` into lines separated by `\r\n`, `\n`, or standalone `\r`.
+///
+/// Matches `str::lines` on empty input and trailing line endings while also recognizing
+/// legacy standalone carriage returns (`\r`), keeping parity with web memory mode.
+fn split_lines(text: &str) -> Vec<&str> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    let mut idx = 0usize;
+    while idx < bytes.len() {
+        match bytes[idx] {
+            b'\n' => {
+                lines.push(&text[start..idx]);
+                idx += 1;
+                start = idx;
+            }
+            b'\r' => {
+                lines.push(&text[start..idx]);
+                idx += if bytes.get(idx + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+                start = idx;
+            }
+            _ => idx += 1,
+        }
+    }
+    if start < bytes.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
 /// Bounded coarse fallback when Myers exceeds its edit-distance or operation budget.
 ///
-/// Emits a balanced prefix of removed and added middle lines capped to `max_output_lines`.
+/// Emits removed then added lines from the start of the differing region, redistributing
+/// unused output budget when one side is shorter than half. Returns `true` when any middle
+/// line from either side was omitted.
 fn append_coarse_fallback(
     edits: &mut Vec<Edit>,
     offset: usize,
     from_len: usize,
     to_len: usize,
     max_output_lines: usize,
-) {
-    let half = max_output_lines / 2;
-    let take_from = from_len.min(half.max(1));
-    let remaining = max_output_lines.saturating_sub(take_from);
-    let take_to = to_len.min(remaining.max(1));
+) -> bool {
+    let (take_from, take_to) = if max_output_lines == 0 {
+        (0, 0)
+    } else if from_len.saturating_add(to_len) <= max_output_lines {
+        (from_len, to_len)
+    } else {
+        let half = max_output_lines / 2;
+        if from_len <= half {
+            (from_len, to_len.min(max_output_lines - from_len))
+        } else if to_len <= max_output_lines - half {
+            (from_len.min(max_output_lines - to_len), to_len)
+        } else {
+            let take_from = half.max(1).min(from_len).min(max_output_lines);
+            let take_to = to_len.min(max_output_lines.saturating_sub(take_from));
+            (take_from, take_to)
+        }
+    };
     for idx in 0..take_from {
         edits.push(Edit::Removed {
             from_idx: offset + idx,
@@ -220,6 +270,7 @@ fn append_coarse_fallback(
             to_idx: offset + idx,
         });
     }
+    take_from < from_len || take_to < to_len
 }
 
 /// Sentinel stored in Myers `v` arrays for diagonals that cannot reach a valid `(from, to)`
@@ -238,7 +289,8 @@ enum StepChoice {
 /// Decides which predecessor diagonal (`diag + 1` down vs `diag - 1` right) reaches farther
 /// along diagonal `diag` while staying strictly within `[0..=from_len] x [0..=to_len]`.
 ///
-/// Ties prefer `Right` (deletion) so removed lines group cleanly before added lines.
+/// Ties prefer `Down` (insertion) as the later step so that, after backtracking and
+/// reversal, deletions (`Removed`) precede insertions (`Added`) in unified diff order.
 fn choose_step(
     prev: &[u32],
     prev_depth: usize,
@@ -280,7 +332,7 @@ fn choose_step(
 
     match (down, right) {
         (Some(down_from), Some((prev_from, right_from))) => {
-            if down_from > right_from {
+            if down_from >= right_from {
                 Some(StepChoice::Down {
                     prev_from: down_from,
                 })
@@ -480,65 +532,45 @@ fn build_hunks(
         let mut to_start: Option<u32> = None;
         let mut from_count: u32 = 0;
         let mut to_count: u32 = 0;
+        let mut has_change = false;
 
         for &edit in &edits[start..end] {
             if emitted_lines >= limits.max_output_lines {
                 truncated = true;
                 break;
             }
-            let line = match edit {
-                Edit::Equal { from_idx, to_idx } => {
-                    let fl = to_line_no(from_idx);
-                    let tl = to_line_no(to_idx);
-                    from_start.get_or_insert(fl);
-                    to_start.get_or_insert(tl);
-                    from_count += 1;
-                    to_count += 1;
-                    FileVersionDiffLine {
-                        kind: FileVersionDiffLineKind::Equal,
-                        from_line: Some(fl),
-                        to_line: Some(tl),
-                        text: (*from_lines.get(from_idx).unwrap_or(&"")).to_owned(),
-                    }
-                }
-                Edit::Removed { from_idx } => {
-                    let fl = to_line_no(from_idx);
-                    from_start.get_or_insert(fl);
-                    from_count += 1;
-                    removed_lines += 1;
-                    FileVersionDiffLine {
-                        kind: FileVersionDiffLineKind::Removed,
-                        from_line: Some(fl),
-                        to_line: None,
-                        text: (*from_lines.get(from_idx).unwrap_or(&"")).to_owned(),
-                    }
-                }
-                Edit::Added { to_idx } => {
-                    let tl = to_line_no(to_idx);
-                    to_start.get_or_insert(tl);
-                    to_count += 1;
+            let line = edit_to_diff_line(edit, from_lines, to_lines);
+            if let Some(fl) = line.from_line {
+                from_start.get_or_insert(fl);
+                from_count += 1;
+            }
+            if let Some(tl) = line.to_line {
+                to_start.get_or_insert(tl);
+                to_count += 1;
+            }
+            match line.kind {
+                FileVersionDiffLineKind::Added => {
                     added_lines += 1;
-                    FileVersionDiffLine {
-                        kind: FileVersionDiffLineKind::Added,
-                        from_line: None,
-                        to_line: Some(tl),
-                        text: (*to_lines.get(to_idx).unwrap_or(&"")).to_owned(),
-                    }
+                    has_change = true;
                 }
-            };
+                FileVersionDiffLineKind::Removed => {
+                    removed_lines += 1;
+                    has_change = true;
+                }
+                FileVersionDiffLineKind::Equal => {}
+            }
             lines.push(line);
             emitted_lines += 1;
         }
 
-        if lines.is_empty() {
-            continue;
+        // Never emit a context-only ghost hunk if output budget ran out before its changes.
+        if !has_change {
+            truncated = true;
+            break;
         }
 
-        // For pure insertions or pure deletions with zero lines on one side, compute the
-        // anchor position from the edits preceding this hunk (0 at the start of an empty file).
         let resolved_from_start = from_start.unwrap_or_else(|| preceding_from_line(edits, start));
         let resolved_to_start = to_start.unwrap_or_else(|| preceding_to_line(edits, start));
-
         hunks.push(FileVersionDiffHunk {
             from_start: resolved_from_start,
             from_count,
@@ -553,6 +585,29 @@ fn build_hunks(
         added_lines,
         removed_lines,
         truncated,
+    }
+}
+
+fn edit_to_diff_line(edit: Edit, from_lines: &[&str], to_lines: &[&str]) -> FileVersionDiffLine {
+    match edit {
+        Edit::Equal { from_idx, to_idx } => FileVersionDiffLine {
+            kind: FileVersionDiffLineKind::Equal,
+            from_line: Some(to_line_no(from_idx)),
+            to_line: Some(to_line_no(to_idx)),
+            text: (*from_lines.get(from_idx).unwrap_or(&"")).to_owned(),
+        },
+        Edit::Removed { from_idx } => FileVersionDiffLine {
+            kind: FileVersionDiffLineKind::Removed,
+            from_line: Some(to_line_no(from_idx)),
+            to_line: None,
+            text: (*from_lines.get(from_idx).unwrap_or(&"")).to_owned(),
+        },
+        Edit::Added { to_idx } => FileVersionDiffLine {
+            kind: FileVersionDiffLineKind::Added,
+            from_line: None,
+            to_line: Some(to_line_no(to_idx)),
+            text: (*to_lines.get(to_idx).unwrap_or(&"")).to_owned(),
+        },
     }
 }
 
@@ -611,272 +666,5 @@ fn preceding_to_line(edits: &[Edit], before: usize) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Reconstructs `to` by applying `hunks` onto `from` and verifies every line number.
-    fn apply_hunks_and_verify(from: &str, to: &str, summary: &DiffSummary) {
-        assert!(!summary.truncated, "expected non-truncated exact diff");
-        let from_lines: Vec<&str> = from.lines().collect();
-        let to_lines: Vec<&str> = to.lines().collect();
-
-        let mut reconstructed: Vec<String> = Vec::new();
-        let mut cursor_from = 0usize; // 0-based next unread line in `from_lines`
-
-        for hunk in &summary.hunks {
-            let mut f_count = 0u32;
-            let mut t_count = 0u32;
-
-            // Advance unchanged lines before this hunk.
-            let first_from_idx = hunk
-                .lines
-                .iter()
-                .find_map(|line| line.from_line)
-                .map_or(usize::try_from(hunk.from_start).unwrap_or(0), |n| {
-                    usize::try_from(n - 1).unwrap_or(0)
-                });
-            while cursor_from < first_from_idx {
-                reconstructed.push(from_lines[cursor_from].to_owned());
-                cursor_from += 1;
-            }
-
-            for line in &hunk.lines {
-                match line.kind {
-                    FileVersionDiffLineKind::Equal => {
-                        let fl =
-                            usize::try_from(line.from_line.expect("from_line") - 1).expect("usize");
-                        let tl =
-                            usize::try_from(line.to_line.expect("to_line") - 1).expect("usize");
-                        assert_eq!(fl, cursor_from, "equal line aligns with cursor");
-                        assert_eq!(from_lines[fl], line.text);
-                        assert_eq!(to_lines[tl], line.text);
-                        reconstructed.push(line.text.clone());
-                        cursor_from += 1;
-                        f_count += 1;
-                        t_count += 1;
-                    }
-                    FileVersionDiffLineKind::Removed => {
-                        let fl =
-                            usize::try_from(line.from_line.expect("from_line") - 1).expect("usize");
-                        assert!(line.to_line.is_none());
-                        assert_eq!(fl, cursor_from, "removed line aligns with cursor");
-                        assert_eq!(from_lines[fl], line.text);
-                        cursor_from += 1;
-                        f_count += 1;
-                    }
-                    FileVersionDiffLineKind::Added => {
-                        let tl =
-                            usize::try_from(line.to_line.expect("to_line") - 1).expect("usize");
-                        assert!(line.from_line.is_none());
-                        assert_eq!(to_lines[tl], line.text);
-                        reconstructed.push(line.text.clone());
-                        t_count += 1;
-                    }
-                }
-            }
-            assert_eq!(f_count, hunk.from_count, "hunk from_count matches lines");
-            assert_eq!(t_count, hunk.to_count, "hunk to_count matches lines");
-        }
-        while cursor_from < from_lines.len() {
-            reconstructed.push(from_lines[cursor_from].to_owned());
-            cursor_from += 1;
-        }
-        let expected: Vec<String> = to_lines.into_iter().map(str::to_owned).collect();
-        assert_eq!(reconstructed, expected, "hunks reconstruct target exactly");
-    }
-
-    #[test]
-    fn identical_and_empty_inputs_produce_zero_hunks() {
-        for (a, b) in [
-            ("", ""),
-            ("한 줄", "한 줄"),
-            ("가\n나\n다", "가\r\n나\r\n다"),
-        ] {
-            let diff = compute_line_diff(a, b);
-            assert!(diff.hunks.is_empty(), "a={a:?}, b={b:?}");
-            assert_eq!(diff.added_lines, 0);
-            assert_eq!(diff.removed_lines, 0);
-            assert!(!diff.truncated);
-        }
-    }
-
-    #[test]
-    fn pure_insert_and_pure_delete_on_empty_sides() {
-        let inserted = compute_line_diff("", "제1조 목적\n제2조 정의");
-        apply_hunks_and_verify("", "제1조 목적\n제2조 정의", &inserted);
-        assert_eq!(inserted.added_lines, 2);
-        assert_eq!(inserted.removed_lines, 0);
-        assert_eq!(inserted.hunks[0].from_start, 0);
-        assert_eq!(inserted.hunks[0].from_count, 0);
-        assert_eq!(inserted.hunks[0].to_start, 1);
-        assert_eq!(inserted.hunks[0].to_count, 2);
-
-        let deleted = compute_line_diff("제1조 목적\n제2조 정의", "");
-        apply_hunks_and_verify("제1조 목적\n제2조 정의", "", &deleted);
-        assert_eq!(deleted.added_lines, 0);
-        assert_eq!(deleted.removed_lines, 2);
-        assert_eq!(deleted.hunks[0].from_start, 1);
-        assert_eq!(deleted.hunks[0].from_count, 2);
-        assert_eq!(deleted.hunks[0].to_start, 0);
-        assert_eq!(deleted.hunks[0].to_count, 0);
-    }
-
-    #[test]
-    fn korean_paragraphs_split_distant_hunks_and_group_nearby_changes() {
-        let v1 = [
-            "제1장 총칙",
-            "제1조 목적",
-            "초판 설명입니다.",
-            "공통 조항 1",
-            "공통 조항 2",
-            "공통 조항 3",
-            "공통 조항 4",
-            "공통 조항 5",
-            "공통 조항 6",
-            "공통 조항 7",
-            "공통 조항 8",
-            "제2장 부칙",
-            "시행일: 2026년 1월 1일",
-        ]
-        .join("\n");
-        let v2 = [
-            "제1장 총칙",
-            "제1조 목적",
-            "개정판 상세 설명입니다.",
-            "추가된 특약 조항입니다.",
-            "공통 조항 1",
-            "공통 조항 2",
-            "공통 조항 3",
-            "공통 조항 4",
-            "공통 조항 5",
-            "공통 조항 6",
-            "공통 조항 7",
-            "공통 조항 8",
-            "제2장 부칙",
-            "시행일: 2026년 12월 1일",
-        ]
-        .join("\n");
-
-        let diff = compute_line_diff(&v1, &v2);
-        apply_hunks_and_verify(&v1, &v2, &diff);
-        assert_eq!(diff.hunks.len(), 2, "distant changes produce 2 hunks");
-        assert_eq!(diff.added_lines, 3);
-        assert_eq!(diff.removed_lines, 2);
-    }
-
-    #[test]
-    fn deterministic_property_sweep_reconstructs_target_for_diverse_pairs() {
-        // Simple deterministic LCG for repeatable fuzz-like coverage of edge shapes.
-        let mut seed: u64 = 0x5EED_CAFE_1234_5678;
-        let mut next = || -> usize {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            usize::try_from((seed >> 33) & 0xFFFF).unwrap_or(0)
-        };
-        let vocab = ["가", "나", "다", "라", "마", "바", "사"];
-        for _ in 0..250 {
-            let n = next() % 18;
-            let m = next() % 18;
-            let a = (0..n)
-                .map(|_| vocab[next() % vocab.len()])
-                .collect::<Vec<_>>()
-                .join("\n");
-            let b = (0..m)
-                .map(|_| vocab[next() % vocab.len()])
-                .collect::<Vec<_>>()
-                .join("\n");
-            let diff = compute_line_diff(&a, &b);
-            apply_hunks_and_verify(&a, &b, &diff);
-        }
-    }
-
-    #[test]
-    fn multibyte_byte_limit_truncates_safely_on_utf8_boundary() {
-        let repeated_korean = "가나다라마바사\n".repeat(10_000); // > 220 KiB
-        let modified = format!("앞부분 수정\n{repeated_korean}");
-        let diff = compute_line_diff(&repeated_korean, &modified);
-        assert!(diff.truncated, "byte cap marks truncated");
-        assert!(diff.added_lines > 0, "first-line change detected");
-        assert!(
-            diff.hunks
-                .iter()
-                .flat_map(|h| &h.lines)
-                .all(|l| l.text.is_char_boundary(l.text.len()))
-        );
-    }
-
-    #[test]
-    fn edit_distance_and_line_limits_fall_back_gracefully_without_oom() {
-        let a = (0..2_500)
-            .map(|i| format!("old-line-{i}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let b = (0..2_500)
-            .map(|i| format!("new-line-{i}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let diff = compute_line_diff(&a, &b);
-        assert!(
-            diff.truncated,
-            "exceeding line/D/output limits sets truncated"
-        );
-        let emitted: usize = diff.hunks.iter().map(|h| h.lines.len()).sum();
-        assert!(
-            emitted <= MAX_DIFF_OUTPUT_LINES,
-            "emitted {emitted} lines exceeds cap"
-        );
-        assert!(diff.added_lines > 0 && diff.removed_lines > 0);
-    }
-
-    #[test]
-    fn tight_ops_limit_triggers_coarse_fallback() {
-        let a = (0..20)
-            .map(|i| format!("a-{i}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let b = (0..20)
-            .map(|i| format!("b-{i}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let diff = compute_line_diff_with_limits(
-            &a,
-            &b,
-            Limits {
-                max_input_bytes: 4096,
-                max_lines: 100,
-                max_edit_distance: 4,
-                max_ops: 20,
-                max_output_lines: 10,
-                context_lines: 2,
-            },
-        );
-        assert!(diff.truncated);
-        let emitted: usize = diff.hunks.iter().map(|h| h.lines.len()).sum();
-        assert!(emitted <= 10);
-        for hunk in &diff.hunks {
-            let f = hunk
-                .lines
-                .iter()
-                .filter(|l| l.kind != FileVersionDiffLineKind::Added)
-                .count();
-            let t = hunk
-                .lines
-                .iter()
-                .filter(|l| l.kind != FileVersionDiffLineKind::Removed)
-                .count();
-            assert_eq!(usize::try_from(hunk.from_count).unwrap_or(0), f);
-            assert_eq!(usize::try_from(hunk.to_count).unwrap_or(0), t);
-        }
-    }
-
-    #[test]
-    fn diffable_extension_matches_document_formats_case_insensitively() {
-        for ext in [
-            ".hwp", ".HWP", ".hwpx", ".HWPX", ".docx", ".Docx", ".doc", ".DOC",
-        ] {
-            assert!(is_text_diffable_extension(ext), "{ext}");
-        }
-        for ext in [".png", ".jpg", ".pdf", ".xlsx", ".pptx", ".txt", ""] {
-            assert!(!is_text_diffable_extension(ext), "{ext}");
-        }
-    }
-}
+#[path = "diff_tests.rs"]
+mod tests;

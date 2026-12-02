@@ -576,6 +576,7 @@
   "file_version_diff_failed": "변경점을 불러오지 못했습니다.",
   "file_version_diff_unsupported": "이 파일 형식은 텍스트 변경점 비교를 지원하지 않습니다.",
   "file_version_diff_empty": "선택한 두 판 사이에 텍스트 변경점이 없습니다.",
+  "file_version_diff_empty_truncated": "비교된 앞부분에서는 텍스트 차이가 없으나, 문서가 커서 뒤쪽 일부는 비교되지 않았습니다.",
   "file_version_diff_truncated": "문서가 크거나 변경 범위가 넓어 일부만 표시했습니다.",
   "file_version_diff_summary": "+{added}줄 추가, -{removed}줄 삭제",
   "file_version_diff_added_label": "추가된 줄",

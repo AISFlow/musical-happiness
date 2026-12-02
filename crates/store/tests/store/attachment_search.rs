@@ -11,7 +11,7 @@ use fvoci_model::{
 };
 use fvoci_store::{
     CopyChanges, CopyTitles, DbType, RestoredCopy, SearchDocument, SearchTarget, Store, Tenant,
-    TextFound, TextSearch, VersionAdded, VersionRestored,
+    TextFound, TextSearch, VersionAdded, VersionRestored, VersionSearchText,
 };
 use serde_json::json;
 
@@ -346,7 +346,10 @@ async fn attachment_search_indexes_documents_and_enqueues_outbox_on_version_chan
                 from: 1,
                 path: &restored_path,
                 by: &user_id,
-                search_text: "복원된초판특약",
+                search_text: Some(VersionSearchText {
+                    text: "복원된초판특약",
+                    truncated: false,
+                }),
             },
         )
         .await
@@ -901,182 +904,213 @@ async fn search_documents_bounds_attachment_text_per_parent_and_keeps_all_filena
     test.teardown().await;
 }
 
+struct VersionFixture {
+    test: common::TestStore,
+    org_id: String,
+    user_id: String,
+    board_id: String,
+}
+
+impl VersionFixture {
+    async fn new(username: &str) -> Self {
+        let test = common::setup().await;
+        let store = &test.store;
+        let org_id = store.tenant().org_id().expect("org id");
+        let user_id = common::user(store, username).await;
+        let ws_id = common::workspace(store).await;
+        let board = common::create_test_boards(store, &ws_id, &user_id, 1)
+            .await
+            .remove(0);
+        Self {
+            test,
+            org_id,
+            user_id,
+            board_id: board.id,
+        }
+    }
+
+    async fn save_hwpx(&self, stored: &str, name: &str, text: &str) -> String {
+        save_doc_file(
+            &self.test.store,
+            &self.org_id,
+            &self.board_id,
+            stored,
+            name,
+            ".hwpx",
+            text,
+        )
+        .await
+        .stored_name
+    }
+
+    async fn add_version(&self, base: &str, expected: i64, stored: &str, text: &str) -> String {
+        let upload = self.save_hwpx(stored, stored, text).await;
+        let added = self
+            .test
+            .store
+            .add_file_version(&self.board_id, base, expected, &upload, &self.user_id)
+            .await
+            .expect("add version");
+        match added {
+            VersionAdded::Written(v) => {
+                assert_eq!(v.version, expected + 1, "version should increment");
+                v.path
+            }
+            other => panic!("expected version written, got {other:?}"),
+        }
+    }
+}
+
 /// `file_versions.search_text` preserves each version's plain text across v1, v2, and restore.
 #[tokio::test]
 async fn file_versions_preserve_search_text_across_add_and_restore() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let org_id = store.tenant().org_id().expect("org id");
-    let user_id = common::user(store, "ver_diff_user").await;
-    let ws_id = common::workspace(store).await;
-    let board = common::create_test_boards(store, &ws_id, &user_id, 1)
-        .await
-        .remove(0);
-
-    let v1_name = save_doc_file(
-        store,
-        &org_id,
-        &board.id,
-        "contract.hwpx",
-        "계약서.hwpx",
-        ".hwpx",
-        "제1조 목적\n초판 조항",
-    )
-    .await
-    .stored_name;
+    let fx = VersionFixture::new("ver_diff_user").await;
+    let store = &fx.test.store;
+    let v1_name = fx
+        .save_hwpx("contract.hwpx", "계약서.hwpx", "제1조 목적\n초판 조항")
+        .await;
 
     let only_v1 = store
-        .file_version_pair(&board.id, &v1_name, 1, 1)
+        .file_version_pair(&fx.board_id, &v1_name, 1, 1)
         .await
         .expect("v1 pair succeeds");
     assert_eq!(only_v1.extension, ".hwpx");
-    assert_eq!(only_v1.from.search_text, "제1조 목적\n초판 조항");
-    assert_eq!(only_v1.to.search_text, "제1조 목적\n초판 조항");
+    assert_eq!(
+        only_v1.from.search_text.as_deref(),
+        Some("제1조 목적\n초판 조항")
+    );
+    assert_eq!(
+        only_v1.to.search_text.as_deref(),
+        Some("제1조 목적\n초판 조항")
+    );
+    assert!(!only_v1.from.search_text_truncated);
     assert!(
         store
-            .file_version_pair(&board.id, &v1_name, 1, 2)
+            .file_version_pair(&fx.board_id, &v1_name, 1, 2)
             .await
             .expect_err("missing v2")
             .is_not_found()
     );
     assert!(
         store
-            .file_version_pair(&board.id, &v1_name, 0, 1)
+            .file_version_pair(&fx.board_id, &v1_name, 0, 1)
             .await
             .expect_err("non-positive version")
             .is_not_found()
     );
 
-    let v2_upload = save_doc_file(
-        store,
-        &org_id,
-        &board.id,
-        "contract_v2.hwpx",
-        "계약서_v2.hwpx",
-        ".hwpx",
-        "제1조 목적\n개정 조항\n특약 추가",
-    )
-    .await
-    .stored_name;
-    let added = store
-        .add_file_version(&board.id, &v1_name, 1, &v2_upload, &user_id)
-        .await
-        .expect("add v2");
-    assert!(matches!(added, VersionAdded::Written(v) if v.version == 2));
-
+    let _v2 = fx
+        .add_version(
+            &v1_name,
+            1,
+            "contract_v2.hwpx",
+            "제1조 목적\n개정 조항\n특약 추가",
+        )
+        .await;
     let pair_12 = store
-        .file_version_pair(&board.id, &v1_name, 1, 2)
+        .file_version_pair(&fx.board_id, &v1_name, 1, 2)
         .await
         .expect("v1 vs v2");
-    assert_eq!(pair_12.from.search_text, "제1조 목적\n초판 조항");
-    assert_eq!(pair_12.to.search_text, "제1조 목적\n개정 조항\n특약 추가");
-    assert!(!pair_12.from.version.is_current);
-    assert!(pair_12.to.version.is_current);
+    assert_eq!(
+        pair_12.from.search_text.as_deref(),
+        Some("제1조 목적\n초판 조항")
+    );
+    assert_eq!(
+        pair_12.to.search_text.as_deref(),
+        Some("제1조 목적\n개정 조항\n특약 추가")
+    );
+    assert!(!pair_12.from.version.is_current && pair_12.to.version.is_current);
 
-    let v3_path = format!("{org_id}/{}/restored_v3", board.id);
+    let v3_path = format!("{}/{}/restored_v3", fx.org_id, fx.board_id);
     store
         .mark_writing(&v3_path, i64::MAX)
         .await
         .expect("mark v3");
+    let copy = RestoredCopy {
+        from: 1,
+        path: &v3_path,
+        by: &fx.user_id,
+        search_text: Some(VersionSearchText {
+            text: "제1조 목적\n초판 조항",
+            truncated: true,
+        }),
+    };
     let restored = store
-        .restore_file_version(
-            &board.id,
-            &v1_name,
-            2,
-            RestoredCopy {
-                from: 1,
-                path: &v3_path,
-                by: &user_id,
-                search_text: "제1조 목적\n초판 조항",
-            },
-        )
+        .restore_file_version(&fx.board_id, &v1_name, 2, copy)
         .await
         .expect("restore v3");
     assert!(matches!(restored, VersionRestored::Written(v) if v.version == 3));
     let pair_23 = store
-        .file_version_pair(&board.id, &v1_name, 2, 3)
+        .file_version_pair(&fx.board_id, &v1_name, 2, 3)
         .await
         .expect("v2 vs v3");
-    assert_eq!(pair_23.to.search_text, "제1조 목적\n초판 조항");
+    assert_eq!(
+        pair_23.to.search_text.as_deref(),
+        Some("제1조 목적\n초판 조항")
+    );
+    assert!(pair_23.to.search_text_truncated);
 
-    test.teardown().await;
+    fx.test.teardown().await;
 }
 
-/// `backfill_file_version_search_text` fills empty rows safely at UTF-8 character boundaries
-/// without overwriting existing text, and file collection removes all `file_versions` rows.
+/// `backfill_file_version_search_text` fills unextracted (`NULL`) rows safely at UTF-8 character
+/// boundaries without overwriting existing text, and file collection leaves no `file_versions` rows.
 #[tokio::test]
 async fn file_versions_backfill_utf8_safely_and_purge_without_residue() {
-    let test = common::setup().await;
-    let store = &test.store;
-    let org_id = store.tenant().org_id().expect("org id");
-    let user_id = common::user(store, "ver_purge_user").await;
-    let ws_id = common::workspace(store).await;
-    let board = common::create_test_boards(store, &ws_id, &user_id, 1)
-        .await
-        .remove(0);
-
-    let v1_name = save_doc_file(
-        store,
-        &org_id,
-        &board.id,
-        "purge.hwpx",
-        "파기.hwpx",
-        ".hwpx",
-        "원본 조항",
-    )
-    .await
-    .stored_name;
-    let v2_upload = save_doc_file(
-        store,
-        &org_id,
-        &board.id,
-        "purge_v2.hwpx",
-        "파기_v2.hwpx",
-        ".hwpx",
-        "",
-    )
-    .await
-    .stored_name;
-    let added = store
-        .add_file_version(&board.id, &v1_name, 1, &v2_upload, &user_id)
-        .await
-        .expect("add v2");
-    let v2_path = match added {
-        VersionAdded::Written(v) => v.path,
-        other => panic!("expected v2 written, got {other:?}"),
-    };
+    let fx = VersionFixture::new("ver_purge_user").await;
+    let store = &fx.test.store;
+    let v1_name = fx.save_hwpx("purge.hwpx", "파기.hwpx", "원본 조항").await;
+    let v2_path = fx.add_version(&v1_name, 1, "purge_v2.hwpx", "").await;
 
     let pair_before = store
-        .file_version_pair(&board.id, &v1_name, 1, 2)
+        .file_version_pair(&fx.board_id, &v1_name, 1, 2)
         .await
         .expect("pair before backfill");
+    assert_eq!(pair_before.to.search_text, None, "unextracted v2 is NULL");
     let huge_korean = "가".repeat(fvoci_store::MAX_VERSION_SEARCH_TEXT_BYTES / 2);
     store
-        .backfill_file_version_search_text(&board.id, &v1_name, 2, &v2_path, &huge_korean)
+        .backfill_file_version_search_text(
+            &fx.board_id,
+            &v1_name,
+            2,
+            &v2_path,
+            VersionSearchText {
+                text: &huge_korean,
+                truncated: false,
+            },
+        )
         .await
         .expect("backfill v2");
     store
         .backfill_file_version_search_text(
-            &board.id,
+            &fx.board_id,
             &v1_name,
             1,
             &pair_before.from.version.path,
-            "덮어쓰기시도",
+            VersionSearchText {
+                text: "덮어쓰기시도",
+                truncated: false,
+            },
         )
         .await
         .expect("backfill guard no-op");
 
     let pair_after = store
-        .file_version_pair(&board.id, &v1_name, 1, 2)
+        .file_version_pair(&fx.board_id, &v1_name, 1, 2)
         .await
         .expect("pair after backfill");
-    assert_eq!(pair_after.from.search_text, "원본 조항");
+    assert_eq!(pair_after.from.search_text.as_deref(), Some("원본 조항"));
+    let backfilled = pair_after.to.search_text.as_deref().expect("v2 backfilled");
     assert_eq!(
-        pair_after.to.search_text.len(),
+        backfilled.len(),
         (fvoci_store::MAX_VERSION_SEARCH_TEXT_BYTES / 3) * 3,
         "UTF-8 Hangul truncated cleanly on char boundary"
     );
-    assert!(pair_after.to.search_text.chars().all(|ch| ch == '가'));
+    assert!(backfilled.chars().all(|ch| ch == '가'));
+    assert!(
+        pair_after.to.search_text_truncated,
+        "store byte cap marks search_text_truncated"
+    );
 
     let collected = store
         .collect_unreferenced_files(i64::MAX)
@@ -1085,7 +1119,7 @@ async fn file_versions_backfill_utf8_safely_and_purge_without_residue() {
     assert!(collected.iter().any(|f| f.stored_name == v1_name));
     assert!(
         store
-            .file_version_pair(&board.id, &v1_name, 1, 2)
+            .file_version_pair(&fx.board_id, &v1_name, 1, 2)
             .await
             .expect_err("purged file gone")
             .is_not_found()
@@ -1099,5 +1133,58 @@ async fn file_versions_backfill_utf8_safely_and_purge_without_residue() {
         "no file_versions search_text residue after collection: {remaining:?}"
     );
 
-    test.teardown().await;
+    fx.test.teardown().await;
+}
+
+/// Backfilling a confirmed-empty extraction transitions `NULL` to `Some("")` and blocks overwrites.
+#[tokio::test]
+async fn file_versions_backfill_empty_extraction_sets_sentinel_and_blocks_overwrite() {
+    let fx = VersionFixture::new("ver_empty_sentinel").await;
+    let store = &fx.test.store;
+    let v1_name = fx
+        .save_hwpx("empty_base.hwpx", "빈문서.hwpx", "원본 조항")
+        .await;
+    let v2_path = fx.add_version(&v1_name, 1, "empty_v2.hwpx", "").await;
+
+    let before = store
+        .file_version_pair(&fx.board_id, &v1_name, 1, 2)
+        .await
+        .expect("pair before");
+    assert_eq!(before.to.search_text, None, "unextracted starts as NULL");
+
+    store
+        .backfill_file_version_search_text(
+            &fx.board_id,
+            &v1_name,
+            2,
+            &v2_path,
+            VersionSearchText {
+                text: "",
+                truncated: false,
+            },
+        )
+        .await
+        .expect("backfill empty v2");
+    store
+        .backfill_file_version_search_text(
+            &fx.board_id,
+            &v1_name,
+            2,
+            &v2_path,
+            VersionSearchText {
+                text: "덮어쓰기시도",
+                truncated: false,
+            },
+        )
+        .await
+        .expect("second backfill on confirmed empty is no-op");
+
+    let after = store
+        .file_version_pair(&fx.board_id, &v1_name, 1, 2)
+        .await
+        .expect("pair after");
+    assert_eq!(after.to.search_text.as_deref(), Some(""));
+    assert!(!after.to.search_text_truncated);
+
+    fx.test.teardown().await;
 }

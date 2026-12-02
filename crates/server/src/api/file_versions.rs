@@ -123,9 +123,6 @@ async fn handle_get_file_version_diff(
     )>,
 ) -> ApiResult {
     require_file_reader(&ws.app, &ws.caller.user_id, &container_id).await?;
-    if ws.app.file_record(&container_id, &file_id).await?.is_none() {
-        return Err(AppError::not_found(FILE));
-    }
     let from = version_number(&from_version)?;
     let to = version_number(&to_version)?;
     let diff = ws

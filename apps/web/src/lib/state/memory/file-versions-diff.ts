@@ -10,6 +10,7 @@ import type {
 } from '../../file-viewer/versions.svelte.ts';
 
 const MAX_MEMORY_DIFF_LINES = 500;
+const MAX_MEMORY_UNPACKED_BYTES = 8 * 1024 * 1024;
 const CONTEXT_LINES = 3;
 
 interface RawEdit {
@@ -18,17 +19,54 @@ interface RawEdit {
   toIdx?: number;
 }
 
-/** Decompresses raw DEFLATE bytes via Web Streams (`DecompressionStream`). */
-async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array | undefined> {
-  if (typeof DecompressionStream === 'undefined') return undefined;
-  try {
-    const stream = new Blob([compressed as BlobPart])
-      .stream()
-      .pipeThrough(new DecompressionStream('deflate-raw'));
-    const buffer = await new Response(stream).arrayBuffer();
-    return new Uint8Array(buffer);
-  } catch {
+/**
+ * Decompresses raw DEFLATE bytes via Web Streams (`DecompressionStream`) up to
+ * `maxBytes`, aborting immediately if a ZIP bomb would exceed the cap.
+ */
+async function inflateRaw(
+  compressed: Uint8Array,
+  maxBytes: number,
+): Promise<Uint8Array | undefined> {
+  if (
+    typeof ReadableStream === 'undefined' ||
+    typeof DecompressionStream === 'undefined' ||
+    maxBytes <= 0
+  ) {
     return undefined;
+  }
+  const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    start(controller) {
+      controller.enqueue(compressed.slice());
+      controller.close();
+    },
+  });
+  const stream = source.pipeThrough(new DecompressionStream('deflate-raw'));
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (total + value.byteLength > maxBytes) {
+        await reader.cancel();
+        return undefined;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
+  } catch {
+    await reader.cancel().catch(() => undefined);
+    return undefined;
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -41,6 +79,7 @@ async function readZipEntries(
   const decoder = new TextDecoder('utf-8', { fatal: false });
   const results: { name: string; text: string }[] = [];
   let offset = 0;
+  let remainingBudget = MAX_MEMORY_UNPACKED_BYTES;
 
   while (offset + 30 <= bytes.length && view.getUint32(offset, true) === 0x04034b50) {
     const method = view.getUint16(offset + 8, true);
@@ -52,10 +91,20 @@ async function readZipEntries(
     if (dataEnd > bytes.length) break;
 
     const name = decoder.decode(bytes.subarray(offset + 30, offset + 30 + nameLen));
-    if (predicate(name)) {
+    if (predicate(name) && remainingBudget > 0) {
       const slice = bytes.subarray(dataStart, dataEnd);
-      const plain = method === 0 ? slice : method === 8 ? await inflateRaw(slice) : undefined;
-      if (plain) results.push({ name, text: decoder.decode(plain) });
+      const plain =
+        method === 0
+          ? slice.byteLength <= remainingBudget
+            ? slice
+            : undefined
+          : method === 8
+            ? await inflateRaw(slice, remainingBudget)
+            : undefined;
+      if (plain) {
+        remainingBudget -= plain.byteLength;
+        results.push({ name, text: decoder.decode(plain) });
+      }
     }
     offset = dataEnd;
   }

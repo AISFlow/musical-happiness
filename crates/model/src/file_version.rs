@@ -1,5 +1,7 @@
 //! The versions kept of a file.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 /// A version kept of a file: the bytes the file had, when they were written and by
@@ -58,7 +60,7 @@ pub enum FileVersionDiffLineKind {
 }
 
 /// One line inside a hunk of a file version diff.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileVersionDiffLine {
     /// Whether this line is unchanged context (`equal`), inserted (`added`), or deleted (`removed`).
@@ -69,6 +71,18 @@ pub struct FileVersionDiffLine {
     pub to_line: Option<u32>,
     /// Plain text of the line without its trailing newline.
     pub text: String,
+}
+
+impl fmt::Debug for FileVersionDiffLine {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FileVersionDiffLine")
+            .field("kind", &self.kind)
+            .field("from_line", &self.from_line)
+            .field("to_line", &self.to_line)
+            .field("text_bytes", &self.text.len())
+            .finish()
+    }
 }
 
 /// One contiguous region of changes with surrounding unchanged context lines.
@@ -105,4 +119,50 @@ pub struct FileVersionDiff {
     pub removed_lines: u32,
     /// Changed hunks with surrounding context; empty when `supported` is `false` or both texts match.
     pub hunks: Vec<FileVersionDiffHunk>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diff_debug_output_redacts_line_text() {
+        let secret = "CONFIDENTIAL_DIFF_LINE_MARKER_98765";
+        let line = FileVersionDiffLine {
+            kind: FileVersionDiffLineKind::Added,
+            from_line: None,
+            to_line: Some(1),
+            text: secret.to_owned(),
+        };
+        let hunk = FileVersionDiffHunk {
+            from_start: 0,
+            from_count: 0,
+            to_start: 1,
+            to_count: 1,
+            lines: vec![line.clone()],
+        };
+        let diff = FileVersionDiff {
+            from_version: 1,
+            to_version: 2,
+            supported: true,
+            truncated: false,
+            added_lines: 1,
+            removed_lines: 0,
+            hunks: vec![hunk.clone()],
+        };
+        for rendered in [
+            format!("{line:?}"),
+            format!("{hunk:?}"),
+            format!("{diff:?}"),
+        ] {
+            assert!(
+                !rendered.contains(secret),
+                "Debug output leaked line text: {rendered}"
+            );
+            assert!(
+                rendered.contains(&format!("text_bytes: {}", secret.len())),
+                "Debug output should report byte count: {rendered}"
+            );
+        }
+    }
 }

@@ -5,6 +5,8 @@
  * truncated/empty/unsupported/error states, and stale-response cancellation
  * via AbortController + generation tokens.
  */
+import { deflateRawSync } from 'node:zlib';
+
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +19,7 @@ import {
   type VersionsSource,
   type WriteRefusal,
 } from '$lib/file-viewer/versions.svelte.ts';
+import { extractMemoryDocumentText } from '$lib/state/memory/file-versions-diff.ts';
 
 const version = (number: number, more: Partial<FileVersion> = {}): FileVersion => ({
   version: number,
@@ -309,5 +312,49 @@ describe('FileVersionDiffDialog', () => {
     await vi.waitFor(() => {
       expect(screen.getByTestId('file-version-diff-empty')).toBeTruthy();
     });
+  });
+
+  it('distinguishes empty truncated diff from an exact identical-version diff', async () => {
+    const loadDiff = vi.fn(() =>
+      Promise.resolve({
+        fromVersion: 1,
+        toVersion: 2,
+        supported: true,
+        truncated: true,
+        addedLines: 0,
+        removedLines: 0,
+        hunks: [],
+      }),
+    );
+
+    render(FileVersionDiffDialog, {
+      open: true,
+      versions: SAMPLE_VERSIONS,
+      fileName: '장문계약서.docx',
+      fromVersion: 1,
+      toVersion: 2,
+      loadDiff,
+    });
+
+    const empty = await screen.findByTestId('file-version-diff-empty');
+    expect(empty.textContent).toContain('compared portion');
+    expect(empty.textContent).not.toContain('No text differences between the selected versions.');
+  });
+
+  it('aborts memory-mode ZIP decompression cleanly when an entry exceeds 8 MiB', async () => {
+    const entryName = Buffer.from('word/document.xml', 'utf8');
+    const hugePlain = Buffer.alloc(10 * 1024 * 1024, 0x41);
+    const compressed = deflateRawSync(hugePlain);
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(8, 8); // DEFLATE
+    header.writeUInt32LE(compressed.length, 18);
+    header.writeUInt32LE(hugePlain.length, 22);
+    header.writeUInt16LE(entryName.length, 26);
+    const zipBlob = new Blob([Buffer.concat([header, entryName, compressed])]);
+
+    const extracted = await extractMemoryDocumentText(zipBlob);
+    expect(extracted).toBe('');
   });
 });

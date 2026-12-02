@@ -1187,7 +1187,8 @@ CREATE TABLE file_versions (
     created_at timestamptz NOT NULL,
     created_by uuid,
     restored_from bigint,
-    search_text text NOT NULL DEFAULT '',
+    search_text text,
+    search_text_truncated boolean NOT NULL DEFAULT false,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     CONSTRAINT file_versions_pkey PRIMARY KEY (file_id, org_id, version)
 );
@@ -1214,6 +1215,8 @@ CREATE TABLE files (
     version bigint NOT NULL DEFAULT 1,
     created_by uuid,
     search_text text NOT NULL DEFAULT '',
+    search_text_extracted boolean NOT NULL DEFAULT false,
+    search_text_truncated boolean NOT NULL DEFAULT false,
     CONSTRAINT files_pkey PRIMARY KEY (id),
     CONSTRAINT files_container_id_name_key UNIQUE (container_id, name),
     CONSTRAINT files_container_org_fkey

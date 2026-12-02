@@ -14,16 +14,17 @@ use tokio::fs;
 use crate::app::App;
 use crate::app::container_copies::counted_as;
 use crate::app::doomed::Doomed;
+use crate::app::files::{StoredTextExtraction, extract_captured_upload};
 use crate::app::loose_objects::WrittenPlace;
 use crate::auth::secret::new_secret;
 use crate::error::AppError;
-use crate::file_text::{CaptureReader, extract_file_text_async};
+use crate::file_text::CaptureReader;
 use crate::metrics::{ContainerWork, CourseSource};
 
-/// Stored size and extracted plain text produced by [`StagedFiles::store`].
+/// Stored size and extracted plain text outcome produced by [`StagedFiles::store`].
 pub(super) struct StoredStagedFile {
     pub(super) size: u64,
-    pub(super) search_text: String,
+    pub(super) extraction: StoredTextExtraction,
 }
 
 /// The files an import has written so far, none of them recorded yet: each is given up
@@ -110,11 +111,8 @@ impl StagedFiles {
         self.written.push(written);
         self.bytes = self.bytes.saturating_add(size);
         self.app.check_org_storage_room(self.bytes).await?;
-        let search_text = match capture.into_captured() {
-            Some(bytes) => extract_file_text_async(bytes).await,
-            None => String::new(),
-        };
-        Ok(StoredStagedFile { size, search_text })
+        let extraction = extract_captured_upload(capture.into_captured()).await;
+        Ok(StoredStagedFile { size, extraction })
     }
 
     /// Takes back every file written: the import is given up.

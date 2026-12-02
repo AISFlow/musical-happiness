@@ -26,6 +26,7 @@ fn file_of(board_id: &str) -> FileRecord {
         version: 1,
         created_by: String::new(),
         search_text: String::new(),
+        ..FileRecord::default()
     }
 }
 

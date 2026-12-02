@@ -1120,29 +1120,25 @@ async fn assert_korean_doc_diff(
     assert_eq!(forward["addedLines"], 2, "{name}: {forward}");
     assert_eq!(forward["removedLines"], 1, "{name}: {forward}");
     let lines = forward["hunks"][0]["lines"].as_array().expect("hunk lines");
-    assert!(
-        lines
-            .iter()
-            .any(|l| l["kind"] == "removed" && l["text"] == "초판 문단입니다."),
-        "{name}: {lines:?}"
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|l| l["kind"] == "added" && l["text"] == "개정된 문단입니다."),
-        "{name}: {lines:?}"
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|l| l["kind"] == "added" && l["text"] == "새로 추가된 특약입니다."),
-        "{name}: {lines:?}"
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|l| l["kind"] == "equal" && l["text"] == "제1조 목적"),
-        "{name}: {lines:?}"
+    let sequence: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|l| {
+            (
+                l["kind"].as_str().expect("kind"),
+                l["text"].as_str().expect("text"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sequence,
+        vec![
+            ("equal", "제1조 목적"),
+            ("removed", "초판 문단입니다."),
+            ("added", "개정된 문단입니다."),
+            ("added", "새로 추가된 특약입니다."),
+            ("equal", "공통 맺음말"),
+        ],
+        "{name}: removed must precede added in exact unified diff order"
     );
 
     let reverse: Value = client.get(&format!("{base}/2/diff/1")).await.ok_json();
@@ -1317,9 +1313,23 @@ async fn diff_file_versions_lazy_backfills_empty_search_text_and_fails_open() {
         .file_version_pair(&board.id, &stored_name, 1, 2)
         .await
         .expect("pair after backfill");
-    assert!(pair.from.search_text.contains("지연 추출 1판"));
-    assert!(pair.to.search_text.contains("지연 추출 2판"));
+    assert!(
+        pair.from
+            .search_text
+            .as_deref()
+            .is_some_and(|t| t.contains("지연 추출 1판")),
+        "{pair:?}"
+    );
+    assert!(
+        pair.to
+            .search_text
+            .as_deref()
+            .is_some_and(|t| t.contains("지연 추출 2판")),
+        "{pair:?}"
+    );
 
+    // Encrypted/corrupt uploads are cached as confirmed empty `Some("")` (not `None`),
+    // preventing repeated 32 MiB object re-reads on subsequent diff requests.
     let encrypted = build_hwp(1 | (1 << 1), &[&hwp_para_text("암호화 비밀문서")]);
     let enc_id = uploaded_id(&upload(&ts.client, &board.id, "secret.hwp", &encrypted).await);
     upload_and_add_version(
@@ -1332,6 +1342,27 @@ async fn diff_file_versions_lazy_backfills_empty_search_text_and_fails_open() {
         b"corrupt-not-hwp",
     )
     .await;
+    let enc_pair = org_store
+        .file_version_pair(&board.id, &enc_id, 1, 2)
+        .await
+        .expect("encrypted pair");
+    assert_eq!(
+        enc_pair.from.search_text.as_deref(),
+        Some(""),
+        "encrypted upload recorded as extracted empty"
+    );
+    assert_eq!(
+        enc_pair.to.search_text.as_deref(),
+        Some(""),
+        "corrupt upload recorded as extracted empty"
+    );
+    // Overwrite underlying object with readable text to prove cached `""` skips storage.
+    let readable = build_simple_docx(&["절대 읽히면 안 됨"]);
+    ts.app
+        .files()
+        .write(&enc_pair.from.version.path, &mut &*readable)
+        .await
+        .expect("overwrite object");
     let enc_diff: Value = ts
         .client
         .get(&format!("{}/1/diff/2", versions_path(&board.id, &enc_id)))
@@ -1339,6 +1370,98 @@ async fn diff_file_versions_lazy_backfills_empty_search_text_and_fails_open() {
         .ok_json();
     assert_eq!(enc_diff["supported"], true);
     assert_eq!(enc_diff["hunks"].as_array().map(Vec::len), Some(0));
+
+    ts.teardown().await;
+}
+
+/// Two >128 KiB (<2,000 lines) documents sharing an identical first 128 KiB prefix but
+/// differing after 128 KiB must preserve `truncated: true` from extraction & storage.
+#[tokio::test]
+async fn diff_file_versions_preserves_truncation_past_128kib_identical_prefix() {
+    use fvoci_server::file_text::fixtures::build_simple_docx;
+
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+
+    // 200 paragraphs × ~750 bytes UTF-8 Hangul ≈ 150 KiB (> 128 KiB) while < 2,000 lines.
+    let prefix_para = "가나다라마바사아자차".repeat(25);
+    let mut v1_paras: Vec<String> = (0..200)
+        .map(|i| format!("항목{i:03} {prefix_para}"))
+        .collect();
+    let mut v2_paras = v1_paras.clone();
+    v1_paras.push("문서 말미 초판 전용 조항".to_owned());
+    v2_paras.push("문서 말미 개정 전용 조항".to_owned());
+
+    let v1_refs: Vec<&str> = v1_paras.iter().map(String::as_str).collect();
+    let v2_refs: Vec<&str> = v2_paras.iter().map(String::as_str).collect();
+    let v1_bytes = build_simple_docx(&v1_refs);
+    let v2_bytes = build_simple_docx(&v2_refs);
+
+    let file_id = uploaded_id(&upload(&ts.client, &board.id, "large.docx", &v1_bytes).await);
+    upload_and_add_version(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        &board.id,
+        &file_id,
+        1,
+        "large.docx",
+        &v2_bytes,
+    )
+    .await;
+
+    let diff: Value = ts
+        .client
+        .get(&format!("{}/1/diff/2", versions_path(&board.id, &file_id)))
+        .await
+        .ok_json();
+    assert_eq!(diff["supported"], true, "{diff}");
+    assert_eq!(
+        diff["truncated"], true,
+        "identical 128 KiB prefix with tail changes must report truncated: true: {diff}"
+    );
+    assert_eq!(diff["hunks"].as_array().map(Vec::len), Some(0), "{diff}");
+
+    ts.teardown().await;
+}
+
+/// Saturating the diff concurrency semaphore applies 503 backpressure instead of unbounded work.
+#[tokio::test]
+async fn diff_file_versions_enforces_concurrency_semaphore_backpressure() {
+    use fvoci_server::file_text::fixtures::build_simple_docx;
+
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let v1 = build_simple_docx(&["세마포어 초판"]);
+    let v2 = build_simple_docx(&["세마포어 개정판"]);
+    let file_id = uploaded_id(&upload(&ts.client, &board.id, "busy.docx", &v1).await);
+    upload_and_add_version(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        &board.id,
+        &file_id,
+        1,
+        "busy.docx",
+        &v2,
+    )
+    .await;
+    let path = format!("{}/1/diff/2", versions_path(&board.id, &file_id));
+
+    let sem = ts.app.file_version_diff_permits();
+    let all = u32::try_from(sem.available_permits()).expect("permits");
+    let held = sem.acquire_many_owned(all).await.expect("acquire all");
+    ts.client
+        .get(&path)
+        .await
+        .check_status(StatusCode::SERVICE_UNAVAILABLE);
+    drop(held);
+
+    let ok: Value = ts.client.get(&path).await.ok_json();
+    assert_eq!(ok["addedLines"], 1);
+    assert_eq!(ok["removedLines"], 1);
 
     ts.teardown().await;
 }

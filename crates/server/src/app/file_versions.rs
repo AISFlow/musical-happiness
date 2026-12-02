@@ -2,22 +2,31 @@
 //! board's readers are given them and as its editors write a new one: from an uploaded
 //! file, or by going back to an older one.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use fvoci_model::{ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD};
 use fvoci_model::{BlockPatch, BlockType, FileVersion, FileVersionDiff, JsonMap};
 use fvoci_store::{
     BlockFilter, FileVersionText, KeptFileVersion, RestoredCopy, UnusableUpload, VersionAdded,
-    VersionRestored,
+    VersionRestored, VersionSearchText,
 };
 use serde_json::Value;
 
 use super::App;
 use super::blocks::ChangeNotification;
-use super::files::FILE;
+use super::files::{FILE, StoredTextExtraction};
 use crate::error::{AppError, OrMissing, Reason};
-use crate::file_text::{compute_line_diff, is_text_diffable_extension};
+use crate::file_text::{ExtractedText, compute_line_diff, is_text_diffable_extension};
 
 /// What a request misses that asks for a version a file has not, or has no more.
 const VERSION: &str = "version";
+
+/// Maximum concurrent file-version diff and lazy extraction runs per server process.
+pub(super) const MAX_CONCURRENT_FILE_VERSION_DIFFS: usize = 4;
+
+/// Maximum time a diff request waits for a concurrency permit before returning 503.
+const DIFF_SEMAPHORE_WAIT: Duration = Duration::from_secs(3);
 
 impl App {
     /// The versions kept of a file of a board, the newest first.
@@ -57,17 +66,25 @@ impl App {
             .ok_or_else(|| AppError::not_found(VERSION))
     }
 
+    /// Exposes the file-version diff concurrency semaphore for integration tests.
+    #[cfg(feature = "test-util")]
+    pub fn file_version_diff_permits(&self) -> Arc<tokio::sync::Semaphore> {
+        Arc::clone(&self.inner.file_version_diffs)
+    }
+
     /// Computes a bounded line-by-line plain-text diff between two kept versions of a file.
     ///
     /// For supported document formats (`.hwp`, `.hwpx`, `.docx`, `.doc`), if a requested
-    /// version has no cached `search_text`, its stored object is lazily extracted within
-    /// parser bounds and best-effort backfilled to the store. Unsupported binary files
-    /// return `supported: false` with empty hunks without reading object storage.
+    /// version has `NULL` `search_text`, its stored object is lazily extracted within
+    /// parser bounds and best-effort backfilled to the store (caching confirmed empty,
+    /// encrypted, or corrupt documents as `""` so they are never re-read). Concurrency is
+    /// bounded by a server-wide semaphore so burst requests cannot exhaust memory or CPU.
     ///
     /// # Errors
     ///
     /// Returns a not-found error if the container has no such file or either version is
-    /// missing (or no longer kept), and a server error if the store or diff worker fails.
+    /// missing (or no longer kept), 503 if too many diffs are already running, and a
+    /// server error if the store or diff worker fails.
     pub async fn diff_file_versions(
         &self,
         container_id: &str,
@@ -81,8 +98,16 @@ impl App {
             .await
             .or_missing(VERSION)?;
         let supported = is_text_diffable_extension(&pair.extension)
-            || !pair.from.search_text.is_empty()
-            || !pair.to.search_text.is_empty();
+            || pair
+                .from
+                .search_text
+                .as_deref()
+                .is_some_and(|t| !t.is_empty())
+            || pair
+                .to
+                .search_text
+                .as_deref()
+                .is_some_and(|t| !t.is_empty());
         if !supported {
             return Ok(FileVersionDiff {
                 from_version,
@@ -105,57 +130,83 @@ impl App {
                 hunks: Vec::new(),
             });
         }
-        let from_text = self
+        let permit = tokio::time::timeout(
+            DIFF_SEMAPHORE_WAIT,
+            Arc::clone(&self.inner.file_version_diffs).acquire_owned(),
+        )
+        .await
+        .map_err(|_| {
+            AppError::service_unavailable(
+                "too many file version diffs are running; try again later",
+            )
+        })?
+        .map_err(|_| AppError::service_unavailable("file version diff service is unavailable"))?;
+        let from_resolved = self
             .resolve_version_text(container_id, file_id, pair.from)
             .await;
-        let to_text = self
+        let to_resolved = self
             .resolve_version_text(container_id, file_id, pair.to)
             .await;
-        let summary = tokio::task::spawn_blocking(move || compute_line_diff(&from_text, &to_text))
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, container_id, file_id, "file version diff worker failed");
-                AppError::internal("file version diff failed")
-            })?;
+        let source_truncated = from_resolved.truncated || to_resolved.truncated;
+        let from_text = from_resolved.text;
+        let to_text = to_resolved.text;
+        let summary = tokio::task::spawn_blocking(move || {
+            let result = compute_line_diff(&from_text, &to_text);
+            drop(permit);
+            result
+        })
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, container_id, file_id, "file version diff worker failed");
+            AppError::internal("file version diff failed")
+        })?;
         Ok(FileVersionDiff {
             from_version,
             to_version,
             supported: true,
-            truncated: summary.truncated,
+            truncated: summary.truncated || source_truncated,
             added_lines: summary.added_lines,
             removed_lines: summary.removed_lines,
             hunks: summary.hunks,
         })
     }
 
-    /// Returns cached `search_text` for `entry`, lazily extracting from object storage and
-    /// best-effort backfilling the database when empty.
+    /// Returns cached `search_text` and truncation state for `entry`, lazily extracting
+    /// from object storage and best-effort backfilling only when `search_text` is `None`.
     async fn resolve_version_text(
         &self,
         container_id: &str,
         file_id: &str,
         entry: FileVersionText,
-    ) -> String {
-        if !entry.search_text.is_empty() {
-            return entry.search_text;
+    ) -> ExtractedText {
+        if let Some(text) = entry.search_text {
+            return ExtractedText {
+                text,
+                truncated: entry.search_text_truncated,
+            };
         }
         let Ok(size) = u64::try_from(entry.version.size) else {
-            return String::new();
+            return ExtractedText::EMPTY;
         };
-        let extracted = self
+        let StoredTextExtraction::Completed(extracted) = self
             .extract_stored_file_text(&entry.version.path, size)
-            .await;
-        if !extracted.is_empty()
-            && let Err(error) = self
-                .store()
-                .backfill_file_version_search_text(
-                    container_id,
-                    file_id,
-                    entry.version.version,
-                    &entry.version.path,
-                    &extracted,
-                )
-                .await
+            .await
+        else {
+            return ExtractedText::EMPTY;
+        };
+        if let Err(error) = self
+            .store()
+            .backfill_file_version_search_text(
+                container_id,
+                file_id,
+                entry.version.version,
+                &entry.version.path,
+                VersionSearchText {
+                    text: &extracted.text,
+                    truncated: extracted.truncated,
+                },
+            )
+            .await
         {
             tracing::warn!(
                 %error,
@@ -307,12 +358,19 @@ impl App {
             .await?
             .copy_from(&source.path, size)
             .await?;
-        let search_text = self.extract_stored_file_text(written.path(), size).await;
+        let extracted = self.extract_stored_file_text(written.path(), size).await;
+        let search_text = match &extracted {
+            StoredTextExtraction::Completed(found) => Some(VersionSearchText {
+                text: &found.text,
+                truncated: found.truncated,
+            }),
+            StoredTextExtraction::TransientFailure => None,
+        };
         let copy = RestoredCopy {
             from: version,
             path: written.path(),
             by: user_id,
-            search_text: &search_text,
+            search_text,
         };
         let restored = self
             .store()

@@ -576,6 +576,7 @@
   "file_version_diff_failed": "Could not load version differences.",
   "file_version_diff_unsupported": "Plain-text comparison is not supported for this file format.",
   "file_version_diff_empty": "No text differences between the selected versions.",
+  "file_version_diff_empty_truncated": "No text differences were found in the compared portion, but the rest of the document was omitted because of its size.",
   "file_version_diff_truncated": "Only part of the comparison is shown because the document or diff exceeded safety limits.",
   "file_version_diff_summary": "+{added} added, -{removed} removed",
   "file_version_diff_added_label": "Added line",
