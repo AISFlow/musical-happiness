@@ -60,7 +60,14 @@ export type Route =
       readonly meetingId?: string;
     }
   | { readonly kind: 'learningToday'; readonly workspaceId: string }
-  | { readonly kind: 'reviewsToday'; readonly workspaceId: string };
+  | { readonly kind: 'reviewsToday'; readonly workspaceId: string }
+  /** A file of a board, wiki, course or diary open in the document studio, over the whole window. */
+  | {
+      readonly kind: 'studio';
+      readonly workspaceId: string;
+      readonly containerId: string;
+      readonly fileId: string;
+    };
 
 /**
  * Shorthand accepted by `settled`, `routePath`, and `Router` navigation methods
@@ -95,6 +102,9 @@ export interface RouteFields {
   readonly invitation?: string | undefined;
   readonly readToken?: string | undefined;
   readonly shared?: boolean | undefined;
+  /** With `fileId`, the container of a file open in the document studio. */
+  readonly containerId?: string | undefined;
+  readonly fileId?: string | undefined;
 }
 
 export type RouteTarget = Route | RouteFields;
@@ -123,6 +133,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'course':
     case 'learningToday':
     case 'reviewsToday':
+    case 'studio':
       return route.workspaceId;
     default:
       return undefined;
@@ -255,6 +266,16 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (section === 'learning' && boardId === 'today' && viewId === undefined) {
     return { kind: 'learningToday', workspaceId };
   }
+  // `/w/{workspace}/containers/{container}/files/{file}/studio`: seven segments, the last in `rest`.
+  if (section === 'containers') {
+    return boardId !== undefined &&
+      viewId === 'files' &&
+      cardId !== undefined &&
+      rest.length === 1 &&
+      rest[0] === 'studio'
+      ? { kind: 'studio', workspaceId, containerId: boardId, fileId: cardId }
+      : { kind: 'unknown' };
+  }
   if (
     section === 'learning' &&
     boardId === 'reviews' &&
@@ -310,6 +331,9 @@ export function settled(target: RouteTarget): Route {
   }
   const workspaceId = route.workspaceId || undefined;
   if (!workspaceId) return NOWHERE;
+  if (route.containerId && route.fileId) {
+    return { kind: 'studio', workspaceId, containerId: route.containerId, fileId: route.fileId };
+  }
   if (route.wikiId) {
     const pageId = route.pageId || undefined;
     return { kind: 'wiki', workspaceId, wikiId: route.wikiId, ...(pageId ? { pageId } : {}) };
@@ -423,6 +447,13 @@ export function routePath(target: RouteTarget, basePath: string): string {
       );
     case 'learningToday':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/learning/today`, basePath);
+    case 'studio': {
+      const [containerId, fileId] = encodeParts([next.containerId, next.fileId]);
+      return buildUrl(
+        `/w/${encodeURIComponent(next.workspaceId)}/containers/${containerId}/files/${fileId}/studio`,
+        basePath,
+      );
+    }
     case 'board': {
       const rest = encodeParts([next.boardId, next.viewId, next.cardId]);
       return buildUrl(

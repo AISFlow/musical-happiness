@@ -10,6 +10,7 @@ import type {
   FileVersionDiff,
   FileVersions,
   HeldFileLease,
+  ListedFile,
 } from '../state/file-versions.ts';
 
 import type { Schemas } from './convert.ts';
@@ -37,6 +38,10 @@ export class ServerFileVersions implements FileVersions {
   constructor(ask: Ask, bytes: AskBytes) {
     this.#ask = ask;
     this.#bytes = bytes;
+  }
+
+  listFiles(containerId: string): Promise<ListedFile[]> {
+    return this.#ask<Schemas['ListedFile'][]>('/containers/{containerId}/files', { containerId });
   }
 
   list(containerId: string, fileId: string): Promise<FileVersion[]> {
