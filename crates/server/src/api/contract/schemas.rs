@@ -199,6 +199,11 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("ApiTokenScope", Members::AsWritten),
     ("ApiTokenWorkspace", Members::All),
     ("IssuedApiToken", Members::All),
+    (
+        "CalendarFeedStatus",
+        Members::AllBut(&["createdAt", "lastUsedAt"]),
+    ),
+    ("IssuedCalendarFeed", Members::All),
     ("OrgMember", Members::All),
     ("OrgWorkspace", Members::AllBut(&["deletedAt"])),
     ("OrgAiSettingsView", Members::All),

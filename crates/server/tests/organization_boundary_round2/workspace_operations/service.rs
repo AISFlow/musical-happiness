@@ -113,6 +113,32 @@ async fn time_entries(case: &mut Case) {
         .await;
 }
 
+/// The founder mints a personal calendar feed, reads its status and RFC 5545 `.ics`
+/// response without a session (which must name nothing of the other organization), and
+/// revokes the feed.
+async fn calendar_feed(case: &mut Case, server: &TestServer) {
+    let issued = case.run("createCalendarFeed", &[], json!({})).await.value();
+    let https_url = issued["httpsUrl"].as_str().expect("httpsUrl");
+    let token = https_url
+        .rsplit_once("/calendar/")
+        .and_then(|(_, tail)| tail.strip_suffix(".ics"))
+        .expect("calendar feed token in httpsUrl");
+    let status = case.run("getCalendarFeed", &[], json!({})).await.value();
+    assert_eq!(status["active"], true, "calendar feed is active: {status}");
+    let ics = server
+        .anonymous()
+        .get(&format!("/calendar/{token}.ics"))
+        .await;
+    assert_eq!(ics.status.as_u16(), 200, "{}", ics.text());
+    assert!(
+        ics.text().starts_with("BEGIN:VCALENDAR\r\n"),
+        "valid RFC 5545 header: {}",
+        ics.text()
+    );
+    case.record("getCalendarFeedIcs", &ics);
+    case.run("deleteCalendarFeed", &[], json!({})).await;
+}
+
 async fn exam_publication(case: &mut Case, server: &TestServer) {
     let course = case
         .run(
@@ -204,6 +230,7 @@ pub(super) async fn exercise(
     notifications(case, server).await;
     exam_publication(case, server).await;
     time_entries(case).await;
+    calendar_feed(case, server).await;
     shared::exercise(case).await;
     shared::exercise_wiki(case).await;
     shared::exercise_course(case).await;

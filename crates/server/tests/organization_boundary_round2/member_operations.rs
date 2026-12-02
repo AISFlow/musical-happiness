@@ -61,7 +61,7 @@ struct Named {
 /// too, for what the sweep names: one board and one card for every operation. Any
 /// other 404 fails the test, as an answer of the second organization equal to a
 /// wrong first one would hide a lookup in another organization.
-const NOT_THERE_FOR_A_MEMBER: [&str; 55] = [
+const NOT_THERE_FOR_A_MEMBER: [&str; 56] = [
     // No workspace of an organization has a diary: a diary is of a user's own space.
     "getDiaries",
     "createDiary",
@@ -105,6 +105,7 @@ const NOT_THERE_FOR_A_MEMBER: [&str; 55] = [
     "testOrgAi",
     // A token the member never made.
     "revokeApiToken",
+    "getCalendarFeedIcs",
     // A link the member did not make, and the empty body of the sweep.
     "acceptInvitation",
     "revokeInvitation",
@@ -189,6 +190,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUpload"
         | "deleteCategory"
         | "deleteTimeEntry"
+        | "deleteCalendarFeed"
         | "removeWorkspaceMember"
         | "removeMember" => 1,
         _ => 0,
@@ -262,6 +264,7 @@ impl Named {
             // A token never made: taking it back is the member's answer as its owner's or
             // an administrator's.
             .replace("{tokenId}", "a-token-never-made")
+            .replace("{token}", "a-token-never-made")
     }
 
     fn body(&self, operation: &str) -> Value {

@@ -722,6 +722,17 @@ CREATE POLICY org_wall ON body_versions USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+CREATE TABLE calendar_feed_tokens (
+    user_id uuid NOT NULL,
+    token_hash text NOT NULL,
+    created_at timestamptz NOT NULL,
+    last_used_at timestamptz,
+    CONSTRAINT calendar_feed_tokens_pkey PRIMARY KEY (user_id),
+    CONSTRAINT calendar_feed_tokens_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX calendar_feed_tokens_token_hash_key ON calendar_feed_tokens (token_hash);
+
 CREATE TABLE card_assignees (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     container_id uuid NOT NULL,

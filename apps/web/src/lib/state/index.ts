@@ -281,6 +281,7 @@ export type {
   NewApiToken,
   OrgApiTokens,
 } from './api-tokens.ts';
+export type { CalendarFeed, CalendarFeedStatus, IssuedCalendarFeed } from './calendar-feed.ts';
 export { newCardDraft } from './card-drafts.ts';
 export { whileHere } from './here.ts';
 export { administers, isGuest, peopleOf, providePeople, type PeopleAccess } from './people.ts';

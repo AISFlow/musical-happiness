@@ -5,6 +5,7 @@ import type { LegalLinks, LegalPolicy } from '../logic/legal-links.ts';
 
 import type { ApiTokens } from './api-tokens.ts';
 import type { User } from './backend-model.ts';
+import type { CalendarFeed } from './calendar-feed.ts';
 import type { PersonalDataPackage, ReconsentRequest } from './compliance-types.ts';
 import type { EmailChange } from './email-change.ts';
 import type { OrgKind } from './workspace-types.ts';
@@ -269,4 +270,6 @@ export interface Account {
   readonly emailChange: EmailChange;
   /** The personal API tokens the reader gives agents. */
   readonly apiTokens: ApiTokens;
+  /** The reader's subscribable `.ics` calendar feed. */
+  readonly calendarFeed: CalendarFeed;
 }

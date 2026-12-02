@@ -15,6 +15,7 @@ import {
   type User,
 } from '../state/backend.ts';
 import type { ApiTokens } from '../state/api-tokens.ts';
+import type { CalendarFeed } from '../state/calendar-feed.ts';
 import type { CardActivity } from '../state/activity-types.ts';
 import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
@@ -25,6 +26,7 @@ import type { References } from '../state/references.ts';
 import { AccountRequests } from './account-requests.ts';
 import { ServerApiTokens } from './api-tokens.ts';
 import { ServerBodyVersions } from './body-versions.ts';
+import { ServerCalendarFeed } from './calendar-feed.ts';
 import { ServerCardActivity } from './card-activity.ts';
 import { containerOf, userOf, type Schemas } from './convert.ts';
 import { ServerCourses } from './courses.ts';
@@ -85,6 +87,7 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly references: References;
   readonly emailChange: EmailChange;
   readonly apiTokens: ApiTokens;
+  readonly calendarFeed: CalendarFeed;
   /** What the reader was told, of every workspace. */
   readonly notifications: ServerNotifications;
   /** What the reader watches, the cards, pages and units they are told of. */
@@ -114,6 +117,7 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     this.people = new ServerPeople(http);
     this.emailChange = new ServerEmailChange(http);
     this.apiTokens = new ServerApiTokens(http);
+    this.calendarFeed = new ServerCalendarFeed(http);
     this.notifications = new ServerNotifications(http);
     this.time = new ServerTime(http);
     this.assistant = new ServerAssistant(http);

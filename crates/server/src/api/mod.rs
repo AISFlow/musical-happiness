@@ -14,6 +14,7 @@ mod auth;
 mod board_ops;
 mod body;
 mod body_versions;
+mod calendar_feed;
 mod card_activity;
 mod card_comments;
 mod card_markdown;
@@ -149,6 +150,7 @@ fn routes() -> Routes {
         .merge(account_deletion::routes())
         .merge(operator::routes())
         .merge(api_tokens::routes())
+        .merge(calendar_feed::routes())
         .merge(archive::routes())
         .merge(auth::routes())
         .merge(containers::routes())
@@ -222,7 +224,7 @@ fn routes() -> Routes {
         json,
         unauthenticated,
         uploads,
-        shared: shared::routes(),
+        shared: shared::routes().merge(calendar_feed::feed_routes()),
     }
 }
 

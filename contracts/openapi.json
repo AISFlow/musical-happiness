@@ -1156,6 +1156,35 @@
         ],
         "type": "object"
       },
+      "CalendarFeedStatus": {
+        "description": "Status of the signed-in user's personal `.ics` calendar subscription feed.\n\nNever contains the plaintext subscription token or subscription URL: those are shown\nonce when the link is created or rotated.",
+        "properties": {
+          "active": {
+            "description": "Whether an active calendar subscription token exists for the account.",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "description": "When the current token was created, in milliseconds since the Unix epoch; absent\nwhen `active` is `false`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lastUsedAt": {
+            "description": "When a calendar client last fetched the feed with this token, in milliseconds\nsince the Unix epoch; absent if never fetched or inactive.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "active"
+        ],
+        "type": "object"
+      },
       "Card": {
         "description": "A card: a titled group of properties with a body on a board.",
         "properties": {
@@ -4409,6 +4438,35 @@
         "required": [
           "apiToken",
           "token"
+        ],
+        "type": "object"
+      },
+      "IssuedCalendarFeed": {
+        "description": "Newly issued (or rotated) personal `.ics` calendar subscription feed.\n\n`httpsUrl` and `webcalUrl` embed the plaintext secret token and are returned once;\nthe server stores only its SHA-256 hex digest.",
+        "properties": {
+          "active": {
+            "description": "Always `true` for a newly issued calendar subscription feed.",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "description": "When this token was created, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "httpsUrl": {
+            "description": "Full HTTP(S) subscription URL (`https://.../api/v1/calendar/{token}.ics` or\n`http://...` on plain-HTTP servers).",
+            "type": "string"
+          },
+          "webcalUrl": {
+            "description": "Full `webcal://` subscription URL for Apple Calendar on macOS and iOS.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "active",
+          "createdAt",
+          "httpsUrl",
+          "webcalUrl"
         ],
         "type": "object"
       },
@@ -11762,6 +11820,52 @@
         ]
       }
     },
+    "/api/v1/calendar/{token}.ics": {
+      "get": {
+        "description": "Authenticates by the secret token in the path (without reading any session cookie) and\nreturns an RFC 5545 `VCALENDAR` containing up to 500 upcoming and recent assigned due\ncards, readable course meetings and exams, and pending personal spaced-repetition unit\nreviews from shared workspaces. Personal spaces, personal diaries, diary entries, and\nSSO-walled organizations are never included. Invalid, revoked, or rotated tokens\nuniformly answer `404 Not Found`.",
+        "operationId": "getCalendarFeedIcs",
+        "parameters": [
+          {
+            "description": "The secret subscription token issued by `createCalendarFeed`.",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/calendar; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "RFC 5545 iCalendar feed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Live personal RFC 5545 `.ics` calendar feed",
+        "tags": [
+          "users"
+        ]
+      }
+    },
     "/api/v1/client-config": {
       "get": {
         "description": "The part of the server's configuration a client needs before anybody is signed in.",
@@ -15811,6 +15915,91 @@
         "summary": "Take back a personal API token",
         "tags": [
           "api-tokens"
+        ]
+      }
+    },
+    "/api/v1/users/me/calendar-feed": {
+      "delete": {
+        "description": "Immediately deletes the active subscription token. Any subsequent requests to the old\n`.ics` URL answer `404 Not Found`.",
+        "operationId": "deleteCalendarFeed",
+        "responses": {
+          "204": {
+            "description": "The calendar subscription link was revoked."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Revoke the signed-in user's personal calendar feed link",
+        "tags": [
+          "users"
+        ]
+      },
+      "get": {
+        "description": "Returns whether a calendar subscription token is active along with its `createdAt` and\n`lastUsedAt` timestamps. Never returns the plaintext token or subscription URL.",
+        "operationId": "getCalendarFeed",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarFeedStatus"
+                }
+              }
+            },
+            "description": "Calendar subscription status."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Status of the signed-in user's personal calendar feed",
+        "tags": [
+          "users"
+        ]
+      },
+      "post": {
+        "description": "Generates a fresh 256-bit secret token, immediately invalidating any previously issued\ncalendar subscription URL, and returns the `https://` and `webcal://` subscription\nURLs once. Only the SHA-256 hex digest is stored on the server.",
+        "operationId": "createCalendarFeed",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedCalendarFeed"
+                }
+              }
+            },
+            "description": "The newly issued calendar subscription URLs, shown once."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Create or rotate the signed-in user's personal calendar feed link",
+        "tags": [
+          "users"
         ]
       }
     },

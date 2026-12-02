@@ -326,6 +326,14 @@ CREATE TABLE body_versions (
     PRIMARY KEY (block_id, version)
 ) STRICT;
 
+CREATE TABLE calendar_feed_tokens (
+    user_id TEXT NOT NULL PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER
+) STRICT;
+CREATE UNIQUE INDEX calendar_feed_tokens_token_hash_key ON calendar_feed_tokens (token_hash);
+
 CREATE TABLE card_assignees (
     org_id TEXT NOT NULL DEFAULT '',
     container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
