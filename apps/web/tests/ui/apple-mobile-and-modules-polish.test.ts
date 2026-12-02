@@ -330,6 +330,35 @@ describe('the hub of today, with more than it lists or a space it cannot open', 
     expect(screen.getByTestId('today-tab-count-reviews').textContent).toBe('3');
   });
 
+  it('counts a unit completed inside the Learning tab off its badge', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const wsId = made.world.workspace.id;
+    const course = await made.backend.course.createCourse(wsId, {
+      title: 'Algorithms',
+      visibility: 'private',
+    });
+    const today = (await made.backend.accountToday()).today;
+    for (const title of ['Sorting', 'Graphs']) {
+      const unit = await made.backend.course.createUnit(course.id, { kind: 'unit', title });
+      await made.backend.course.putUnitSchedule(course.id, unit.id, { plannedDate: today });
+    }
+    history.replaceState(null, '', `/w/${wsId}/learning/today`);
+    const router = new Router('');
+
+    render(TodayHubPage, { workspace: made.workspace, router });
+    const [first] = await screen.findAllByTestId('learning-item-complete');
+    await waitFor(() => {
+      expect(screen.getByTestId('today-tab-count-learning').textContent).toBe('2');
+    });
+    if (!first) throw new Error('nothing to complete');
+    await fireEvent.click(first);
+    await waitFor(() => {
+      expect(screen.getByTestId('today-tab-count-learning').textContent).toBe('1');
+      expect(screen.getByTestId('today-tab-count-all').textContent).toBe('1');
+    });
+  });
+
   it('does not welcome a reader whose own space is closed to the session, though nothing is due', async () => {
     const made = setup();
     closeOwnSpace(made.world, made.backend.userId, 'a long password');
