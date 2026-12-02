@@ -1,0 +1,318 @@
+/**
+ * Mobile viewport (`390x844`, iPhone) layout sweep across all seven primary
+ * screens: Today, Board, Wiki, Course, Diary, Org, and `/admin` (PIPA operator
+ * console). Verifies zero horizontal overflow (`scrollWidth <= innerWidth`) and
+ * that key interactive controls remain visible, within the viewport width, and
+ * unobstructed.
+ */
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+import { openDiary } from './diary.support.ts';
+import { openApp, showSidebar, sidebar, topBar } from './shell.support.ts';
+import { goInside, newWiki, pageBody, wikiScreen } from './wiki.support.ts';
+
+test.describe.configure({ timeout: 90_000 });
+test.use({ viewport: { width: 390, height: 844 } });
+
+test.beforeEach(({ page: _page }, testInfo) => {
+  test.skip(
+    testInfo.project.name !== 'mobile',
+    '390x844 sweep runs on the mobile project (Chromium and WebKit)',
+  );
+});
+
+interface OverflowSnapshot {
+  innerWidth: number;
+  docScrollWidth: number;
+  bodyScrollWidth: number;
+  offenders: string[];
+}
+
+/** Measures document horizontal overflow and names any element extending past `limitWidth`. */
+async function measureOverflow(page: Page, limitWidth: number): Promise<OverflowSnapshot> {
+  return page.evaluate((limit) => {
+    const innerWidth = window.innerWidth;
+    const offenders: string[] = [];
+    for (const el of document.querySelectorAll('*')) {
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      // Ignore children safely clipped inside an overflow-scrolling/hidden ancestor.
+      let clipped = false;
+      let parent = el.parentElement;
+      while (parent) {
+        const overflowX = getComputedStyle(parent).overflowX;
+        if (
+          overflowX === 'hidden' ||
+          overflowX === 'clip' ||
+          overflowX === 'auto' ||
+          overflowX === 'scroll'
+        ) {
+          clipped = true;
+          break;
+        }
+        parent = parent.parentElement;
+      }
+      if (!clipped && rect.right > limit + 1) {
+        const id = el.getAttribute('data-testid') ?? (el.id || el.tagName.toLowerCase());
+        offenders.push(`${id}(right=${Math.round(rect.right)}>${limit})`);
+        if (offenders.length >= 8) break;
+      }
+    }
+    return {
+      innerWidth,
+      docScrollWidth: document.documentElement.scrollWidth,
+      bodyScrollWidth: document.body.scrollWidth,
+      offenders,
+    };
+  }, limitWidth);
+}
+
+/** Asserts zero horizontal overflow and that each key control is visible, in-bounds, and unobstructed. */
+async function assertScreenFits(
+  page: Page,
+  screenName: string,
+  controls: { name: string; locator: Locator }[],
+): Promise<void> {
+  const viewportWidth = page.viewportSize()?.width ?? 390;
+  const snapshot = await measureOverflow(page, viewportWidth);
+  expect(
+    snapshot.innerWidth,
+    `${screenName}: window.innerWidth (${snapshot.innerWidth}) > viewportWidth (${viewportWidth}); offenders=${snapshot.offenders.join(', ')}`,
+  ).toBeLessThanOrEqual(viewportWidth);
+  expect(
+    snapshot.docScrollWidth,
+    `${screenName}: documentElement.scrollWidth (${snapshot.docScrollWidth}) > viewportWidth (${viewportWidth}); offenders=${snapshot.offenders.join(', ')}`,
+  ).toBeLessThanOrEqual(viewportWidth);
+  expect(
+    snapshot.bodyScrollWidth,
+    `${screenName}: body.scrollWidth (${snapshot.bodyScrollWidth}) > viewportWidth (${viewportWidth})`,
+  ).toBeLessThanOrEqual(viewportWidth);
+
+  for (const { name, locator } of controls) {
+    await expect(locator, `${screenName}: ${name} visible`).toBeVisible();
+    await locator.scrollIntoViewIfNeeded();
+    const box = await locator.boundingBox();
+    expect(box, `${screenName}: ${name} has boundingBox`).not.toBeNull();
+    if (!box) continue;
+    expect(box.width, `${screenName}: ${name} width > 0`).toBeGreaterThan(0);
+    expect(box.height, `${screenName}: ${name} height > 0`).toBeGreaterThan(0);
+    expect(box.x, `${screenName}: ${name} not clipped on left`).toBeGreaterThanOrEqual(-0.5);
+    expect(
+      box.x + box.width,
+      `${screenName}: ${name} right (${Math.round(box.x + box.width)}) fits within ${viewportWidth}px`,
+    ).toBeLessThanOrEqual(viewportWidth + 0.5);
+
+    const obstructed = await locator.evaluate((el, limit) => {
+      const rect = el.getBoundingClientRect();
+      const cx = Math.min(limit - 1, Math.max(0, rect.left + rect.width / 2));
+      const cy = Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
+      const hit = document.elementFromPoint(cx, cy);
+      if (!hit) return 'elementFromPoint returned null';
+      if (hit === el || el.contains(hit) || hit.contains(el)) return '';
+      return `covered by ${hit.tagName.toLowerCase()}[data-testid="${hit.getAttribute('data-testid') ?? ''}"]`;
+    }, viewportWidth);
+    expect(obstructed, `${screenName}: ${name} not obstructed`).toBe('');
+  }
+}
+
+/** Opens the mobile board view switcher sheet and navigates to the named view. */
+async function switchBoardView(page: Page, viewName: string): Promise<void> {
+  const viewsButton = page.getByTestId('view-header').locator('[data-tool="views"]');
+  await expect(viewsButton).toBeVisible();
+  await viewsButton.click();
+  const sheet = page.getByRole('dialog', { name: 'Views' });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole('menuitem', { name: viewName, exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(viewsButton).toHaveText(viewName);
+}
+
+test('Today screen fits 390x844 with zero horizontal overflow', async ({ page }) => {
+  await openApp(page);
+  await showSidebar(page);
+  await sidebar(page).getByTestId('open-today-hub').click();
+  await expect(page.getByTestId('today-hub-page')).toBeVisible();
+
+  await assertScreenFits(page, 'Today', [
+    { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'today-hub-tabs', locator: page.getByTestId('today-hub-tabs') },
+  ]);
+});
+
+test('Board screen fits 390x844 across views with zero horizontal overflow', async ({ page }) => {
+  await openApp(page);
+  await expect(page.getByTestId('board-page')).toBeVisible();
+  const viewsButton = page.getByTestId('view-header').locator('[data-tool="views"]');
+
+  await assertScreenFits(page, 'Board (default view)', [
+    { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'views-switcher', locator: viewsButton },
+    { name: 'board-page', locator: page.getByTestId('board-page') },
+  ]);
+
+  // Switch explicitly to the seeded board's kanban view via the mobile view switcher.
+  await switchBoardView(page, 'Status board');
+  await expect(page.getByTestId('kanban')).toBeVisible();
+  await assertScreenFits(page, 'Board (kanban view)', [
+    { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'views-switcher', locator: viewsButton },
+    { name: 'new-card', locator: page.getByTestId('new-card') },
+    { name: 'kanban', locator: page.getByTestId('kanban') },
+  ]);
+
+  // Switch explicitly to the seeded board's table view via the mobile view switcher.
+  await switchBoardView(page, 'Task table');
+  await expect(page.getByTestId('table')).toBeVisible();
+  await assertScreenFits(page, 'Board (table view)', [
+    { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'views-switcher', locator: viewsButton },
+    { name: 'new-card', locator: page.getByTestId('new-card') },
+    { name: 'table', locator: page.getByTestId('table') },
+  ]);
+});
+
+test('Wiki screen fits 390x844 with zero horizontal overflow', async ({ page }) => {
+  await openApp(page);
+  await newWiki(page, 'Mobile layout wiki');
+  await expect(wikiScreen(page)).toBeVisible();
+
+  // Empty wiki state fits 390px before the first page is created.
+  await assertScreenFits(page, 'Wiki (empty)', [
+    { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'open-page-tree', locator: page.getByTestId('open-page-tree') },
+    { name: 'wiki-first-page', locator: page.getByTestId('wiki-first-page') },
+  ]);
+
+  // Create the first page and verify the page editor fits 390px as well.
+  await page.getByTestId('wiki-first-page').click();
+  await expect(pageBody(page)).toBeVisible();
+  await assertScreenFits(page, 'Wiki (page editor)', [
+    { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'open-page-tree', locator: page.getByTestId('open-page-tree') },
+    { name: 'page-title', locator: page.getByTestId('page-title') },
+    { name: 'page-body', locator: pageBody(page) },
+  ]);
+});
+
+test('Course screen fits 390x844 with zero horizontal overflow', async ({ page }) => {
+  await openApp(page);
+  await showSidebar(page);
+  await sidebar(page).getByTestId('add-board').click();
+  const picker = page.getByTestId('template-picker');
+  await expect(picker).toBeVisible();
+  await picker.getByTestId('new-title').fill('Mobile layout course');
+  await picker.getByTestId('new-course').click();
+  await expect(page.getByTestId('course-screen')).toBeVisible();
+
+  await assertScreenFits(page, 'Course', [
+    { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'open-unit-tree', locator: page.getByTestId('open-unit-tree') },
+  ]);
+});
+
+test('Diary screen fits 390x844 with zero horizontal overflow', async ({ page }) => {
+  await openDiary(page);
+
+  await assertScreenFits(page, 'Diary', [
+    { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'diary-page', locator: page.getByTestId('diary-page') },
+  ]);
+});
+
+test('Org administration screen fits 390x844 with zero horizontal overflow', async ({ page }) => {
+  await openApp(page, '/?org=1');
+  await showSidebar(page);
+  const orgLink = sidebar(page).getByTestId('open-organization');
+  await expect(orgLink).toBeVisible();
+  const href = await orgLink.getAttribute('href');
+  expect(href).toMatch(/^\/org\//);
+  // Navigate via SPA router so the in-memory `?org=1` stub stays mounted.
+  await goInside(page, href ?? '');
+  await expect(page.getByTestId('org-page')).toBeVisible();
+  await expect(page.getByTestId('org-workspaces')).toBeVisible();
+
+  await assertScreenFits(page, 'Org (overview)', [
+    { name: 'org-back', locator: page.getByTestId('org-back') },
+    { name: 'new-workspace-name', locator: page.getByTestId('new-workspace-name') },
+    { name: 'sso-set-up', locator: page.getByTestId('sso-set-up') },
+    { name: 'org-name', locator: page.getByTestId('org-name') },
+    { name: 'org-name-save', locator: page.getByTestId('org-name-save') },
+    { name: 'org-api-tokens', locator: page.getByTestId('org-api-tokens') },
+  ]);
+
+  // Expand the SSO configuration form and verify every field fits within 390px.
+  await page.getByTestId('sso-set-up').click();
+  await expect(page.getByTestId('sso-issuer')).toBeVisible();
+  await assertScreenFits(page, 'Org (SSO form expanded)', [
+    { name: 'sso-issuer', locator: page.getByTestId('sso-issuer') },
+    { name: 'sso-client', locator: page.getByTestId('sso-client') },
+    { name: 'sso-save', locator: page.getByTestId('sso-save') },
+  ]);
+});
+
+test('PIPA operator console (/admin) fits 390x844 across all 4 tabs with zero horizontal overflow', async ({
+  page,
+}) => {
+  await openApp(page);
+  await showSidebar(page);
+  await sidebar(page).getByTestId('open-operator-admin').click();
+  await expect(page.getByTestId('operator-admin-page')).toBeVisible();
+
+  // Locked step-up gate fits 390px.
+  await assertScreenFits(page, '/admin (step-up gate)', [
+    { name: 'step-up-password', locator: page.getByTestId('operator-step-up-password') },
+    { name: 'step-up-submit', locator: page.getByTestId('operator-step-up-submit') },
+  ]);
+
+  await page.getByTestId('operator-step-up-password').fill('operator-pass-1234');
+  await page.getByTestId('operator-step-up-submit').click();
+  await expect(page.getByTestId('operator-overview-tab')).toBeVisible();
+
+  // Tab 1: Overview
+  await assertScreenFits(page, '/admin (Overview)', [
+    { name: 'tab-overview', locator: page.getByTestId('operator-tab-overview') },
+    { name: 'metric-active-users', locator: page.getByTestId('metric-active-users') },
+    { name: 'inspect-submit', locator: page.getByTestId('operator-inspect-submit') },
+    { name: 'policies-submit', locator: page.getByTestId('operator-policies-submit') },
+  ]);
+
+  // Tab 2: Subjects (including rendered subject card and action controls)
+  await page.getByTestId('operator-tab-subjects').click();
+  await expect(page.getByTestId('operator-subjects-tab')).toBeVisible();
+  await page.getByTestId('operator-search-query').fill('minjun');
+  await page.getByTestId('operator-search-reason').fill('Mobile layout sweep check');
+  await page.getByTestId('operator-search-submit').click();
+  await expect(page.getByTestId('operator-subject-card')).toBeVisible();
+
+  await assertScreenFits(page, '/admin (Subjects)', [
+    { name: 'search-submit', locator: page.getByTestId('operator-search-submit') },
+    { name: 'subject-card', locator: page.getByTestId('operator-subject-card') },
+    { name: 'action-export', locator: page.getByTestId('operator-action-export') },
+  ]);
+
+  // Tab 3: Registers (Audit & Privilege logs)
+  await page.getByTestId('operator-tab-registers').click();
+  await expect(page.getByTestId('operator-registers-tab')).toBeVisible();
+  await assertScreenFits(page, '/admin (Registers)', [
+    { name: 'tab-registers', locator: page.getByTestId('operator-tab-registers') },
+    { name: 'registers-tab', locator: page.getByTestId('operator-registers-tab') },
+  ]);
+
+  // Tab 4: Destructions
+  await page.getByTestId('operator-tab-destructions').click();
+  await expect(page.getByTestId('operator-destructions-tab')).toBeVisible();
+  await assertScreenFits(page, '/admin (Destructions)', [
+    { name: 'tab-destructions', locator: page.getByTestId('operator-tab-destructions') },
+    { name: 'destructions-tab', locator: page.getByTestId('operator-destructions-tab') },
+  ]);
+});
