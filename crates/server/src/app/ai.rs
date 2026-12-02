@@ -13,14 +13,14 @@
 use std::time::Duration;
 
 use fvoci_model::{
-    AiAssistRequest, AiAssistResult, AiKeySource, AiStatus, AiTestOutcome, AiUsage, Block,
-    BlockType, OrgAiSettingsChange, OrgAiSettingsView, OrgAiTestRequest, OrgAiTestResult, OrgKind,
-    ai_key_hint,
+    AI_MAX_ATTACHMENTS_BYTES, AiAction, AiAssistRequest, AiAssistResult, AiKeySource, AiStatus,
+    AiTestOutcome, AiUsage, Block, BlockType, OrgAiSettingsChange, OrgAiSettingsView,
+    OrgAiTestRequest, OrgAiTestResult, OrgKind, RefusalReason, Refusals, ai_key_hint,
 };
 use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};
 
 use super::App;
-use crate::ai::{Answering, Ask, CUT_SHORT, Failure, Finished, Piece};
+use crate::ai::{Answering, Ask, Attachment, CUT_SHORT, Failure, Finished, Piece};
 use crate::config::ai::ApiKey;
 use crate::error::{AppError, OrMissing as _, Reason};
 use crate::permissions::ContainerPermission;
@@ -334,8 +334,9 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 400 for a request that is refused, 404 for a block that is not there for
-    /// the user, 403 for one they may not read, the errors of the settings
+    /// Returns 400 for a request that is refused (including `quiz` on a block that is not
+    /// a course unit, or `improve` on a body past the context limit), 404 for a block that
+    /// is not there for the user, 403 for one they may not read, the errors of the settings
     /// ([`App::ai_status`] says which make it unavailable), 429 (`ai_rate_limited`)
     /// past the limits, and 503 (`ai_unavailable`) or 409 (`ai_refused`) for a request
     /// the provider did not take.
@@ -347,12 +348,41 @@ impl App {
     ) -> Result<Assisting, AppError> {
         request.validate()?;
         let block = self.ai_block(user_id, request).await?;
+        if request.action == AiAction::Quiz && block.block_type != BlockType::Unit {
+            let mut refused = Refusals::new();
+            refused.refuse(
+                "action",
+                RefusalReason::Invalid,
+                "quiz is only available for course units",
+            );
+            return Err(refused.into());
+        }
         let (key, model) = self.ai_key_and_model(kind).await?;
         let text = block.body.as_ref().map_or_default(fvoci_model::Body::text);
+        let stored_attachments = if request.include_attachments {
+            self.store()
+                .block_attachment_texts(
+                    &block.container_id,
+                    &block.id,
+                    self.reach.kinds,
+                    AI_MAX_ATTACHMENTS_BYTES + 1,
+                )
+                .await?
+        } else {
+            Vec::new()
+        };
+        let attachments: Vec<Attachment<'_>> = stored_attachments
+            .iter()
+            .map(|item| Attachment {
+                name: &item.original_name,
+                text: &item.search_text,
+            })
+            .collect();
         let prompt = Ask {
             action: request.action,
             title: &block.title,
             text: &text,
+            attachments: &attachments,
             request: request.prompt.as_deref(),
             language: request.language.as_deref(),
         }
@@ -365,7 +395,14 @@ impl App {
             .ask(&key, &model, &prompt)
             .await
             .map_err(|failure| ai_failure(&failure))?;
-        tracing::debug!(user_id, block_id = %block.id, action = ?request.action, "AiAssist");
+        tracing::debug!(
+            user_id,
+            block_id = %block.id,
+            action = ?request.action,
+            include_attachments = request.include_attachments,
+            attachment_count = attachments.len(),
+            "AiAssist"
+        );
         Ok(Assisting {
             answering,
             model,

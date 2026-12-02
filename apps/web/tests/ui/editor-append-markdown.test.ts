@@ -5,10 +5,15 @@
  */
 import { Editor } from '@tiptap/core';
 import { afterEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
 
 import { appendMarkdown } from '$lib/editor/append-markdown.ts';
+import { BODY_FIELD } from '$lib/editor/body-editor.ts';
+import { BodyTidy } from '$lib/editor/body-tidy.ts';
+import { CheckedCollaboration } from '$lib/editor/content-check.ts';
 import { bodyExtensions } from '$lib/editor/extensions.ts';
-import { toStoredDoc, type DocNode } from '$lib/editor/schema.ts';
+import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
+import { normalizeQuizMarkdown } from '$lib/features/ai/quiz-markdown.ts';
 
 const editors: Editor[] = [];
 
@@ -78,5 +83,82 @@ describe('a suggestion put at the end of a body', () => {
     expect(editor.commands.undo()).toBe(true);
     expect(editor.getText()).not.toContain('AI 체크리스트');
     expect(editor.getText()).toBe('회의 메모');
+  });
+
+  it('appends normalized self-check quiz details blocks with single-step undo across collaborative Yjs peers', () => {
+    const docA = new Y.Doc();
+    const docB = new Y.Doc();
+    const sync = (): void => {
+      Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
+      Y.applyUpdate(docA, Y.encodeStateAsUpdate(docB));
+    };
+
+    const makeCollab = (doc: Y.Doc): Editor => {
+      const made = new Editor({
+        element: document.createElement('div'),
+        extensions: [
+          CheckedCollaboration.configure({ document: doc, field: BODY_FIELD }),
+          BodyTidy.configure({}),
+          ...bodyExtensions({ history: false }),
+        ],
+        editable: true,
+      });
+      editors.push(made);
+      return made;
+    };
+
+    const editorA = makeCollab(docA);
+    const editorB = makeCollab(docB);
+    editorA.commands.setContent({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: '단원 본문' }] }],
+    });
+    sync();
+
+    const quizMarkdown = normalizeQuizMarkdown(
+      [
+        '```markdown',
+        '<details><summary>Q1. 소유권 규칙은?</summary>값마다 소유자가 하나입니다.</details>',
+        '<details>',
+        '<summary>Q2. 빌림 규칙은?</summary>',
+        '불변 참조와 가변 참조는 동시에 쓸 수 없습니다.',
+        '</details>',
+        '<details>',
+        '<summary>Q3. 코드 예시</summary>',
+        '```rust',
+        'let x = String::from("<details>");',
+        '```',
+        '</details>',
+        '```',
+      ].join('\n'),
+    );
+
+    expect(appendMarkdown(editorA, quizMarkdown)).toBe(true);
+    sync();
+
+    const storedA = toStoredDoc(editorA.getJSON() as DocNode);
+    const storedB = toStoredDoc(editorB.getJSON() as DocNode);
+    expect(validateDoc(storedA)).toEqual([]);
+    expect(storedB).toEqual(storedA);
+    expect(blocks(editorA)).toEqual(['paragraph', 'details', 'details', 'details']);
+
+    const detailsNodes = (storedA.content ?? []).filter((node) => node.type === 'details');
+    expect(detailsNodes).toHaveLength(3);
+    expect(detailsNodes[0]?.content?.[0]?.type).toBe('detailsSummary');
+    expect(detailsNodes[0]?.content?.[0]?.content?.[0]?.text).toBe('Q1. 소유권 규칙은?');
+    expect(detailsNodes[0]?.content?.[1]?.type).toBe('detailsContent');
+    expect(detailsNodes[0]?.content?.[1]?.content?.[0]?.type).toBe('paragraph');
+    expect(detailsNodes[0]?.content?.[1]?.content?.[0]?.content?.[0]?.text).toBe(
+      '값마다 소유자가 하나입니다.',
+    );
+    expect(detailsNodes[2]?.content?.[1]?.content?.[0]?.type).toBe('codeBlock');
+
+    // A single Cmd+Z / undo removes all three quiz details blocks in one Yjs undo step.
+    expect(editorA.commands.undo()).toBe(true);
+    sync();
+    expect(blocks(editorA)).toEqual(['paragraph']);
+    expect(blocks(editorB)).toEqual(['paragraph']);
+    expect(editorA.getText()).toBe('단원 본문');
+    expect(editorB.getText()).toBe('단원 본문');
   });
 });

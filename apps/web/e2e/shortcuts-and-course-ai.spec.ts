@@ -169,6 +169,35 @@ test.describe('course unit AI assist and diary isolation', () => {
     await expect(body).not.toContainText('Borrow Checker 핵심 정리');
     await expect(body).toContainText('Original unit notes');
 
+    // Generate a self-check quiz on the course unit and insert collapsible `details` blocks.
+    await page.getByTestId('ai-assist').click();
+    await expect(panel).toBeVisible();
+    const attachmentsToggle = panel.getByTestId('ai-assist-include-attachments');
+    await expect(attachmentsToggle).toHaveAttribute('aria-checked', 'true');
+    await panel.getByTestId('ai-assist-quiz').click();
+    await expect(panel.getByTestId('ai-assist-result')).toContainText('Q1. Borrow Checker');
+    await panel.getByTestId('ai-assist-insert').click();
+    await expect(panel.getByRole('status')).toContainText('Added to the end of the body.');
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
+
+    const quizToggles = page.getByTestId('unit-body').locator('[data-details]');
+    await expect(quizToggles).toHaveCount(3);
+    await expect(quizToggles.first().locator('[data-details-summary]')).toContainText(
+      'Q1. Borrow Checker',
+    );
+    const firstChevron = quizToggles.first().locator('button.doc-details-button');
+    await expect(firstChevron).toHaveAttribute('aria-expanded', 'false');
+    await firstChevron.click();
+    await expect(firstChevron).toHaveAttribute('aria-expanded', 'true');
+    await expect(quizToggles.first().locator('[data-details-content]')).toBeVisible();
+
+    // Single Mod+Z removes all three quiz details blocks while keeping original notes.
+    await body.locator('p').first().click();
+    await page.keyboard.press(await primaryKey(page, 'z'));
+    await expect(quizToggles).toHaveCount(0);
+    await expect(body).toContainText('Original unit notes');
+
     // Switch to personal space ("My space") and open Diary -> AI assist must NEVER appear.
     await switchTo(page, 'My space');
     await showSidebar(page);

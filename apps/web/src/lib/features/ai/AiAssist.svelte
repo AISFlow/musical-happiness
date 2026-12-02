@@ -31,9 +31,11 @@
   } from '$lib/state/assistant.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Popover from '$lib/ui/popover/index.js';
+  import { Switch } from '$lib/ui/switch/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import { assistProblem } from './ai-problem.ts';
+  import { normalizeQuizMarkdown } from './quiz-markdown.ts';
 
   interface Props {
     assistant: Assistant;
@@ -49,12 +51,19 @@
 
   const uid = $props.id();
   const actions = $derived<AiAction[]>(
-    canEdit ? ['summarize', 'improve', 'checklist'] : ['summarize'],
+    target.kind === 'unit'
+      ? canEdit
+        ? ['summarize', 'improve', 'checklist', 'quiz']
+        : ['summarize', 'quiz']
+      : canEdit
+        ? ['summarize', 'improve', 'checklist']
+        : ['summarize'],
   );
   const LABELS: Record<AiAction, () => string> = {
     summarize: m.ai_assist_summarize,
     improve: m.ai_assist_improve,
     checklist: m.ai_assist_checklist,
+    quiz: m.ai_assist_quiz,
   };
 
   class AvailabilityView {
@@ -120,6 +129,7 @@
   }
 
   let prompt = $state('');
+  let includeAttachments = $state(true);
   /** What has come of the answer so far. */
   let text = $state('');
   let suggestion = $state.raw<AiSuggestion>();
@@ -159,7 +169,7 @@
     try {
       const answer = await assistant.suggest(
         workspaceId,
-        { target, action, prompt },
+        { target, action, prompt, includeAttachments },
         (piece: string) => {
           if (asking === control) text += piece;
         },
@@ -195,7 +205,9 @@
     notice = '';
     problem = '';
     try {
-      const inserted = await insert(suggestion.result);
+      const content =
+        answered === 'quiz' ? normalizeQuizMarkdown(suggestion.result) : suggestion.result;
+      const inserted = await insert(content);
       if (generation !== askGeneration) return;
       if (inserted) notice = m.ai_assist_inserted();
       else problem = m.ai_assist_insert_failed();
@@ -265,6 +277,17 @@
           disabled={asking !== undefined}
           class="min-h-12"
           data-testid="ai-assist-prompt"
+        />
+      </label>
+      <label class="flex min-h-8 items-center gap-3 text-sm roomy:min-h-touch">
+        <span class="min-w-0 flex-1">{m.ai_assist_include_attachments()}</span>
+        <Switch
+          checked={includeAttachments}
+          disabled={asking !== undefined}
+          data-testid="ai-assist-include-attachments"
+          onCheckedChange={(on: boolean) => {
+            includeAttachments = on;
+          }}
         />
       </label>
       <div class="flex flex-wrap gap-2">
