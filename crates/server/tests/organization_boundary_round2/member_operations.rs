@@ -799,6 +799,7 @@ const MEMBER_READ_OPERATIONS: &[&str] = &[
     "resolveReferences",
     "getReferencesTo",
     "searchReferences",
+    "getWorkspaceGraph",
     "getMyMemberships",
     "getMyOrganizations",
     "getActiveTimeEntry",

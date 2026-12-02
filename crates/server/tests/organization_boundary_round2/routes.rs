@@ -258,6 +258,7 @@ pub(super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/references/resolve", "resolveReferences"),
     ("GET", "/references/search?q=secret", "searchReferences"),
     ("GET", "/references/to/{blockId}", "getReferencesTo"),
+    ("GET", "/graph", "getWorkspaceGraph"),
     ("PUT", "/guest-invitations", "setGuestInvitations"),
     ("GET", "/invitations", "getInvitations"),
     ("POST", "/invitations", "createInvitation"),
@@ -917,6 +918,11 @@ pub(super) async fn compare_workspace_routes(
             // those the guest is on, none here; and what no reference names is nothing.
             hidden.status == StatusCode::OK
                 && answer(&hidden).1 == json!([])
+                && absent.status == StatusCode::NOT_FOUND
+        } else if *operation == "getWorkspaceGraph" && asker == Asker::Guest {
+            // The graph of what the guest reads here: nothing.
+            hidden.status == StatusCode::OK
+                && answer(&hidden).1 == json!({"nodes": [], "edges": [], "truncated": false})
                 && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "getCategories" && asker == Asker::Guest {
             // The guest's own sidebar: the default category, with no board here.

@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::block::{Block, BlockFields, BlockType, CONTENT_ORDER_FIELD};
 use crate::id::new_id;
 use crate::relation::{RELATION_LIMIT, RelationProperties, relation_link_card};
+use crate::view_canvas::CANVAS_POSITIONS_FIELD;
 
 /// What becomes of an identifier in a card relation value that names no card among the
 /// blocks whose identifiers are renewed ([`renew_block_ids`]).
@@ -206,6 +207,16 @@ fn rewrite_block_non_relation_ids<S: BuildHasher>(
     }
     if let Some(template_id) = block.fields.default_template_id_mut() {
         renamed_or_same(template_id);
+    }
+    // A canvas view places the cards by their identifiers: a copy places its own cards
+    // where the cards it copied stood.
+    if let Some(Value::Object(positions)) = block.fields.get_mut(CANVAS_POSITIONS_FIELD)
+        && positions.keys().any(|card| renamed.contains_key(card))
+    {
+        *positions = std::mem::take(positions)
+            .into_iter()
+            .map(|(card, point)| (renamed.get(&card).cloned().unwrap_or(card), point))
+            .collect();
     }
     if let Some(body) = block.body.as_mut() {
         body.rename_links(|id| renamed.get(id).cloned());

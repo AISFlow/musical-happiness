@@ -451,6 +451,8 @@ async fn compare_what_is_found(
     let paths = [
         format!("/w/{workspace}/boards/search?q={SECRET}"),
         format!("/w/{workspace}/references/search?q={SECRET}"),
+        format!("/w/{workspace}/graph"),
+        format!("/w/{workspace}/graph?containerId={}", space.board.id),
         format!("/w/{workspace}/boards"),
         format!("/w/{workspace}/wikis"),
         format!("/w/{workspace}/diaries"),

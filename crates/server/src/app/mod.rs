@@ -124,6 +124,7 @@ mod unit_reviews;
 mod uploads;
 mod users;
 mod webhooks;
+mod workspace_graph;
 mod workspace_members;
 mod workspaces;
 
@@ -190,6 +191,7 @@ pub use uploads::{
     PARTS_IN_MEMORY, PartDigest, UPLOAD_LIFETIME_MILLIS,
 };
 pub use users::sanitize;
+pub use workspace_graph::GraphAsked;
 pub use workspaces::Entered;
 
 use std::sync::Arc;
