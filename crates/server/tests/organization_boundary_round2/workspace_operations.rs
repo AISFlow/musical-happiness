@@ -207,6 +207,11 @@ impl Case {
         let body = serde_json::from_slice(&response.body).unwrap_or_else(|_| {
             if response.body.starts_with(b"PK") {
                 json!("<archive>")
+            } else if response.body.starts_with(b"BEGIN:VCALENDAR\r\n") {
+                json!({
+                    "calendar": true,
+                    "events": response.text().matches("BEGIN:VEVENT\r\n").count(),
+                })
             } else {
                 json!(response.text())
             }
@@ -511,6 +516,8 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
                         | "etag"
                         | "authorizationUrl"
                         | "redirectUri"
+                        | "httpsUrl"
+                        | "webcalUrl"
                 ) =>
         {
             json!("<generated>")
