@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -36,6 +37,10 @@ pub struct S3Files {
     /// `multipart_complete`, `multipart_abort`), kept populated even when [`Self`] sits
     /// inside `FileBackend::Faulty` whose outer wrapper measures non-multipart calls.
     multipart_metrics: Metrics,
+    /// Monotonically incremented whenever a real S3 storage or transport error occurs
+    /// (excluding `NotFound` and `InvalidPath`), invalidating any cached S3 readiness
+    /// `Ok` state immediately.
+    failure_epoch: Arc<AtomicU64>,
 }
 
 impl S3Files {
@@ -99,7 +104,27 @@ impl S3Files {
             prefix: config.key_prefix.trim_matches('/').to_owned(),
             metrics: Metrics::none(),
             multipart_metrics: Metrics::none(),
+            failure_epoch: Arc::new(AtomicU64::new(0)),
         })
+    }
+
+    /// Current failure epoch, incremented on every real storage or transport error.
+    pub(crate) fn failure_epoch(&self) -> u64 {
+        self.failure_epoch.load(Ordering::Acquire)
+    }
+
+    /// Records a real S3 storage or transport failure, bumping [`Self::failure_epoch`].
+    pub(crate) fn note_failure(&self) {
+        self.failure_epoch.fetch_add(1, Ordering::Release);
+    }
+
+    /// Records a failure if `result` is a real storage or transport error.
+    fn record_result<T>(&self, result: &Result<T, StorageError>) {
+        if let Err(error) = result
+            && super::is_storage_failure(error)
+        {
+            self.note_failure();
+        }
     }
 
     /// The same backend, measuring its operations into `metrics`.
@@ -223,9 +248,16 @@ impl S3Files {
             .get_opts(&self.key(path)?, options)
             .await
             .map_err(|error| convert(error, path))?;
+        let failure_epoch = Arc::clone(&self.failure_epoch);
         Ok(result
             .into_stream()
-            .map_err(StorageError::ObjectStore)
+            .map_err(move |error| {
+                let error = StorageError::ObjectStore(error);
+                if super::is_storage_failure(&error) {
+                    failure_epoch.fetch_add(1, Ordering::Release);
+                }
+                error
+            })
             .boxed())
     }
 
@@ -250,10 +282,14 @@ impl S3Files {
         let strip = prefix
             .as_ref()
             .map_or_else(String::new, |prefix| format!("{}/", prefix.as_ref()));
+        let failure_epoch = Arc::clone(&self.failure_epoch);
         self.store
             .list(prefix.as_ref())
             .map(move |meta| {
-                let meta = meta.map_err(StorageError::ObjectStore)?;
+                let meta = meta.map_err(|error| {
+                    failure_epoch.fetch_add(1, Ordering::Release);
+                    StorageError::ObjectStore(error)
+                })?;
                 let key = meta.location.as_ref();
                 Ok(StoredObject {
                     path: key.strip_prefix(&strip).unwrap_or(key).to_owned(),
@@ -282,13 +318,16 @@ impl S3Files {
     /// Returns [`StorageError::InvalidPath`] for a path that is no place of the
     /// storage, or the object store's error.
     pub async fn create_multipart(&self, path: &str) -> Result<String, StorageError> {
-        self.measure(FilesOperation::MultipartCreate, async {
-            self.multipart
-                .create_multipart(&self.key(path)?)
-                .await
-                .map_err(StorageError::ObjectStore)
-        })
-        .await
+        let result = self
+            .measure(FilesOperation::MultipartCreate, async {
+                self.multipart
+                    .create_multipart(&self.key(path)?)
+                    .await
+                    .map_err(StorageError::ObjectStore)
+            })
+            .await;
+        self.record_result(&result);
+        result
     }
 
     /// Sends part `index` (from 0) of the upload, made of `chunks` in order, replacing
@@ -306,20 +345,23 @@ impl S3Files {
         index: usize,
         chunks: Vec<Bytes>,
     ) -> Result<String, StorageError> {
-        self.measure(FilesOperation::MultipartPart, async {
-            let part = self
-                .multipart
-                .put_part(
-                    &self.key(path)?,
-                    &upload_id.to_owned(),
-                    index,
-                    chunks.into_iter().collect::<PutPayload>(),
-                )
-                .await
-                .map_err(StorageError::ObjectStore)?;
-            Ok(part.content_id)
-        })
-        .await
+        let result = self
+            .measure(FilesOperation::MultipartPart, async {
+                let part = self
+                    .multipart
+                    .put_part(
+                        &self.key(path)?,
+                        &upload_id.to_owned(),
+                        index,
+                        chunks.into_iter().collect::<PutPayload>(),
+                    )
+                    .await
+                    .map_err(StorageError::ObjectStore)?;
+                Ok(part.content_id)
+            })
+            .await;
+        self.record_result(&result);
+        result
     }
 
     /// Completes the upload from its parts, whose identifiers are given in order, and
@@ -339,14 +381,17 @@ impl S3Files {
             .into_iter()
             .map(|content_id| PartId { content_id })
             .collect();
-        self.measure(FilesOperation::MultipartComplete, async {
-            self.multipart
-                .complete_multipart(&self.key(path)?, &upload_id.to_owned(), parts)
-                .await
-                .map(|_| ())
-                .map_err(StorageError::ObjectStore)
-        })
-        .await
+        let result = self
+            .measure(FilesOperation::MultipartComplete, async {
+                self.multipart
+                    .complete_multipart(&self.key(path)?, &upload_id.to_owned(), parts)
+                    .await
+                    .map(|_| ())
+                    .map_err(StorageError::ObjectStore)
+            })
+            .await;
+        self.record_result(&result);
+        result
     }
 
     /// Throws the upload away with the parts sent. One that is gone is left gone.
@@ -356,17 +401,20 @@ impl S3Files {
     /// Returns [`StorageError::InvalidPath`] for a path that is no place of the
     /// storage, or the object store's error.
     pub async fn abort_multipart(&self, path: &str, upload_id: &str) -> Result<(), StorageError> {
-        self.measure(FilesOperation::MultipartAbort, async {
-            match self
-                .multipart
-                .abort_multipart(&self.key(path)?, &upload_id.to_owned())
-                .await
-            {
-                Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
-                Err(error) => Err(StorageError::ObjectStore(error)),
-            }
-        })
-        .await
+        let result = self
+            .measure(FilesOperation::MultipartAbort, async {
+                match self
+                    .multipart
+                    .abort_multipart(&self.key(path)?, &upload_id.to_owned())
+                    .await
+                {
+                    Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
+                    Err(error) => Err(StorageError::ObjectStore(error)),
+                }
+            })
+            .await;
+        self.record_result(&result);
+        result
     }
 }
 

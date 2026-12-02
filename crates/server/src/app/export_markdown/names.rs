@@ -7,6 +7,8 @@
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
+use unicode_normalization::UnicodeNormalization as _;
+
 /// How many characters a name keeps of a title, its number or extension aside.
 const NAME_CHARS: usize = 80;
 
@@ -46,7 +48,7 @@ fn is_format(character: char) -> bool {
 /// drops them), and it is cut to [`NAME_CHARS`].
 pub(super) fn name_of(title: &str, fallback: &str) -> String {
     let cleaned: String = title
-        .chars()
+        .nfc()
         // A separator of lines parts words, as a line break does.
         .map(|character| match character {
             '\u{2028}' | '\u{2029}' => ' ',
@@ -188,6 +190,18 @@ mod tests {
         assert_eq!(name_of("one\u{2028}two\u{2029}", "untitled"), "one two");
         assert_eq!(name_of("", "untitled"), "untitled");
         assert_eq!(name_of(&"가".repeat(200), "x").chars().count(), NAME_CHARS);
+        let nfd = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}";
+        assert_eq!(
+            name_of(nfd, "untitled"),
+            "회의록",
+            "NFD title normalizes to NFC"
+        );
+        let nfd_50 = "\u{1100}\u{1161}\u{11A8}".repeat(50);
+        assert_eq!(
+            name_of(&nfd_50, "untitled"),
+            "각".repeat(50),
+            "NFC normalization runs before NAME_CHARS truncation"
+        );
     }
 
     #[test]

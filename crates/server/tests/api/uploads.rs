@@ -1426,3 +1426,195 @@ async fn with_s3_parts_sent_at_once_are_all_taken() {
     assert!(download.body == data, "the file is the parts in order");
     assert!(!parts_dir(&ts, &upload_id).exists(), "the parts are gone");
 }
+
+/// Multipart uploads normalize macOS NFD Korean filenames (including 100-syllable Korean
+/// names that exceed 255 code points in NFD) to NFC before length checks and persist NFC
+/// in both `uploads.name` and `files.original_name`.
+#[tokio::test]
+async fn multipart_upload_normalizes_nfd_and_100_char_korean_names() {
+    let ts = server().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let user_id = ts.client.me().await.id;
+    let decomposed = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}.hwp";
+    let composed = "회의록.hwp";
+    let long_decomposed = format!("{}.hwp", "\u{1100}\u{1161}\u{11A8}".repeat(100));
+    let long_composed = format!("{}.hwp", "각".repeat(100));
+    assert!(
+        long_decomposed.chars().count() > 255,
+        "100-syllable Korean NFD exceeds 255 code points"
+    );
+
+    for (raw_name, expected_nfc) in [
+        (decomposed, composed),
+        (long_decomposed.as_str(), long_composed.as_str()),
+    ] {
+        let upload_id = opened(&ts.client, &board.id, raw_name, 5).await;
+        let stored_upload = ts
+            .app
+            .store()
+            .get_upload(&upload_id, &user_id, 0)
+            .await
+            .expect("upload row exists");
+        assert_eq!(
+            stored_upload.name, expected_nfc,
+            "uploads.name persisted in NFC"
+        );
+        put_part(&ts.client, &upload_id, 1, b"hello")
+            .await
+            .check_no_content();
+        let completed = ts
+            .client
+            .post_empty(&format!("{TEST_WS}/uploads/{upload_id}/complete"))
+            .await;
+        completed.check_created();
+        let file_id = completed.value()["fileId"]
+            .as_str()
+            .expect("fileId returned")
+            .to_owned();
+        let record = ts
+            .app
+            .store()
+            .get_file_record(&board.id, &file_id)
+            .await
+            .expect("file record exists");
+        assert_eq!(
+            record.name, expected_nfc,
+            "files.original_name persisted in NFC"
+        );
+    }
+    ts.teardown().await;
+}
+
+/// On S3 multipart completion, non-document files (`.mp4`, `.zip`) issue `0 GET` calls,
+/// document files (`.hwpx`) issue a single full `GET` (no `0..8` range peek) and extract
+/// searchable text, and downloads (`200`, `206`, `304`, `416`) issue `0 HEAD` calls
+/// (`304` and `416` issue `0 HEAD / 0 GET`).
+#[tokio::test]
+async fn s3_multipart_skips_get_for_non_docs_and_single_gets_docs() {
+    let s3 = crate::fake_s3::FakeS3::start().await;
+    let ts = Setup::native()
+        .metrics_at("127.0.0.1:0")
+        .s3(s3.config())
+        .configure(|config| {
+            config.upload_part_bytes = 5 * 1024 * 1024;
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+
+    // 1. Non-document `.mp4` and `.zip` (even with ZIP magic header) -> 0 S3 GETs.
+    let before_nondoc = s3.counts();
+    for (name, bytes) in [
+        ("movie.mp4", b"0123456789abcdef".as_slice()),
+        ("bundle.zip", b"PK\x03\x04not-a-document-payload".as_slice()),
+    ] {
+        let up = opened(&ts.client, &board.id, name, bytes.len()).await;
+        put_part(&ts.client, &up, 1, bytes).await.check_no_content();
+        ts.client
+            .post_empty(&format!("{TEST_WS}/uploads/{up}/complete"))
+            .await
+            .check_created();
+    }
+    assert_eq!(
+        s3.counts().gets,
+        before_nondoc.gets,
+        "non-document multipart completion must issue 0 S3 GETs"
+    );
+
+    // 2. Document `.hwpx` -> exactly 1 S3 GET (no 0..8 range peek) and text extracted.
+    let hwpx = fvoci_server::file_text::fixtures::build_simple_hwpx(&["멀티파트단일겟키워드"]);
+    let before_doc = s3.counts();
+    let doc_up = opened(&ts.client, &board.id, "보고서.hwpx", hwpx.len()).await;
+    put_part(&ts.client, &doc_up, 1, &hwpx)
+        .await
+        .check_no_content();
+    let doc_done = ts
+        .client
+        .post_empty(&format!("{TEST_WS}/uploads/{doc_up}/complete"))
+        .await;
+    doc_done.check_created();
+    let doc_id = doc_done.value()["fileId"]
+        .as_str()
+        .expect("fileId")
+        .to_owned();
+    assert_eq!(
+        s3.counts().gets,
+        before_doc.gets + 1,
+        "document multipart completion must issue exactly 1 S3 GET"
+    );
+    let rec = ts
+        .app
+        .store()
+        .get_file_record(&board.id, &doc_id)
+        .await
+        .expect("doc record");
+    assert!(
+        rec.search_text.contains("멀티파트단일겟키워드"),
+        "single-GET extraction captured document text: {:?}",
+        rec.search_text
+    );
+
+    // 3. Downloads on S3: 200, 206, 304 (0 HEAD / 0 GET), 416 (0 HEAD / 0 GET).
+    assert_s3_download_call_counts(&ts, &s3, &board.id, &doc_id).await;
+    ts.teardown().await;
+}
+
+async fn assert_s3_download_call_counts(
+    ts: &crate::common::TestServer,
+    s3: &crate::fake_s3::FakeS3,
+    board_id: &str,
+    doc_id: &str,
+) {
+    let dl_url = format!("{TEST_WS}/containers/{board_id}/files/{doc_id}");
+    let before_dl = s3.counts();
+    let full = ts.client.get(&dl_url).await;
+    full.check_ok();
+    let etag = full.header("etag");
+    let partial = Client::send(
+        ts.client
+            .request(Method::GET, &dl_url)
+            .header("Range", "bytes=0-3"),
+    )
+    .await;
+    partial.check_status(StatusCode::PARTIAL_CONTENT);
+    let after_206 = s3.counts();
+    assert_eq!(after_206.heads, 0, "S3 downloads must issue 0 HEAD");
+    assert_eq!(after_206.gets, before_dl.gets + 2, "200 + 206 = 2 GETs");
+
+    Client::send(
+        ts.client
+            .request(Method::GET, &dl_url)
+            .header("If-None-Match", &etag),
+    )
+    .await
+    .check_status(StatusCode::NOT_MODIFIED);
+    Client::send(
+        ts.client
+            .request(Method::GET, &dl_url)
+            .header("Range", "bytes=999999-1000000"),
+    )
+    .await
+    .check_status(StatusCode::RANGE_NOT_SATISFIABLE);
+
+    let after_zero = s3.counts();
+    assert_eq!(after_zero.heads, 0, "S3 304/416 must issue 0 HEAD");
+    assert_eq!(
+        after_zero.gets, after_206.gets,
+        "S3 304/416 must issue 0 GET"
+    );
+
+    let scraped = crate::metrics::scrape(ts).await;
+    let s3_heads = crate::metrics::sample(
+        &scraped,
+        "fvoci_files_operation_duration_seconds_count",
+        &[("backend", "s3"), ("operation", "head")],
+    )
+    .unwrap_or_default();
+    assert_eq!(s3_heads, 0.0, "Prometheus s3 head count == 0: {scraped}");
+}

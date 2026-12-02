@@ -456,3 +456,54 @@ fn cfb_validates_minifat_count_and_reads_large_v3_stream_above_two_mib() {
     );
     assert_eq!(extract_file_text(&large_doc), marker);
 }
+
+#[test]
+fn text_collector_normalizes_nfd_korean_to_nfc_within_limit() {
+    let nfd = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8} \u{110E}\u{1169}\u{110B}\u{1161}\u{11AB}";
+    let mut out = TextCollector::new();
+    out.push_str(nfd);
+    let finished = out.finish();
+    assert_eq!(finished, "회의록 초안", "NFD text composes to NFC");
+    assert!(
+        !finished
+            .chars()
+            .any(|ch| ('\u{1100}'..='\u{11FF}').contains(&ch)),
+        "no Hangul Jamo remain: {finished:?}"
+    );
+
+    let mut tiny = TextCollector::with_limit(6);
+    tiny.push_str("가나다");
+    let bounded = tiny.finish();
+    assert!(bounded.len() <= 6, "limit respected: {}", bounded.len());
+}
+
+#[test]
+fn extractable_extension_filter_accepts_documents_and_skips_binary_media() {
+    for ext in [
+        ".pdf",
+        ".docx",
+        ".DOCX",
+        ".xlsx",
+        ".pptx",
+        ".hwp",
+        ".HWPX",
+        ".doc",
+        ".txt",
+        ".md",
+        ".markdown",
+        ".csv",
+        ".tsv",
+        ".json",
+    ] {
+        assert!(
+            super::may_have_extractable_extension(ext),
+            "{ext} should be extractable"
+        );
+    }
+    for ext in ["", ".mp4", ".mov", ".png", ".jpg", ".zip", ".dmg", ".bin"] {
+        assert!(
+            !super::may_have_extractable_extension(ext),
+            "{ext} should not be in extractable extension set"
+        );
+    }
+}

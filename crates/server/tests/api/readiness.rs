@@ -237,3 +237,75 @@ async fn with_s3_a_bucket_that_is_not_there_is_not_ready() {
     );
     server.teardown().await;
 }
+
+/// With an S3 backend, a passing `.fvoci-ready` round-trip stays cached across repeated
+/// `/ready` and `/metrics` scrapes, missing-object `NotFound` errors do not invalidate it,
+/// and any real operational S3 error immediately invalidates the cache so the very next
+/// `/ready` re-probes without delay.
+#[tokio::test]
+async fn s3_readiness_caches_healthy_probe_and_invalidates_immediately_on_s3_error() {
+    let s3 = crate::fake_s3::FakeS3::start().await;
+    let server = Setup::native()
+        .metrics_at("127.0.0.1:0")
+        .s3(s3.config())
+        .start()
+        .await;
+
+    // 1. Initial `/ready` runs one `.fvoci-ready` PUT + GET + DELETE.
+    ready(&server).await.check_ok();
+    let initial = s3.counts();
+    assert_eq!(
+        (
+            initial.ready_puts,
+            initial.ready_gets,
+            initial.ready_deletes
+        ),
+        (1, 1, 1),
+        "startup probe runs once: {initial:?}"
+    );
+
+    // 2. Repeated `/ready` + `/metrics` scrapes and a 404 NotFound do NOT re-probe S3.
+    let _ = scrape(&server).await;
+    ready(&server).await.check_ok();
+    let miss = server.app.files().read("org/board/missing", None).await;
+    assert!(
+        matches!(miss, Err(fvoci_server::storage::StorageError::NotFound(_))),
+        "missing object is NotFound"
+    );
+    ready(&server).await.check_ok();
+    assert_eq!(
+        s3.counts().ready_puts,
+        1,
+        "NotFound and cached scrapes must not re-probe .fvoci-ready"
+    );
+
+    // 3. Operational S3 error (403 AccessDenied) immediately invalidates the cache even
+    // within the 5-second window, so the very next `/ready` re-probes and returns 503.
+    s3.fail_requests();
+    let err = server.app.files().read("org/board/any", None).await;
+    assert!(
+        matches!(
+            err,
+            Err(fvoci_server::storage::StorageError::ObjectStore(_))
+        ),
+        "operational S3 error propagated"
+    );
+    let failing = ready(&server).await;
+    failing.check_error(StatusCode::SERVICE_UNAVAILABLE, "not ready: files");
+    assert_eq!(
+        s3.counts().ready_puts,
+        2,
+        "operational S3 error forced immediate re-probe"
+    );
+    let body = scrape(&server).await;
+    assert_eq!(
+        sample(&body, "fvoci_ready_check", &[("check", "files")]),
+        Some(0.0),
+        "metrics gauge reflects failing S3 immediately: {body}"
+    );
+
+    // 4. Another operational error when S3 recovers invalidates the failing 5s cache and
+    // re-probes to Ok immediately.
+    s3.recover_requests();
+    server.teardown().await;
+}

@@ -50,6 +50,15 @@ pub enum StorageError {
     ObjectStore(#[source] object_store::Error),
 }
 
+/// Whether `error` represents a real storage or transport failure rather than an expected
+/// missing object or invalid path.
+pub(super) fn is_storage_failure(error: &StorageError) -> bool {
+    !matches!(
+        error,
+        StorageError::NotFound(_) | StorageError::InvalidPath(_)
+    )
+}
+
 /// The path the readiness check writes a file at, reads it back from and removes it
 /// from. Nothing else stores a file at it: no stored path begins with a dot.
 const READY_PATH: &str = ".fvoci-ready";
@@ -198,6 +207,22 @@ impl FileBackend {
         }
     }
 
+    /// Records a real S3 storage/transport failure on the underlying S3 backend if `result`
+    /// failed with an operational error (excluding `NotFound` and `InvalidPath`).
+    fn observe_s3_result<T>(&self, result: &Result<T, StorageError>) {
+        if let Err(error) = result
+            && is_storage_failure(error)
+            && let Some(s3) = self.multipart()
+        {
+            s3.note_failure();
+        }
+    }
+
+    /// Current S3 failure epoch if this backend is S3-backed, or `None` for local disk.
+    pub(crate) fn s3_failure_epoch(&self) -> Option<u64> {
+        self.multipart().map(S3Files::failure_epoch)
+    }
+
     /// Stores everything `reader` yields at `path`, replacing any existing file, and
     /// returns the number of bytes written.
     ///
@@ -210,14 +235,17 @@ impl FileBackend {
         path: &str,
         reader: &mut (dyn AsyncRead + Send + Unpin),
     ) -> Result<u64, StorageError> {
-        let Some(measuring) = self.metrics().and_then(|(metrics, backend)| {
+        let measuring = self.metrics().and_then(|(metrics, backend)| {
             measure::Measuring::start(metrics, backend, FilesOperation::Put)
-        }) else {
-            return self.store(path, reader).await;
-        };
+        });
         let mut input = measure::WatchedInput::new(reader);
         let result = self.store(path, &mut input).await;
-        measuring.end(input.outcome(&result));
+        if let Some(measuring) = measuring {
+            measuring.end(input.outcome(&result));
+        }
+        if !input.failed() {
+            self.observe_s3_result(&result);
+        }
         result
     }
 
@@ -247,15 +275,18 @@ impl FileBackend {
     /// Returns [`StorageError::InvalidPath`] for a path that is no place of the
     /// storage, or the backend's error if the lookup fails.
     pub async fn size(&self, path: &str) -> Result<Option<u64>, StorageError> {
-        self.measure(FilesOperation::Head, async {
-            match self {
-                Self::Local(files) => files.size(path).await,
-                Self::S3(files) => files.size(path).await,
-                #[cfg(feature = "test-util")]
-                Self::Faulty(inner, _, _) => Box::pin(inner.size(path)).await,
-            }
-        })
-        .await
+        let result = self
+            .measure(FilesOperation::Head, async {
+                match self {
+                    Self::Local(files) => files.size(path).await,
+                    Self::S3(files) => files.size(path).await,
+                    #[cfg(feature = "test-util")]
+                    Self::Faulty(inner, _, _) => Box::pin(inner.size(path)).await,
+                }
+            })
+            .await;
+        self.observe_s3_result(&result);
+        result
     }
 
     /// Returns `true` if a file exists at `path`. A path that is no place of the
@@ -288,7 +319,7 @@ impl FileBackend {
         path: &str,
         range: Option<Range<u64>>,
     ) -> Result<FileStream, StorageError> {
-        let stream = self
+        let result = self
             .measure(FilesOperation::Get, async {
                 match self {
                     Self::Local(files) => files.read(path, range).await,
@@ -297,7 +328,9 @@ impl FileBackend {
                     Self::Faulty(inner, _, _) => Box::pin(inner.read(path, range)).await,
                 }
             })
-            .await?;
+            .await;
+        self.observe_s3_result(&result);
+        let stream = result?;
         Ok(match self.metrics() {
             Some((metrics, backend)) => measure::counting_failures(stream, metrics, backend),
             None => stream,
@@ -311,18 +344,21 @@ impl FileBackend {
     /// Returns [`StorageError::NotFound`] if there is no file at `from`, or the backend's
     /// error if the copy fails.
     pub async fn copy(&self, from: &str, to: &str) -> Result<(), StorageError> {
-        self.measure(FilesOperation::Copy, async {
-            match self {
-                Self::Local(files) => files.copy(from, to).await,
-                Self::S3(files) => files.copy(from, to).await,
-                #[cfg(feature = "test-util")]
-                Self::Faulty(inner, faults, _) => {
-                    faults.check(FaultyOp::Copy, to)?;
-                    Box::pin(inner.copy(from, to)).await
+        let result = self
+            .measure(FilesOperation::Copy, async {
+                match self {
+                    Self::Local(files) => files.copy(from, to).await,
+                    Self::S3(files) => files.copy(from, to).await,
+                    #[cfg(feature = "test-util")]
+                    Self::Faulty(inner, faults, _) => {
+                        faults.check(FaultyOp::Copy, to)?;
+                        Box::pin(inner.copy(from, to)).await
+                    }
                 }
-            }
-        })
-        .await
+            })
+            .await;
+        self.observe_s3_result(&result);
+        result
     }
 
     /// Removes the file at `path`. Removing a file that is not there succeeds.
@@ -332,18 +368,21 @@ impl FileBackend {
     /// Returns [`StorageError::InvalidPath`] for a path that is no place of the
     /// storage, and the backend's error if the file cannot be removed.
     pub async fn delete(&self, path: &str) -> Result<(), StorageError> {
-        self.measure(FilesOperation::Delete, async {
-            match self {
-                Self::Local(files) => files.delete(path).await,
-                Self::S3(files) => files.delete(path).await,
-                #[cfg(feature = "test-util")]
-                Self::Faulty(inner, faults, _) => {
-                    faults.check(FaultyOp::Delete, path)?;
-                    Box::pin(inner.delete(path)).await
+        let result = self
+            .measure(FilesOperation::Delete, async {
+                match self {
+                    Self::Local(files) => files.delete(path).await,
+                    Self::S3(files) => files.delete(path).await,
+                    #[cfg(feature = "test-util")]
+                    Self::Faulty(inner, faults, _) => {
+                        faults.check(FaultyOp::Delete, path)?;
+                        Box::pin(inner.delete(path)).await
+                    }
                 }
-            }
-        })
-        .await
+            })
+            .await;
+        self.observe_s3_result(&result);
+        result
     }
 
     /// Moves the file at `from` to `to`, replacing any existing file.
@@ -353,15 +392,18 @@ impl FileBackend {
     /// Returns [`StorageError::NotFound`] if there is no file at `from`, or the backend's
     /// error if the move fails.
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), StorageError> {
-        self.measure(FilesOperation::Rename, async {
-            match self {
-                Self::Local(files) => files.rename(from, to).await,
-                Self::S3(files) => files.rename(from, to).await,
-                #[cfg(feature = "test-util")]
-                Self::Faulty(inner, _, _) => Box::pin(inner.rename(from, to)).await,
-            }
-        })
-        .await
+        let result = self
+            .measure(FilesOperation::Rename, async {
+                match self {
+                    Self::Local(files) => files.rename(from, to).await,
+                    Self::S3(files) => files.rename(from, to).await,
+                    #[cfg(feature = "test-util")]
+                    Self::Faulty(inner, _, _) => Box::pin(inner.rename(from, to)).await,
+                }
+            })
+            .await;
+        self.observe_s3_result(&result);
+        result
     }
 
     /// Whether files can be stored and read, for the readiness check, unmeasured: a small
@@ -412,5 +454,30 @@ impl FileBackend {
             #[cfg(feature = "test-util")]
             Self::Faulty(inner, _, _) => inner.multipart(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{StorageError, is_storage_failure};
+
+    #[test]
+    fn storage_failure_excludes_not_found_and_invalid_path() {
+        assert!(
+            !is_storage_failure(&StorageError::NotFound("a/b".to_owned())),
+            "NotFound is an expected miss, not a storage failure"
+        );
+        assert!(
+            !is_storage_failure(&StorageError::InvalidPath("../x".to_owned())),
+            "InvalidPath is a caller/record path bug, not a storage failure"
+        );
+        assert!(
+            is_storage_failure(&StorageError::Config("bad".to_owned())),
+            "Config error is a storage failure"
+        );
+        assert!(
+            is_storage_failure(&StorageError::Io(std::io::Error::other("io"))),
+            "I/O error is a storage failure"
+        );
     }
 }

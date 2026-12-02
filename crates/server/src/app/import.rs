@@ -17,6 +17,7 @@ use fvoci_model::{
     PageLimits, WorkspaceRole,
 };
 use serde_json::Value;
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::App;
 use super::export::ARCHIVE_VERSION;
@@ -329,10 +330,10 @@ fn file_names_of(board: &Value) -> FileNames {
     names
         .iter()
         .filter_map(|(entry, name)| {
-            let name = name.as_str()?;
-            let fits =
-                check_file_name(name).is_ok() && stored_extension(name) == stored_extension(entry);
-            fits.then(|| (entry.clone(), name.to_owned()))
+            let name: String = name.as_str()?.nfc().collect();
+            let fits = check_file_name(&name).is_ok()
+                && stored_extension(&name) == stored_extension(entry);
+            fits.then_some((entry.clone(), name))
         })
         .collect()
 }

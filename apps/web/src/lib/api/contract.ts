@@ -1800,8 +1800,10 @@ export interface paths {
          * @description The check that the server is ready: the database reads the table of the sessions,
          *     which every signed-in request reads, and this process holds the lock of the server
          *     in it; and the file storage takes a small file, gives it back and removes it, each
-         *     within two seconds. An answer is kept five seconds; a
-         *     request after that waits for the checks made anew, up to two and a half seconds
+         *     within two seconds. An answer is kept five seconds (on S3-compatible object storage,
+         *     a passing `.fvoci-ready` round-trip is cached for 15 minutes and invalidated
+         *     immediately if any operational S3 request encounters a storage or transport error);
+         *     a request after that waits for the checks made anew, up to two and a half seconds
          *     (a probe's timeout of three seconds is enough), and else gets the answer before.
          *     Neither answer says why a check failed: the log does.
          */

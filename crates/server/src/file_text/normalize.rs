@@ -1,5 +1,7 @@
 //! Bounded UTF-8 text normalization and collection for extracted attachment content.
 
+use unicode_normalization::UnicodeNormalization as _;
+
 /// Maximum normalized UTF-8 bytes kept per extracted attachment (128 KiB).
 pub const MAX_EXTRACTED_BYTES: usize = 128 * 1024;
 
@@ -107,9 +109,14 @@ impl TextCollector {
         }
     }
 
-    /// Finishes collection and returns the normalized UTF-8 string.
+    /// Finishes collection and returns the NFC-normalized UTF-8 string, still bounded to
+    /// `self.limit` bytes on a character boundary.
     pub(crate) fn finish(self) -> String {
-        self.buf
+        let mut normalized: String = self.buf.nfc().collect();
+        if normalized.len() > self.limit {
+            normalized.truncate(normalized.floor_char_boundary(self.limit));
+        }
+        normalized
     }
 }
 

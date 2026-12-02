@@ -1548,3 +1548,311 @@ async fn download_new_file_version_updates_last_modified_and_if_range() {
     );
     ts.teardown().await;
 }
+
+/// macOS NFD Korean filenames normalize to NFC on single upload (including 100-syllable
+/// Korean names >255 NFD code points) and on attachment block creation.
+#[tokio::test]
+async fn macos_nfd_korean_uploads_normalize_to_nfc() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let decomposed = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}.hwp";
+    let composed = "회의록.hwp";
+    let long_decomposed = format!("{}.hwp", "\u{1100}\u{1161}\u{11A8}".repeat(100));
+    let long_composed = format!("{}.hwp", "각".repeat(100));
+
+    let file_id = uploaded_id(&upload(&ts.client, &board.id, decomposed, b"hwp bytes").await);
+    let long_id = uploaded_id(&upload(&ts.client, &board.id, &long_decomposed, b"long").await);
+
+    let info = ts
+        .client
+        .get(&format!(
+            "{TEST_WS}/containers/{}/files/{file_id}/info",
+            board.id
+        ))
+        .await
+        .ok_json::<Value>();
+    assert_eq!(info["name"], json!(composed), "stored original_name is NFC");
+    let long_info = ts
+        .client
+        .get(&format!(
+            "{TEST_WS}/containers/{}/files/{long_id}/info",
+            board.id
+        ))
+        .await
+        .ok_json::<Value>();
+    assert_eq!(
+        long_info["name"],
+        json!(long_composed),
+        "100-char NFD passes and stores NFC"
+    );
+
+    let card: fvoci_model::Card = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "NFC card"}),
+        )
+        .await
+        .created_json();
+    let att_default: Block = ts
+        .client
+        .post(
+            &format!(
+                "{TEST_WS}/boards/{}/cards/{}/attachments",
+                board.id, card.id
+            ),
+            &json!({"fileId": file_id}),
+        )
+        .await
+        .created_json();
+    assert_eq!(
+        att_default.title, composed,
+        "default attachment title is NFC"
+    );
+    let att_explicit: Block = ts
+        .client
+        .post(
+            &format!(
+                "{TEST_WS}/boards/{}/cards/{}/attachments",
+                board.id, card.id
+            ),
+            &json!({"fileId": file_id, "title": "\u{110E}\u{1169}\u{110B}\u{1161}\u{11AB}.hwp"}),
+        )
+        .await
+        .created_json();
+    assert_eq!(
+        att_explicit.title, "초안.hwp",
+        "explicit NFD attachment title normalizes to NFC"
+    );
+    ts.teardown().await;
+}
+
+async fn save_raw_file_record(
+    ts: &TestServer,
+    board_id: &str,
+    stored_name: &str,
+    path: String,
+    size: i64,
+    name: &str,
+    extension: &str,
+) {
+    ts.app
+        .store()
+        .save_file_record(&fvoci_model::FileRecord {
+            id: new_id(),
+            container_id: board_id.to_owned(),
+            stored_name: stored_name.to_owned(),
+            path,
+            size,
+            name: name.to_owned(),
+            extension: extension.to_owned(),
+            created_at: 1_700_000_000_000,
+            updated_at: None,
+            version: 1,
+            created_by: ts.client.me().await.id,
+            search_text: String::new(),
+            search_text_extracted: true,
+            search_text_truncated: false,
+        })
+        .await
+        .expect("save raw file record");
+}
+
+/// Legacy raw NFD records planted directly in the DB still serve NFC `Content-Disposition`
+/// headers across `getFile`, `getFileVersion`, and `getSharedFile`, as well as NFC names
+/// in `getFileRecord` and `ListedFile`.
+#[tokio::test]
+async fn legacy_nfd_db_record_downloads_and_metadata_normalize_to_nfc() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let decomposed = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}.hwp";
+    let composed = "회의록.hwp";
+    let legacy_secret = fvoci_server::auth::secret::new_secret();
+    let legacy_id = format!("{legacy_secret}.hwp");
+    let legacy_path = key_of(&ts, &board.id, &legacy_secret).await;
+    ts.app
+        .files()
+        .write(&legacy_path, &mut &b"legacy nfd"[..])
+        .await
+        .expect("write legacy object");
+    save_raw_file_record(
+        &ts,
+        &board.id,
+        &legacy_id,
+        legacy_path,
+        10,
+        decomposed,
+        ".hwp",
+    )
+    .await;
+
+    let expected_disp = format!(
+        "attachment;filename=\"{legacy_id}\"; filename*=UTF-8''%ED%9A%8C%EC%9D%98%EB%A1%9D.hwp"
+    );
+    let read_token = ts.share(&board.id).await;
+    let file_url = format!("{TEST_WS}/containers/{}/files/{legacy_id}", board.id);
+    for (label, response) in [
+        ("getFile", ts.client.get(&file_url).await),
+        (
+            "getFileVersion",
+            ts.client.get(&format!("{file_url}/versions/1")).await,
+        ),
+        (
+            "getSharedFile",
+            ts.anonymous()
+                .get(&format!(
+                    "/shared/{}/files/{legacy_id}?readToken={read_token}",
+                    board.id
+                ))
+                .await,
+        ),
+    ] {
+        response.check_ok();
+        assert_eq!(
+            response.header("content-disposition"),
+            expected_disp,
+            "{label} NFC header"
+        );
+    }
+
+    let legacy_info = ts
+        .client
+        .get(&format!("{file_url}/info"))
+        .await
+        .ok_json::<Value>();
+    assert_eq!(
+        legacy_info["name"],
+        json!(composed),
+        "getFileRecord normalizes legacy NFD"
+    );
+    let listed = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{}/files", board.id))
+        .await
+        .ok_json::<Vec<Value>>();
+    let legacy_listed = listed
+        .iter()
+        .find(|entry| entry["fileId"] == json!(legacy_id))
+        .expect("legacy file listed");
+    assert_eq!(
+        legacy_listed["name"],
+        json!(composed),
+        "ListedFile normalizes legacy NFD"
+    );
+    ts.teardown().await;
+}
+
+fn local_file_op_count(metrics_body: &str, op: &str) -> f64 {
+    crate::metrics::sample(
+        metrics_body,
+        "fvoci_files_operation_duration_seconds_count",
+        &[("backend", "local"), ("operation", op)],
+    )
+    .unwrap_or_default()
+}
+
+/// Serving files and versions never issues a storage `HEAD` call: `200` and `206` perform
+/// a single `GET`, while `304`, `412`, `416`, and invalid-path `404` perform `0 HEAD / 0 GET`.
+#[tokio::test]
+async fn downloads_and_conditional_revalidation_avoid_storage_head_calls() {
+    let ts = Setup::native()
+        .metrics_at("127.0.0.1:0")
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let (board, file_id) = board_with_attachment(&ts).await;
+    let url = format!("{TEST_WS}/containers/{}/files/{file_id}", board.id);
+    let ver_url = format!("{url}/versions/1");
+
+    // 200 OK -> 0 HEAD, 1 GET; 206 Partial Content -> 0 HEAD, +1 GET.
+    let first = ts.client.get(&url).await;
+    first.check_ok();
+    let etag = first.header("etag");
+    let lm = first.header("last-modified");
+    let m1 = crate::metrics::scrape(&ts).await;
+    assert_eq!(local_file_op_count(&m1, "head"), 0.0, "200 0 HEAD: {m1}");
+    assert_eq!(local_file_op_count(&m1, "get"), 1.0, "200 1 GET: {m1}");
+
+    let partial = Client::send(
+        ts.client
+            .request(Method::GET, &url)
+            .header("Range", "bytes=0-4"),
+    )
+    .await;
+    partial.check_status(StatusCode::PARTIAL_CONTENT);
+    assert_eq!(partial.body, b"hello", "range payload matches");
+
+    let gets_before_zero = local_file_op_count(&crate::metrics::scrape(&ts).await, "get");
+    assert_eq!(gets_before_zero, 2.0, "200 + 206 = 2 GETs");
+
+    // 304 (ETag, IMS, version), 412, 416, and invalid DB path -> 0 HEAD, 0 additional GET.
+    let checks = [
+        (
+            &url,
+            "If-None-Match",
+            etag.as_str(),
+            StatusCode::NOT_MODIFIED,
+        ),
+        (
+            &url,
+            "If-Modified-Since",
+            lm.as_str(),
+            StatusCode::NOT_MODIFIED,
+        ),
+        (
+            &ver_url,
+            "If-None-Match",
+            etag.as_str(),
+            StatusCode::NOT_MODIFIED,
+        ),
+        (
+            &url,
+            "If-Unmodified-Since",
+            "Sat, 01 Jan 2000 00:00:00 GMT",
+            StatusCode::PRECONDITION_FAILED,
+        ),
+        (
+            &url,
+            "Range",
+            "bytes=999-1000",
+            StatusCode::RANGE_NOT_SATISFIABLE,
+        ),
+    ];
+    for (target, header, value, expected) in checks {
+        Client::send(ts.client.request(Method::GET, target).header(header, value))
+            .await
+            .check_status(expected);
+    }
+
+    let bad_secret = fvoci_server::auth::secret::new_secret();
+    let bad_id = format!("{bad_secret}.txt");
+    let bad_path = key_of(&ts, &board.id, &bad_secret).await;
+    save_raw_file_record(&ts, &board.id, &bad_id, bad_path, -1, "bad.txt", ".txt").await;
+    ts.client
+        .get(&format!("{TEST_WS}/containers/{}/files/{bad_id}", board.id))
+        .await
+        .check_error(StatusCode::NOT_FOUND, "file not found");
+
+    let after_zero = crate::metrics::scrape(&ts).await;
+    assert_eq!(local_file_op_count(&after_zero, "head"), 0.0, "0 HEAD");
+    assert_eq!(
+        local_file_op_count(&after_zero, "get"),
+        gets_before_zero,
+        "304/412/416/invalid-path must do 0 GET: {after_zero}"
+    );
+
+    ts.client.get(&ver_url).await.check_ok();
+    let after_ver = crate::metrics::scrape(&ts).await;
+    assert_eq!(local_file_op_count(&after_ver, "head"), 0.0, "ver 0 HEAD");
+    assert_eq!(
+        local_file_op_count(&after_ver, "get"),
+        gets_before_zero + 1.0,
+        "version 200 does 1 GET"
+    );
+    ts.teardown().await;
+}

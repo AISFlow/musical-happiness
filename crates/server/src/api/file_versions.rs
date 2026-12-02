@@ -94,7 +94,15 @@ async fn handle_get_file_version(
         .app
         .kept_file_version(&container_id, &file_id, version_number(&version)?)
         .await?;
-    serve_stored(&ws.app, &record, &kept.path, kept.created_at, &headers).await
+    serve_stored(
+        &ws.app,
+        &record,
+        &kept.path,
+        kept.size,
+        kept.created_at,
+        &headers,
+    )
+    .await
 }
 
 /// Line-by-line plain-text diff between two kept versions of a file

@@ -63,6 +63,33 @@ pub fn may_have_extractable_text(prefix: &[u8]) -> bool {
     is_zip || is_cfb
 }
 
+/// Whether a lower-cased or mixed-case dotted file extension may carry extractable
+/// document text.
+///
+/// Binary media, image, archive, and installer extensions (such as `.mp4`, `.mov`,
+/// `.png`, `.jpg`, `.zip`, `.dmg`) return `false` so callers avoid unnecessary object
+/// storage `GET` requests. An empty extension (`""`) returns `false`; callers that inspect
+/// extensionless objects handle `""` explicitly via magic-prefix sniffing.
+#[must_use]
+pub fn may_have_extractable_extension(extension: &str) -> bool {
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        ".pdf"
+            | ".docx"
+            | ".xlsx"
+            | ".pptx"
+            | ".hwp"
+            | ".hwpx"
+            | ".doc"
+            | ".txt"
+            | ".md"
+            | ".markdown"
+            | ".csv"
+            | ".tsv"
+            | ".json"
+    )
+}
+
 /// Normalized plain text extracted from an attachment together with whether any byte or
 /// unpacked-stream limit truncated the output.
 #[derive(Clone, Default, PartialEq, Eq)]

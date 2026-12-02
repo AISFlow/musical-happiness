@@ -66,7 +66,19 @@
 
   function onFileChange(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
-    file = input.files?.[0];
+    const picked = input.files?.[0];
+    if (picked) {
+      const normalized = picked.name.normalize('NFC');
+      file =
+        normalized === picked.name
+          ? picked
+          : new File([picked], normalized, {
+              type: picked.type,
+              lastModified: picked.lastModified,
+            });
+    } else {
+      file = undefined;
+    }
     errorText = undefined;
   }
 
@@ -79,7 +91,7 @@
     activeAttempt = attempt;
     errorText = undefined;
     const targetWiki = wiki;
-    const trimmedTitle = title.trim();
+    const trimmedTitle = title.trim().normalize('NFC');
     const chosenParent = parentId;
     try {
       const created = await whileHere(targetWiki.workspace, () =>
