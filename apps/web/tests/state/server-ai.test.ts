@@ -135,15 +135,40 @@ describe('a suggestion of the assistant', () => {
     expect(sent[0]?.body).toEqual({ containerId: 'k1', blockId: 'p1', action: 'summarize' });
   });
 
-  it('names a course unit by its course and unit identifiers', async () => {
+  it('names a course unit by its course and unit identifiers, supports quiz, and sends includeAttachments', async () => {
     const sent = serve(() => stream(['event: done\ndata: {"result":"단원 요약","model":"m"}\n\n']));
-    const suggestion = await new ServerAssistant(new Http('')).suggest(
+    const assistant = new ServerAssistant(new Http(''));
+    const suggestion = await assistant.suggest(
       'w1',
-      { target: { kind: 'unit', courseId: 'cr1', unitId: 'u1' }, action: 'summarize' },
+      {
+        target: { kind: 'unit', courseId: 'cr1', unitId: 'u1' },
+        action: 'quiz',
+        includeAttachments: false,
+      },
       () => undefined,
     );
     expect(suggestion.result).toBe('단원 요약');
-    expect(sent[0]?.body).toEqual({ containerId: 'cr1', blockId: 'u1', action: 'summarize' });
+    expect(sent[0]?.body).toEqual({
+      containerId: 'cr1',
+      blockId: 'u1',
+      action: 'quiz',
+      includeAttachments: false,
+    });
+    await assistant.suggest(
+      'w1',
+      {
+        target: { kind: 'unit', courseId: 'cr1', unitId: 'u1' },
+        action: 'summarize',
+        includeAttachments: true,
+      },
+      () => undefined,
+    );
+    expect(sent[1]?.body).toEqual({
+      containerId: 'cr1',
+      blockId: 'u1',
+      action: 'summarize',
+      includeAttachments: true,
+    });
   });
 
   it('rejects with the reason an error event names, after the pieces before it', async () => {
@@ -332,7 +357,20 @@ describe('MemoryAssistant personal workspace guard', () => {
       ),
     ).rejects.toSatisfy((error: unknown) => isBackendError(error) && error.status === 404);
 
-    // A real readable board card in a personal workspace returns 403 ai_disabled.
+    // A real readable board card in a personal workspace returns 403 ai_disabled,
+    // while `quiz` on a non-unit returns 400 `/action` `invalid`.
+    await expect(
+      assistant.suggest(
+        made.world.workspace.id,
+        { target: { kind: 'card', boardId: board.id, cardId: card.id }, action: 'quiz' },
+        () => undefined,
+      ),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        isBackendError(error) &&
+        error.status === 400 &&
+        error.refusalAt('/action')?.reason === 'invalid',
+    );
     await expect(
       assistant.suggest(
         made.world.workspace.id,

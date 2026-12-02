@@ -815,7 +815,7 @@ async fn nothing_of_a_diary_is_ever_sent() {
     ];
     for ws in [own_ws.clone(), ROOT_WS.to_owned()] {
         for (container, block) in &named {
-            for action in ["summarize", "improve", "checklist"] {
+            for action in ["summarize", "improve", "checklist", "quiz"] {
                 let place = Place {
                     ws: ws.clone(),
                     container: container.clone(),

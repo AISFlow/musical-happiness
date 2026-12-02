@@ -122,6 +122,7 @@ function requestOf(ask: AiAsk): Schemas['AiAssistRequest'] {
     action: ask.action,
     ...(prompt ? { prompt } : {}),
     ...(ask.language ? { language: ask.language } : {}),
+    ...(ask.includeAttachments !== undefined ? { includeAttachments: ask.includeAttachments } : {}),
   };
 }
 

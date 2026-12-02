@@ -2927,25 +2927,28 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ask the AI assistant about a card or a page
+         * Ask the AI assistant about a card, a page, or a course unit
          * @description Sends the title and the plain text of the body (mentions and references left out, up
-         *     to 60,000 characters together) of a card of a board or a page of a wiki that the user
-         *     reads, with what is asked (`action`, and `prompt`, the user's own words), to the
-         *     provider of the organization's assistant, and answers with its suggestion. Nothing of
+         *     to 60,000 characters together) of a card of a board, a page of a wiki, or a unit of a
+         *     course that the user reads, together with the extracted text of files currently
+         *     attached to the block (up to 24 KiB UTF-8, unless `includeAttachments` is `false`),
+         *     and what is asked (`action`, and `prompt`, the user's own words), to the provider of
+         *     the organization's assistant, and answers with its suggestion. The `quiz` action is
+         *     available for course units alone (400 at `action` for a card or a page). Nothing of
          *     the block is changed: the user takes the suggestion, or leaves it. A guest of the
          *     workspace is not answered, as the workspace is not there for them (404). A block of
-         *     another container, a block that is no card and no page, and anything of a diary are
-         *     not found (404), and nothing is sent; who may see a board but not read it is
-         *     refused (403). Then the organization's settings are asked: the assistant turned off
-         *     is 403 (`ai_disabled`), no key to use 503 (`ai_not_configured`), a key that does not
-         *     open 503 (`ai_key_unreadable`). Then a block to be rewritten whole (`improve`) whose
-         *     title and body together run past the 60,000 characters the assistant is given is
-         *     refused (400, at `blockId`, `too_long`): the title takes its share first, so a long
-         *     title leaves the body less, and a body that does not fit in what is left is cut, and
-         *     the rewrite of a cut document could not replace the body. A summary or a list of it
-         *     is answered. Then the hourly limits, 429
-         *     (`ai_rate_limited`) with `Retry-After`. A provider that does not take the request is
-         *     503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).
+         *     another container, a block that is no card, page, or course unit, and anything of a
+         *     diary (including its attachments) are not found (404), and nothing is sent; who may
+         *     see a container but not read it is refused (403). Then the organization's settings are
+         *     asked: the assistant turned off is 403 (`ai_disabled`), no key to use 503
+         *     (`ai_not_configured`), a key that does not open 503 (`ai_key_unreadable`). Then a
+         *     block to be rewritten whole (`improve`) whose title and body together run past the
+         *     60,000 characters the assistant is given is refused (400, at `blockId`, `too_long`):
+         *     the title takes its share first, so a long title leaves the body less, and a body that
+         *     does not fit in what is left is cut, and the rewrite of a cut document could not
+         *     replace the body. A summary, checklist, or quiz of it is answered. Then the hourly
+         *     limits, 429 (`ai_rate_limited`) with `Retry-After`. A provider that does not take the
+         *     request is 503 (`ai_unavailable`), a model that declines is 409 (`ai_refused`).
          *
          *     With `Accept: text/event-stream` the answer streams as server-sent events: `delta`
          *     events whose data is `{"text": …}`, the text that follows, then one `done` event
@@ -7899,22 +7902,27 @@ export interface components {
             nextBefore?: string | null;
         };
         /**
-         * @description What the assistant is asked to do with a card or a page.
+         * @description What the assistant is asked to do with a card, a page, or a course unit.
          * @enum {string}
          */
-        AiAction: "summarize" | "improve" | "checklist";
+        AiAction: "summarize" | "improve" | "checklist" | "quiz";
         /**
-         * @description What a member asks of the assistant about a card or a page they can read. The
-         *     server reads the block itself; what it answers is a suggestion, which changes
-         *     nothing until the member takes it.
+         * @description What a member asks of the assistant about a card, a page, or a course unit they can
+         *     read. The server reads the block itself; what it answers is a suggestion, which
+         *     changes nothing until the member takes it.
          */
         AiAssistRequest: {
             /** @description What to do with it. */
             action: components["schemas"]["AiAction"];
-            /** @description The card or page. */
+            /** @description The card, page, or course unit. */
             blockId: string;
-            /** @description The board or wiki the block is in. */
+            /** @description The board, wiki, or course the block is in. */
             containerId: string;
+            /**
+             * @description Whether the extracted text of files currently attached to the block is sent with
+             *     the document. Left out, `true`.
+             */
+            includeAttachments?: boolean;
             /** @description The language to answer in (`ko`, `en-US`). Left out, the language of the text. */
             language?: string;
             /** @description The member's own words of what they want, besides the action. */
