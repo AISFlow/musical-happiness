@@ -1843,9 +1843,9 @@ CREATE TABLE trip_settings (
     principles_json jsonb NOT NULL DEFAULT '[]',
     allow_external_geo boolean NOT NULL DEFAULT false,
     share_hide_expenses boolean NOT NULL DEFAULT false,
-    share_hide_sensitive_notes boolean NOT NULL DEFAULT false,
+    share_hide_sensitive_notes boolean NOT NULL DEFAULT true,
     updated_at timestamptz NOT NULL,
-    CONSTRAINT trip_settings_pkey PRIMARY KEY (org_id, container_id),
+    CONSTRAINT trip_settings_pkey PRIMARY KEY (container_id, org_id),
     CONSTRAINT trip_settings_container_org_fkey
         FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
 );
@@ -2004,7 +2004,8 @@ CREATE TABLE trip_bookings (
     CONSTRAINT trip_bookings_kind_check
         CHECK (booking_kind IN ('flight', 'rental_car', 'lodging', 'transit_or_pass')),
     CONSTRAINT trip_bookings_cost_check
-        CHECK (total_cost_minor IS NULL OR total_cost_minor >= 0),
+        CHECK (total_cost_minor IS NULL
+            OR (total_cost_minor >= 0 AND total_cost_minor <= 1000000000000000)),
     CONSTRAINT trip_bookings_lat_check CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
     CONSTRAINT trip_bookings_lng_check CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
     CONSTRAINT trip_bookings_coords_pair_check CHECK ((lat IS NULL) = (lng IS NULL)),
@@ -2039,7 +2040,8 @@ CREATE TABLE trip_expenses (
     CONSTRAINT trip_expenses_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT trip_expenses_category_check
         CHECK (category IN ('lodging', 'transport', 'food', 'tickets', 'shopping', 'insurance', 'other')),
-    CONSTRAINT trip_expenses_amount_check CHECK (amount_minor >= 0),
+    CONSTRAINT trip_expenses_amount_check
+        CHECK (amount_minor >= 0 AND amount_minor <= 1000000000000000),
     CONSTRAINT trip_expenses_split_mode_check
         CHECK (split_mode IN ('all_active_on_date', 'equal_selected', 'exact_amounts')),
     CONSTRAINT trip_expenses_container_org_fkey
@@ -2066,7 +2068,8 @@ CREATE TABLE trip_expense_splits (
     share_minor bigint NOT NULL DEFAULT 0,
     weight bigint NOT NULL DEFAULT 1,
     CONSTRAINT trip_expense_splits_pkey PRIMARY KEY (org_id, expense_id, traveler_id),
-    CONSTRAINT trip_expense_splits_share_check CHECK (share_minor >= 0),
+    CONSTRAINT trip_expense_splits_share_check
+        CHECK (share_minor >= 0 AND share_minor <= 1000000000000000),
     CONSTRAINT trip_expense_splits_weight_check CHECK (weight >= 1),
     CONSTRAINT trip_expense_splits_container_org_fkey
         FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,

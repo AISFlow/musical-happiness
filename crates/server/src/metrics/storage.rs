@@ -74,7 +74,7 @@ pub(crate) enum Module {
     Diary,
     /// A course: exported, imported, and duplicated whole.
     Course,
-    /// A trip: duplicated whole and exported as travel formats.
+    /// A trip: duplicated whole, and exported only as travel formats (no archive).
     Trip,
 }
 
@@ -193,7 +193,7 @@ impl StorageMetrics {
                  archive, once the archive is ready to be sent), import (made from an \
                  archive with its members), duplicate (copied by duplicateContainer), \
                  welcome (the welcome board, copied for a new account); and by kind: board, \
-                 wiki, diary, course.",
+                 wiki, diary, course, trip.",
             )
             .namespace(PREFIX),
             &["work", "kind"],

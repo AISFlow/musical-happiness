@@ -111,7 +111,8 @@ const REACHED: &[(&str, Reaches)] = &[
     ("unhideContainer", Reaches::EVERY),
     // A copy of it whole, and its archive, and its Markdown.
     ("duplicateContainer", Reaches::COPIED),
-    ("copyContainerToWorkspace", Reaches::COPIED),
+    // A trip is duplicated in its workspace, never copied to another: its plan is not blocks.
+    ("copyContainerToWorkspace", Reaches::WITH_BLOCKS),
     ("exportContainerArchive", Reaches::EVERY),
     ("exportContainerMarkdown", Reaches::EVERY),
     // What a board holds.
@@ -1589,6 +1590,23 @@ fn ids(listed: &ApiResponse) -> Vec<String> {
 
 /// The lists of boards and the search are of one kind each; the trash of boards and the
 /// archive of the workspace hold both, and the trash says of each which it is.
+/// A trip in the root workspace, whose own archive and Markdown are refused: a trip has
+/// no archive.
+async fn make_a_trip_without_archive(world: &World) {
+    let client = &world.ts.client;
+    let trip = world.make(ContainerKind::Trip).await;
+    let trip_at = format!("{ROOT_WS}/containers/{}", trip.container);
+    for export in ["archive", "markdown"] {
+        let refused = client.get(&format!("{trip_at}/{export}/export")).await;
+        assert_eq!(
+            refused.status,
+            reqwest::StatusCode::BAD_REQUEST,
+            "{export}: {}",
+            refused.text()
+        );
+    }
+}
+
 #[tokio::test]
 async fn every_list_is_of_its_kinds() {
     let world = World::start().await;
@@ -1622,6 +1640,8 @@ async fn every_list_is_of_its_kinds() {
         .get(&format!("{ROOT_WS}/boards/search?q=findable"))
         .await;
     assert_eq!(ids(&found), the_board, "the search is for boards");
+    // A trip has no archive: the workspace's is without it.
+    make_a_trip_without_archive(&world).await;
     let exported = client.get(&format!("{ROOT_WS}/archive/export")).await;
     exported.check_done();
     let archive = zip::ZipArchive::new(std::io::Cursor::new(exported.body))
@@ -1636,7 +1656,10 @@ async fn every_list_is_of_its_kinds() {
         wiki.container.clone(),
         course.container.clone(),
     ]);
-    assert_eq!(boards_in, all, "the export is of boards, wikis and courses");
+    assert_eq!(
+        boards_in, all,
+        "the export is of boards, wikis and courses, no trip"
+    );
 
     for things in [&board, &wiki, &course] {
         let at = format!("{ROOT_WS}/containers/{}", things.container);

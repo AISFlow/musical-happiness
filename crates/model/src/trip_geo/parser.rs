@@ -108,7 +108,9 @@ fn extract_at_coords(url: &str) -> Option<(f64, f64)> {
 fn extract_query_param(url: &str, key: &str) -> Option<String> {
     let query = url.split_once('?')?.1.split('#').next()?;
     for pair in query.split('&') {
-        let (k, v) = pair.split_once('=')?;
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
         if k == key {
             let decoded = percent_decode(v).trim().to_owned();
             if !decoded.is_empty() {

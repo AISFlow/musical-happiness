@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use fvoci_model::{TripBooking, TripStop, add_days, decode_polyline, format_hhmm, parse_hhmm};
+use fvoci_model::{
+    TripBooking, TripStop, add_days, decode_polyline, format_hhmm, is_trip_date_time, parse_hhmm,
+};
 use serde_json::{Value, json};
 
 use super::App;
@@ -302,18 +304,18 @@ fn append_stop_vevent(out: &mut String, stop: &TripStop, dtstamp: &str) {
 }
 
 fn append_booking_vevent(out: &mut String, booking: &TripBooking, dtstamp: &str) {
+    // A booking's times are checked as they are written; one that is not a date or a
+    // date and a time all the same (stored before, or by hand) is no event.
     let start = booking.start_at.trim();
-    if start.len() < 10 {
+    if !is_trip_date_time(start) {
         return;
     }
     push_ics_line(out, "BEGIN:VEVENT");
     push_ics_line(out, &format!("UID:trip-booking-{}@fvoci", booking.id));
     push_ics_line(out, &format!("DTSTAMP:{dtstamp}"));
-    let end = if booking.end_at.trim().len() >= 10 {
-        booking.end_at.trim()
-    } else {
-        start
-    };
+    let end = Some(booking.end_at.trim())
+        .filter(|end| is_trip_date_time(end))
+        .unwrap_or(start);
     push_booking_dt(out, "DTSTART", start);
     if start.len() == 10 && end.len() == 10 {
         let exclusive = add_days(end, 1).unwrap_or_else(|| end.to_owned());
@@ -352,14 +354,21 @@ fn append_booking_vevent(out: &mut String, booking: &TripBooking, dtstamp: &str)
     push_ics_line(out, "END:VEVENT");
 }
 
+/// Writes `value`, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, as a date or a floating local time;
+/// anything else, nothing. Slices only what is checked to be ASCII there.
 fn push_booking_dt(out: &mut String, prop: &str, value: &str) {
-    if value.len() >= 16 && value.as_bytes()[10] == b'T' {
-        let date = value[..10].replace('-', "");
-        let time = value[11..16].replace(':', "");
-        push_ics_line(out, &format!("{prop}:{date}T{time}00"));
-    } else if value.len() >= 10 {
-        let date = value[..10].replace('-', "");
-        push_ics_line(out, &format!("{prop};VALUE=DATE:{date}"));
+    if !is_trip_date_time(value) {
+        return;
+    }
+    let Some(date) = value.get(..10).map(|day| day.replace('-', "")) else {
+        return;
+    };
+    match value.get(11..16) {
+        Some(time) => {
+            let time = time.replace(':', "");
+            push_ics_line(out, &format!("{prop}:{date}T{time}00"));
+        }
+        None => push_ics_line(out, &format!("{prop};VALUE=DATE:{date}")),
     }
 }
 
@@ -554,5 +563,35 @@ mod tests {
             ics.contains("UID:trip-booking-b1@fvoci\r\n"),
             "booking VEVENT"
         );
+    }
+
+    #[test]
+    fn a_booking_time_that_is_no_date_is_no_event_and_no_panic() {
+        let odd = |id: &str, start: &str, end: &str| TripBooking {
+            id: id.to_owned(),
+            provider: "P".to_owned(),
+            start_at: start.to_owned(),
+            end_at: end.to_owned(),
+            ..TripBooking::default()
+        };
+        let bookings = [
+            // Hangul across byte 10, a CRLF inside, and a time cut in a character.
+            odd("hangul", "2026년07월10일 오전", ""),
+            odd("crlf", "2026-07-10\r\nX:Y", ""),
+            odd("cut", "2026-07-10T0시", ""),
+            odd("good-start", "2026-07-10T09:30", "2026-07-1\u{d55c}"),
+        ];
+        let ics = render_ics("T", &[], &bookings, "20260701T000000Z");
+        assert!(!ics.contains("trip-booking-hangul"), "no event for Hangul");
+        assert!(
+            !ics.contains("trip-booking-crlf"),
+            "no event for an inner CRLF"
+        );
+        assert!(!ics.contains("trip-booking-cut"), "no event for a cut time");
+        assert!(
+            ics.contains("DTSTART:20260710T093000\r\nDTEND:20260710T093000\r\n"),
+            "an end that is no date ends at the start: {ics}"
+        );
+        assert!(!ics.contains("X:Y"), "no injected property");
     }
 }

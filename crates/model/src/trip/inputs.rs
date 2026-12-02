@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::records::{TripTransitMode, TripWishlistCategory};
+use super::records::TripTransitMode;
 use super::validation::{
-    TRIP_MAX_NOTE_CHARS, TRIP_MAX_POLYLINE_CHARS, TRIP_MAX_PRINCIPLES, TRIP_MAX_SHORT_CHARS,
-    TRIP_MAX_TITLE_CHARS, TRIP_MAX_URL_CHARS, check_currency, check_file_ids, check_opt_clock,
-    check_opt_date, check_required_text, check_text,
+    TRIP_MAX_CURRENCY_CHARS, TRIP_MAX_NOTE_CHARS, TRIP_MAX_POLYLINE_CHARS, TRIP_MAX_PRINCIPLES,
+    TRIP_MAX_SHORT_CHARS, TRIP_MAX_TITLE_CHARS, check_currency, check_file_ids, check_opt_clock,
+    check_opt_date, check_required_text, check_sort_order, check_text, check_url,
 };
 use crate::date_value::is_calendar_date;
 use crate::geo::validate_optional_lat_lng;
@@ -163,6 +163,7 @@ impl NewTripTraveler {
                 "userId must be a valid identifier",
             );
         }
+        check_sort_order(&mut refused, Some(self.sort_order));
         refused.into_result()
     }
 }
@@ -178,16 +179,31 @@ pub struct TripTravelerPatch {
     #[serde(default)]
     pub sort_order: Option<i32>,
     /// Updated linked user identifier (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub user_id: Option<Option<String>>,
     /// Updated role label.
     #[serde(default)]
     pub role: Option<String>,
     /// Updated first active date (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub active_from: Option<Option<String>>,
     /// Updated last active date (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub active_until: Option<Option<String>>,
 }
 
@@ -220,6 +236,7 @@ impl TripTravelerPatch {
                 "userId must be a valid identifier",
             );
         }
+        check_sort_order(&mut refused, self.sort_order);
         refused.into_result()
     }
 }
@@ -337,7 +354,7 @@ impl NewTripStop {
             &self.place_name,
             TRIP_MAX_TITLE_CHARS,
         );
-        check_text(&mut refused, "mapsUrl", &self.maps_url, TRIP_MAX_URL_CHARS);
+        check_url(&mut refused, "mapsUrl", &self.maps_url);
         check_opt_clock(&mut refused, "arriveTime", self.arrive_time.as_deref());
         check_opt_clock(&mut refused, "departTime", self.depart_time.as_deref());
         check_opt_clock(
@@ -372,18 +389,14 @@ impl NewTripStop {
         validate_optional_lat_lng(&mut refused, "lat", "lng", self.lat, self.lng);
         check_stop_notes(&mut refused, self);
         check_file_ids(&mut refused, &self.file_ids);
+        check_sort_order(&mut refused, self.sort_order);
         refused.into_result()
     }
 }
 
 fn check_stop_notes(refused: &mut Refusals, stop: &NewTripStop) {
     check_text(refused, "routeText", &stop.route_text, TRIP_MAX_TITLE_CHARS);
-    check_text(
-        refused,
-        "transitMapsUrl",
-        &stop.transit_maps_url,
-        TRIP_MAX_URL_CHARS,
-    );
+    check_url(refused, "transitMapsUrl", &stop.transit_maps_url);
     if let Some(poly) = &stop.route_polyline {
         check_text(refused, "routePolyline", poly, TRIP_MAX_POLYLINE_CHARS);
     }
@@ -397,7 +410,7 @@ fn check_stop_notes(refused: &mut Refusals, stop: &NewTripStop) {
         check_text(refused, "googlePlaceId", pid, TRIP_MAX_SHORT_CHARS);
     }
     if let Some(cc) = &stop.country_code {
-        check_text(refused, "countryCode", cc, 8);
+        check_text(refused, "countryCode", cc, TRIP_MAX_CURRENCY_CHARS);
     }
     if let Some(tz) = &stop.iana_tz {
         check_text(refused, "ianaTz", tz, 80);
@@ -412,7 +425,7 @@ fn check_stop_notes(refused: &mut Refusals, stop: &NewTripStop) {
         &stop.weather_note,
         TRIP_MAX_NOTE_CHARS,
     );
-    check_text(refused, "weatherUrl", &stop.weather_url, TRIP_MAX_URL_CHARS);
+    check_url(refused, "weatherUrl", &stop.weather_url);
 }
 
 /// Body for `PATCH .../stops/{stopId}`.
@@ -435,25 +448,50 @@ pub struct TripStopPatch {
     #[serde(default)]
     pub maps_url: Option<String>,
     /// Updated arrival time (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub arrive_time: Option<Option<String>>,
     /// Updated departure time (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub depart_time: Option<Option<String>>,
     /// Updated opening hours note.
     #[serde(default)]
     pub open_hours: Option<String>,
     /// Updated reservation time (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub reservation_time: Option<Option<String>>,
     /// Updated incoming transit mode.
     #[serde(default)]
     pub transit_mode: Option<TripTransitMode>,
     /// Updated incoming transit duration (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<i32>)]
     pub transit_minutes: Option<Option<i32>>,
     /// Updated incoming leg distance (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<f64>)]
     pub distance_km: Option<Option<f64>>,
     /// Updated route description.
     #[serde(default)]
@@ -462,28 +500,63 @@ pub struct TripStopPatch {
     #[serde(default)]
     pub transit_maps_url: Option<String>,
     /// Updated encoded road polyline (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub route_polyline: Option<Option<String>>,
     /// Updated latitude (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<f64>)]
     pub lat: Option<Option<f64>>,
     /// Updated longitude (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<f64>)]
     pub lng: Option<Option<f64>>,
     /// Updated formatted address.
     #[serde(default)]
     pub formatted_address: Option<String>,
     /// Updated Google Place ID (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub google_place_id: Option<Option<String>>,
     /// Updated country code (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub country_code: Option<Option<String>>,
     /// Updated IANA time zone (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub iana_tz: Option<Option<String>>,
     /// Updated elevation (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<i32>)]
     pub elevation_m: Option<Option<i32>>,
     /// Updated parking note.
     #[serde(default)]
@@ -563,6 +636,7 @@ impl TripStopPatch {
             check_file_ids(&mut refused, files);
         }
         check_patch_stop_texts(&mut refused, self);
+        check_sort_order(&mut refused, self.sort_order);
         refused.into_result()
     }
 }
@@ -570,14 +644,8 @@ impl TripStopPatch {
 fn check_patch_stop_texts(refused: &mut Refusals, p: &TripStopPatch) {
     for (field, value, limit) in [
         ("placeName", p.place_name.as_deref(), TRIP_MAX_TITLE_CHARS),
-        ("mapsUrl", p.maps_url.as_deref(), TRIP_MAX_URL_CHARS),
         ("openHours", p.open_hours.as_deref(), TRIP_MAX_SHORT_CHARS),
         ("routeText", p.route_text.as_deref(), TRIP_MAX_TITLE_CHARS),
-        (
-            "transitMapsUrl",
-            p.transit_maps_url.as_deref(),
-            TRIP_MAX_URL_CHARS,
-        ),
         (
             "formattedAddress",
             p.formatted_address.as_deref(),
@@ -592,10 +660,18 @@ fn check_patch_stop_texts(refused: &mut Refusals, p: &TripStopPatch) {
             p.weather_note.as_deref(),
             TRIP_MAX_NOTE_CHARS,
         ),
-        ("weatherUrl", p.weather_url.as_deref(), TRIP_MAX_URL_CHARS),
     ] {
         if let Some(text) = value {
             check_text(refused, field, text, limit);
+        }
+    }
+    for (field, value) in [
+        ("mapsUrl", p.maps_url.as_deref()),
+        ("transitMapsUrl", p.transit_maps_url.as_deref()),
+        ("weatherUrl", p.weather_url.as_deref()),
+    ] {
+        if let Some(url) = value {
+            check_url(refused, field, url);
         }
     }
     if let Some(Some(poly)) = &p.route_polyline {
@@ -605,7 +681,7 @@ fn check_patch_stop_texts(refused: &mut Refusals, p: &TripStopPatch) {
         check_text(refused, "googlePlaceId", pid, TRIP_MAX_SHORT_CHARS);
     }
     if let Some(Some(cc)) = &p.country_code {
-        check_text(refused, "countryCode", cc, 8);
+        check_text(refused, "countryCode", cc, TRIP_MAX_CURRENCY_CHARS);
     }
     if let Some(Some(tz)) = &p.iana_tz {
         check_text(refused, "ianaTz", tz, 80);
@@ -658,191 +734,4 @@ pub struct TripDayShiftResult {
     pub shifted_count: usize,
     /// Updated stops for `dayDate` in order.
     pub stops: Vec<super::records::TripStop>,
-}
-
-/// Optional body for `POST .../stops/{stopId}/demote`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TripStopDemoteRequest {
-    /// Category to assign in the Plan B wishlist.
-    #[serde(default)]
-    pub category: TripWishlistCategory,
-    /// Optional region label.
-    #[serde(default)]
-    pub region: String,
-}
-
-/// Body for `POST .../wishlist`.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewTripWishlistItem {
-    /// Candidate category.
-    #[serde(default)]
-    pub category: TripWishlistCategory,
-    /// Region or city label.
-    #[serde(default)]
-    pub region: String,
-    /// Place title.
-    pub title: String,
-    /// Optional Maps URL.
-    #[serde(default)]
-    pub maps_url: String,
-    /// Optional latitude.
-    #[serde(default)]
-    pub lat: Option<f64>,
-    /// Optional longitude.
-    #[serde(default)]
-    pub lng: Option<f64>,
-    /// Optional formatted address.
-    #[serde(default)]
-    pub formatted_address: Option<String>,
-    /// Optional Google Place ID.
-    #[serde(default)]
-    pub google_place_id: Option<String>,
-    /// Optional ISO country code.
-    #[serde(default)]
-    pub country_code: Option<String>,
-    /// Optional notes.
-    #[serde(default)]
-    pub notes: String,
-    /// Optional sort order.
-    #[serde(default)]
-    pub sort_order: Option<i32>,
-}
-
-impl NewTripWishlistItem {
-    /// Validates a new wishlist item.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Refusals`] when any field is invalid.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        let mut refused = Refusals::new();
-        check_required_text(&mut refused, "title", &self.title, TRIP_MAX_TITLE_CHARS);
-        check_text(&mut refused, "region", &self.region, TRIP_MAX_SHORT_CHARS);
-        check_text(&mut refused, "mapsUrl", &self.maps_url, TRIP_MAX_URL_CHARS);
-        check_text(&mut refused, "notes", &self.notes, TRIP_MAX_NOTE_CHARS);
-        validate_optional_lat_lng(&mut refused, "lat", "lng", self.lat, self.lng);
-        if let Some(addr) = &self.formatted_address {
-            check_text(&mut refused, "formattedAddress", addr, TRIP_MAX_NOTE_CHARS);
-        }
-        if let Some(pid) = &self.google_place_id {
-            check_text(&mut refused, "googlePlaceId", pid, TRIP_MAX_SHORT_CHARS);
-        }
-        if let Some(cc) = &self.country_code {
-            check_text(&mut refused, "countryCode", cc, 8);
-        }
-        refused.into_result()
-    }
-}
-
-/// Body for `PATCH .../wishlist/{itemId}`.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TripWishlistItemPatch {
-    /// Updated category.
-    #[serde(default)]
-    pub category: Option<TripWishlistCategory>,
-    /// Updated region.
-    #[serde(default)]
-    pub region: Option<String>,
-    /// Updated title.
-    #[serde(default)]
-    pub title: Option<String>,
-    /// Updated Maps URL.
-    #[serde(default)]
-    pub maps_url: Option<String>,
-    /// Updated latitude (`Some(None)` clears).
-    #[serde(default)]
-    pub lat: Option<Option<f64>>,
-    /// Updated longitude (`Some(None)` clears).
-    #[serde(default)]
-    pub lng: Option<Option<f64>>,
-    /// Updated formatted address (`Some(None)` clears).
-    #[serde(default)]
-    pub formatted_address: Option<Option<String>>,
-    /// Updated Google Place ID (`Some(None)` clears).
-    #[serde(default)]
-    pub google_place_id: Option<Option<String>>,
-    /// Updated country code (`Some(None)` clears).
-    #[serde(default)]
-    pub country_code: Option<Option<String>>,
-    /// Updated notes.
-    #[serde(default)]
-    pub notes: Option<String>,
-    /// Updated sort order.
-    #[serde(default)]
-    pub sort_order: Option<i32>,
-}
-
-impl TripWishlistItemPatch {
-    /// Validates patched wishlist fields.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Refusals`] when any supplied field is invalid.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        let mut refused = Refusals::new();
-        if let Some(title) = &self.title {
-            check_required_text(&mut refused, "title", title, TRIP_MAX_TITLE_CHARS);
-        }
-        if let Some(region) = &self.region {
-            check_text(&mut refused, "region", region, TRIP_MAX_SHORT_CHARS);
-        }
-        if let Some(url) = &self.maps_url {
-            check_text(&mut refused, "mapsUrl", url, TRIP_MAX_URL_CHARS);
-        }
-        if let Some(notes) = &self.notes {
-            check_text(&mut refused, "notes", notes, TRIP_MAX_NOTE_CHARS);
-        }
-        if let Some(Some(lat)) = self.lat
-            && (!lat.is_finite() || !(-90.0..=90.0).contains(&lat))
-        {
-            refused.refuse("lat", RefusalReason::Invalid, "lat must be -90..=90");
-        }
-        if let Some(Some(lng)) = self.lng
-            && (!lng.is_finite() || !(-180.0..=180.0).contains(&lng))
-        {
-            refused.refuse("lng", RefusalReason::Invalid, "lng must be -180..=180");
-        }
-        refused.into_result()
-    }
-}
-
-/// Body for `POST .../wishlist/{itemId}/promote`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TripWishlistPromoteRequest {
-    /// Target calendar day (`YYYY-MM-DD`).
-    pub day_date: String,
-    /// Optional arrival time (`HH:MM`).
-    #[serde(default)]
-    pub arrive_time: Option<String>,
-    /// Optional departure time (`HH:MM`).
-    #[serde(default)]
-    pub depart_time: Option<String>,
-    /// Optional sort order within `dayDate`.
-    #[serde(default)]
-    pub sort_order: Option<i32>,
-}
-
-impl TripWishlistPromoteRequest {
-    /// Validates target day and optional times.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Refusals`] when `dayDate` or times are invalid.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        let mut refused = Refusals::new();
-        if !is_calendar_date(&self.day_date) {
-            refused.refuse(
-                "dayDate",
-                RefusalReason::InvalidFormat,
-                "dayDate must be YYYY-MM-DD",
-            );
-        }
-        check_opt_clock(&mut refused, "arriveTime", self.arrive_time.as_deref());
-        check_opt_clock(&mut refused, "departTime", self.depart_time.as_deref());
-        refused.into_result()
-    }
 }

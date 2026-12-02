@@ -119,6 +119,11 @@ impl App {
             traveler.user_id = None;
         }
         let (expenses, settlement) = if raw.settings.share_hide_expenses {
+            // What a booking cost is spending too.
+            for booking in &mut raw.bookings {
+                booking.total_cost_minor = None;
+                booking.currency.clear();
+            }
             (Vec::new(), None)
         } else {
             let summary = compute_trip_settlement(&raw.settings, &raw.travelers, &raw.expenses);
@@ -613,8 +618,9 @@ impl App {
     }
 }
 
-/// Strips private notes, confirmation numbers, and contact details when
-/// `trip_settings.share_hide_sensitive_notes` is enabled on a public link.
+/// Strips private notes, booking codes, confirmation numbers, rooms, baggage and guest
+/// notes, and contact details when `trip_settings.share_hide_sensitive_notes` is enabled
+/// on a public link (the default).
 fn redact_sensitive_notes(
     stops: &mut [TripStop],
     wishlist: &mut [TripWishlistItem],
@@ -636,6 +642,9 @@ fn redact_sensitive_notes(
         item.notes.clear();
     }
     for booking in bookings {
+        booking.code_or_flight_no.clear();
+        booking.terminal_or_room.clear();
+        booking.baggage_note.clear();
         booking.confirmation_no.clear();
         booking.policy_note.clear();
         booking.guests_or_drivers.clear();

@@ -6,7 +6,7 @@
 
 mod google;
 
-pub(crate) use google::{GeoFailure, GoogleMaps, StaticMapSpec};
+pub(crate) use google::{GeoFailure, GoogleMaps, StaticMapSpec, routes_travel_mode};
 
 use crate::ai::HourlyLimits;
 use crate::config::geo::GeoService;

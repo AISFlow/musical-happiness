@@ -1205,11 +1205,10 @@ CREATE TABLE trip_settings (
     principles_json TEXT NOT NULL DEFAULT '[]',
     allow_external_geo INTEGER NOT NULL DEFAULT 0 CHECK (allow_external_geo IN (0, 1)),
     share_hide_expenses INTEGER NOT NULL DEFAULT 0 CHECK (share_hide_expenses IN (0, 1)),
-    share_hide_sensitive_notes INTEGER NOT NULL DEFAULT 0 CHECK (share_hide_sensitive_notes IN (0, 1)),
+    share_hide_sensitive_notes INTEGER NOT NULL DEFAULT 1 CHECK (share_hide_sensitive_notes IN (0, 1)),
     updated_at INTEGER NOT NULL,
-    PRIMARY KEY (org_id, container_id)
+    PRIMARY KEY (container_id, org_id)
 ) STRICT;
-CREATE INDEX trip_settings_container_idx ON trip_settings (container_id);
 
 CREATE TABLE trip_travelers (
     id TEXT NOT NULL PRIMARY KEY,
@@ -1313,7 +1312,8 @@ CREATE TABLE trip_bookings (
     terminal_or_room TEXT NOT NULL DEFAULT '',
     baggage_note TEXT NOT NULL DEFAULT '',
     guests_or_drivers TEXT NOT NULL DEFAULT '',
-    total_cost_minor INTEGER CHECK (total_cost_minor IS NULL OR total_cost_minor >= 0),
+    total_cost_minor INTEGER CHECK (total_cost_minor IS NULL
+        OR (total_cost_minor >= 0 AND total_cost_minor <= 1000000000000000)),
     currency TEXT NOT NULL DEFAULT '',
     free_cancel_until TEXT,
     policy_note TEXT NOT NULL DEFAULT '',
@@ -1337,7 +1337,8 @@ CREATE TABLE trip_expenses (
         CHECK (category IN ('lodging', 'transport', 'food', 'tickets', 'shopping', 'insurance', 'other')),
     title TEXT NOT NULL,
     paid_by_traveler_id TEXT REFERENCES trip_travelers (id) ON DELETE SET NULL,
-    amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+    amount_minor INTEGER NOT NULL
+        CHECK (amount_minor >= 0 AND amount_minor <= 1000000000000000),
     currency TEXT NOT NULL,
     split_mode TEXT NOT NULL DEFAULT 'all_active_on_date'
         CHECK (split_mode IN ('all_active_on_date', 'equal_selected', 'exact_amounts')),
@@ -1356,7 +1357,8 @@ CREATE TABLE trip_expense_splits (
     traveler_id TEXT NOT NULL REFERENCES trip_travelers (id) ON DELETE CASCADE,
     org_id TEXT NOT NULL DEFAULT '',
     container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
-    share_minor INTEGER NOT NULL DEFAULT 0 CHECK (share_minor >= 0),
+    share_minor INTEGER NOT NULL DEFAULT 0
+        CHECK (share_minor >= 0 AND share_minor <= 1000000000000000),
     weight INTEGER NOT NULL DEFAULT 1 CHECK (weight >= 1),
     PRIMARY KEY (expense_id, traveler_id)
 ) STRICT;

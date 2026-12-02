@@ -68,7 +68,7 @@ impl Store {
     }
 }
 
-fn empty_today_trips() -> WorkspaceTodayTrips {
+pub(crate) fn empty_today_trips() -> WorkspaceTodayTrips {
     WorkspaceTodayTrips {
         trips: Vec::new(),
         has_more_trips: false,

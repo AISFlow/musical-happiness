@@ -11,8 +11,10 @@ use fvoci_model::{
 use super::TripRawData;
 use super::bookings::insert_booking_row;
 use super::expenses::insert_expense_with_splits;
+use super::guards::{Attach, put_record_files};
 use super::prep::{insert_contact_row, insert_packing_row, insert_task_row};
-use super::stops::{insert_stop_row, insert_wishlist_row};
+use super::stops::insert_stop_row;
+use super::wishlist::insert_wishlist_row;
 use crate::Store;
 use crate::containers;
 use crate::db::{Id, OptId, Param, Scope, Time};
@@ -112,7 +114,8 @@ async fn write_traveler(
     Ok(())
 }
 
-/// Restores all trip tables from `data` keeping original record IDs (for Trash restore).
+/// Restores all trip tables from `data` keeping original record IDs (for Trash restore),
+/// with the files their stops, bookings and expenses attach.
 pub(super) async fn write_raw_data(
     scope: &mut Scope<'_>,
     container_id: &str,
@@ -127,6 +130,7 @@ pub(super) async fn write_raw_data(
         let mut row = s.clone();
         row.container_id = container_id.to_owned();
         insert_stop_row(scope, &row).await?;
+        attach_restored(scope, container_id, &row.id, &row.file_ids).await?;
     }
     for w in &data.wishlist {
         let mut row = w.clone();
@@ -137,11 +141,13 @@ pub(super) async fn write_raw_data(
         let mut row = b.clone();
         row.container_id = container_id.to_owned();
         insert_booking_row(scope, &row).await?;
+        attach_restored(scope, container_id, &row.id, &row.file_ids).await?;
     }
     for e in &data.expenses {
         let mut row = e.clone();
         row.container_id = container_id.to_owned();
         insert_expense_with_splits(scope, &row).await?;
+        attach_restored(scope, container_id, &row.id, &row.file_ids).await?;
     }
     for task in &data.tasks {
         let mut row = task.clone();
@@ -161,8 +167,22 @@ pub(super) async fn write_raw_data(
     Ok(())
 }
 
+/// Puts down the files a restored record attaches; a record with none has none to put.
+async fn attach_restored(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    record_id: &str,
+    file_ids: &[String],
+) -> Result<(), StoreError> {
+    if file_ids.is_empty() {
+        return Ok(());
+    }
+    put_record_files(scope, container_id, record_id, file_ids, Attach::Restored).await
+}
+
 /// Copies `raw` into a new container `target_id`, regenerating every primary key and
-/// remapping all traveler references cleanly.
+/// remapping all traveler references cleanly. The copy attaches no files: those of the
+/// source are the source's, and a copy of a trip has no file records of its own.
 pub(super) async fn clone_raw_data(
     scope: &mut Scope<'_>,
     target_id: &str,
@@ -197,6 +217,7 @@ fn rebuild_with_fresh_ids(target_id: &str, raw: &TripRawData, now: i64) -> TripR
         .map(|s| TripStop {
             id: new_id(),
             container_id: target_id.to_owned(),
+            file_ids: Vec::new(),
             created_at: now,
             updated_at: now,
             ..s.clone()
@@ -219,6 +240,7 @@ fn rebuild_with_fresh_ids(target_id: &str, raw: &TripRawData, now: i64) -> TripR
         .map(|b| TripBooking {
             id: new_id(),
             container_id: target_id.to_owned(),
+            file_ids: Vec::new(),
             created_at: now,
             updated_at: now,
             ..b.clone()
@@ -265,6 +287,7 @@ fn rebuild_tabs_3_and_4(
         .map(|e| TripExpense {
             id: new_id(),
             container_id: target_id.to_owned(),
+            file_ids: Vec::new(),
             paid_by_traveler_id: remap(&e.paid_by_traveler_id),
             splits: e
                 .splits

@@ -651,6 +651,12 @@ mod tests {
         assert_eq!(a.source, TripLocationSource::AppleMapsUrl, "apple source");
         assert!((a.lat - 37.5665).abs() < 1e-6, "apple lat");
         assert_eq!(a.label.as_deref(), Some("Seoul City Hall"), "apple label");
+        let flag_first = parse_location_text("https://maps.apple.com/?dirflg&ll=37.5665,126.9780")
+            .expect("a key without a value does not end the query");
+        assert!(
+            (flag_first.lat - 37.5665).abs() < 1e-6,
+            "ll after a bare key"
+        );
 
         let dec = parse_location_text("36.1069, -112.1129").expect("decimal coords");
         assert_eq!(dec.source, TripLocationSource::DecimalCoords, "decimal");

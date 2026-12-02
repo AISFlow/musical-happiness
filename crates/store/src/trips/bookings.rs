@@ -1,10 +1,12 @@
 //! Dedicated booking & voucher tickets (`trip_bookings`, Tab 2).
 
 use fvoci_model::{
-    NewTripBooking, RefusalReason, Refusals, TripBooking, TripBookingKind, TripBookingPatch, new_id,
+    NewTripBooking, RefusalReason, Refusals, TripBooking, TripBookingKind, TripBookingPatch,
+    TripList, new_id,
 };
 
-use super::{parse_string_vec, require_trip_container, to_i32};
+use super::guards::{Attach, ensure_room, put_record_files};
+use super::{lock_trip_container, parse_string_vec, require_trip_container, to_i32};
 use crate::Store;
 use crate::db::{FromRow, Id, Param, Row, Scope, Time};
 use crate::error::StoreError;
@@ -224,7 +226,8 @@ impl Store {
     ) -> Result<TripBooking, StoreError> {
         input.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
+            ensure_room(scope, container_id, TripList::Bookings).await?;
             let sort_order = match input.sort_order {
                 Some(order) => order,
                 None => next_booking_sort_order(scope, container_id).await?,
@@ -257,7 +260,16 @@ impl Store {
                 created_at: now,
                 updated_at: now,
             };
-            insert_booking_row(scope, &booking).await
+            let stored = insert_booking_row(scope, &booking).await?;
+            put_record_files(
+                scope,
+                container_id,
+                &stored.id,
+                &stored.file_ids,
+                Attach::Checked,
+            )
+            .await?;
+            Ok(stored)
         })
         .await
     }
@@ -276,7 +288,7 @@ impl Store {
     ) -> Result<TripBooking, StoreError> {
         patch.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sel = scope.sql([
                 "SELECT ",
                 BOOKING_COLUMNS,
@@ -299,7 +311,18 @@ impl Store {
                 return Err(StoreError::Refused(refused));
             }
             let now = scope.now_millis();
-            update_booking_row(scope, &current, now).await
+            let stored = update_booking_row(scope, &current, now).await?;
+            if patch.file_ids.is_some() {
+                put_record_files(
+                    scope,
+                    container_id,
+                    booking_id,
+                    &stored.file_ids,
+                    Attach::Checked,
+                )
+                .await?;
+            }
+            Ok(stored)
         })
         .await
     }
@@ -315,7 +338,7 @@ impl Store {
         booking_id: &str,
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sql = scope.sql("DELETE FROM trip_bookings WHERE id = ");
             sql.bind(Id(booking_id))
                 .push_bind(" AND container_id = ", Id(container_id))
@@ -323,7 +346,7 @@ impl Store {
             if scope.execute(sql).await? == 0 {
                 return Err(StoreError::not_found("booking"));
             }
-            Ok(())
+            put_record_files(scope, container_id, booking_id, &[], Attach::Checked).await
         })
         .await
     }

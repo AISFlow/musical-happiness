@@ -5,11 +5,13 @@ use std::collections::BTreeMap;
 
 use fvoci_model::{
     NewTripExpense, Refusals, TripExpense, TripExpenseCategory, TripExpensePatch, TripExpenseSplit,
-    TripExpenseSplitInput, TripExpenseSplitMode, new_id, validate_expense_splits,
+    TripExpenseSplitInput, TripExpenseSplitMode, TripList, new_id, validate_expense_splits,
 };
 
+use super::guards::{Attach, ensure_room, put_record_files};
 use super::{
-    ensure_traveler_in_trip, opt_id_col, parse_string_vec, require_trip_container, to_i32,
+    ensure_traveler_in_trip, lock_trip_container, opt_id_col, parse_string_vec,
+    require_trip_container, to_i32,
 };
 use crate::Store;
 use crate::db::{FromRow, Id, OptId, Param, Row, Scope, Time};
@@ -249,7 +251,8 @@ impl Store {
     ) -> Result<TripExpense, StoreError> {
         input.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
+            ensure_room(scope, container_id, TripList::Expenses).await?;
             let splits = if input.split_mode == TripExpenseSplitMode::AllActiveOnDate {
                 Vec::new()
             } else {
@@ -279,7 +282,16 @@ impl Store {
                 created_at: now,
                 updated_at: now,
             };
-            insert_expense_with_splits(scope, &expense).await
+            let stored = insert_expense_with_splits(scope, &expense).await?;
+            put_record_files(
+                scope,
+                container_id,
+                &stored.id,
+                &stored.file_ids,
+                Attach::Checked,
+            )
+            .await?;
+            Ok(stored)
         })
         .await
     }
@@ -298,7 +310,7 @@ impl Store {
     ) -> Result<TripExpense, StoreError> {
         patch.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sel = scope.sql([
                 "SELECT ",
                 EXPENSE_COLUMNS,
@@ -345,7 +357,18 @@ impl Store {
             .await?;
 
             let now = scope.now_millis();
-            update_expense_row(scope, &current, now).await
+            let stored = update_expense_row(scope, &current, now).await?;
+            if patch.file_ids.is_some() {
+                put_record_files(
+                    scope,
+                    container_id,
+                    expense_id,
+                    &stored.file_ids,
+                    Attach::Checked,
+                )
+                .await?;
+            }
+            Ok(stored)
         })
         .await
     }
@@ -361,7 +384,7 @@ impl Store {
         expense_id: &str,
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sql = scope.sql("DELETE FROM trip_expenses WHERE id = ");
             sql.bind(Id(expense_id))
                 .push_bind(" AND container_id = ", Id(container_id))
@@ -369,7 +392,7 @@ impl Store {
             if scope.execute(sql).await? == 0 {
                 return Err(StoreError::not_found("expense"));
             }
-            Ok(())
+            put_record_files(scope, container_id, expense_id, &[], Attach::Checked).await
         })
         .await
     }

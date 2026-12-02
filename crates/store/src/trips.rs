@@ -5,22 +5,29 @@
 
 mod bookings;
 mod expenses;
+mod guards;
 mod import;
+mod links;
 mod prep;
 mod search;
 mod stops;
 mod today;
+mod wishlist;
 
 use std::collections::BTreeMap;
 
 use fvoci_model::{
     ContainerKind, NewTripTraveler, RefusalReason, Refusals, TripBooking, TripContact, TripExpense,
-    TripPackingItem, TripSettings, TripSettingsUpdate, TripStop, TripTask, TripTraveler,
+    TripList, TripPackingItem, TripSettings, TripSettingsUpdate, TripStop, TripTask, TripTraveler,
     TripTravelerPatch, TripWishlistItem, is_calendar_date, new_id,
 };
 use serde::{Deserialize, Serialize};
 
 pub use self::import::TripImportBundle;
+pub(crate) use self::links::{
+    forget_erased_traveler, forget_traveler_links, keep_member_travelers,
+};
+pub(crate) use self::today::empty_today_trips;
 use crate::Store;
 use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
@@ -237,9 +244,9 @@ pub(super) async fn insert_default_settings(
         .push_bind(", ", Param::Jsonb("[]".to_owned()))
         .push_bind(", ", external_geo.is_allowed())
         .push_bind(", ", false)
-        .push_bind(", ", false)
+        .push_bind(", ", true)
         .push_bind(", ", Time(now))
-        .push(") ON CONFLICT (org_id, container_id) DO NOTHING");
+        .push(") ON CONFLICT (container_id, org_id) DO NOTHING");
     scope.execute(sql).await?;
     read_settings(scope, container_id).await
 }
@@ -431,7 +438,7 @@ async fn read_raw_data(
         settings: read_settings(scope, container_id).await?,
         travelers: read_travelers(scope, container_id).await?,
         stops: stops::read_stops(scope, container_id).await?,
-        wishlist: stops::read_wishlist(scope, container_id).await?,
+        wishlist: wishlist::read_wishlist(scope, container_id).await?,
         bookings: bookings::read_bookings(scope, container_id).await?,
         expenses: expenses::read_expenses(scope, container_id).await?,
         tasks: prep::read_tasks(scope, container_id).await?,
@@ -453,7 +460,7 @@ impl Store {
         external_geo: ExternalGeoDefault,
     ) -> Result<TripSettings, StoreError> {
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             insert_default_settings(scope, container_id, external_geo).await
         })
         .await
@@ -521,7 +528,7 @@ impl Store {
                 .push_bind(", ", merged.share_hide_sensitive_notes)
                 .push_bind(", ", Time(now))
                 .push(
-                    ") ON CONFLICT (org_id, container_id) DO UPDATE SET \
+                    ") ON CONFLICT (container_id, org_id) DO UPDATE SET \
                      start_date = excluded.start_date, end_date = excluded.end_date, \
                      home_currency = excluded.home_currency, \
                      default_trip_currency = excluded.default_trip_currency, \
@@ -571,7 +578,9 @@ impl Store {
     ) -> Result<TripTraveler, StoreError> {
         input.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
+            guards::ensure_room(scope, container_id, TripList::Travelers).await?;
+            guards::ensure_workspace_member(scope, container_id, input.user_id.as_deref()).await?;
             let id = new_id();
             let now = scope.now_millis();
             let mut sql = scope.sql([
@@ -615,7 +624,7 @@ impl Store {
     ) -> Result<TripTraveler, StoreError> {
         patch.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sel = scope.sql([
                 "SELECT ",
                 TRAVELER_COLUMNS,
@@ -634,6 +643,7 @@ impl Store {
                 current.sort_order = order;
             }
             if let Some(uid) = &patch.user_id {
+                guards::ensure_workspace_member(scope, container_id, uid.as_deref()).await?;
                 current.user_id.clone_from(uid);
             }
             if let Some(role) = &patch.role {
@@ -701,7 +711,7 @@ impl Store {
         traveler_id: &str,
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sql = scope.sql("DELETE FROM trip_travelers WHERE id = ");
             sql.bind(Id(traveler_id))
                 .push_bind(" AND container_id = ", Id(container_id))

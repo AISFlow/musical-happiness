@@ -1,14 +1,13 @@
-//! Request bodies for Trip Tabs 2–4: bookings, expenses, tasks, packing, and contacts.
+//! Request bodies for Trip Tabs 2–3: bookings and expenses.
 
 use serde::{Deserialize, Serialize};
 
-use super::records::{
-    TripBookingKind, TripExpenseCategory, TripExpenseSplitMode, TripPackingScope,
-};
+use super::records::{TripBookingKind, TripExpenseCategory, TripExpenseSplitMode};
 use super::validation::{
-    TRIP_MAX_NOTE_CHARS, TRIP_MAX_SHORT_CHARS, TRIP_MAX_SPLITS_PER_EXPENSE, TRIP_MAX_TITLE_CHARS,
-    check_currency, check_file_ids, check_opt_date, check_required_text, check_text,
-    default_weight,
+    TRIP_MAX_AMOUNT_MINOR, TRIP_MAX_CURRENCY_CHARS, TRIP_MAX_NOTE_CHARS, TRIP_MAX_SHORT_CHARS,
+    TRIP_MAX_SPLITS_PER_EXPENSE, TRIP_MAX_TITLE_CHARS, check_amount, check_currency,
+    check_date_time, check_file_ids, check_opt_date, check_required_text, check_sort_order,
+    check_text, default_weight,
 };
 use crate::date_value::is_calendar_date;
 use crate::geo::validate_optional_lat_lng;
@@ -103,19 +102,14 @@ impl NewTripBooking {
             "freeCancelUntil",
             self.free_cancel_until.as_deref(),
         );
-        if let Some(cost) = self.total_cost_minor
-            && cost < 0
-        {
-            refused.refuse(
-                "totalCostMinor",
-                RefusalReason::Invalid,
-                "totalCostMinor must be non-negative",
-            );
+        if let Some(cost) = self.total_cost_minor {
+            check_amount(&mut refused, "totalCostMinor", cost);
         }
         if !self.currency.is_empty() {
             check_currency(&mut refused, "currency", &self.currency);
         }
         check_file_ids(&mut refused, &self.file_ids);
+        check_sort_order(&mut refused, self.sort_order);
         refused.into_result()
     }
 }
@@ -132,8 +126,6 @@ fn check_booking_texts(refused: &mut Refusals, b: &NewTripBooking) {
             b.confirmation_no.as_str(),
             TRIP_MAX_SHORT_CHARS,
         ),
-        ("startAt", b.start_at.as_str(), TRIP_MAX_SHORT_CHARS),
-        ("endAt", b.end_at.as_str(), TRIP_MAX_SHORT_CHARS),
         (
             "originOrRegion",
             b.origin_or_region.as_str(),
@@ -159,11 +151,13 @@ fn check_booking_texts(refused: &mut Refusals, b: &NewTripBooking) {
     ] {
         check_text(refused, field, value, max);
     }
+    check_date_time(refused, "startAt", &b.start_at);
+    check_date_time(refused, "endAt", &b.end_at);
     if let Some(pid) = &b.google_place_id {
         check_text(refused, "googlePlaceId", pid, TRIP_MAX_SHORT_CHARS);
     }
     if let Some(cc) = &b.country_code {
-        check_text(refused, "countryCode", cc, 8);
+        check_text(refused, "countryCode", cc, TRIP_MAX_CURRENCY_CHARS);
     }
 }
 
@@ -196,16 +190,36 @@ pub struct TripBookingPatch {
     #[serde(default)]
     pub destination_or_address: Option<String>,
     /// Updated latitude (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<f64>)]
     pub lat: Option<Option<f64>>,
     /// Updated longitude (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<f64>)]
     pub lng: Option<Option<f64>>,
     /// Updated Google Place ID (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub google_place_id: Option<Option<String>>,
     /// Updated country code (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub country_code: Option<Option<String>>,
     /// Updated terminal or room.
     #[serde(default)]
@@ -217,13 +231,23 @@ pub struct TripBookingPatch {
     #[serde(default)]
     pub guests_or_drivers: Option<String>,
     /// Updated total cost (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<i64>)]
     pub total_cost_minor: Option<Option<i64>>,
     /// Updated currency code.
     #[serde(default)]
     pub currency: Option<String>,
     /// Updated free-cancellation deadline (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub free_cancel_until: Option<Option<String>>,
     /// Updated policy note.
     #[serde(default)]
@@ -250,14 +274,8 @@ impl TripBookingPatch {
         if let Some(deadline) = &self.free_cancel_until {
             check_opt_date(&mut refused, "freeCancelUntil", deadline.as_deref());
         }
-        if let Some(Some(cost)) = self.total_cost_minor
-            && cost < 0
-        {
-            refused.refuse(
-                "totalCostMinor",
-                RefusalReason::Invalid,
-                "totalCostMinor must be non-negative",
-            );
+        if let Some(Some(cost)) = self.total_cost_minor {
+            check_amount(&mut refused, "totalCostMinor", cost);
         }
         if let Some(Some(lat)) = self.lat
             && (!lat.is_finite() || !(-90.0..=90.0).contains(&lat))
@@ -278,6 +296,7 @@ impl TripBookingPatch {
             check_file_ids(&mut refused, files);
         }
         check_booking_patch_texts(&mut refused, self);
+        check_sort_order(&mut refused, self.sort_order);
         refused.into_result()
     }
 }
@@ -294,8 +313,6 @@ fn check_booking_patch_texts(refused: &mut Refusals, b: &TripBookingPatch) {
             b.confirmation_no.as_deref(),
             TRIP_MAX_SHORT_CHARS,
         ),
-        ("startAt", b.start_at.as_deref(), TRIP_MAX_SHORT_CHARS),
-        ("endAt", b.end_at.as_deref(), TRIP_MAX_SHORT_CHARS),
         (
             "originOrRegion",
             b.origin_or_region.as_deref(),
@@ -327,11 +344,17 @@ fn check_booking_patch_texts(refused: &mut Refusals, b: &TripBookingPatch) {
             check_text(refused, field, text, max);
         }
     }
+    if let Some(start) = &b.start_at {
+        check_date_time(refused, "startAt", start);
+    }
+    if let Some(end) = &b.end_at {
+        check_date_time(refused, "endAt", end);
+    }
     if let Some(Some(pid)) = &b.google_place_id {
         check_text(refused, "googlePlaceId", pid, TRIP_MAX_SHORT_CHARS);
     }
     if let Some(Some(cc)) = &b.country_code {
-        check_text(refused, "countryCode", cc, 8);
+        check_text(refused, "countryCode", cc, TRIP_MAX_CURRENCY_CHARS);
     }
 }
 
@@ -397,13 +420,7 @@ impl NewTripExpense {
             );
         }
         check_required_text(&mut refused, "title", &self.title, TRIP_MAX_TITLE_CHARS);
-        if self.amount_minor < 0 {
-            refused.refuse(
-                "amountMinor",
-                RefusalReason::Invalid,
-                "amountMinor must be non-negative",
-            );
-        }
+        check_amount(&mut refused, "amountMinor", self.amount_minor);
         check_currency(&mut refused, "currency", &self.currency);
         if let Some(payer) = &self.paid_by_traveler_id
             && !crate::is_id(payer)
@@ -442,7 +459,7 @@ pub fn validate_expense_splits(
         return;
     }
     let mut seen = std::collections::BTreeSet::new();
-    let mut exact_sum: i64 = 0;
+    let mut exact_sum: Option<i64> = Some(0);
     for split in splits {
         if !crate::is_id(&split.traveler_id) || !seen.insert(split.traveler_id.as_str()) {
             refused.refuse(
@@ -452,15 +469,17 @@ pub fn validate_expense_splits(
             );
             return;
         }
-        if split.share_minor < 0 || split.weight <= 0 {
+        if !(0..=TRIP_MAX_AMOUNT_MINOR).contains(&split.share_minor) || split.weight <= 0 {
             refused.refuse(
                 "splits",
                 RefusalReason::Invalid,
-                "shareMinor must be >= 0 and weight must be >= 1",
+                format!(
+                    "shareMinor must be between 0 and {TRIP_MAX_AMOUNT_MINOR} and weight must be >= 1"
+                ),
             );
             return;
         }
-        exact_sum = exact_sum.saturating_add(split.share_minor);
+        exact_sum = exact_sum.and_then(|sum| sum.checked_add(split.share_minor));
     }
     match mode {
         TripExpenseSplitMode::AllActiveOnDate => {}
@@ -480,7 +499,7 @@ pub fn validate_expense_splits(
                     RefusalReason::Required,
                     "exact_amounts requires participant shares in splits",
                 );
-            } else if exact_sum != amount_minor {
+            } else if exact_sum != Some(amount_minor) {
                 refused.refuse(
                     "splits",
                     RefusalReason::Invalid,
@@ -505,7 +524,12 @@ pub struct TripExpensePatch {
     #[serde(default)]
     pub title: Option<String>,
     /// Updated payer (`Some(None)` clears).
-    #[serde(default)]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
     pub paid_by_traveler_id: Option<Option<String>>,
     /// Updated amount in minor currency units.
     #[serde(default)]
@@ -541,14 +565,8 @@ impl TripExpensePatch {
         if let Some(title) = &self.title {
             check_required_text(&mut refused, "title", title, TRIP_MAX_TITLE_CHARS);
         }
-        if let Some(amount) = self.amount_minor
-            && amount < 0
-        {
-            refused.refuse(
-                "amountMinor",
-                RefusalReason::Invalid,
-                "amountMinor must be non-negative",
-            );
+        if let Some(amount) = self.amount_minor {
+            check_amount(&mut refused, "amountMinor", amount);
         }
         if let Some(currency) = &self.currency {
             check_currency(&mut refused, "currency", currency);
@@ -567,368 +585,6 @@ impl TripExpensePatch {
         }
         if let Some(files) = &self.file_ids {
             check_file_ids(&mut refused, files);
-        }
-        refused.into_result()
-    }
-}
-
-/// Body for `POST .../tasks`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewTripTask {
-    /// Task title.
-    pub title: String,
-    /// Optional category.
-    #[serde(default)]
-    pub category: String,
-    /// Optional due date (`YYYY-MM-DD`).
-    #[serde(default)]
-    pub due_date: Option<String>,
-    /// Optional assignee traveler ID.
-    #[serde(default)]
-    pub assignee_traveler_id: Option<String>,
-    /// Initial completion state.
-    #[serde(default)]
-    pub done: bool,
-    /// Optional notes.
-    #[serde(default)]
-    pub notes: String,
-    /// Optional sort order.
-    #[serde(default)]
-    pub sort_order: Option<i32>,
-}
-
-impl NewTripTask {
-    /// Validates a new task.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Refusals`] when any field is invalid.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        let mut refused = Refusals::new();
-        check_required_text(&mut refused, "title", &self.title, TRIP_MAX_TITLE_CHARS);
-        check_text(
-            &mut refused,
-            "category",
-            &self.category,
-            TRIP_MAX_SHORT_CHARS,
-        );
-        check_opt_date(&mut refused, "dueDate", self.due_date.as_deref());
-        check_text(&mut refused, "notes", &self.notes, TRIP_MAX_NOTE_CHARS);
-        if let Some(id) = &self.assignee_traveler_id
-            && !crate::is_id(id)
-        {
-            refused.refuse(
-                "assigneeTravelerId",
-                RefusalReason::InvalidFormat,
-                "assigneeTravelerId must be a valid identifier",
-            );
-        }
-        refused.into_result()
-    }
-}
-
-/// Body for `PATCH .../tasks/{taskId}`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TripTaskPatch {
-    /// Updated title.
-    #[serde(default)]
-    pub title: Option<String>,
-    /// Updated category.
-    #[serde(default)]
-    pub category: Option<String>,
-    /// Updated due date (`Some(None)` clears).
-    #[serde(default)]
-    pub due_date: Option<Option<String>>,
-    /// Updated assignee (`Some(None)` clears).
-    #[serde(default)]
-    pub assignee_traveler_id: Option<Option<String>>,
-    /// Updated completion flag.
-    #[serde(default)]
-    pub done: Option<bool>,
-    /// Updated notes.
-    #[serde(default)]
-    pub notes: Option<String>,
-    /// Updated sort order.
-    #[serde(default)]
-    pub sort_order: Option<i32>,
-}
-
-impl TripTaskPatch {
-    /// Validates patched task fields.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Refusals`] when any supplied field is invalid.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        let mut refused = Refusals::new();
-        if let Some(title) = &self.title {
-            check_required_text(&mut refused, "title", title, TRIP_MAX_TITLE_CHARS);
-        }
-        if let Some(cat) = &self.category {
-            check_text(&mut refused, "category", cat, TRIP_MAX_SHORT_CHARS);
-        }
-        if let Some(due) = &self.due_date {
-            check_opt_date(&mut refused, "dueDate", due.as_deref());
-        }
-        if let Some(notes) = &self.notes {
-            check_text(&mut refused, "notes", notes, TRIP_MAX_NOTE_CHARS);
-        }
-        if let Some(Some(id)) = &self.assignee_traveler_id
-            && !crate::is_id(id)
-        {
-            refused.refuse(
-                "assigneeTravelerId",
-                RefusalReason::InvalidFormat,
-                "assigneeTravelerId must be a valid identifier",
-            );
-        }
-        refused.into_result()
-    }
-}
-
-/// Body for `POST .../packing`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewTripPackingItem {
-    /// Packing item title.
-    pub title: String,
-    /// Optional category.
-    #[serde(default)]
-    pub category: String,
-    /// Shared vs personal scope.
-    #[serde(default)]
-    pub scope: TripPackingScope,
-    /// Optional assigned traveler ID.
-    #[serde(default)]
-    pub assignee_traveler_id: Option<String>,
-    /// Quantity (`>= 1`, defaults to 1).
-    #[serde(default = "default_weight")]
-    pub quantity: i32,
-    /// Whether already packed.
-    #[serde(default)]
-    pub packed: bool,
-    /// Optional notes.
-    #[serde(default)]
-    pub notes: String,
-    /// Optional sort order.
-    #[serde(default)]
-    pub sort_order: Option<i32>,
-}
-
-impl NewTripPackingItem {
-    /// Validates a new packing checklist item.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Refusals`] when any field is invalid.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        let mut refused = Refusals::new();
-        check_required_text(&mut refused, "title", &self.title, TRIP_MAX_TITLE_CHARS);
-        check_text(
-            &mut refused,
-            "category",
-            &self.category,
-            TRIP_MAX_SHORT_CHARS,
-        );
-        if !(1..=9999).contains(&self.quantity) {
-            refused.refuse(
-                "quantity",
-                RefusalReason::Invalid,
-                "quantity must be between 1 and 9999",
-            );
-        }
-        check_text(&mut refused, "notes", &self.notes, TRIP_MAX_NOTE_CHARS);
-        if let Some(id) = &self.assignee_traveler_id
-            && !crate::is_id(id)
-        {
-            refused.refuse(
-                "assigneeTravelerId",
-                RefusalReason::InvalidFormat,
-                "assigneeTravelerId must be a valid identifier",
-            );
-        }
-        refused.into_result()
-    }
-}
-
-/// Body for `PATCH .../packing/{itemId}`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TripPackingItemPatch {
-    /// Updated title.
-    #[serde(default)]
-    pub title: Option<String>,
-    /// Updated category.
-    #[serde(default)]
-    pub category: Option<String>,
-    /// Updated scope.
-    #[serde(default)]
-    pub scope: Option<TripPackingScope>,
-    /// Updated assignee (`Some(None)` clears).
-    #[serde(default)]
-    pub assignee_traveler_id: Option<Option<String>>,
-    /// Updated quantity.
-    #[serde(default)]
-    pub quantity: Option<i32>,
-    /// Updated packed flag.
-    #[serde(default)]
-    pub packed: Option<bool>,
-    /// Updated notes.
-    #[serde(default)]
-    pub notes: Option<String>,
-    /// Updated sort order.
-    #[serde(default)]
-    pub sort_order: Option<i32>,
-}
-
-impl TripPackingItemPatch {
-    /// Validates patched packing item fields.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Refusals`] when any supplied field is invalid.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        let mut refused = Refusals::new();
-        if let Some(title) = &self.title {
-            check_required_text(&mut refused, "title", title, TRIP_MAX_TITLE_CHARS);
-        }
-        if let Some(cat) = &self.category {
-            check_text(&mut refused, "category", cat, TRIP_MAX_SHORT_CHARS);
-        }
-        if let Some(qty) = self.quantity
-            && !(1..=9999).contains(&qty)
-        {
-            refused.refuse(
-                "quantity",
-                RefusalReason::Invalid,
-                "quantity must be between 1 and 9999",
-            );
-        }
-        if let Some(notes) = &self.notes {
-            check_text(&mut refused, "notes", notes, TRIP_MAX_NOTE_CHARS);
-        }
-        if let Some(Some(id)) = &self.assignee_traveler_id
-            && !crate::is_id(id)
-        {
-            refused.refuse(
-                "assigneeTravelerId",
-                RefusalReason::InvalidFormat,
-                "assigneeTravelerId must be a valid identifier",
-            );
-        }
-        refused.into_result()
-    }
-}
-
-/// Body for `POST .../contacts`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NewTripContact {
-    /// Contact name.
-    pub name: String,
-    /// Role or label.
-    #[serde(default)]
-    pub role_or_label: String,
-    /// Phone number.
-    #[serde(default)]
-    pub phone: String,
-    /// Email address.
-    #[serde(default)]
-    pub email: String,
-    /// Address text.
-    #[serde(default)]
-    pub address: String,
-    /// Notes.
-    #[serde(default)]
-    pub notes: String,
-    /// Highlights missing contact details that must be filled in.
-    #[serde(default)]
-    pub needs_input: bool,
-    /// Optional sort order.
-    #[serde(default)]
-    pub sort_order: Option<i32>,
-}
-
-impl NewTripContact {
-    /// Validates a new emergency contact.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Refusals`] when any field is invalid.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        let mut refused = Refusals::new();
-        check_required_text(&mut refused, "name", &self.name, TRIP_MAX_TITLE_CHARS);
-        check_text(
-            &mut refused,
-            "roleOrLabel",
-            &self.role_or_label,
-            TRIP_MAX_SHORT_CHARS,
-        );
-        check_text(&mut refused, "phone", &self.phone, TRIP_MAX_SHORT_CHARS);
-        check_text(&mut refused, "email", &self.email, TRIP_MAX_SHORT_CHARS);
-        check_text(&mut refused, "address", &self.address, TRIP_MAX_NOTE_CHARS);
-        check_text(&mut refused, "notes", &self.notes, TRIP_MAX_NOTE_CHARS);
-        refused.into_result()
-    }
-}
-
-/// Body for `PATCH .../contacts/{contactId}`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TripContactPatch {
-    /// Updated name.
-    #[serde(default)]
-    pub name: Option<String>,
-    /// Updated role or label.
-    #[serde(default)]
-    pub role_or_label: Option<String>,
-    /// Updated phone number.
-    #[serde(default)]
-    pub phone: Option<String>,
-    /// Updated email address.
-    #[serde(default)]
-    pub email: Option<String>,
-    /// Updated address.
-    #[serde(default)]
-    pub address: Option<String>,
-    /// Updated notes.
-    #[serde(default)]
-    pub notes: Option<String>,
-    /// Updated `needsInput` flag.
-    #[serde(default)]
-    pub needs_input: Option<bool>,
-    /// Updated sort order.
-    #[serde(default)]
-    pub sort_order: Option<i32>,
-}
-
-impl TripContactPatch {
-    /// Validates patched emergency contact fields.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Refusals`] when any supplied field is invalid.
-    pub fn validate(&self) -> Result<(), Refusals> {
-        let mut refused = Refusals::new();
-        if let Some(name) = &self.name {
-            check_required_text(&mut refused, "name", name, TRIP_MAX_TITLE_CHARS);
-        }
-        if let Some(role) = &self.role_or_label {
-            check_text(&mut refused, "roleOrLabel", role, TRIP_MAX_SHORT_CHARS);
-        }
-        if let Some(phone) = &self.phone {
-            check_text(&mut refused, "phone", phone, TRIP_MAX_SHORT_CHARS);
-        }
-        if let Some(email) = &self.email {
-            check_text(&mut refused, "email", email, TRIP_MAX_SHORT_CHARS);
-        }
-        if let Some(address) = &self.address {
-            check_text(&mut refused, "address", address, TRIP_MAX_NOTE_CHARS);
-        }
-        if let Some(notes) = &self.notes {
-            check_text(&mut refused, "notes", notes, TRIP_MAX_NOTE_CHARS);
         }
         refused.into_result()
     }

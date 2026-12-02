@@ -21,6 +21,76 @@ pub const TRIP_MAX_PRINCIPLES: usize = 30;
 pub const TRIP_MAX_FILE_IDS: usize = 20;
 /// Maximum number of explicit split rows per expense.
 pub const TRIP_MAX_SPLITS_PER_EXPENSE: usize = 100;
+/// Largest amount in minor units an expense, a share or a booking's cost may hold
+/// (10^15): far above any trip's spending, and low enough that the settlement sums every
+/// expense of a trip without leaving `i64`.
+pub const TRIP_MAX_AMOUNT_MINOR: i64 = 1_000_000_000_000_000;
+/// Largest `sortOrder` (by magnitude) a row may be given: appending adds 10 to the
+/// largest of a list, which then stays far inside `i32`.
+pub const TRIP_MAX_SORT_ORDER: i32 = 1_000_000_000;
+
+/// A list of a trip's rows, each with the most rows a trip may hold of it: every read of a
+/// trip (`getTrip`, its exports, its settlement, its public snapshot) returns whole lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TripList {
+    /// Travelers (200).
+    Travelers,
+    /// Itinerary stops (2,000).
+    Stops,
+    /// Plan B wishlist items (1,000).
+    Wishlist,
+    /// Bookings (500).
+    Bookings,
+    /// Expenses (5,000).
+    Expenses,
+    /// Pre-departure tasks (1,000).
+    Tasks,
+    /// Packing items (1,000).
+    Packing,
+    /// Emergency contacts (1,000).
+    Contacts,
+}
+
+impl TripList {
+    /// The most rows of this list one trip holds.
+    #[must_use]
+    pub const fn max_rows(self) -> usize {
+        match self {
+            Self::Travelers => 200,
+            Self::Stops => 2_000,
+            Self::Bookings => 500,
+            Self::Expenses => 5_000,
+            Self::Wishlist | Self::Tasks | Self::Packing | Self::Contacts => 1_000,
+        }
+    }
+
+    /// The list's name as a refusal and a warning name it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Travelers => "travelers",
+            Self::Stops => "stops",
+            Self::Wishlist => "wishlist",
+            Self::Bookings => "bookings",
+            Self::Expenses => "expenses",
+            Self::Tasks => "tasks",
+            Self::Packing => "packingItems",
+            Self::Contacts => "contacts",
+        }
+    }
+
+    /// The refusal of a row that would take the list past [`Self::max_rows`].
+    #[must_use]
+    pub fn full(self) -> Refusals {
+        let mut refused = Refusals::new();
+        refused.refuse(
+            self.as_str(),
+            RefusalReason::TooLong,
+            format!("a trip holds at most {} {}", self.max_rows(), self.as_str()),
+        );
+        refused
+    }
+}
 
 /// Returns whether `text` is a valid 24-hour `HH:MM` clock string (`00:00`..=`23:59`).
 #[must_use]
@@ -56,6 +126,84 @@ pub(super) fn check_text(
             field,
             RefusalReason::TooLong,
             format!("{field} must be at most {max_chars} characters"),
+        );
+    }
+}
+
+/// Whether `url` is a link a browser opens as a page: `http://` or `https://`, letters
+/// in any case.
+#[must_use]
+pub fn is_web_url(url: &str) -> bool {
+    let bytes = url.as_bytes();
+    [b"http://".as_slice(), b"https://".as_slice()]
+        .iter()
+        .any(|scheme| {
+            bytes
+                .get(..scheme.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(scheme))
+        })
+}
+
+/// Checks a URL field: empty, or an `http`/`https` link within `TRIP_MAX_URL_CHARS`
+/// characters and without NUL.
+pub(super) fn check_url(refused: &mut Refusals, field: &'static str, value: &str) {
+    check_text(refused, field, value, TRIP_MAX_URL_CHARS);
+    let trimmed = value.trim();
+    if !trimmed.is_empty() && !is_web_url(trimmed) {
+        refused.refuse(
+            field,
+            RefusalReason::InvalidFormat,
+            format!("{field} must be an http or https URL"),
+        );
+    }
+}
+
+/// Checks an optional `sortOrder` against [`TRIP_MAX_SORT_ORDER`].
+pub(super) fn check_sort_order(refused: &mut Refusals, value: Option<i32>) {
+    if let Some(order) = value
+        && !(-TRIP_MAX_SORT_ORDER..=TRIP_MAX_SORT_ORDER).contains(&order)
+    {
+        refused.refuse(
+            "sortOrder",
+            RefusalReason::Invalid,
+            format!("sortOrder must be between -{TRIP_MAX_SORT_ORDER} and {TRIP_MAX_SORT_ORDER}"),
+        );
+    }
+}
+
+/// Whether `text` is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`: the day a booking starts or ends,
+/// with its local time when it has one.
+#[must_use]
+pub fn is_trip_date_time(text: &str) -> bool {
+    match text.len() {
+        10 => is_calendar_date(text),
+        16 => {
+            text.as_bytes()[10] == b'T'
+                && text.get(..10).is_some_and(is_calendar_date)
+                && text.get(11..).is_some_and(is_clock_hhmm)
+        }
+        _ => false,
+    }
+}
+
+/// Checks a booking's `startAt` or `endAt`: empty, or [`is_trip_date_time`].
+pub(super) fn check_date_time(refused: &mut Refusals, field: &'static str, value: &str) {
+    if !value.is_empty() && !is_trip_date_time(value) {
+        refused.refuse(
+            field,
+            RefusalReason::InvalidFormat,
+            format!("{field} must be YYYY-MM-DD or YYYY-MM-DDTHH:MM"),
+        );
+    }
+}
+
+/// Checks an amount in minor units: `0..=TRIP_MAX_AMOUNT_MINOR`.
+pub(super) fn check_amount(refused: &mut Refusals, field: &'static str, value: i64) {
+    if !(0..=TRIP_MAX_AMOUNT_MINOR).contains(&value) {
+        refused.refuse(
+            field,
+            RefusalReason::Invalid,
+            format!("{field} must be between 0 and {TRIP_MAX_AMOUNT_MINOR}"),
         );
     }
 }

@@ -106,7 +106,7 @@ pub(crate) async fn undelete_container(
     let files: StoredFiles = from_json(&row, 2, "files")?;
     let deletion_id = row.id(3)?;
     let places: Vec<StoredPlace> = from_json(&row, 4, "places")?;
-    let trip_snapshot = decode_trip_snapshot(&row, 5)?;
+    let mut trip_snapshot = decode_trip_snapshot(&row, 5)?;
 
     let now = scope.now_millis();
     container.deleted_at = None;
@@ -117,7 +117,10 @@ pub(crate) async fn undelete_container(
         .forget_if_gone(scope, &mut container.created_by)
         .await?;
     containers::insert_container_row(scope, &container).await?;
-    if let Some(snapshot) = &trip_snapshot {
+    if let Some(snapshot) = &mut trip_snapshot {
+        // A traveler links only a member of the workspace: who is gone or has left since
+        // comes back unlinked.
+        crate::trips::keep_member_travelers(scope, &container.workspace_id, snapshot).await?;
         crate::trips::restore_from_trash(scope, container_id, snapshot).await?;
     }
     crate::card_numbers::bring_back(scope, container_id).await?;

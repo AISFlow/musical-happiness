@@ -1,19 +1,32 @@
 //! Bounded pure-Rust OOXML (`.xlsx`) reader using workspace `zip` crate.
 //!
-//! Enforces strict ZIP-bomb ceilings (`<= 128` entries, `<= 32 MiB` cumulative decompressed
-//! bytes, `<= 5,000` rows/sheet, `<= 64` columns/row) and decodes `sharedStrings.xml`,
+//! Enforces strict ZIP-bomb ceilings (`<= 128` entries, `<= 64` sheets, `<= 32 MiB` for what
+//! the archive decompresses to and what its cells hold together, `<= 5,000` rows/sheet,
+//! `<= 64` columns/row, `<= 32,767` characters a cell) and decodes `sharedStrings.xml`,
 //! `inlineStr`, Excel serial dates/times, `<hyperlinks>`, and `=HYPERLINK("url", "label")`.
+//!
+//! A cell that shows a shared string holds the table's own text (`Arc<str>`), and every
+//! cell is charged what it holds against the same budget as the archive: a short sheet
+//! that names one long shared string many times is refused, not copied. Only the sheets
+//! the importer reads are parsed; links other than `http`/`https` are dropped, and so are
+//! NUL and the other control characters but tab and line ends.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read as _};
+use std::sync::Arc;
 
-use fvoci_model::{add_days, format_hhmm, is_calendar_date};
+use fvoci_model::{add_days, format_hhmm, is_calendar_date, is_web_url};
 use zip::ZipArchive;
 
 use crate::error::AppError;
 
-/// Maximum total decompressed bytes read across all XML parts of one `.xlsx` archive (32 MiB).
+/// Maximum total decompressed bytes read across all XML parts of one `.xlsx` archive, and
+/// held by its parsed cells (32 MiB).
 const MAX_DECOMPRESSED_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum worksheets a workbook may list.
+const MAX_SHEETS: usize = 64;
+/// Maximum characters of one cell, as in Excel.
+const MAX_CELL_CHARS: usize = 32_767;
 /// Maximum ZIP entries accepted in a single `.xlsx` archive.
 const MAX_ZIP_ENTRIES: usize = 128;
 /// Maximum rows parsed per worksheet.
@@ -21,11 +34,11 @@ const MAX_SHEET_ROWS: usize = 5_000;
 /// Maximum columns parsed per row.
 const MAX_ROW_COLS: usize = 64;
 
-/// A single parsed worksheet cell holding display text and an optional hyperlink URL.
+/// A single parsed worksheet cell holding display text and an optional `http`/`https` link.
 #[derive(Debug, Clone, Default)]
 pub(super) struct XlsxCell {
-    pub(super) text: String,
-    pub(super) hyperlink: Option<String>,
+    pub(super) text: Arc<str>,
+    pub(super) hyperlink: Option<Arc<str>>,
     pub(super) is_numeric: bool,
 }
 
@@ -36,8 +49,41 @@ pub(super) struct ParsedSheet {
     pub(super) rows: Vec<Vec<XlsxCell>>,
 }
 
-/// Parses `.xlsx` ZIP bytes into worksheets, returning `422` on malformed/oversized inputs.
-pub(super) fn read_workbook_sheets(bytes: &[u8]) -> Result<Vec<ParsedSheet>, AppError> {
+/// The sheets of a workbook the importer reads, parsed, and the names of those it does
+/// not, which are not parsed.
+#[derive(Debug, Default)]
+pub(super) struct Workbook {
+    pub(super) sheets: Vec<ParsedSheet>,
+    pub(super) skipped: Vec<String>,
+}
+
+/// The refusal of a workbook whose cells would hold more than the budget.
+fn over_budget() -> AppError {
+    AppError::unprocessable_entity("xlsx cells exceed the safe size limit")
+}
+
+/// Takes `bytes` from `budget`, or refuses the workbook.
+fn charge(budget: &mut usize, bytes: usize) -> Result<(), AppError> {
+    *budget = budget.checked_sub(bytes).ok_or_else(over_budget)?;
+    Ok(())
+}
+
+/// Refuses a cell longer than Excel's limit.
+fn check_cell_chars(text: &str) -> Result<(), AppError> {
+    if text.chars().count() > MAX_CELL_CHARS {
+        return Err(AppError::unprocessable_entity(
+            "an xlsx cell holds more than 32,767 characters",
+        ));
+    }
+    Ok(())
+}
+
+/// Parses `.xlsx` ZIP bytes into the worksheets `wanted` names, returning `422` on
+/// malformed/oversized inputs.
+pub(super) fn read_workbook_sheets(
+    bytes: &[u8],
+    wanted: impl Fn(&str) -> bool,
+) -> Result<Workbook, AppError> {
     if bytes.len() < 4 || &bytes[..2] != b"PK" {
         return Err(AppError::unprocessable_entity(
             "uploaded file is not a valid .xlsx archive",
@@ -58,7 +104,8 @@ pub(super) fn read_workbook_sheets(bytes: &[u8]) -> Result<Vec<ParsedSheet>, App
     let shared_xml =
         read_zip_text(&mut archive, "xl/sharedStrings.xml", &mut budget)?.unwrap_or_default();
 
-    let shared_strings = parse_shared_strings(&shared_xml);
+    let shared_strings = parse_shared_strings(&shared_xml)?;
+    drop(shared_xml);
     let rel_targets = parse_relationships(&rels_xml);
     let sheet_refs = parse_workbook_sheets(&workbook_xml);
     if sheet_refs.is_empty() {
@@ -66,9 +113,18 @@ pub(super) fn read_workbook_sheets(bytes: &[u8]) -> Result<Vec<ParsedSheet>, App
             "xlsx workbook contains no worksheets",
         ));
     }
+    if sheet_refs.len() > MAX_SHEETS {
+        return Err(AppError::unprocessable_entity(
+            "xlsx workbook lists more than 64 worksheets",
+        ));
+    }
 
-    let mut sheets = Vec::new();
+    let mut book = Workbook::default();
     for (idx, (name, rid)) in sheet_refs.into_iter().enumerate() {
+        if !wanted(&name) {
+            book.skipped.push(name);
+            continue;
+        }
         let target = rel_targets.get(&rid).map_or_else(
             || format!("xl/worksheets/sheet{}.xml", idx + 1),
             |t| resolve_xl_path(t),
@@ -79,15 +135,25 @@ pub(super) fn read_workbook_sheets(bytes: &[u8]) -> Result<Vec<ParsedSheet>, App
         let rels_path = sheet_rels_for(&target);
         let hyperlinks = read_zip_text(&mut archive, &rels_path, &mut budget)?
             .map_or_default(|xml| parse_relationships(&xml));
-        let rows = parse_worksheet_rows(&sheet_xml, &shared_strings, &hyperlinks)?;
-        sheets.push(ParsedSheet { name, rows });
+        let shared = Shared {
+            strings: &shared_strings,
+            rels: &hyperlinks,
+        };
+        let rows = parse_worksheet_rows(&sheet_xml, &shared, &mut budget)?;
+        book.sheets.push(ParsedSheet { name, rows });
     }
-    if sheets.is_empty() {
+    if book.sheets.is_empty() && book.skipped.is_empty() {
         return Err(AppError::unprocessable_entity(
             "xlsx workbook contains no readable worksheets",
         ));
     }
-    Ok(sheets)
+    Ok(book)
+}
+
+/// What every cell of a sheet may name: the shared strings and the sheet's relationships.
+struct Shared<'a> {
+    strings: &'a [Arc<str>],
+    rels: &'a HashMap<String, String>,
 }
 
 /// Converts either `YYYY-MM-DD` text or an Excel 1900 serial date integer into `YYYY-MM-DD`.
@@ -191,7 +257,7 @@ fn sheet_rels_for(sheet_path: &str) -> String {
     }
 }
 
-fn parse_shared_strings(xml: &str) -> Vec<String> {
+fn parse_shared_strings(xml: &str) -> Result<Vec<Arc<str>>, AppError> {
     let mut out = Vec::new();
     let mut rest = xml;
     while let Some(start) = find_tag_start(rest, "si") {
@@ -200,7 +266,7 @@ fn parse_shared_strings(xml: &str) -> Vec<String> {
             break;
         };
         if rest[..tag_end].ends_with('/') {
-            out.push(String::new());
+            out.push(Arc::from(""));
             rest = &rest[tag_end + 1..];
             continue;
         }
@@ -208,10 +274,12 @@ fn parse_shared_strings(xml: &str) -> Vec<String> {
         let Some(close) = rest[body_start..].find("</si>") else {
             break;
         };
-        out.push(collect_text_elements(&rest[body_start..body_start + close]));
+        let text = collect_text_elements(&rest[body_start..body_start + close]);
+        check_cell_chars(&text)?;
+        out.push(Arc::from(text.trim()));
         rest = &rest[body_start + close + 5..];
     }
-    out
+    Ok(out)
 }
 
 fn parse_relationships(xml: &str) -> HashMap<String, String> {
@@ -253,10 +321,10 @@ fn parse_workbook_sheets(xml: &str) -> Vec<(String, String)> {
 
 fn parse_worksheet_rows(
     xml: &str,
-    shared_strings: &[String],
-    rels: &HashMap<String, String>,
+    shared: &Shared<'_>,
+    budget: &mut usize,
 ) -> Result<Vec<Vec<XlsxCell>>, AppError> {
-    let cell_links = parse_sheet_hyperlinks(xml, rels);
+    let cell_links = parse_sheet_hyperlinks(xml, shared.rels);
     let mut rows = Vec::new();
     let mut rest = xml;
     while let Some(pos) = find_tag_start(rest, "row") {
@@ -279,9 +347,10 @@ fn parse_worksheet_rows(
         }
         let cells = parse_row_cells(
             &rest[body_start..body_start + close],
-            shared_strings,
+            shared.strings,
             &cell_links,
-        );
+            budget,
+        )?;
         if cells
             .iter()
             .any(|c| !c.text.is_empty() || c.hyperlink.is_some())
@@ -293,7 +362,7 @@ fn parse_worksheet_rows(
     Ok(rows)
 }
 
-fn parse_sheet_hyperlinks(xml: &str, rels: &HashMap<String, String>) -> HashMap<String, String> {
+fn parse_sheet_hyperlinks(xml: &str, rels: &HashMap<String, String>) -> HashMap<String, Arc<str>> {
     let mut links = HashMap::new();
     let mut rest = xml;
     while let Some(pos) = find_tag_start(rest, "hyperlink") {
@@ -303,9 +372,9 @@ fn parse_sheet_hyperlinks(xml: &str, rels: &HashMap<String, String>) -> HashMap<
         };
         let tag = &rest[..=end];
         if let (Some(cell_ref), Some(rid)) = (xml_attr(tag, "ref"), xml_attr(tag, "r:id"))
-            && let Some(target) = rels.get(&rid)
+            && let Some(target) = rels.get(&rid).filter(|target| is_web_url(target.trim()))
         {
-            links.insert(cell_ref.to_ascii_uppercase(), target.clone());
+            links.insert(cell_ref.to_ascii_uppercase(), Arc::from(target.trim()));
         }
         rest = &rest[end + 1..];
     }
@@ -314,9 +383,10 @@ fn parse_sheet_hyperlinks(xml: &str, rels: &HashMap<String, String>) -> HashMap<
 
 fn parse_row_cells(
     row_body: &str,
-    shared_strings: &[String],
-    cell_links: &HashMap<String, String>,
-) -> Vec<XlsxCell> {
+    shared_strings: &[Arc<str>],
+    cell_links: &HashMap<String, Arc<str>>,
+    budget: &mut usize,
+) -> Result<Vec<XlsxCell>, AppError> {
     let mut cells: Vec<XlsxCell> = Vec::new();
     let mut rest = row_body;
     let mut auto_col = 0_usize;
@@ -345,36 +415,49 @@ fn parse_row_cells(
         if col_idx >= MAX_ROW_COLS {
             continue;
         }
-        let cell = decode_cell(&cell_type, inner, &cell_ref, shared_strings, cell_links);
+        let cell = decode_cell(&cell_type, inner, &cell_ref, shared_strings, cell_links)?;
+        // Every cell is charged what it holds, the cells a gap fills in included: a
+        // shared string is charged each time a cell shows it.
+        let held = cell.text.len() + cell.hyperlink.as_deref().map_or(0, str::len);
+        let new_cells = (col_idx + 1).saturating_sub(cells.len());
+        charge(budget, held + new_cells * size_of::<XlsxCell>())?;
         if cells.len() <= col_idx {
             cells.resize_with(col_idx + 1, XlsxCell::default);
         }
         cells[col_idx] = cell;
     }
-    cells
+    Ok(cells)
 }
 
 fn decode_cell(
     cell_type: &str,
     inner: &str,
     cell_ref: &str,
-    shared_strings: &[String],
-    cell_links: &HashMap<String, String>,
-) -> XlsxCell {
+    shared_strings: &[Arc<str>],
+    cell_links: &HashMap<String, Arc<str>>,
+) -> Result<XlsxCell, AppError> {
     let formula = extract_element_text(inner, "f");
     let formula_link = formula.as_deref().and_then(parse_hyperlink_formula);
     let mut hyperlink = cell_links.get(&cell_ref.to_ascii_uppercase()).cloned();
     if hyperlink.is_none()
         && let Some((url, _)) = &formula_link
+        && is_web_url(url)
     {
-        hyperlink = Some(url.clone());
+        hyperlink = Some(Arc::from(url.as_str()));
+    }
+    if cell_type == "s" {
+        let shared = extract_element_text(inner, "v")
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .and_then(|idx| shared_strings.get(idx).cloned())
+            .unwrap_or_default();
+        return Ok(XlsxCell {
+            text: shared,
+            hyperlink,
+            is_numeric: false,
+        });
     }
     let mut is_numeric = false;
     let mut text = match cell_type {
-        "s" => extract_element_text(inner, "v")
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .and_then(|idx| shared_strings.get(idx).cloned())
-            .unwrap_or_default(),
         "inlineStr" => collect_text_elements(inner),
         "str" | "e" => extract_element_text(inner, "v").unwrap_or_default(),
         "b" => match extract_element_text(inner, "v").as_deref() {
@@ -392,11 +475,12 @@ fn decode_cell(
         text = label.unwrap_or(url);
         is_numeric = false;
     }
-    XlsxCell {
-        text: text.trim().to_owned(),
+    check_cell_chars(&text)?;
+    Ok(XlsxCell {
+        text: Arc::from(text.trim()),
         hyperlink,
         is_numeric,
-    }
+    })
 }
 
 fn parse_hyperlink_formula(formula: &str) -> Option<(String, Option<String>)> {
@@ -503,7 +587,21 @@ fn collect_text_elements(inner: &str) -> String {
     out
 }
 
+/// Whether `ch` stays in a cell's text: anything but NUL and the other control
+/// characters, tab and line ends kept.
+fn kept_char(ch: char) -> bool {
+    matches!(ch, '\t' | '\n' | '\r') || !ch.is_control()
+}
+
+/// Decodes the entities of `raw` and drops the characters [`kept_char`] does not keep,
+/// whether written as they are or as `&#0;`.
 fn unescape_xml(raw: &str) -> String {
+    let mut decoded = decode_entities(raw);
+    decoded.retain(kept_char);
+    decoded
+}
+
+fn decode_entities(raw: &str) -> String {
     if !raw.contains('&') {
         return raw.to_owned();
     }

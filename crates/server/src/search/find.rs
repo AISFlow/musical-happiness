@@ -246,13 +246,22 @@ impl App {
             };
         }
         if want_trips && found.len() < asked.limit {
-            let remaining = asked.limit.saturating_sub(found.len());
+            // A statement names at most `MAX_BOUND_CONTAINERS` trips: a user who reads
+            // more is searched a batch after another, in one order, until enough are found.
             let words: Vec<String> = asked.text.split_whitespace().map(str::to_owned).collect();
-            let trip_hits = self
-                .store()
-                .search_trip_content(workspace_id, trip_ids, &words, remaining)
-                .await?;
-            found.extend(trip_hits);
+            let mut listed = trip_ids.to_vec();
+            listed.sort_unstable();
+            for batch in listed.chunks(MAX_BOUND_CONTAINERS) {
+                let remaining = asked.limit.saturating_sub(found.len());
+                if remaining == 0 {
+                    break;
+                }
+                let trip_hits = self
+                    .store()
+                    .search_trip_content(workspace_id, batch, &words, remaining)
+                    .await?;
+                found.extend(trip_hits);
+            }
             found.truncate(asked.limit);
         }
         Ok(found)

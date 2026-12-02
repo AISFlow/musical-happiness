@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 
 use fvoci_model::{
     GeoPoint, TripComputeRouteRequest, TripComputeRouteResponse, TripPlaceCandidate,
-    TripPlacesSearchRequest, TripRouteSource, TripTransitMode,
+    TripPlacesSearchRequest, TripRouteSource, TripTransitMode, estimate_route_haversine,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -151,21 +151,22 @@ impl GoogleMaps {
             .collect())
     }
 
-    /// Proxies Google Routes API `computeRoutes`.
+    /// Proxies Google Routes API `computeRoutes` for a leg on the ground. A flight, a
+    /// ferry or a leg of no mode has no road for Google to route: it is estimated
+    /// offline ([`estimate_route_haversine`]) and Google is not asked.
     pub(crate) async fn compute_route(
         &self,
         key: &GeoApiKey,
         req: &TripComputeRouteRequest,
     ) -> Result<TripComputeRouteResponse, GeoFailure> {
-        let endpoint = format!("{}/directions/v2:computeRoutes", self.routes_url);
-        let travel_mode = match req.transit_mode {
-            TripTransitMode::Walk => "WALK",
-            TripTransitMode::Transit => "TRANSIT",
-            TripTransitMode::Drive
-            | TripTransitMode::Flight
-            | TripTransitMode::Ferry
-            | TripTransitMode::None => "DRIVE",
+        let Some(travel_mode) = routes_travel_mode(req.transit_mode) else {
+            return Ok(estimate_route_haversine(
+                req.origin,
+                req.destination,
+                req.transit_mode,
+            ));
         };
+        let endpoint = format!("{}/directions/v2:computeRoutes", self.routes_url);
         let body = json!({
             "origin": {
                 "location": {
@@ -420,4 +421,15 @@ struct GoogleRoute {
 #[serde(rename_all = "camelCase")]
 struct GooglePolyline {
     encoded_polyline: Option<String>,
+}
+
+/// The Routes API `travelMode` of a leg Google routes on the ground; `None` for a flight,
+/// a ferry and a leg of no mode, which Google is never asked to route.
+pub(crate) const fn routes_travel_mode(mode: TripTransitMode) -> Option<&'static str> {
+    match mode {
+        TripTransitMode::Drive => Some("DRIVE"),
+        TripTransitMode::Walk => Some("WALK"),
+        TripTransitMode::Transit => Some("TRANSIT"),
+        TripTransitMode::Flight | TripTransitMode::Ferry | TripTransitMode::None => None,
+    }
 }

@@ -3097,7 +3097,8 @@ export interface paths {
          *     with a role, and of its open ones for who works in the workspace (also those they
          *     have not joined), offered as a download with its length, in the format of
          *     `exportContainerArchive`, and under its limits. 404 unless the user is a member of the
-         *     workspace; a guest's archive has the boards and wikis they were invited to.
+         *     workspace; a guest's archive has the boards and wikis they were invited to. The
+         *     workspace's trips are not in it, as a trip has no archive.
          */
         get: operations["exportWorkspaceArchive"];
         put?: never;
@@ -3149,7 +3150,8 @@ export interface paths {
          *     pages that are each other's parents, a comment on anything but a card or page, a
          *     wiki that is a template, and a wiki deeper or with more pages than the
          *     organization's limits allow (400 with the reason `page_too_deep` or
-         *     `too_many_pages`).
+         *     `too_many_pages`), and a container of the kind `trip`, which has no archive (a trip
+         *     comes in by `importTripXlsx`).
          *
          *     The containers, blocks, memberships and files of the archive are committed all or
          *     none: if any container or file fails, all staged files are removed and nothing is
@@ -4445,6 +4447,9 @@ export interface paths {
          *     pages as they stand and the comments on them are its blocks (not the pages in its
          *     trash, nor the versions of bodies).
          *
+         *     A trip has no archive: its plan is not blocks. It is 400 for a trip, which is
+         *     exported by `exportTripIcs`, `exportTripGpx` and its own workbook routes.
+         *
          *     A user runs one export at a time, and the server as many as its setting
          *     `max_concurrent_exports` (2 unless set). Over either it is 429 with the reason
          *     `export_running` or `server_exports_busy`, and is to be asked for again later. An
@@ -4518,7 +4523,8 @@ export interface paths {
          *     plain text, enforcing `allowCopyOut` (403 with the reason `copy_out_disabled`) and
          *     target storage limits (413 with the reason `storage_full`), and recording
          *     `container_copied_out` in the source organization's audit log when copying across
-         *     organizations.
+         *     organizations. A trip is not copied (404, as for nothing): its plan is not blocks, and
+         *     it is duplicated in its own workspace by `duplicateContainer`.
          */
         post: operations["copyContainerToWorkspace"];
         delete?: never;
@@ -4925,7 +4931,8 @@ export interface paths {
          *     but that a file, a page, a card or a unit the ZIP holds is linked where it is (a
          *     relative link), a person is named in plain text (`@name`), and what else a reference
          *     names is its title where the user reads it, `[[id]]` where not. Comments, the trash
-         *     and the versions of bodies are not in it.
+         *     and the versions of bodies are not in it. It is 400 for a trip, as
+         *     `exportContainerArchive` is.
          */
         get: operations["exportContainerMarkdown"];
         put?: never;
@@ -14793,11 +14800,11 @@ export interface components {
             homeCurrency: string;
             /** @description Ordered list of trip principles / ground rules shown at the top of the trip. */
             principles: string[];
-            /** @description When `true`, public links omit Tab 3 expenses and settlement details. */
+            /** @description When `true`, public links omit Tab 3 expenses, settlement details, and bookings' costs. */
             shareHideExpenses: boolean;
             /**
-             * @description When `true`, public links redact booking confirmation numbers, private notes, and
-             *     emergency contact details.
+             * @description When `true` (the default), public links redact booking codes, confirmation numbers,
+             *     rooms, baggage and guest notes, private notes, and emergency contact details.
              */
             shareHideSensitiveNotes: boolean;
             /** @description Optional trip start date (`YYYY-MM-DD`). */
@@ -14855,6 +14862,14 @@ export interface components {
             transfers: components["schemas"]["TripSettlementTransfer"][];
             /** @description Per-traveler paid, owed, and net balances ordered by `(sortOrder, id)`. */
             travelerBalances: components["schemas"]["TripTravelerBalance"][];
+            /** @description Identifiers of the expenses counted in `unassignedHomeMinor`, in expense order. */
+            unassignedExpenseIds: string[];
+            /**
+             * Format: int64
+             * @description Total of the expenses no traveler balance carries (`homeCurrency` minor units): no
+             *     payer, or the payer or every sharer has been deleted from the trip.
+             */
+            unassignedHomeMinor: number;
             /** @description Distinct currency codes present in expenses with no configured exchange rate. */
             unmappedCurrencies: string[];
         };

@@ -197,10 +197,10 @@ pub struct TripSettings {
     /// Whether external Google Maps API proxy calls are permitted for this trip.
     /// Defaults to `false` in `OrgKind::Personal` and `true` in `OrgKind::Shared`.
     pub allow_external_geo: bool,
-    /// When `true`, public links omit Tab 3 expenses and settlement details.
+    /// When `true`, public links omit Tab 3 expenses, settlement details, and bookings' costs.
     pub share_hide_expenses: bool,
-    /// When `true`, public links redact booking confirmation numbers, private notes, and
-    /// emergency contact details.
+    /// When `true` (the default), public links redact booking codes, confirmation numbers,
+    /// rooms, baggage and guest notes, private notes, and emergency contact details.
     pub share_hide_sensitive_notes: bool,
     /// Last modification time in milliseconds since the Unix epoch.
     pub updated_at: i64,
@@ -213,12 +213,12 @@ impl Default for TripSettings {
             start_date: None,
             end_date: None,
             home_currency: "KRW".to_owned(),
-            default_trip_currency: "KRW".to_owned(),
+            default_trip_currency: "USD".to_owned(),
             exchange_rates: BTreeMap::new(),
             principles: Vec::new(),
             allow_external_geo: false,
             share_hide_expenses: false,
-            share_hide_sensitive_notes: false,
+            share_hide_sensitive_notes: true,
             updated_at: 0,
         }
     }

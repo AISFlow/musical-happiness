@@ -242,6 +242,7 @@ mod time_entries;
 mod time_entries_isolation;
 mod trips;
 mod trips_geo_xlsx;
+mod trips_guards;
 mod unit_comments;
 mod unit_notifications;
 mod unit_progress_isolation;

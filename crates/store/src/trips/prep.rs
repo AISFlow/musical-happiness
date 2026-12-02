@@ -2,11 +2,14 @@
 //! and emergency contacts (`trip_contacts`), Tab 4.
 
 use fvoci_model::{
-    NewTripContact, NewTripPackingItem, NewTripTask, TripContact, TripContactPatch,
+    NewTripContact, NewTripPackingItem, NewTripTask, TripContact, TripContactPatch, TripList,
     TripPackingItem, TripPackingItemPatch, TripPackingScope, TripTask, TripTaskPatch, new_id,
 };
 
-use super::{ensure_traveler_in_trip, opt_id_col, require_trip_container, to_i32};
+use super::guards::ensure_room;
+use super::{
+    ensure_traveler_in_trip, lock_trip_container, opt_id_col, require_trip_container, to_i32,
+};
 use crate::Store;
 use crate::db::{FromRow, Id, OptId, Param, Row, Scope, Time};
 use crate::error::StoreError;
@@ -282,7 +285,8 @@ impl Store {
     ) -> Result<TripTask, StoreError> {
         input.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
+            ensure_room(scope, container_id, TripList::Tasks).await?;
             ensure_traveler_in_trip(
                 scope,
                 container_id,
@@ -327,7 +331,7 @@ impl Store {
     ) -> Result<TripTask, StoreError> {
         patch.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sel = scope.sql(["SELECT ", TASK_COLUMNS, " FROM trip_tasks WHERE id = "]);
             sel.bind(Id(task_id))
                 .push_bind(" AND container_id = ", Id(container_id))
@@ -401,7 +405,7 @@ impl Store {
         task_id: &str,
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sql = scope.sql("DELETE FROM trip_tasks WHERE id = ");
             sql.bind(Id(task_id))
                 .push_bind(" AND container_id = ", Id(container_id))
@@ -443,7 +447,8 @@ impl Store {
     ) -> Result<TripPackingItem, StoreError> {
         input.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
+            ensure_room(scope, container_id, TripList::Packing).await?;
             ensure_traveler_in_trip(
                 scope,
                 container_id,
@@ -489,7 +494,7 @@ impl Store {
     ) -> Result<TripPackingItem, StoreError> {
         patch.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sel = scope.sql([
                 "SELECT ",
                 PACKING_COLUMNS,
@@ -548,7 +553,7 @@ impl Store {
         item_id: &str,
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sql = scope.sql("DELETE FROM trip_packing_items WHERE id = ");
             sql.bind(Id(item_id))
                 .push_bind(" AND container_id = ", Id(container_id))
@@ -590,7 +595,8 @@ impl Store {
     ) -> Result<TripContact, StoreError> {
         input.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
+            ensure_room(scope, container_id, TripList::Contacts).await?;
             let sort_order = match input.sort_order {
                 Some(v) => v,
                 None => next_order(scope, "trip_contacts", container_id).await?,
@@ -629,7 +635,7 @@ impl Store {
     ) -> Result<TripContact, StoreError> {
         patch.validate()?;
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sel = scope.sql([
                 "SELECT ",
                 CONTACT_COLUMNS,
@@ -678,7 +684,7 @@ impl Store {
         contact_id: &str,
     ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
-            require_trip_container(scope, container_id).await?;
+            lock_trip_container(scope, container_id).await?;
             let mut sql = scope.sql("DELETE FROM trip_contacts WHERE id = ");
             sql.bind(Id(contact_id))
                 .push_bind(" AND container_id = ", Id(container_id))

@@ -23,7 +23,7 @@ use fvoci_store::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 use super::App;
 use crate::config::geo::GeoApiKey;
 use crate::error::{AppError, OrMissing as _, Reason};
-use crate::geo::{GeoFailure, StaticMapSpec};
+use crate::geo::{GeoFailure, StaticMapSpec, routes_travel_mode};
 use crate::permissions::ContainerPermission;
 
 /// Denial text for callers who may not read a trip's geographic data.
@@ -345,6 +345,15 @@ impl App {
         req.validate()?;
         let on = self.reach(user_id, container_id).await?;
         on.require(ContainerPermission::View, TRIP_GEO_READ_DENIED)?;
+        // A flight, a ferry or a leg of no mode has no road: estimated offline, before any
+        // key is chosen or any of the operator's hourly turns is spent.
+        if routes_travel_mode(req.transit_mode).is_none() {
+            return Ok(estimate_route_haversine(
+                req.origin,
+                req.destination,
+                req.transit_mode,
+            ));
+        }
         let settings = self.store().get_trip_settings(container_id).await?;
         if !settings.allow_external_geo {
             return Ok(estimate_route_haversine(

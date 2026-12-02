@@ -581,9 +581,14 @@ async fn seed_public_link_trip_data(client: &Client, base: &str, user_id: &str) 
         .post(
             &format!("{base}/bookings"),
             &json!({
-                "bookingKind": "lodging",
-                "provider": "Alpine Hotel",
+                "bookingKind": "flight",
+                "provider": "Alpine Air",
                 "confirmationNo": "SECRET-PNR-88",
+                "codeOrFlightNo": "LX1234",
+                "terminalOrRoom": "T2 gate 41",
+                "baggageNote": "Ski bag tag 7781",
+                "totalCostMinor": 480_000,
+                "currency": "KRW",
             }),
         )
         .await
@@ -608,6 +613,55 @@ async fn seed_public_link_trip_data(client: &Client, base: &str, user_id: &str) 
         )
         .await
         .check_created();
+}
+
+/// The notes a public link hides by default (`shareHideSensitiveNotes`), and the cost it
+/// shows until the spending is hidden too.
+#[track_caller]
+fn check_hidden_by_default(shared: &SharedTripSnapshot) {
+    let booking = &shared.bookings[0];
+    assert_eq!(
+        (
+            shared.stops[0].tips_note.as_str(),
+            booking.confirmation_no.as_str(),
+            booking.code_or_flight_no.as_str(),
+            booking.terminal_or_room.as_str(),
+            booking.baggage_note.as_str(),
+            shared.contacts[0].phone.as_str(),
+        ),
+        ("", "", "", "", "", ""),
+        "sensitive notes hidden by default"
+    );
+    assert_eq!(booking.total_cost_minor, Some(480_000), "cost shown");
+    assert_eq!(
+        shared.expenses.len(),
+        1,
+        "expenses shown before hide toggle"
+    );
+    assert!(
+        shared.settlement.is_some(),
+        "settlement shown before hide toggle"
+    );
+}
+
+/// The owner may show the notes on the public link at `shared`.
+async fn check_notes_shown_on_opt_out(ts: &TestServer, base: &str, shared: &str) {
+    ts.client
+        .put(
+            &format!("{base}/settings"),
+            &json!({ "shareHideSensitiveNotes": false }),
+        )
+        .await
+        .check_ok();
+    let shown: SharedTripSnapshot = ts.anonymous().get(shared).await.ok_json();
+    assert_eq!(
+        shown.bookings[0].code_or_flight_no, "LX1234",
+        "shown on opt-out"
+    );
+    assert_eq!(
+        shown.stops[0].tips_note, "Secret locker pin 1234",
+        "tips shown"
+    );
 }
 
 #[tokio::test]
@@ -636,7 +690,8 @@ async fn trip_public_link_isolation_redaction_and_zero_external_calls() {
     let token = link["token"].as_str().expect("read token");
     fake_geo.clear();
 
-    // Default public view strips userId and makes ZERO external Google calls
+    // Default public view strips userId, hides the sensitive notes (on by default), and
+    // makes ZERO external Google calls
     let shared: SharedTripSnapshot = ts
         .anonymous()
         .get(&format!("/shared/{}/trip?readToken={token}", trip.id))
@@ -644,21 +699,18 @@ async fn trip_public_link_isolation_redaction_and_zero_external_calls() {
         .ok_json();
     assert!(shared.travelers[0].user_id.is_none(), "userId stripped");
     assert!(shared.container.created_by.is_empty(), "createdBy stripped");
-    assert_eq!(
-        shared.expenses.len(),
-        1,
-        "expenses shown before hide toggle"
-    );
-    assert!(
-        shared.settlement.is_some(),
-        "settlement shown before hide toggle"
-    );
+    check_hidden_by_default(&shared);
     assert!(
         fake_geo.requests().is_empty(),
         "public link must never invoke external Google APIs"
     );
 
-    // Enable both redaction toggles
+    check_notes_shown_on_opt_out(
+        &ts,
+        &base,
+        &format!("/shared/{}/trip?readToken={token}", trip.id),
+    )
+    .await;
     ts.client
         .put(
             &format!("{base}/settings"),
@@ -673,6 +725,10 @@ async fn trip_public_link_isolation_redaction_and_zero_external_calls() {
         .ok_json();
     assert!(redacted.expenses.is_empty(), "expenses hidden");
     assert!(redacted.settlement.is_none(), "settlement hidden");
+    assert_eq!(
+        redacted.bookings[0].total_cost_minor, None,
+        "booking cost hidden"
+    );
     assert!(redacted.stops[0].tips_note.is_empty(), "stop tips redacted");
     assert!(
         redacted.bookings[0].confirmation_no.is_empty(),

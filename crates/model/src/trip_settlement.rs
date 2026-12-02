@@ -5,7 +5,7 @@
 //! (`+1` to the earliest travelers by `(sortOrder, id)`) so every split sums strictly to
 //! the converted expense total with zero rounding drift.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -99,6 +99,11 @@ pub struct TripSettlementSummary {
     pub transfers: Vec<TripSettlementTransfer>,
     /// Distinct currency codes present in expenses with no configured exchange rate.
     pub unmapped_currencies: Vec<String>,
+    /// Total of the expenses no traveler balance carries (`homeCurrency` minor units): no
+    /// payer, or the payer or every sharer has been deleted from the trip.
+    pub unassigned_home_minor: i64,
+    /// Identifiers of the expenses counted in `unassignedHomeMinor`, in expense order.
+    pub unassigned_expense_ids: Vec<String>,
 }
 
 /// Number of decimal places in minor units for an ISO 4217 currency code.
@@ -192,6 +197,13 @@ pub fn split_equal_minor(total_minor: i64, count: usize) -> Vec<i64> {
 }
 
 /// Computes the complete multi-currency expense rollup and minimal-transfer settlement plan.
+///
+/// An expense enters the balances only when its payer is a traveler of the trip and at
+/// least one traveler shares it: then the payer is credited exactly what its sharers are
+/// charged, so the travelers' nets always sum to zero. One without a payer, or whose
+/// payer or every sharer has been deleted, is counted in `unassignedHomeMinor` and named in
+/// `unassignedExpenseIds` instead. `all_active_on_date` on a day nobody is active is shared
+/// by every traveler.
 #[must_use]
 pub fn compute_trip_settlement(
     settings: &TripSettings,
@@ -209,80 +221,132 @@ pub fn compute_trip_settlement(
         .enumerate()
         .map(|(idx, t)| (t.id.as_str(), idx))
         .collect();
-
-    let mut paid = vec![0_i64; ordered_travelers.len()];
-    let mut owed = vec![0_i64; ordered_travelers.len()];
-    let mut by_currency: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-    let mut by_category: BTreeMap<&'static str, (TripExpenseCategory, i64)> = BTreeMap::new();
-    let mut by_day: BTreeMap<String, i64> = BTreeMap::new();
-    let mut unmapped = std::collections::BTreeSet::new();
-    let mut total_home_minor = 0_i64;
-
+    let mut totals = Totals {
+        paid: vec![0; ordered_travelers.len()],
+        owed: vec![0; ordered_travelers.len()],
+        ..Totals::default()
+    };
     for expense in expenses {
+        totals.add_expense(settings, expense, &ordered_travelers, &rank);
+    }
+    totals.into_summary(settings, &ordered_travelers)
+}
+
+/// The sums of [`compute_trip_settlement`], kept in `i128` so that no sum of a trip's
+/// expenses leaves its range; each is clamped into `i64` once, at the end.
+#[derive(Debug, Default)]
+struct Totals {
+    paid: Vec<i128>,
+    owed: Vec<i128>,
+    by_currency: BTreeMap<String, (i128, i128)>,
+    by_category: BTreeMap<&'static str, (TripExpenseCategory, i128)>,
+    by_day: BTreeMap<String, i128>,
+    unmapped: BTreeSet<String>,
+    total_home: i128,
+    unassigned_home: i128,
+    unassigned_ids: Vec<String>,
+}
+
+impl Totals {
+    fn add_expense(
+        &mut self,
+        settings: &TripSettings,
+        expense: &TripExpense,
+        ordered_travelers: &[&TripTraveler],
+        rank: &BTreeMap<&str, usize>,
+    ) {
         let code = expense.currency.to_ascii_uppercase();
+        let amount = i128::from(expense.amount_minor);
         let Some(home_minor) = convert_to_home_minor(
             expense.amount_minor,
             &code,
             &settings.home_currency,
             &settings.exchange_rates,
         ) else {
-            unmapped.insert(code.clone());
-            let entry = by_currency.entry(code).or_insert((0, 0));
-            entry.0 = entry.0.saturating_add(expense.amount_minor);
-            continue;
+            self.unmapped.insert(code.clone());
+            self.by_currency.entry(code).or_insert((0, 0)).0 += amount;
+            return;
         };
-        total_home_minor = total_home_minor.saturating_add(home_minor);
-        let cur = by_currency.entry(code).or_insert((0, 0));
-        cur.0 = cur.0.saturating_add(expense.amount_minor);
-        cur.1 = cur.1.saturating_add(home_minor);
-        let cat = by_category
+        let home = i128::from(home_minor);
+        self.total_home += home;
+        let cur = self.by_currency.entry(code).or_insert((0, 0));
+        cur.0 += amount;
+        cur.1 += home;
+        self.by_category
             .entry(expense.category.as_str())
-            .or_insert((expense.category, 0));
-        cat.1 = cat.1.saturating_add(home_minor);
-        let day = by_day.entry(expense.expense_date.clone()).or_insert(0);
-        *day = day.saturating_add(home_minor);
-
-        if let Some(payer) = expense.paid_by_traveler_id.as_deref()
-            && let Some(&idx) = rank.get(payer)
-        {
-            paid[idx] = paid[idx].saturating_add(home_minor);
+            .or_insert((expense.category, 0))
+            .1 += home;
+        *self.by_day.entry(expense.expense_date.clone()).or_insert(0) += home;
+        if home_minor == 0 {
+            return;
         }
-        distribute_expense_owed(expense, home_minor, &ordered_travelers, &rank, &mut owed);
+        let payer = expense
+            .paid_by_traveler_id
+            .as_deref()
+            .and_then(|id| rank.get(id))
+            .copied();
+        let shares = expense_shares(expense, home_minor, ordered_travelers, rank);
+        match payer {
+            Some(payer) if !shares.is_empty() => {
+                self.paid[payer] += home;
+                for (idx, share) in shares {
+                    self.owed[idx] += share;
+                }
+            }
+            _ => {
+                self.unassigned_home += home;
+                self.unassigned_ids.push(expense.id.clone());
+            }
+        }
     }
 
-    let totals_by_day = build_day_totals(by_day, &ordered_travelers);
-    let traveler_balances = build_traveler_balances(&ordered_travelers, &paid, &owed);
-    let transfers = minimize_transfers(&traveler_balances);
-
-    TripSettlementSummary {
-        home_currency: settings.home_currency.to_ascii_uppercase(),
-        total_home_minor,
-        totals_by_currency: by_currency
-            .into_iter()
-            .map(|(currency, (amount_minor, home_minor))| TripCurrencyTotal {
-                currency,
-                amount_minor,
-                home_minor,
-            })
-            .collect(),
-        totals_by_category: by_category
-            .into_values()
-            .map(|(category, home_minor)| TripCategoryTotal {
-                category,
-                home_minor,
-            })
-            .collect(),
-        totals_by_day,
-        traveler_balances,
-        transfers,
-        unmapped_currencies: unmapped.into_iter().collect(),
+    fn into_summary(
+        self,
+        settings: &TripSettings,
+        ordered_travelers: &[&TripTraveler],
+    ) -> TripSettlementSummary {
+        let totals_by_day = build_day_totals(self.by_day, ordered_travelers);
+        let traveler_balances = build_traveler_balances(ordered_travelers, &self.paid, &self.owed);
+        let transfers = minimize_transfers(&traveler_balances);
+        TripSettlementSummary {
+            home_currency: settings.home_currency.to_ascii_uppercase(),
+            total_home_minor: clamp_i64(self.total_home),
+            totals_by_currency: self
+                .by_currency
+                .into_iter()
+                .map(|(currency, (amount_minor, home_minor))| TripCurrencyTotal {
+                    currency,
+                    amount_minor: clamp_i64(amount_minor),
+                    home_minor: clamp_i64(home_minor),
+                })
+                .collect(),
+            totals_by_category: self
+                .by_category
+                .into_values()
+                .map(|(category, home_minor)| TripCategoryTotal {
+                    category,
+                    home_minor: clamp_i64(home_minor),
+                })
+                .collect(),
+            totals_by_day,
+            traveler_balances,
+            transfers,
+            unmapped_currencies: self.unmapped.into_iter().collect(),
+            unassigned_home_minor: clamp_i64(self.unassigned_home),
+            unassigned_expense_ids: self.unassigned_ids,
+        }
     }
+}
+
+/// `value` clamped into `i64`.
+fn clamp_i64(value: i128) -> i64 {
+    i64::try_from(value).unwrap_or(if value < 0 { i64::MIN } else { i64::MAX })
 }
 
 fn build_traveler_balances(
     ordered_travelers: &[&TripTraveler],
-    paid: &[i64],
-    owed: &[i64],
+    paid: &[i128],
+    owed: &[i128],
 ) -> Vec<TripTravelerBalance> {
     ordered_travelers
         .iter()
@@ -290,15 +354,15 @@ fn build_traveler_balances(
         .map(|(idx, t)| TripTravelerBalance {
             traveler_id: t.id.clone(),
             traveler_name: t.name.clone(),
-            paid_home_minor: paid[idx],
-            owed_home_minor: owed[idx],
-            net_home_minor: paid[idx].saturating_sub(owed[idx]),
+            paid_home_minor: clamp_i64(paid[idx]),
+            owed_home_minor: clamp_i64(owed[idx]),
+            net_home_minor: clamp_i64(paid[idx] - owed[idx]),
         })
         .collect()
 }
 
 fn build_day_totals(
-    by_day: BTreeMap<String, i64>,
+    by_day: BTreeMap<String, i128>,
     ordered_travelers: &[&TripTraveler],
 ) -> Vec<TripDayExpenseTotal> {
     by_day
@@ -310,20 +374,28 @@ fn build_day_totals(
                 .count();
             TripDayExpenseTotal {
                 day_date,
-                home_minor,
+                home_minor: clamp_i64(home_minor),
                 active_traveler_count,
             }
         })
         .collect()
 }
 
-fn distribute_expense_owed(
+/// What each traveler is charged of `home_minor`, by rank: the shares sum to `home_minor`
+/// exactly, or the list is empty when no traveler of the trip shares the expense.
+fn expense_shares(
     expense: &TripExpense,
     home_minor: i64,
     ordered_travelers: &[&TripTraveler],
     rank: &BTreeMap<&str, usize>,
-    owed: &mut [i64],
-) {
+) -> Vec<(usize, i128)> {
+    let equal = |participants: Vec<usize>| -> Vec<(usize, i128)> {
+        let shares = split_equal_minor(home_minor, participants.len());
+        participants
+            .into_iter()
+            .zip(shares.into_iter().map(i128::from))
+            .collect()
+    };
     match expense.split_mode {
         TripExpenseSplitMode::AllActiveOnDate => {
             let active: Vec<usize> = ordered_travelers
@@ -332,9 +404,10 @@ fn distribute_expense_owed(
                 .filter(|(_, t)| is_traveler_active_on(t, &expense.expense_date))
                 .map(|(idx, _)| idx)
                 .collect();
-            let count = active.len();
-            for (idx, share) in active.into_iter().zip(split_equal_minor(home_minor, count)) {
-                owed[idx] = owed[idx].saturating_add(share);
+            if active.is_empty() {
+                equal((0..ordered_travelers.len()).collect())
+            } else {
+                equal(active)
             }
         }
         TripExpenseSplitMode::EqualSelected => {
@@ -345,59 +418,56 @@ fn distribute_expense_owed(
                 .collect();
             participants.sort_unstable();
             participants.dedup();
-            for (idx, share) in participants
-                .iter()
-                .copied()
-                .zip(split_equal_minor(home_minor, participants.len()))
-            {
-                owed[idx] = owed[idx].saturating_add(share);
-            }
+            equal(participants)
         }
-        TripExpenseSplitMode::ExactAmounts => {
-            distribute_exact_shares(expense, home_minor, rank, owed);
-        }
+        TripExpenseSplitMode::ExactAmounts => exact_shares(expense, home_minor, rank),
     }
 }
 
-fn distribute_exact_shares(
+/// Spreads `home_minor` over the exact shares of the travelers still in the trip, in
+/// proportion to them, by the largest remainder (ties to the lower rank).
+fn exact_shares(
     expense: &TripExpense,
     home_minor: i64,
     rank: &BTreeMap<&str, usize>,
-    owed: &mut [i64],
-) {
-    let mut rows: Vec<(usize, i64)> = expense
+) -> Vec<(usize, i128)> {
+    let mut rows: Vec<(usize, i128)> = expense
         .splits
         .iter()
-        .filter_map(|s| Some((*rank.get(s.traveler_id.as_str())?, s.share_minor.max(0))))
+        .filter_map(|s| {
+            Some((
+                *rank.get(s.traveler_id.as_str())?,
+                i128::from(s.share_minor.max(0)),
+            ))
+        })
         .collect();
     rows.sort_by_key(|&(idx, _)| idx);
-    let total_src: i64 = rows.iter().map(|&(_, s)| s).sum();
+    let total_src: i128 = rows.iter().map(|&(_, s)| s).sum();
     if total_src <= 0 {
-        return;
+        return Vec::new();
     }
-    let mut allocated = 0_i64;
-    let mut shares: Vec<(usize, i64, i128)> = Vec::with_capacity(rows.len());
-    let denom = i128::from(total_src);
+    let home = i128::from(home_minor);
+    let mut allocated = 0_i128;
+    let mut shares: Vec<(usize, i128, i128)> = Vec::with_capacity(rows.len());
     for (idx, src_share) in rows {
-        let num = i128::from(home_minor) * i128::from(src_share);
-        let floor = i64::try_from(num / denom).unwrap_or(0);
-        let rem = num % denom;
-        allocated = allocated.saturating_add(floor);
-        shares.push((idx, floor, rem));
+        let num = home * src_share;
+        let floor = num / total_src;
+        allocated += floor;
+        shares.push((idx, floor, num % total_src));
     }
-    let mut leftover = home_minor.saturating_sub(allocated);
-    // Largest remainder method, tie-broken by traveler rank ascending.
+    let mut leftover = home - allocated;
     shares.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     for entry in &mut shares {
         if leftover <= 0 {
             break;
         }
-        entry.1 = entry.1.saturating_add(1);
+        entry.1 += 1;
         leftover -= 1;
     }
-    for (idx, share, _) in shares {
-        owed[idx] = owed[idx].saturating_add(share);
-    }
+    shares
+        .into_iter()
+        .map(|(idx, share, _)| (idx, share))
+        .collect()
 }
 
 fn minimize_transfers(balances: &[TripTravelerBalance]) -> Vec<TripSettlementTransfer> {
@@ -622,3 +692,6 @@ mod tests {
         assert_eq!(owed_sum, 1333, "exact sum preserved");
     }
 }
+
+#[cfg(test)]
+mod conservation;
