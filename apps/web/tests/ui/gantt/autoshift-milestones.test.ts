@@ -1386,6 +1386,63 @@ describe('Gantt Auto-shift cascade, permission guards, rollback, and UndoManager
     }
   });
 
+  it('rolls back untouched writes and drops overwritten step when a remote edit moves a committed successor', async () => {
+    let releaseC!: () => void;
+    const cGate = new Promise<void>((res) => {
+      releaseC = res;
+    });
+    let markCStarted!: () => void;
+    const cStarted = new Promise<void>((res) => {
+      markCStarted = res;
+    });
+    const cards: Card[] = [
+      datedCard('a', { from: '2026-11-10', to: '2026-11-12' }),
+      datedCard('b', { from: '2026-11-13', to: '2026-11-14' }, [relationLink('a', 'fs', 0)]),
+      datedCard('c', { from: '2026-11-14', to: '2026-11-15' }, [relationLink('b', 'fs', 0)]),
+    ];
+    const built = buildUndoBoard(cards, {
+      beforeWrite: (id) => {
+        if (id !== 'c') return undefined;
+        markCStarted();
+        return cGate;
+      },
+    });
+    const dc = createDateChange(built.board);
+    dc.setAutoShift(true);
+    dc.drop('a', 'move', {
+      first: '2026-11-15' as CalendarDate,
+      last: '2026-11-17' as CalendarDate,
+    });
+    await cStarted;
+    // Let `b`'s write commit (`17..18`) while `c` is still pending, then apply a remote WS move on `b`.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(built.dueOf('b')).toEqual({ from: '2026-11-17', to: '2026-11-18' });
+    built.store.cards = built.store.cards.map((card) =>
+      card.id === 'b'
+        ? {
+            ...card,
+            updatedAt: card.updatedAt + 50,
+            fields: {
+              ...card.fields,
+              properties: {
+                ...card.fields.properties,
+                [DUE.id]: { from: '2026-11-22', to: '2026-11-23' },
+              },
+            },
+          }
+        : card,
+    );
+    releaseC();
+    await vi.waitFor(() => {
+      expect(dc.writing).toBe(0);
+    });
+    expect(built.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+    expect(built.dueOf('b')).toEqual({ from: '2026-11-22', to: '2026-11-23' });
+    expect(built.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+    expect(dc.status).toBe('');
+    expect(built.undo.canUndo).toBe(false);
+  });
+
   it('stops safely at cycles in planAutoShiftWrites without infinite loops', () => {
     const a = datedCard('a', { from: '2026-11-10' }, [relationLink('b', 'fs', 0)]);
     const b = datedCard('b', { from: '2026-11-11' }, [relationLink('a', 'fs', 0)]);

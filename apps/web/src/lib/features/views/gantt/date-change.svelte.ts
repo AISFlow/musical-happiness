@@ -403,11 +403,15 @@ export class GanttDateChange {
             : Promise.resolve<CascadeWriteOutcome>({ kind: 'noop' }),
         ),
       );
-      // A remote edit moved the root meanwhile: the successors' shift no longer follows from it.
-      const rootOverwritten =
-        this.#cardGen.get(rootCard.id) === gen &&
-        !keptCardDate(board, rootCard.id, propertyId, nextRootValue);
-      if (!rootOverwritten && outcomes.every((outcome) => outcome.kind !== 'failed')) {
+      // A remote edit moved the root or a non-superseded successor meanwhile: the cascade no longer holds.
+      const externallyOverwritten =
+        (this.#cardGen.get(rootCard.id) === gen &&
+          !keptCardDate(board, rootCard.id, propertyId, nextRootValue)) ||
+        writes.some(
+          ({ cardId, value }) =>
+            this.#cardGen.get(cardId) === gen && !keptCardDate(board, cardId, propertyId, value),
+        );
+      if (!externallyOverwritten && outcomes.every((outcome) => outcome.kind !== 'failed')) {
         const keptWrites = writes.filter(({ cardId, value }) =>
           keptCardDate(board, cardId, propertyId, value),
         ).length;
