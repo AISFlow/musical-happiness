@@ -10,7 +10,7 @@ use fvoci_model::{Container, ContainerMember, ContainerRole, Upload, UploadPart,
 use fvoci_store::DeletedContainer;
 
 use super::App;
-use super::request_wall::ContainerWallRevision;
+use super::request_wall::Decision;
 use crate::error::AppError;
 use crate::permissions::{self, Actor, ContainerFacts, ContainerScope, Grant};
 
@@ -72,27 +72,23 @@ impl App {
         user_id: &str,
         container_id: &str,
     ) -> Result<Option<ContainerAccess>, AppError> {
-        let org_id = self.store().tenant().org_id();
-        let rev = if org_id.is_some() && !user_id.is_empty() && !container_id.is_empty() {
-            Some(
-                self.inner
-                    .request_wall
-                    .container_revision(self.store())
-                    .await,
-            )
-        } else {
-            None
-        };
-        if let Some(rev) = rev
-            && rev.cacheable()
-            && let Some(cached) = self
-                .inner
-                .request_wall
-                .get_container(rev, user_id, container_id)
-            && self.reaches_container(&cached.container)
+        let wall = &self.inner.request_wall;
+        let reuse = self.cached_reads();
+        // Only what lets in is kept: a board that is not there for the user is never
+        // found here, and is read below as one that does not exist is.
+        if let Some((container, decision)) =
+            wall.container(self.store(), reuse, user_id, container_id)
+            && self.reaches_container(&container)
         {
-            return Ok(Some(cached));
+            return Ok(Some(ContainerAccess {
+                container: Container::clone(&container),
+                actor: decision.actor,
+                member: decision.member,
+                team_role: decision.team_role,
+                grant: decision.grant,
+            }));
         }
+        let read = self.store().fence();
         let facts = self
             .store()
             .container_access_facts(container_id, user_id)
@@ -110,9 +106,7 @@ impl App {
             Some(container) => &container.workspace_id,
             None => self.reach.workspace.as_deref().unwrap_or(""),
         };
-        let (actor, actor_org_id) = self
-            .actor_for_container(rev, container.as_ref(), user_id, workspace_id)
-            .await?;
+        let (actor, actor_read) = self.actor_read_after(user_id, workspace_id).await?;
         let Some(container) = container else {
             return Ok(None);
         };
@@ -128,68 +122,27 @@ impl App {
                 },
             )
         };
-        let access = ContainerAccess {
+        if grant.sees() && !container.is_builtin {
+            wall.keep_container(
+                self.store(),
+                reuse,
+                (read, actor_read),
+                (user_id, &container),
+                Decision {
+                    actor,
+                    member: member.clone(),
+                    team_role,
+                    grant,
+                },
+            );
+        }
+        Ok(Some(ContainerAccess {
             container,
             actor,
             member,
             team_role,
             grant,
-        };
-        if let Some(rev) = rev
-            && rev.cacheable()
-            && access.grant.sees()
-            && !access.container.is_builtin
-            && org_id.is_some()
-            && actor_org_id == org_id
-            && self
-                .inner
-                .request_wall
-                .container_revision(self.store())
-                .await
-                == rev
-        {
-            self.inner
-                .request_wall
-                .insert_container(rev, user_id, container_id, access.clone());
-        }
-        Ok(Some(access))
-    }
-
-    /// Resolves `actor` for a container check: when caching is active for a non-builtin
-    /// container, reads through the revision-pinned workspace wall (0 DB calls on a warm
-    /// hit; fresh DB read if roles moved since `enter_workspace_as`) so a stale
-    /// `known_actor` can never poison the new revision's container cache. When auth
-    /// revisions are unsettled, both present and absent containers take `self.actor` so
-    /// read counts remain identical and the result is not cached.
-    async fn actor_for_container(
-        &self,
-        rev: Option<ContainerWallRevision>,
-        container: Option<&Container>,
-        user_id: &str,
-        workspace_id: &str,
-    ) -> Result<(Actor, Option<String>), AppError> {
-        if let (Some(rev), Some(container)) = (rev, container)
-            && rev.cacheable()
-            && !container.is_builtin
-            && self.inner.request_wall.auth_cacheable().await
-        {
-            let access = self
-                .inner
-                .request_wall
-                .resolve_workspace(user_id, workspace_id)
-                .await?;
-            return Ok(match access {
-                Some(access) => (
-                    Actor {
-                        org: access.org_role,
-                        workspace: Some(access.workspace_role),
-                    },
-                    Some(access.org_id),
-                ),
-                None => (Actor::default(), None),
-            });
-        }
-        Ok((self.actor(user_id, workspace_id).await?, None))
+        }))
     }
 
     /// Refuses to make a board of a kind this handle does not reach
@@ -330,22 +283,32 @@ impl App {
     ///
     /// Returns the store's error if the membership cannot be read.
     pub async fn actor(&self, user_id: &str, workspace_id: &str) -> Result<Actor, AppError> {
+        Ok(self.actor_read_after(user_id, workspace_id).await?.0)
+    }
+
+    /// [`App::actor`], and where the revisions of the store stood before it was read.
+    async fn actor_read_after(
+        &self,
+        user_id: &str,
+        workspace_id: &str,
+    ) -> Result<(Actor, fvoci_store::Fence), AppError> {
         if !workspace_id.is_empty()
-            && let Some((known_user, known_ws, actor)) = self.reach.known_actor.as_deref()
-            && known_user == user_id
-            && known_ws == workspace_id
+            && let Some(known) = self.reach.known_actor.as_deref()
+            && known.user_id == user_id
+            && known.workspace_id == workspace_id
         {
-            return Ok(*actor);
+            return Ok((known.actor, known.read_after));
         }
-        let access = self
+        let (access, read_after) = self
             .inner
             .request_wall
-            .resolve_workspace(user_id, workspace_id)
+            .resolve_workspace(self.cached_reads(), user_id, workspace_id)
             .await?;
-        Ok(access.map_or(Actor::default(), |access| Actor {
+        let actor = access.map_or(Actor::default(), |access| Actor {
             org: access.org_role,
             workspace: Some(access.workspace_role),
-        }))
+        });
+        Ok((actor, read_after))
     }
 }
 

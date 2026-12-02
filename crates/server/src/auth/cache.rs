@@ -1,85 +1,58 @@
-//! Revision-pinned caches for sessions, personal API tokens, and shared read tokens.
+//! The sessions, personal API tokens and links of shared boards a request was found
+//! to stand for, kept for the requests that come after ([`crate::app::stamped`]).
 //!
-//! Every entry is pinned to a committed store revision (`AuthRevision`, or
-//! `(VisibilityVersion, AuthRevision)` for shared read tokens) and bounded to
-//! [`MAX_ENTRIES`] entries per revision slot. Only positive lookups are cached; keys are
-//! exclusively SHA-256 digests and [`std::fmt::Debug`] is redacted so credential material
-//! never appears in diagnostics.
+//! A session and a token are kept with the stamp of their account's credentials, a
+//! link with that of who may see what in its organization and of the account whose
+//! own space it is in. Only what opens something is kept; keys are SHA-256 digests,
+//! and [`std::fmt::Debug`] says nothing of them, so no credential reaches a log.
 
-use std::borrow::Borrow;
-use std::collections::HashMap;
 use std::fmt;
-use std::hash::Hash;
-use std::sync::RwLock;
 
 use fvoci_model::Session;
-use fvoci_store::{AuthRevision, LiveApiToken, SharedContainer, VisibilityVersion};
+use fvoci_store::{LiveApiToken, ReadSet, SharedContainer, Stamp, Store};
 use sha2::{Digest as _, Sha256};
 
-/// Maximum positive entries kept in one revision slot before clearing on overflow.
-const MAX_ENTRIES: usize = 4_096;
+use crate::app::stamped::{Limits, MaxAge, Reuse, Stamped};
 
-/// Combined revision pinning positive shared-link lookups across both visibility tables
-/// (`public_links`, `containers`, `workspaces`, `organizations`) and `users.deleted_at`.
-pub(super) type SharedRevision = (VisibilityVersion, AuthRevision);
-
-struct Slot<R, K, V> {
-    revision: Option<R>,
-    entries: HashMap<K, V>,
-}
-
-impl<R, K, V> Default for Slot<R, K, V> {
-    fn default() -> Self {
-        Self {
-            revision: None,
-            entries: HashMap::new(),
-        }
-    }
-}
-
-struct RevisionCache<R, K, V> {
-    slot: RwLock<Slot<R, K, V>>,
-}
-
-impl<R, K, V> Default for RevisionCache<R, K, V> {
-    fn default() -> Self {
-        Self {
-            slot: RwLock::default(),
-        }
-    }
-}
-
-impl<R: Copy + Eq, K: Eq + Hash, V: Clone> RevisionCache<R, K, V> {
-    fn get<Q>(&self, revision: R, key: &Q) -> Option<V>
-    where
-        K: Borrow<Q>,
-        Q: Hash + Eq + ?Sized,
-    {
-        let slot = self.slot.read().expect("auth cache read lock poisoned");
-        if slot.revision != Some(revision) {
-            return None;
-        }
-        slot.entries.get(key).cloned()
-    }
-
-    fn insert(&self, revision: R, key: K, value: V) {
-        let mut slot = self.slot.write().expect("auth cache write lock poisoned");
-        if slot.revision != Some(revision) {
-            slot.entries = HashMap::new();
-            slot.revision = Some(revision);
-        } else if slot.entries.len() >= MAX_ENTRIES && !slot.entries.contains_key(&key) {
-            slot.entries = HashMap::new();
-        }
-        slot.entries.insert(key, value);
-    }
-}
-
-/// Revision-exact credential caches shared by [`super::Authenticator`] clones.
-#[derive(Default)]
+/// The caches of [`super::Authenticator`], shared by its clones: 8 MiB of the 32 MiB
+/// the caches of a server hold at most.
 pub(super) struct AuthCache {
-    sessions: RevisionCache<AuthRevision, String, Session>,
-    api_tokens: RevisionCache<AuthRevision, String, LiveApiToken>,
-    shared: RevisionCache<SharedRevision, [u8; 32], SharedContainer>,
+    sessions: Stamped<String, Session>,
+    api_tokens: Stamped<String, LiveApiToken>,
+    shared: Stamped<[u8; 32], SharedContainer>,
+    /// The greatest age of these reads, and of the server's other caches
+    /// ([`crate::app::stamped`]).
+    max_age: MaxAge,
+}
+
+impl Default for AuthCache {
+    fn default() -> Self {
+        let max_age = MaxAge::default();
+        Self {
+            sessions: Stamped::new(
+                Limits {
+                    entries: 16_384,
+                    bytes: 4 << 20,
+                },
+                max_age.clone(),
+            ),
+            api_tokens: Stamped::new(
+                Limits {
+                    entries: 8_192,
+                    bytes: 2 << 20,
+                },
+                max_age.clone(),
+            ),
+            shared: Stamped::new(
+                Limits {
+                    entries: 8_192,
+                    bytes: 2 << 20,
+                },
+                max_age.clone(),
+            ),
+            max_age,
+        }
+    }
 }
 
 impl fmt::Debug for AuthCache {
@@ -89,60 +62,158 @@ impl fmt::Debug for AuthCache {
 }
 
 impl AuthCache {
-    pub(super) fn get_session(
-        &self,
-        revision: AuthRevision,
-        token_digest: &str,
-    ) -> Option<Session> {
-        self.sessions.get(revision, token_digest)
+    /// The greatest age of this server's cached reads, which its other caches share.
+    pub(super) fn max_age(&self) -> &MaxAge {
+        &self.max_age
     }
 
-    pub(super) fn insert_session(
+    /// The session kept under `digest`, if `reuse` allows and it is current.
+    pub(super) fn session(&self, store: &Store, reuse: Reuse, digest: &str) -> Option<Session> {
+        reuse
+            .allows()
+            .then(|| self.sessions.get(store, digest))
+            .flatten()
+    }
+
+    /// Keeps the session read after `fence`, if `reuse` allows and the store stamps it.
+    pub(super) fn keep_session(
         &self,
-        revision: AuthRevision,
-        token_digest: String,
-        session: Session,
+        store: &Store,
+        reuse: Reuse,
+        fence: fvoci_store::Fence,
+        digest: String,
+        session: &Session,
     ) {
-        self.sessions.insert(revision, token_digest, session);
+        let Some(stamp) = stamp_of(store, reuse, fence, &session.user_id) else {
+            return;
+        };
+        let heap = digest.len()
+            + session.id.len()
+            + session.user_id.len()
+            + session.user_agent.len()
+            + session.login.as_ref().map_or(0, |login| {
+                login.provider_id.len()
+                    + login.org_id.len()
+                    + login.issuer.len()
+                    + login.subject.as_ref().map_or(0, String::len)
+            });
+        self.sessions
+            .insert(store, digest, session.clone(), stamp, heap);
     }
 
-    pub(super) fn get_api_token(
+    /// Moves the kept session's last use on to `at`: what the store wrote, which moves
+    /// no revision ([`fvoci_store::Store::touch_session`]).
+    pub(super) fn session_used(&self, digest: &str, at: i64) {
+        self.sessions.update(digest, |session| {
+            session.last_used_at = session.last_used_at.max(at);
+        });
+    }
+
+    /// The token kept under `digest`, if `reuse` allows and it is current.
+    pub(super) fn api_token(
         &self,
-        revision: AuthRevision,
-        token_digest: &str,
+        store: &Store,
+        reuse: Reuse,
+        digest: &str,
     ) -> Option<LiveApiToken> {
-        self.api_tokens.get(revision, token_digest)
+        reuse
+            .allows()
+            .then(|| self.api_tokens.get(store, digest))
+            .flatten()
     }
 
-    pub(super) fn insert_api_token(
+    /// Keeps the token read after `fence`, if `reuse` allows and the store stamps it.
+    pub(super) fn keep_api_token(
         &self,
-        revision: AuthRevision,
-        token_digest: String,
-        token: LiveApiToken,
+        store: &Store,
+        reuse: Reuse,
+        fence: fvoci_store::Fence,
+        digest: String,
+        token: &LiveApiToken,
     ) {
-        self.api_tokens.insert(revision, token_digest, token);
+        let Some(stamp) = stamp_of(store, reuse, fence, &token.user_id) else {
+            return;
+        };
+        let heap = digest.len()
+            + token.id.len()
+            + token.user_id.len()
+            + token.name.len()
+            + token.origin_provider_id.as_ref().map_or(0, String::len);
+        self.api_tokens
+            .insert(store, digest, token.clone(), stamp, heap);
     }
 
-    pub(super) fn get_shared(
+    /// Moves the kept token's last use on to `at` (`Store::record_api_token_use`).
+    pub(super) fn api_token_used(&self, digest: &str, at: i64) {
+        self.api_tokens.update(digest, |token| {
+            token.last_used_at = Some(token.last_used_at.map_or(at, |last| last.max(at)));
+        });
+    }
+
+    /// The board or wiki kept for the link of `container_id` and `read_token`.
+    pub(super) fn shared(
         &self,
-        revision: SharedRevision,
+        store: &Store,
+        reuse: Reuse,
         container_id: &str,
         read_token: &str,
     ) -> Option<SharedContainer> {
-        let digest = shared_token_digest(container_id, read_token);
-        self.shared.get(revision, &digest)
+        if !reuse.allows() {
+            return None;
+        }
+        self.shared
+            .get(store, &shared_token_digest(container_id, read_token))
     }
 
-    pub(super) fn insert_shared(
+    /// Keeps what the link opens, read after `fence`: current while nothing changes who
+    /// may see what in its organization, nor the account whose own space it is in.
+    pub(super) fn keep_shared(
         &self,
-        revision: SharedRevision,
-        container_id: &str,
-        read_token: &str,
-        shared: SharedContainer,
+        store: &Store,
+        reuse: Reuse,
+        fence: fvoci_store::Fence,
+        (container_id, read_token): (&str, &str),
+        shared: &SharedContainer,
     ) {
-        let digest = shared_token_digest(container_id, read_token);
-        self.shared.insert(revision, digest, shared);
+        if !reuse.allows() {
+            return;
+        }
+        let reads = ReadSet {
+            access: Some(&shared.org_id),
+            account: (!shared.owner_id.is_empty()).then_some(shared.owner_id.as_str()),
+            boards: None,
+        };
+        let Some(stamp) = store.stamp(fence, reads) else {
+            return;
+        };
+        let heap = shared.org_id.len() + shared.owner_id.len();
+        self.shared.insert(
+            store,
+            shared_token_digest(container_id, read_token),
+            shared.clone(),
+            stamp,
+            heap,
+        );
     }
+}
+
+/// The stamp of the credentials of `account` read after `fence`, where `reuse` allows.
+fn stamp_of(
+    store: &Store,
+    reuse: Reuse,
+    fence: fvoci_store::Fence,
+    account: &str,
+) -> Option<Stamp> {
+    if !reuse.allows() {
+        return None;
+    }
+    store.stamp(
+        fence,
+        ReadSet {
+            account: Some(account),
+            ..ReadSet::default()
+        },
+    )
 }
 
 /// Length-prefixed SHA-256 digest of `(container_id, read_token)` so raw read tokens are
@@ -182,31 +253,5 @@ mod tests {
         let cache = AuthCache::default();
         let debug = format!("{cache:?}");
         assert_eq!(debug, "AuthCache { .. }", "cache debug hides internal keys");
-    }
-
-    #[test]
-    fn revision_cache_evicts_on_revision_change_and_bounds_slot_size() {
-        let cache: RevisionCache<u64, String, usize> = RevisionCache::default();
-        cache.insert(1, "k1".to_owned(), 10);
-        assert_eq!(cache.get(1, "k1"), Some(10), "same revision hits");
-        assert_eq!(
-            cache.get(2, "k1"),
-            None,
-            "newer revision misses immediately"
-        );
-
-        for i in 0..=MAX_ENTRIES {
-            cache.insert(2, format!("k{i}"), i);
-        }
-        let len = cache.slot.read().expect("lock").entries.len();
-        assert!(
-            len <= MAX_ENTRIES,
-            "slot length {len} must stay within MAX_ENTRIES ({MAX_ENTRIES})"
-        );
-        assert_eq!(
-            cache.get(2, &format!("k{MAX_ENTRIES}")),
-            Some(MAX_ENTRIES),
-            "newest entry survives overflow reset"
-        );
     }
 }

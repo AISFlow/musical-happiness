@@ -116,11 +116,17 @@ test('an administrator moves the organization to another provider, and a member 
 
     // From a session made more than five minutes ago, the sign-in through the new
     // settings connects nothing, and nothing changes.
+    // The server answers a page's reads from the session it read for up to five
+    // seconds (what the store wrote since is read at once, but this is written past
+    // it): the page is loaded again until it reads the session anew.
     ageSessions(base, 6);
-    await page.reload();
-    await expect(section.getByTestId('sso-pending-binding')).toContainText(
-      'sign in through the current provider again first',
-    );
+    await expect(async () => {
+      await page.reload();
+      await expect(section.getByTestId('sso-pending-binding')).toContainText(
+        'sign in through the current provider again first',
+        { timeout: 1_000 },
+      );
+    }).toPass({ timeout: 15_000 });
     await pictures(page, 'pending-sign-in-again', 'i2c');
     await providerSignsIn({ subject: `${admin}-next`, email: ADMIN.email }, NEXT_ISSUER);
     await section.getByTestId('sso-pending-try').click();

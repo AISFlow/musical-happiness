@@ -663,7 +663,7 @@ async fn app_change_password_cases() {
     let session = th
         .app
         .authenticator()
-        .get_session(&th.client.token)
+        .get_session(&th.client.token, fvoci_server::app::Reuse::Never)
         .await
         .expect("the first client has a session")
         .session;

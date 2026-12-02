@@ -177,6 +177,7 @@ mod relation_copies;
 mod relations;
 mod request_forms;
 mod request_wall_perf;
+mod request_wall_revocations;
 mod review_o5c;
 mod role_table;
 mod rooms;

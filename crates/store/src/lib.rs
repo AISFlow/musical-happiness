@@ -18,7 +18,6 @@ mod account_erasure;
 mod accounts;
 mod api_tokens;
 mod audit;
-mod auth_revision;
 mod block_derived;
 mod blocks;
 mod board_ops;
@@ -97,6 +96,7 @@ mod password_reset;
 mod person_names;
 mod public_links;
 mod reactions;
+mod revisions;
 mod schema;
 mod search_docs;
 mod search_outbox;
@@ -105,6 +105,7 @@ mod server_lock;
 mod sessions;
 mod signups;
 mod snapshot;
+mod sql_writes;
 #[cfg(any(test, feature = "test-util"))]
 mod sqlite_seed;
 mod subscriptions;
@@ -138,7 +139,6 @@ pub use account_erasure::{
 pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use audit::{AuditEntry, AuditPlace};
-pub use auth_revision::{AuthRevision, ContainerRevision};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
@@ -214,6 +214,9 @@ pub use pages::Written;
 pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;
 pub use reactions::Reacted;
+#[cfg(feature = "test-util")]
+pub use revisions::HeldWrite;
+pub use revisions::{Fence, ReadSet, Stamp};
 pub use schema::SchemaCheck;
 pub use search_docs::{SearchAttachmentRange, SearchDocument};
 pub use search_outbox::{SearchChange, SearchIndexMark, SearchOutboxCounts, SearchTarget};
@@ -292,6 +295,15 @@ impl Tenant {
     pub fn org_id(self) -> Option<String> {
         match self {
             Self::Org(org_id) => Some(org_id.hyphenated().to_string()),
+            Self::Unset | Self::System => None,
+        }
+    }
+
+    /// The organization whose rows these are, as an identifier; `None` for the rows of
+    /// none and of all.
+    pub(crate) fn org_uuid(self) -> Option<Uuid> {
+        match self {
+            Self::Org(org_id) => Some(org_id),
             Self::Unset | Self::System => None,
         }
     }
@@ -398,7 +410,7 @@ struct Inner {
     /// Who is told about the calls; see [`Store::observe`].
     observer: std::sync::OnceLock<Box<dyn Observer>>,
     visibility: visibility::Visibility,
-    auth_revision: auth_revision::AuthRevisions,
+    revisions: revisions::Revisions,
     /// Whether rows name places of the file storage otherwise than the one way, once
     /// asked ([`Store::other_spellings_stored`]).
     other_spellings: tokio::sync::OnceCell<bool>,
@@ -688,7 +700,7 @@ impl Store {
     ) -> Result<T, StoreError> {
         let watch = self.watch(Access::Read);
         let visibility = self.inner.visibility.writing(self.tenant);
-        let auth = self.inner.auth_revision.writing();
+        let auth = self.inner.revisions.writing(self.tenant.org_uuid());
         let (result, access) = self
             .on_conn(watch.as_ref(), &visibility, &auth, operation)
             .await;
@@ -708,7 +720,7 @@ impl Store {
     ) -> Result<T, StoreError> {
         let watch = self.watch(Access::Write);
         let visibility = self.inner.visibility.writing(self.tenant);
-        let auth = self.inner.auth_revision.writing();
+        let auth = self.inner.revisions.writing(self.tenant.org_uuid());
         let turn = match &self.inner.pool {
             Pool::Sqlite(_) => Some(self.inner.sqlite_writers.lock().await),
             Pool::Postgres(_) => None,
@@ -730,7 +742,7 @@ impl Store {
         &self,
         watch: Option<&Watch<'_>>,
         visibility: &visibility::Writing<'_>,
-        auth: &auth_revision::Writing<'_>,
+        auth: &revisions::Writing<'_>,
         operation: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
     ) -> (Result<T, StoreError>, Access) {
         match &self.inner.pool {
@@ -784,7 +796,7 @@ impl Store {
         &'c self,
         conn: ConnRef<'c>,
         visibility: &'c visibility::Writing<'c>,
-        auth: &'c auth_revision::Writing<'c>,
+        auth: &'c revisions::Writing<'c>,
     ) -> Scope<'c> {
         Scope::new(conn, self.tenant, self.versions_kept())
             .with_clock(&self.inner.clock)
@@ -792,7 +804,7 @@ impl Store {
             .noting(self.noting)
             .acting(self.agent.clone())
             .tracking_visibility(visibility)
-            .tracking_auth_revision(auth)
+            .tracking_revisions(auth)
     }
 
     /// Runs `operation` in a transaction, committing if it succeeds and rolling back if
@@ -803,7 +815,7 @@ impl Store {
     ) -> Result<T, StoreError> {
         let watch = self.watch(Access::Write);
         let visibility = self.inner.visibility.writing(self.tenant);
-        let auth = self.inner.auth_revision.writing();
+        let auth = self.inner.revisions.writing(self.tenant.org_uuid());
         let result = self
             .in_transaction(watch.as_ref(), &visibility, &auth, operation)
             .await;
@@ -820,7 +832,7 @@ impl Store {
         &self,
         watch: Option<&Watch<'_>>,
         visibility: &visibility::Writing<'_>,
-        auth: &auth_revision::Writing<'_>,
+        auth: &revisions::Writing<'_>,
         operation: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         match &self.inner.pool {
@@ -857,7 +869,7 @@ async fn finish<T, DB: sqlx::Database>(
     result: Result<T, StoreError>,
     tx: sqlx::Transaction<'_, DB>,
     visibility: &visibility::Writing<'_>,
-    auth: &auth_revision::Writing<'_>,
+    auth: &revisions::Writing<'_>,
 ) -> Result<T, StoreError> {
     match result {
         Ok(value) => {

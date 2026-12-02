@@ -5,8 +5,8 @@ use sqlx::sqlite::SqlitePoolOptions;
 
 use super::{
     Arc, DEFAULT_MAX_CONNECTIONS, DbType, Duration, Inner, Pool, SchemaCheck, Store, StoreError,
-    Tenant, auth_revision, body_versions, clock, comment_versions, connect, db, file_versions,
-    schema, server_lock, visibility,
+    Tenant, body_versions, clock, comment_versions, connect, db, file_versions, schema,
+    server_lock, visibility,
 };
 
 impl Store {
@@ -158,9 +158,9 @@ impl Store {
                 visibility: visibility::Visibility::settling_for(visibility::settle_after(
                     longest_wait,
                 )),
-                auth_revision: auth_revision::AuthRevisions::settling_for(
-                    visibility::settle_after(longest_wait),
-                ),
+                revisions: crate::revisions::Revisions::settling_for(visibility::settle_after(
+                    longest_wait,
+                )),
                 other_spellings: tokio::sync::OnceCell::new(),
                 clock: clock::Clock::new(),
                 lock_file,

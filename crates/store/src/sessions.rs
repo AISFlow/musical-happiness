@@ -238,7 +238,8 @@ impl Store {
             let mut sql = scope.sql("UPDATE sessions SET last_used_at = ");
             sql.bind(Time(now))
                 .push_bind(" WHERE id = ", Id(session_id))
-                .push_bind(" AND last_used_at < ", Time(now));
+                .push_bind(" AND last_used_at < ", Time(now))
+                .moving_only(crate::revisions::Counter::Use);
             scope.execute(sql).await?;
             Ok(())
         })
@@ -273,10 +274,16 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the statement fails.
-    pub async fn delete_session(&self, session_id: &str) -> Result<SessionsEnded, StoreError> {
+    pub async fn delete_session(
+        &self,
+        session_id: &str,
+        user_id: &str,
+    ) -> Result<SessionsEnded, StoreError> {
         self.with_write_conn(async |scope| {
             let mut sql = scope.sql("DELETE FROM sessions WHERE id = ");
-            sql.bind(Id(session_id));
+            sql.bind(Id(session_id))
+                .push_bind(" AND user_id = ", Id(user_id))
+                .of_account(user_id);
             scope.execute(sql).await?;
             Ok(SessionsEnded::new(EndedSessionScope::Session(
                 session_id.to_owned(),
@@ -362,7 +369,7 @@ fn login_origin(row: &Row) -> Result<Option<LoginOrigin>, StoreError> {
 /// Starts the deletion of a user's sessions; the caller may narrow it further.
 fn delete_sessions_where_user(scope: &Scope<'_>, user_id: &str) -> Sql {
     let mut sql = scope.sql("DELETE FROM sessions WHERE user_id = ");
-    sql.bind(Id(user_id));
+    sql.bind(Id(user_id)).of_account(user_id);
     sql
 }
 
@@ -603,7 +610,8 @@ pub(crate) async fn insert_session(
             ", ",
             Param::OptInt(session.login.as_ref().and_then(|login| login.revision)),
         )
-        .push(")");
+        .push(")")
+        .of_account(&session.user_id);
     scope.execute(sql).await?;
     Ok(())
 }

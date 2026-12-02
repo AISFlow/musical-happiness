@@ -294,10 +294,10 @@ impl App {
     /// # Errors
     ///
     /// Returns the store's error if the session cannot be deleted.
-    pub async fn logout(&self, session_id: &str) -> Result<(), AppError> {
+    pub async fn logout(&self, session_id: &str, user_id: &str) -> Result<(), AppError> {
         let ended = self
             .store()
-            .delete_session(session_id)
+            .delete_session(session_id, user_id)
             .await
             .map_err(|error| AppError::from(error).context("unable to delete the session"))?;
         self.ws().close(ended.into_scope());

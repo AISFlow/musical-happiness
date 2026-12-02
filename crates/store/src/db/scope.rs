@@ -114,12 +114,9 @@ impl<'c> Scope<'c> {
         }
     }
 
-    pub(crate) fn tracking_auth_revision(
-        self,
-        auth_revision: &'c crate::auth_revision::Writing<'c>,
-    ) -> Self {
+    pub(crate) fn tracking_revisions(self, revisions: &'c crate::revisions::Writing<'c>) -> Self {
         Self {
-            auth_revision: Some(auth_revision),
+            revisions: Some(revisions),
             ..self
         }
     }
@@ -131,8 +128,8 @@ impl<'c> Scope<'c> {
         {
             visibility.statement(&sql.text);
         }
-        if let Some(auth_revision) = self.auth_revision {
-            auth_revision.statement(&sql.text);
+        if let Some(revisions) = self.revisions {
+            revisions.statement(&sql.text, sql.declared);
         }
         self.wrote = true;
         if let Some(writes) = self.writes {
@@ -301,6 +298,7 @@ impl<'c> Scope<'c> {
             invalid_id: None,
             invalid_time: None,
             changes_no_access: false,
+            declared: crate::revisions::Declared::default(),
             may_lock: false,
         }
     }
@@ -315,6 +313,7 @@ impl<'c> Scope<'c> {
             invalid_id: None,
             invalid_time: None,
             changes_no_access: false,
+            declared: crate::revisions::Declared::default(),
             may_lock: true,
         }
     }

@@ -1,221 +1,52 @@
-//! Revision-pinned request wall caches for workspace entry, API token reach, and container
-//! access.
+//! What a request is let into, kept for the requests that come after
+//! ([`super::stamped`]): who a user is in a workspace, whether a token reaches one, and
+//! what a user may do on a board.
 //!
-//! Only positive authorizations are cached:
-//! - `WorkspaceAccess`: pinned to `(VisibilityVersion(Every), AuthRevision)`.
-//! - `TokenReach`: pinned per organization to `(VisibilityVersion(Org), AuthRevision)`.
-//! - `ContainerAccess`: pinned per organization to `(VisibilityVersion(Org), ContainerRevision)`
-//!   and only when `access.grant.sees()` and `!access.container.is_builtin`.
+//! - A workspace entry is current while nothing changes who may see what in its
+//!   organization and the user's credentials stand.
+//! - A token's reach, while nothing changes who may see what in the organization and
+//!   its owner's credentials stand.
+//! - A board is kept once, shared by everyone who reads it, and what each user may do
+//!   there apart: both while nothing changes who may see what in its organization and
+//!   no board of it is written.
 //!
-//! Negative lookups (`None` or `Grant::NONE`) are never cached, preserving the
-//! anti-enumeration invariant that probing hidden vs absent identifiers takes the exact
-//! same store read path.
+//! Only what lets in is kept: a board that is not there for the user and one that does
+//! not exist are read alike, from the store, every time. Each cache holds so many
+//! entries and so many bytes at most; the wall holds 24 MiB in all.
 
-use std::borrow::Borrow;
-use std::collections::HashMap;
 use std::fmt;
-use std::hash::{Hash, Hasher};
-use std::sync::RwLock;
+use std::sync::Arc;
 
-use fvoci_store::{
-    AuthRevision, ContainerRevision, Store, StoreError, TokenReach, VisibilityScope,
-    VisibilityVersion, WorkspaceAccess,
-};
+use fvoci_model::{Container, ContainerMember, ContainerRole};
+use fvoci_store::{Fence, ReadSet, Store, StoreError, TokenReach, WorkspaceAccess};
+use uuid::Uuid;
 
-use super::ContainerAccess;
+use super::stamped::{Limits, MaxAge, Reuse, Stamped};
+use crate::permissions::{Actor, Grant};
 
-/// Maximum positive entries kept in a single revision slot before resetting on overflow.
-const MAX_ENTRIES: usize = 4_096;
-
-/// Maximum organization slots kept in per-organization maps before resetting on overflow.
-const MAX_ORG_SLOTS: usize = 4_096;
-
-/// Revision pinning global `resolve_workspace` entries across visibility tables and
-/// `users.password_hash`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct WorkspaceRevision {
-    visibility: VisibilityVersion,
-    auth: AuthRevision,
+/// What a user may do on a board, as it was decided: all of [`super::ContainerAccess`]
+/// but the board.
+#[derive(Debug, Clone)]
+pub(super) struct Decision {
+    pub(super) actor: Actor,
+    pub(super) member: Option<ContainerMember>,
+    pub(super) team_role: Option<ContainerRole>,
+    pub(super) grant: Grant,
 }
 
-impl WorkspaceRevision {
-    fn cacheable(self) -> bool {
-        self.visibility.cacheable() && self.auth.cacheable()
-    }
-}
-
-/// Revision pinning per-organization `ContainerAccess` entries across visibility tables
-/// and container metadata writes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct ContainerWallRevision {
-    visibility: VisibilityVersion,
-    containers: ContainerRevision,
-}
-
-impl ContainerWallRevision {
-    pub(super) fn cacheable(self) -> bool {
-        self.visibility.cacheable() && self.containers.cacheable()
-    }
-
-    fn scope(self) -> VisibilityScope {
-        self.visibility.scope()
-    }
-}
-
-/// Revision pinning per-organization `api_token_reach` entries across `organizations` and
-/// `api_token_workspaces`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct TokenReachRevision {
-    visibility: VisibilityVersion,
-    auth: AuthRevision,
-}
-
-impl TokenReachRevision {
-    fn cacheable(self) -> bool {
-        self.visibility.cacheable() && self.auth.cacheable()
-    }
-
-    fn scope(self) -> VisibilityScope {
-        self.visibility.scope()
-    }
-}
-
-/// Borrowable two-string cache key allowing zero-allocation lookups via `(&str, &str)`.
-trait Pair {
-    fn pair(&self) -> (&str, &str);
-}
-
-impl PartialEq for dyn Pair + '_ {
-    fn eq(&self, other: &Self) -> bool {
-        self.pair() == other.pair()
-    }
-}
-
-impl Eq for dyn Pair + '_ {}
-
-impl Hash for dyn Pair + '_ {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.pair().hash(state);
-    }
-}
-
-impl Pair for (&str, &str) {
-    fn pair(&self) -> (&str, &str) {
-        *self
-    }
-}
-
-#[derive(Clone)]
-struct PairKey(String, String);
-
-impl PairKey {
-    fn new(first: &str, second: &str) -> Self {
-        Self(first.to_owned(), second.to_owned())
-    }
-}
-
-impl Pair for PairKey {
-    fn pair(&self) -> (&str, &str) {
-        (&self.0, &self.1)
-    }
-}
-
-impl PartialEq for PairKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.pair() == other.pair()
-    }
-}
-
-impl Eq for PairKey {}
-
-impl Hash for PairKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.pair().hash(state);
-    }
-}
-
-impl<'a> Borrow<dyn Pair + 'a> for PairKey {
-    fn borrow(&self) -> &(dyn Pair + 'a) {
-        self
-    }
-}
-
-struct Slot<R, V> {
-    revision: Option<R>,
-    entries: HashMap<PairKey, V>,
-}
-
-impl<R, V> Default for Slot<R, V> {
-    fn default() -> Self {
-        Self {
-            revision: None,
-            entries: HashMap::new(),
-        }
-    }
-}
-
-impl<R: Copy + Eq, V: Clone> Slot<R, V> {
-    fn get(&self, revision: R, first: &str, second: &str) -> Option<V> {
-        if self.revision != Some(revision) {
-            return None;
-        }
-        let lookup: &dyn Pair = &(first, second);
-        self.entries.get(lookup).cloned()
-    }
-
-    fn insert(&mut self, revision: R, first: &str, second: &str, value: V) {
-        if self.revision == Some(revision) {
-            let lookup: &dyn Pair = &(first, second);
-            if self.entries.len() >= MAX_ENTRIES && !self.entries.contains_key(lookup) {
-                self.entries = HashMap::new();
-            }
-        } else {
-            self.entries = HashMap::new();
-            self.revision = Some(revision);
-        }
-        self.entries.insert(PairKey::new(first, second), value);
-    }
-}
-
-struct ScopedSlots<R, V> {
-    slots: RwLock<HashMap<VisibilityScope, Slot<R, V>>>,
-}
-
-impl<R, V> Default for ScopedSlots<R, V> {
-    fn default() -> Self {
-        Self {
-            slots: RwLock::default(),
-        }
-    }
-}
-
-impl<R: Copy + Eq, V: Clone> ScopedSlots<R, V> {
-    fn get(&self, scope: VisibilityScope, revision: R, first: &str, second: &str) -> Option<V> {
-        let slots = self.slots.read().expect("request wall read lock poisoned");
-        slots.get(&scope)?.get(revision, first, second)
-    }
-
-    fn insert(&self, scope: VisibilityScope, revision: R, first: &str, second: &str, value: V) {
-        let mut slots = self
-            .slots
-            .write()
-            .expect("request wall write lock poisoned");
-        if slots.len() >= MAX_ORG_SLOTS && !slots.contains_key(&scope) {
-            slots.clear();
-        }
-        slots
-            .entry(scope)
-            .or_default()
-            .insert(revision, first, second, value);
-    }
-}
-
-/// Revision-exact authorization cache backing workspace entry and container access.
+/// The caches of what a request is let into.
 pub(super) struct RequestWall {
+    /// A handle of no organization: the directory finds the organization of a
+    /// workspace by itself.
     unscoped_store: Store,
-    workspaces: RwLock<Slot<WorkspaceRevision, WorkspaceAccess>>,
-    containers: ScopedSlots<ContainerWallRevision, ContainerAccess>,
-    token_reaches: ScopedSlots<TokenReachRevision, TokenReach>,
+    /// `(user, workspace)`: the entry, and where the revisions stood before it was read.
+    workspaces: Stamped<(Uuid, Uuid), (WorkspaceAccess, Fence)>,
+    /// `(organization, token, workspace)`.
+    token_reaches: Stamped<(Uuid, Uuid, Uuid), TokenReach>,
+    /// `(organization, board)`.
+    containers: Stamped<(Uuid, Uuid), Arc<Container>>,
+    /// `(organization, user, board)`.
+    decisions: Stamped<(Uuid, Uuid, Uuid), Decision>,
 }
 
 impl fmt::Debug for RequestWall {
@@ -224,147 +55,183 @@ impl fmt::Debug for RequestWall {
     }
 }
 
+fn id(text: &str) -> Option<Uuid> {
+    Uuid::try_parse(text).ok()
+}
+
 impl RequestWall {
-    /// Creates a request wall bound to an unscoped handle (`Tenant::Unset`) of the store.
-    pub(super) fn new(unscoped_store: Store) -> Self {
+    /// A wall of reads of `unscoped_store`, a handle of no organization, kept no longer
+    /// than `max_age`.
+    pub(super) fn new(unscoped_store: Store, max_age: MaxAge) -> Self {
+        let limits = |entries, bytes| Limits { entries, bytes };
         Self {
             unscoped_store,
-            workspaces: RwLock::default(),
-            containers: ScopedSlots::default(),
-            token_reaches: ScopedSlots::default(),
+            workspaces: Stamped::new(limits(16_384, 4 << 20), max_age.clone()),
+            token_reaches: Stamped::new(limits(8_192, 2 << 20), max_age.clone()),
+            containers: Stamped::new(limits(8_192, 16 << 20), max_age.clone()),
+            decisions: Stamped::new(limits(16_384, 2 << 20), max_age),
         }
     }
 
-    /// Resolves `(user_id, workspace_id)` via `Store::resolve_workspace`, reusing positive
-    /// lookups pinned to `(VisibilityVersion(Every), AuthRevision)`.
+    /// What the user is in the workspace (`Store::resolve_workspace`), and where the
+    /// revisions stood before it was read: as last read, where `reuse` allows and that
+    /// read is current.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
     pub(super) async fn resolve_workspace(
         &self,
+        reuse: Reuse,
         user_id: &str,
         workspace_id: &str,
-    ) -> Result<Option<WorkspaceAccess>, StoreError> {
-        let revision = self.workspace_revision().await;
-        if revision.cacheable()
-            && let Some(cached) = self.get_workspace(revision, user_id, workspace_id)
+    ) -> Result<(Option<WorkspaceAccess>, Fence), StoreError> {
+        let store = &self.unscoped_store;
+        let key = id(user_id).zip(id(workspace_id));
+        if reuse.allows()
+            && let Some(key) = key
+            && let Some((access, fence)) = self.workspaces.get(store, &key)
         {
-            return Ok(Some(cached));
+            return Ok((Some(access), fence));
         }
-        let found = self
-            .unscoped_store
-            .resolve_workspace(user_id, workspace_id)
-            .await?;
-        if let Some(ref access) = found
-            && revision.cacheable()
-            && self.workspace_revision().await == revision
+        let fence = store.fence();
+        let found = store.resolve_workspace(user_id, workspace_id).await?;
+        if reuse.allows()
+            && let (Some(key), Some(access)) = (key, &found)
+            && let Some(stamp) = store.stamp(
+                fence,
+                ReadSet {
+                    access: Some(&access.org_id),
+                    account: Some(user_id),
+                    boards: None,
+                },
+            )
         {
-            self.insert_workspace(revision, user_id, workspace_id, access.clone());
+            let heap = access.org_id.len();
+            self.workspaces
+                .insert(store, key, (access.clone(), fence), stamp, heap);
         }
-        Ok(found)
+        Ok((found, fence))
     }
 
-    /// Resolves `(token_id, workspace_id)` reach inside `org_store`'s organization, reusing
-    /// positive lookups pinned to `(VisibilityVersion(Org), AuthRevision)`.
+    /// Whether the token of `owner_id` reaches the workspace, asked of `org_store`'s
+    /// organization (`Store::api_token_reach`): as last read, where `reuse` allows and
+    /// that read is current.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
     pub(super) async fn api_token_reach(
         &self,
         org_store: &Store,
-        token_id: &str,
+        reuse: Reuse,
+        (owner_id, token_id): (&str, &str),
         workspace_id: &str,
     ) -> Result<Option<TokenReach>, StoreError> {
-        if org_store.tenant().org_id().is_none() {
-            return org_store.api_token_reach(token_id, workspace_id).await;
-        }
-        let revision = self.token_reach_revision(org_store).await;
-        if revision.cacheable()
-            && let Some(cached) =
-                self.token_reaches
-                    .get(revision.scope(), revision, token_id, workspace_id)
+        let org_id = org_store.tenant().org_id();
+        let key = org_id
+            .as_deref()
+            .and_then(id)
+            .zip(id(token_id))
+            .zip(id(workspace_id))
+            .map(|((org, token), workspace)| (org, token, workspace));
+        if reuse.allows()
+            && let Some(key) = key
+            && let Some(reach) = self.token_reaches.get(org_store, &key)
         {
-            return Ok(Some(cached));
+            return Ok(Some(reach));
         }
+        let fence = org_store.fence();
         let found = org_store.api_token_reach(token_id, workspace_id).await?;
-        if let Some(reach) = found
-            && revision.cacheable()
-            && self.token_reach_revision(org_store).await == revision
+        if reuse.allows()
+            && let (Some(key), Some(reach)) = (key, found)
+            && let Some(stamp) = org_store.stamp(
+                fence,
+                ReadSet {
+                    access: org_id.as_deref(),
+                    account: Some(owner_id),
+                    boards: None,
+                },
+            )
         {
-            self.token_reaches
-                .insert(revision.scope(), revision, token_id, workspace_id, reach);
+            self.token_reaches.insert(org_store, key, reach, stamp, 0);
         }
         Ok(found)
     }
 
-    /// Reads the per-organization container-access revision for `org_store`.
-    pub(super) async fn container_revision(&self, org_store: &Store) -> ContainerWallRevision {
-        ContainerWallRevision {
-            visibility: org_store.visibility_version().await,
-            containers: org_store.container_revision().await,
-        }
-    }
-
-    /// Whether global authentication revisions are currently settled and cacheable.
-    pub(super) async fn auth_cacheable(&self) -> bool {
-        self.unscoped_store.auth_revision().await.cacheable()
-    }
-
-    /// Returns a cached positive [`ContainerAccess`] for `(user_id, container_id)` at
-    /// `revision`, if present.
-    pub(super) fn get_container(
+    /// The board and what the user may do on it, as last decided in `org_store`'s
+    /// organization, if both are current and `reuse` allows.
+    pub(super) fn container(
         &self,
-        revision: ContainerWallRevision,
+        org_store: &Store,
+        reuse: Reuse,
         user_id: &str,
         container_id: &str,
-    ) -> Option<ContainerAccess> {
-        self.containers
-            .get(revision.scope(), revision, user_id, container_id)
-    }
-
-    /// Stores a positive [`ContainerAccess`] grant at `revision`.
-    pub(super) fn insert_container(
-        &self,
-        revision: ContainerWallRevision,
-        user_id: &str,
-        container_id: &str,
-        access: ContainerAccess,
-    ) {
-        self.containers
-            .insert(revision.scope(), revision, user_id, container_id, access);
-    }
-
-    async fn workspace_revision(&self) -> WorkspaceRevision {
-        WorkspaceRevision {
-            visibility: self.unscoped_store.every_visibility_version().await,
-            auth: self.unscoped_store.auth_revision().await,
+    ) -> Option<(Arc<Container>, Decision)> {
+        if !reuse.allows() {
+            return None;
         }
+        let org = org_store.tenant().org_id().as_deref().and_then(id)?;
+        let (user, container) = id(user_id).zip(id(container_id))?;
+        let decision = self.decisions.get(org_store, &(org, user, container))?;
+        let board = self.containers.get(org_store, &(org, container))?;
+        Some((board, decision))
     }
 
-    async fn token_reach_revision(&self, org_store: &Store) -> TokenReachRevision {
-        TokenReachRevision {
-            visibility: org_store.visibility_version().await,
-            auth: org_store.auth_revision().await,
-        }
-    }
-
-    fn get_workspace(
+    /// Keeps a board and what the user may do on it: read after `read`, by an actor read
+    /// after `actor_read`. Kept only if no write of who may see what in the organization,
+    /// nor of its boards, was under way since either: then the actor, the board and the
+    /// facts were all as the store holds them now.
+    pub(super) fn keep_container(
         &self,
-        revision: WorkspaceRevision,
-        user_id: &str,
-        workspace_id: &str,
-    ) -> Option<WorkspaceAccess> {
-        self.workspaces
-            .read()
-            .expect("workspace wall read lock poisoned")
-            .get(revision, user_id, workspace_id)
-    }
-
-    fn insert_workspace(
-        &self,
-        revision: WorkspaceRevision,
-        user_id: &str,
-        workspace_id: &str,
-        access: WorkspaceAccess,
+        org_store: &Store,
+        reuse: Reuse,
+        (read, actor_read): (Fence, Fence),
+        (user_id, container): (&str, &Container),
+        decision: Decision,
     ) {
-        self.workspaces
-            .write()
-            .expect("workspace wall write lock poisoned")
-            .insert(revision, user_id, workspace_id, access);
+        if !reuse.allows() {
+            return;
+        }
+        let org_id = org_store.tenant().org_id();
+        let Some(org) = org_id.as_deref().and_then(id) else {
+            return;
+        };
+        let Some((user, board)) = id(user_id).zip(id(&container.id)) else {
+            return;
+        };
+        let access = ReadSet {
+            access: org_id.as_deref(),
+            account: None,
+            boards: None,
+        };
+        let reads = ReadSet {
+            boards: org_id.as_deref(),
+            ..access
+        };
+        let (Some(stamp), Some(_)) = (
+            org_store.stamp(read, reads),
+            org_store.stamp(actor_read, access),
+        ) else {
+            return;
+        };
+        if self.containers.get(org_store, &(org, board)).is_none() {
+            // What the board takes to hold, near enough: what it is as JSON.
+            let heap = serde_json::to_vec(container).map_or(usize::MAX, |json| json.len());
+            self.containers.insert(
+                org_store,
+                (org, board),
+                Arc::new(container.clone()),
+                stamp,
+                heap,
+            );
+        }
+        let heap = decision
+            .member
+            .as_ref()
+            .map_or(0, |member| member.container_id.len() + member.user_id.len());
+        self.decisions
+            .insert(org_store, (org, user, board), decision, stamp, heap);
     }
 }
 
@@ -372,42 +239,3 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<RequestWall>();
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slot_evicts_on_revision_change_and_bounds_entries() {
-        let mut slot: Slot<u64, usize> = Slot::default();
-        slot.insert(1, "user-a", "ws-1", 42);
-        assert_eq!(slot.get(1, "user-a", "ws-1"), Some(42), "exact hit");
-        assert_eq!(slot.get(2, "user-a", "ws-1"), None, "stale revision misses");
-
-        for i in 0..=MAX_ENTRIES {
-            slot.insert(2, "user-a", &format!("ws-{i}"), i);
-        }
-        assert!(
-            slot.entries.len() <= MAX_ENTRIES,
-            "slot stays bounded at {MAX_ENTRIES}"
-        );
-        assert_eq!(
-            slot.get(2, "user-a", &format!("ws-{MAX_ENTRIES}")),
-            Some(MAX_ENTRIES),
-            "newest insert retained"
-        );
-    }
-
-    #[test]
-    fn pair_key_hashing_and_equality_match_borrowed_lookup() {
-        let mut map: HashMap<PairKey, usize> = HashMap::new();
-        map.insert(PairKey::new("ab", "c"), 1);
-        map.insert(PairKey::new("a", "bc"), 2);
-        let first: &dyn Pair = &("ab", "c");
-        let second: &dyn Pair = &("a", "bc");
-        let absent: &dyn Pair = &("a", "b");
-        assert_eq!(map.get(first), Some(&1), "first pair");
-        assert_eq!(map.get(second), Some(&2), "second pair");
-        assert_eq!(map.get(absent), None, "absent pair");
-    }
-}

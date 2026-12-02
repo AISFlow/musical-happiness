@@ -43,6 +43,8 @@ pub struct Entered {
     /// What the workspace's organization is: one that people work in together, or the
     /// user's own space.
     pub kind: OrgKind,
+    /// Where the revisions of the store stood before the membership was read.
+    pub read_after: fvoci_store::Fence,
 }
 
 impl App {
@@ -166,7 +168,7 @@ impl App {
         asker: Asker<'_>,
         workspace_id: &str,
     ) -> Result<Option<Entered>, AppError> {
-        let Some(access) = self.admit_to_workspace(asker, workspace_id).await? else {
+        let Some((access, read_after)) = self.admit_to_workspace(asker, workspace_id).await? else {
             return Ok(None);
         };
         let mut app = self
@@ -183,12 +185,14 @@ impl App {
             role: access.workspace_role,
             org_role: access.org_role,
             kind: access.kind,
+            read_after,
         }))
     }
 
     /// Who is let into the workspace `workspace_id`, as [`Self::enter_workspace_as`] asks
-    /// it and before it counts anything: the user's membership as the store has it,
-    /// `None` unless they are a member (and, for a token, unless the token reaches it).
+    /// it and before it counts anything: the user's membership as the store has it, and
+    /// where the store's revisions stood before it was read; `None` unless they are a
+    /// member (and, for a token, unless the token reaches it).
     ///
     /// # Errors
     ///
@@ -197,24 +201,24 @@ impl App {
         &self,
         asker: Asker<'_>,
         workspace_id: &str,
-    ) -> Result<Option<WorkspaceAccess>, AppError> {
-        let Some(access) = self
+    ) -> Result<Option<(WorkspaceAccess, fvoci_store::Fence)>, AppError> {
+        let (access, read_after) = self
             .inner
             .request_wall
-            .resolve_workspace(asker.user_id, workspace_id)
-            .await?
-        else {
+            .resolve_workspace(self.cached_reads(), asker.user_id, workspace_id)
+            .await?;
+        let Some(access) = access else {
             return Ok(None);
         };
         if let Some(delegation) = asker.delegation
             && !self
-                .delegation_reaches(delegation, workspace_id, &access)
+                .delegation_reaches((asker.user_id, delegation), workspace_id, &access)
                 .await?
         {
             return Ok(None);
         }
         sso::require_session_opens(asker, &access.org_id, &access.takes)?;
-        Ok(Some(access))
+        Ok(Some((access, read_after)))
     }
 
     /// The workspaces the user of `asker` is a member of that it is let into, in the
@@ -270,7 +274,7 @@ impl App {
     /// and the store's error.
     async fn delegation_reaches(
         &self,
-        delegation: &Delegation,
+        (owner_id, delegation): (&str, &Delegation),
         workspace_id: &str,
         access: &WorkspaceAccess,
     ) -> Result<bool, AppError> {
@@ -284,7 +288,12 @@ impl App {
         let reach = self
             .inner
             .request_wall
-            .api_token_reach(org_app.store(), &delegation.token_id, workspace_id)
+            .api_token_reach(
+                org_app.store(),
+                self.cached_reads(),
+                (owner_id, &delegation.token_id),
+                workspace_id,
+            )
             .await?;
         let Some(reach) = reach else {
             return Ok(false);
@@ -371,7 +380,7 @@ impl App {
         }
         let shared = self
             .authenticator()
-            .shared_by_read_token(container_id, read_token)
+            .shared_by_read_token(container_id, read_token, self.cached_reads())
             .await?;
         shared
             .map(|shared| {

@@ -135,12 +135,15 @@ impl App {
         if due {
             let address = address.map(|address| address.to_string());
             // A token whose use cannot be written down still stands for its owner.
-            if let Err(error) = self
+            match self
                 .store()
                 .record_api_token_use(&live.id, now, address.as_deref())
                 .await
             {
-                tracing::warn!(%error, "unable to record the use of a personal API token");
+                Ok(()) => self.authenticator().api_token_used(token, now),
+                Err(error) => {
+                    tracing::warn!(%error, "unable to record the use of a personal API token");
+                }
             }
         }
         Ok(Caller {
@@ -181,7 +184,7 @@ impl App {
         limits.admit_address(address, Instant::now())?;
         let found = self
             .authenticator()
-            .authenticate_api_token(token, now)
+            .authenticate_api_token(token, now, self.cached_reads())
             .await?;
         if let Some(live) = found {
             return Ok(live);
