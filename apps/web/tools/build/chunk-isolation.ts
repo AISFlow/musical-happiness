@@ -71,10 +71,11 @@ const FORBIDDEN_PREAUTH_MODULES = [
   'src/lib/api/operator.ts',
   'src/lib/state/memory/organizations.ts',
   'src/lib/state/memory/operator.ts',
+  'src/lib/components/file-viewer/FileVersionDiffDialog.svelte',
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
 ] as const;
 
-/** Lazy-split module suffixes forbidden inside `WorkspaceShellHost`, `BoardPage`, and `WikiPage` static closures. */
+/** Lazy-split module suffixes forbidden inside `WorkspaceShellHost`, `BoardPage`, `WikiPage`, and `FileViewer` static closures. */
 export const LAZY_SPLIT_MODULES = [
   'src/lib/features/search/SearchDialogBody.svelte',
   'src/lib/features/notifications/NotificationBellPanel.svelte',
@@ -85,6 +86,7 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/view-header/view-ics.ts',
   'src/lib/features/shell/NewOrganizationDialog.svelte',
   'src/lib/features/shell/ShortcutsDialogBody.svelte',
+  'src/lib/components/file-viewer/FileVersionDiffDialog.svelte',
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
   'src/app/TimeHost.svelte',
   'src/app/PasswordNoticeHost.svelte',
@@ -240,7 +242,7 @@ export function verifyChunkIsolation(
     }
   }
 
-  for (const hostStem of ['WorkspaceShellHost', 'BoardPage', 'WikiPage'] as const) {
+  for (const hostStem of ['WorkspaceShellHost', 'BoardPage', 'WikiPage', 'FileViewer'] as const) {
     const roots = byStem.get(hostStem) ?? [];
     if (roots.length === 0) {
       problems.push(`missing expected host chunk stem "${hostStem}"`);

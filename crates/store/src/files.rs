@@ -41,10 +41,10 @@ impl std::fmt::Debug for BlockAttachmentText {
     }
 }
 
-pub(crate) const FILE_COLUMNS: &str = "id, container_id, name, original_name, extension, size, path, created_at, version, created_by, updated_at, search_text";
+pub(crate) const FILE_COLUMNS: &str = "id, container_id, name, original_name, extension, size, path, created_at, version, created_by, updated_at, search_text, search_text_extracted, search_text_truncated";
 
 /// How many columns [`FILE_COLUMNS`] names: the index of a column read after them.
-pub(crate) const FILE_COLUMN_COUNT: usize = 12;
+pub(crate) const FILE_COLUMN_COUNT: usize = 14;
 
 /// How many stored names one lookup of [`recorded_names`] binds.
 const NAME_LOOKUP_CHUNK: usize = 500;
@@ -351,6 +351,7 @@ pub(crate) async fn save_file_record(
         FILE_COLUMNS,
         ", unreferenced_at) VALUES (",
     ]);
+    let extracted = file.search_text_extracted || !file.search_text.is_empty();
     sql.bind(Id(&file.id))
         .push_bind(", ", Id(&file.container_id))
         .push_bind(", ", &file.stored_name)
@@ -363,6 +364,8 @@ pub(crate) async fn save_file_record(
         .push_bind(", ", OptId(&file.created_by))
         .push_bind(", ", OptTime(file.updated_at))
         .push_bind(", ", &file.search_text)
+        .push_bind(", ", extracted)
+        .push_bind(", ", file.search_text_truncated)
         .push_bind(", ", Time(file.created_at))
         .push(")");
     scope
@@ -554,6 +557,8 @@ impl FromRow for FileRecord {
             created_by: row.id(9)?,
             updated_at: row.opt_time(10)?,
             search_text: row.text(11)?,
+            search_text_extracted: row.bool(12)?,
+            search_text_truncated: row.bool(13)?,
         })
     }
 }

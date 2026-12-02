@@ -462,6 +462,7 @@
             source={versions}
             shown={shownVersion}
             accept={extension}
+            fileName={file.name}
             {regional}
             onView={view}
             onDownload={downloadVersion}

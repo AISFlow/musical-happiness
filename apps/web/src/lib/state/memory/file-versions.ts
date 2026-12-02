@@ -5,17 +5,20 @@
  * of them. Read by who reads the board or wiki, written by who edits it. The
  * attachments that give a file say the size of its newest version.
  */
+import { isTextDiffableExtension } from '../../file-viewer/versions.svelte.ts';
 import type { UploadedFile } from '../backend.ts';
 import {
   FILE_BEING_EDITED,
   FILE_VERSION_STALE,
   type FileLease,
   type FileVersion,
+  type FileVersionDiff,
   type FileVersions,
   type HeldFileLease,
 } from '../file-versions.ts';
 
 import { memberRole } from './container-access.ts';
+import { diffMemoryTexts, extractMemoryDocumentText } from './file-versions-diff.ts';
 import { readableFile } from './files.ts';
 import { fail } from './refuse.ts';
 import { bodyFileIds, LIMITS, wireOf } from './shapes.ts';
@@ -82,6 +85,39 @@ export class MemoryFileVersions implements FileVersions {
     const blob = kept.find((one) => one.version === version)?.blob;
     if (!blob) fail(404, 'no such version');
     return blob;
+  }
+
+  async diff(
+    containerId: string,
+    fileId: string,
+    fromVersion: number,
+    toVersion: number,
+    signal?: AbortSignal,
+  ): Promise<FileVersionDiff> {
+    await this.#enter();
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const file = readableFile(this.#world, this.#userId, containerId, fileId);
+    const kept = keptOf(file);
+    const fromEntry = kept.find((one) => one.version === fromVersion);
+    const toEntry = kept.find((one) => one.version === toVersion);
+    if (!fromEntry || !toEntry) fail(404, 'no such version');
+    if (!isTextDiffableExtension(extensionOf(file.name))) {
+      return {
+        fromVersion,
+        toVersion,
+        supported: false,
+        truncated: false,
+        addedLines: 0,
+        removedLines: 0,
+        hunks: [],
+      };
+    }
+    const [fromText, toText] = await Promise.all([
+      extractMemoryDocumentText(fromEntry.blob),
+      extractMemoryDocumentText(toEntry.blob),
+    ]);
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    return diffMemoryTexts(fromVersion, toVersion, fromText, toText);
   }
 
   async add(

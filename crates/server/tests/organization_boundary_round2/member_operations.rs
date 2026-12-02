@@ -256,6 +256,8 @@ impl Named {
             .replace("{notificationId}", &self.notification)
             .replace("{partNumber}", "1")
             .replace("{version}", "1")
+            .replace("{fromVersion}", "1")
+            .replace("{toVersion}", "1")
             // The board's card is its first.
             .replace("{number}", "1")
             // A lease never given: its release is the member's answer as an editor's or not.
@@ -782,6 +784,9 @@ const MEMBER_READ_OPERATIONS: &[&str] = &[
     "getCardActivity",
     "getCardBodyVersions",
     "getCardBodyVersion",
+    "getFileVersions",
+    "getFileVersion",
+    "getFileVersionDiff",
     "getUpload",
     "getSharedContainer",
     "getSharedCards",

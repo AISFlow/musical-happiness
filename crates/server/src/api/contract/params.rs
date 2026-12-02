@@ -87,6 +87,8 @@ parameter!(CardNumber: Path "number", i64, True, "The number of the card on the 
 parameter!(BodyVersionNumber: Path "version", i64, True, "The number of the version of the card's body, as `getCardBodyVersions` lists it.");
 parameter!(PageVersionNumber: Path "version", i64, True, "The number of the version of the page's body, as `getPageBodyVersions` lists it.");
 parameter!(FileVersionNumber: Path "version", i64, True, "The number of the version of the file, as `getFileVersions` lists it.");
+parameter!(FileDiffFromVersion: Path "fromVersion", i64, True, "The base version number of the file to compare from, as `getFileVersions` lists it.");
+parameter!(FileDiffToVersion: Path "toVersion", i64, True, "The target version number of the file to compare to, as `getFileVersions` lists it.");
 parameter!(LeaseId: Path "leaseId", String, True, "The lease of the file, as `holdFileLease` gave it.");
 parameter!(CategoryId: Path "categoryId", String, True, "The identifier of the category, one of the user's own.");
 parameter!(TeamId: Path "teamId", String, True, "The identifier of a team within this workspace.");
