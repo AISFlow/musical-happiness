@@ -88,7 +88,7 @@ async fn a_registration_is_told_of_every_member_that_is_wrong_at_once() {
             "/register",
             &json!({
                 "username": "pam", "email": format!("{}@sample.com", "a".repeat(250)),
-                "password": "Pa$$word", "organizationName": "\u{202e}ours",
+                "password": "Pa$$word1", "organizationName": "\u{202e}ours",
             }),
         )
         .await;
@@ -126,7 +126,7 @@ async fn a_registration_is_told_of_every_member_that_is_wrong_at_once() {
         .post(
             "/register",
             &json!({
-                "username": "pam", "email": "pam@sample.com", "password": "Pa$$word",
+                "username": "pam", "email": "pam@sample.com", "password": "Pa$$word1",
                 "organizationName": "Ours",
             }),
         )

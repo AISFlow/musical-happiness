@@ -42,6 +42,7 @@ test('a display name is given where the account is made, changed in the settings
   await displayName.fill(`Ada${String.fromCharCode(0x202e)}`);
   await form.getByLabel(/email/i).fill(who.email);
   await form.getByLabel(/^password$/i).fill(who.password);
+  await form.getByLabel(/^confirm password$/i).fill(who.password);
   await form.getByRole('button', { name: /^create account and join$/i }).click();
   await expect(form.getByTestId('problem-displayName')).toHaveText(/turn the text around/);
   await expect(displayName).toBeFocused();

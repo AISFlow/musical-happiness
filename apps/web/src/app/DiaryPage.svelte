@@ -32,7 +32,9 @@
     registerContainerBarTools,
   } from '$lib/features/shell/container-bar-tools.svelte.ts';
   import { holdSaveKey } from '$lib/editor/save-key.ts';
+  import WideContentToggle from '$lib/components/wide-content-toggle/WideContentToggle.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { dateOfInstant, type CalendarDate } from '$lib/logic/dates.ts';
@@ -87,6 +89,8 @@
         !store.missing && monthDay
           ? diaryBarTools({
               title: store.diary?.title || m.diary_untitled(),
+              workspace,
+              containerId: store.diaryId,
               onRename: () => {
                 renaming = true;
               },
@@ -258,6 +262,7 @@
     router.openDay(monthDayOf(date), {
       ...(effectiveReach < made ? { reach: effectiveReach } : {}),
     });
+    router.setDiaryOpenYear(undefined);
     chosen = { route: chosen.route, openYear: chosen.openYear, date };
   }
 
@@ -330,8 +335,15 @@
 {:else}
   {@const store = diary}
   {@const day = monthDay}
-  <div class="h-full overflow-y-auto" data-testid="diary-page" data-month-day={day}>
-    <div class="mx-auto flex max-w-3xl flex-col gap-2 px-4 pt-4 pb-16 roomy:px-3">
+  <div class="@container/doc h-full overflow-y-auto" data-testid="diary-page" data-month-day={day}>
+    <div
+      data-testid="diary-content"
+      data-wide={paneWidths.wideContent ? '' : undefined}
+      class={[
+        'mx-auto flex w-full flex-col gap-2 px-4 pt-4 pb-16 roomy:px-3',
+        paneWidths.wideContent ? 'max-w-none @columns/pane:px-8' : 'max-w-3xl',
+      ]}
+    >
       <DayHeader
         calendar={store.calendar}
         monthDay={day}
@@ -341,7 +353,13 @@
         onStep={step}
         onToday={toToday}
         onPick={pick}
-      />
+        openDate={open}
+        diaryTitle={title}
+      >
+        {#snippet actions()}
+          <WideContentToggle />
+        {/snippet}
+      </DayHeader>
       {#if day === '02-29'}
         <p class="text-sm text-muted-foreground">{m.diary_leap_only()}</p>
       {/if}
@@ -399,6 +417,11 @@
         {/if}
       {/if}
     </div>
+    <div
+      class="h-[calc(var(--safe-bottom)+var(--keyboard))]"
+      aria-hidden="true"
+      data-print-hide
+    ></div>
   </div>
   <!-- Another day or entry shown, the dialog of the one before goes with it. -->
   {#if versions.reading}

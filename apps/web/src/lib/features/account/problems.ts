@@ -39,11 +39,13 @@ function fieldProblemOf(entry: InvalidInput, field: AccountField): string {
         ? m.account_organization_name_too_long()
         : m.account_field_too_long();
     case 'invalid_characters':
+      if (field === 'password') return m.account_password_invalid_characters();
       if (field === 'username') return m.account_username_invalid_characters();
       return field === 'organizationName'
         ? m.account_organization_name_invalid_characters()
         : m.account_display_name_invalid_characters();
     case 'invalid_format':
+      if (field === 'password') return m.account_password_invalid_format();
       return field === 'email' ? m.account_email_invalid() : m.account_field_invalid();
     case 'username_taken':
       return m.account_username_taken();
