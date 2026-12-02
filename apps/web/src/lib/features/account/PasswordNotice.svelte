@@ -15,16 +15,19 @@
 
   import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 
+  import NewPasswordFields from '$lib/components/password/NewPasswordFields.svelte';
+  import { focusBack } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { Button } from '$lib/ui/button/index.js';
-  import { Input } from '$lib/ui/input/index.js';
-  import { Label } from '$lib/ui/label/index.js';
 
   import { setPasswordProblemOf, type SetPasswordProblem } from './password-notice.ts';
 
   interface Props {
     /** The name the account signs in with by its password from now on. */
     username: string;
+    /** The account's email address, checked against the Korean PIPA identity rule. */
+    email?: string | undefined;
     /** Sets the account's first password; a refusal rejects. */
     onSet: (password: string) => Promise<void>;
     /** Sends the browser through the provider and back; left out where none is known. */
@@ -35,7 +38,7 @@
     onClose: () => void;
   }
 
-  let { username, onSet, onSignInAgain, onDismiss, onClose }: Props = $props();
+  let { username, email, onSet, onSignInAgain, onDismiss, onClose }: Props = $props();
 
   const uid = $props.id();
   let password = $state('');
@@ -44,23 +47,30 @@
   let done = $state(false);
   let field = $state<HTMLInputElement | null>(null);
   let closeButton = $state<HTMLElement | null>(null);
+  let passwordFields = $state.raw<PasswordConfirmHandle | null>(null);
 
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (working) return;
-    working = true;
     problem = undefined;
+    if (passwordFields && !(await passwordFields.checkConfirm())) return;
+    // The fields and buttons are off while it is sent, and a browser takes the focus from them.
+    const from = document.activeElement;
+    working = true;
     try {
       await onSet(password);
       password = '';
+      passwordFields?.resetConfirm();
       done = true;
+      working = false;
       await tick();
       closeButton?.focus();
     } catch (error) {
       problem = setPasswordProblemOf(error);
-      // The form gives way to what is left to do: the field again, or closing.
+      working = false;
+      // The field again, closing where the form gave way, or back to where the focus was.
       await tick();
-      (problem.field ? field : problem.had ? closeButton : null)?.focus();
+      (problem.field ? field : problem.had ? closeButton : focusBack(from, field))?.focus();
     } finally {
       working = false;
     }
@@ -68,6 +78,7 @@
 
   async function signInAgain(): Promise<void> {
     if (!onSignInAgain || working) return;
+    const from = document.activeElement;
     working = true;
     try {
       // Started, the browser is leaving for the provider: the notice stays busy.
@@ -75,12 +86,14 @@
     } catch {
       problem = { text: m.account_oidc_failed(), field: false, again: true, had: false };
       working = false;
+      await tick();
+      focusBack(from, field)?.focus();
     }
   }
 </script>
 
 <section
-  class="grid w-full max-w-md gap-3 rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg"
+  class="grid min-h-0 w-full max-w-md gap-3 overflow-y-auto overscroll-contain rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg"
   aria-labelledby="{uid}-title"
   data-testid="password-notice"
 >
@@ -98,20 +111,19 @@
   {:else}
     <p class="text-sm text-muted-foreground">{m.password_notice_text()}</p>
     <form class="grid gap-2" onsubmit={(event) => void submit(event)}>
-      <Label for="{uid}-password">{m.account_password_new()}</Label>
-      <Input
+      <NewPasswordFields
+        bind:this={passwordFields}
         bind:ref={field}
         id="{uid}-password"
-        type="password"
+        inputTestid="password-notice-field"
+        label={m.account_password_new()}
         bind:value={password}
-        autocomplete="new-password"
-        required
-        aria-invalid={problem?.field ? 'true' : undefined}
-        aria-describedby={problem ? `${uid}-problem ${uid}-hint` : `${uid}-hint`}
-        data-testid="password-notice-field"
-        class="roomy:h-touch roomy:text-base"
+        {username}
+        {email}
+        disabled={working}
+        ariaInvalid={problem?.field ? 'true' : undefined}
+        externalProblemId={problem ? `${uid}-problem` : undefined}
       />
-      <p id="{uid}-hint" class="text-xs text-muted-foreground">{m.account_password_hint()}</p>
       <p
         id="{uid}-problem"
         class="text-sm text-destructive empty:hidden"

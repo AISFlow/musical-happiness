@@ -63,6 +63,7 @@ test('a guest comes in by a link from the share dialog, and opens and edits that
   await form.getByLabel(/^user name$/i).fill(guest.username);
   await form.getByLabel(/email/i).fill(guest.email);
   await form.getByLabel(/^password$/i).fill(guest.password);
+  await form.getByLabel(/^confirm password$/i).fill(guest.password);
   await form.getByRole('button', { name: 'Create account and join' }).click();
 
   // On the board at once, and it is theirs to edit.

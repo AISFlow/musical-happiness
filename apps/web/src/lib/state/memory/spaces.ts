@@ -9,6 +9,7 @@ import type { UserOrganization, WorkspaceInfo } from '../workspace-types.ts';
 
 import { BackendError } from '../problems.ts';
 
+import { checkMemoryNewPassword } from './passwords.ts';
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
 import type { World } from './world.ts';
@@ -68,6 +69,12 @@ export function workersOf(world: World, workspaceId: string): ReadonlySet<string
  * the password (`confirmPassword`).
  */
 export function closeOwnSpace(world: World, userId: string, password: string): void {
+  const user = world.users.get(userId);
+  checkMemoryNewPassword(password, {
+    username: user?.username,
+    email: user?.email,
+    field: 'password',
+  });
   world.passwords.set(userId, password);
   ownSpaceOf(world, userId).passwordRequired = true;
 }

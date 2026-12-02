@@ -199,7 +199,10 @@ pub(super) fn address_of(client: Option<Extension<ClientAddress>>) -> Option<std
 ///
 /// The name and the email address must not be blank, the email address must look like
 /// one, the display name (`displayName`, may be left out) is checked as `patchMe` checks it,
-/// the password must have at least 8 characters and at most 1024 bytes, and the organization
+/// the password must satisfy the Korean PIPA password creation rules (at least 8 characters
+/// with 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no
+/// control characters, fewer than 4 identical consecutive characters, and distinct from the
+/// user name and email), and the organization
 /// name, where there is one, is read as a display name is; otherwise the
 /// request is 400, and `errors` names every member that is refused, each with
 /// its `reason`: `required`, `invalid_format`, `too_short`, `too_long` or
@@ -273,8 +276,10 @@ async fn handle_register(
 /// A wrong old password is 400 (not 401: the session is good) with the reason
 /// `invalid_credentials`, and `errors` names `oldPassword`. Wrong ones are counted with the
 /// failed logins to the account by its name, and too many are 429, also for a login.
-/// The new password must have at least 8 characters and at most 1024 bytes; `errors`
-/// names every member that is refused. A password
+/// The new password must satisfy the Korean PIPA password creation rules (8+ characters with
+/// 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no control
+/// characters, fewer than 4 identical consecutive characters, and distinct from the account's
+/// user name and email); `errors` names every member that is refused. A password
 /// that was changed by somebody else while this request was under way is 409.
 #[utoipa::path(
     post,
@@ -340,8 +345,11 @@ async fn handle_change_password(
 /// account's other sessions are closed.
 ///
 /// Once only: an account that has a password is 409, and changes it with
-/// `changePassword`. The password must have at least 8 characters and at most 1024
-/// bytes; otherwise the request is 400 and `errors` names `password`.
+/// `changePassword`. The password must satisfy the Korean PIPA password creation rules (8+
+/// characters with 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8
+/// bytes, no control characters, fewer than 4 identical consecutive characters, and distinct
+/// from the account's user name and email); otherwise the request is 400 and `errors` names
+/// `password`.
 #[utoipa::path(
     put,
     path = "/users/me/password",
