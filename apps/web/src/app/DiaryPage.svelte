@@ -332,13 +332,13 @@
 {:else}
   {@const store = diary}
   {@const day = monthDay}
-  <div class="h-full overflow-y-auto" data-testid="diary-page" data-month-day={day}>
+  <div class="@container/doc h-full overflow-y-auto" data-testid="diary-page" data-month-day={day}>
     <div
       data-testid="diary-content"
       data-wide={paneWidths.wideContent ? '' : undefined}
       class={[
-        'mx-auto flex w-full flex-col gap-2 px-4 pt-4 pb-16 @columns/pane:px-8 roomy:px-3',
-        paneWidths.wideContent ? 'max-w-none' : 'max-w-3xl',
+        'mx-auto flex w-full flex-col gap-2 px-4 pt-4 pb-16 roomy:px-3',
+        paneWidths.wideContent ? 'max-w-none @columns/pane:px-8' : 'max-w-3xl',
       ]}
     >
       <DayHeader

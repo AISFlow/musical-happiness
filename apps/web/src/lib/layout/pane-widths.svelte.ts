@@ -8,6 +8,10 @@
  * - `cardPanelWidth`: 520 default (`400..min(960, 68vw)`)
  * - `cardPreferredFrame`: `'dialog' | 'panel'` on `expanded` desktop screens
  * - `wideContent`: `false` (768px `max-w-3xl`) or `true` (full width) for documents
+ *
+ * A column beside content is shown no wider than its box leaves `CONTENT_ROOM`
+ * for that content (`roomMax`); the stored width is kept for a wider window.
+ * Along a pointer drag the widths are saved once, when it ends (`holdSaves`).
  */
 
 export const PANE_WIDTHS_STORAGE_KEY = 'fvoci:pane-widths';
@@ -30,6 +34,9 @@ export const CARD_PANEL_WIDTH = {
 
 export const KEYBOARD_RESIZE_STEP = 16;
 
+/** What a column beside content leaves for it: the page of a wiki or a unit, the days of a Gantt. */
+export const CONTENT_ROOM = 256;
+
 export type CardPreferredFrame = 'dialog' | 'panel';
 
 export interface StoredPaneWidths {
@@ -47,6 +54,18 @@ export function clampWidth(value: number, min: number, max: number): number {
   const upper = Math.max(min, max);
   if (!Number.isFinite(value)) return Math.round(min);
   return Math.round(Math.min(upper, Math.max(min, value)));
+}
+
+/**
+ * The widest a column of `range` may be shown in a box `room` pixels wide, so
+ * that `CONTENT_ROOM` stays beside it. A box not measured yet (`0`) sets no limit.
+ */
+export function roomMax(
+  range: { readonly min: number; readonly max: number },
+  room: number,
+): number {
+  if (!(room > 0) || !Number.isFinite(room)) return range.max;
+  return Math.max(range.min, Math.min(range.max, Math.floor(room - CONTENT_ROOM)));
 }
 
 /** Upper bound for the centered card dialog at `viewportWidth` (`min(1280, 90vw)`). */
@@ -125,6 +144,9 @@ export class PaneWidthsState {
   cardPanelWidth = $state<number>(CARD_PANEL_WIDTH.default);
   cardPreferredFrame = $state<CardPreferredFrame>('dialog');
   wideContent = $state(false);
+  /** Holds on saving (drags under way), and whether a save waits for them to end. */
+  #held = 0;
+  #waiting = false;
 
   constructor() {
     this.reload();
@@ -212,6 +234,21 @@ export class PaneWidthsState {
     this.#save();
   }
 
+  /**
+   * Saves wait until the returned release: a drag changes a width at every
+   * pointer move and is kept once, when it ends. Releasing twice is once.
+   */
+  holdSaves(): () => void {
+    this.#held += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.#held -= 1;
+      if (this.#held === 0 && this.#waiting) this.#save();
+    };
+  }
+
   /** Re-reads `localStorage` into reactive fields. */
   reload(): void {
     const loaded = loadFromStorage();
@@ -233,6 +270,7 @@ export class PaneWidthsState {
     this.cardPanelWidth = CARD_PANEL_WIDTH.default;
     this.cardPreferredFrame = 'dialog';
     this.wideContent = false;
+    this.#waiting = false;
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(PANE_WIDTHS_STORAGE_KEY);
@@ -243,6 +281,11 @@ export class PaneWidthsState {
   }
 
   #save(): void {
+    if (this.#held > 0) {
+      this.#waiting = true;
+      return;
+    }
+    this.#waiting = false;
     const snapshot: StoredPaneWidths = {
       sidebarWidth: this.sidebarWidth,
       treeWidth: this.treeWidth,

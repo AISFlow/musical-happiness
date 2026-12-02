@@ -1,7 +1,8 @@
 <!--
   Toggles document content between the default reading column (`max-w-3xl`, 768px)
   and full container width (`max-w-none`) across Wiki, Course, Diary, and Card views.
-  Hidden on `compact` mobile screens where the viewport is already narrower than 768px.
+  Hidden on `compact` mobile screens, and wherever the document's box is no wider
+  than the reading column (`reading-column:`, app.css): there it would change nothing.
 -->
 <script lang="ts">
   import MoveHorizontalIcon from '@lucide/svelte/icons/move-horizontal';
@@ -17,7 +18,10 @@
     label={m.content_wide_width()}
     aria-pressed={paneWidths.wideContent}
     data-testid="wide-content-toggle"
-    class={paneWidths.wideContent ? 'text-primary' : 'text-muted-foreground'}
+    class={[
+      'reading-column:hidden',
+      paneWidths.wideContent ? 'text-primary' : 'text-muted-foreground',
+    ]}
     onclick={() => {
       paneWidths.toggleWideContent();
     }}

@@ -9,7 +9,12 @@
   import BottomSheet from '$lib/components/sheet/BottomSheet.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { overlayPresentation } from '$lib/layout/presentation.ts';
-  import { GANTT_TITLE_WIDTH, paneWidths } from '$lib/layout/pane-widths.svelte.ts';
+  import {
+    clampWidth,
+    GANTT_TITLE_WIDTH,
+    paneWidths,
+    roomMax,
+  } from '$lib/layout/pane-widths.svelte.ts';
   import PaneResizer from '$lib/layout/PaneResizer.svelte';
   import { page, pane, Room } from '$lib/layout/room.svelte.ts';
   import { datesWritable } from '$lib/logic/calendar.ts';
@@ -49,6 +54,9 @@
 
   /** The box the chart scrolls in, measured: the axis is at least as long as it is wide. */
   const box = new Room();
+  /** The title column leaves the days their room (`roomMax`); the stored width waits for a wider box. */
+  const titleMax = $derived(roomMax(GANTT_TITLE_WIDTH, box.width));
+  const titleWidth = $derived(clampWidth(paneWidths.ganttTitle, GANTT_TITLE_WIDTH.min, titleMax));
 
   /** The size of 1rem in pixels, at the reader's text size. */
   function rem(): number {
@@ -269,7 +277,7 @@
   data-edges={chart.relations.edges.length}
   data-late={chart.relations.late.size}
   class="flex h-full min-h-0 flex-col [--gantt-row:2.25rem] [--gantt-title:7rem] @columns/pane:[--gantt-title:var(--gantt-title-wide,14rem)] roomy:[--gantt-row:2.75rem]"
-  style:--gantt-title-wide="{paneWidths.ganttTitle}px"
+  style:--gantt-title-wide="{titleWidth}px"
   style:--gantt-width="{axis.width}rem"
 >
   <p class="sr-only" role="status" aria-live="polite" data-testid="gantt-autoshift-status">
@@ -324,15 +332,17 @@
       />
     {/if}
 
-    {#if box.measured && pane.columns}
+    {#if box.measured}
+      <!-- Shown whenever the title column is the wide one, a compact page too (a phone on its side). -->
       <PaneResizer
         testId="gantt-title-resizer"
         placement="overlay"
-        class="max-@columns/pane:hidden top-0 bottom-3 left-(--gantt-title) z-30 -translate-x-1/2"
+        visible={pane.columns}
+        class="top-0 bottom-3 left-(--gantt-title) z-30 -translate-x-1/2"
         label={m.gantt_resize_title()}
-        value={paneWidths.ganttTitle}
+        value={titleWidth}
         min={GANTT_TITLE_WIDTH.min}
-        max={GANTT_TITLE_WIDTH.max}
+        max={titleMax}
         onChange={(px: number) => {
           paneWidths.setGanttTitleWidth(px);
         }}

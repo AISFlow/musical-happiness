@@ -3,6 +3,8 @@
  * - `BrandMark.svelte`, `Sidebar.svelte` header/footer layout, `SidebarStrip.svelte`, and `ActionMenu` `side`
  * - `pane-widths.svelte.ts` persistence, defaults, and clamping
  * - `PaneResizer.svelte` ARIA attributes, pointer capture dragging, double-click reset, keyboard keys, and compact hiding
+ * - the page-wide `data-pane-resizing` flag across concurrent, repeated, and interrupted drags, and saves held until a drag ends
+ * - `roomMax` keeping stored widths inside a narrowed pane
  * - `WideContentToggle.svelte`
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
@@ -23,6 +25,7 @@ import {
   paneWidths,
   PaneWidthsState,
   readStoredPaneWidths,
+  roomMax,
   SIDEBAR_WIDTH,
   TREE_WIDTH,
 } from '$lib/layout/pane-widths.svelte.ts';
@@ -244,17 +247,19 @@ describe('PaneResizer interactions and accessibility', () => {
     expect(sep).toHaveAttribute('aria-valuemin', '200');
     expect(sep).toHaveAttribute('aria-valuemax', '420');
     expect(sep).toHaveAttribute('aria-valuenow', '256');
+    expect(sep).toHaveAttribute('aria-valuetext', '256px');
     expect(sep).toHaveAttribute('tabindex', '0');
 
     // Pointer drag: +64px -> 320px, then past max -> clamped at 420px.
     await fireEvent.pointerDown(sep, { button: 0, pointerId: 1, clientX: 256 });
-    expect(document.body.style.userSelect).toBe('none');
+    expect(root).toHaveAttribute('data-pane-resizing');
+    expect(sep).toHaveFocus();
     await fireEvent.pointerMove(sep, { pointerId: 1, clientX: 320 });
     expect(onChange).toHaveBeenLastCalledWith(320);
     await fireEvent.pointerMove(sep, { pointerId: 1, clientX: 600 });
     expect(onChange).toHaveBeenLastCalledWith(420);
     await fireEvent.pointerUp(sep, { pointerId: 1, clientX: 600 });
-    expect(document.body.style.userSelect).toBe('');
+    expect(root).not.toHaveAttribute('data-pane-resizing');
 
     // Re-render with updated value and test keyboard ±16px and Home/End.
     await view.rerender({
@@ -299,5 +304,210 @@ describe('PaneResizer interactions and accessibility', () => {
     page.height = 844;
     await tick();
     expect(screen.queryByTestId('wide-content-toggle')).toBeNull();
+  });
+});
+
+/** A splitter of `value` px whose changes write `paneWidths.sidebarWidth`, as the shell's does. */
+function sidebarSplitter(testId: string, props: Record<string, unknown> = {}): HTMLElement {
+  render(PaneResizer, {
+    props: {
+      testId,
+      label: testId,
+      value: paneWidths.sidebar,
+      min: SIDEBAR_WIDTH.min,
+      max: SIDEBAR_WIDTH.max,
+      onChange: (px: number) => {
+        paneWidths.setSidebarWidth(px);
+      },
+      onReset: () => {
+        paneWidths.resetSidebarWidth();
+      },
+      ...props,
+    },
+  });
+  return screen.getByTestId(testId);
+}
+
+function storedSidebar(): number | undefined {
+  const text = localStorage.getItem(PANE_WIDTHS_STORAGE_KEY);
+  return text === null ? undefined : (JSON.parse(text) as { sidebarWidth: number }).sidebarWidth;
+}
+
+describe('PaneResizer drags end cleanly', () => {
+  it('ignores a second pointer while one drag goes on, and clears the page flag when the first ends', async () => {
+    const sep = sidebarSplitter('two-fingers');
+
+    await fireEvent.pointerDown(sep, { button: 0, pointerId: 1, clientX: 256 });
+    expect(root).toHaveAttribute('data-pane-resizing');
+    // A second finger lands on the same splitter: not a new drag, and its moves change nothing.
+    await fireEvent.pointerDown(sep, { button: 0, pointerId: 2, clientX: 400 });
+    await fireEvent.pointerMove(sep, { pointerId: 2, clientX: 500 });
+    expect(paneWidths.sidebar).toBe(256);
+    await fireEvent.pointerUp(sep, { pointerId: 2, clientX: 500 });
+    expect(root).toHaveAttribute('data-pane-resizing');
+
+    await fireEvent.pointerMove(sep, { pointerId: 1, clientX: 300 });
+    expect(paneWidths.sidebar).toBe(300);
+    await fireEvent.pointerUp(sep, { pointerId: 1, clientX: 300 });
+    expect(root).not.toHaveAttribute('data-pane-resizing');
+    expect(sep).not.toHaveAttribute('data-dragging');
+  });
+
+  it('ends the drag when the page turns compact in the middle of it, and keeps the width reached', async () => {
+    const sep = sidebarSplitter('compact-mid-drag');
+
+    await fireEvent.pointerDown(sep, { button: 0, pointerId: 1, clientX: 256 });
+    await fireEvent.pointerMove(sep, { pointerId: 1, clientX: 320 });
+    expect(paneWidths.sidebar).toBe(320);
+    expect(storedSidebar()).toBeUndefined();
+
+    page.width = 390;
+    page.height = 844;
+    await tick();
+    expect(screen.queryByTestId('compact-mid-drag')).toBeNull();
+    expect(root).not.toHaveAttribute('data-pane-resizing');
+    expect(storedSidebar()).toBe(320);
+
+    // Back on a wide page, a new drag starts from scratch.
+    page.width = 1280;
+    page.height = 800;
+    await tick();
+    const again = screen.getByTestId('compact-mid-drag');
+    expect(again).not.toHaveAttribute('data-dragging');
+  });
+
+  it('keeps the page flag while two splitters drag at once, and removes it after the last', async () => {
+    const left = sidebarSplitter('left');
+    const right = sidebarSplitter('right');
+
+    await fireEvent.pointerDown(left, { button: 0, pointerId: 1, clientX: 100 });
+    await fireEvent.pointerDown(right, { button: 0, pointerId: 2, clientX: 900 });
+    await fireEvent.pointerUp(left, { pointerId: 1, clientX: 100 });
+    expect(root).toHaveAttribute('data-pane-resizing');
+    await fireEvent.pointerUp(right, { pointerId: 2, clientX: 900 });
+    expect(root).not.toHaveAttribute('data-pane-resizing');
+  });
+
+  it('ends a drag whose pointer goes up or is cancelled away from the splitter', async () => {
+    const sep = sidebarSplitter('fallback');
+
+    await fireEvent.pointerDown(sep, { button: 0, pointerId: 7, clientX: 256 });
+    await fireEvent.pointerUp(window, { pointerId: 8 });
+    expect(root).toHaveAttribute('data-pane-resizing');
+    await fireEvent.pointerUp(window, { pointerId: 7 });
+    expect(root).not.toHaveAttribute('data-pane-resizing');
+
+    await fireEvent.pointerDown(sep, { button: 0, pointerId: 9, clientX: 256 });
+    await fireEvent.pointerCancel(window, { pointerId: 9 });
+    expect(root).not.toHaveAttribute('data-pane-resizing');
+
+    await fireEvent.pointerDown(sep, { button: 0, pointerId: 10, clientX: 256 });
+    await fireEvent(document, new Event('lostpointercapture'));
+    expect(root).toHaveAttribute('data-pane-resizing');
+    await fireEvent(document, Object.assign(new Event('lostpointercapture'), { pointerId: 10 }));
+    expect(root).not.toHaveAttribute('data-pane-resizing');
+  });
+
+  it('saves the widths once at the end of a drag, and at once for a key or a double-click', async () => {
+    const sep = sidebarSplitter('saves');
+
+    await fireEvent.pointerDown(sep, { button: 0, pointerId: 1, clientX: 256 });
+    await fireEvent.pointerMove(sep, { pointerId: 1, clientX: 280 });
+    await fireEvent.pointerMove(sep, { pointerId: 1, clientX: 300 });
+    expect(paneWidths.sidebar).toBe(300);
+    expect(storedSidebar()).toBeUndefined();
+    await fireEvent.pointerUp(sep, { pointerId: 1, clientX: 300 });
+    expect(storedSidebar()).toBe(300);
+
+    // The splitter was rendered at 256px: a key steps from there, and is saved at once.
+    await fireEvent.keyDown(sep, { key: 'ArrowRight' });
+    expect(storedSidebar()).toBe(272);
+    await fireEvent.dblClick(sep);
+    expect(storedSidebar()).toBe(SIDEBAR_WIDTH.default);
+  });
+});
+
+describe('PaneResizer arrows on a handle at the left edge', () => {
+  it.each([-1, -2])(
+    'moves the handle the way the arrow points with dragFactor %i',
+    async (dragFactor) => {
+      const onChange = vi.fn();
+      render(PaneResizer, {
+        props: {
+          testId: 'inverted',
+          label: 'Resize card',
+          value: 768,
+          min: 640,
+          max: 1280,
+          dragFactor,
+          onChange,
+          onReset: vi.fn(),
+        },
+      });
+      const sep = screen.getByTestId('inverted');
+
+      // ArrowLeft moves a left-edge handle left: the frame it sizes grows.
+      await fireEvent.keyDown(sep, { key: 'ArrowLeft' });
+      expect(onChange).toHaveBeenLastCalledWith(784);
+      await fireEvent.keyDown(sep, { key: 'ArrowRight' });
+      expect(onChange).toHaveBeenLastCalledWith(752);
+      await fireEvent.keyDown(sep, { key: 'Home' });
+      expect(onChange).toHaveBeenLastCalledWith(640);
+      await fireEvent.keyDown(sep, { key: 'End' });
+      expect(onChange).toHaveBeenLastCalledWith(1280);
+
+      // A pointer drag to the left grows it too.
+      await fireEvent.pointerDown(sep, { button: 0, pointerId: 1, clientX: 500 });
+      await fireEvent.pointerMove(sep, { pointerId: 1, clientX: 450 });
+      expect(onChange).toHaveBeenLastCalledWith(768 + 50 * -dragFactor);
+      await fireEvent.pointerUp(sep, { pointerId: 1, clientX: 450 });
+    },
+  );
+});
+
+describe('stored widths in a narrowed pane', () => {
+  it('leaves the content its room and keeps the handle where the column is beside it', async () => {
+    localStorage.setItem(
+      PANE_WIDTHS_STORAGE_KEY,
+      JSON.stringify({ sidebarWidth: 420, treeWidth: 480, ganttTitleWidth: 440 }),
+    );
+    paneWidths.reload();
+    expect([paneWidths.sidebar, paneWidths.tree, paneWidths.ganttTitle]).toEqual([420, 480, 440]);
+
+    // A wide pane shows the stored widths; an unmeasured one (0) sets no limit.
+    expect(roomMax(TREE_WIDTH, 1200)).toBe(TREE_WIDTH.max);
+    expect(roomMax(TREE_WIDTH, 0)).toBe(TREE_WIDTH.max);
+    // A 580px pane (a compact page that still has columns) keeps 256px of page beside the tree.
+    expect(roomMax(TREE_WIDTH, 580)).toBe(324);
+    expect(roomMax(GANTT_TITLE_WIDTH, 580)).toBe(324);
+    // At the columns boundary (544px) the column is still wider than its minimum.
+    expect(roomMax(TREE_WIDTH, 544)).toBe(288);
+    expect(roomMax(GANTT_TITLE_WIDTH, 300)).toBe(GANTT_TITLE_WIDTH.min);
+
+    // On that compact page the tree's handle stays, sized to the room.
+    page.width = 580;
+    page.height = 800;
+    const onChange = vi.fn();
+    render(PaneResizer, {
+      props: {
+        testId: 'tree',
+        label: 'Resize table of contents',
+        visible: true,
+        value: 480,
+        min: TREE_WIDTH.min,
+        max: roomMax(TREE_WIDTH, 580),
+        onChange,
+        onReset: vi.fn(),
+      },
+    });
+    await tick();
+    expect(page.stage).toBe('compact');
+    const sep = screen.getByTestId('tree');
+    expect(sep).toHaveAttribute('aria-valuenow', '324');
+    expect(sep).toHaveAttribute('aria-valuemax', '324');
+    await fireEvent.keyDown(sep, { key: 'ArrowLeft' });
+    expect(onChange).toHaveBeenLastCalledWith(308);
+    // The stored width is untouched until the reader moves the handle.
+    expect(paneWidths.tree).toBe(480);
   });
 });

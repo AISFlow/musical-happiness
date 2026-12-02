@@ -12,6 +12,9 @@
  *      and right side panel toggle + left-edge resize (`card-frame-toggle` / `card-panel-resizer`, 520 -> 640)
  * 3. Wide content toggle (`wide-content-toggle`) across Wiki, Course, Diary, and Card.
  * 4. Zero horizontal overflow (`scrollWidth <= 390`) on 390x844 mobile (Chromium & WebKit).
+ * 5. Stored widths at their maximum give way to a narrowed window (the content keeps 256px),
+ *    the handle stays wherever the column is beside the content (a compact page too), and the
+ *    card dialog's handles lie outside its edges, clear of the scrollbar.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -19,7 +22,7 @@ import { boardPath } from './address.ts';
 import { openDiary } from './diary.support.ts';
 import { addGantt, openGantt } from './gantt.support.ts';
 import { longBody, outlineBeside, pageWith } from './outline.support.ts';
-import { openApp, pane, showSidebar, sidebar, strip, topBar } from './shell.support.ts';
+import { openApp, pane, shell, showSidebar, sidebar, strip, topBar } from './shell.support.ts';
 import { newWiki, pageBody, wikiScreen } from './wiki.support.ts';
 
 test.describe.configure({ timeout: 90_000 });
@@ -226,12 +229,41 @@ test('desktop card switches between center dialog and right side panel, resizes 
   await expect(cardDialog).toBeVisible();
   await expect(cardDialog).toHaveAttribute('data-frame', 'dialog');
   await expect.poll(async () => Math.round((await cardDialog.boundingBox())?.width ?? 0)).toBe(768);
+  // A 768px dialog is no wider than the reading column: "wide width" would change nothing.
+  await expect(page.getByTestId('wide-content-toggle')).toBeHidden();
+
+  // The handles lie outside the dialog's edges: the right one leaves the card's scrollbar free.
+  const leftHandle = page.getByTestId('card-resizer-left');
+  const rightHandle = page.getByTestId('card-resizer-right');
+  await expect(leftHandle).toHaveAccessibleName('Resize card from its left edge');
+  await expect(rightHandle).toHaveAccessibleName('Resize card from its right edge');
+  const edges = await page.evaluate(() => {
+    const box = (id: string): DOMRect =>
+      document.querySelector(`[data-testid="${id}"]`)?.getBoundingClientRect() ?? new DOMRect();
+    const dialog = box('card-dialog');
+    const scroll = box('card-scroll');
+    const hit = document.elementFromPoint(scroll.right - 2, scroll.top + scroll.height / 2);
+    return {
+      dialogLeft: dialog.left,
+      dialogRight: dialog.right,
+      scrollRight: scroll.right,
+      leftHandleRight: box('card-resizer-left').right,
+      rightHandleLeft: box('card-resizer-right').left,
+      scrollbarFree: hit?.closest('[data-testid="card-scroll"]') !== null,
+    };
+  });
+  expect(edges.rightHandleLeft).toBeGreaterThanOrEqual(edges.scrollRight - 0.5);
+  expect(edges.rightHandleLeft).toBeGreaterThanOrEqual(edges.dialogRight - 0.5);
+  expect(edges.leftHandleRight).toBeLessThanOrEqual(edges.dialogLeft + 0.5);
+  expect(edges.scrollbarFree).toBe(true);
 
   // Drag right edge of centered dialog by +120px -> width increases by 2 * 120 = +240px (1008px).
-  await dragHorizontally(page, page.getByTestId('card-resizer-right'), 120);
+  await dragHorizontally(page, rightHandle, 120);
   await expect
     .poll(async () => Math.round((await cardDialog.boundingBox())?.width ?? 0))
     .toBe(1008);
+  await expect(page.locator('html')).not.toHaveAttribute('data-pane-resizing');
+  await expect(rightHandle).toBeFocused();
 
   // Toggle wide content inside the widened 1008px card dialog.
   const cardArticle = page.getByTestId('card-article');
@@ -245,7 +277,14 @@ test('desktop card switches between center dialog and right side panel, resizes 
     .toBeGreaterThan(950);
 
   // Double-click left edge resizer resets centered dialog width to 768px.
-  await page.getByTestId('card-resizer-left').dblclick();
+  await leftHandle.dblclick();
+  await expect.poll(async () => Math.round((await cardDialog.boundingBox())?.width ?? 0)).toBe(768);
+
+  // ArrowLeft moves the left edge left (the dialog grows), ArrowRight moves it back.
+  await leftHandle.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(async () => Math.round((await cardDialog.boundingBox())?.width ?? 0)).toBe(784);
+  await page.keyboard.press('ArrowRight');
   await expect.poll(async () => Math.round((await cardDialog.boundingBox())?.width ?? 0)).toBe(768);
 
   // Switch card to right side panel (`520px` default), drag left edge by -100px -> `620px`, reload & verify.
@@ -353,4 +392,81 @@ test('390x844 mobile viewport hides pane resizers and wide toggles with 0px hori
   await openDiary(page);
   await expect(topBar(page).getByTestId('open-sidebar')).toBeVisible();
   await assertZeroOverflow('Diary');
+});
+
+test('stored widths at their maximum give way to a narrowed window, keep their handle beside the column, and return when it widens', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'desktop', 'desktop window narrowed past the stored widths');
+  await page.addInitScript(
+    (stored) => {
+      localStorage.setItem('fvoci:pane-widths', stored);
+    },
+    JSON.stringify({ sidebarWidth: 420, treeWidth: 480, ganttTitleWidth: 440 }),
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openApp(page);
+  await expect
+    .poll(async () => Math.round((await sidebar(page).boundingBox())?.width ?? 0))
+    .toBe(420);
+
+  const width = async (locator: Locator): Promise<number> =>
+    Math.round((await locator.boundingBox())?.width ?? 0);
+  const noOverflow = async (label: string, viewport: number): Promise<void> => {
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(scrollWidth, `${label} documentElement.scrollWidth`).toBeLessThanOrEqual(viewport);
+  };
+
+  // Wiki: the tree is shown at most as wide as the pane leaves 256px of page beside it.
+  await newWiki(page, 'Narrowed Wiki');
+  await page.getByTestId('wiki-first-page').click();
+  await expect(pageBody(page)).toBeVisible();
+  const tree = page.getByTestId('page-tree-panel');
+  const treeResizer = page.getByTestId('wiki-tree-resizer');
+  await expect.poll(() => width(tree)).toBe(480);
+
+  for (const [viewport, stage] of [
+    [1000, 'expanded'],
+    [580, 'compact'],
+  ] as const) {
+    await page.setViewportSize({ width: viewport, height: 800 });
+    await expect(shell(page)).toHaveAttribute('data-stage', stage);
+    const room = await width(pane(page));
+    const expected = Math.min(480, room - 256);
+    await expect.poll(() => width(tree), `${viewport}px tree`).toBe(expected);
+    expect(room - (await width(tree)), `${viewport}px page beside the tree`).toBeGreaterThanOrEqual(
+      256,
+    );
+    await expect(treeResizer, `${viewport}px handle`).toBeVisible();
+    await expect(treeResizer).toHaveAttribute('aria-valuenow', String(expected));
+    await expect(treeResizer).toHaveAttribute('aria-valuemax', String(expected));
+    await noOverflow(`${viewport}px wiki`, viewport);
+  }
+
+  // The handle works on the compact page: a step to the left is kept.
+  await treeResizer.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(() => width(tree)).toBe(Math.min(480, (await width(pane(page))) - 256) - 16);
+
+  // Wide again: the width chosen on the narrow page is the one shown.
+  const chosen = await width(tree);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(shell(page)).toHaveAttribute('data-stage', 'expanded');
+  await expect.poll(() => width(tree)).toBe(chosen);
+
+  // Gantt: the title column leaves the days 256px; the stored 440px comes back in a wide pane.
+  await openGantt(page, info);
+  const gantt = page.getByTestId('gantt');
+  const corner = page.locator('[data-gantt-corner]');
+  const titleResizer = page.getByTestId('gantt-title-resizer');
+  await expect.poll(() => width(corner)).toBe(440);
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect
+    .poll(async () => (await width(corner)) - Math.min(440, (await width(gantt)) - 256))
+    .toBe(0);
+  expect((await width(gantt)) - (await width(corner))).toBeGreaterThanOrEqual(256);
+  await expect(titleResizer).toBeVisible();
+  await noOverflow('1000px gantt', 1000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(() => width(corner)).toBe(440);
 });

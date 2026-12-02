@@ -243,7 +243,7 @@
     data-card-dialog
     data-frame={frame}
     style={frameStyle}
-    class={['@container/card flex flex-col gap-0 overflow-hidden p-0', FRAME_CLASS[frame]]}
+    class={['@container/card flex flex-col gap-0 p-0 transition-none', FRAME_CLASS[frame]]}
     onOpenAutoFocus={focusOnOpen}
     onCloseAutoFocus={focusOnClose}
     onInteractOutside={keepOverNotice}
@@ -254,29 +254,35 @@
     <Dialog.Description class="sr-only">
       {m.card_location({ board: board.board?.title ?? '', view: view?.title ?? '' })}
     </Dialog.Description>
-    {#if card}
-      {#key card}
-        <CardContent
-          {board}
-          {view}
-          {card}
-          {frame}
-          {cardHref}
-          onClose={close}
-          onOpenCard={(otherId: string, options?: { replace?: boolean }) =>
-            void openOther(otherId, options)}
-          {headerActions}
-          {onBodyEditor}
-        />
-      {/key}
-    {/if}
+    <!-- The corners of the frame clip what is in it; the dialog's handles lie outside its edges, clear of the scrollbar. -->
+    <div
+      data-card-clip
+      class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[inherit] print:overflow-visible"
+    >
+      {#if card}
+        {#key card}
+          <CardContent
+            {board}
+            {view}
+            {card}
+            {frame}
+            {cardHref}
+            onClose={close}
+            onOpenCard={(otherId: string, options?: { replace?: boolean }) =>
+              void openOther(otherId, options)}
+            {headerActions}
+            {onBodyEditor}
+          />
+        {/key}
+      {/if}
+    </div>
     {#if page.stage === 'expanded' && frame === 'dialog'}
       <PaneResizer
         testId="card-resizer-left"
         placement="overlay"
-        lineAlign="start"
-        class="inset-y-0 left-0 z-20"
-        label={m.card_resize_frame()}
+        lineAlign="end"
+        class="inset-y-0 right-full z-20"
+        label={m.card_resize_left()}
         value={dialogWidth}
         min={CARD_DIALOG_WIDTH.min}
         max={dialogMax}
@@ -291,9 +297,9 @@
       <PaneResizer
         testId="card-resizer-right"
         placement="overlay"
-        lineAlign="end"
-        class="inset-y-0 right-0 z-20"
-        label={m.card_resize_frame()}
+        lineAlign="start"
+        class="inset-y-0 left-full z-20"
+        label={m.card_resize_right()}
         value={dialogWidth}
         min={CARD_DIALOG_WIDTH.min}
         max={dialogMax}

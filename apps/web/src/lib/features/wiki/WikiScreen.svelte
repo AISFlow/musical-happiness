@@ -40,7 +40,7 @@
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { focusRevealed } from '$lib/focus.ts';
   import { coverPane } from '$lib/layout/over-pane.svelte.ts';
-  import { paneWidths, TREE_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
+  import { clampWidth, paneWidths, roomMax, TREE_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
   import PaneResizer from '$lib/layout/PaneResizer.svelte';
   import { pane } from '$lib/layout/room.svelte.ts';
   import type { PagePlace } from '$lib/logic/page-moves.ts';
@@ -123,6 +123,9 @@
   let made = $state<string | undefined>(undefined);
   /** The tree is a drawer over the page: a narrow pane. */
   const narrow = $derived(pane.measured && !pane.columns);
+  /** The tree beside the page leaves the page its room (`roomMax`); the stored width waits for a wider pane. */
+  const treeMax = $derived(roomMax(TREE_WIDTH, pane.width));
+  const treeWidth = $derived(clampWidth(paneWidths.tree, TREE_WIDTH.min, treeMax));
   /** The wiki and the page on the screen, as one key. */
   const place = $derived(`${wiki.wikiId} ${page?.pageId ?? ''}`);
   /**
@@ -297,7 +300,7 @@
     aria-modal={drawerOut ? 'true' : undefined}
     aria-label={drawerOut ? m.wiki_pages() : undefined}
     inert={narrow && !drawer}
-    style:width={narrow ? undefined : `${paneWidths.tree}px`}
+    style:width={narrow ? undefined : `${treeWidth}px`}
     class={[
       'flex min-h-0 flex-col bg-background',
       narrow
@@ -337,24 +340,24 @@
     />
   </div>
 
-  {#if !narrow}
-    <PaneResizer
-      testId="wiki-tree-resizer"
-      label={m.wiki_resize_tree()}
-      value={paneWidths.tree}
-      min={TREE_WIDTH.min}
-      max={TREE_WIDTH.max}
-      onChange={(px: number) => {
-        paneWidths.setTreeWidth(px);
-      }}
-      onReset={() => {
-        paneWidths.resetTreeWidth();
-      }}
-    />
-  {/if}
+  <!-- Shown whenever the tree is beside the page, a compact page too (a phone on its side). -->
+  <PaneResizer
+    testId="wiki-tree-resizer"
+    visible={!narrow}
+    label={m.wiki_resize_tree()}
+    value={treeWidth}
+    min={TREE_WIDTH.min}
+    max={treeMax}
+    onChange={(px: number) => {
+      paneWidths.setTreeWidth(px);
+    }}
+    onReset={() => {
+      paneWidths.resetTreeWidth();
+    }}
+  />
 
   <div
-    class="min-w-0 flex-1 overflow-y-auto overscroll-contain"
+    class="@container/doc min-w-0 flex-1 overflow-y-auto overscroll-contain"
     inert={drawerOut}
     {@attach outline.follow}
   >
