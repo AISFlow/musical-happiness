@@ -67,18 +67,18 @@ describe('the settings', () => {
     await opened({
       ...open,
       organizations: [
-        { id: 'a', kind: 'shared', name: 'Alone', boards: 3, wikis: 1, files: 12 },
-        { id: 'd', kind: 'shared', name: 'Small', boards: 1, wikis: 0, files: 1 },
+        { id: 'a', kind: 'shared', name: 'Alone', boards: 3, wikis: 1, courses: 2, files: 12 },
+        { id: 'd', kind: 'shared', name: 'Small', boards: 1, wikis: 0, courses: 1, files: 1 },
         { id: 'b', kind: 'shared', name: 'Walled' },
         { id: 'c', kind: 'shared', name: '', boards: 0, wikis: 0, files: 0 },
       ],
     });
     const list = await screen.findByTestId('account-deletion-organizations');
     expect(list).toHaveTextContent('They are deleted when your account is');
-    expect(list).toHaveTextContent('Alone: 3 boards, 1 wiki, 12 files');
-    expect(list).toHaveTextContent('Small: 1 board, 0 wikis, 1 file');
+    expect(list).toHaveTextContent('Alone: 3 boards, 1 wiki, 2 courses, 12 files');
+    expect(list).toHaveTextContent('Small: 1 board, 0 wikis, 1 course, 1 file');
     expect(list).toHaveTextContent('Walled: sign in through its single sign-on');
-    expect(list).toHaveTextContent('Unnamed organization: 0 boards, 0 wikis, 0 files');
+    expect(list).toHaveTextContent('Unnamed organization: 0 boards, 0 wikis, 0 courses, 0 files');
   });
 
   it('say that the own space goes with the account, apart from the organizations with nobody else', async () => {
@@ -90,11 +90,11 @@ describe('the settings', () => {
       ],
     });
     expect(await screen.findByTestId('account-deletion-own-space')).toHaveTextContent(
-      'My space is deleted with your account, with everything in it: 4 boards, 1 wiki, 1 diary, 2 files',
+      'My space is deleted with your account, with everything in it: 4 boards, 1 wiki, 0 courses, 1 diary, 2 files',
     );
     const list = screen.getByTestId('account-deletion-organizations');
     expect(within(list).getAllByRole('listitem')).toHaveLength(1);
-    expect(list).toHaveTextContent('Alone: 1 board, 0 wikis, 0 files');
+    expect(list).toHaveTextContent('Alone: 1 board, 0 wikis, 0 courses, 0 files');
     expect(list).not.toHaveTextContent('Unnamed');
   });
 

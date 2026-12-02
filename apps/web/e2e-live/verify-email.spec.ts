@@ -63,7 +63,7 @@ test('a registration waits for its mailed link, which signs in on the first boar
   await expect(page.getByTestId('register-first')).toBeVisible();
   await expect(page.getByTestId('register-use')).toHaveCount(0);
   await page.getByTestId('register-organization-name').fill('Verified Works');
-  await page.getByLabel('User name', { exact: true }).fill(who.username);
+  await page.getByLabel('Username (for sign-in)', { exact: true }).fill(who.username);
   await page.getByLabel('Email address').fill(who.email);
   await page.getByLabel('Password', { exact: true }).fill(who.password);
   await page.getByLabel('Confirm password').fill(who.password);
@@ -82,7 +82,7 @@ test('a registration waits for its mailed link, which signs in on the first boar
 
   // Before the link: the right password is told to confirm, and mails the link again.
   await page.goto('/');
-  await page.getByLabel('User name or email').fill(who.username);
+  await page.getByLabel('Username or email').fill(who.username);
   await page.getByLabel('Password', { exact: true }).fill(who.password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Confirm your email address first');
@@ -135,7 +135,7 @@ test('in another browser the link asks for the password the registration was mad
   const mistyped = `x${who.email}`;
   await page.goto(`/invite/${invitation.token ?? ''}`);
   await expect(page.getByTestId('invite-summary')).toBeVisible();
-  await page.getByLabel('User name', { exact: true }).fill(who.username);
+  await page.getByLabel('Username (for sign-in)', { exact: true }).fill(who.username);
   await page.getByLabel('Email address').fill(mistyped);
   await page.getByLabel('Password', { exact: true }).fill(who.password);
   await page.getByLabel('Confirm password').fill(who.password);
@@ -147,7 +147,9 @@ test('in another browser the link asks for the password the registration was mad
   // Signing up again from this browser replaces it: the same name, at once.
   await page.getByRole('button', { name: 'Sign up again' }).click();
   await expect(page.getByLabel('Email address')).toBeFocused();
-  await expect(page.getByLabel('User name', { exact: true })).toHaveValue(who.username);
+  await expect(page.getByLabel('Username (for sign-in)', { exact: true })).toHaveValue(
+    who.username,
+  );
   await page.getByLabel('Email address').fill(who.email);
   await page.getByLabel('Password', { exact: true }).fill(who.password);
   await page.getByLabel('Confirm password').fill(who.password);
@@ -231,7 +233,7 @@ test('a guest of a wiki who confirms is on that wiki', async ({ page, baseURL })
   const errors = watchErrors(page);
   await page.goto(`/invite/${invitation.token ?? ''}`);
   await expect(page.getByTestId('invite-summary')).toContainText('Handbook');
-  await page.getByLabel('User name', { exact: true }).fill(who.username);
+  await page.getByLabel('Username (for sign-in)', { exact: true }).fill(who.username);
   await page.getByLabel('Email address').fill(who.email);
   await page.getByLabel('Password', { exact: true }).fill(who.password);
   await page.getByLabel('Confirm password').fill(who.password);

@@ -423,7 +423,7 @@
   <ConfirmDialog
     bind:open={deleting}
     title={m.shell_delete_diary_title()}
-    description={m.shell_delete_diary_info({ title })}
+    description={m.shell_delete_diary_info({ title, days: workspace.trashRetentionDays })}
     confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
     destructive
     onConfirm={() => void deleteDiary(store)}

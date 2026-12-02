@@ -40,6 +40,7 @@
   import { devReadout } from './dev.svelte.ts';
   import { shellLayout } from './layout.ts';
   import ShellDialogs from './ShellDialogs.svelte';
+  import { providePeopleOpener } from './people-opener.svelte.ts';
   import { togglesShortcuts } from './shortcuts-keys.ts';
   import { SidebarState } from './sidebar-state.svelte.ts';
   import Sidebar from './Sidebar.svelte';
@@ -122,6 +123,7 @@
   });
 
   const sidebar = new SidebarState();
+  providePeopleOpener();
   const stage = $derived(page.stage);
   const layout = $derived(shellLayout(sidebarShape(stage), sidebar.collapsed));
   const drawerOut = $derived(layout.drawer && sidebar.drawerOpen);

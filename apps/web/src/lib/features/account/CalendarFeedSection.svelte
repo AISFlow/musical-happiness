@@ -3,12 +3,15 @@
   lets the reader issue a secret live feed URL for Apple Calendar (`webcal://`)
   and Google Calendar (`https://`), rotate it with a warning that the existing
   link will stop working immediately, or revoke it. Plaintext URLs are shown
-  only once immediately after issuance or rotation and cleared when dismissed.
+  only once immediately after issuance or rotation and cleared when dismissed;
+  closing the settings before either was copied is asked about (`holdClose`).
 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
 
+  import { holdClose } from '$lib/components/close-guard/close-guard.svelte.ts';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
+  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { CalendarFeedStatus, IssuedCalendarFeed } from '$lib/state/index.ts';
@@ -36,6 +39,7 @@
   let seq = 0;
 
   const dates = $derived(new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }));
+  holdClose(() => (issued && copied === undefined ? 'secret' : undefined));
 
   async function load(): Promise<void> {
     const token = ++seq;
@@ -113,16 +117,14 @@
     }
   }
 
-  async function copyUrl(kind: 'https' | 'webcal'): Promise<void> {
-    const value = kind === 'https' ? (issued?.httpsUrl ?? '') : (issued?.webcalUrl ?? '');
-    if (!value) return;
+  /** One of the addresses was copied: the reader has the feed. */
+  function copiedUrl(kind: 'https' | 'webcal'): void {
     problem = '';
-    try {
-      await navigator.clipboard.writeText(value);
-      copied = kind;
-    } catch {
-      problem = m.account_calendar_feed_copy_failed();
-    }
+    copied = kind;
+  }
+
+  function copyFailed(): void {
+    problem = m.account_calendar_feed_copy_failed();
   }
 
   function ask(action: 'rotate' | 'revoke'): void {
@@ -170,14 +172,16 @@
           >
             {issued.httpsUrl}
           </code>
-          <Button
-            variant="outline"
-            class="shrink-0 roomy:min-h-touch"
-            onclick={() => void copyUrl('https')}
-            data-testid="calendar-feed-copy-https"
-          >
-            {copied === 'https' ? m.account_calendar_feed_copied() : m.account_calendar_feed_copy()}
-          </Button>
+          <CopyButton
+            class="shrink-0"
+            text={issued.httpsUrl}
+            label={m.account_calendar_feed_copy()}
+            testId="calendar-feed-copy-https"
+            onCopied={() => {
+              copiedUrl('https');
+            }}
+            onFailed={copyFailed}
+          />
         </div>
       </div>
 
@@ -197,16 +201,16 @@
           >
             {issued.webcalUrl}
           </code>
-          <Button
-            variant="outline"
-            class="shrink-0 roomy:min-h-touch"
-            onclick={() => void copyUrl('webcal')}
-            data-testid="calendar-feed-copy-webcal"
-          >
-            {copied === 'webcal'
-              ? m.account_calendar_feed_copied()
-              : m.account_calendar_feed_copy()}
-          </Button>
+          <CopyButton
+            class="shrink-0"
+            text={issued.webcalUrl}
+            label={m.account_calendar_feed_copy()}
+            testId="calendar-feed-copy-webcal"
+            onCopied={() => {
+              copiedUrl('webcal');
+            }}
+            onFailed={copyFailed}
+          />
         </div>
       </div>
 

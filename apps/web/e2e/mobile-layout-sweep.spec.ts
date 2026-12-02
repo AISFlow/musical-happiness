@@ -147,8 +147,10 @@ test('Board screen fits 390x844 across views with zero horizontal overflow', asy
   await expect(page.getByTestId('board-page')).toBeVisible();
   const viewsButton = page.getByTestId('view-header').locator('[data-tool="views"]');
 
+  // The shared space is named at the head of the top bar on a phone too, cut short.
   await assertScreenFits(page, 'Board (default view)', [
     { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'space-badge-name', locator: topBar(page).getByTestId('space-badge-name') },
     { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
     { name: 'views-switcher', locator: viewsButton },
     { name: 'board-page', locator: page.getByTestId('board-page') },

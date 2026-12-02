@@ -432,8 +432,8 @@
     bind:open={deleteOpen}
     title={m.wiki_delete_page_title()}
     description={below > 0
-      ? m.wiki_delete_page_below({ title, count: below })
-      : m.wiki_delete_page_alone({ title })}
+      ? m.wiki_delete_page_below({ title, count: below, days: workspace.trashRetentionDays })
+      : m.wiki_delete_page_alone({ title, days: workspace.trashRetentionDays })}
     confirmLabel={m.shared_delete()}
     destructive
     onConfirm={() => {
@@ -485,7 +485,10 @@
   <ConfirmDialog
     bind:open={deleteWikiOpen}
     title={m.shell_delete_wiki_title()}
-    description={m.shell_delete_wiki_info({ title: store.wiki?.title || m.wiki_untitled() })}
+    description={m.shell_delete_wiki_info({
+      title: store.wiki?.title || m.wiki_untitled(),
+      days: workspace.trashRetentionDays,
+    })}
     confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
     destructive
     onConfirm={() => void deleteWiki(store)}

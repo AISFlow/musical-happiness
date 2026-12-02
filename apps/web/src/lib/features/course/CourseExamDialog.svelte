@@ -1,6 +1,9 @@
 <!--
   Modal dialog for creating or editing a course exam (editors/admins and
   personal-space owners). Supports tri-state optional `examDate` (`null` clears).
+  With fields changed since it opened, `Esc`, a press outside and its close
+  button ask before what was typed is dropped (`close-guard.svelte.ts`);
+  "Cancel" drops it without asking.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -8,6 +11,8 @@
   import ClipboardPlusIcon from '@lucide/svelte/icons/clipboard-plus';
   import XIcon from '@lucide/svelte/icons/x';
 
+  import CloseGuardDialog from '$lib/components/close-guard/CloseGuardDialog.svelte';
+  import { provideCloseGuard } from '$lib/components/close-guard/close-guard.svelte.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
@@ -48,6 +53,15 @@
   let description = $state('');
   let errors = $state.raw<ExamFormErrors>({});
   let snapshotKey = '';
+  /** The fields as the dialog opened with them. */
+  let opened = '';
+  const formNow = (): string =>
+    JSON.stringify([title, examDate, String(maxScoreText), description]);
+  const close = (): void => {
+    open = false;
+  };
+  const guard = provideCloseGuard();
+  guard.hold(() => (open && !busy && formNow() !== opened ? 'unsaved' : undefined));
 
   $effect(() => {
     const key = open ? `${course.courseId}:${exam?.id ?? 'new'}` : '';
@@ -60,6 +74,7 @@
       maxScoreText = exam ? String(exam.maxScore) : '100';
       description = exam?.description ?? '';
       errors = {};
+      opened = formNow();
     });
   });
 
@@ -132,6 +147,8 @@
   <Dialog.Content
     showCloseButton={false}
     data-testid="course-exam-dialog"
+    onEscapeKeydown={(event: KeyboardEvent) => guard.intercept(event, close)}
+    onInteractOutside={(event: Event) => guard.intercept(event, close)}
     class={compact
       ? 'top-0 left-0 flex h-dvh max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ring-0 sm:max-w-none'
       : 'flex max-h-[min(40rem,calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard)))] flex-col gap-0 p-0 sm:max-w-md'}
@@ -141,13 +158,13 @@
       <Dialog.Title class="min-w-0 flex-1 text-base font-semibold">
         {editing ? m.course_exams_edit() : m.course_exams_new()}
       </Dialog.Title>
-      <Dialog.Close>
-        {#snippet child({ props }: { props: Record<string, unknown> })}
-          <IconButton {...props} label={m.ui_close()} data-testid="close-exam-dialog">
-            <XIcon />
-          </IconButton>
-        {/snippet}
-      </Dialog.Close>
+      <IconButton
+        label={m.ui_close()}
+        data-testid="close-exam-dialog"
+        onclick={() => guard.close(close)}
+      >
+        <XIcon />
+      </IconButton>
     </Dialog.Header>
 
     <form novalidate class="flex min-h-0 flex-1 flex-col" onsubmit={(e) => void submit(e)}>
@@ -259,3 +276,5 @@
     </form>
   </Dialog.Content>
 </Dialog.Root>
+
+<CloseGuardDialog {guard} />

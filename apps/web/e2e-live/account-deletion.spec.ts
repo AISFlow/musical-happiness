@@ -61,7 +61,7 @@ async function askOnPage(page: Page, who: Person): Promise<void> {
 /** Signs in on the sign-in page to an account that waits: the page shows that, and no board. */
 async function signInToWaiting(page: Page, who: Person): Promise<void> {
   const form = page.getByTestId('sign-in-form');
-  await form.getByLabel(/user name or email/i).fill(who.username);
+  await form.getByLabel(/username or email/i).fill(who.username);
   await form.getByLabel(/^password$/i).fill(who.password);
   await form.getByRole('button', { name: /^sign in$/i }).click();
   await expect(page.getByTestId('account-leaving')).toBeVisible();

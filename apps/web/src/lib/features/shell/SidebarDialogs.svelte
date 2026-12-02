@@ -55,6 +55,8 @@
 
   const askedKind = $derived(asked?.kind === 'container' ? asked.container.kind : undefined);
   const titleOf = shownTitle;
+  /** How long what is deleted stays in the trash, which the questions say. */
+  const days = $derived(workspace.trashRetentionDays);
 </script>
 
 {#if access}
@@ -111,12 +113,12 @@
     ? m['SidebarCategories.CategoryMenu.DeleteModal.Body']({ categoryName: asked.category.name })
     : asked?.kind === 'container'
       ? askedKind === 'wiki'
-        ? m.shell_delete_wiki_info({ title: titleOf(asked.container) })
+        ? m.shell_delete_wiki_info({ title: titleOf(asked.container), days })
         : askedKind === 'diary'
-          ? m.shell_delete_diary_info({ title: titleOf(asked.container) })
+          ? m.shell_delete_diary_info({ title: titleOf(asked.container), days })
           : askedKind === 'course'
-            ? m.shell_delete_course_info({ title: titleOf(asked.container) })
-            : m['DeleteBoardDialog.confirm-info']({ boardTitle: titleOf(asked.container) })
+            ? m.shell_delete_course_info({ title: titleOf(asked.container), days })
+            : m['DeleteBoardDialog.confirm-info']({ boardTitle: titleOf(asked.container), days })
       : undefined}
   confirmLabel={asked?.kind === 'category'
     ? m.shared_delete()

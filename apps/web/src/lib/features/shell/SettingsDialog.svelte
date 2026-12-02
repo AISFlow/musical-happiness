@@ -1,7 +1,13 @@
 <!--
-  The reader's settings. Every change is saved at once
+  The reader's settings. Every choice is saved at once
   (`workspace.changeSettings`): it shows immediately and goes back, with a
-  line telling so, if the server refuses it.
+  line telling so, if the server refuses it. The name is the exception: it is
+  saved with its own button, and the description at the head says which is which.
+
+  Closed by `Esc`, a press outside or its button while the name has edits not
+  saved, or while a token or a calendar feed's address made here is shown and
+  not copied, it asks first (`close-guard.svelte.ts`). The back button closes
+  it without asking: the step back has been taken by then.
 
   In groups: the screen, dates and language, notifications, data, and the
   account and its security.
@@ -33,6 +39,8 @@
   import XIcon from '@lucide/svelte/icons/x';
   import type { Snippet } from 'svelte';
 
+  import CloseGuardDialog from '$lib/components/close-guard/CloseGuardDialog.svelte';
+  import { provideCloseGuard } from '$lib/components/close-guard/close-guard.svelte.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { codeLines } from '$lib/editor/code-lines.svelte.ts';
@@ -143,6 +151,12 @@
   );
 
   const workspaceName = $derived(nameOfWorkspace(workspace.info, m.shell_workspace_unnamed));
+  const guard = provideCloseGuard();
+
+  function close(): void {
+    open = false;
+    resetImportSession();
+  }
 
   const uid = $props.id();
   /**
@@ -237,6 +251,8 @@
     data-testid="settings-dialog"
     data-frame={compact ? 'full' : 'dialog'}
     showCloseButton={false}
+    onEscapeKeydown={(event: KeyboardEvent) => guard.intercept(event, close)}
+    onInteractOutside={(event: Event) => guard.intercept(event, close)}
     class={[
       'flex flex-col gap-0 p-0',
       compact
@@ -251,13 +267,13 @@
           {m.shell_settings_description()}
         </Dialog.Description>
       </div>
-      <Dialog.Close>
-        {#snippet child({ props }: { props: Record<string, unknown> })}
-          <IconButton {...props} label={m.ui_close()} data-testid="close-settings">
-            <XIcon />
-          </IconButton>
-        {/snippet}
-      </Dialog.Close>
+      <IconButton
+        label={m.ui_close()}
+        data-testid="close-settings"
+        onclick={() => guard.close(close)}
+      >
+        <XIcon />
+      </IconButton>
     </Dialog.Header>
 
     <div class="grid min-h-0 flex-1 content-start gap-6 overflow-y-auto overscroll-contain p-4">
@@ -457,3 +473,5 @@
     </div>
   </Dialog.Content>
 </Dialog.Root>
+
+<CloseGuardDialog {guard} />

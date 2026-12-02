@@ -39,6 +39,7 @@
 
   import { BoardSearch } from './board-search.svelte.ts';
   import type { SidebarAsked } from './sidebar-actions.ts';
+  import { PeopleOpener, peopleOpener } from './people-opener.svelte.ts';
   import SidebarDialogs from './SidebarDialogs.svelte';
   import type { FavoritePlaces } from './favorite-places.ts';
   import SidebarList from './SidebarList.svelte';
@@ -155,7 +156,8 @@
   }
 
   const access = $derived(peopleOf(workspace));
-  let peopleOpen = $state(false);
+  /** The shell's, which other parts open too; one of its own on a sidebar alone. */
+  const people = peopleOpener() ?? new PeopleOpener();
   let trashOpen = $state(false);
   let trash = $state.raw<Trash | undefined>(undefined);
 
@@ -353,7 +355,7 @@
       aria-haspopup="dialog"
       class="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-sidebar-accent roomy:min-h-touch"
       onclick={() => {
-        peopleOpen = true;
+        people.open = true;
       }}
     >
       <UsersIcon class="size-5 shrink-0 p-0.5" aria-hidden="true" />
@@ -410,7 +412,7 @@
 <SidebarDialogs
   {workspace}
   {access}
-  bind:peopleOpen
+  bind:peopleOpen={people.open}
   {trash}
   bind:trashOpen
   {naming}

@@ -56,7 +56,7 @@ test('a registration that is refused says what is wrong beside each field, and m
   await page.getByRole('button', { name: 'New here? Create an account' }).click();
   const form = page.getByTestId('register-form');
   const organization = form.getByTestId('register-organization-name');
-  const name = form.getByLabel(/^user name$/i);
+  const name = form.getByLabel(/^username \(for sign-in\)$/i);
   const email = form.getByLabel(/email/i);
   const password = form.getByLabel(/^password$/i);
   const confirmPassword = form.getByLabel(/^confirm password$/i);
@@ -125,7 +125,7 @@ test('somebody starts an organization, and a second person comes in by its link 
   await page.getByRole('button', { name: 'New here? Create an account' }).click();
   const form = page.getByTestId('register-form');
   await form.getByTestId('register-organization-name').fill(ORG_NAME);
-  await form.getByLabel(/^user name$/i).fill(ADMIN.username);
+  await form.getByLabel(/^username \(for sign-in\)$/i).fill(ADMIN.username);
   await form.getByLabel(/email/i).fill(ADMIN.email);
   await form.getByLabel(/^password$/i).fill(ADMIN.password);
   await form.getByLabel(/^confirm password$/i).fill(ADMIN.password);
@@ -177,7 +177,12 @@ test('somebody starts an organization, and a second person comes in by its link 
   await expect(field).toHaveValue(/\/invite\/[\w-]{43}$/);
   const address = await field.inputValue();
   await look(page, 'the people of the workspace, with a link');
+  // The link was neither copied nor mailed: closing is asked about, as it is not shown again.
   await page.keyboard.press('Escape');
+  const asked = page.getByRole('alertdialog');
+  await expect(asked).toContainText('This is shown only once');
+  await asked.getByRole('button', { name: 'Close anyway' }).click();
+  await expect(people).toBeHidden();
   const api = await signedIn(base, ADMIN);
 
   // A second person, in a browser of their own, in Korean.
@@ -194,7 +199,7 @@ test('somebody starts an organization, and a second person comes in by its link 
     await koreanPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
   ).toBe(true);
   await koreanPage.setViewportSize({ width: 1280, height: 720 });
-  await account.getByLabel('사용자 이름').fill(second.username);
+  await account.getByLabel('아이디 (로그인용)').fill(second.username);
   await account.getByLabel('이메일 주소').fill(second.email);
   await account.getByLabel('비밀번호', { exact: true }).fill(second.password);
   await account.getByLabel('비밀번호 확인').fill(second.password);
