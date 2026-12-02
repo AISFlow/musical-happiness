@@ -154,6 +154,7 @@ export class SharedBackend implements Backend {
     deletedPages: nothing,
     createWiki: refused,
     createPage: refused,
+    importDocumentPage: refused,
     patchPage: refused,
     deletePage: refused,
     restorePage: refused,

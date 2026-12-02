@@ -42,6 +42,8 @@ pub enum ErrorKind {
     PayloadTooLarge,
     /// The range the request asks for is not in what it asks for: 416.
     RangeNotSatisfiable,
+    /// The request is well-formed, but the uploaded entity cannot be processed: 422.
+    UnprocessableEntity,
     /// Too many attempts; try again later: 429.
     RateLimited,
     /// The server's own fault: 500. The cause is logged and not sent to the client.
@@ -63,6 +65,7 @@ impl ErrorKind {
             Self::PreconditionFailed => 412,
             Self::PayloadTooLarge => 413,
             Self::RangeNotSatisfiable => 416,
+            Self::UnprocessableEntity => 422,
             Self::RateLimited => 429,
             Self::Internal => 500,
             Self::ServiceUnavailable => 503,
@@ -70,7 +73,7 @@ impl ErrorKind {
     }
 
     /// Every kind, in the order of the statuses.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::BadRequest,
         Self::Unauthorized,
         Self::Forbidden,
@@ -80,6 +83,7 @@ impl ErrorKind {
         Self::PreconditionFailed,
         Self::PayloadTooLarge,
         Self::RangeNotSatisfiable,
+        Self::UnprocessableEntity,
         Self::RateLimited,
         Self::Internal,
         Self::ServiceUnavailable,
@@ -104,6 +108,7 @@ impl ErrorKind {
             Self::PreconditionFailed => "precondition-failed",
             Self::PayloadTooLarge => "payload-too-large",
             Self::RangeNotSatisfiable => "range-not-satisfiable",
+            Self::UnprocessableEntity => "unprocessable-entity",
             Self::RateLimited => "rate-limited",
             Self::Internal => "internal",
             Self::ServiceUnavailable => "service-unavailable",
@@ -122,6 +127,7 @@ impl ErrorKind {
             Self::PreconditionFailed => "Precondition failed",
             Self::PayloadTooLarge => "Payload too large",
             Self::RangeNotSatisfiable => "Range not satisfiable",
+            Self::UnprocessableEntity => "Unprocessable entity",
             Self::RateLimited => "Too many requests",
             Self::Internal => "Internal server error",
             Self::ServiceUnavailable => "Service unavailable",
@@ -420,6 +426,11 @@ impl AppError {
     /// A 416 error with the given message.
     pub fn range_not_satisfiable(message: impl std::fmt::Display) -> Self {
         Self::new(ErrorKind::RangeNotSatisfiable, message)
+    }
+
+    /// A 422 error with the given message.
+    pub fn unprocessable_entity(message: impl std::fmt::Display) -> Self {
+        Self::new(ErrorKind::UnprocessableEntity, message)
     }
 
     /// A 413 error that names the limit, in bytes, that the request body exceeds.

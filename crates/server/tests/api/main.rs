@@ -256,6 +256,7 @@ mod websocket_organizations;
 mod websocket_quiet;
 mod wiki_archives;
 mod wiki_copies;
+mod wiki_document_import;
 mod wiki_isolation;
 mod wiki_kinds;
 mod wiki_open;

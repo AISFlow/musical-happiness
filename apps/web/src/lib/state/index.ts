@@ -148,7 +148,14 @@ export { CommentThreadStore } from './comment-thread.svelte.ts';
 export type { CommentThreadStore as PageComments } from './comment-thread.svelte.ts';
 export { WikiStore, type PageLooks, type WikiLooks } from './wiki.svelte.ts';
 export { createWiki } from './wiki-parts.ts';
-export type { PageDraft, PageMove, WikiDraft, WikiPage, WikiPageDetail } from './wiki-types.ts';
+export type {
+  ImportPageOptions,
+  PageDraft,
+  PageMove,
+  WikiDraft,
+  WikiPage,
+  WikiPageDetail,
+} from './wiki-types.ts';
 export { CourseStore, type CourseLooks, type CourseStoreTab } from './course.svelte.ts';
 export { CourseMeetingsState, type CourseEventWriteResult } from './course-meetings.svelte.ts';
 export { CourseScheduleState, type ScheduleWriteResult } from './course-schedule.svelte.ts';

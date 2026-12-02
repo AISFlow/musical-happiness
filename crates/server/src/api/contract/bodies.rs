@@ -303,3 +303,21 @@ pub(crate) struct FileForm {
     #[schema(value_type = String, format = Binary)]
     file: Vec<u8>,
 }
+
+/// A multipart form uploading a `.hwp`, `.hwpx`, or `.docx` document to import as a wiki
+/// page.
+#[derive(Debug, ToSchema)]
+#[schema(rename_all = "camelCase")]
+pub(crate) struct ImportPageForm {
+    /// The `.hwp`, `.hwpx`, or `.docx` document file (with a file name).
+    #[schema(value_type = String, format = Binary)]
+    file: Vec<u8>,
+    /// Optional identifier of the parent page in the same wiki; left out or empty for the
+    /// top of the wiki.
+    #[schema(nullable = false)]
+    parent_id: Option<String>,
+    /// Optional explicit page title; left out or blank to derive from the uploaded file
+    /// name without its extension.
+    #[schema(nullable = false)]
+    title: Option<String>,
+}

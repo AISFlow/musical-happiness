@@ -10,15 +10,24 @@
 mod capture;
 mod cfb;
 mod doc;
+mod document;
+mod docx_structured;
 mod hwp;
+mod hwp_structured;
+mod hwpx_structured;
 mod normalize;
 mod xml;
+mod xml_strict;
 mod zip_docs;
 
 use cfb::{CFB_SIGNATURE, Cfb};
 use normalize::TextCollector;
 
 pub(crate) use capture::CaptureReader;
+pub use document::{
+    DocBlock, DocTableCell, DocTableData, DocTableRow, DocumentFormat, ExtractDocumentError,
+    ExtractedDocument, extract_document,
+};
 pub use normalize::MAX_EXTRACTED_BYTES;
 
 /// Cumulative decompressed/stream-read byte budget per file (32 MiB).
@@ -98,6 +107,8 @@ pub async fn extract_file_text_async(bytes: Vec<u8>) -> String {
     }
 }
 
+#[cfg(test)]
+mod document_tests;
 #[cfg(any(test, feature = "test-util"))]
 pub mod fixtures;
 #[cfg(test)]
