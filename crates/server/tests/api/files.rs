@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use crate::common::TEST_WS;
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TestServer};
 
+mod serving;
+
 /// Uploads `data` under `filename` to a board of the test workspace as the given client.
 pub(crate) async fn upload(
     client: &Client,

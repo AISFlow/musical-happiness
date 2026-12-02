@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -22,6 +23,8 @@ const BUCKET: &str = "fvoci-fake-bucket";
 pub(crate) struct S3Counts {
     pub(crate) heads: usize,
     pub(crate) gets: usize,
+    /// Bytes of objects sent in answer to the counted `GET`s.
+    pub(crate) get_bytes: usize,
     pub(crate) puts: usize,
     pub(crate) deletes: usize,
     pub(crate) ready_puts: usize,
@@ -37,8 +40,10 @@ struct Inner {
     uploads: Mutex<HashMap<String, PendingUpload>>,
     next_upload: AtomicUsize,
     failing: AtomicBool,
+    stalled: AtomicBool,
     heads: AtomicUsize,
     gets: AtomicUsize,
+    get_bytes: AtomicUsize,
     puts: AtomicUsize,
     deletes: AtomicUsize,
     ready_puts: AtomicUsize,
@@ -59,6 +64,8 @@ impl FakeS3 {
         let app = Router::new()
             .route("/{bucket}", any(handle_bucket))
             .route("/{bucket}/{*key}", any(handle_object))
+            // A part may be as large as the server's `upload_part_bytes`.
+            .layer(axum::extract::DefaultBodyLimit::disable())
             .with_state(Arc::clone(&inner));
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -92,6 +99,7 @@ impl FakeS3 {
         S3Counts {
             heads: self.inner.heads.load(Ordering::SeqCst),
             gets: self.inner.gets.load(Ordering::SeqCst),
+            get_bytes: self.inner.get_bytes.load(Ordering::SeqCst),
             puts: self.inner.puts.load(Ordering::SeqCst),
             deletes: self.inner.deletes.load(Ordering::SeqCst),
             ready_puts: self.inner.ready_puts.load(Ordering::SeqCst),
@@ -106,9 +114,34 @@ impl FakeS3 {
         self.inner.failing.store(true, Ordering::SeqCst);
     }
 
-    /// Restores normal S3 request handling after [`Self::fail_requests`].
+    /// Restores normal S3 request handling after [`Self::fail_requests`] and
+    /// [`Self::stall_requests`]: the requests held by a stall are answered.
     pub(crate) fn recover_requests(&self) {
         self.inner.failing.store(false, Ordering::SeqCst);
+        self.inner.stalled.store(false, Ordering::SeqCst);
+    }
+
+    /// Holds every S3 request without an answer, as a bucket that stops answering
+    /// does, until [`Self::recover_requests`].
+    pub(crate) fn stall_requests(&self) {
+        self.inner.stalled.store(true, Ordering::SeqCst);
+    }
+
+    /// Replaces the bytes of the object at `key` (after the bucket), as a write past
+    /// the server would.
+    pub(crate) fn put_object(&self, key: &str, bytes: Vec<u8>) {
+        self.inner
+            .objects
+            .lock()
+            .expect("objects lock")
+            .insert(key.to_owned(), bytes);
+    }
+}
+
+/// Waits while requests are held ([`FakeS3::stall_requests`]).
+async fn wait_while_stalled(inner: &Inner) {
+    while inner.stalled.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -136,19 +169,42 @@ fn not_found() -> Response {
         .into_response()
 }
 
-fn parse_range_header(header: &str, total: usize) -> Option<(usize, usize)> {
-    let spec = header.strip_prefix("bytes=")?;
-    let (start_s, end_s) = spec.split_once('-')?;
-    let start: usize = start_s.parse().ok()?;
+/// What a `Range` header asks of an object of `total` bytes.
+enum AskedRange {
+    /// The bytes from the first to the last, both in.
+    Bytes(usize, usize),
+    /// A range that begins past the object: S3 answers `416`.
+    NotSatisfiable,
+    /// No range S3 reads: the whole object is sent.
+    Whole,
+}
+
+fn parse_range_header(header: &str, total: usize) -> AskedRange {
+    let Some((start_s, end_s)) = header
+        .strip_prefix("bytes=")
+        .and_then(|spec| spec.split_once('-'))
+    else {
+        return AskedRange::Whole;
+    };
+    let Ok(start) = start_s.parse::<usize>() else {
+        return AskedRange::Whole;
+    };
     if start >= total {
-        return None;
+        return AskedRange::NotSatisfiable;
     }
     let end = if end_s.is_empty() {
         total - 1
     } else {
-        end_s.parse::<usize>().ok()?.min(total - 1)
+        match end_s.parse::<usize>() {
+            Ok(end) => end.min(total - 1),
+            Err(_) => return AskedRange::Whole,
+        }
     };
-    (end >= start).then_some((start, end))
+    if end >= start {
+        AskedRange::Bytes(start, end)
+    } else {
+        AskedRange::Whole
+    }
 }
 
 fn is_ready_key(key: &str) -> bool {
@@ -165,6 +221,7 @@ async fn handle_bucket(
     if bucket != BUCKET {
         return not_found();
     }
+    wait_while_stalled(&inner).await;
     if inner.failing.load(Ordering::SeqCst) {
         return access_denied();
     }
@@ -214,10 +271,12 @@ async fn handle_object(
     if bucket != BUCKET {
         return not_found();
     }
+    if is_ready_key(&key) && method == axum::http::Method::PUT {
+        // Counted when asked, also when held or refused.
+        inner.ready_puts.fetch_add(1, Ordering::SeqCst);
+    }
+    wait_while_stalled(&inner).await;
     if inner.failing.load(Ordering::SeqCst) {
-        if is_ready_key(&key) && method == axum::http::Method::PUT {
-            inner.ready_puts.fetch_add(1, Ordering::SeqCst);
-        }
         return access_denied();
     }
     match method {
@@ -307,9 +366,7 @@ fn handle_put(
         )
             .into_response();
     }
-    if is_ready_key(&key) {
-        inner.ready_puts.fetch_add(1, Ordering::SeqCst);
-    } else {
+    if !is_ready_key(&key) {
         inner.puts.fetch_add(1, Ordering::SeqCst);
     }
     inner
@@ -357,10 +414,32 @@ fn handle_get(inner: &Inner, key: &str, headers: &HeaderMap) -> Response {
     let Some(data) = objects.get(key) else {
         return not_found();
     };
-    if let Some(range) = headers.get(RANGE).and_then(|v| v.to_str().ok())
-        && let Some((start, end)) = parse_range_header(range, data.len())
-    {
+    let asked = headers
+        .get(RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map_or(AskedRange::Whole, |range| {
+            parse_range_header(range, data.len())
+        });
+    if let AskedRange::NotSatisfiable = asked {
+        return (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            [
+                (CONTENT_TYPE, HeaderValue::from_static("application/xml")),
+                (
+                    CONTENT_RANGE,
+                    HeaderValue::from_str(&format!("bytes */{}", data.len())).expect("range"),
+                ),
+            ],
+            "<Error><Code>InvalidRange</Code><Message>The requested range is not satisfiable</Message></Error>",
+        )
+            .into_response();
+    }
+    let counted = !is_ready_key(key);
+    if let AskedRange::Bytes(start, end) = asked {
         let slice = data[start..=end].to_vec();
+        if counted {
+            inner.get_bytes.fetch_add(slice.len(), Ordering::SeqCst);
+        }
         let content_range = format!("bytes {start}-{end}/{}", data.len());
         return (
             StatusCode::PARTIAL_CONTENT,
@@ -382,6 +461,9 @@ fn handle_get(inner: &Inner, key: &str, headers: &HeaderMap) -> Response {
             slice,
         )
             .into_response();
+    }
+    if counted {
+        inner.get_bytes.fetch_add(data.len(), Ordering::SeqCst);
     }
     (
         StatusCode::OK,

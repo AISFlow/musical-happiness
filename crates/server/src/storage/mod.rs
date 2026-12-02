@@ -14,7 +14,9 @@ mod local;
 mod measure;
 mod s3;
 
+use std::fmt;
 use std::ops::Range;
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::stream::BoxStream;
@@ -51,13 +53,22 @@ pub enum StorageError {
 }
 
 /// Whether `error` represents a real storage or transport failure rather than an expected
-/// missing object or invalid path.
+/// missing object or invalid path: a missing object as the object store reports it
+/// (`NoSuchKey`, or `NoSuchUpload` for an upload in parts that is gone) is no failure of
+/// the storage either.
 pub(super) fn is_storage_failure(error: &StorageError) -> bool {
     !matches!(
         error,
-        StorageError::NotFound(_) | StorageError::InvalidPath(_)
+        StorageError::NotFound(_)
+            | StorageError::InvalidPath(_)
+            | StorageError::ObjectStore(object_store::Error::NotFound { .. })
     )
 }
+
+/// How long a request of the object store may go unanswered before the readiness check
+/// probes the bucket again rather than keep a passing answer: twice the two seconds a
+/// readiness check may take.
+pub(crate) const UNANSWERED_FOR: Duration = Duration::from_secs(4);
 
 /// The path the readiness check writes a file at, reads it back from and removes it
 /// from. Nothing else stores a file at it: no stored path begins with a dot.
@@ -68,6 +79,25 @@ const READY_BYTES: &[u8] = b"fvoci readiness check";
 
 /// The bytes of a stored file, as a stream of chunks.
 pub type FileStream = BoxStream<'static, Result<Bytes, StorageError>>;
+
+/// A stored file opened for reading ([`FileBackend::open`]): the bytes asked for, and
+/// the length of the whole file as the backend found it in opening it, with no request
+/// of its own.
+pub struct OpenedFile {
+    /// The bytes of the range asked for, or of the whole file.
+    pub stream: FileStream,
+    /// The length in bytes of the whole stored file, whatever range is read.
+    pub size: u64,
+}
+
+impl fmt::Debug for OpenedFile {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OpenedFile")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
 
 /// A stored file as a listing of the storage finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -319,22 +349,39 @@ impl FileBackend {
         path: &str,
         range: Option<Range<u64>>,
     ) -> Result<FileStream, StorageError> {
+        Ok(self.open(path, range).await?.stream)
+    }
+
+    /// [`FileBackend::read`], with the length of the whole file as the backend found it
+    /// in opening it: the object store's answer to the one `GET`, the file's metadata on
+    /// the disk. A caller that knows the length a record gives tells by it that the
+    /// bytes are not the record's.
+    ///
+    /// # Errors
+    ///
+    /// As [`FileBackend::read`].
+    pub async fn open(
+        &self,
+        path: &str,
+        range: Option<Range<u64>>,
+    ) -> Result<OpenedFile, StorageError> {
         let result = self
             .measure(FilesOperation::Get, async {
                 match self {
-                    Self::Local(files) => files.read(path, range).await,
-                    Self::S3(files) => files.read(path, range).await,
+                    Self::Local(files) => files.open(path, range).await,
+                    Self::S3(files) => files.open(path, range).await,
                     #[cfg(feature = "test-util")]
-                    Self::Faulty(inner, _, _) => Box::pin(inner.read(path, range)).await,
+                    Self::Faulty(inner, _, _) => Box::pin(inner.open(path, range)).await,
                 }
             })
             .await;
         self.observe_s3_result(&result);
-        let stream = result?;
-        Ok(match self.metrics() {
+        let OpenedFile { stream, size } = result?;
+        let stream = match self.metrics() {
             Some((metrics, backend)) => measure::counting_failures(stream, metrics, backend),
             None => stream,
-        })
+        };
+        Ok(OpenedFile { stream, size })
     }
 
     /// Copies the file at `from` to `to`, replacing any existing file.
@@ -478,6 +525,22 @@ mod tests {
         assert!(
             is_storage_failure(&StorageError::Io(std::io::Error::other("io"))),
             "I/O error is a storage failure"
+        );
+        let missing = object_store::Error::NotFound {
+            path: "a/b".to_owned(),
+            source: "NoSuchUpload".into(),
+        };
+        assert!(
+            !is_storage_failure(&StorageError::ObjectStore(missing)),
+            "a missing object or upload as the object store says it is no storage failure"
+        );
+        let denied = object_store::Error::PermissionDenied {
+            path: "a/b".to_owned(),
+            source: "AccessDenied".into(),
+        };
+        assert!(
+            is_storage_failure(&StorageError::ObjectStore(denied)),
+            "a refusal of the object store is a storage failure"
         );
     }
 }

@@ -423,14 +423,14 @@ fn xml_flushes_long_cdata_bracket_runs_and_rejects_unterminated_entity_at_eof() 
     let mut out = TextCollector::new();
     let mut handler = EmitAllXml;
     parse_xml(&b"hello &amp"[..], &mut budget, &mut handler, &mut out);
-    assert_eq!(out.finish(), "hello");
+    assert_eq!(out.finish().text, "hello");
 }
 
 #[test]
 fn normalize_converts_unicode_nel_whitespace_to_space() {
     let mut out = TextCollector::new();
     out.push_str("A\u{0085}B\u{0007}C");
-    assert_eq!(out.finish(), "A BC");
+    assert_eq!(out.finish().text, "A BC");
 }
 
 #[test]
@@ -463,9 +463,11 @@ fn text_collector_normalizes_nfd_korean_to_nfc_within_limit() {
     let mut out = TextCollector::new();
     out.push_str(nfd);
     let finished = out.finish();
-    assert_eq!(finished, "회의록 초안", "NFD text composes to NFC");
+    assert_eq!(finished.text, "회의록 초안", "NFD text composes to NFC");
+    assert!(!finished.truncated, "nothing left out");
     assert!(
         !finished
+            .text
             .chars()
             .any(|ch| ('\u{1100}'..='\u{11FF}').contains(&ch)),
         "no Hangul Jamo remain: {finished:?}"
@@ -474,36 +476,112 @@ fn text_collector_normalizes_nfd_korean_to_nfc_within_limit() {
     let mut tiny = TextCollector::with_limit(6);
     tiny.push_str("가나다");
     let bounded = tiny.finish();
-    assert!(bounded.len() <= 6, "limit respected: {}", bounded.len());
+    assert_eq!(bounded.text, "가나", "limit respected");
+    assert!(bounded.truncated, "the third syllable was left out");
+}
+
+/// The limit is of the NFC text: 20,000 decomposed syllables are 180,000 bytes as
+/// pushed but 60,000 once composed, well within [`MAX_EXTRACTED_BYTES`].
+#[test]
+fn text_collector_budgets_decomposed_hangul_by_its_composed_bytes() {
+    let syllable_nfd = "\u{1100}\u{1161}\u{11A8}";
+    let pushed = syllable_nfd.repeat(20_000);
+    assert!(pushed.len() > MAX_EXTRACTED_BYTES, "{} bytes", pushed.len());
+    let mut out = TextCollector::new();
+    out.push_str(&pushed);
+    assert!(!out.is_full(), "room is left once the jamo compose");
+    let finished = out.finish();
+    assert_eq!(finished.text, "각".repeat(20_000), "every syllable is kept");
+    assert_eq!(finished.text.len(), 60_000);
+    assert!(!finished.truncated, "nothing was left out");
+
+    // Past the limit even when composed: cut at the limit and said so.
+    let mut over = TextCollector::new();
+    over.push_str(&syllable_nfd.repeat(50_000));
+    assert!(over.is_full(), "150,000 composed bytes do not fit");
+    let finished = over.finish();
+    assert!(finished.truncated, "the end was left out");
+    assert!(finished.text.len() <= MAX_EXTRACTED_BYTES);
+    assert!(
+        finished.text.len() > MAX_EXTRACTED_BYTES - 3,
+        "filled to the limit"
+    );
+    assert!(finished.text.chars().all(|ch| ch == '각'), "all composed");
+
+    // A syllable the limit falls inside of composes onto its first jamo, across pushes.
+    let mut split = TextCollector::with_limit(3);
+    split.push_str("\u{1100}");
+    split.push_str("\u{1161}");
+    split.push_char('\u{11A8}');
+    assert!(
+        !split.is_full(),
+        "the jamo composed into the room of one syllable"
+    );
+    split.push_char('\u{1100}');
+    assert!(split.is_full(), "a new syllable has no room");
+    let finished = split.finish();
+    assert_eq!((finished.text.as_str(), finished.truncated), ("각", true));
+}
+
+/// NFC makes U+0958 (a composition exclusion) longer: three bytes as pushed, six once
+/// normalized. A text within the limit as pushed but not in NFC is cut, and says so.
+#[test]
+fn text_collector_reports_truncation_when_nfc_expands_past_the_limit() {
+    let mut out = TextCollector::with_limit(9);
+    out.push_str("\u{0958}\u{0958}\u{0958}");
+    assert!(!out.is_full(), "nine bytes as pushed fit");
+    let finished = out.finish();
+    assert!(
+        finished.truncated,
+        "NFC expansion past the limit is a truncation"
+    );
+    assert!(finished.text.len() <= 9, "{} bytes", finished.text.len());
+    assert_eq!(
+        finished.text, "\u{0915}\u{093C}\u{0915}",
+        "cut on a character boundary"
+    );
+
+    let raw = "\u{0958}".repeat(MAX_EXTRACTED_BYTES / 3);
+    let docx = build_simple_docx(&[&raw]);
+    let extracted = super::extract_file_text_with_status(&docx);
+    assert!(extracted.truncated, "{extracted:?}");
+    assert!(extracted.text.len() <= MAX_EXTRACTED_BYTES);
+    assert!(
+        extracted.text.len() > MAX_EXTRACTED_BYTES - 3,
+        "{extracted:?}"
+    );
 }
 
 #[test]
-fn extractable_extension_filter_accepts_documents_and_skips_binary_media() {
+fn extraction_class_reads_documents_skips_media_and_sniffs_the_rest() {
+    use super::{ExtractionClass, extraction_class};
     for ext in [
+        ".docx", ".DOCX", ".docm", ".dotx", ".dotm", ".hwpx", ".HWPX", ".hwp", ".hwt", ".doc",
+        ".dot",
+    ] {
+        assert_eq!(extraction_class(ext), ExtractionClass::Document, "{ext}");
+    }
+    for ext in [
+        ".mp4", ".MOV", ".avi", ".mkv", ".webm", ".mp3", ".wav", ".flac", ".m4a", ".png", ".jpg",
+        ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".heic", ".heif", ".svg", ".zip",
+        ".tar", ".gz", ".bz2", ".xz", ".7z", ".rar", ".dmg", ".pkg", ".exe", ".msi", ".iso",
+        ".wasm", ".woff", ".woff2", ".ttf", ".otf", ".xlsx", ".pptx",
+    ] {
+        assert_eq!(extraction_class(ext), ExtractionClass::NoText, "{ext}");
+    }
+    for ext in [
+        "",
         ".pdf",
-        ".docx",
-        ".DOCX",
-        ".xlsx",
-        ".pptx",
-        ".hwp",
-        ".HWPX",
-        ".doc",
         ".txt",
         ".md",
         ".markdown",
         ".csv",
         ".tsv",
         ".json",
+        ".bak",
+        ".bin",
+        ".unknown",
     ] {
-        assert!(
-            super::may_have_extractable_extension(ext),
-            "{ext} should be extractable"
-        );
-    }
-    for ext in ["", ".mp4", ".mov", ".png", ".jpg", ".zip", ".dmg", ".bin"] {
-        assert!(
-            !super::may_have_extractable_extension(ext),
-            "{ext} should not be in extractable extension set"
-        );
+        assert_eq!(extraction_class(ext), ExtractionClass::Sniffed, "{ext:?}");
     }
 }

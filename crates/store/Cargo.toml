@@ -21,6 +21,9 @@ thiserror.workspace = true
 # The queue of writers to an SQLite database.
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
+# A word searched for in both of the forms Hangul is stored in (NFC, and macOS NFD).
+# License: MIT OR Apache-2.0.
+unicode-normalization.workspace = true
 
 [features]
 # Test support for this crate's tests and for the tests of crates that use a store.

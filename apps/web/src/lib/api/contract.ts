@@ -1800,12 +1800,13 @@ export interface paths {
          * @description The check that the server is ready: the database reads the table of the sessions,
          *     which every signed-in request reads, and this process holds the lock of the server
          *     in it; and the file storage takes a small file, gives it back and removes it, each
-         *     within two seconds. An answer is kept five seconds (on S3-compatible object storage,
-         *     a passing `.fvoci-ready` round-trip is cached for 15 minutes and invalidated
-         *     immediately if any operational S3 request encounters a storage or transport error);
-         *     a request after that waits for the checks made anew, up to two and a half seconds
-         *     (a probe's timeout of three seconds is enough), and else gets the answer before.
-         *     Neither answer says why a check failed: the log does.
+         *     within two seconds. An answer is kept five seconds. On an S3-compatible object store
+         *     a passing round trip of the small file is kept 15 minutes, until a request of the
+         *     bucket fails (not for an object that is not there) or goes four seconds unanswered;
+         *     an answer that the files fail is kept its five seconds whatever fails meanwhile. A
+         *     request that finds no answer kept waits for the checks made anew two and a half
+         *     seconds at most in all, and else gets the answer before. Neither answer says why a
+         *     check failed: the log does.
          */
         get: operations["ready"];
         put?: never;
@@ -4582,6 +4583,8 @@ export interface paths {
          *     asked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request
          *     whose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before
          *     `Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.
+         *     A `HEAD` is answered from the record without reading the file: the headers of the
+         *     whole file, whatever `Range` it carries.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */

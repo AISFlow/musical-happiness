@@ -24,8 +24,9 @@ use crate::auth::now_millis;
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::file_text::{
-    CaptureReader, CapturedUpload, ExtractedText, MAGIC_PREFIX_LEN, MAX_EXTRACT_INPUT_BYTES,
-    extract_file_text_async_with_status, may_have_extractable_extension, may_have_extractable_text,
+    CaptureReader, CapturedUpload, ExtractedText, ExtractionClass, MAGIC_PREFIX_LEN,
+    MAX_EXTRACT_INPUT_BYTES, extract_file_text_async_with_status, extraction_class,
+    may_have_extractable_text,
 };
 use crate::storage::{FileStream, StorageError};
 
@@ -382,12 +383,12 @@ impl App {
     }
 
     /// Extracts searchable plain text from a stored object at `path` within
-    /// [`MAX_EXTRACT_INPUT_BYTES`].
-    ///
-    /// Non-document extensions (such as `.mp4`, `.png`, `.zip`) return empty immediately
-    /// without touching object storage. Known document extensions skip the 8-byte magic
-    /// peek and issue at most a single full `GET`; only extensionless (`""`) files retain
-    /// the 8-byte magic peek before deciding whether to read the full object.
+    /// [`MAX_EXTRACT_INPUT_BYTES`], reading as little of it as its [`ExtractionClass`]
+    /// allows: nothing of a file without text (`.mp4`, `.png`, `.zip`), one whole read
+    /// of a document (`.docx`, `.hwp`), and of any other file (`.pdf`, `.txt`, no
+    /// extension) the first [`MAGIC_PREFIX_LEN`] bytes, then the whole only if they begin
+    /// a ZIP or OLE2 container. A file too large to read is truncated only if it is a
+    /// document by its extension or its header: a large `.pdf` has nothing left out.
     pub(super) async fn extract_stored_file_text(
         &self,
         path: &str,
@@ -399,19 +400,24 @@ impl App {
         if size < prefix_len {
             return StoredTextExtraction::Completed(ExtractedText::EMPTY);
         }
-        if extension.is_empty() {
-            let Ok(head_stream) = self.files().read(path, Some(0..prefix_len)).await else {
-                return StoredTextExtraction::TransientFailure;
-            };
-            let ReadBounded::Bytes(head) = read_stream_bounded(head_stream, MAGIC_PREFIX_LEN).await
-            else {
-                return StoredTextExtraction::TransientFailure;
-            };
-            if !may_have_extractable_text(&head) {
+        match extraction_class(extension) {
+            ExtractionClass::NoText => {
                 return StoredTextExtraction::Completed(ExtractedText::EMPTY);
             }
-        } else if !may_have_extractable_extension(extension) {
-            return StoredTextExtraction::Completed(ExtractedText::EMPTY);
+            ExtractionClass::Document => {}
+            ExtractionClass::Sniffed => {
+                let Ok(head_stream) = self.files().read(path, Some(0..prefix_len)).await else {
+                    return StoredTextExtraction::TransientFailure;
+                };
+                let ReadBounded::Bytes(head) =
+                    read_stream_bounded(head_stream, MAGIC_PREFIX_LEN).await
+                else {
+                    return StoredTextExtraction::TransientFailure;
+                };
+                if !may_have_extractable_text(&head) {
+                    return StoredTextExtraction::Completed(ExtractedText::EMPTY);
+                }
+            }
         }
         if size > max_bytes {
             return StoredTextExtraction::Completed(ExtractedText {

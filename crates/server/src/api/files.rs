@@ -11,7 +11,7 @@ use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE,
     ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, IF_UNMODIFIED_SINCE, LAST_MODIFIED, RANGE,
 };
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::IntoResponse;
 use futures_util::stream;
 use fvoci_model::{FileRecord, Problem};
@@ -108,6 +108,8 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
 /// asked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request
 /// whose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before
 /// `Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.
+/// A `HEAD` is answered from the record without reading the file: the headers of the
+/// whole file, whatever `Range` it carries.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/containers/{containerId}/files/{fileId}",
@@ -125,10 +127,25 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
 async fn handle_serve_file(
     Delegated(InContainer(ws), ..): Delegated<Read, InContainer>,
     Path((_, container_id, file_id)): Path<(String, String, String)>,
+    method: Method,
     headers: HeaderMap,
 ) -> ApiResult {
     require_file_reader(&ws.app, &ws.caller.user_id, &container_id).await?;
-    serve_container_file(&ws.app, &container_id, &file_id, &headers).await
+    let asked = FileRequest {
+        method: &method,
+        headers: &headers,
+    };
+    serve_container_file(&ws.app, &container_id, &file_id, asked).await
+}
+
+/// What a request for the bytes of a file asks besides the file: its method (a `HEAD`
+/// reads none) and its headers (the conditions and the `Range`).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FileRequest<'a> {
+    /// The method, `GET` or `HEAD`.
+    pub(super) method: &'a Method,
+    /// The headers of the request.
+    pub(super) headers: &'a HeaderMap,
 }
 
 /// Checks that the user may read the files of the board.
@@ -146,7 +163,7 @@ pub(super) async fn serve_container_file(
     app: &App,
     container_id: &str,
     file_id: &str,
-    headers: &HeaderMap,
+    asked: FileRequest<'_>,
 ) -> ApiResult {
     // A file is its board's. Through another board it is as missing as a file that
     // does not exist: the answers must not tell the two apart.
@@ -154,29 +171,22 @@ pub(super) async fn serve_container_file(
         return Err(AppError::not_found(FILE));
     };
     let modified_at = record.updated_at.unwrap_or(record.created_at);
-    serve_stored(
-        app,
-        &record,
-        &record.path,
-        record.size,
-        modified_at,
-        headers,
-    )
-    .await
+    serve_stored(app, &record, &record.path, record.size, modified_at, asked).await
 }
 
 /// Answers with the bytes stored at `path`, as the file `record`: its newest version, or
 /// an older one. Validates the storage path and DB-recorded byte size in memory so
-/// conditional (`304`, `412`) and invalid `Range` (`416`) requests answer without touching
-/// object storage, issuing a single `GET` only when streaming bytes (`200`, `206`).
-/// Returns 404 if the path is invalid, the size is negative, or the object is absent.
+/// `HEAD`, conditional (`304`, `412`) and invalid `Range` (`416`) requests answer without
+/// touching object storage, issuing a single `GET` only when streaming bytes (`200`,
+/// `206`). Returns 404 if the path is invalid, the size is negative, or the object is
+/// absent, and 500 if the object is not as long as the record says.
 pub(super) async fn serve_stored(
     app: &App,
     record: &FileRecord,
     path: &str,
     db_size: i64,
     created_at: i64,
-    headers: &HeaderMap,
+    asked: FileRequest<'_>,
 ) -> ApiResult {
     if !fvoci_model::is_storage_path(path) {
         return Err(AppError::not_found(FILE));
@@ -185,7 +195,7 @@ pub(super) async fn serve_stored(
         return Err(AppError::not_found(FILE));
     };
     let name = DownloadName::of(&record.stored_name, &record.name);
-    serve_content(app, &name, path, size, created_at, "", headers).await
+    serve_content(app, &name, path, size, created_at, "", asked).await
 }
 
 /// What a download is called.
@@ -507,7 +517,7 @@ impl limits::Leftover for &mut Multipart {
 }
 
 /// Serves a file's contents with the download headers, answering a range request and a
-/// conditional one (RFC 9110 §14 and §13).
+/// conditional one (RFC 9110 §14 and §13), and a `HEAD` from `size` alone.
 async fn serve_content(
     app: &App,
     name: &DownloadName<'_>,
@@ -515,8 +525,9 @@ async fn serve_content(
     size: u64,
     created_at: i64,
     mime_type: &str,
-    request_headers: &HeaderMap,
+    asked: FileRequest<'_>,
 ) -> ApiResult {
+    let request_headers = asked.headers;
     let modtime = millis_to_system_time(created_at);
     let etag = strong_etag(path);
     let content_type = content_type_for(mime_type);
@@ -538,18 +549,25 @@ async fn serve_content(
 
     headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
 
+    if *asked.method == Method::HEAD {
+        // The headers of a GET of the whole file, without its bytes (RFC 9110 §9.3.2):
+        // a range is defined for a GET alone (§14.2), so `Range` is not read.
+        headers.insert(CONTENT_LENGTH, header_value(&size.to_string()));
+        return Ok((StatusCode::OK, headers, Body::empty()).into_response());
+    }
+
     let range_header = request_headers
         .get(RANGE)
         .and_then(|value| value.to_str().ok())
         .filter(|_| if_range_allows_range(request_headers, &etag, modtime));
     match range_header.map(|header| parse_range(header, size)) {
         None | Some(RangeResult::Full) => {
-            let stream = read_stored(app, path, None).await?;
+            let stream = read_stored(app, path, None, size).await?;
             headers.insert(CONTENT_LENGTH, header_value(&size.to_string()));
             Ok((StatusCode::OK, headers, Body::from_stream(stream)).into_response())
         }
         Some(RangeResult::Satisfiable { start, end }) => {
-            let stream = read_stored(app, path, Some(start..end + 1)).await?;
+            let stream = read_stored(app, path, Some(start..end + 1), size).await?;
             let length = end - start + 1;
             headers.insert(CONTENT_LENGTH, header_value(&length.to_string()));
             headers.insert(
@@ -575,19 +593,37 @@ async fn serve_content(
     }
 }
 
-/// Opens a stored object stream, mapping missing or invalid paths to 404.
+/// Opens a stored object stream, mapping missing or invalid paths to 404, and refuses
+/// with a 500 an object that is not `size` bytes long, the length its record gives and
+/// the answer's headers promise: its bytes would end before the body does, or go on past
+/// it, and the client would get a cut file.
 async fn read_stored(
     app: &App,
     path: &str,
     range: Option<std::ops::Range<u64>>,
+    size: u64,
 ) -> Result<crate::storage::FileStream, AppError> {
-    app.files()
-        .read(path, range)
+    let opened = app
+        .files()
+        .open(path, range)
         .await
         .map_err(|error| match error {
             StorageError::NotFound(_) | StorageError::InvalidPath(_) => AppError::not_found(FILE),
             other => other.into(),
-        })
+        })?;
+    if opened.size != size {
+        tracing::error!(
+            path,
+            recorded = size,
+            stored = opened.size,
+            "the stored file is not as long as its record says"
+        );
+        return Err(AppError::internal(format_args!(
+            "the stored file at {path} is {} bytes long, its record says {size}",
+            opened.size
+        )));
+    }
+    Ok(opened.stream)
 }
 
 /// The 416 for a `Range` the file cannot be served by.

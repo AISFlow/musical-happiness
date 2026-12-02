@@ -1,6 +1,7 @@
 //! Whether the server is ready to serve: the database reads the table of the sessions,
-//! and the file storage takes, gives back and removes a small file. Asked by the readiness check of the API and by a scrape of the metrics, and
-//! kept for a few seconds, so that neither asks the database every time.
+//! and the file storage takes, gives back and removes a small file. Asked by the
+//! readiness check of the API and by a scrape of the metrics, and kept for a few seconds,
+//! so that neither asks the database every time.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,9 +22,16 @@ const S3_READY_FRESH_FOR: Duration = Duration::from_mins(15);
 /// How long one check may take before it counts as failing.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How long a caller that finds the answer stale waits for the one being made anew,
-/// before it takes the stale one: a little more than a check may take.
+/// How long a caller that finds the answer stale waits in all for the one being made
+/// anew, before it takes the stale one: a little more than a check may take.
 const WAIT_FOR_ANSWER: Duration = Duration::from_millis(2500);
+
+// A request of the object store unanswered for twice a check's time is taken for a
+// failure ([`crate::storage::UNANSWERED_FOR`]): a check of its own would have failed.
+const _: () = assert!(
+    crate::storage::UNANSWERED_FOR.as_millis() == 2 * CHECK_TIMEOUT.as_millis(),
+    "an object store request unanswered for two checks' time counts as a failure"
+);
 
 /// How one check came out. Its words are the whole answer: no cause of a failure
 /// leaves the server, the log has it.
@@ -93,6 +101,35 @@ impl Shared {
     fn last(&self) -> Option<(Instant, Readiness, Option<u64>)> {
         *self.answer.lock().expect("lock poisoned")
     }
+
+    /// The last answer, if it stands for a caller who read the S3 failure epoch `epoch`
+    /// ([`stands`]).
+    fn standing(&self, epoch: Option<u64>) -> Option<Readiness> {
+        self.last()
+            .filter(|&(at, readiness, made_at)| stands(at, readiness, made_at, epoch))
+            .map(|(_, readiness, _)| readiness)
+    }
+
+    /// The last answer, or `stale` if there is none.
+    fn last_or(&self, stale: Readiness) -> Readiness {
+        self.last().map_or(stale, |(_, readiness, _)| readiness)
+    }
+}
+
+/// Whether an answer made at `at`, after the S3 failure epoch read `made_at`, stands
+/// for a caller who read `epoch`: it is younger than [`FRESH_FOR`], and either no S3
+/// request failed since it was begun, or it says already that the files fail (a failure
+/// since makes it no truer, and making it anew at every failure would only load the
+/// database and the bucket while they fail).
+fn stands(at: Instant, readiness: Readiness, made_at: Option<u64>, epoch: Option<u64>) -> bool {
+    at.elapsed() < FRESH_FOR
+        && (readiness.files == ReadinessCheck::Failing || no_failure_since(made_at, epoch))
+}
+
+/// Whether no S3 request failed after the epoch `made_at` was read, as of `epoch`: the
+/// epoch only grows, and one read later may be the larger. Without S3 there is none.
+fn no_failure_since(made_at: Option<u64>, epoch: Option<u64>) -> bool {
+    epoch.is_none_or(|epoch| made_at.is_some_and(|made_at| made_at >= epoch))
 }
 
 impl Default for Kept {
@@ -112,7 +149,7 @@ impl Kept {
         matches!(
             *self.s3_ok.lock().expect("lock poisoned"),
             Some((at, cached_epoch))
-                if cached_epoch == epoch && at.elapsed() < S3_READY_FRESH_FOR
+                if cached_epoch >= epoch && at.elapsed() < S3_READY_FRESH_FOR
         )
     }
 
@@ -126,83 +163,60 @@ impl Kept {
         *self.s3_ok.lock().expect("lock poisoned") = None;
     }
 
-    /// The answer, made by `make` if there is none fresh (or if `s3_epoch` changed due
-    /// to an operational S3 failure). Callers at the same moment share one making of it,
-    /// in a task of its own. The first caller ever waits for it; a caller that finds the
-    /// answer stale waits for the new one too, but not longer than [`WAIT_FOR_ANSWER`],
-    /// after which it gets the stale one.
+    /// The answer, made by `make` if none stands ([`stands`]). Callers at the same
+    /// moment share one making of it, in a task of its own. The first caller ever waits
+    /// for it; a caller that finds no standing answer waits for a new one too, but not
+    /// longer than [`WAIT_FOR_ANSWER`] in all, after which it gets the last one.
     async fn get<F>(&self, s3_epoch: Option<u64>, make: impl FnOnce() -> F) -> Readiness
     where
         F: Future<Output = Readiness> + Send + 'static,
     {
-        match self.shared.last() {
-            Some((at, readiness, epoch)) if at.elapsed() < FRESH_FOR && epoch == s3_epoch => {
-                readiness
-            }
-            Some((_, stale, _)) => {
-                if let Ok(making) = Arc::clone(&self.shared.making).try_lock_owned() {
-                    let shared = Arc::clone(&self.shared);
-                    let checks = make();
-                    tokio::spawn(async move {
-                        let _making = making;
-                        shared.keep(checks.await, s3_epoch);
-                    });
-                    return match tokio::time::timeout(WAIT_FOR_ANSWER, self.shared.making.lock())
-                        .await
-                    {
-                        Ok(_made) => self
-                            .shared
-                            .last()
-                            .map_or(stale, |(_, readiness, _)| readiness),
-                        Err(_) => stale,
-                    };
-                }
-                // Another check is already running; wait for it, and re-run immediately if
-                // its recorded S3 epoch predates an operational S3 error.
-                match tokio::time::timeout(
-                    WAIT_FOR_ANSWER,
-                    Arc::clone(&self.shared.making).lock_owned(),
-                )
-                .await
-                {
-                    Ok(owned) => {
-                        if let Some((at, readiness, epoch)) = self.shared.last()
-                            && at.elapsed() < FRESH_FOR
-                            && epoch == s3_epoch
-                        {
-                            return readiness;
-                        }
-                        let shared = Arc::clone(&self.shared);
-                        let checks = make();
-                        tokio::spawn(async move {
-                            let _making = owned;
-                            shared.keep(checks.await, s3_epoch);
-                        });
-                        match tokio::time::timeout(WAIT_FOR_ANSWER, self.shared.making.lock()).await
-                        {
-                            Ok(_made) => self
-                                .shared
-                                .last()
-                                .map_or(stale, |(_, readiness, _)| readiness),
-                            Err(_) => stale,
-                        }
-                    }
-                    Err(_) => stale,
-                }
-            }
-            None => {
-                let _making = self.shared.making.lock().await;
-                if let Some((at, readiness, epoch)) = self.shared.last()
-                    && at.elapsed() < FRESH_FOR
-                    && epoch == s3_epoch
-                {
-                    return readiness;
-                }
-                let readiness = make().await;
-                self.shared.keep(readiness, s3_epoch);
-                readiness
-            }
+        if let Some(readiness) = self.shared.standing(s3_epoch) {
+            return readiness;
         }
+        let Some((_, stale, _)) = self.shared.last() else {
+            return self.first(s3_epoch, make).await;
+        };
+        let deadline = Instant::now() + WAIT_FOR_ANSWER;
+        // The turn to make the answer: at once, or after the making under way, whose
+        // answer may stand for this caller too.
+        let making = if let Ok(making) = Arc::clone(&self.shared.making).try_lock_owned() {
+            making
+        } else {
+            let waited = Arc::clone(&self.shared.making).lock_owned();
+            let Ok(making) = tokio::time::timeout_at(deadline, waited).await else {
+                return self.shared.last_or(stale);
+            };
+            if let Some(readiness) = self.shared.standing(s3_epoch) {
+                return readiness;
+            }
+            making
+        };
+        let shared = Arc::clone(&self.shared);
+        let checks = make();
+        tokio::spawn(async move {
+            let _making = making;
+            shared.keep(checks.await, s3_epoch);
+        });
+        // The lock is fair: it comes once the making just begun has kept its answer, or
+        // the time is up and the last answer is given.
+        let _made = tokio::time::timeout_at(deadline, self.shared.making.lock()).await;
+        self.shared.last_or(stale)
+    }
+
+    /// The first answer ever, which every caller waits for: there is none to give
+    /// instead.
+    async fn first<F>(&self, s3_epoch: Option<u64>, make: impl FnOnce() -> F) -> Readiness
+    where
+        F: Future<Output = Readiness> + Send + 'static,
+    {
+        let _making = self.shared.making.lock().await;
+        if let Some(readiness) = self.shared.standing(s3_epoch) {
+            return readiness;
+        }
+        let readiness = make().await;
+        self.shared.keep(readiness, s3_epoch);
+        readiness
     }
 
     /// Runs `probe` for the file storage in a task of its own, honoring the 15-minute S3
@@ -254,10 +268,11 @@ impl Kept {
 }
 
 impl App {
-    /// Whether the server is ready, as the checks found it within the last five
-    /// seconds (or 15 minutes for a healthy S3 bucket without operational errors), or
-    /// made anew for this caller: the database and the file storage, side by side, two
-    /// seconds each at most. See `Kept::get` for who waits.
+    /// Whether the server is ready: the answer of the checks kept from the last five
+    /// seconds if it stands, or made anew for this caller, the database and the file
+    /// storage side by side, two seconds each at most. A passing probe of an S3 bucket
+    /// is kept 15 minutes, as long as no request of the bucket fails or goes unanswered
+    /// for four seconds (`storage::UNANSWERED_FOR`). See `Kept::get` for who waits.
     pub async fn readiness(&self) -> Readiness {
         let s3_epoch = self.files().s3_failure_epoch();
         let app = self.clone();
@@ -488,6 +503,109 @@ mod tests {
             4,
             "re-probed after failing"
         );
+    }
+
+    const FILES_FAILING: Readiness = Readiness {
+        database: ReadinessCheck::Ok,
+        files: ReadinessCheck::Failing,
+    };
+
+    /// A maker of answers that takes `after` to answer `answer`.
+    fn slow(after: Duration, answer: Readiness) -> impl FnOnce() -> SlowAnswer {
+        move || {
+            Box::pin(async move {
+                tokio::time::sleep(after).await;
+                answer
+            })
+        }
+    }
+
+    type SlowAnswer = std::pin::Pin<Box<dyn Future<Output = Readiness> + Send>>;
+
+    /// A caller that waits for a making under way, finds its answer made before an S3
+    /// failure it read, and makes one anew, waits [`WAIT_FOR_ANSWER`] in all, not that
+    /// time twice.
+    #[tokio::test(start_paused = true)]
+    async fn a_caller_waits_for_an_answer_no_longer_than_once_in_all() {
+        let kept = Kept::default();
+        let made = Arc::new(AtomicU32::new(0));
+        kept.get(Some(0), maker(&made, READY)).await;
+        tokio::time::advance(FRESH_FOR).await;
+
+        let begun = Instant::now();
+        let (first, second) =
+            tokio::join!(kept.get(Some(0), slow(CHECK_TIMEOUT, NOT_READY)), async {
+                let answer = kept.get(Some(1), slow(CHECK_TIMEOUT, FILES_FAILING)).await;
+                (answer, begun.elapsed())
+            },);
+        assert_eq!(first, NOT_READY, "the first waits for the answer it makes");
+        let (answer, waited) = second;
+        assert!(
+            waited <= WAIT_FOR_ANSWER,
+            "waited {waited:?}, more than {WAIT_FOR_ANSWER:?} in all"
+        );
+        assert_eq!(answer, NOT_READY, "out of time: the last answer made");
+
+        tokio::time::sleep(CHECK_TIMEOUT).await;
+        assert_eq!(
+            kept.get(Some(1), maker(&made, READY)).await,
+            FILES_FAILING,
+            "the answer made for the S3 failure is kept once made"
+        );
+    }
+
+    /// An answer that says the files fail stands its five seconds whatever S3 requests
+    /// fail meanwhile: neither the database nor the bucket is asked at each failure.
+    #[tokio::test(start_paused = true)]
+    async fn a_failing_answer_stands_while_s3_errors_go_on() {
+        let kept = Kept::default();
+        let made = Arc::new(AtomicU32::new(0));
+        assert_eq!(
+            kept.get(Some(0), maker(&made, FILES_FAILING)).await,
+            FILES_FAILING
+        );
+        for epoch in 1..=20 {
+            assert_eq!(
+                kept.get(Some(epoch), maker(&made, READY)).await,
+                FILES_FAILING,
+                "epoch {epoch}: still fresh"
+            );
+        }
+        assert_eq!(made.load(Ordering::SeqCst), 1, "made once");
+
+        tokio::time::advance(FRESH_FOR).await;
+        assert_eq!(kept.get(Some(21), maker(&made, READY)).await, READY);
+        assert_eq!(made.load(Ordering::SeqCst), 2, "made anew once stale");
+    }
+
+    /// The S3 failure epoch only grows: an answer begun after a later epoch stands for a
+    /// caller who read an earlier one, and a passing answer begun before a failure does
+    /// not stand for a caller who read it.
+    #[tokio::test(start_paused = true)]
+    async fn epochs_are_compared_by_order() {
+        let kept = Kept::default();
+        let made = Arc::new(AtomicU32::new(0));
+        assert_eq!(kept.get(Some(3), maker(&made, READY)).await, READY);
+        assert_eq!(
+            kept.get(Some(2), maker(&made, NOT_READY)).await,
+            READY,
+            "made after the epoch read"
+        );
+        assert_eq!(made.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            kept.get(Some(4), maker(&made, FILES_FAILING)).await,
+            FILES_FAILING,
+            "an S3 failure since the passing answer was begun"
+        );
+        assert_eq!(made.load(Ordering::SeqCst), 2);
+
+        let ok = Kept::default();
+        ok.keep_s3_ok(5);
+        assert!(
+            ok.s3_ok_is_fresh(4) && ok.s3_ok_is_fresh(5),
+            "no failure since"
+        );
+        assert!(!ok.s3_ok_is_fresh(6), "a failure since");
     }
 
     #[tokio::test(start_paused = true)]

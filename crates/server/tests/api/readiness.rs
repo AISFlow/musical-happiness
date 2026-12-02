@@ -1,6 +1,8 @@
 //! Whether the server is alive (`ping`) and ready (`ready`): the database answers and
 //! the file storage can be used. A failing check says which, and never why.
 
+use std::time::{Duration, Instant};
+
 use futures_util::TryStreamExt as _;
 use reqwest::StatusCode;
 use serde_json::json;
@@ -290,6 +292,7 @@ async fn s3_readiness_caches_healthy_probe_and_invalidates_immediately_on_s3_err
         ),
         "operational S3 error propagated"
     );
+    let failed_at = Instant::now();
     let failing = ready(&server).await;
     failing.check_error(StatusCode::SERVICE_UNAVAILABLE, "not ready: files");
     assert_eq!(
@@ -304,8 +307,100 @@ async fn s3_readiness_caches_healthy_probe_and_invalidates_immediately_on_s3_err
         "metrics gauge reflects failing S3 immediately: {body}"
     );
 
-    // 4. Another operational error when S3 recovers invalidates the failing 5s cache and
-    // re-probes to Ok immediately.
+    // 4. Once the bucket answers again, the failing answer stands its five seconds
+    // (repeated S3 errors do not make it anew), then a new probe passes.
     s3.recover_requests();
+    let failing_puts = s3.counts().ready_puts;
+    ready_within(&server, Duration::from_secs(10)).await;
+    assert!(
+        failed_at.elapsed() >= Duration::from_secs(5),
+        "the failing answer stood its five seconds: ready again after {:?}",
+        failed_at.elapsed()
+    );
+    assert!(
+        s3.counts().ready_puts > failing_puts,
+        "recovery was probed anew: {:?}",
+        s3.counts()
+    );
+    let body = scrape(&server).await;
+    assert_eq!(
+        sample(&body, "fvoci_ready_check", &[("check", "files")]),
+        Some(1.0),
+        "metrics gauge reflects the recovered bucket: {body}"
+    );
+    server.teardown().await;
+}
+
+/// Polls `ready` until it answers `200`, at most `limit`; how long that took.
+async fn ready_within(server: &TestServer, limit: Duration) -> Duration {
+    let begun = Instant::now();
+    loop {
+        if ready(server).await.status == StatusCode::OK {
+            return begun.elapsed();
+        }
+        assert!(begun.elapsed() < limit, "not ready again within {limit:?}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// A bucket that stops answering, without failing a request, is found within seconds:
+/// a request unanswered for four seconds makes the passing probe kept for 15 minutes
+/// stand no more, and the probe made anew fails in its two seconds, so `/ready` answers
+/// `503` within seconds of the stall (not after a request's own timeout and retries),
+/// itself in no more than the two and a half seconds a caller waits. Once the bucket
+/// answers again, the server is ready again.
+#[tokio::test]
+async fn s3_readiness_fails_within_seconds_when_the_bucket_stops_answering() {
+    let s3 = crate::fake_s3::FakeS3::start().await;
+    let server = Setup::native()
+        .metrics_at("127.0.0.1:0")
+        .s3(s3.config())
+        .start()
+        .await;
+    ready(&server).await.check_ok();
+    let probes = s3.counts().ready_puts;
+
+    s3.stall_requests();
+    let stalled = Instant::now();
+    let app = server.app.clone();
+    let hung = tokio::spawn(async move { app.files().size("org/board/stalled").await });
+    ready(&server).await.check_ok();
+    assert_eq!(
+        s3.counts().ready_puts,
+        probes,
+        "still the passing probe kept"
+    );
+
+    // Past the four seconds a request may go unanswered.
+    tokio::time::sleep(Duration::from_millis(4_300)).await;
+    let asked = Instant::now();
+    let failing = ready(&server).await;
+    let took = asked.elapsed();
+    failing.check_error(StatusCode::SERVICE_UNAVAILABLE, "not ready: files");
+    assert!(
+        took <= Duration::from_millis(3_000),
+        "/ready answered in {took:?}, more than its wait of 2.5 s"
+    );
+    assert!(
+        stalled.elapsed() < Duration::from_secs(8),
+        "not ready within {:?} of the stall",
+        stalled.elapsed()
+    );
+    assert!(
+        s3.counts().ready_puts > probes,
+        "the bucket was probed anew"
+    );
+    assert!(!hung.is_finished(), "the request is still unanswered");
+
+    s3.recover_requests();
+    let answered = tokio::time::timeout(Duration::from_secs(5), hung)
+        .await
+        .expect("the request is answered once the bucket is")
+        .expect("the request's task ends");
+    assert!(
+        matches!(answered, Ok(None)),
+        "the object is not there: {answered:?}"
+    );
+    ready_within(&server, Duration::from_secs(10)).await;
     server.teardown().await;
 }
