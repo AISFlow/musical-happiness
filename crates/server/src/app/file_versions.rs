@@ -3,9 +3,10 @@
 //! file, or by going back to an older one.
 
 use fvoci_model::{ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD};
-use fvoci_model::{BlockPatch, BlockType, FileVersion, JsonMap};
+use fvoci_model::{BlockPatch, BlockType, FileVersion, FileVersionDiff, JsonMap};
 use fvoci_store::{
-    BlockFilter, KeptFileVersion, RestoredCopy, UnusableUpload, VersionAdded, VersionRestored,
+    BlockFilter, FileVersionText, KeptFileVersion, RestoredCopy, UnusableUpload, VersionAdded,
+    VersionRestored,
 };
 use serde_json::Value;
 
@@ -13,6 +14,7 @@ use super::App;
 use super::blocks::ChangeNotification;
 use super::files::FILE;
 use crate::error::{AppError, OrMissing, Reason};
+use crate::file_text::{compute_line_diff, is_text_diffable_extension};
 
 /// What a request misses that asks for a version a file has not, or has no more.
 const VERSION: &str = "version";
@@ -53,6 +55,117 @@ impl App {
             .into_iter()
             .find(|kept| kept.version == version)
             .ok_or_else(|| AppError::not_found(VERSION))
+    }
+
+    /// Computes a bounded line-by-line plain-text diff between two kept versions of a file.
+    ///
+    /// For supported document formats (`.hwp`, `.hwpx`, `.docx`, `.doc`), if a requested
+    /// version has no cached `search_text`, its stored object is lazily extracted within
+    /// parser bounds and best-effort backfilled to the store. Unsupported binary files
+    /// return `supported: false` with empty hunks without reading object storage.
+    ///
+    /// # Errors
+    ///
+    /// Returns a not-found error if the container has no such file or either version is
+    /// missing (or no longer kept), and a server error if the store or diff worker fails.
+    pub async fn diff_file_versions(
+        &self,
+        container_id: &str,
+        file_id: &str,
+        from_version: i64,
+        to_version: i64,
+    ) -> Result<FileVersionDiff, AppError> {
+        let pair = self
+            .store()
+            .file_version_pair(container_id, file_id, from_version, to_version)
+            .await
+            .or_missing(VERSION)?;
+        let supported = is_text_diffable_extension(&pair.extension)
+            || !pair.from.search_text.is_empty()
+            || !pair.to.search_text.is_empty();
+        if !supported {
+            return Ok(FileVersionDiff {
+                from_version,
+                to_version,
+                supported: false,
+                truncated: false,
+                added_lines: 0,
+                removed_lines: 0,
+                hunks: Vec::new(),
+            });
+        }
+        if from_version == to_version {
+            return Ok(FileVersionDiff {
+                from_version,
+                to_version,
+                supported: true,
+                truncated: false,
+                added_lines: 0,
+                removed_lines: 0,
+                hunks: Vec::new(),
+            });
+        }
+        let from_text = self
+            .resolve_version_text(container_id, file_id, pair.from)
+            .await;
+        let to_text = self
+            .resolve_version_text(container_id, file_id, pair.to)
+            .await;
+        let summary = tokio::task::spawn_blocking(move || compute_line_diff(&from_text, &to_text))
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, container_id, file_id, "file version diff worker failed");
+                AppError::internal("file version diff failed")
+            })?;
+        Ok(FileVersionDiff {
+            from_version,
+            to_version,
+            supported: true,
+            truncated: summary.truncated,
+            added_lines: summary.added_lines,
+            removed_lines: summary.removed_lines,
+            hunks: summary.hunks,
+        })
+    }
+
+    /// Returns cached `search_text` for `entry`, lazily extracting from object storage and
+    /// best-effort backfilling the database when empty.
+    async fn resolve_version_text(
+        &self,
+        container_id: &str,
+        file_id: &str,
+        entry: FileVersionText,
+    ) -> String {
+        if !entry.search_text.is_empty() {
+            return entry.search_text;
+        }
+        let Ok(size) = u64::try_from(entry.version.size) else {
+            return String::new();
+        };
+        let extracted = self
+            .extract_stored_file_text(&entry.version.path, size)
+            .await;
+        if !extracted.is_empty()
+            && let Err(error) = self
+                .store()
+                .backfill_file_version_search_text(
+                    container_id,
+                    file_id,
+                    entry.version.version,
+                    &entry.version.path,
+                    &extracted,
+                )
+                .await
+        {
+            tracing::warn!(
+                %error,
+                container_id,
+                file_id,
+                version = entry.version.version,
+                "failed to backfill lazily extracted file version text"
+            );
+        }
+        extracted
     }
 
     /// Writes the size of a file's newest version on the attachments of the board that

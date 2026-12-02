@@ -44,3 +44,65 @@ pub struct FileVersionBase {
     /// The number of the file's newest version, as `getFileVersions` gave it.
     pub base_version: i64,
 }
+
+/// The kind of a line inside a file version diff hunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum FileVersionDiffLineKind {
+    /// Context line unchanged between both versions.
+    Equal,
+    /// Line present only in `toVersion`.
+    Added,
+    /// Line present only in `fromVersion`.
+    Removed,
+}
+
+/// One line inside a hunk of a file version diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileVersionDiffLine {
+    /// Whether this line is unchanged context (`equal`), inserted (`added`), or deleted (`removed`).
+    pub kind: FileVersionDiffLineKind,
+    /// 1-based line number in `fromVersion`, or `null` for an `added` line.
+    pub from_line: Option<u32>,
+    /// 1-based line number in `toVersion`, or `null` for a `removed` line.
+    pub to_line: Option<u32>,
+    /// Plain text of the line without its trailing newline.
+    pub text: String,
+}
+
+/// One contiguous region of changes with surrounding unchanged context lines.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileVersionDiffHunk {
+    /// 1-based starting line number in `fromVersion` (`0` when inserting into an empty base).
+    pub from_start: u32,
+    /// Number of lines from `fromVersion` covered by this hunk.
+    pub from_count: u32,
+    /// 1-based starting line number in `toVersion` (`0` when deleting all lines).
+    pub to_start: u32,
+    /// Number of lines from `toVersion` covered by this hunk.
+    pub to_count: u32,
+    /// Diff lines belonging to this hunk, in reading order.
+    pub lines: Vec<FileVersionDiffLine>,
+}
+
+/// Line-by-line plain-text diff between two kept versions of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct FileVersionDiff {
+    /// Base version number compared from.
+    pub from_version: i64,
+    /// Target version number compared to.
+    pub to_version: i64,
+    /// Whether this file supports plain-text comparison (`.hwp`, `.hwpx`, `.docx`, `.doc`).
+    pub supported: bool,
+    /// Whether either side's text or the diff computation hit safety limits and was truncated.
+    pub truncated: bool,
+    /// Total number of `added` lines returned across all hunks.
+    pub added_lines: u32,
+    /// Total number of `removed` lines returned across all hunks.
+    pub removed_lines: u32,
+    /// Changed hunks with surrounding context; empty when `supported` is `false` or both texts match.
+    pub hunks: Vec<FileVersionDiffHunk>,
+}

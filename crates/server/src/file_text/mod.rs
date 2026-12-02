@@ -9,6 +9,7 @@
 
 mod capture;
 mod cfb;
+pub mod diff;
 mod doc;
 mod hwp;
 mod normalize;
@@ -19,6 +20,10 @@ use cfb::{CFB_SIGNATURE, Cfb};
 use normalize::TextCollector;
 
 pub(crate) use capture::CaptureReader;
+pub use diff::{
+    DIFF_CONTEXT_LINES, DiffSummary, MAX_DIFF_EDIT_DISTANCE, MAX_DIFF_INPUT_BYTES, MAX_DIFF_LINES,
+    MAX_DIFF_OPS, MAX_DIFF_OUTPUT_LINES, compute_line_diff, is_text_diffable_extension,
+};
 pub use normalize::MAX_EXTRACTED_BYTES;
 
 /// Cumulative decompressed/stream-read byte budget per file (32 MiB).

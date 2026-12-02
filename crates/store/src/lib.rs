@@ -177,8 +177,8 @@ pub use error::{StoreError, Taken};
 pub use favorites::{FavoriteAdded, StoredFavorite};
 pub use file_refs::NewBodyFiles;
 pub use file_versions::{
-    DEFAULT_FILE_VERSIONS_KEPT, KeptFileVersion, RestoredCopy, UnusableUpload, VersionAdded,
-    VersionRestored,
+    DEFAULT_FILE_VERSIONS_KEPT, FileVersionPair, FileVersionText, KeptFileVersion,
+    MAX_VERSION_SEARCH_TEXT_BYTES, RestoredCopy, UnusableUpload, VersionAdded, VersionRestored,
 };
 pub use files::BlockAttachmentText;
 pub use invitations::{

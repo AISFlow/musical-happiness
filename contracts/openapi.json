@@ -3985,6 +3985,149 @@
         ],
         "type": "object"
       },
+      "FileVersionDiff": {
+        "description": "Line-by-line plain-text diff between two kept versions of a file.",
+        "properties": {
+          "addedLines": {
+            "description": "Total number of `added` lines returned across all hunks.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fromVersion": {
+            "description": "Base version number compared from.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hunks": {
+            "description": "Changed hunks with surrounding context; empty when `supported` is `false` or both texts match.",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionDiffHunk"
+            },
+            "type": "array"
+          },
+          "removedLines": {
+            "description": "Total number of `removed` lines returned across all hunks.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "supported": {
+            "description": "Whether this file supports plain-text comparison (`.hwp`, `.hwpx`, `.docx`, `.doc`).",
+            "type": "boolean"
+          },
+          "toVersion": {
+            "description": "Target version number compared to.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "truncated": {
+            "description": "Whether either side's text or the diff computation hit safety limits and was truncated.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "addedLines",
+          "fromVersion",
+          "hunks",
+          "removedLines",
+          "supported",
+          "toVersion",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "FileVersionDiffHunk": {
+        "description": "One contiguous region of changes with surrounding unchanged context lines.",
+        "properties": {
+          "fromCount": {
+            "description": "Number of lines from `fromVersion` covered by this hunk.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fromStart": {
+            "description": "1-based starting line number in `fromVersion` (`0` when inserting into an empty base).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lines": {
+            "description": "Diff lines belonging to this hunk, in reading order.",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionDiffLine"
+            },
+            "type": "array"
+          },
+          "toCount": {
+            "description": "Number of lines from `toVersion` covered by this hunk.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "toStart": {
+            "description": "1-based starting line number in `toVersion` (`0` when deleting all lines).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fromCount",
+          "fromStart",
+          "lines",
+          "toCount",
+          "toStart"
+        ],
+        "type": "object"
+      },
+      "FileVersionDiffLine": {
+        "description": "One line inside a hunk of a file version diff.",
+        "properties": {
+          "fromLine": {
+            "description": "1-based line number in `fromVersion`, or `null` for an `added` line.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FileVersionDiffLineKind",
+            "description": "Whether this line is unchanged context (`equal`), inserted (`added`), or deleted (`removed`)."
+          },
+          "text": {
+            "description": "Plain text of the line without its trailing newline.",
+            "type": "string"
+          },
+          "toLine": {
+            "description": "1-based line number in `toVersion`, or `null` for a `removed` line.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "fromLine",
+          "kind",
+          "text",
+          "toLine"
+        ],
+        "type": "object"
+      },
+      "FileVersionDiffLineKind": {
+        "description": "The kind of a line inside a file version diff hunk.",
+        "enum": [
+          "equal",
+          "added",
+          "removed"
+        ],
+        "type": "string"
+      },
       "FinishPasswordReset": {
         "properties": {
           "password": {
@@ -22430,6 +22573,88 @@
         "tags": [
           "files"
         ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions/{fromVersion}/diff/{toVersion}": {
+      "get": {
+        "description": "Compares the extracted plain text of `fromVersion` and `toVersion` for supported\ndocument attachments (`.hwp`, `.hwpx`, `.docx`, `.doc`), returning structured unified\nhunks (`equal`, `added`, `removed`). Unsupported binary files return `supported: false`\nwith empty hunks. Large inputs or complex edits are bounded and signal `truncated: true`.\nFor whom `getFileVersions` is for; a missing file or version is 404.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "getFileVersionDiff",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board, the wiki, the diary or the course.",
+            "in": "path",
+            "name": "containerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension.",
+            "in": "path",
+            "name": "fileId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The base version number of the file to compare from, as `getFileVersions` lists it.",
+            "in": "path",
+            "name": "fromVersion",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The target version number of the file to compare to, as `getFileVersions` lists it.",
+            "in": "path",
+            "name": "toVersion",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionDiff"
+                }
+              }
+            },
+            "description": "Structured line diff between the two kept versions."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Line-by-line plain-text diff between two kept versions of a file",
+        "tags": [
+          "files"
+        ],
+        "x-fvoci-api-token": "read"
       }
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions/{version}": {

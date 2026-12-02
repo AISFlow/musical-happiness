@@ -4714,6 +4714,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions/{fromVersion}/diff/{toVersion}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Line-by-line plain-text diff between two kept versions of a file
+         * @description Compares the extracted plain text of `fromVersion` and `toVersion` for supported
+         *     document attachments (`.hwp`, `.hwpx`, `.docx`, `.doc`), returning structured unified
+         *     hunks (`equal`, `added`, `removed`). Unsupported binary files return `supported: false`
+         *     with empty hunks. Large inputs or complex edits are bounded and signal `truncated: true`.
+         *     For whom `getFileVersions` is for; a missing file or version is 404.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getFileVersionDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions/{version}": {
         parameters: {
             query?: never;
@@ -9875,6 +9901,82 @@ export interface components {
              */
             baseVersion: number;
         };
+        /** @description Line-by-line plain-text diff between two kept versions of a file. */
+        FileVersionDiff: {
+            /**
+             * Format: int32
+             * @description Total number of `added` lines returned across all hunks.
+             */
+            addedLines: number;
+            /**
+             * Format: int64
+             * @description Base version number compared from.
+             */
+            fromVersion: number;
+            /** @description Changed hunks with surrounding context; empty when `supported` is `false` or both texts match. */
+            hunks: components["schemas"]["FileVersionDiffHunk"][];
+            /**
+             * Format: int32
+             * @description Total number of `removed` lines returned across all hunks.
+             */
+            removedLines: number;
+            /** @description Whether this file supports plain-text comparison (`.hwp`, `.hwpx`, `.docx`, `.doc`). */
+            supported: boolean;
+            /**
+             * Format: int64
+             * @description Target version number compared to.
+             */
+            toVersion: number;
+            /** @description Whether either side's text or the diff computation hit safety limits and was truncated. */
+            truncated: boolean;
+        };
+        /** @description One contiguous region of changes with surrounding unchanged context lines. */
+        FileVersionDiffHunk: {
+            /**
+             * Format: int32
+             * @description Number of lines from `fromVersion` covered by this hunk.
+             */
+            fromCount: number;
+            /**
+             * Format: int32
+             * @description 1-based starting line number in `fromVersion` (`0` when inserting into an empty base).
+             */
+            fromStart: number;
+            /** @description Diff lines belonging to this hunk, in reading order. */
+            lines: components["schemas"]["FileVersionDiffLine"][];
+            /**
+             * Format: int32
+             * @description Number of lines from `toVersion` covered by this hunk.
+             */
+            toCount: number;
+            /**
+             * Format: int32
+             * @description 1-based starting line number in `toVersion` (`0` when deleting all lines).
+             */
+            toStart: number;
+        };
+        /** @description One line inside a hunk of a file version diff. */
+        FileVersionDiffLine: {
+            /**
+             * Format: int32
+             * @description 1-based line number in `fromVersion`, or `null` for an `added` line.
+             */
+            fromLine: number | null;
+            /** @description Whether this line is unchanged context (`equal`), inserted (`added`), or deleted (`removed`). */
+            kind: components["schemas"]["FileVersionDiffLineKind"];
+            /** @description Plain text of the line without its trailing newline. */
+            text: string;
+            /**
+             * Format: int32
+             * @description 1-based line number in `toVersion`, or `null` for a `removed` line.
+             */
+            toLine: number | null;
+        };
+        /**
+         * @description The kind of a line inside a file version diff hunk.
+         * @enum {string}
+         */
+        FileVersionDiffLineKind: "equal" | "added" | "removed";
         FinishPasswordReset: {
             /** @description The new password: at least eight characters, at most 1024 bytes. */
             password: string;
@@ -20561,6 +20663,46 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getFileVersionDiff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board, the wiki, the diary or the course. */
+                containerId: string;
+                /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
+                fileId: string;
+                /** @description The base version number of the file to compare from, as `getFileVersions` lists it. */
+                fromVersion: number;
+                /** @description The target version number of the file to compare to, as `getFileVersions` lists it. */
+                toVersion: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Structured line diff between the two kept versions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileVersionDiff"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */

@@ -1187,6 +1187,7 @@ CREATE TABLE file_versions (
     created_at timestamptz NOT NULL,
     created_by uuid,
     restored_from bigint,
+    search_text text NOT NULL DEFAULT '',
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     CONSTRAINT file_versions_pkey PRIMARY KEY (file_id, org_id, version)
 );

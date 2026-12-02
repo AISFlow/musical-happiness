@@ -58,6 +58,8 @@ export function attachmentVersions(
     },
     list: () => versions.list(boardId, fileId),
     bytes: (version, signal) => versions.bytes(boardId, fileId, version, signal),
+    diff: (fromVersion, toVersion, signal) =>
+      versions.diff(boardId, fileId, fromVersion, toVersion, signal),
     // Shown where every upload is, which says why one failed; one given up there says nothing.
     async upload(file) {
       let given: AbortSignal | undefined;

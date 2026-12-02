@@ -611,6 +611,7 @@ CREATE TABLE file_versions (
     created_at INTEGER NOT NULL,
     created_by TEXT,
     restored_from INTEGER,
+    search_text TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (file_id, version)
 ) STRICT;
 CREATE INDEX file_versions_created_by_idx ON file_versions (created_by);

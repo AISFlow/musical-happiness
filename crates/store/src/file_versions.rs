@@ -19,6 +19,7 @@
 //! the record goes for good ([`forget`]): with its board out of the trash, or as a file
 //! that no block shows any more.
 
+use std::fmt;
 use std::sync::atomic::Ordering;
 
 use fvoci_model::{BlockType, SearchKind};
@@ -32,6 +33,9 @@ use crate::loose_objects::{self, LooseState};
 
 /// How many versions of a file the store keeps unless told otherwise.
 pub const DEFAULT_FILE_VERSIONS_KEPT: u32 = 50;
+
+/// Maximum UTF-8 bytes of `search_text` stored per file version (128 KiB).
+pub const MAX_VERSION_SEARCH_TEXT_BYTES: usize = 128 * 1024;
 
 /// How many records one statement of [`forget`] names.
 const FORGET_BATCH: usize = 300;
@@ -54,6 +58,36 @@ pub struct KeptFileVersion {
     pub restored_from: Option<i64>,
     /// Whether it is the file's newest: what the file is read as.
     pub is_current: bool,
+}
+
+/// A kept version of a file together with its cached plain text (`search_text`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct FileVersionText {
+    /// Metadata and object path of this version.
+    pub version: KeptFileVersion,
+    /// Extracted plain text cached for this version; empty when none was stored.
+    pub search_text: String,
+}
+
+impl fmt::Debug for FileVersionText {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FileVersionText")
+            .field("version", &self.version)
+            .field("text_bytes", &self.search_text.len())
+            .finish()
+    }
+}
+
+/// Two kept versions of a file requested for comparison, with the file's extension.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileVersionPair {
+    /// Lower-cased extension of the file with its leading dot (for example `.docx`).
+    pub extension: String,
+    /// Base version being compared from.
+    pub from: FileVersionText,
+    /// Target version being compared to.
+    pub to: FileVersionText,
 }
 
 /// Why an uploaded file cannot become a version of another.
@@ -145,6 +179,157 @@ impl Store {
                 .await?
                 .ok_or_else(no_file)?;
             versions_of(scope, &file).await
+        })
+        .await
+    }
+
+    /// Reads two kept versions of a file together with their cached `search_text`.
+    ///
+    /// `from_version` and `to_version` may be equal. While a file has never been given a
+    /// second version (`file_versions` has no rows for it), its `files` record supplies
+    /// version 1 and its `search_text`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the board has no file of that stored name or
+    /// either version is missing (or no longer kept), and [`StoreError::Database`] if a
+    /// query fails.
+    pub async fn file_version_pair(
+        &self,
+        container_id: &str,
+        stored_name: &str,
+        from_version: i64,
+        to_version: i64,
+    ) -> Result<FileVersionPair, StoreError> {
+        self.with_conn(async |scope| {
+            let file = Head::read(scope, container_id, stored_name)
+                .await?
+                .ok_or_else(no_file)?;
+            if from_version <= 0 || to_version <= 0 {
+                return Err(StoreError::not_found("version"));
+            }
+            let Some(newest) = newest_version(scope, &file.id).await? else {
+                if from_version == file.version && to_version == file.version {
+                    let only = FileVersionText {
+                        version: KeptFileVersion {
+                            version: file.version,
+                            path: file.path,
+                            size: file.size,
+                            created_at: file.created_at,
+                            created_by: file.created_by,
+                            restored_from: None,
+                            is_current: true,
+                        },
+                        search_text: file.search_text,
+                    };
+                    return Ok(FileVersionPair {
+                        extension: file.extension,
+                        from: only.clone(),
+                        to: only,
+                    });
+                }
+                return Err(StoreError::not_found("version"));
+            };
+            let wanted: &[i64] = if from_version == to_version {
+                &[from_version]
+            } else {
+                &[from_version, to_version]
+            };
+            let same_org = scope.same_organization(&[("fv", "f")]);
+            let mut sql = scope.sql(
+                "SELECT fv.version, fv.path, fv.size, fv.created_at, fv.created_by, \
+                 fv.restored_from, fv.search_text \
+                 FROM file_versions AS fv \
+                 JOIN files AS f ON f.id = fv.file_id",
+            );
+            sql.push(&same_org)
+                .push_bind(" WHERE f.id = ", Id(&file.id))
+                .push_bind(" AND f.container_id = ", Id(container_id))
+                .push(" AND fv.version IN (")
+                .bind_list(wanted.iter().copied())
+                .push(")");
+            let rows = scope.fetch_all(sql).await?;
+            let mut from_found = None;
+            let mut to_found = None;
+            for row in &rows {
+                let version = row.int(0)?;
+                let entry = FileVersionText {
+                    version: KeptFileVersion {
+                        version,
+                        path: row.text(1)?,
+                        size: row.int(2)?,
+                        created_at: row.time(3)?,
+                        created_by: row.id(4)?,
+                        restored_from: row.opt_int(5)?,
+                        is_current: version == newest,
+                    },
+                    search_text: row.text(6)?,
+                };
+                if version == from_version && version == to_version {
+                    from_found = Some(entry.clone());
+                    to_found = Some(entry);
+                } else if version == from_version {
+                    from_found = Some(entry);
+                } else if version == to_version {
+                    to_found = Some(entry);
+                }
+            }
+            let (Some(from), Some(to)) = (from_found, to_found) else {
+                return Err(StoreError::not_found("version"));
+            };
+            Ok(FileVersionPair {
+                extension: file.extension,
+                from,
+                to,
+            })
+        })
+        .await
+    }
+
+    /// Persists lazily extracted `search_text` for a version whose cached text is still
+    /// empty.
+    ///
+    /// Matches `(file_id, version, path)` and writes only when `search_text = ''`, so
+    /// concurrent updates or already-populated rows are never overwritten.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails. Missing files or versions
+    /// are ignored.
+    pub async fn backfill_file_version_search_text(
+        &self,
+        container_id: &str,
+        stored_name: &str,
+        version: i64,
+        path: &str,
+        search_text: &str,
+    ) -> Result<(), StoreError> {
+        let bounded = truncate_utf8(search_text, MAX_VERSION_SEARCH_TEXT_BYTES);
+        if bounded.is_empty() || version <= 0 {
+            return Ok(());
+        }
+        self.transaction(async |scope| {
+            let Some(file) = Head::read(scope, container_id, stored_name).await? else {
+                return Ok(());
+            };
+            let mut update_version = scope.sql("UPDATE file_versions SET search_text = ");
+            update_version
+                .bind(bounded)
+                .push_bind(" WHERE file_id = ", Id(&file.id))
+                .push_bind(" AND version = ", version)
+                .push_bind(" AND path = ", path)
+                .push(" AND search_text = ''");
+            scope.execute(update_version).await?;
+
+            let mut update_file = scope.sql("UPDATE files SET search_text = ");
+            update_file
+                .bind(bounded)
+                .push_bind(" WHERE id = ", Id(&file.id))
+                .push_bind(" AND version = ", version)
+                .push_bind(" AND path = ", path)
+                .push(" AND search_text = ''");
+            scope.execute(update_file).await?;
+            Ok(())
         })
         .await
     }
@@ -396,6 +581,32 @@ async fn unusable(
     Ok(None)
 }
 
+/// Truncates `text` to at most `max_bytes` bytes on a UTF-8 character boundary.
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    &text[..text.floor_char_boundary(max_bytes)]
+}
+
+/// The highest version number recorded in `file_versions` for `file_id`, or `None` while
+/// the file has no rows there.
+async fn newest_version(scope: &mut Scope<'_>, file_id: &str) -> Result<Option<i64>, StoreError> {
+    let same_org = scope.same_organization(&[("fv", "f")]);
+    let mut sql = scope.sql(
+        "SELECT fv.version FROM file_versions AS fv \
+         JOIN files AS f ON f.id = fv.file_id",
+    );
+    sql.push(&same_org)
+        .push_bind(" WHERE f.id = ", Id(file_id))
+        .push(" ORDER BY fv.version DESC LIMIT 1");
+    scope
+        .fetch_optional(sql)
+        .await?
+        .map(|row| row.int(0))
+        .transpose()
+}
+
 /// Whether a file has a row of `version`, or of any version for `None`.
 async fn has_row(
     scope: &mut Scope<'_>,
@@ -472,10 +683,15 @@ struct NewRow<'a> {
     created_at: i64,
     created_by: &'a str,
     restored_from: Option<i64>,
+    search_text: &'a str,
 }
 
 async fn insert_row(scope: &mut Scope<'_>, file: &Head, row: NewRow<'_>) -> Result<(), StoreError> {
-    let mut sql = scope.sql("INSERT INTO file_versions (file_id, version, path, size, created_at, created_by, restored_from");
+    let bounded_text = truncate_utf8(row.search_text, MAX_VERSION_SEARCH_TEXT_BYTES);
+    let mut sql = scope.sql(
+        "INSERT INTO file_versions \
+         (file_id, version, path, size, created_at, created_by, restored_from, search_text",
+    );
     sql.push(if file.org_id.is_some() {
         ", org_id) VALUES ("
     } else {
@@ -491,6 +707,7 @@ async fn insert_row(scope: &mut Scope<'_>, file: &Head, row: NewRow<'_>) -> Resu
         Some(from) => sql.push_bind(", ", from),
         None => sql.push(", NULL"),
     };
+    sql.push_bind(", ", bounded_text);
     if let Some(org_id) = &file.org_id {
         sql.push_bind(", ", Id(org_id));
     }
@@ -520,11 +737,13 @@ async fn write(
             created_at: file.created_at,
             created_by: &file.created_by,
             restored_from: None,
+            search_text: &file.search_text,
         };
         insert_row(scope, file, first).await?;
     }
     let version = file.version + 1;
     let created_at = scope.now_millis();
+    let bounded_text = truncate_utf8(bytes.search_text, MAX_VERSION_SEARCH_TEXT_BYTES);
     let row = NewRow {
         version,
         path: bytes.path,
@@ -532,6 +751,7 @@ async fn write(
         created_at,
         created_by: bytes.by,
         restored_from: bytes.restored_from,
+        search_text: bounded_text,
     };
     insert_row(scope, file, row).await?;
     let mut sql = scope.sql("UPDATE files SET version = ");
@@ -539,7 +759,7 @@ async fn write(
         .push_bind(", path = ", bytes.path)
         .push_bind(", size = ", bytes.size)
         .push_bind(", updated_at = ", Time(created_at))
-        .push_bind(", search_text = ", bytes.search_text)
+        .push_bind(", search_text = ", bounded_text)
         .push_bind(" WHERE id = ", Id(&file.id))
         .push_bind(" AND version = ", file.version);
     if scope.execute(sql).await? != 1 {

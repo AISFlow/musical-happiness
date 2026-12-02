@@ -80,6 +80,7 @@ const REACHED: &[(&str, Reaches)] = &[
     ("listContainerFiles", Reaches::EVERY),
     ("getFileVersions", Reaches::EVERY),
     ("getFileVersion", Reaches::EVERY),
+    ("getFileVersionDiff", Reaches::EVERY),
     ("addFileVersion", Reaches::EVERY),
     ("restoreFileVersion", Reaches::EVERY),
     ("getFileLease", Reaches::EVERY),
@@ -716,6 +717,8 @@ impl World {
             )
             .replace("{partNumber}", "1")
             .replace("{version}", "1")
+            .replace("{fromVersion}", "1")
+            .replace("{toVersion}", "1")
             // The board's card is its first.
             .replace("{number}", "1")
             .replace("{leaseId}", "no-lease")
