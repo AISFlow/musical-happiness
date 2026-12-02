@@ -9,6 +9,8 @@ use super::{
     extract_document,
 };
 
+mod nested_cells;
+
 fn header_cell(colspan: u16, rowspan: u16, text: &str) -> DocTableCell {
     DocTableCell {
         header: true,

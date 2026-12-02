@@ -463,14 +463,11 @@ impl DocxBodyHandler {
         }
         if self.table_depth > 1 {
             let text = normalize_paragraph_text(&para.text);
-            if !text.is_empty() && !self.nested_rows.is_empty() {
-                self.builder.charge_text_bytes(text.len())?;
-                if let Some(row) = self.nested_rows.last_mut() {
-                    if !row.current_cell.is_empty() {
-                        append_bounded(&mut row.current_cell, " ")?;
-                    }
-                    append_bounded(&mut row.current_cell, &text)?;
-                }
+            if !text.is_empty()
+                && let Some(row) = self.nested_rows.last_mut()
+            {
+                self.builder
+                    .push_nested_cell_text(&mut row.current_cell, &text)?;
             }
             return Ok(());
         }

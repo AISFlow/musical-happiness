@@ -277,7 +277,7 @@ struct HwpxTable {
 struct NestedRow {
     table_depth: usize,
     cells: Vec<String>,
-    current_cell: Vec<String>,
+    current_cell: String,
 }
 
 struct HwpxSectionHandler<'a> {
@@ -355,10 +355,8 @@ impl<'a> HwpxSectionHandler<'a> {
             .last_mut()
             .filter(|row| row.table_depth == para.table_depth)
         {
-            let sep = usize::from(!row.current_cell.is_empty());
             self.builder
-                .charge_text_bytes(text.len().saturating_add(sep))?;
-            row.current_cell.push(text);
+                .push_nested_cell_text(&mut row.current_cell, &text)?;
         }
         Ok(())
     }
@@ -507,10 +505,8 @@ impl<'a> HwpxSectionHandler<'a> {
                     .last_mut()
                     .filter(|row| row.table_depth == para.table_depth)
             {
-                let sep = usize::from(!row.current_cell.is_empty());
                 self.builder
-                    .charge_text_bytes(text.len().saturating_add(sep))?;
-                row.current_cell.push(text);
+                    .push_nested_cell_text(&mut row.current_cell, &text)?;
             }
             return Ok(());
         }
@@ -554,8 +550,7 @@ impl<'a> HwpxSectionHandler<'a> {
                     .last_mut()
                     .filter(|row| row.table_depth == self.table_depth)
                 {
-                    let cell_text = std::mem::take(&mut row.current_cell).join(" ");
-                    row.cells.push(cell_text);
+                    row.cells.push(std::mem::take(&mut row.current_cell));
                 }
             } else if local == "tr"
                 && self
@@ -585,9 +580,13 @@ impl<'a> HwpxSectionHandler<'a> {
             .rev()
             .find(|candidate| candidate.table_depth < parent_depth)
         {
-            let sep = usize::from(!parent_row.current_cell.is_empty());
-            self.builder.charge_text_bytes(sep)?;
-            parent_row.current_cell.push(line);
+            // `line`'s bytes were charged as its paragraphs and separators came in: only the
+            // space before it is new.
+            if !parent_row.current_cell.is_empty() {
+                self.builder.charge_text_bytes(1)?;
+                parent_row.current_cell.push(' ');
+            }
+            parent_row.current_cell.push_str(&line);
             return Ok(());
         }
         if self

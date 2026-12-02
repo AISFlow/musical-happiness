@@ -1164,6 +1164,228 @@ describe('Gantt Auto-shift cascade, permission guards, rollback, and UndoManager
     }
   });
 
+  it('never lets a drag whose root write is in flight overwrite successors a later drag took over', async () => {
+    function deferredGate() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    }
+    // `a` 10..12 -> `b` 13..14 -> `c` 14..15 (FS). Drag 1 plans `a` 15..17, `b` 17..18, `c` 18..19.
+    function chain(): Card[] {
+      return [
+        datedCard('a', { from: '2026-11-10', to: '2026-11-12' }),
+        datedCard('b', { from: '2026-11-13', to: '2026-11-14' }, [relationLink('a', 'fs', 0)]),
+        datedCard('c', { from: '2026-11-14', to: '2026-11-15' }, [relationLink('b', 'fs', 0)]),
+      ];
+    }
+    function fromIs(value: PropertyValue | undefined, from: string): boolean {
+      return typeof value === 'object' && 'from' in value && value.from === from;
+    }
+    /** Drag 1 moves `a` and stalls its root write; Drag 2 moves `b` to 20..21 before `a` lands. */
+    async function overlap(shouldFail?: UndoBoardOptions['shouldFail']) {
+      const aGate = deferredGate();
+      const aStarted = deferredGate();
+      let aCalls = 0;
+      const built = buildUndoBoard(chain(), {
+        beforeWrite: (id) => {
+          if (id === 'a' && ++aCalls === 1) {
+            aStarted.resolve();
+            return aGate.promise;
+          }
+          return undefined;
+        },
+        shouldFail,
+      });
+      const dc = createDateChange(built.board);
+      dc.setAutoShift(true);
+      dc.drop('a', 'move', {
+        first: '2026-11-15' as CalendarDate,
+        last: '2026-11-17' as CalendarDate,
+      });
+      await aStarted.promise;
+      dc.drop('b', 'move', {
+        first: '2026-11-20' as CalendarDate,
+        last: '2026-11-21' as CalendarDate,
+      });
+      await vi.waitFor(() => {
+        expect(dc.writing).toBe(1);
+      });
+      const afterDrag2 = { b: built.dueOf('b'), c: built.dueOf('c'), status: dc.status };
+      aGate.resolve();
+      await vi.waitFor(() => {
+        expect(dc.writing).toBe(0);
+      });
+      // Drag 1's plan: `b` 17..18 and `c` 18..19; no other write lands on those days.
+      const drag1Successors = built.writes.filter(
+        (write) =>
+          (write.cardId === 'b' && fromIs(write.value, '2026-11-17')) ||
+          (write.cardId === 'c' && fromIs(write.value, '2026-11-18')),
+      );
+      return { ...built, dc, afterDrag2, drag1Successors };
+    }
+
+    // ADV-3: Drag 2 committed `b` 20..21 and `c` 21..22; Drag 1's stale plan never writes them.
+    {
+      const run = await overlap();
+      expect(run.afterDrag2).toEqual({
+        b: { from: '2026-11-20', to: '2026-11-21' },
+        c: { from: '2026-11-21', to: '2026-11-22' },
+        status: 'Auto-shifted 1 dependent card.',
+      });
+      expect(run.drag1Successors).toEqual([]);
+      expect(run.dueOf('a')).toEqual({ from: '2026-11-15', to: '2026-11-17' });
+      expect(run.dueOf('b')).toEqual({ from: '2026-11-20', to: '2026-11-21' });
+      expect(run.dueOf('c')).toEqual({ from: '2026-11-21', to: '2026-11-22' });
+      expect(run.dc.status).toBe('Auto-shifted 1 dependent card.');
+      await run.undo.undo();
+      expect(run.dueOf('a')).toEqual({ from: '2026-11-15', to: '2026-11-17' });
+      expect(run.dueOf('b')).toEqual({ from: '2026-11-13', to: '2026-11-14' });
+      expect(run.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+      await run.undo.undo();
+      expect(run.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+      expect(run.undo.canUndo).toBe(false);
+    }
+
+    // ADV-2: Drag 1's `c` 18..19 would be refused, but Drag 1 no longer sends it at all, so
+    // nothing rolls back: `b`/`c` keep Drag 2's dates and `a` keeps Drag 1's, each undoable.
+    {
+      const run = await overlap((id, value) => id === 'c' && fromIs(value, '2026-11-18'));
+      expect(run.drag1Successors).toEqual([]);
+      expect(run.dueOf('a')).toEqual({ from: '2026-11-15', to: '2026-11-17' });
+      expect(run.dueOf('b')).toEqual({ from: '2026-11-20', to: '2026-11-21' });
+      expect(run.dueOf('c')).toEqual({ from: '2026-11-21', to: '2026-11-22' });
+      await run.undo.undo();
+      await run.undo.undo();
+      expect(run.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+      expect(run.dueOf('b')).toEqual({ from: '2026-11-13', to: '2026-11-14' });
+      expect(run.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+      expect(run.undo.canUndo).toBe(false);
+    }
+
+    // Drag 2 itself fails (`c` 21..22 refused) and rolls `b` back: `b`/`c` still belong to the
+    // later gesture, so Drag 1 leaves them where its rollback put them (the late arrow shows the
+    // violation) and one Undo takes `a` back.
+    {
+      const run = await overlap((id, value) => id === 'c' && fromIs(value, '2026-11-21'));
+      expect(run.afterDrag2).toEqual({
+        b: { from: '2026-11-13', to: '2026-11-14' },
+        c: { from: '2026-11-14', to: '2026-11-15' },
+        status: '',
+      });
+      expect(run.drag1Successors).toEqual([]);
+      expect(run.dueOf('a')).toEqual({ from: '2026-11-15', to: '2026-11-17' });
+      expect(run.dueOf('b')).toEqual({ from: '2026-11-13', to: '2026-11-14' });
+      expect(run.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+      expect(run.dc.status).toBe('');
+      await run.undo.undo();
+      expect(run.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+      expect(run.undo.canUndo).toBe(false);
+    }
+  });
+
+  it('decides rollback by date value and recovers successors when a remote edit moves the root', async () => {
+    function deferredGate() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    }
+    function chain(): Card[] {
+      return [
+        datedCard('a', { from: '2026-11-10', to: '2026-11-12' }),
+        datedCard('b', { from: '2026-11-13', to: '2026-11-14' }, [relationLink('a', 'fs', 0)]),
+        datedCard('c', { from: '2026-11-14', to: '2026-11-15' }, [relationLink('b', 'fs', 0)]),
+      ];
+    }
+    function remoteEdit(cards: Card[], cardId: string, change: (card: Card) => Card): Card[] {
+      return cards.map((card) =>
+        card.id === cardId ? { ...change(card), updatedAt: card.updatedAt + 50 } : card,
+      );
+    }
+
+    // CDX-A: a remote title rename on committed `b` while `c` is pending; `c` is refused.
+    // `b`'s date still is the cascade's, so it rolls back, and the remote title stays.
+    {
+      const cGate = deferredGate();
+      const cStarted = deferredGate();
+      const built = buildUndoBoard(chain(), {
+        beforeWrite: (id) => {
+          if (id !== 'c') return undefined;
+          cStarted.resolve();
+          return cGate.promise;
+        },
+        shouldFail: (id) => id === 'c',
+      });
+      const dc = createDateChange(built.board);
+      dc.setAutoShift(true);
+      dc.drop('a', 'move', {
+        first: '2026-11-15' as CalendarDate,
+        last: '2026-11-17' as CalendarDate,
+      });
+      await cStarted.promise;
+      // Let `b`'s write settle (its rollback snapshot taken) before the remote rename lands.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(built.dueOf('b')).toEqual({ from: '2026-11-17', to: '2026-11-18' });
+      built.store.cards = remoteEdit(built.store.cards, 'b', (card) => ({
+        ...card,
+        title: 'B renamed remotely',
+      }));
+      cGate.resolve();
+      await vi.waitFor(() => {
+        expect(dc.writing).toBe(0);
+      });
+      expect(built.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+      expect(built.dueOf('b')).toEqual({ from: '2026-11-13', to: '2026-11-14' });
+      expect(built.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+      expect(built.store.card('b')?.title).toBe('B renamed remotely');
+      expect(dc.status).toBe('');
+      expect(built.undo.canUndo).toBe(false);
+    }
+
+    // CDX-B: a remote move of root `a` to 05..07 while `b` is pending; every successor write
+    // succeeds. The remote root date stays, and the successors it no longer justifies go back.
+    {
+      const bGate = deferredGate();
+      const bStarted = deferredGate();
+      const built = buildUndoBoard(chain(), {
+        beforeWrite: (id) => {
+          if (id !== 'b') return undefined;
+          bStarted.resolve();
+          return bGate.promise;
+        },
+      });
+      const dc = createDateChange(built.board);
+      dc.setAutoShift(true);
+      dc.drop('a', 'move', {
+        first: '2026-11-15' as CalendarDate,
+        last: '2026-11-17' as CalendarDate,
+      });
+      await bStarted.promise;
+      built.store.cards = remoteEdit(built.store.cards, 'a', (card) => ({
+        ...card,
+        fields: {
+          ...card.fields,
+          properties: {
+            ...card.fields.properties,
+            [DUE.id]: { from: '2026-11-05', to: '2026-11-07' },
+          },
+        },
+      }));
+      bGate.resolve();
+      await vi.waitFor(() => {
+        expect(dc.writing).toBe(0);
+      });
+      expect(built.dueOf('a')).toEqual({ from: '2026-11-05', to: '2026-11-07' });
+      expect(built.dueOf('b')).toEqual({ from: '2026-11-13', to: '2026-11-14' });
+      expect(built.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+      expect(dc.status).toBe('');
+      expect(built.undo.canUndo).toBe(false);
+    }
+  });
+
   it('stops safely at cycles in planAutoShiftWrites without infinite loops', () => {
     const a = datedCard('a', { from: '2026-11-10' }, [relationLink('b', 'fs', 0)]);
     const b = datedCard('b', { from: '2026-11-11' }, [relationLink('a', 'fs', 0)]);

@@ -123,7 +123,6 @@ interface WrittenCardSnapshot {
   cardId: string;
   prior: PropertyValue | undefined;
   expected: StoredDateValue;
-  updatedAt: number;
   step: Step;
 }
 
@@ -147,12 +146,8 @@ async function writeCascadeCard(
   const placed = undo.latestGroupStep(groupId);
   const step = placed !== prevStep ? placed : undefined;
   await writing;
-  const after = board.card(cardId);
-  if (!after || !step || !undo.hasGroupStep(groupId, step)) return { kind: 'failed' };
-  return {
-    kind: 'committed',
-    snapshot: { cardId, prior, expected: target, updatedAt: after.updatedAt, step },
-  };
+  if (!board.card(cardId) || !step || !undo.hasGroupStep(groupId, step)) return { kind: 'failed' };
+  return { kind: 'committed', snapshot: { cardId, prior, expected: target, step } };
 }
 
 async function revertCascadeCard(
@@ -328,8 +323,7 @@ export class GanttDateChange {
     gen: number,
   ): boolean {
     if (this.#cardGen.get(snap.cardId) !== gen) return false;
-    const now = board.card(snap.cardId);
-    if (now?.updatedAt !== snap.updatedAt) return false;
+    // By the date alone: a remote edit to another field leaves the cascade's date to take back.
     return keptCardDate(board, snap.cardId, propertyId, snap.expected);
   }
 
@@ -401,12 +395,19 @@ export class GanttDateChange {
       ) {
         return { keptWrites: 0, rolledBack: false };
       }
+      // A successor a later local edit took over while the root was in flight keeps that edit.
       const outcomes = await Promise.all(
         writes.map(({ cardId, value }) =>
-          writeCascadeCard(board, groupId, cardId, propertyId, value),
+          this.#cardGen.get(cardId) === gen
+            ? writeCascadeCard(board, groupId, cardId, propertyId, value)
+            : Promise.resolve<CascadeWriteOutcome>({ kind: 'noop' }),
         ),
       );
-      if (outcomes.every((outcome) => outcome.kind !== 'failed')) {
+      // A remote edit moved the root meanwhile: the successors' shift no longer follows from it.
+      const rootOverwritten =
+        this.#cardGen.get(rootCard.id) === gen &&
+        !keptCardDate(board, rootCard.id, propertyId, nextRootValue);
+      if (!rootOverwritten && outcomes.every((outcome) => outcome.kind !== 'failed')) {
         const keptWrites = writes.filter(({ cardId, value }) =>
           keptCardDate(board, cardId, propertyId, value),
         ).length;
