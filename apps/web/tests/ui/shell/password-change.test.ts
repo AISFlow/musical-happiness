@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import NewPasswordFields from '$lib/components/password/NewPasswordFields.svelte';
 import PasswordChange from '$lib/features/shell/PasswordChange.svelte';
 import { passwordProblemOf } from '$lib/features/shell/password-change.ts';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
@@ -103,10 +104,9 @@ describe('a refused change of the password', () => {
     if (!nextToggle) throw new Error('missing next password toggle');
     await fireEvent.click(nextToggle);
     expect(next).toHaveAttribute('type', 'text');
-    expect(screen.getByRole('button', { name: '비밀번호 숨기기' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    expect(nextToggle).toHaveAttribute('aria-label', '비밀번호 보기');
+    expect(nextToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(nextToggle).toHaveAttribute('title', '비밀번호 숨기기');
 
     // Matching email marks the distinct checklist item unmet.
     await fireEvent.input(next, { target: { value: 'keyholder@example.test' } });
@@ -131,5 +131,43 @@ describe('a refused change of the password', () => {
     await waitFor(() => {
       expect(onChange).toHaveBeenCalledExactlyOnceWith('Old-pass-1!', 'New-pass-2!');
     });
+  });
+
+  it('resets revealed visibility, confirmation input, and mismatch state when resetConfirm() runs while mounted', async () => {
+    void setLocale('en', { reload: false });
+    const { component } = render(NewPasswordFields, {
+      props: {
+        id: 'mounted-pw',
+        label: 'New password',
+        value: 'Pa$$word1',
+      },
+    });
+
+    const primary = screen.getByLabelText('New password');
+    const confirm = screen.getByLabelText('Confirm password');
+    const toggles = screen.getAllByRole('button', { name: 'Show password' });
+    expect(toggles).toHaveLength(2);
+    const [primaryToggle, confirmToggle] = toggles;
+    if (!primaryToggle || !confirmToggle) throw new Error('missing password toggles');
+
+    await fireEvent.click(primaryToggle);
+    await fireEvent.click(confirmToggle);
+    expect(primary).toHaveAttribute('type', 'text');
+    expect(confirm).toHaveAttribute('type', 'text');
+    expect(primaryToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(confirmToggle).toHaveAttribute('aria-pressed', 'true');
+
+    await fireEvent.input(confirm, { target: { value: 'Wrong-pass-1' } });
+    expect(screen.getByTestId('problem-password-confirm')).toHaveAttribute('aria-live', 'polite');
+
+    (component as { resetConfirm: () => void }).resetConfirm();
+    await waitFor(() => {
+      expect(primary).toHaveAttribute('type', 'password');
+      expect(confirm).toHaveAttribute('type', 'password');
+    });
+    expect(primaryToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(confirmToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(confirm).toHaveValue('');
+    expect(screen.queryByTestId('problem-password-confirm')).toBeNull();
   });
 });

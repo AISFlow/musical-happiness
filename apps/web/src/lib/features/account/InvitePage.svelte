@@ -144,7 +144,7 @@
   let displayName = $state('');
   let email = $state('');
   let password = $state('');
-  let accountFields = $state<PasswordConfirmHandle | null>(null);
+  let accountFields = $state.raw<PasswordConfirmHandle | null>(null);
   let working = $state(false);
   let problem = $state<string | undefined>(undefined);
   let fieldProblems = $state.raw<FieldProblems>({});
@@ -248,6 +248,7 @@
       return run('register', async (acceptedToken) => {
         if (accountFields && !(await accountFields.checkConfirm())) return;
         if (!(await terms.check())) return;
+        if (accountFields && !(await accountFields.checkConfirm())) return;
         const name = username.trim();
         const accepted = await accept(acceptedToken, {
           username: name,

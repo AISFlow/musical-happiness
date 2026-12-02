@@ -21,7 +21,7 @@
 
   let password = $state('');
   let passwordRef = $state<HTMLInputElement | null>(null);
-  let passwordFields = $state<PasswordConfirmHandle | null>(null);
+  let passwordFields = $state.raw<PasswordConfirmHandle | null>(null);
   nameWindow(() => [m.reset_title()]);
   let working = $state(false);
   let done = $state(false);

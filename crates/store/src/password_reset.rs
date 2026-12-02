@@ -56,13 +56,15 @@ impl Store {
         now: i64,
     ) -> Result<Option<(String, String)>, StoreError> {
         self.with_conn(async |scope| {
-            let mut find = scope.sql("SELECT user_id FROM password_resets WHERE token_hash = ");
-            find.bind(digest).push_bind(" AND expires_at > ", Time(now));
-            let Some(user_id) = scope.first::<String>(find).await? else {
-                return Ok(None);
-            };
-            let mut read = scope.sql("SELECT username, email FROM users WHERE ");
-            read.push(RESETTABLE).push_bind(" AND id = ", Id(&user_id));
+            let mut read = scope.sql(
+                "SELECT u.username, u.email FROM password_resets pr \
+                 JOIN users u ON u.id = pr.user_id \
+                 WHERE pr.token_hash = ",
+            );
+            read.bind(digest)
+                .push_bind(" AND pr.expires_at > ", Time(now))
+                .push(" AND ")
+                .push(RESETTABLE);
             let Some(row) = scope.fetch_optional(read).await? else {
                 return Ok(None);
             };

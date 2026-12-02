@@ -1,74 +1,75 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  acceptMemoryInvitationPassword,
-  changeMemoryPassword,
-  registerMemoryPassword,
-  resetMemoryPassword,
-} from '$lib/state/memory/passwords.ts';
+import { checkMemoryNewPassword } from '$lib/state/memory/passwords.ts';
 import { closeOwnSpace } from '$lib/state/memory/spaces.ts';
 
 import { setup } from './support.ts';
 
 describe('memory backend PIPA password rules', () => {
-  it('enforces PIPA rules across registration, invitation, change, first-set, and reset', () => {
+  it('enforces PIPA rules in checkMemoryNewPassword and closeOwnSpace', () => {
     const { world, backend } = setup();
     const reader = world.users.get(backend.userId);
     if (!reader) throw new Error('missing reader');
 
     expect(() => {
-      registerMemoryPassword(world, 'new-u1', {
-        username: 'alice_1!',
-        email: 'alice_1!@example.test',
-        password: 'alice_1!',
-      });
-    }).toThrow(expect.objectContaining({ status: 400 }));
+      checkMemoryNewPassword('', { field: 'newPassword' });
+    }).toThrow(
+      expect.objectContaining({
+        status: 400,
+        errors: [expect.objectContaining({ pointer: '/newPassword', reason: 'required' })],
+      }),
+    );
 
-    registerMemoryPassword(world, 'new-u1', {
-      username: 'alice_1!',
-      email: 'alice_1!@example.test',
-      password: 'Pa$$word1',
-    });
-    expect(world.passwords.get('new-u1')).toBe('Pa$$word1');
+    expect(() => {
+      checkMemoryNewPassword('Pa$$word1\n');
+    }).toThrow(
+      expect.objectContaining({
+        status: 400,
+        errors: [expect.objectContaining({ pointer: '/password', reason: 'invalid_characters' })],
+      }),
+    );
 
-    let inviteErr: unknown;
-    try {
-      acceptMemoryInvitationPassword(world, 'inv-u1', {
+    expect(() => {
+      checkMemoryNewPassword('aaaa1!bc', {
         username: 'guest',
         email: 'guest@example.test',
-        password: 'aaaa1!bc',
+        within: 'account',
       });
-    } catch (error) {
-      inviteErr = error;
-    }
-    expect(inviteErr).toMatchObject({
-      status: 400,
-      errors: [{ pointer: '/account/password', reason: 'invalid_format' }],
+    }).toThrow(
+      expect.objectContaining({
+        status: 400,
+        errors: [
+          expect.objectContaining({ pointer: '/account/password', reason: 'invalid_format' }),
+        ],
+      }),
+    );
+
+    expect(() => {
+      checkMemoryNewPassword(reader.email, {
+        username: reader.username,
+        email: reader.email,
+        field: 'newPassword',
+      });
+    }).toThrow(
+      expect.objectContaining({
+        status: 400,
+        errors: [expect.objectContaining({ pointer: '/newPassword', reason: 'invalid_format' })],
+      }),
+    );
+
+    checkMemoryNewPassword('Pa$$word1', {
+      username: 'alice',
+      email: 'alice@example.test',
     });
 
     expect(() => {
       closeOwnSpace(world, reader.id, 'short');
     }).toThrow(expect.objectContaining({ status: 400 }));
-    closeOwnSpace(world, reader.id, 'Old-pass-1!');
-
-    let changeErr: unknown;
-    try {
-      changeMemoryPassword(world, reader.id, 'Old-pass-1!', reader.email);
-    } catch (error) {
-      changeErr = error;
-    }
-    expect(changeErr).toMatchObject({
-      status: 400,
-      errors: [{ pointer: '/newPassword', reason: 'invalid_format' }],
-    });
-
-    changeMemoryPassword(world, reader.id, 'Old-pass-1!', 'New-pass-2!');
-    expect(world.passwords.get(reader.id)).toBe('New-pass-2!');
-
     expect(() => {
-      resetMemoryPassword(world, reader.id, 'Pa$$word');
+      closeOwnSpace(world, reader.id, reader.email);
     }).toThrow(expect.objectContaining({ status: 400 }));
-    resetMemoryPassword(world, reader.id, 'Reset-pass-3!');
-    expect(world.passwords.get(reader.id)).toBe('Reset-pass-3!');
+
+    closeOwnSpace(world, reader.id, 'Old-pass-1!');
+    expect(world.passwords.get(reader.id)).toBe('Old-pass-1!');
   });
 });

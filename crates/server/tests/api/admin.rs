@@ -389,15 +389,16 @@ pub(crate) mod socket {
         th.teardown().await;
     }
 
-    /// A username that no account has returns 404.
+    /// A username that no account has returns 404 before checking PIPA format or hashing.
     #[tokio::test]
     async fn admin_set_password_of_an_unknown_user_is_not_found() {
         let (th, socket) = start_with_admin_socket().await;
 
-        let body = json!({ "password": NEW_PASSWORD }).to_string();
-        let response = set_password(&socket, "nobody", &body).await;
-
-        response.check_error(404, "not-found", "user not found");
+        for password in [NEW_PASSWORD, "Pa$$word"] {
+            let body = json!({ "password": password }).to_string();
+            let response = set_password(&socket, "nobody", &body).await;
+            response.check_error(404, "not-found", "user not found");
+        }
         th.teardown().await;
     }
 

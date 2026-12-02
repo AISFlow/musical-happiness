@@ -32,7 +32,7 @@
     problems,
   }: Props = $props();
 
-  let passwordFields = $state<PasswordConfirmHandle | null>(null);
+  let passwordFields: PasswordConfirmHandle | null = null;
 
   export function resetConfirm(): void {
     passwordFields?.resetConfirm();

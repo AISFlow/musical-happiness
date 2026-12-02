@@ -115,6 +115,7 @@
           {#if asks}
             <Notice
               username={workspace.me?.username ?? ''}
+              email={workspace.me?.email}
               onSet={(password: string) => setPassword(password)}
               onSignInAgain={signInAgain}
               onDismiss={() => {

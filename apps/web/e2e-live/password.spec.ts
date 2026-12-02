@@ -40,10 +40,13 @@ test('the password is changed in the settings; the other sessions end and this o
 
   const toggles = section.getByRole('button', { name: 'Show password' });
   await expect(toggles).toHaveCount(3);
+  await expect(toggles.nth(1)).toHaveAttribute('aria-pressed', 'false');
   await toggles.nth(1).click();
   await expect(next).toHaveAttribute('type', 'text');
-  await section.getByRole('button', { name: 'Hide password' }).click();
+  await expect(toggles.nth(1)).toHaveAttribute('aria-pressed', 'true');
+  await toggles.nth(1).click();
   await expect(next).toHaveAttribute('type', 'password');
+  await expect(toggles.nth(1)).toHaveAttribute('aria-pressed', 'false');
 
   await current.fill(who.password);
   await next.fill('a new long password');

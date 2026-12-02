@@ -14,6 +14,7 @@ afterEach(cleanup);
 function mount(onSet: (password: string) => Promise<void>) {
   const props = {
     username: 'grace',
+    email: 'grace@example.test',
     onSet: vi.fn(onSet),
     onSignInAgain: vi.fn(() => Promise.resolve()),
     onDismiss: vi.fn(),
@@ -23,8 +24,11 @@ function mount(onSet: (password: string) => Promise<void>) {
   return props;
 }
 
-async function setPassword(password: string): Promise<void> {
+async function setPassword(password: string, confirmPassword = password): Promise<void> {
   await fireEvent.input(screen.getByLabelText('New password'), { target: { value: password } });
+  await fireEvent.input(screen.getByLabelText('Confirm password'), {
+    target: { value: confirmPassword },
+  });
   await fireEvent.click(screen.getByRole('button', { name: 'Set password' }));
 }
 
@@ -99,5 +103,65 @@ describe('the notice to set a password', () => {
     await fireEvent.click(screen.getByRole('button', { name: "Don't show again" }));
     expect(props.onDismiss).toHaveBeenCalledOnce();
     expect(props.onSet).not.toHaveBeenCalled();
+  });
+
+  it('blocks mismatched confirmation, checks email/username PIPA rules, and toggles password visibility', async () => {
+    const props = mount(() => Promise.resolve());
+    const primary = screen.getByTestId('password-notice-field');
+    const confirm = screen.getByLabelText('Confirm password');
+    const toggles = screen.getAllByRole('button', { name: 'Show password' });
+    expect(toggles).toHaveLength(2);
+    const primaryToggle = toggles[0];
+    if (!primaryToggle) throw new Error('missing primary toggle');
+
+    expect(primaryToggle).toHaveAttribute('aria-pressed', 'false');
+    expect(primaryToggle).toHaveAttribute('title', 'Show password');
+    await fireEvent.click(primaryToggle);
+    expect(primary).toHaveAttribute('type', 'text');
+    expect(primaryToggle).toHaveAttribute('aria-label', 'Show password');
+    expect(primaryToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(primaryToggle).toHaveAttribute('title', 'Hide password');
+
+    // Matching the account's email keeps the distinct rule unmet, with sr-only status text.
+    expect(screen.getByTestId('password-rule-classes')).toHaveTextContent('Not met:');
+    expect(screen.getByTestId('password-rule-distinct')).toHaveTextContent('Not met:');
+    await fireEvent.input(primary, { target: { value: 'grace@example.test' } });
+    expect(screen.getByTestId('password-rule-classes')).toHaveTextContent('✓');
+    expect(screen.getByTestId('password-rule-classes')).toHaveTextContent('Met:');
+    expect(screen.getByTestId('password-rule-distinct')).toHaveTextContent('•');
+    expect(screen.getByTestId('password-rule-distinct')).toHaveTextContent('Not met:');
+
+    await fireEvent.input(primary, { target: { value: 'Pa$$word1' } });
+    expect(screen.getByTestId('password-rule-classes')).toHaveTextContent('✓');
+    expect(screen.getByTestId('password-rule-classes')).toHaveTextContent('Met:');
+    expect(screen.getByTestId('password-rule-distinct')).toHaveTextContent('✓');
+    expect(screen.getByTestId('password-rule-distinct')).toHaveTextContent('Met:');
+
+    // Typing a valid prefix does not trigger premature mismatch or aria-invalid.
+    await fireEvent.input(confirm, { target: { value: 'Pa$$' } });
+    expect(screen.queryByTestId('problem-password-confirm')).toBeNull();
+    expect(confirm).not.toHaveAttribute('aria-invalid');
+
+    // Blurring an incomplete confirmation surfaces polite mismatch feedback without role="alert".
+    await fireEvent.blur(confirm);
+    const politeMismatch = screen.getByTestId('problem-password-confirm');
+    expect(politeMismatch).toHaveTextContent('Passwords do not match.');
+    expect(politeMismatch).not.toHaveAttribute('role');
+    expect(politeMismatch).toHaveAttribute('aria-live', 'polite');
+
+    // Submitting mismatched confirmation blocks onSet, announces role="alert", and focuses confirm.
+    await fireEvent.click(screen.getByRole('button', { name: 'Set password' }));
+    const submitMismatch = await screen.findByTestId('problem-password-confirm');
+    expect(submitMismatch).toHaveAttribute('role', 'alert');
+    await waitFor(() => {
+      expect(confirm).toHaveFocus();
+    });
+    expect(props.onSet).not.toHaveBeenCalled();
+
+    await fireEvent.input(confirm, { target: { value: 'Pa$$word1' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Set password' }));
+    await waitFor(() => {
+      expect(props.onSet).toHaveBeenCalledExactlyOnceWith('Pa$$word1');
+    });
   });
 });

@@ -26,6 +26,7 @@
     dataTestid?: string | undefined;
     toggleTestid?: string | undefined;
     oninput?: ((event: Event) => void) | undefined;
+    onblur?: ((event: FocusEvent) => void) | undefined;
     class?: string | undefined;
   }
 
@@ -43,11 +44,16 @@
     dataTestid,
     toggleTestid,
     oninput,
+    onblur,
     class: className,
   }: Props = $props();
 
   let revealed = $state(false);
   const toggleLabel = $derived(revealed ? m.account_password_hide() : m.account_password_show());
+
+  export function hide(): void {
+    revealed = false;
+  }
 </script>
 
 <div class="relative flex min-w-0 items-center">
@@ -68,6 +74,7 @@
     aria-describedby={ariaDescribedby}
     data-testid={dataTestid}
     {oninput}
+    {onblur}
     class={['pr-9 roomy:h-touch roomy:pr-11 roomy:text-base', className]}
   />
   <Button
@@ -75,7 +82,7 @@
     variant="ghost"
     size="icon"
     {disabled}
-    aria-label={toggleLabel}
+    aria-label={m.account_password_show()}
     title={toggleLabel}
     aria-pressed={revealed}
     data-testid={toggleTestid ?? `${id}-toggle`}

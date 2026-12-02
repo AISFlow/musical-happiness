@@ -445,9 +445,8 @@ async fn get_me_not_login_yet() {
 #[tokio::test]
 async fn get_me_logged_in() {
     let th = Setup::native().start().await;
-    let password = new_id();
     let client = th
-        .register_and_login(FAKE_USERNAME, FAKE_EMAIL, &password)
+        .register_and_login(FAKE_USERNAME, FAKE_EMAIL, PASSWORD)
         .await;
 
     let response = client.get("/users/me").await;
@@ -495,7 +494,7 @@ async fn get_me_logged_in() {
 async fn get_user() {
     let th = Setup::native().start().await;
     let client = th
-        .register_and_login(FAKE_USERNAME, FAKE_EMAIL, &new_id())
+        .register_and_login(FAKE_USERNAME, FAKE_EMAIL, PASSWORD)
         .await;
     let me = client.me().await;
 

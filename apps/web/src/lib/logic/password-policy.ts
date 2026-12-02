@@ -22,6 +22,11 @@ export interface PasswordIdentity {
   email?: string | undefined;
 }
 
+/** Imperative handle exposed by `PasswordInput` via `bind:this`. */
+export interface PasswordInputHandle {
+  hide(): void;
+}
+
 /** Imperative handle exposed by `NewPasswordFields` and `AccountFields` via `bind:this`. */
 export interface PasswordConfirmHandle {
   resetConfirm(): void;

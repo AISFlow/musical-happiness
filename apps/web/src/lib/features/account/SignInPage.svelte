@@ -155,7 +155,7 @@
   let displayName = $state('');
   let email = $state('');
   let password = $state('');
-  let accountFields = $state<PasswordConfirmHandle | null>(null);
+  let accountFields = $state.raw<PasswordConfirmHandle | null>(null);
   let working = $state(false);
   let problem = $state<string | undefined>(oidcError ? oidcProblemOf(oidcError) : undefined);
 
@@ -222,6 +222,7 @@
         }
         if (accountFields && !(await accountFields.checkConfirm())) return;
         if (!(await terms.check())) return;
+        if (accountFields && !(await accountFields.checkConfirm())) return;
         const registered = await onRegister({
           ...(named ? { organizationName: started } : {}),
           username: username.trim(),

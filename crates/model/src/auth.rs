@@ -191,8 +191,10 @@ pub struct RegisterRequest {
     pub username: String,
     /// The email address.
     pub email: String,
-    /// The password the account is to have: at least 8 characters, and at most 1024
-    /// bytes in UTF-8.
+    /// The password the account is to have: at least 8 characters and at most 1024
+    /// UTF-8 bytes without control characters, combining at least 3 character types with
+    /// 8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
+    /// consecutive characters and distinct from the account's user name and email.
     pub password: String,
     /// The name to be shown by; may be left out or empty for none, not `null`. Checked
     /// as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
@@ -230,9 +232,11 @@ impl RegisterRequest {
     /// Returns every member that is refused, in the order of the members: the user name
     /// if it is blank, longer than [`USERNAME_MAX_LENGTH`], or holds `@` or control
     /// characters, the email address if it is blank or not well formed, the display
-    /// name if it is not one ([`display_name`]), the password if it is empty,
-    /// shorter than [`MINIMUM_PASSWORD_LENGTH`] or longer than
-    /// [`MAXIMUM_PASSWORD_BYTES`], and the organization name if there is one and it is
+    /// name if it is not one ([`display_name`]), the password if
+    /// [`check_new_password_for`] refuses it (empty, control characters, shorter than
+    /// [`MINIMUM_PASSWORD_LENGTH`], longer than [`MAXIMUM_PASSWORD_BYTES`], insufficient
+    /// character-class diversity, 4+ identical consecutive characters, or matching the
+    /// user name or email), and the organization name if there is one and it is
     /// not one ([`organization_name`]).
     pub fn validate(&self) -> Result<(), Refusals> {
         let mut refused = self.account().refusals();
@@ -396,8 +400,10 @@ pub struct NewAccount {
     pub username: String,
     /// The email address.
     pub email: String,
-    /// The password the account is to have: at least 8 characters, and at most 1024
-    /// bytes in UTF-8.
+    /// The password the account is to have: at least 8 characters and at most 1024
+    /// UTF-8 bytes without control characters, combining at least 3 character types with
+    /// 8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
+    /// consecutive characters and distinct from the account's user name and email.
     pub password: String,
     /// The name to be shown by; may be left out or empty for none, not `null`. Checked
     /// as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
@@ -523,8 +529,10 @@ impl NewAccount {
     /// if it is blank, longer than [`USERNAME_MAX_LENGTH`], or holds `@`, control, or
     /// invisible/direction-override characters, the email address if it is blank or not
     /// well formed, the display name if it is not one ([`display_name`]), and the
-    /// password if it is empty, shorter than [`MINIMUM_PASSWORD_LENGTH`] or longer than
-    /// [`MAXIMUM_PASSWORD_BYTES`].
+    /// password if [`check_new_password_for`] refuses it (empty, control characters,
+    /// shorter than [`MINIMUM_PASSWORD_LENGTH`], longer than [`MAXIMUM_PASSWORD_BYTES`],
+    /// insufficient character-class diversity, 4+ identical consecutive characters, or
+    /// matching the user name or email).
     pub fn validate(&self) -> Result<(), Refusals> {
         self.refusals().into_result()
     }
@@ -595,7 +603,10 @@ impl fmt::Debug for RegisterRequest {
 pub struct ChangePasswordRequest {
     /// The current password.
     pub old_password: String,
-    /// The password to change to.
+    /// The password to change to: checked against the Korean PIPA password creation
+    /// rules (8+ characters with 3+ character types or 10+ characters with 2+ types, at
+    /// most 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive
+    /// characters, and distinct from the account's user name and email).
     pub new_password: String,
 }
 
@@ -605,8 +616,9 @@ impl ChangePasswordRequest {
     /// # Errors
     ///
     /// Returns every member that is refused: the old password if it is empty, and the
-    /// new one if it is empty, shorter than [`MINIMUM_PASSWORD_LENGTH`] or longer than
-    /// [`MAXIMUM_PASSWORD_BYTES`].
+    /// new one if [`check_new_password`] refuses it (empty, control characters, shorter
+    /// than [`MINIMUM_PASSWORD_LENGTH`], longer than [`MAXIMUM_PASSWORD_BYTES`],
+    /// insufficient character-class diversity, or 4+ identical consecutive characters).
     pub fn validate(&self) -> Result<(), Refusals> {
         let mut refused = Refusals::new();
         if self.old_password.is_empty() {
@@ -641,7 +653,10 @@ impl fmt::Debug for ChangePasswordRequest {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SetPasswordRequest {
-    /// The password to sign in with from now on.
+    /// The password to sign in with from now on: checked against the Korean PIPA password
+    /// creation rules (8+ characters with 3+ character types or 10+ characters with 2+
+    /// types, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical
+    /// consecutive characters, and distinct from the account's user name and email).
     pub password: String,
 }
 
@@ -650,8 +665,10 @@ impl SetPasswordRequest {
     ///
     /// # Errors
     ///
-    /// Returns `password` refused if it is empty, shorter than
-    /// [`MINIMUM_PASSWORD_LENGTH`] or longer than [`MAXIMUM_PASSWORD_BYTES`].
+    /// Returns `password` refused if [`check_new_password`] refuses it (empty, control
+    /// characters, shorter than [`MINIMUM_PASSWORD_LENGTH`], longer than
+    /// [`MAXIMUM_PASSWORD_BYTES`], insufficient character-class diversity, or 4+
+    /// identical consecutive characters).
     pub fn validate(&self) -> Result<(), Refusals> {
         let mut refused = Refusals::new();
         if let Err(error) = check_new_password(&self.password) {

@@ -541,10 +541,9 @@ describe('the sign-in page and who may make an account', () => {
       expect(loginToggle).toHaveAttribute('aria-pressed', 'false');
       await fireEvent.click(loginToggle);
       expect(loginPw).toHaveAttribute('type', 'text');
-      expect(screen.getByRole('button', { name: '비밀번호 숨기기' })).toHaveAttribute(
-        'aria-pressed',
-        'true',
-      );
+      expect(loginToggle).toHaveAttribute('aria-label', '비밀번호 보기');
+      expect(loginToggle).toHaveAttribute('aria-pressed', 'true');
+      expect(loginToggle).toHaveAttribute('title', '비밀번호 숨기기');
 
       // Switch to register mode.
       await fireEvent.click(await screen.findByRole('button', { name: '처음인가요? 계정 만들기' }));

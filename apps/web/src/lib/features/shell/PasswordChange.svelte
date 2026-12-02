@@ -35,7 +35,7 @@
   let toggle = $state<HTMLElement | null>(null);
   let currentField = $state<HTMLInputElement | null>(null);
   let nextField = $state<HTMLInputElement | null>(null);
-  let passwordFields = $state<PasswordConfirmHandle | null>(null);
+  let passwordFields = $state.raw<PasswordConfirmHandle | null>(null);
 
   function fold(): void {
     passwordFields?.resetConfirm();
