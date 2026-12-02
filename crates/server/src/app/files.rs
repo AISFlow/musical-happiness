@@ -23,10 +23,52 @@ use crate::auth::now_millis;
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::file_text::{
-    CaptureReader, MAGIC_PREFIX_LEN, MAX_EXTRACT_INPUT_BYTES, extract_file_text_async,
-    may_have_extractable_text,
+    CaptureReader, CapturedUpload, ExtractedText, MAGIC_PREFIX_LEN, MAX_EXTRACT_INPUT_BYTES,
+    extract_file_text_async_with_status, may_have_extractable_text,
 };
 use crate::storage::{FileStream, StorageError};
+
+/// Outcome of reading and extracting plain text from a stored object.
+pub(super) enum StoredTextExtraction {
+    /// Extraction ran cleanly (including confirmed empty, encrypted, corrupt, or over-limit files).
+    Completed(ExtractedText),
+    /// Transient storage I/O or blocking-worker failure: fail open without caching `''`.
+    TransientFailure,
+}
+
+/// Extracts searchable plain text and truncation state from a streaming upload capture.
+pub(super) async fn extract_captured_upload(captured: CapturedUpload) -> StoredTextExtraction {
+    match captured {
+        CapturedUpload::Bytes(bytes) => match extract_file_text_async_with_status(bytes).await {
+            Ok(extracted) => StoredTextExtraction::Completed(extracted),
+            Err(error) => {
+                tracing::warn!(%error, "attachment text extraction task failed; leaving unextracted");
+                StoredTextExtraction::TransientFailure
+            }
+        },
+        CapturedUpload::TooLarge => StoredTextExtraction::Completed(ExtractedText {
+            text: String::new(),
+            truncated: true,
+        }),
+        CapturedUpload::NotCandidate => StoredTextExtraction::Completed(ExtractedText::EMPTY),
+    }
+}
+
+/// Applies a [`StoredTextExtraction`] outcome onto a new [`FileRecord`].
+pub(super) fn apply_text_extraction(record: &mut FileRecord, outcome: StoredTextExtraction) {
+    match outcome {
+        StoredTextExtraction::Completed(extracted) => {
+            record.search_text = extracted.text;
+            record.search_text_extracted = true;
+            record.search_text_truncated = extracted.truncated;
+        }
+        StoredTextExtraction::TransientFailure => {
+            record.search_text.clear();
+            record.search_text_extracted = false;
+            record.search_text_truncated = false;
+        }
+    }
+}
 
 /// What a request misses that asks for a file that is not there.
 pub(crate) const FILE: &str = "file";
@@ -166,12 +208,9 @@ impl App {
             written.give_up().await;
             return Err(error);
         }
-        let search_text = match capture.into_captured() {
-            Some(bytes) => extract_file_text_async(bytes).await,
-            None => String::new(),
-        };
+        let extraction = extract_captured_upload(capture.into_captured()).await;
         let mut record = file_record(container_id, place, size, user_id);
-        record.search_text = search_text;
+        apply_text_extraction(&mut record, extraction);
         written.record(&record).await?;
         Ok(record.stored_name)
     }
@@ -328,38 +367,60 @@ impl App {
         place: FilePlace,
         size: u64,
     ) -> Result<String, AppError> {
-        let search_text = self.extract_stored_file_text(&place.path, size).await;
+        let extraction = self.extract_stored_file_text(&place.path, size).await;
         let mut record = file_record(&upload.container_id, place, size, &upload.user_id);
-        record.search_text = search_text;
+        apply_text_extraction(&mut record, extraction);
         self.store().save_file_record(&record).await?;
         Ok(record.stored_name)
     }
 
     /// Peeks the magic header of a stored object at `path` and, if it could be a supported
     /// document container within [`MAX_EXTRACT_INPUT_BYTES`], reads and extracts searchable
-    /// plain text. Always fails open to an empty string so uploads and restores never fail.
-    pub(super) async fn extract_stored_file_text(&self, path: &str, size: u64) -> String {
+    /// plain text. Distinguishes clean completion (including confirmed empty/encrypted/corrupt
+    /// and over-limit inputs) from transient storage or worker failures.
+    pub(super) async fn extract_stored_file_text(
+        &self,
+        path: &str,
+        size: u64,
+    ) -> StoredTextExtraction {
         let max_bytes = u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX);
         let prefix_len = u64::try_from(MAGIC_PREFIX_LEN).unwrap_or(8);
-        if size < prefix_len || size > max_bytes {
-            return String::new();
+        if size < prefix_len {
+            return StoredTextExtraction::Completed(ExtractedText::EMPTY);
         }
         let Ok(head_stream) = self.files().read(path, Some(0..prefix_len)).await else {
-            return String::new();
+            return StoredTextExtraction::TransientFailure;
         };
-        let Some(head) = read_stream_bounded(head_stream, MAGIC_PREFIX_LEN).await else {
-            return String::new();
+        let ReadBounded::Bytes(head) = read_stream_bounded(head_stream, MAGIC_PREFIX_LEN).await
+        else {
+            return StoredTextExtraction::TransientFailure;
         };
         if !may_have_extractable_text(&head) {
-            return String::new();
+            return StoredTextExtraction::Completed(ExtractedText::EMPTY);
+        }
+        if size > max_bytes {
+            return StoredTextExtraction::Completed(ExtractedText {
+                text: String::new(),
+                truncated: true,
+            });
         }
         let Ok(full_stream) = self.files().read(path, None).await else {
-            return String::new();
+            return StoredTextExtraction::TransientFailure;
         };
-        let Some(bytes) = read_stream_bounded(full_stream, MAX_EXTRACT_INPUT_BYTES).await else {
-            return String::new();
-        };
-        extract_file_text_async(bytes).await
+        match read_stream_bounded(full_stream, MAX_EXTRACT_INPUT_BYTES).await {
+            ReadBounded::Bytes(bytes) => match extract_file_text_async_with_status(bytes).await {
+                Ok(extracted) => StoredTextExtraction::Completed(extracted),
+                Err(error) => {
+                    tracing::warn!(%error, "stored file text extraction task failed");
+                    StoredTextExtraction::TransientFailure
+                }
+            },
+            ReadBounded::TooLarge => StoredTextExtraction::Completed(ExtractedText {
+                text: String::new(),
+                truncated: true,
+            }),
+            ReadBounded::IoError => StoredTextExtraction::TransientFailure,
+        }
     }
 
     /// Stores the bytes of `upload`, read from `reader`, as [`App::save_file_by`] stores
@@ -778,19 +839,29 @@ pub(super) fn file_record(
         version: 1,
         created_by: user_id.to_owned(),
         search_text: String::new(),
+        search_text_extracted: false,
+        search_text_truncated: false,
     }
 }
 
-async fn read_stream_bounded(mut stream: FileStream, limit: usize) -> Option<Vec<u8>> {
+enum ReadBounded {
+    Bytes(Vec<u8>),
+    TooLarge,
+    IoError,
+}
+
+async fn read_stream_bounded(mut stream: FileStream, limit: usize) -> ReadBounded {
     let mut buf = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let bytes = chunk.ok()?;
+        let Ok(bytes) = chunk else {
+            return ReadBounded::IoError;
+        };
         if buf.len().saturating_add(bytes.len()) > limit {
-            return None;
+            return ReadBounded::TooLarge;
         }
         buf.extend_from_slice(&bytes);
     }
-    Some(buf)
+    ReadBounded::Bytes(buf)
 }
 
 /// Points the images and file blocks of a copied body at the copies of their files. One

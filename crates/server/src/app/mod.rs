@@ -340,6 +340,8 @@ struct Inner {
     /// The memory the parts of uploads to the object store may take while they are
     /// received, in KiB (`uploads::PARTS_IN_MEMORY`).
     part_memory: Arc<tokio::sync::Semaphore>,
+    /// Bounded concurrency slots for heavy file-version text extraction and diffing.
+    file_version_diffs: Arc<tokio::sync::Semaphore>,
     /// The last answer of the readiness checks.
     readiness: readiness::Kept,
     /// Whether the built-in templates are owed.
@@ -457,6 +459,9 @@ impl App {
                 upload_turns: uploads::UploadTurns::default(),
                 receiving_parts: uploads::ReceivingParts::default(),
                 part_memory: Arc::new(tokio::sync::Semaphore::new(part_memory)),
+                file_version_diffs: Arc::new(tokio::sync::Semaphore::new(
+                    file_versions::MAX_CONCURRENT_FILE_VERSION_DIFFS,
+                )),
                 readiness: readiness::Kept::default(),
                 template_stock: template_stock::TemplateStock::default(),
                 exports,

@@ -13,11 +13,25 @@
  * nobody from writing a version.
  */
 import type { FileLease, HeldFileLease } from '../file-viewer/lease.svelte.ts';
-import type { FileVersion } from '../file-viewer/versions.svelte.ts';
+import type {
+  FileVersion,
+  FileVersionDiff,
+  FileVersionDiffHunk,
+  FileVersionDiffLine,
+  FileVersionDiffLineKind,
+} from '../file-viewer/versions.svelte.ts';
 
 import type { UploadedFile } from './backend.ts';
 
-export type { FileLease, FileVersion, HeldFileLease };
+export type {
+  FileLease,
+  FileVersion,
+  FileVersionDiff,
+  FileVersionDiffHunk,
+  FileVersionDiffLine,
+  FileVersionDiffLineKind,
+  HeldFileLease,
+};
 
 /** The reason of a 409 for a version written from one that is the newest no more. */
 export const FILE_VERSION_STALE = 'file_version_stale';
@@ -30,6 +44,14 @@ export interface FileVersions {
   list(containerId: string, fileId: string): Promise<FileVersion[]>;
   /** The bytes of one version; 404 for one the file has no more. */
   bytes(containerId: string, fileId: string, version: number, signal?: AbortSignal): Promise<Blob>;
+  /** Line-by-line plain-text diff between two kept versions; 404 when either is missing. */
+  diff(
+    containerId: string,
+    fileId: string,
+    fromVersion: number,
+    toVersion: number,
+    signal?: AbortSignal,
+  ): Promise<FileVersionDiff>;
   /**
    * Makes an uploaded file of the same board or wiki the file's new version,
    * for who edits it: the upload is no file of its own after. 409 when the

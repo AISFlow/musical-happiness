@@ -217,7 +217,7 @@ async fn write_one_staged_file(
         .with_reason(Reason::ArchiveEntryTooLarge));
     }
     let stored = staged.store(&prepared.record.path).await?;
-    prepared.record.search_text = stored.search_text;
+    crate::app::files::apply_text_extraction(&mut prepared.record, stored.extraction);
     Ok(())
 }
 

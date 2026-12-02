@@ -138,6 +138,11 @@ pub(super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "getFileVersion",
     ),
     (
+        "GET",
+        "/containers/{containerId}/files/{fileId}/versions/{fromVersion}/diff/{toVersion}",
+        "getFileVersionDiff",
+    ),
+    (
         "POST",
         "/containers/{containerId}/files/{fileId}/versions/{version}/restore",
         "restoreFileVersion",
@@ -1425,6 +1430,8 @@ impl Items<'_> {
             .replace("{teamId}", &pick(self.team, UNKNOWN_ID))
             .replace("{partNumber}", "1")
             .replace("{version}", "1")
+            .replace("{fromVersion}", "1")
+            .replace("{toVersion}", "1")
             // The card's number on its board; of nothing, one that no card has.
             .replace("{number}", &pick(&number, "999999"))
             .replace("{leaseId}", UNKNOWN_ID)

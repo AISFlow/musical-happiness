@@ -9,14 +9,17 @@
 use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::HeaderMap;
-use fvoci_model::{FileVersion, FileVersionBase, NewFileVersion, Problem};
+use fvoci_model::{FileVersion, FileVersionBase, FileVersionDiff, NewFileVersion, Problem};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::body::decode_object;
 use super::body_versions::version_number;
 use super::contract::bodies::Binary;
-use super::contract::params::{ContainerId, FileId, FileVersionNumber, MemberWorkspaceId};
+use super::contract::params::{
+    ContainerId, FileDiffFromVersion, FileDiffToVersion, FileId, FileVersionNumber,
+    MemberWorkspaceId,
+};
 use super::contract::tag;
 use super::files::{require_file_reader, serve_stored};
 use super::workspace::InContainer;
@@ -30,6 +33,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_file_versions, handle_add_file_version))
         .routes(routes!(handle_get_file_version))
+        .routes(routes!(handle_get_file_version_diff))
         .routes(routes!(handle_restore_file_version))
 }
 
@@ -91,6 +95,41 @@ async fn handle_get_file_version(
         .kept_file_version(&container_id, &file_id, version_number(&version)?)
         .await?;
     serve_stored(&ws.app, &record, &kept.path, kept.created_at, &headers).await
+}
+
+/// Line-by-line plain-text diff between two kept versions of a file
+///
+/// Compares the extracted plain text of `fromVersion` and `toVersion` for supported
+/// document attachments (`.hwp`, `.hwpx`, `.docx`, `.doc`), returning structured unified
+/// hunks (`equal`, `added`, `removed`). Unsupported binary files return `supported: false`
+/// with empty hunks. Large inputs or complex edits are bounded and signal `truncated: true`.
+/// For whom `getFileVersions` is for; a missing file or version is 404.
+#[utoipa::path(
+    get,
+    path = "/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions/{fromVersion}/diff/{toVersion}",
+    operation_id = "getFileVersionDiff",
+    tag = tag::FILES,
+    params(MemberWorkspaceId, ContainerId, FileId, FileDiffFromVersion, FileDiffToVersion),
+    responses((status = 200, description = "Structured line diff between the two kept versions.", body = FileVersionDiff)),
+)]
+async fn handle_get_file_version_diff(
+    Delegated(InContainer(ws), ..): Delegated<Read, InContainer>,
+    Path((_, container_id, file_id, from_version, to_version)): Path<(
+        String,
+        String,
+        String,
+        String,
+        String,
+    )>,
+) -> ApiResult {
+    require_file_reader(&ws.app, &ws.caller.user_id, &container_id).await?;
+    let from = version_number(&from_version)?;
+    let to = version_number(&to_version)?;
+    let diff = ws
+        .app
+        .diff_file_versions(&container_id, &file_id, from, to)
+        .await?;
+    Ok(json_response(&diff))
 }
 
 /// Write a new version of a file
