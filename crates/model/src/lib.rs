@@ -124,7 +124,7 @@ pub use board_ops::{
     CardMovesRequest, CardMovesResult, CategoryContainerUpdate, CategoryPatch,
     ContainerPermissions, CopiedContainerResult, CopyContainerToWorkspaceRequest, DoneWhen,
     DuplicateAs, MAX_CARD_BATCH, NewCardAttachment, RestoredCards, default_blank_board_scaffolding,
-    extract_card_due_point, is_card_done,
+    extract_card_due_first_date, extract_card_due_point, is_card_done,
 };
 pub use body::{
     BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_VERSION, Body,
@@ -179,7 +179,7 @@ pub use container::{
     Container, ContainerError, ContainerKind, ContainerKinds, ContainerMember,
     ContainerMemberPatch, ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility,
     MemberRef, MinimumRole, ParseContainerKindError, ParseContainerSearchFieldError,
-    ParseContainerVisibilityError,
+    ParseContainerVisibilityError, due_date_property_of,
 };
 pub use container_copy::{
     ContainerCopy, CopiedSchedule, CopyTitle, ScheduleNote, move_copied_days,

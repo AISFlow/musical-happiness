@@ -461,8 +461,16 @@ impl Recurrence {
     }
 
     /// Builds an RFC 5545 `RRULE` property value for `.ics` export of a card due on the
-    /// date `start` (`DTSTART;VALUE=DATE`), when the recurrence is anchored to its due
-    /// date (`RecurrenceAnchor::Due`).
+    /// date `start` (`DTSTART;VALUE=DATE`): [`Recurrence::to_rrule_of_range`] of a range
+    /// of one day.
+    #[must_use]
+    pub fn to_rrule(&self, start: Date) -> Option<String> {
+        self.to_rrule_of_range(start, start)
+    }
+
+    /// Builds an RFC 5545 `RRULE` property value for `.ics` export of a card due on the
+    /// dates `first` to `last` (`DTSTART;VALUE=DATE` is `last`, its deadline), when the
+    /// recurrence is anchored to its due date (`RecurrenceAnchor::Due`).
     ///
     /// A chain counted from the 29th, 30th or 31st of a month clamps to the last day of
     /// a shorter month ([`Recurrence::next_due`]), where RFC 5545 skips the month: the
@@ -470,18 +478,29 @@ impl Recurrence {
     /// has (`BYMONTHDAY=28,29,30,31;BYSETPOS=-1` for the 31st), and a yearly chain from
     /// the 29th of February the 28th of a year without one.
     ///
+    /// The chain of a range counts its steps from `first` and moves `last` by as many
+    /// days, so its deadlines follow a rule counted from `last` only where that keeps
+    /// the span between the two ([`Recurrence::keeps_its_span`]); `UNTIL` bounds the
+    /// deadlines, as many days after [`Recurrence::until`] as the range is long.
+    ///
     /// Returns `None` for completion-anchored rules, whose schedule cannot be expressed
-    /// statically, and for a `start` that is not the day the chain clamps to, where the
-    /// subscriber's dates would differ from the server's. A card due at a time has no
-    /// rule: its chain keeps its wall-clock time and weekdays in the time zone of whoever
-    /// completes it, which a `DTSTART` in UTC does not carry across offsets and their
-    /// changes, and which nothing exported can name beforehand.
+    /// statically, for a start that is not the day the chain clamps to and for a range
+    /// whose deadlines no rule counted from `last` gives, where the subscriber's dates
+    /// would differ from the server's. A card due at a time has no rule: its chain
+    /// keeps its wall-clock time and weekdays in the time zone of whoever completes it,
+    /// which a `DTSTART` in UTC does not carry across offsets and their changes, and
+    /// which nothing exported can name beforehand.
     #[must_use]
-    pub fn to_rrule(&self, start: Date) -> Option<String> {
+    pub fn to_rrule_of_range(&self, first: Date, last: Date) -> Option<String> {
         if self.anchor != RecurrenceAnchor::Due {
             return None;
         }
-        let clamped_days = self.clamped_days(start)?;
+        let span = i64::from(first.until((Unit::Day, last)).ok()?.get_days());
+        let clamped_days = match span {
+            0 => self.clamped_days(last)?,
+            1.. if self.keeps_its_span(first, span) => "",
+            _ => return None,
+        };
         let freq = match self.unit {
             RecurrenceUnit::Day => "DAILY",
             RecurrenceUnit::Week => "WEEKLY",
@@ -503,6 +522,7 @@ impl Recurrence {
         }
         rrule.push_str(clamped_days);
         if let Some(until) = self.until {
+            let until = until.checked_add(Span::new().try_days(span).ok()?).ok()?;
             let _ = write!(
                 rrule,
                 ";UNTIL={:04}{:02}{:02}",
@@ -512,6 +532,27 @@ impl Recurrence {
             );
         }
         Some(rrule)
+    }
+
+    /// Whether the deadlines of a chain of ranges from `first`, `span` days long (one at
+    /// least), fall where a rule counted from the range's last day puts them: a day or a
+    /// week moves both ends alike, and so do weekdays a whole number of weeks apart; a
+    /// month or a year only while the range never reaches past the 28th, the last day
+    /// every month has, since the chain moves its first day by months and its last by
+    /// as many days.
+    fn keeps_its_span(&self, first: Date, span: i64) -> bool {
+        let origin = self.origin(first);
+        match self.unit {
+            RecurrenceUnit::Day => true,
+            RecurrenceUnit::Week => self.by_weekday.is_empty() || span % 7 == 0,
+            RecurrenceUnit::Month => {
+                first.day() == origin.day() && i64::from(origin.day()) + span <= 28
+            }
+            RecurrenceUnit::Year => {
+                (first.month(), first.day()) == (origin.month(), origin.day())
+                    && i64::from(origin.day()) + span <= 28
+            }
+        }
     }
 
     /// The members of an `RRULE` (after `FREQ`, `INTERVAL` and `BYDAY`) that keep the

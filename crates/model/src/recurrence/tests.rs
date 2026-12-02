@@ -624,6 +624,236 @@ fn an_rrule_is_left_out_where_the_start_is_not_the_day_of_its_chain() {
     assert_eq!(leap_chain.to_rrule(jiff::civil::date(2025, 3, 1)), None);
 }
 
+/// The deadlines (`to`) of the `count` cards after one due from `first` to `last`, each
+/// completed on its first day; fewer where the chain ends (`until`).
+fn range_chain(recurrence: Recurrence, first: &str, last: &str, count: usize) -> Vec<String> {
+    let (mut recurrence, mut due) = (recurrence, json!({"from": first, "to": last}));
+    let mut deadlines = Vec::new();
+    for _ in 0..count {
+        let today = due["from"].as_str().expect("a date").to_owned();
+        let Some(moved) = recurrence.next_due(Some(&due), noon_of(&today), &utc()) else {
+            break;
+        };
+        recurrence = recurrence.handed_on(Some(&due), &utc());
+        due = moved;
+        deadlines.push(due["to"].as_str().expect("a date").to_owned());
+    }
+    deadlines
+}
+
+/// The days after `start` (its `DTSTART`) that an `RRULE` of `FREQ`, `INTERVAL`, `BYDAY`
+/// and `UNTIL` gives, at most `count`, as RFC 5545 reads it with weeks from Monday: a
+/// month or a year without the day of `start` gives none.
+fn rule_days(rrule: &str, start: Date, count: usize) -> Vec<String> {
+    let member = |name: &str| rrule.split(';').find_map(|part| part.strip_prefix(name));
+    let every: i64 = member("INTERVAL=").map_or(1, |n| n.parse().expect("an interval"));
+    let until: Option<Date> = member("UNTIL=").map(|day| {
+        let (year, rest) = day.split_at(4);
+        let (month, day) = rest.split_at(2);
+        jiff::civil::date(
+            year.parse().expect("a year"),
+            month.parse().expect("a month"),
+            day.parse().expect("a day"),
+        )
+    });
+    let weekdays: Vec<i64> = member("BYDAY=").map_or_else(Vec::new, |days| {
+        let mut offsets: Vec<i64> = days
+            .split(',')
+            .map(|day| {
+                ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+                    .iter()
+                    .position(|name| *name == day)
+                    .and_then(|at| i64::try_from(at).ok())
+                    .expect("a weekday")
+            })
+            .collect();
+        offsets.sort_unstable();
+        offsets
+    });
+    let freq = member("FREQ=").expect("a frequency");
+    let in_period = |period: i64| -> Vec<Date> {
+        let steps = period * every;
+        let of_month = |months: i64| {
+            let month = start
+                .first_of_month()
+                .checked_add(Span::new().months(months))
+                .expect("a month");
+            (start.day() <= month.days_in_month())
+                .then(|| month.checked_add(Span::new().days(i64::from(start.day()) - 1)))
+                .and_then(Result::ok)
+        };
+        match freq {
+            "DAILY" => vec![start.checked_add(Span::new().days(steps)).expect("a day")],
+            "WEEKLY" if weekdays.is_empty() => {
+                vec![start.checked_add(Span::new().weeks(steps)).expect("a day")]
+            }
+            "WEEKLY" => {
+                let monday = week_monday(start)
+                    .and_then(|monday| monday.checked_add(Span::new().weeks(steps)).ok())
+                    .expect("a week");
+                weekdays
+                    .iter()
+                    .map(|offset| {
+                        monday
+                            .checked_add(Span::new().days(*offset))
+                            .expect("a day")
+                    })
+                    .collect()
+            }
+            "MONTHLY" => of_month(steps).into_iter().collect(),
+            "YEARLY" => of_month(steps * 12).into_iter().collect(),
+            other => panic!("no such frequency {other}"),
+        }
+    };
+    let mut days = Vec::new();
+    for period in 0..1000 {
+        for day in in_period(period) {
+            if until.is_some_and(|until| day > until) {
+                return days;
+            }
+            if day > start && days.len() < count {
+                days.push(day.to_string());
+            }
+        }
+        if days.len() == count {
+            break;
+        }
+    }
+    days
+}
+
+/// What the feed is given for a card due from `first` to `last`, as the review of the
+/// feed's rules found it: no rule where the chain of the range has deadlines a rule
+/// counted from its last day does not give, and one where it does.
+#[test]
+fn a_range_has_the_rule_of_its_deadlines_or_none() {
+    use RecurrenceAnchor::Due;
+    use RecurrenceUnit::{Month, Week};
+    use RecurrenceWeekday::{Fri, Mon};
+
+    let on = |days: Vec<RecurrenceWeekday>, every_n: u16| Recurrence {
+        by_weekday: days,
+        ..every(every_n, Week, Due)
+    };
+    for (rule, first, last, expected) in [
+        // The deadlines are Wednesdays: a rule of Mondays from a Wednesday is none of them.
+        (on(vec![Mon], 1), "2026-03-02", "2026-03-04", None),
+        (on(vec![Fri], 2), "2026-03-06", "2026-03-09", None),
+        // Crosses the end of January: the deadlines are the 6th of March, the 3rd of April.
+        (every(1, Month, Due), "2026-01-25", "2026-02-03", None),
+        (
+            every(1, Month, Due),
+            "2026-01-10",
+            "2026-01-12",
+            Some("FREQ=MONTHLY"),
+        ),
+        (
+            every(1, Week, Due),
+            "2026-03-02",
+            "2026-03-04",
+            Some("FREQ=WEEKLY"),
+        ),
+        (
+            on(vec![Mon], 1),
+            "2026-03-02",
+            "2026-03-02",
+            Some("FREQ=WEEKLY;BYDAY=MO"),
+        ),
+    ] {
+        let (start, end): (Date, Date) = (
+            first.parse().expect("a date"),
+            last.parse().expect("a date"),
+        );
+        assert_eq!(
+            rule.to_rrule_of_range(start, end).as_deref(),
+            expected,
+            "{rule:?} due {first}..{last}"
+        );
+        let deadlines = range_chain(rule.clone(), first, last, 26);
+        if let Some(expected) = expected {
+            assert_eq!(rule_days(expected, end, 26), deadlines, "{expected}");
+        } else {
+            assert_ne!(
+                rule.to_rrule(end).map(|naive| rule_days(&naive, end, 26)),
+                Some(deadlines),
+                "the rule of the last day alone is not the range's: {first}..{last}"
+            );
+        }
+    }
+}
+
+/// Every rule a range is given gives the deadlines of its chain, `UNTIL` too, and each
+/// card of the chain is given the same.
+#[test]
+fn a_rule_given_to_a_range_gives_the_deadlines_of_its_chain() {
+    use RecurrenceAnchor::Due;
+    use RecurrenceUnit::{Day, Month, Week, Year};
+    use RecurrenceWeekday::{Mon, Sun, Thu, Wed};
+
+    let on = |days: Vec<RecurrenceWeekday>, every_n: u16| Recurrence {
+        by_weekday: days,
+        ..every(every_n, Week, Due)
+    };
+    let rules = [
+        every(1, Day, Due),
+        every(3, Day, Due),
+        every(1, Week, Due),
+        every(2, Week, Due),
+        on(vec![Mon], 1),
+        on(vec![Mon, Thu], 2),
+        on(vec![Wed, Sun], 3),
+        every(1, Month, Due),
+        every(2, Month, Due),
+        every(1, Year, Due),
+    ];
+    let mut given = 0;
+    for rule in &rules {
+        for first in [
+            "2026-01-05",
+            "2026-01-25",
+            "2026-02-27",
+            "2026-03-04",
+            "2027-12-29",
+            "2028-02-28",
+        ] {
+            let start: Date = first.parse().expect("a date");
+            for span in [0, 1, 2, 3, 6, 7, 9, 14] {
+                let end = start.checked_add(Span::new().days(span)).expect("a day");
+                for until in [None, start.checked_add(Span::new().days(200)).ok()] {
+                    let rule = Recurrence {
+                        until,
+                        ..rule.clone()
+                    };
+                    let Some(rrule) = rule.to_rrule_of_range(start, end) else {
+                        continue;
+                    };
+                    if rrule.contains("BYSETPOS") {
+                        assert_eq!(span, 0, "{rrule} for a range from {first}");
+                        continue;
+                    }
+                    given += 1;
+                    let (last, case) = (end.to_string(), format!("{rrule} from {first}..{end}"));
+                    let deadlines = range_chain(rule.clone(), first, &last, 26);
+                    assert_eq!(rule_days(&rrule, end, 26), deadlines, "{case}");
+                    let mut handed = rule.handed_on(Some(&json!({"from": first})), &utc());
+                    for deadline in deadlines.iter().take(4) {
+                        let to: Date = deadline.parse().expect("a date");
+                        let from = to.checked_sub(Span::new().days(span)).expect("a day");
+                        assert_eq!(
+                            handed.to_rrule_of_range(from, to).as_deref(),
+                            Some(rrule.as_str()),
+                            "the card due {from}..{to} of {case}"
+                        );
+                        let due = json!({"from": from.to_string()});
+                        handed = handed.handed_on(Some(&due), &utc());
+                    }
+                }
+            }
+        }
+    }
+    assert!(given > 500, "rules were given to {given} cases");
+}
+
 #[test]
 fn the_next_card_starts_not_done() {
     let (todo, doing, done) = ("o-todo", "o-doing", "o-done");

@@ -268,11 +268,17 @@ fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
         )
     } else {
         let sort_key = date_midnight_utc_millis(&card.due_date)?;
+        // The chain of a range counts from its first day: the rule is the range's.
+        let last = card.due_date.parse::<jiff::civil::Date>().ok();
+        let first = match card.due_first_date.as_deref() {
+            Some(day) => day.parse::<jiff::civil::Date>().ok(),
+            None => last,
+        };
         let rrule = card
             .recurrence
             .as_ref()
-            .zip(card.due_date.parse::<jiff::civil::Date>().ok())
-            .and_then(|(rule, start)| rule.to_rrule(start));
+            .zip(first.zip(last))
+            .and_then(|(rule, (first, last))| rule.to_rrule_of_range(first, last));
         (
             CalendarEventTime::AllDay {
                 date: card.due_date,

@@ -110,6 +110,23 @@ pub fn extract_card_due_point(
     })
 }
 
+/// The first day of a card's due range of dates (`from`, where `to` is the day
+/// [`extract_card_due_point`] indexes), by the board's effective due-date property;
+/// `None` for a due value of one date or of a time.
+#[must_use]
+pub fn extract_card_due_first_date(
+    values: &JsonMap,
+    due_property_id: Option<&str>,
+) -> Option<String> {
+    let obj = values.get(due_property_id?)?.as_object()?;
+    check_date_value(obj).ok()?;
+    obj.get("to")?.as_str()?;
+    obj.get("from")?
+        .as_str()
+        .filter(|day| is_calendar_date(day))
+        .map(str::to_owned)
+}
+
 /// Language used when generating localized default property labels on a blank board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoardLocale {

@@ -8,13 +8,13 @@
 
 use fvoci_model::{
     BlockFields, BlockType, ContainerKind, ContainerVisibility, OrgKind, Recurrence, WorkspaceRole,
-    is_id,
+    due_date_property_of, extract_card_due_first_date, is_id,
 };
 use subtle::ConstantTimeEq as _;
 
 use crate::Store;
 use crate::card_numbers;
-use crate::containers::inherited_members_source;
+use crate::containers::{card_properties_from_json, inherited_members_source};
 use crate::db::{Id, Param, Row, Scope, Sql, SqlFragment, Time};
 use crate::error::StoreError;
 
@@ -80,6 +80,9 @@ pub struct CalendarFeedCard {
     pub due_date: String,
     /// Exact due timestamp in milliseconds, if the due property stores a timestamp.
     pub due_at_millis: Option<i64>,
+    /// The first `YYYY-MM-DD` date of a due range of dates, whose last is `due_date`;
+    /// `None` for a card due on one date or at a time.
+    pub due_first_date: Option<String>,
     /// Optional recurrence rule configured on the card (for RFC 5545 `RRULE` export).
     pub recurrence: Option<Recurrence>,
     /// Last modification timestamp in milliseconds.
@@ -362,7 +365,7 @@ async fn query_cards(
     let inherited = inherited_members_source(scope);
     let mut sql = scope.sql(
         "SELECT b.id, b.number, b.title, b.fields, c.id, c.title, \
-         b.due_date, b.due_at, b.updated_at \
+         b.due_date, b.due_at, b.updated_at, c.card_properties, c.due_date_property_id \
          FROM card_assignees AS ca \
          JOIN blocks AS b ON b.id = ca.card_id AND b.container_id = ca.container_id \
          JOIN containers AS c ON c.id = ca.container_id \
@@ -422,6 +425,12 @@ async fn query_cards(
         if fields.says_template() {
             continue;
         }
+        let card_properties = card_properties_from_json(row.json(9, "card_properties")?)?;
+        let named_due = row.opt_text(10)?;
+        let due_first_date = fields.card_values().and_then(|values| {
+            let due = due_date_property_of(&card_properties, named_due.as_deref());
+            extract_card_due_first_date(values, due)
+        });
         cards.push(CalendarFeedCard {
             card_id: row.id(0)?,
             card_number: card_numbers::number_from_row(row, 1)?,
@@ -430,6 +439,7 @@ async fn query_cards(
             board_title: row.text(5)?,
             due_date: row.text(6)?,
             due_at_millis: row.opt_time(7)?,
+            due_first_date,
             recurrence: Recurrence::of_fields(&fields),
             updated_at: row.time(8)?,
         });
