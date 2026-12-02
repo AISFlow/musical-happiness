@@ -16,10 +16,11 @@
     user: OperatorUserSummary;
     reason: string;
     working: boolean;
+    problem?: string;
     onConfirm: () => Promise<void>;
   }
 
-  let { open = $bindable(), user, reason, working, onConfirm }: Props = $props();
+  let { open = $bindable(), user, reason, working, problem = '', onConfirm }: Props = $props();
 
   const uid = $props.id();
   const emptyFor = (_key: string): string => '';
@@ -86,10 +87,22 @@
           autocapitalize="none"
           spellcheck={false}
           required
+          aria-invalid={problem ? 'true' : undefined}
+          aria-describedby={problem ? `${uid}-problem` : undefined}
           data-testid="operator-erase-username-input"
           class="roomy:h-touch roomy:text-base"
         />
       </div>
+      {#if problem}
+        <p
+          id="{uid}-problem"
+          class="text-sm text-destructive"
+          role="alert"
+          data-testid="operator-erase-problem"
+        >
+          {problem}
+        </p>
+      {/if}
       <Dialog.Footer>
         <Button
           type="button"

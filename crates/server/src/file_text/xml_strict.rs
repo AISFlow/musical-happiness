@@ -28,6 +28,7 @@ const MAX_XML_DEPTH: usize = 256;
 pub(crate) struct XmlAttr {
     pub(crate) name: String,
     pub(crate) value: String,
+    pub(crate) truncated: bool,
 }
 
 /// Finds the first attribute whose local name equals `local`.
@@ -386,11 +387,12 @@ fn read_attributes_strict<R: Read>(
         if quote != Some(b'"') && quote != Some(b'\'') {
             return Err(XmlStrictError::Malformed);
         }
-        let value = read_attr_value(src, quote.unwrap_or(b'"'))?;
+        let (value, truncated) = read_attr_value(src, quote.unwrap_or(b'"'))?;
         if attrs.len() < MAX_ATTRS_PER_TAG {
             attrs.push(XmlAttr {
                 name: attr_name,
                 value,
+                truncated,
             });
         }
     }
@@ -431,18 +433,19 @@ fn read_attr_name<R: Read>(
 fn read_attr_value<R: Read>(
     src: &mut StrictByteSource<'_, R>,
     quote: u8,
-) -> Result<String, XmlStrictError> {
+) -> Result<(String, bool), XmlStrictError> {
     let mut raw = Vec::new();
     let mut truncated = false;
     while let Some(byte) = src.next_byte()? {
         if byte == quote {
             return match String::from_utf8(raw) {
-                Ok(text) => Ok(text),
+                Ok(text) => Ok((text, truncated)),
                 Err(err) if truncated && err.utf8_error().error_len().is_none() => {
                     let valid_up_to = err.utf8_error().valid_up_to();
                     let mut bytes = err.into_bytes();
                     bytes.truncate(valid_up_to);
-                    String::from_utf8(bytes).map_err(|_| XmlStrictError::Malformed)
+                    let text = String::from_utf8(bytes).map_err(|_| XmlStrictError::Malformed)?;
+                    Ok((text, true))
                 }
                 Err(_) => Err(XmlStrictError::Malformed),
             };
