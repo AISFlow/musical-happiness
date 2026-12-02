@@ -20,6 +20,7 @@ enum NsKind {
     MarkupCompat,
     SupportedChoiceExt,
     Other,
+    Unbound,
 }
 
 fn classify_ns(uri: &str) -> NsKind {
@@ -69,11 +70,14 @@ impl NsScopeStack {
             let Some(prefix) = prefix else {
                 continue;
             };
-            let next = (!attr.value.is_empty()).then(|| classify_ns(&attr.value));
-            let prev = match next {
-                Some(kind) => self.active.insert(prefix.to_owned(), kind),
-                None => self.active.remove(prefix),
+            let next = if attr.truncated {
+                NsKind::Other
+            } else if attr.value.is_empty() {
+                NsKind::Unbound
+            } else {
+                classify_ns(&attr.value)
             };
+            let prev = self.active.insert(prefix.to_owned(), next);
             self.bindings.push((prefix.to_owned(), prev));
         }
         checkpoint
@@ -116,7 +120,9 @@ impl NsScopeStack {
             Some((prefix, local)) if self.matches_prefix(prefix, NsKind::Wordml, "w") => {
                 Some(local)
             }
-            None if matches!(self.active.get(""), Some(NsKind::Wordml) | None) => Some(name),
+            None if self.active.get("") == Some(&NsKind::Wordml) || self.active.is_empty() => {
+                Some(name)
+            }
             _ => None,
         }
     }
@@ -134,40 +140,39 @@ impl NsScopeStack {
     pub(super) fn is_supported_choice_prefix(&self, prefix: &str) -> bool {
         match self.active.get(prefix) {
             Some(NsKind::Wordml | NsKind::MarkupCompat | NsKind::SupportedChoiceExt) => true,
-            Some(NsKind::Other) => false,
+            Some(NsKind::Other | NsKind::Unbound) => false,
             None => FALLBACK_CHOICE_PREFIXES.contains(&prefix),
         }
     }
 
-    fn scoped_attr<'a>(
+    fn scoped_xml_attr<'a>(
         &self,
         attrs: &'a [XmlAttr],
         expected: &str,
         kind: NsKind,
         fallback: &str,
-    ) -> Option<&'a str> {
-        attrs
-            .iter()
-            .find(|attr| {
-                if attr.name == "xmlns" || attr.name.starts_with("xmlns:") {
-                    return false;
+    ) -> Option<&'a XmlAttr> {
+        attrs.iter().find(|attr| {
+            if attr.name == "xmlns" || attr.name.starts_with("xmlns:") {
+                return false;
+            }
+            match attr.name.split_once(':') {
+                Some((prefix, local)) => {
+                    local == expected && self.matches_prefix(prefix, kind, fallback)
                 }
-                match attr.name.split_once(':') {
-                    Some((prefix, local)) => {
-                        local == expected && self.matches_prefix(prefix, kind, fallback)
-                    }
-                    None => attr.name == expected,
-                }
-            })
-            .map(|attr| attr.value.as_str())
+                None => attr.name == expected,
+            }
+        })
     }
 
     pub(super) fn word_attr<'a>(&self, attrs: &'a [XmlAttr], expected: &str) -> Option<&'a str> {
-        self.scoped_attr(attrs, expected, NsKind::Wordml, "w")
+        self.scoped_xml_attr(attrs, expected, NsKind::Wordml, "w")
+            .filter(|attr| !attr.truncated)
+            .map(|attr| attr.value.as_str())
     }
 
-    pub(super) fn mc_attr<'a>(&self, attrs: &'a [XmlAttr], expected: &str) -> Option<&'a str> {
-        self.scoped_attr(attrs, expected, NsKind::MarkupCompat, "mc")
+    fn mc_xml_attr<'a>(&self, attrs: &'a [XmlAttr], expected: &str) -> Option<&'a XmlAttr> {
+        self.scoped_xml_attr(attrs, expected, NsKind::MarkupCompat, "mc")
     }
 }
 
@@ -187,8 +192,8 @@ pub(super) struct AltStack {
 impl AltStack {
     pub(super) fn is_skipping(&self) -> bool {
         self.frames
-            .iter()
-            .any(|frame| frame.inner_depth == 0 || !frame.branch_active)
+            .last()
+            .is_some_and(|frame| frame.inner_depth == 0 || !frame.branch_active)
     }
 
     pub(super) fn note_skipped_open(&mut self, kind: TagKind) {
@@ -278,8 +283,11 @@ impl AltStack {
     }
 
     fn choice_supported(ns: &NsScopeStack, attrs: &[XmlAttr]) -> bool {
-        ns.mc_attr(attrs, "Requires").is_some_and(|requires| {
-            let mut prefixes = requires.split_ascii_whitespace().peekable();
+        ns.mc_xml_attr(attrs, "Requires").is_some_and(|attr| {
+            if attr.truncated {
+                return false;
+            }
+            let mut prefixes = attr.value.split_ascii_whitespace().peekable();
             prefixes.peek().is_some() && prefixes.all(|p| ns.is_supported_choice_prefix(p))
         })
     }

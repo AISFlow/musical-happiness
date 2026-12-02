@@ -20,6 +20,7 @@ type LineSegment = { kind: 'text' | 'code' | 'summary'; text: string };
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const DETAILS_OPEN_LINE = /^ {0,3}<details(?:\s[^>]*)?>/i;
+const DETAILS_OPEN_ANY = /<details(?:\s[^>]*)?>/gi;
 const DETAILS_CLOSE_LINE = /^ {0,3}<\/details\s*>$/i;
 const ATX_HEADING_OR_HR = /^ {0,3}(?:#{1,6}(?:[ \t]+.*|[ \t]*)|(?:[-*_][ \t]*){3,})$/;
 const SUMMARY_OPEN_AT = /^<summary(?:\s[^>]*)?>/i;
@@ -28,8 +29,34 @@ const SUMMARY_CLOSE_END = /(?<=(?:^|[^\\])(?:\\\\)*)<\/summary\s*>[ \t]*$/i;
 const INLINE_TAG = /<details(?:\s[^>]*)?>|<\/details\s*>|<\/summary\s*>/gi;
 
 function trimBlankLines(text: string): string {
-  const trimmed = text.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '');
-  return trimmed.trim() === '' ? '' : trimmed;
+  let start = 0;
+  let lineStart = 0;
+  while (start < text.length) {
+    const ch = text[start];
+    if (ch === ' ' || ch === '\t') {
+      start += 1;
+    } else if (ch === '\n') {
+      start += 1;
+      lineStart = start;
+    } else {
+      break;
+    }
+  }
+  if (start >= text.length) return '';
+  let end = text.length;
+  let lineEnd = text.length;
+  while (end > lineStart) {
+    const ch = text[end - 1];
+    if (ch === ' ' || ch === '\t') {
+      end -= 1;
+    } else if (ch === '\n') {
+      end -= 1;
+      lineEnd = end;
+    } else {
+      break;
+    }
+  }
+  return text.slice(lineStart, lineEnd);
 }
 
 /** CommonMark §2.2 / §4.4: non-blank line indented by at least 4 columns (tabs expand to 4). */
@@ -45,11 +72,21 @@ function hasCodeIndent(line: string): boolean {
   return col >= 4;
 }
 
-function hasNextIndentedCodeLine(lines: readonly string[], fromIndex: number): boolean {
-  for (let i = fromIndex; i < lines.length; i += 1) {
-    const candidate = lines[i] ?? '';
-    if (candidate.trim() === '') continue;
-    return hasCodeIndent(candidate);
+function findBlankRunEnd(lines: readonly string[], start: number): number {
+  let end = start;
+  while (end < lines.length && (lines[end] ?? '').trim() === '') end += 1;
+  return end;
+}
+
+function lineHasActiveDetails(line: string): boolean {
+  if (!/<details\b/i.test(line)) return false;
+  for (const seg of tokenizeLine(line)) {
+    if (seg.kind !== 'text') continue;
+    DETAILS_OPEN_ANY.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = DETAILS_OPEN_ANY.exec(seg.text)) !== null) {
+      if (!isEscaped(seg.text, match.index)) return true;
+    }
   }
   return false;
 }
@@ -68,7 +105,13 @@ function hasActiveDetailsOutsideCode(text: string): boolean {
     }
     if (inIndentedCode) {
       if (line.trim() === '') {
-        if (!hasNextIndentedCodeLine(lines, i + 1)) inIndentedCode = false;
+        const runEnd = findBlankRunEnd(lines, i + 1);
+        if (runEnd < lines.length && hasCodeIndent(lines[runEnd] ?? '')) {
+          i = runEnd;
+        } else {
+          inIndentedCode = false;
+          i = runEnd - 1;
+        }
         continue;
       }
       if (hasCodeIndent(line)) continue;
@@ -84,11 +127,11 @@ function hasActiveDetailsOutsideCode(text: string): boolean {
       inParagraph = false;
       continue;
     }
-    if (hasCodeIndent(line)) {
-      if (!inParagraph) inIndentedCode = true;
+    if (hasCodeIndent(line) && !inParagraph) {
+      inIndentedCode = true;
       continue;
     }
-    if (/<details(?:\s[^>]*)?>/i.test(line)) return true;
+    if (lineHasActiveDetails(line)) return true;
     inParagraph = !ATX_HEADING_OR_HR.test(line);
   }
   return false;
@@ -369,17 +412,25 @@ export function normalizeQuizMarkdown(raw: string): string {
     }
     if (inIndentedCode) {
       if (rawLine.trim() === '') {
-        if (hasNextIndentedCodeLine(lines, i + 1)) {
-          out.push({ text: rawLine, fenced: true });
+        const runEnd = findBlankRunEnd(lines, i + 1);
+        if (runEnd < lines.length && hasCodeIndent(lines[runEnd] ?? '')) {
+          for (let k = i; k < runEnd; k += 1) {
+            out.push({ text: lines[k] ?? '', fenced: true });
+          }
+          i = runEnd - 1;
           continue;
         }
         inIndentedCode = false;
-      } else if (hasCodeIndent(rawLine)) {
+        inParagraph = false;
+        out.push({ text: '', fenced: false });
+        i = runEnd - 1;
+        continue;
+      }
+      if (hasCodeIndent(rawLine)) {
         out.push({ text: rawLine, fenced: true });
         continue;
-      } else {
-        inIndentedCode = false;
       }
+      inIndentedCode = false;
     }
     const opener = parseFenceOpener(rawLine);
     if (opener !== undefined) {
@@ -393,15 +444,11 @@ export function normalizeQuizMarkdown(raw: string): string {
       out.push({ text: '', fenced: false });
       continue;
     }
-    if (hasCodeIndent(rawLine)) {
-      if (!inParagraph) {
-        const prev = out.at(-1);
-        if (prev !== undefined && prev.text.trim() !== '') out.push({ text: '', fenced: false });
-        inIndentedCode = true;
-        out.push({ text: rawLine, fenced: true });
-      } else {
-        out.push({ text: rawLine, fenced: false });
-      }
+    if (hasCodeIndent(rawLine) && !inParagraph) {
+      const prev = out.at(-1);
+      if (prev !== undefined && prev.text.trim() !== '') out.push({ text: '', fenced: false });
+      inIndentedCode = true;
+      out.push({ text: rawLine, fenced: true });
       continue;
     }
     inParagraph = appendNormalizedDetailsLine(out, rawLine);

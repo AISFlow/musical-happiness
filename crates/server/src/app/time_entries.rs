@@ -228,7 +228,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns the store's error if the query fails.
+    /// Returns 404 if this handle does not reach `workspace_id`, or the store's error if
+    /// the query fails.
     pub async fn list_workspace_time_entries(
         &self,
         user_id: &str,
@@ -350,8 +351,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 400 if fields are invalid or `endedAt < startedAt`, or 404 if no such
-    /// entry belongs to `user_id` in `workspace_id`.
+    /// Returns 400 if fields are invalid or `endedAt < startedAt`, or 404 if this handle
+    /// does not reach `workspace_id` or no such entry belongs to `user_id` in `workspace_id`.
     pub async fn patch_workspace_time_entry(
         &self,
         user_id: &str,
@@ -375,7 +376,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 404 if no such entry belongs to `user_id` in `workspace_id`.
+    /// Returns 404 if this handle does not reach `workspace_id` or no such entry belongs
+    /// to `user_id` in `workspace_id`.
     pub async fn delete_workspace_time_entry(
         &self,
         user_id: &str,

@@ -34,6 +34,36 @@ function dropWorkspaceAccess(store: Workspace, workspaceId: string): void {
   store.transfers.dismissWorkspace(workspaceId);
 }
 
+function readBootstrapWorkspaces(backend: Workspace['backend']) {
+  return backend.workspaces().then(
+    (workspaces) => ({ workspaces, suspended: false }),
+    (error: unknown) => {
+      if (isProcessingSuspended(error))
+        return { workspaces: [] as WorkspaceInfo[], suspended: true };
+      throw error;
+    },
+  );
+}
+
+function readBootstrapSettings(backend: Workspace['backend']) {
+  return backend.settings().then(
+    (settings) => ({ settings, suspended: false }),
+    (error: unknown) => {
+      if (isProcessingSuspended(error)) {
+        return { settings: { ...DEFAULT_ACCOUNT_SETTINGS }, suspended: true };
+      }
+      throw error;
+    },
+  );
+}
+
+function readBootstrapRetention(backend: Workspace['backend']) {
+  return backend.trashRetentionDays().then(
+    (days) => ({ days, suspended: false }),
+    (error: unknown) => ({ days: 30, suspended: isProcessingSuspended(error) }),
+  );
+}
+
 function buildAccessLossEffects(store: Workspace): AccessLossEffects {
   return {
     clear() {
@@ -139,34 +169,11 @@ export class WorkspaceSession {
     | undefined
   > {
     const { backend } = this.#store;
-    const readWorkspaces = () =>
-      backend.workspaces().then(
-        (workspaces) => ({ workspaces, suspended: false }),
-        (error: unknown) => {
-          if (isProcessingSuspended(error)) return { workspaces: [], suspended: true };
-          throw error;
-        },
-      );
-    const readSettings = () =>
-      backend.settings().then(
-        (settings) => ({ settings, suspended: false }),
-        (error: unknown) => {
-          if (isProcessingSuspended(error)) {
-            return { settings: { ...DEFAULT_ACCOUNT_SETTINGS }, suspended: true };
-          }
-          throw error;
-        },
-      );
-    const readRetention = () =>
-      backend.trashRetentionDays().then(
-        (days) => ({ days, suspended: false }),
-        (error: unknown) => ({ days: 30, suspended: isProcessingSuspended(error) }),
-      );
     let [me, workspacesRes, settingsRes, retentionRes] = await Promise.all([
       backend.me(),
-      readWorkspaces(),
-      readSettings(),
-      readRetention(),
+      readBootstrapWorkspaces(backend),
+      readBootstrapSettings(backend),
+      readBootstrapRetention(backend),
     ]);
     if (session !== this.#sessionGen) return undefined;
     const anyBlocked = workspacesRes.suspended || settingsRes.suspended || retentionRes.suspended;
@@ -175,42 +182,45 @@ export class WorkspaceSession {
       (anyBlocked && !me.processingSuspendedAt) ||
       (Boolean(me.processingSuspendedAt) && anyAllowed)
     ) {
-      const refreshed = await backend.me().catch((error: unknown) => {
-        if (sessionOver(error)) throw error;
-        return undefined;
-      });
+      const refreshed = await backend.me();
       if (session !== this.#sessionGen) return undefined;
-      if (!refreshed) {
-        if (anyBlocked)
-          me = { ...me, processingSuspendedAt: me.processingSuspendedAt ?? Date.now() };
-      } else if (refreshed.processingSuspendedAt) {
-        me = refreshed;
-        workspacesRes = { workspaces: [], suspended: true };
-        settingsRes = { settings: { ...DEFAULT_ACCOUNT_SETTINGS }, suspended: true };
-      } else {
-        me = refreshed;
+      me = refreshed;
+      if (!me.processingSuspendedAt) {
         [workspacesRes, settingsRes, retentionRes] = await Promise.all([
-          workspacesRes.suspended ? readWorkspaces() : Promise.resolve(workspacesRes),
-          settingsRes.suspended ? readSettings() : Promise.resolve(settingsRes),
-          retentionRes.suspended ? readRetention() : Promise.resolve(retentionRes),
+          workspacesRes.suspended
+            ? readBootstrapWorkspaces(backend)
+            : Promise.resolve(workspacesRes),
+          settingsRes.suspended ? readBootstrapSettings(backend) : Promise.resolve(settingsRes),
+          retentionRes.suspended ? readBootstrapRetention(backend) : Promise.resolve(retentionRes),
         ]);
         if (session !== this.#sessionGen) return undefined;
         if (workspacesRes.suspended || settingsRes.suspended || retentionRes.suspended) {
-          const rechecked = await backend.me().catch((error: unknown) => {
-            if (sessionOver(error)) throw error;
-            return undefined;
-          });
+          const rechecked = await backend.me();
           if (session !== this.#sessionGen) return undefined;
-          me = rechecked?.processingSuspendedAt
-            ? rechecked
-            : { ...(rechecked ?? me), processingSuspendedAt: Date.now() };
+          me = rechecked;
+          if (!me.processingSuspendedAt) {
+            const [workspaces, settings, retention] = await Promise.all([
+              workspacesRes.suspended
+                ? backend.workspaces()
+                : Promise.resolve(workspacesRes.workspaces),
+              settingsRes.suspended ? backend.settings() : Promise.resolve(settingsRes.settings),
+              retentionRes.suspended
+                ? readBootstrapRetention(backend)
+                : Promise.resolve(retentionRes),
+            ]);
+            if (session !== this.#sessionGen) return undefined;
+            workspacesRes = { workspaces, suspended: false };
+            settingsRes = { settings, suspended: false };
+            retentionRes = retention;
+          }
         }
       }
     }
+    const suspended = Boolean(me.processingSuspendedAt);
     return {
       me,
-      workspaces: workspacesRes.workspaces,
-      settings: settingsRes.settings,
+      workspaces: suspended ? [] : workspacesRes.workspaces,
+      settings: suspended ? { ...DEFAULT_ACCOUNT_SETTINGS } : settingsRes.settings,
       retentionDays: retentionRes.days,
     };
   }

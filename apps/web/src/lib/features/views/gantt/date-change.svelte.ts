@@ -15,6 +15,7 @@ import {
 import type { CalendarDate, DateValue } from '$lib/logic/dates.ts';
 import { cascadeAutoShift, relationEdges, type Days } from '$lib/logic/dependencies.ts';
 import { xOfDay, type Axis } from '$lib/logic/gantt.ts';
+import { toStepSet, type Step } from '$lib/logic/undo-parts.ts';
 import {
   cardProperty,
   formatDateValue,
@@ -120,8 +121,53 @@ export function planAutoShiftWrites(
 
 interface WrittenCardSnapshot {
   cardId: string;
+  prior: PropertyValue | undefined;
   expected: StoredDateValue;
   updatedAt: number;
+  step: Step;
+}
+
+type CascadeWriteOutcome =
+  { kind: 'noop' } | { kind: 'failed' } | { kind: 'committed'; snapshot: WrittenCardSnapshot };
+
+async function writeCascadeCard(
+  board: BoardStore,
+  groupId: string,
+  cardId: string,
+  propertyId: string,
+  target: StoredDateValue,
+): Promise<CascadeWriteOutcome> {
+  const before = board.card(cardId);
+  if (!before) return { kind: 'failed' };
+  if (keptCardDate(board, cardId, propertyId, target)) return { kind: 'noop' };
+  const prior = cardProperty(before, propertyId);
+  const undo = board.workspace.undo;
+  const prevStep = undo.latestGroupStep(groupId);
+  const writing = board.setCardProperty(cardId, propertyId, target, groupId);
+  const placed = undo.latestGroupStep(groupId);
+  const step = placed !== prevStep ? placed : undefined;
+  await writing;
+  const after = board.card(cardId);
+  if (!after || !step || !undo.hasGroupStep(groupId, step)) return { kind: 'failed' };
+  return {
+    kind: 'committed',
+    snapshot: { cardId, prior, expected: target, updatedAt: after.updatedAt, step },
+  };
+}
+
+async function revertCascadeCard(
+  board: BoardStore,
+  rollbackGroupId: string,
+  snap: WrittenCardSnapshot,
+  propertyId: string,
+): Promise<boolean> {
+  const undo = board.workspace.undo;
+  const prevStep = undo.latestGroupStep(rollbackGroupId);
+  const writing = board.setCardProperty(snap.cardId, propertyId, snap.prior, rollbackGroupId);
+  const placed = undo.latestGroupStep(rollbackGroupId);
+  const step = placed !== prevStep ? placed : undefined;
+  await writing;
+  return step !== undefined && undo.hasGroupStep(rollbackGroupId, step);
 }
 
 export class GanttDateChange {
@@ -281,10 +327,51 @@ export class GanttDateChange {
     snap: WrittenCardSnapshot,
     gen: number,
   ): boolean {
-    if (gen !== this.#changeGen || this.#cardGen.get(snap.cardId) !== gen) return false;
+    if (this.#cardGen.get(snap.cardId) !== gen) return false;
     const now = board.card(snap.cardId);
     if (now?.updatedAt !== snap.updatedAt) return false;
     return keptCardDate(board, snap.cardId, propertyId, snap.expected);
+  }
+
+  async #rollbackCascade(
+    board: BoardStore,
+    groupId: string,
+    propertyId: string,
+    committed: readonly WrittenCardSnapshot[],
+    gen: number,
+  ): Promise<void> {
+    const undo = board.workspace.undo;
+    const droppable: Step[] = [];
+    const revert: WrittenCardSnapshot[] = [];
+    for (const snap of committed) {
+      if (this.#cardGen.get(snap.cardId) !== gen) {
+        // Superseded by an overlapping local Gantt edit: keep `snap.step` so multi-step undo stays intact.
+        continue;
+      }
+      if (this.#canRollbackCard(board, propertyId, snap, gen)) {
+        revert.push(snap);
+      } else {
+        // Overwritten externally (e.g. remote WebSocket update) or removed: preserve remote state and drop step.
+        droppable.push(snap.step);
+      }
+    }
+    if (revert.length > 0) {
+      await undo.withoutHistory(async (rollbackGroupId) => {
+        await Promise.all(
+          revert.map(async (snap) => {
+            if (await revertCascadeCard(board, rollbackGroupId, snap, propertyId)) {
+              droppable.push(snap.step);
+            }
+          }),
+        );
+      });
+    }
+    const droppableSteps = toStepSet(droppable);
+    if (droppableSteps.size === committed.length) {
+      undo.dropGroup(groupId);
+    } else {
+      undo.dropGroupSteps(groupId, droppableSteps);
+    }
   }
 
   async #runAutoShiftCascade(
@@ -295,64 +382,41 @@ export class GanttDateChange {
     writes: readonly { cardId: string; value: StoredDateValue }[],
     gen: number,
   ): Promise<{ keptWrites: number; rolledBack: boolean }> {
-    const priorValues = Object.create(null) as Record<string, PropertyValue | undefined>;
-    priorValues[rootCard.id] = cardProperty(rootCard, propertyId);
-    for (const { cardId } of writes) {
-      const existing = board.card(cardId);
-      if (existing) priorValues[cardId] = cardProperty(existing, propertyId);
-    }
     return board.inOneStep(async (groupId) => {
       const undo = board.workspace.undo;
-      const rootNoop = keptCardDate(board, rootCard.id, propertyId, nextRootValue);
-      await board.setCardProperty(rootCard.id, propertyId, nextRootValue, groupId);
-      const expectedAfterRoot = rootNoop ? 0 : 1;
-      if (!board.card(rootCard.id) || undo.groupStepCount(groupId) < expectedAfterRoot) {
+      const rootOutcome = await writeCascadeCard(
+        board,
+        groupId,
+        rootCard.id,
+        propertyId,
+        nextRootValue,
+      );
+      if (rootOutcome.kind === 'failed') {
         undo.dropGroup(groupId);
         return { keptWrites: 0, rolledBack: false };
       }
       if (
-        gen !== this.#changeGen ||
         this.#cardGen.get(rootCard.id) !== gen ||
         !keptCardDate(board, rootCard.id, propertyId, nextRootValue)
       ) {
-        undo.dropGroup(groupId);
         return { keptWrites: 0, rolledBack: false };
       }
-      const rootSnapshot: WrittenCardSnapshot = {
-        cardId: rootCard.id,
-        expected: nextRootValue,
-        updatedAt: board.card(rootCard.id)?.updatedAt ?? 0,
-      };
-      let expectedSteps = expectedAfterRoot;
-      const snapshots: WrittenCardSnapshot[] = [];
-      const attempted = await Promise.all(
-        writes.map(async ({ cardId, value }) => {
-          if (!board.card(cardId)) return false;
-          if (!keptCardDate(board, cardId, propertyId, value)) expectedSteps += 1;
-          await board.setCardProperty(cardId, propertyId, value, groupId);
-          const after = board.card(cardId);
-          if (after && keptCardDate(board, cardId, propertyId, value)) {
-            snapshots.push({ cardId, expected: value, updatedAt: after.updatedAt });
-          }
-          return true;
-        }),
+      const outcomes = await Promise.all(
+        writes.map(({ cardId, value }) =>
+          writeCascadeCard(board, groupId, cardId, propertyId, value),
+        ),
       );
-      if (attempted.every(Boolean) && undo.groupStepCount(groupId) >= expectedSteps) {
+      if (outcomes.every((outcome) => outcome.kind !== 'failed')) {
         const keptWrites = writes.filter(({ cardId, value }) =>
           keptCardDate(board, cardId, propertyId, value),
         ).length;
         return { keptWrites, rolledBack: false };
       }
-      undo.dropGroup(groupId);
-      if (gen !== this.#changeGen) return { keptWrites: 0, rolledBack: true };
-      const revert = [rootSnapshot, ...snapshots].filter((snap) =>
-        this.#canRollbackCard(board, propertyId, snap, gen),
-      );
-      await Promise.all(
-        revert.map(({ cardId }) =>
-          board.setCardProperty(cardId, propertyId, priorValues[cardId], groupId),
-        ),
-      );
+      const committed = [
+        ...(rootOutcome.kind === 'committed' ? [rootOutcome.snapshot] : []),
+        ...outcomes.flatMap((outcome) => (outcome.kind === 'committed' ? [outcome.snapshot] : [])),
+      ];
+      await this.#rollbackCascade(board, groupId, propertyId, committed, gen);
       return { keptWrites: 0, rolledBack: true };
     });
   }

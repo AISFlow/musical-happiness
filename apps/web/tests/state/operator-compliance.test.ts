@@ -150,6 +150,95 @@ describe('PIPA data-subject privacy and operator compliance state', () => {
     workspace.close();
   });
 
+  it('clears workspaces when re-suspended during retry and never fabricates processingSuspendedAt when rechecked is active', async () => {
+    // (a) Re-suspended during retry (`workspaces` succeeded on retry, `settings` hit 403, `rechecked` confirms suspension):
+    //     final return invariant clears `workspaces` to `[]`.
+    {
+      const { world, readerId, backend } = await setupComplianceWorld();
+      const reader = world.users.get(readerId);
+      if (!reader) throw new Error('expected reader user');
+
+      const origMe = backend.me.bind(backend);
+      const origWorkspaces = backend.workspaces.bind(backend);
+      let meCalls = 0;
+      let wsCalls = 0;
+      vi.spyOn(backend, 'me').mockImplementation(async () => {
+        meCalls += 1;
+        const base = await origMe();
+        if (meCalls <= 2) return { ...base, processingSuspendedAt: undefined };
+        return { ...base, processingSuspendedAt: 1770000000000 };
+      });
+      vi.spyOn(backend, 'workspaces').mockImplementation(async () => {
+        wsCalls += 1;
+        if (wsCalls === 1) throw new BackendError(403, { reason: 'processing_suspended' });
+        return origWorkspaces();
+      });
+      vi.spyOn(backend, 'settings').mockRejectedValue(
+        new BackendError(403, { reason: 'processing_suspended' }),
+      );
+
+      const workspace = new Workspace({ backend, locale: () => 'en' });
+      await workspace.load();
+      expect(meCalls).toBe(3);
+      expect(workspace.status).toBe('ready');
+      expect(workspace.me?.processingSuspendedAt).toBe(1770000000000);
+      expect(workspace.workspaces).toEqual([]);
+      workspace.close();
+    }
+
+    // (b) Active `rechecked` after transient retry 403: re-fetches directly without fabricating `processingSuspendedAt`,
+    //     and propagates genuine errors into `load()`'s error state if still failing.
+    {
+      const { backend } = await setupComplianceWorld();
+      const origWorkspaces = backend.workspaces.bind(backend);
+      const origSettings = backend.settings.bind(backend);
+      let wsCalls = 0;
+      let settingsCalls = 0;
+
+      vi.spyOn(backend, 'workspaces').mockImplementation(async () => {
+        wsCalls += 1;
+        if (wsCalls <= 2) throw new BackendError(403, { reason: 'processing_suspended' });
+        return origWorkspaces();
+      });
+      vi.spyOn(backend, 'settings').mockImplementation(async () => {
+        settingsCalls += 1;
+        if (settingsCalls <= 2) throw new BackendError(403, { reason: 'processing_suspended' });
+        return origSettings();
+      });
+
+      const workspace = new Workspace({ backend, locale: () => 'en' });
+      await workspace.load();
+      expect(wsCalls).toBe(3);
+      expect(settingsCalls).toBe(3);
+      expect(workspace.status).toBe('ready');
+      expect(workspace.me?.processingSuspendedAt).toBeUndefined();
+      expect(workspace.workspaces.length).toBeGreaterThan(0);
+      workspace.close();
+    }
+
+    // (b2) Transient `me()` failure propagates into `load()` failure instead of fabricating `processingSuspendedAt`.
+    {
+      const { backend } = await setupComplianceWorld();
+      const origMe = backend.me.bind(backend);
+      let meCalls = 0;
+      vi.spyOn(backend, 'me').mockImplementation(async () => {
+        meCalls += 1;
+        if (meCalls === 1) return origMe();
+        throw new BackendError(503);
+      });
+      vi.spyOn(backend, 'workspaces').mockRejectedValue(
+        new BackendError(403, { reason: 'processing_suspended' }),
+      );
+
+      const workspace = new Workspace({ backend, locale: () => 'en' });
+      await workspace.load();
+      expect(workspace.status).toBe('failed');
+      expect(workspace.me?.processingSuspendedAt).toBeUndefined();
+      expect(workspace.problems.some((p) => p.action === 'load')).toBe(true);
+      workspace.close();
+    }
+  });
+
   it('enforces admin_required and step-up password confirmation before unlocking OperatorAdminStore', async () => {
     const { world, readerId, otherId, backend, operatorApi } = await setupComplianceWorld();
     const nonAdminApi = new MemoryOperatorAdmin(world, otherId);

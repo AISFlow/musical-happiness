@@ -905,6 +905,263 @@ describe('Gantt Auto-shift cascade, permission guards, rollback, and UndoManager
     expect(raceBoard.dueOf('b')).toEqual({ from: '2026-11-24', to: '2026-11-25' });
     expect(raceBoard.dueOf('c')).toEqual({ from: '2026-11-25', to: '2026-11-26' });
     expect(raceDc.status).toBe('Auto-shifted 2 dependent cards.');
+
+    // (b) 2x `undo.undo()` walks back through Drag 2 AND Drag 1's preserved steps to initial Nov 10..15!
+    await raceBoard.undo.undo();
+    expect(raceBoard.dueOf('a')).toEqual({ from: '2026-11-15', to: '2026-11-17' });
+    expect(raceBoard.dueOf('b')).toEqual({ from: '2026-11-17', to: '2026-11-18' });
+    expect(raceBoard.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+    expect(raceBoard.undo.canUndo).toBe(true);
+    await raceBoard.undo.undo();
+    expect(raceBoard.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+    expect(raceBoard.dueOf('b')).toEqual({ from: '2026-11-13', to: '2026-11-14' });
+    expect(raceBoard.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+    expect(raceBoard.undo.canUndo).toBe(false);
+  });
+
+  it('handles unrelated drags, root-superseded overlaps, partial revert failures, and concurrent WS prior/noop updates', async () => {
+    function deferredGate() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    }
+
+    // (a) Unrelated card `x` drag during failing `a -> b -> c` cascade still rolls back `a` & `b` and preserves `x`'s undo.
+    {
+      const x = datedCard('x', { from: '2026-11-01' });
+      const a = datedCard('a', { from: '2026-11-10', to: '2026-11-12' });
+      const b = datedCard('b', { from: '2026-11-13', to: '2026-11-14' }, [
+        relationLink('a', 'fs', 0),
+      ]);
+      const c = datedCard('c', { from: '2026-11-14', to: '2026-11-15' }, [
+        relationLink('b', 'fs', 0),
+      ]);
+      const cGate = deferredGate();
+      const cStarted = deferredGate();
+      const boardA = buildUndoBoard([x, a, b, c], {
+        beforeWrite: (id) => {
+          if (id === 'c') {
+            cStarted.resolve();
+            return cGate.promise;
+          }
+          return undefined;
+        },
+        shouldFail: (id) => id === 'c',
+      });
+      const dc = createDateChange(boardA.board);
+      dc.setAutoShift(true);
+
+      dc.drop('a', 'move', {
+        first: '2026-11-15' as CalendarDate,
+        last: '2026-11-17' as CalendarDate,
+      });
+      await cStarted.promise;
+
+      // Drag unrelated card `x` while `c` is still in flight (increments `#changeGen`, leaves `#cardGen` of `a`,`b`,`c` untouched)
+      dc.drop('x', 'move', {
+        first: '2026-11-05' as CalendarDate,
+        last: '2026-11-05' as CalendarDate,
+      });
+      await vi.waitFor(() => {
+        expect(boardA.dueOf('x')).toEqual({ from: '2026-11-05' });
+      });
+
+      cGate.resolve();
+      await vi.waitFor(() => {
+        expect(dc.writing).toBe(0);
+      });
+      expect(boardA.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+      expect(boardA.dueOf('b')).toEqual({ from: '2026-11-13', to: '2026-11-14' });
+      expect(boardA.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+      expect(boardA.dueOf('x')).toEqual({ from: '2026-11-05' });
+      expect(boardA.undo.canUndo).toBe(true);
+      await boardA.undo.undo();
+      expect(boardA.dueOf('x')).toEqual({ from: '2026-11-01' });
+      expect(boardA.undo.canUndo).toBe(false);
+    }
+
+    // (b2) Overlapping Drag 2 superseding Drag 1 while `rootCard` (`a`) is in flight preserves Drag 1's root step for 2x undo.
+    {
+      const a = datedCard('a', { from: '2026-11-10', to: '2026-11-12' });
+      const b = datedCard('b', { from: '2026-11-13', to: '2026-11-14' }, [
+        relationLink('a', 'fs', 0),
+      ]);
+      const c = datedCard('c', { from: '2026-11-14', to: '2026-11-15' }, [
+        relationLink('b', 'fs', 0),
+      ]);
+      const a1Gate = deferredGate();
+      const a1Started = deferredGate();
+      let aCalls = 0;
+      const boardB = buildUndoBoard([a, b, c], {
+        beforeWrite: (id) => {
+          if (id === 'a') {
+            aCalls += 1;
+            if (aCalls === 1) {
+              a1Started.resolve();
+              return a1Gate.promise;
+            }
+          }
+          return undefined;
+        },
+      });
+      const dc = createDateChange(boardB.board);
+      dc.setAutoShift(true);
+
+      dc.drop('a', 'move', {
+        first: '2026-11-15' as CalendarDate,
+        last: '2026-11-17' as CalendarDate,
+      });
+      await a1Started.promise;
+      // Release `a` of Drag 1 right after Drag 2 starts and supersedes `a`!
+      a1Gate.resolve();
+      dc.drop('a', 'move', {
+        first: '2026-11-22' as CalendarDate,
+        last: '2026-11-24' as CalendarDate,
+      });
+      await vi.waitFor(() => {
+        expect(dc.writing).toBe(0);
+      });
+      expect(boardB.dueOf('a')).toEqual({ from: '2026-11-22', to: '2026-11-24' });
+      await boardB.undo.undo();
+      await boardB.undo.undo();
+      expect(boardB.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+      expect(boardB.dueOf('b')).toEqual({ from: '2026-11-13', to: '2026-11-14' });
+      expect(boardB.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+    }
+
+    // (c) Compensating revert write failure on `a` while `b`'s revert succeeds strips `b`'s step and keeps `a`'s step undoable.
+    {
+      const a = datedCard('a', { from: '2026-11-10', to: '2026-11-12' });
+      const b = datedCard('b', { from: '2026-11-13', to: '2026-11-14' }, [
+        relationLink('a', 'fs', 0),
+      ]);
+      const c = datedCard('c', { from: '2026-11-14', to: '2026-11-15' }, [
+        relationLink('b', 'fs', 0),
+      ]);
+      const boardC = buildUndoBoard([a, b, c], {
+        shouldFail: (id, value) =>
+          id === 'c' ||
+          (id === 'a' &&
+            typeof value === 'object' &&
+            'from' in value &&
+            value.from === '2026-11-10'),
+      });
+      const dc = createDateChange(boardC.board);
+      dc.setAutoShift(true);
+
+      dc.drop('a', 'move', {
+        first: '2026-11-15' as CalendarDate,
+        last: '2026-11-17' as CalendarDate,
+      });
+      await vi.waitFor(() => {
+        expect(dc.writing).toBe(0);
+      });
+      // `b` reverted to Nov 13..14, `a`'s revert failed so `a` is still Nov 15..17 AND stays undoable!
+      expect(boardC.dueOf('a')).toEqual({ from: '2026-11-15', to: '2026-11-17' });
+      expect(boardC.dueOf('b')).toEqual({ from: '2026-11-13', to: '2026-11-14' });
+      expect(boardC.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+      expect(boardC.undo.canUndo).toBe(true);
+
+      await boardC.undo.undo();
+      expect(boardC.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+      expect(boardC.dueOf('b')).toEqual({ from: '2026-11-13', to: '2026-11-14' });
+      expect(boardC.undo.canUndo).toBe(false);
+    }
+
+    // (d) Concurrent remote WS no-op (already at target) is skipped from rollback, and concurrent remote WS update to a different date while root is in flight becomes `b`'s rollback `prior`.
+    {
+      const aNoop = datedCard('a', { from: '2026-11-10', to: '2026-11-12' });
+      const bNoop = datedCard('b', { from: '2026-11-13', to: '2026-11-14' }, [
+        relationLink('a', 'fs', 0),
+      ]);
+      const cNoop = datedCard('c', { from: '2026-11-14', to: '2026-11-15' }, [
+        relationLink('b', 'fs', 0),
+      ]);
+      const noopBoard = buildUndoBoard([aNoop, bNoop, cNoop], {
+        beforeWrite: (id) => {
+          if (id === 'a') {
+            // While root `a` is in flight, remote WS moves `b` directly to target Nov 17..18!
+            noopBoard.store.cards = noopBoard.store.cards.map((card) =>
+              card.id === 'b'
+                ? {
+                    ...card,
+                    updatedAt: card.updatedAt + 10,
+                    fields: {
+                      ...card.fields,
+                      properties: {
+                        ...card.fields.properties,
+                        [DUE.id]: { from: '2026-11-17', to: '2026-11-18' },
+                      },
+                    },
+                  }
+                : card,
+            );
+          }
+          return undefined;
+        },
+        shouldFail: (id) => id === 'c',
+      });
+      const noopDc = createDateChange(noopBoard.board);
+      noopDc.setAutoShift(true);
+      noopDc.drop('a', 'move', {
+        first: '2026-11-15' as CalendarDate,
+        last: '2026-11-17' as CalendarDate,
+      });
+      await vi.waitFor(() => {
+        expect(noopDc.writing).toBe(0);
+      });
+      expect(noopBoard.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+      // `b` was already at target via remote WS -> skipped as no-op and NOT reverted!
+      expect(noopBoard.dueOf('b')).toEqual({ from: '2026-11-17', to: '2026-11-18' });
+      expect(noopBoard.undo.canUndo).toBe(false);
+
+      // Second sub-case of (d): remote WS moves `b` to a DIFFERENT date (Nov 14..15) while `a` is in flight -> becomes `b`'s fresh rollback `prior`!
+      const aPrior = datedCard('a', { from: '2026-11-10', to: '2026-11-12' });
+      const bPrior = datedCard('b', { from: '2026-11-13', to: '2026-11-14' }, [
+        relationLink('a', 'fs', 0),
+      ]);
+      const cPrior = datedCard('c', { from: '2026-11-14', to: '2026-11-15' }, [
+        relationLink('b', 'fs', 0),
+      ]);
+      const priorBoard = buildUndoBoard([aPrior, bPrior, cPrior], {
+        beforeWrite: (id) => {
+          if (id === 'a') {
+            priorBoard.store.cards = priorBoard.store.cards.map((card) =>
+              card.id === 'b'
+                ? {
+                    ...card,
+                    updatedAt: card.updatedAt + 10,
+                    fields: {
+                      ...card.fields,
+                      properties: {
+                        ...card.fields.properties,
+                        [DUE.id]: { from: '2026-11-14', to: '2026-11-15' },
+                      },
+                    },
+                  }
+                : card,
+            );
+          }
+          return undefined;
+        },
+        shouldFail: (id) => id === 'c',
+      });
+      const priorDc = createDateChange(priorBoard.board);
+      priorDc.setAutoShift(true);
+      priorDc.drop('a', 'move', {
+        first: '2026-11-15' as CalendarDate,
+        last: '2026-11-17' as CalendarDate,
+      });
+      await vi.waitFor(() => {
+        expect(priorDc.writing).toBe(0);
+      });
+      expect(priorBoard.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+      // `b` rolls back to the fresh WS date (Nov 14..15), NOT the stale pre-root Nov 13..14!
+      expect(priorBoard.dueOf('b')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+      expect(priorBoard.undo.canUndo).toBe(false);
+    }
   });
 
   it('stops safely at cycles in planAutoShiftWrites without infinite loops', () => {

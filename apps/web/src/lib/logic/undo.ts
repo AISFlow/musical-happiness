@@ -33,13 +33,20 @@ import {
   abortGesture,
   call,
   cancel,
+  carryOutSteps,
   deferred,
   detached,
-  gestureStepCount,
+  finishGesture,
+  hasGestureStep,
+  latestGestureStep,
+  nextGroupId,
+  placeAbortedStep,
+  pruneGestureSteps,
   reaim,
   ready,
   replaceCut,
   requested,
+  runWithoutHistory,
   settled,
   targetOf,
   type Action,
@@ -48,8 +55,6 @@ import {
   type Gesture,
   type Step,
 } from './undo-parts.ts';
-
-let groupCounter = 0;
 
 export class UndoManager {
   /** Called whenever what can be undone or redone, or `busy`, has changed. */
@@ -96,8 +101,9 @@ export class UndoManager {
   }
 
   /**
-   * The number of the step that would be undone next, which no two steps share
-   * (0 without one). Unlike timestamps, two steps in one ms never collide.
+   * The monotonic initial placement number (`placed`) of the next undo target
+   * entry (0 without one). Entries split by `#failed` on a partial group undo
+   * share their original `placed` number, so it may stay unchanged on redo.
    */
   get currentStep(): number {
     return this.#entries[this.#index]?.placed ?? 0;
@@ -167,8 +173,7 @@ export class UndoManager {
    * a gesture that changes nothing leaves history and prior asks intact.
    */
   async group<T>(gesture: (groupId: string) => Promise<T>, placedAtOnce = false): Promise<T> {
-    groupCounter += 1;
-    const groupId = `group-${groupCounter}`;
+    const groupId = nextGroupId();
     const over = deferred();
     const record: Gesture = {
       over: over.promise,
@@ -186,20 +191,36 @@ export class UndoManager {
     } finally {
       this.#gestures.delete(groupId);
       over.resolve();
-      for (const entry of record.entries) {
-        if (record.aborted) entry.steps = [];
-        entry.gesture = undefined;
-        this.#forgetIfEmpty(entry);
-      }
+      finishGesture(record, this.#forgetEmpty);
     }
   }
 
-  groupStepCount(groupId: string): number {
-    return gestureStepCount(this.#gestures.get(groupId));
+  readonly #forgetEmpty = (entry: Entry): void => {
+    this.#forgetIfEmpty(entry);
+  };
+
+  latestGroupStep(groupId: string): Step | undefined {
+    return latestGestureStep(this.#gestures.get(groupId));
+  }
+
+  hasGroupStep(groupId: string, step: Step): boolean {
+    return hasGestureStep(this.#gestures.get(groupId), step);
+  }
+
+  dropGroupSteps(groupId: string, steps: ReadonlySet<Step>): void {
+    if (pruneGestureSteps(this.#gestures.get(groupId), steps, this.#forgetEmpty)) {
+      this.onStateDidChange?.();
+    }
   }
 
   dropGroup(groupId: string): void {
-    if (abortGesture(this.#gestures.get(groupId))) this.onStateDidChange?.();
+    if (abortGesture(this.#gestures.get(groupId), this.#forgetEmpty)) {
+      this.onStateDidChange?.();
+    }
+  }
+
+  withoutHistory<T>(gesture: (groupId: string) => Promise<T>): Promise<T> {
+    return runWithoutHistory(this.#gestures, this.#history, gesture);
   }
 
   /**
@@ -242,11 +263,7 @@ export class UndoManager {
   /** The step `step` belongs to: its gesture's, the last step's of its group, or a new one. */
   #place(step: Step, groupId: string | undefined, isDiscardable: boolean): Entry {
     const gesture = groupId === undefined ? undefined : this.#gestures.get(groupId);
-    if (gesture?.aborted) {
-      const ignored = detached(groupId);
-      ignored.steps.push(step);
-      return ignored;
-    }
+    if (gesture?.aborted) return placeAbortedStep(gesture, groupId, step);
     const last = this.#entries[this.#index];
     let entry = gesture
       ? this.#continued(gesture)
@@ -422,26 +439,9 @@ export class UndoManager {
   }
 
   async #carryOut(entry: Entry, action: Action): Promise<void> {
-    const { steps } = entry;
-    if (action === 'undo') {
-      for (const [at, step] of [...steps.entries()].reverse()) {
-        try {
-          await step.undo(step.value);
-        } catch (error) {
-          this.#failed(entry, at + 1);
-          throw error;
-        }
-      }
-      return;
-    }
-    for (const [at, step] of steps.entries()) {
-      try {
-        step.value = await step.redo();
-      } catch (error) {
-        this.#failed(entry, at);
-        throw error;
-      }
-    }
+    await carryOutSteps(entry, action, (done) => {
+      this.#failed(entry, done);
+    });
   }
 
   /**

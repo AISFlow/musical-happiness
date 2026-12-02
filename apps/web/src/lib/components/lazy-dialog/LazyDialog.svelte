@@ -5,14 +5,14 @@
   If the network drops before the module arrives, shows a small retry/close dialog.
 -->
 <script module lang="ts">
+  import { isRoutedDialogSurface } from '$lib/layout/dialog-focus.svelte.ts';
+
   interface PendingEntry {
     id: symbol;
     backEntry: boolean;
   }
 
   const pendingStack: PendingEntry[] = [];
-  let routedLoadedCount = 0;
-  let overlayLoadedCount = 0;
   const OPEN_MODAL_SELECTOR =
     '[role="dialog"]:not([hidden], [data-state="closed"]), [role="alertdialog"]:not([hidden], [data-state="closed"])';
 
@@ -27,37 +27,15 @@
     return pendingStack.at(-1)?.id === id;
   }
 
-  function isRoutedCardModal(
-    modal: Element,
-    firstCardModal: Element | undefined,
-    initialOverlayLoaded: number,
-  ): boolean {
-    return (
-      modal === firstCardModal &&
-      (routedLoadedCount > 0 || overlayLoadedCount <= initialOverlayLoaded)
-    );
-  }
-
   function detectNewerOpenModal(
     modals: readonly Element[],
     preExistingModals: ReadonlySet<Element>,
     backEntry: boolean,
-    initialOverlayLoaded: number,
   ): boolean {
-    const firstCardModal = modals.find((modal) => modal.hasAttribute('data-card-dialog'));
     if (!backEntry) {
-      return modals.some(
-        (modal) =>
-          !preExistingModals.has(modal) ||
-          !isRoutedCardModal(modal, firstCardModal, initialOverlayLoaded),
-      );
+      return modals.some((modal) => !preExistingModals.has(modal) || !isRoutedDialogSurface(modal));
     }
-    for (const modal of modals) {
-      if (preExistingModals.has(modal)) continue;
-      if (isRoutedCardModal(modal, firstCardModal, initialOverlayLoaded)) continue;
-      return true;
-    }
-    return false;
+    return modals.some((modal) => !preExistingModals.has(modal) && !isRoutedDialogSurface(modal));
   }
 </script>
 
@@ -84,11 +62,12 @@
 
   const instanceId = Symbol('lazy-dialog');
   const isPending = $derived(open && chunk.value === undefined && !chunk.failed);
-  const isLoadedOpen = $derived(open && chunk.value !== undefined);
   let preExistingModals = new Set<Element>();
-  let initialOverlayLoaded = 0;
 
-  provideLazyDialogOpener(() => open);
+  provideLazyDialogOpener(
+    () => open,
+    () => !backEntry,
+  );
 
   $effect.pre(() => {
     const current = chunk;
@@ -100,27 +79,14 @@
   });
 
   $effect.pre(() => {
-    if (!isLoadedOpen) return;
-    const isOverlay = backEntry;
-    if (isOverlay) overlayLoadedCount += 1;
-    else routedLoadedCount += 1;
-    return () => {
-      if (isOverlay) overlayLoadedCount -= 1;
-      else routedLoadedCount -= 1;
-    };
-  });
-
-  $effect.pre(() => {
     if (!isPending) return;
     const entry: PendingEntry = { id: instanceId, backEntry };
     pendingStack.push(entry);
     preExistingModals = new Set(document.querySelectorAll(OPEN_MODAL_SELECTOR));
-    initialOverlayLoaded = overlayLoadedCount;
     return () => {
       const idx = pendingStack.lastIndexOf(entry);
       if (idx !== -1) pendingStack.splice(idx, 1);
       preExistingModals = new Set();
-      initialOverlayLoaded = 0;
     };
   });
 
@@ -137,7 +103,6 @@
       Array.from(document.querySelectorAll(OPEN_MODAL_SELECTOR)),
       preExistingModals,
       backEntry,
-      initialOverlayLoaded,
     );
   }
 

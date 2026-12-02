@@ -84,6 +84,7 @@ struct StyleEntry {
 #[derive(Debug, Default)]
 struct StylesHandler {
     ns: NsScopeStack,
+    alt: AltStack,
     styles: HashMap<String, StyleEntry>,
     current_id: Option<String>,
     current: StyleEntry,
@@ -132,6 +133,10 @@ impl StylesHandler {
 
 impl StylesHandler {
     fn handle_start(&mut self, name: &str, attrs: &[XmlAttr], kind: TagKind) {
+        let mc = self.ns.mc_tag(name);
+        if self.alt.on_start(&self.ns, mc, attrs, kind) || self.alt.is_skipping() {
+            return;
+        }
         let Some(word) = self.ns.word_tag(name) else {
             return;
         };
@@ -186,15 +191,17 @@ impl StructuredXmlHandler for StylesHandler {
     }
 
     fn on_end(&mut self, name: &str) -> Result<(), ExtractDocumentError> {
-        match self.ns.word_tag(name) {
-            Some("pPr") => self.in_p_pr = false,
-            Some("style") => {
-                if let Some(id) = self.current_id.take() {
-                    self.in_p_pr = false;
-                    self.styles.insert(id, std::mem::take(&mut self.current));
+        if !self.alt.on_end() && !self.alt.is_skipping() {
+            match self.ns.word_tag(name) {
+                Some("pPr") => self.in_p_pr = false,
+                Some("style") => {
+                    if let Some(id) = self.current_id.take() {
+                        self.in_p_pr = false;
+                        self.styles.insert(id, std::mem::take(&mut self.current));
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
         self.ns.pop_frame();
         Ok(())
@@ -491,15 +498,6 @@ impl DocxBodyHandler {
     ) -> Result<(), ExtractDocumentError> {
         let word = self.ns.word_tag(name);
         let mc = self.ns.mc_tag(name);
-        if word == Some("body") {
-            if kind == TagKind::Open {
-                self.in_body = true;
-            }
-            return Ok(());
-        }
-        if !self.in_body {
-            return Ok(());
-        }
         if self.skip_depth > 0 {
             self.alt.note_skipped_open(kind);
             if kind == TagKind::Open && Self::is_skipped_word(word) {
@@ -507,7 +505,16 @@ impl DocxBodyHandler {
             }
             return Ok(());
         }
-        if self.alt.on_start(&self.ns, mc, attrs, kind) {
+        if self.alt.on_start(&self.ns, mc, attrs, kind) || self.alt.is_skipping() {
+            return Ok(());
+        }
+        if word == Some("body") {
+            if kind == TagKind::Open {
+                self.in_body = true;
+            }
+            return Ok(());
+        }
+        if !self.in_body {
             return Ok(());
         }
         if Self::is_skipped_word(word) {
@@ -548,13 +555,6 @@ impl DocxBodyHandler {
 
     fn handle_body_end(&mut self, name: &str) -> Result<(), ExtractDocumentError> {
         let word = self.ns.word_tag(name);
-        if word == Some("body") {
-            self.in_body = false;
-            return Ok(());
-        }
-        if !self.in_body {
-            return Ok(());
-        }
         if self.skip_depth > 0 {
             self.alt.note_skipped_close();
             if Self::is_skipped_word(word) {
@@ -562,7 +562,14 @@ impl DocxBodyHandler {
             }
             return Ok(());
         }
-        if self.alt.on_end() {
+        if self.alt.on_end() || self.alt.is_skipping() {
+            return Ok(());
+        }
+        if word == Some("body") {
+            self.in_body = false;
+            return Ok(());
+        }
+        if !self.in_body {
             return Ok(());
         }
         match word {

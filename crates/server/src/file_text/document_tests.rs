@@ -786,7 +786,7 @@ fn docx_selects_single_supported_branch_in_mc_alternate_content() {
             <wps:txbx><w:txbxContent><w:p><w:r><w:t>텍스트 상자 본문</w:t></w:r></w:p></w:txbxContent></wps:txbx>
           </mc:Choice>
           <mc:Fallback>
-            <v:textbox><w:txbxContent><w:p><w:r><w:t>텍스트 상자 본문</w:t></w:r></w:p></w:txbxContent></v:textbox>
+            <v:textbox><w:txbxContent><w:p><w:r><w:t>폴백 상자 중복</w:t></w:r></w:p></w:txbxContent></v:textbox>
           </mc:Fallback>
         </mc:AlternateContent>
       </w:r>
@@ -839,6 +839,7 @@ fn docx_extracts_custom_and_strict_ooxml_wordprocessingml_namespaces() {
   <word:body>
     <word:p>
       <word:pPr><word:pStyle word:val="CustomH1"/></word:pPr>
+      <t>접두사 없는 요소 무시</t>
       <word:r><word:t>커스텀 접두사 제목</word:t></word:r>
     </word:p>
     <ns0:p xmlns:ns0="http://purl.oclc.org/ooxml/wordprocessingml/main">
@@ -849,6 +850,7 @@ fn docx_extracts_custom_and_strict_ooxml_wordprocessingml_namespaces() {
       <word:r><word:tab/><word:t>복원된 스코프</word:t></word:r>
     </ns0:p>
     <p xmlns="http://purl.oclc.org/ooxml/wordprocessingml/main">
+      <foreign xmlns=""><t>기본 해제 무시</t></foreign>
       <r><t>기본 네임스페이스 문단</t></r>
     </p>
   </word:body>
@@ -868,5 +870,109 @@ fn docx_extracts_custom_and_strict_ooxml_wordprocessingml_namespaces() {
             DocBlock::Paragraph("기본 네임스페이스 문단".to_owned()),
         ],
         "scoped XML namespace bindings must resolve custom, strict OOXML, and default prefixes"
+    );
+}
+
+#[test]
+fn docx_handles_truncated_requires_body_alternate_content_and_style_mc() {
+    let styles = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:styles
+  xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+  xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+  xmlns:ext="http://example.com/unsupported">
+  <w:style w:type="paragraph" w:styleId="McHeading">
+    <mc:AlternateContent>
+      <mc:Choice Requires="wps">
+        <w:pPr><w:outlineLvl w:val="1"/></w:pPr>
+      </mc:Choice>
+      <mc:Fallback>
+        <w:pPr><w:outlineLvl w:val="9"/></w:pPr>
+      </mc:Fallback>
+    </mc:AlternateContent>
+    <mc:AlternateContent>
+      <mc:Choice Requires="ext">
+        <w:pPr><w:outlineLvl w:val="9"/></w:pPr>
+      </mc:Choice>
+    </mc:AlternateContent>
+  </w:style>
+</w:styles>"#;
+
+    let long_requires = format!("{} ext", "wps ".repeat(300));
+    let doc = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document
+  xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+  xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+  xmlns:ext="http://example.com/unsupported">
+  <mc:AlternateContent>
+    <mc:Choice Requires="wps">
+      <w:body>
+        <w:p>
+          <w:pPr><w:pStyle w:val="McHeading"/></w:pPr>
+          <w:r><w:t>본문 래핑 제목</w:t></w:r>
+        </w:p>
+        <w:p>
+          <mc:AlternateContent>
+            <mc:Choice Requires="{long_requires}">
+              <w:r><w:t>잘린 Requires 오선택</w:t></w:r>
+            </mc:Choice>
+            <mc:Fallback>
+              <w:r><w:t>잘린 Requires 폴백</w:t></w:r>
+            </mc:Fallback>
+          </mc:AlternateContent>
+        </w:p>
+      </w:body>
+    </mc:Choice>
+    <mc:Fallback>
+      <w:body><w:p><w:r><w:t>폴백 본문 무시</w:t></w:r></w:p></w:body>
+    </mc:Fallback>
+  </mc:AlternateContent>
+</w:document>"#
+    );
+
+    let extracted = extract_document(&build_docx(&doc, &[("word/styles.xml", styles)]))
+        .expect("body/style AlternateContent and truncated Requires extract cleanly");
+    assert_eq!(
+        extracted.blocks,
+        vec![
+            DocBlock::Heading {
+                level: 2,
+                text: "본문 래핑 제목".to_owned(),
+            },
+            DocBlock::Paragraph("잘린 Requires 폴백".to_owned()),
+        ],
+        "body/style mc:AlternateContent and truncated Requires must select exact supported branches"
+    );
+}
+
+#[test]
+fn hwpx_allows_multiple_large_nested_rows_within_parent_cell() {
+    let chunk_a = "A".repeat(150 * 1024);
+    let chunk_b = "B".repeat(150 * 1024);
+    let section0 = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section"
+        xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
+  <hp:p><hp:run><hp:tbl rowCnt="1" colCnt="1">
+    <hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:tbl rowCnt="1" colCnt="1">
+      <hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:tbl rowCnt="2" colCnt="1">
+        <hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:t>{chunk_a}</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr>
+        <hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:t>{chunk_b}</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr>
+      </hp:tbl></hp:run></hp:p></hp:subList></hp:tc></hp:tr>
+    </hp:tbl></hp:run></hp:p></hp:subList></hp:tc></hp:tr>
+  </hp:tbl></hp:run></hp:p>
+</hs:sec>"#
+    );
+    let extracted = extract_document(&build_hwpx_with_parts(&[&section0], &[]))
+        .expect("two 150 KiB nested rows inside one parent cell must succeed");
+    let [DocBlock::Table(table)] = extracted.blocks.as_slice() else {
+        panic!("expected table block, got {:?}", extracted.blocks);
+    };
+    assert_eq!(
+        table.rows[0].cells[0].paragraphs[0].len(),
+        chunk_a.len() + 1 + chunk_b.len(),
+        "combined 300 KiB parent cell must not fail single-paragraph MAX_DOC_PARAGRAPH_BYTES"
     );
 }

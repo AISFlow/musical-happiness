@@ -277,7 +277,7 @@ struct HwpxTable {
 struct NestedRow {
     table_depth: usize,
     cells: Vec<String>,
-    current_cell: String,
+    current_cell: Vec<String>,
 }
 
 struct HwpxSectionHandler<'a> {
@@ -355,11 +355,10 @@ impl<'a> HwpxSectionHandler<'a> {
             .last_mut()
             .filter(|row| row.table_depth == para.table_depth)
         {
-            self.builder.charge_text_bytes(text.len())?;
-            if !row.current_cell.is_empty() {
-                append_bounded(&mut row.current_cell, " ")?;
-            }
-            append_bounded(&mut row.current_cell, &text)?;
+            let sep = usize::from(!row.current_cell.is_empty());
+            self.builder
+                .charge_text_bytes(text.len().saturating_add(sep))?;
+            row.current_cell.push(text);
         }
         Ok(())
     }
@@ -508,11 +507,10 @@ impl<'a> HwpxSectionHandler<'a> {
                     .last_mut()
                     .filter(|row| row.table_depth == para.table_depth)
             {
-                self.builder.charge_text_bytes(text.len())?;
-                if !row.current_cell.is_empty() {
-                    append_bounded(&mut row.current_cell, " ")?;
-                }
-                append_bounded(&mut row.current_cell, &text)?;
+                let sep = usize::from(!row.current_cell.is_empty());
+                self.builder
+                    .charge_text_bytes(text.len().saturating_add(sep))?;
+                row.current_cell.push(text);
             }
             return Ok(());
         }
@@ -556,7 +554,7 @@ impl<'a> HwpxSectionHandler<'a> {
                     .last_mut()
                     .filter(|row| row.table_depth == self.table_depth)
                 {
-                    let cell_text = std::mem::take(&mut row.current_cell);
+                    let cell_text = std::mem::take(&mut row.current_cell).join(" ");
                     row.cells.push(cell_text);
                 }
             } else if local == "tr"
@@ -574,11 +572,12 @@ impl<'a> HwpxSectionHandler<'a> {
 
     fn finish_nested_row(&mut self, row: NestedRow) -> Result<(), ExtractDocumentError> {
         let non_empty: Vec<String> = row.cells.into_iter().filter(|c| !c.is_empty()).collect();
-        let line = non_empty.join(" | ");
-        if line.is_empty() {
+        if non_empty.is_empty() {
             return Ok(());
         }
         let join_bytes = non_empty.len().saturating_sub(1).saturating_mul(3);
+        self.builder.charge_text_bytes(join_bytes)?;
+        let line = non_empty.join(" | ");
         let parent_depth = self.table_depth;
         if let Some(parent_row) = self
             .nested_rows
@@ -587,12 +586,8 @@ impl<'a> HwpxSectionHandler<'a> {
             .find(|candidate| candidate.table_depth < parent_depth)
         {
             let sep = usize::from(!parent_row.current_cell.is_empty());
-            self.builder
-                .charge_text_bytes(join_bytes.saturating_add(sep))?;
-            if !parent_row.current_cell.is_empty() {
-                append_bounded(&mut parent_row.current_cell, " ")?;
-            }
-            append_bounded(&mut parent_row.current_cell, &line)?;
+            self.builder.charge_text_bytes(sep)?;
+            parent_row.current_cell.push(line);
             return Ok(());
         }
         if self
@@ -601,7 +596,6 @@ impl<'a> HwpxSectionHandler<'a> {
             .and_then(|table| table.active_cell.as_ref())
             .is_some()
         {
-            self.builder.charge_text_bytes(join_bytes)?;
             self.builder.charge_table_paragraph(0)?;
             if let Some(outer_cell) = self
                 .active_table

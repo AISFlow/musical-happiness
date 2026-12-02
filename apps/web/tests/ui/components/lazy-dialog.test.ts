@@ -514,6 +514,77 @@ describe('LazyDialog', () => {
     });
   });
 
+  it('closes a newly opened embedded [data-card-dialog] (backEntry=true) before a pending overlay even after a prior overlay closes', async () => {
+    const overlayAChunk = new chunkReload.LazyChunk(() =>
+      Promise.resolve({ default: LazySampleDialog }),
+    );
+    const overlayAControl = makeDialogControl(true);
+
+    const pendingBGate = deferred<{ default: typeof LazySampleDialog }>();
+    const pendingBChunk = new chunkReload.LazyChunk(() => pendingBGate.promise);
+    const pendingBControl = makeDialogControl(false);
+
+    const embeddedCardCChunk = new chunkReload.LazyChunk(() =>
+      Promise.resolve({ default: LazySampleDialog }),
+    );
+    const embeddedCardCControl = makeDialogControl(false);
+
+    // 1. `OverlayA` (`backEntry=true`) opens first.
+    render(LazyDialogHarness, {
+      props: {
+        chunk: overlayAChunk,
+        control: overlayAControl,
+        backEntry: true,
+        label: 'OverlayA',
+      },
+    });
+    expect(await screen.findByText('OverlayA')).toBeInTheDocument();
+
+    // 2. `PendingB` (`backEntry=true`) opens while `OverlayA` is open.
+    render(LazyDialogHarness, {
+      props: {
+        chunk: pendingBChunk,
+        control: pendingBControl,
+        backEntry: true,
+        label: 'PendingB',
+      },
+    });
+    pendingBControl.open = true;
+    flushSync();
+
+    // 3. `OverlayA` closes, then `EmbeddedCardC` (`backEntry=true`, `cardDialog=true`) opens on top.
+    overlayAControl.open = false;
+    flushSync();
+    await waitFor(() => {
+      expect(screen.queryByText('OverlayA')).toBeNull();
+    });
+
+    render(LazyDialogHarness, {
+      props: {
+        chunk: embeddedCardCChunk,
+        control: embeddedCardCControl,
+        backEntry: true,
+        label: 'EmbeddedCardC',
+        cardDialog: true,
+      },
+    });
+    embeddedCardCControl.open = true;
+    flushSync();
+    expect(await screen.findByText('EmbeddedCardC')).toBeInTheDocument();
+
+    // 4. First Escape MUST close `EmbeddedCardC` (not `PendingB`), because `EmbeddedCardC` has `backEntry=true`!
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(pendingBControl.open).toBe(true);
+    await waitFor(() => {
+      expect(embeddedCardCControl.open).toBe(false);
+      expect(screen.queryByText('EmbeddedCardC')).toBeNull();
+    });
+
+    // 5. Second Escape now cancels `PendingB`.
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(pendingBControl.open).toBe(false);
+  });
+
   it('supports idempotent silent LazyChunk.prefetch() and upgrades cleanly when ensure() is called mid-flight', async () => {
     const staleSpy = vi.spyOn(chunkReload.staleBuild, 'check').mockResolvedValue(false);
 
