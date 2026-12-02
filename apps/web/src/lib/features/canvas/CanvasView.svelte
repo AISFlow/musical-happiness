@@ -1,0 +1,383 @@
+<!--
+  The cards of a view laid freely on a plane without edges (canvas.ts), the
+  arrows of their card relations drawn between them.
+
+  The plane moves under a finger or the pointer pressed on an empty place,
+  and with the wheel; Ctrl or ⌘ with the wheel, two fingers apart or
+  together, or the buttons zoom it; "Fit to screen" shows every card. A card
+  dragged stays where it is dropped (canvas-state.svelte.ts writes it, undo
+  takes it back); one pressed and let go opens. Arrow keys move the card that
+  has the focus. A double click on an empty place, or "Add card", makes a
+  card there.
+-->
+<script lang="ts">
+  import PlusIcon from '@lucide/svelte/icons/plus';
+  import ScanIcon from '@lucide/svelte/icons/scan';
+  import ZoomInIcon from '@lucide/svelte/icons/zoom-in';
+  import ZoomOutIcon from '@lucide/svelte/icons/zoom-out';
+  import { untrack } from 'svelte';
+
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { propertiesThatMeetFilterGroup } from '$lib/logic/filter.ts';
+  import {
+    boxOf,
+    fitBox,
+    panBy,
+    Pressed,
+    spanOf,
+    toPlane,
+    wheelFactor,
+    zoomAt,
+    type Point,
+  } from '$lib/logic/viewport.ts';
+  import type { BoardView, Card } from '$lib/logic/wire.ts';
+  import { newCardDraft, whileHere, type BoardStore } from '$lib/state/index.ts';
+
+  import { CANVAS_ZOOM, CARD_HEIGHT, CARD_WIDTH } from './canvas.ts';
+  import { CanvasState } from './canvas-state.svelte.ts';
+
+  /** What every view of a board is given (BoardPage.svelte); a card opens over the canvas. */
+  interface Props {
+    board: BoardStore;
+    view: BoardView;
+    /** The cards the view shows: filtered and searched. */
+    cards: readonly Card[];
+    onOpenCard: (cardId: string) => void;
+  }
+
+  let { board, view, cards, onOpenCard }: Props = $props();
+
+  const uid = $props.id();
+  const canvas = new CanvasState(() => ({ board, view, cards }));
+  let width = $state(0);
+  let height = $state(0);
+  const shown = $derived(canvas.viewport ?? { x: 0, y: 0, zoom: 1 });
+
+  /** The pointers on the plane, and what the first of them does. */
+  const pointers = new Pressed();
+  let gesture:
+    | { kind: 'pan'; last: Point }
+    | { kind: 'card'; cardId: string; from: Point; start: Point; dragging: boolean }
+    | { kind: 'pinch'; distance: number }
+    | undefined;
+  /** A card dropped is not opened by the click that ends the drag. */
+  let dropped: string | undefined;
+
+  const STEP = 1.25;
+  const KEY_STEP = 16;
+
+  // A view seen for the first time shows all its cards, once the screen is measured.
+  $effect(() => {
+    if (canvas.viewport !== undefined || width === 0 || height === 0) return;
+    untrack(() => {
+      fit(false);
+    });
+  });
+
+  // What was moved is written before the view goes.
+  $effect(() => () => {
+    canvas.close();
+  });
+
+  function fit(write = true): void {
+    const box = boxOf(canvas.laid.values(), { x: CARD_WIDTH, y: CARD_HEIGHT });
+    canvas.look(fitBox(box, width, height, 48, CANVAS_ZOOM), write);
+  }
+
+  function zoomBy(factor: number, anchor: Point = { x: width / 2, y: height / 2 }): void {
+    canvas.look(zoomAt(shown, factor, anchor, CANVAS_ZOOM));
+  }
+
+  function at(event: PointerEvent | MouseEvent | WheelEvent, surface: HTMLElement): Point {
+    const rect = surface.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  function cardOf(target: EventTarget | null): string | undefined {
+    return target instanceof Element
+      ? (target.closest<HTMLElement>('[data-canvas-card]')?.dataset.canvasCard ?? undefined)
+      : undefined;
+  }
+
+  /**
+   * The surface takes the pointer once a gesture is under way, not on the press: a capture
+   * sends the click that follows to the surface, and a press on a card would not open it.
+   */
+  function capture(event: PointerEvent): void {
+    const surface = event.currentTarget as HTMLElement;
+    if (!surface.hasPointerCapture(event.pointerId)) surface.setPointerCapture(event.pointerId);
+  }
+
+  function onpointerdown(event: PointerEvent): void {
+    if (event.button !== 0 && event.pointerType === 'mouse') return;
+    // A drag's click may have gone to the surface that took the pointer: a new press starts over.
+    dropped = undefined;
+    const surface = event.currentTarget as HTMLElement;
+    const point = at(event, surface);
+    pointers.set(event.pointerId, point);
+    const pair = pointers.pair();
+    if (pair) {
+      gesture = { kind: 'pinch', distance: spanOf(pair).distance };
+      return;
+    }
+    const cardId = cardOf(event.target);
+    const start = cardId ? canvas.laid.get(cardId) : undefined;
+    gesture =
+      cardId && start
+        ? { kind: 'card', cardId, from: point, start, dragging: false }
+        : { kind: 'pan', last: point };
+  }
+
+  function onpointermove(event: PointerEvent): void {
+    if (!pointers.has(event.pointerId) || !gesture) return;
+    const point = at(event, event.currentTarget as HTMLElement);
+    pointers.set(event.pointerId, point);
+    if (gesture.kind === 'pinch') {
+      capture(event);
+      const pair = pointers.pair();
+      if (!pair) return;
+      const { distance, middle } = spanOf(pair);
+      if (gesture.distance > 0) zoomBy(distance / gesture.distance, middle);
+      gesture.distance = distance;
+    } else if (gesture.kind === 'pan') {
+      capture(event);
+      canvas.look(panBy(shown, point.x - gesture.last.x, point.y - gesture.last.y));
+      gesture.last = point;
+    } else {
+      const dx = point.x - gesture.from.x;
+      const dy = point.y - gesture.from.y;
+      if (!gesture.dragging && Math.hypot(dx, dy) < 4) return;
+      capture(event);
+      gesture.dragging = true;
+      const place = { x: gesture.start.x + dx / shown.zoom, y: gesture.start.y + dy / shown.zoom };
+      canvas.preview(gesture.cardId, place);
+    }
+  }
+
+  function onpointerup(event: PointerEvent): void {
+    pointers.delete(event.pointerId);
+    const ended = gesture;
+    gesture =
+      pointers.size > 0 ? { kind: 'pan', last: pointers.first() ?? { x: 0, y: 0 } } : undefined;
+    if (ended?.kind !== 'card' || !ended.dragging) return;
+    const place = canvas.moves[ended.cardId] ?? ended.start;
+    if (event.type === 'pointercancel') {
+      canvas.preview(ended.cardId, ended.start);
+      return;
+    }
+    dropped = ended.cardId;
+    canvas.move(ended.cardId, place);
+  }
+
+  /** The wheel moves the plane; with Ctrl or ⌘ (a touchpad's pinch too) it zooms. */
+  function wheel(surface: HTMLElement) {
+    const onWheel = (event: WheelEvent): void => {
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) {
+        zoomBy(wheelFactor(event.deltaY, event.deltaMode), at(event, surface));
+      } else {
+        canvas.look(panBy(shown, -event.deltaX, -event.deltaY));
+      }
+    };
+    surface.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      surface.removeEventListener('wheel', onWheel);
+    };
+  }
+
+  /** A card made at `point` of the plane: it gets what the view's filter asks for, and opens. */
+  async function addCard(point: Point): Promise<void> {
+    if (!board.board || !board.canEdit) return;
+    const properties = propertiesThatMeetFilterGroup(
+      view.fields.filter,
+      board.board.cardProperties,
+      board.workspace.me?.id,
+    );
+    const card = await whileHere(board, async () =>
+      board.createCard(await newCardDraft(board, view, properties)),
+    );
+    if (!card) return;
+    await canvas.place(card.id, point);
+    onOpenCard(card.id);
+  }
+
+  function addInSight(): void {
+    const middle = toPlane(shown, { x: width / 2, y: height / 2 });
+    void addCard({ x: middle.x - CARD_WIDTH / 2, y: middle.y - CARD_HEIGHT / 2 });
+  }
+
+  function ondblclick(event: MouseEvent): void {
+    // What is under the pointer, whatever took the pointer before.
+    const under = document.elementFromPoint(event.clientX, event.clientY);
+    if (cardOf(under) || !under?.closest('[data-canvas-plane]')) return;
+    const point = toPlane(shown, at(event, event.currentTarget as HTMLElement));
+    void addCard({ x: point.x - CARD_WIDTH / 2, y: point.y - CARD_HEIGHT / 2 });
+  }
+
+  function onCardKey(event: KeyboardEvent, cardId: string): void {
+    const step = event.shiftKey ? KEY_STEP * 4 : KEY_STEP;
+    const moves: Record<string, Point> = {
+      ArrowLeft: { x: -step, y: 0 },
+      ArrowRight: { x: step, y: 0 },
+      ArrowUp: { x: 0, y: -step },
+      ArrowDown: { x: 0, y: step },
+    };
+    const by = moves[event.key];
+    const from = canvas.laid.get(cardId);
+    if (!by || !from || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    canvas.move(cardId, { x: from.x + by.x, y: from.y + by.y });
+  }
+
+  function onCardClick(cardId: string): void {
+    if (dropped === cardId) {
+      dropped = undefined;
+      return;
+    }
+    onOpenCard(cardId);
+  }
+
+  const planeStyle = $derived(
+    `transform: translate(${String(shown.x)}px, ${String(shown.y)}px) scale(${String(shown.zoom)})`,
+  );
+  const percent = $derived(Math.round(shown.zoom * 100));
+</script>
+
+<div class="relative h-full overflow-hidden" data-testid="canvas">
+  <div
+    role="application"
+    aria-label={m.canvas_picture({ count: cards.length })}
+    aria-describedby="{uid}-hint"
+    data-testid="canvas-surface"
+    data-zoom={shown.zoom}
+    class="absolute inset-0 cursor-grab touch-none overflow-hidden bg-[radial-gradient(var(--color-border)_1px,transparent_1px)] select-none active:cursor-grabbing"
+    style:background-size="{24 * shown.zoom}px {24 * shown.zoom}px"
+    style:background-position="{shown.x}px {shown.y}px"
+    bind:clientWidth={width}
+    bind:clientHeight={height}
+    {@attach wheel}
+    {onpointerdown}
+    {onpointermove}
+    {onpointerup}
+    onpointercancel={onpointerup}
+    {ondblclick}
+  >
+    <div data-canvas-plane class="absolute inset-0"></div>
+    <div class="absolute top-0 left-0 origin-top-left" style={planeStyle}>
+      <svg
+        class="pointer-events-none absolute top-0 left-0 overflow-visible"
+        width="1"
+        height="1"
+        aria-hidden="true"
+      >
+        <defs>
+          <marker
+            id="{uid}-head"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="7"
+            markerHeight="7"
+            orient="auto-start-reverse"
+          >
+            <path d="M0 0 L10 5 L0 10 z" class="fill-muted-foreground" />
+          </marker>
+        </defs>
+        {#each canvas.arrows as arrow (arrow.key)}
+          <path
+            d={arrow.path}
+            data-canvas-arrow={arrow.key}
+            class="fill-none stroke-muted-foreground"
+            stroke-width={1.5 / shown.zoom}
+            marker-end="url(#{uid}-head)"
+          />
+        {/each}
+      </svg>
+      {#each cards as card (card.id)}
+        {@const place = canvas.laid.get(card.id)}
+        {#if place}
+          <button
+            type="button"
+            data-canvas-card={card.id}
+            data-testid="canvas-card"
+            aria-describedby={board.canEdit ? `${uid}-card-hint` : undefined}
+            class="absolute flex items-start gap-2 overflow-hidden rounded-lg border bg-card p-3 text-left text-sm shadow-sm hover:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            style:width="{CARD_WIDTH}px"
+            style:height="{CARD_HEIGHT}px"
+            style:transform="translate({place.x}px, {place.y}px)"
+            onclick={() => {
+              onCardClick(card.id);
+            }}
+            onkeydown={(event: KeyboardEvent) => {
+              if (board.canEdit) onCardKey(event, card.id);
+            }}
+          >
+            {#if card.fields.icon}<span aria-hidden="true">{card.fields.icon}</span>{/if}
+            <span class="line-clamp-2 min-w-0 flex-1 font-medium break-words">
+              {card.title || m['KanbanCard.untitled']()}
+            </span>
+          </button>
+        {/if}
+      {/each}
+    </div>
+    {#if cards.length === 0}
+      <p
+        class="pointer-events-none absolute inset-0 grid place-items-center p-6 text-center text-muted-foreground"
+      >
+        {m.canvas_empty()}
+      </p>
+    {/if}
+  </div>
+  <p id="{uid}-hint" class="sr-only">{board.canEdit ? m.canvas_hint() : m.canvas_view_only()}</p>
+  <p id="{uid}-card-hint" class="sr-only">{m.canvas_card_hint()}</p>
+  <div
+    data-testid="canvas-toolbar"
+    class="absolute top-2 right-2 flex max-w-[calc(100%-1rem)] flex-wrap items-center justify-end gap-1 rounded-lg border bg-background/95 p-1 shadow-sm"
+  >
+    {#if board.canEdit}
+      <IconButton label={m.canvas_add_card()} data-testid="canvas-add-card" onclick={addInSight}>
+        <PlusIcon />
+      </IconButton>
+    {:else}
+      <span class="px-2 text-xs text-muted-foreground" data-testid="canvas-view-only">
+        {m.canvas_view_only()}
+      </span>
+    {/if}
+    <IconButton
+      label={m.canvas_zoom_out()}
+      data-testid="canvas-zoom-out"
+      onclick={() => {
+        zoomBy(1 / STEP);
+      }}
+    >
+      <ZoomOutIcon />
+    </IconButton>
+    <span
+      class="min-w-11 text-center text-xs text-muted-foreground tabular-nums"
+      data-testid="canvas-zoom"
+      aria-live="polite"
+    >
+      <span class="sr-only">{m.canvas_zoom_level({ percent })}</span>
+      <span aria-hidden="true">{percent}%</span>
+    </span>
+    <IconButton
+      label={m.canvas_zoom_in()}
+      data-testid="canvas-zoom-in"
+      onclick={() => {
+        zoomBy(STEP);
+      }}
+    >
+      <ZoomInIcon />
+    </IconButton>
+    <IconButton
+      label={m.canvas_fit()}
+      data-testid="canvas-fit"
+      onclick={() => {
+        fit();
+      }}
+    >
+      <ScanIcon />
+    </IconButton>
+  </div>
+</div>
