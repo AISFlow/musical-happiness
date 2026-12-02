@@ -396,6 +396,11 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
         imports: [],
         moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
       },
+      {
+        fileName: 'static/WikiPage-0000000000000008.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/app/WikiPage.svelte'],
+      },
     ];
     const validHtml =
       '<link rel="modulepreload" crossorigin href="{{.BaseURL}}/static/svelte-0000000000000002.js">';
@@ -506,6 +511,22 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       );
       expect(verifyChunkIsolation(boardModLeak)[0]).toContain(path.posix.basename(mod));
     }
+
+    // (g) ImportDocumentDialog must remain lazy-split out of App, WorkspaceShellHost, BoardPage, and WikiPage.
+    const importDialogMod = '/repo/apps/web/src/lib/features/wiki/ImportDocumentDialog.svelte';
+    for (const prefix of [
+      'static/App-',
+      'static/WorkspaceShellHost-',
+      'static/BoardPage-',
+      'static/WikiPage-',
+    ]) {
+      const leaked = cleanGraph.map((node) =>
+        node.fileName.startsWith(prefix)
+          ? { ...node, moduleIds: [...node.moduleIds, importDialogMod] }
+          : node,
+      );
+      expect(verifyChunkIsolation(leaked)[0]).toContain('ImportDocumentDialog.svelte');
+    }
   });
 
   it('fails closeBundle via this.error when dist/index.html cannot be read instead of silently skipping preload verification', async () => {
@@ -571,6 +592,12 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
           fileName: 'static/BoardPage-0000000000000007.js',
           imports: [],
           moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
+        },
+        'static/WikiPage-0000000000000008.js': {
+          type: 'chunk' as const,
+          fileName: 'static/WikiPage-0000000000000008.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/WikiPage.svelte'],
         },
       };
       await generate.call(ctx as never, {} as never, bundle as never, false);
@@ -647,6 +674,12 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
           fileName: 'static/BoardPage-0000000000000007.js',
           imports: [],
           moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
+        },
+        'static/WikiPage-0000000000000008.js': {
+          type: 'chunk' as const,
+          fileName: 'static/WikiPage-0000000000000008.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/WikiPage.svelte'],
         },
       };
       expect(() => generate.call(ctx as never, {} as never, leakingBundle as never, false)).toThrow(

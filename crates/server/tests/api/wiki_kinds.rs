@@ -150,6 +150,7 @@ const REACHED: &[(&str, Reaches)] = &[
     // What a wiki holds.
     ("getPageTree", Reaches::WIKIS),
     ("createPage", Reaches::WIKIS),
+    ("importPage", Reaches::WIKIS),
     ("getPage", Reaches::WIKIS),
     ("patchPage", Reaches::WIKIS),
     ("deletePage", Reaches::WIKIS),
@@ -741,6 +742,11 @@ impl World {
         Client::send(match operation {
             "uploadFile" => {
                 let file = Part::bytes(b"more".to_vec()).file_name("more.txt");
+                request.multipart(Form::new().part("file", file))
+            }
+            "importPage" => {
+                let docx = fvoci_server::file_text::fixtures::build_simple_docx(&["kind test"]);
+                let file = Part::bytes(docx).file_name("kind.docx");
                 request.multipart(Form::new().part("file", file))
             }
             "putUploadPart" => request.body(b"part".to_vec()),

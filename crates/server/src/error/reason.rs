@@ -106,6 +106,12 @@ reasons! {
     ArchiveTooLarge => "archive_too_large", "Archive too large";
     /// An entry of the archive unpacks to more than an entry of its kind may.
     ArchiveEntryTooLarge => "archive_entry_too_large", "Archive entry too large";
+    /// The uploaded document is password-encrypted, DRM-protected, or distribution-locked.
+    DocumentEncrypted => "document_encrypted", "Document is encrypted";
+    /// The uploaded file is not a supported `.hwp`, `.hwpx`, or `.docx` document.
+    DocumentUnsupported => "document_unsupported", "Unsupported document format";
+    /// The uploaded document is corrupt, truncated, or exceeds safe decompression bounds.
+    DocumentUnreadable => "document_unreadable", "Document could not be read";
     /// The body of the request is larger than its route reads.
     RequestTooLarge => "request_too_large", "Request too large";
     /// The database did not take a statement of the request in time.

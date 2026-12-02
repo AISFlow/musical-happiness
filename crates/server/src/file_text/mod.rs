@@ -11,9 +11,14 @@ mod capture;
 mod cfb;
 pub mod diff;
 mod doc;
+mod document;
+mod docx_structured;
 mod hwp;
+mod hwp_structured;
+mod hwpx_structured;
 mod normalize;
 mod xml;
+mod xml_strict;
 mod zip_docs;
 
 use cfb::{CFB_SIGNATURE, Cfb};
@@ -23,6 +28,10 @@ pub(crate) use capture::CaptureReader;
 pub use diff::{
     DIFF_CONTEXT_LINES, DiffSummary, MAX_DIFF_EDIT_DISTANCE, MAX_DIFF_INPUT_BYTES, MAX_DIFF_LINES,
     MAX_DIFF_OPS, MAX_DIFF_OUTPUT_LINES, compute_line_diff, is_text_diffable_extension,
+};
+pub use document::{
+    DocBlock, DocTableCell, DocTableData, DocTableRow, DocumentFormat, ExtractDocumentError,
+    ExtractedDocument, extract_document,
 };
 pub use normalize::MAX_EXTRACTED_BYTES;
 
@@ -103,6 +112,8 @@ pub async fn extract_file_text_async(bytes: Vec<u8>) -> String {
     }
 }
 
+#[cfg(test)]
+mod document_tests;
 #[cfg(any(test, feature = "test-util"))]
 pub mod fixtures;
 #[cfg(test)]

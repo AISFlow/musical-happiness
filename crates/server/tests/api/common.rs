@@ -1306,6 +1306,7 @@ impl ApiResponse {
             412 => "precondition-failed",
             413 => "payload-too-large",
             416 => "range-not-satisfiable",
+            422 => "unprocessable-entity",
             429 => "rate-limited",
             500 => "internal",
             503 => "service-unavailable",

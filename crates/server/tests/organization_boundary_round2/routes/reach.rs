@@ -22,6 +22,7 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "createWiki",
     "getPageTree",
     "createPage",
+    "importPage",
     "getPage",
     "patchPage",
     "deletePage",

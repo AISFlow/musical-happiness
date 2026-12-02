@@ -150,6 +150,11 @@ fn describe_kind(kind: ErrorKind) -> &'static str {
              the file. For a range that is not in the file, the `Content-Range` header of the \
              answer tells the file's length."
         }
+        ErrorKind::UnprocessableEntity => {
+            "The request is well-formed, but the uploaded document or entity cannot be \
+             processed: for example, an encrypted, unsupported, corrupt, or unsafe document \
+             file sent to import as a wiki page."
+        }
         ErrorKind::RateLimited => {
             "Too many attempts. `retryAfter`, and the `Retry-After` header, say how many \
              seconds to wait before trying again."
@@ -454,6 +459,20 @@ fn describe_transfer(reason: Reason) -> Option<&'static str> {
              may (`limit`, in bytes): a file to more than the largest the server stores (the \
              `maxFileBytes` of `getClientConfig`), a `container.jsonl` to more than the server \
              reads of one. Nothing of the archive is stored."
+        }
+        Reason::DocumentEncrypted => {
+            "Status 422. The uploaded document (`.hwp`, `.hwpx`, or `.docx`) is encrypted, \
+             password-protected, DRM-protected, or distribution-locked, so the server cannot \
+             convert it into a wiki page. Remove password protection and try again."
+        }
+        Reason::DocumentUnsupported => {
+            "Status 422. The uploaded file is not a supported `.hwp` (HWP 5.0), `.hwpx`, or \
+             `.docx` document. Convert the file to one of those formats and try again."
+        }
+        Reason::DocumentUnreadable => {
+            "Status 422. The uploaded document is corrupt, truncated, exceeds safe \
+             decompression or structure bounds, or cannot be converted into a valid wiki page \
+             body. Save a fresh copy of the document and try again."
         }
         Reason::RequestTooLarge => {
             "Status 413. The body of the request is larger than its route reads (`limit`, in \

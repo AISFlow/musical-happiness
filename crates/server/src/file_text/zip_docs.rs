@@ -11,13 +11,13 @@ use super::xml::{TagKind, TextMode, XmlHandler, local_name, parse_xml};
 pub(crate) const MAX_ZIP_ENTRIES: usize = 4_096;
 
 /// Main `WordprocessingML` document part inside a `.docx` archive.
-const DOCX_MAIN: &str = "word/document.xml";
+pub(crate) const DOCX_MAIN: &str = "word/document.xml";
 /// Standard media type stored in an HWPX archive's `mimetype` entry.
-const HWPX_MIME_TYPE: &[u8] = b"application/hwp+zip";
+pub(crate) const HWPX_MIME_TYPE: &[u8] = b"application/hwp+zip";
 /// Package manifest present in HWPX archives.
-const HWPX_PACKAGE: &str = "Contents/content.hpf";
+pub(crate) const HWPX_PACKAGE: &str = "Contents/content.hpf";
 /// Upper bound on bytes read from the `mimetype` entry during HWPX detection.
-const MIMETYPE_PEEK: u64 = 64;
+pub(crate) const MIMETYPE_PEEK: u64 = 64;
 
 /// Detects and extracts text from a `.docx` or `.hwpx` ZIP archive.
 ///
@@ -112,7 +112,7 @@ fn extract_hwpx(
 
 /// Collects archive entry names matching `prefix` + digits/text + `suffix`, ordered
 /// numerically by their embedded index when present, then lexicographically.
-fn numbered_xml_parts(names: &[String], prefix: &str, suffix: &str) -> Vec<String> {
+pub(crate) fn numbered_xml_parts(names: &[String], prefix: &str, suffix: &str) -> Vec<String> {
     let mut matched: Vec<(u32, &str)> = names
         .iter()
         .filter_map(|name| {

@@ -287,6 +287,7 @@ pub(super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/wikis", "createWiki"),
     ("GET", "/wikis/{wikiId}/pages", "getPageTree"),
     ("POST", "/wikis/{wikiId}/pages", "createPage"),
+    ("POST", "/wikis/{wikiId}/pages/import", "importPage"),
     ("GET", "/wikis/{wikiId}/pages/{pageId}", "getPage"),
     ("PATCH", "/wikis/{wikiId}/pages/{pageId}", "patchPage"),
     ("DELETE", "/wikis/{wikiId}/pages/{pageId}", "deletePage"),
