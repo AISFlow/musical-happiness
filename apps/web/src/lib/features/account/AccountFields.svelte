@@ -7,7 +7,9 @@
   browser's `minlength` counts UTF-16 units).
 -->
 <script lang="ts">
+  import NewPasswordFields from '$lib/components/password/NewPasswordFields.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
 
@@ -29,9 +31,19 @@
     password = $bindable(),
     problems,
   }: Props = $props();
+
+  let passwordFields: PasswordConfirmHandle | null = null;
+
+  export function resetConfirm(): void {
+    passwordFields?.resetConfirm();
+  }
+
+  export async function checkConfirm(): Promise<boolean> {
+    return (await passwordFields?.checkConfirm()) ?? true;
+  }
 </script>
 
-{#snippet problemOf(field: 'username' | 'displayName' | 'email' | 'password')}
+{#snippet problemOf(field: 'username' | 'displayName' | 'email')}
   {#if problems[field]}
     <p
       id="account-{field}-problem"
@@ -91,24 +103,15 @@
   />
   {@render problemOf('email')}
 </div>
-<div class="grid gap-1.5">
-  <Label for="account-password">{m.account_password()}</Label>
-  <Input
-    id="account-password"
-    name="password"
-    type="password"
-    bind:value={password}
-    autocomplete="new-password"
-    required
-    aria-invalid={problems.password ? 'true' : undefined}
-    aria-describedby={problems.password ? 'account-password-problem' : 'account-password-hint'}
-    class="roomy:h-touch roomy:text-base"
-  />
-  {@render problemOf('password')}
-  <!-- What is wrong with the password says what the hint would say again. -->
-  {#if !problems.password}
-    <p id="account-password-hint" class="text-xs text-muted-foreground">
-      {m.account_password_hint()}
-    </p>
-  {/if}
-</div>
+<NewPasswordFields
+  bind:this={passwordFields}
+  id="account-password"
+  name="password"
+  confirmName="confirmPassword"
+  label={m.account_password()}
+  bind:value={password}
+  {username}
+  {email}
+  problem={problems.password}
+  problemTestid="problem-password"
+/>

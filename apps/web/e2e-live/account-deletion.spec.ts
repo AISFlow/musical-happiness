@@ -206,6 +206,7 @@ test('an account that waits resets a forgotten password by mail and signs in to 
   await page.goto(link.trim());
   const renewed = { ...forgetful, password: 'a password found again' };
   await page.getByLabel('New password').fill(renewed.password);
+  await page.getByLabel('Confirm password').fill(renewed.password);
   await page.getByRole('button', { name: 'Reset password', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Your password has been reset');
 

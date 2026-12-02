@@ -120,7 +120,6 @@ async fn handle_admin_set_password(
         // A body of `null` names no password, and is refused below as an empty one.
         let data: Option<AdminSetPasswordData> = decode_json(&body)?;
         let password = data.and_then(|data| data.password).unwrap_or_default();
-        fvoci_model::check_new_password(&password)?;
         app.reset_user_password_with_audit(&username, &password, Some(&audit))
             .await?;
         Ok(no_content())
