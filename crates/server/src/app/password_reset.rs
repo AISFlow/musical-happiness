@@ -219,14 +219,21 @@ impl App {
     ) -> Result<(), AppError> {
         let _attempt = self.admit_registration(address)?;
         fvoci_model::check_new_password(password)?;
+        let digest = token_digest(token);
+        let invalid_link =
+            || AppError::bad_request("the reset link is invalid or expired").with_field("token");
+        let (username, email) = self
+            .store()
+            .password_reset_account(&digest, now_millis())
+            .await?
+            .ok_or_else(invalid_link)?;
+        fvoci_model::check_new_password_for(password, Some(&username), Some(&email))?;
         let hash = self.hash(password).await?;
         let fvoci_store::PasswordSet { user_id, ended } = self
             .store()
-            .consume_password_reset(&token_digest(token), &hash, now_millis())
+            .consume_password_reset(&digest, &hash, now_millis())
             .await?
-            .ok_or_else(|| {
-                AppError::bad_request("the reset link is invalid or expired").with_field("token")
-            })?;
+            .ok_or_else(invalid_link)?;
         self.ws().close(ended.into_scope());
         match self.store().account_by_id(&user_id).await {
             Ok(user) => self

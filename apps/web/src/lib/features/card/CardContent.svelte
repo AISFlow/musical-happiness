@@ -17,6 +17,7 @@
   import { untrack, type Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import type { CardFrame } from '$lib/layout/presentation.ts';
   import { ancestorsOf, directChildrenOf } from '$lib/logic/card-hierarchy.ts';
   import type { BoardView } from '$lib/logic/wire.ts';
@@ -200,7 +201,12 @@
     {@attach keepScroll}
   >
     <article
-      class="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 pt-2 pb-8 @card-roomy/card:px-8"
+      data-testid="card-article"
+      data-wide={paneWidths.wideContent ? '' : undefined}
+      class={[
+        'mx-auto flex w-full flex-col gap-6 px-4 pt-2 pb-8 @card-roomy/card:px-8',
+        paneWidths.wideContent ? 'max-w-none' : 'max-w-3xl',
+      ]}
     >
       {#if summary.fields.isTemplate}
         <p class="rounded-md bg-muted px-3 py-2 text-muted-foreground">

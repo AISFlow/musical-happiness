@@ -65,6 +65,7 @@ export async function startOrganization(page: Page, owner: Person): Promise<void
   await form.getByLabel(/^user name$/i).fill(owner.username);
   await form.getByLabel(/email/i).fill(owner.email);
   await form.getByLabel(/^password$/i).fill(owner.password);
+  await form.getByLabel(/^confirm password$/i).fill(owner.password);
   await form.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByTestId('app-shell')).toBeVisible();
   await expect(boardLink(page, 'Getting started with fvoci')).toHaveAttribute(
@@ -204,7 +205,8 @@ export async function invitedColleague(
   const form = page.getByTestId('invite-register-form');
   await form.getByLabel(/user name/i).fill(newcomer.username);
   await form.getByLabel(/email/i).fill(newcomer.email);
-  await form.getByLabel(/password/i).fill(newcomer.password);
+  await form.getByLabel(/^password$/i).fill(newcomer.password);
+  await form.getByLabel(/^confirm password$/i).fill(newcomer.password);
   await form.getByRole('button', { name: 'Create account and join' }).click();
   await expect(page.getByTestId('app-shell')).toBeVisible();
   // Somebody else's, open to them: among the open ones to join, at the sidebar's foot.

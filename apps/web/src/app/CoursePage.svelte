@@ -34,6 +34,7 @@
   import { TreeOpen } from '$lib/features/wiki/tree-open.svelte.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { courseTreeRules, type PagePlace } from '$lib/logic/page-moves.ts';
   import { ancestorsOf, firstUnit } from '$lib/logic/page-tree.ts';
@@ -137,6 +138,9 @@
               title: store.course?.title || m.course_untitled(),
               canEdit: store.canEdit,
               canManage: store.canManage,
+              workspace,
+              containerId: store.courseId,
+              joinable: store.joinable,
               onShare:
                 !isSharedRoute(router.route) && !store.course?.isTemplate
                   ? () => {
@@ -303,6 +307,9 @@
     {#snippet progressHeader()}<CourseProgressBar course={store} /><CourseSchedulePanel
         course={store}
       />{/snippet}
+    <div data-print-document-title data-testid="print-document-title" class="hidden">
+      {store.course?.title || m.course_untitled()}
+    </div>
     <div class="min-h-0 flex-1">
       <CourseScreen
         course={store}
@@ -364,7 +371,7 @@
           {/if}
         {/snippet}
         {#snippet outlineWrap(content: Snippet)}
-          <OutlineColumns {outline} id="{uid}-outline">
+          <OutlineColumns {outline} id="{uid}-outline" wide={paneWidths.wideContent}>
             {@render content()}
           </OutlineColumns>
         {/snippet}
@@ -422,6 +429,13 @@
             {unit}
             {openings}
             outlined={outline.source}
+            unitHref={(id: string) =>
+              router.href({
+                workspaceId: workspaceIdOf(router.route),
+                courseId,
+                unitId: id,
+              })}
+            onOpenUnit={page.openUnit}
             onEditor={(editor: TiptapEditor) => {
               unitEditor = { unitId: unit.unitId, editor };
             }}

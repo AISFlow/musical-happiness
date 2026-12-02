@@ -1,17 +1,20 @@
 //! Structured OOXML (`.docx`) extractor producing headings, paragraphs, and tables.
 
+mod xml_ns;
+
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 use zip::ZipArchive;
 
+use self::xml_ns::{AltStack, NsScopeStack};
 use super::document::{
     DocBuilder, DocTableCell, DocTableData, DocTableRow, DocumentFormat, ExtractDocumentError,
     ExtractedDocument, append_bounded, heading_level_from_style_name, normalize_paragraph_text,
     outline_level_to_heading, zip_entry_is_encrypted,
 };
 use super::xml::{TagKind, TextMode};
-use super::xml_strict::{StructuredXmlHandler, XmlAttr, attr_value, parse_xml_strict};
+use super::xml_strict::{StructuredXmlHandler, XmlAttr, parse_xml_strict};
 use super::zip_docs::DOCX_MAIN;
 
 const DOCX_STYLES: &str = "word/styles.xml";
@@ -53,13 +56,6 @@ pub(crate) fn extract_docx_document(
     Ok(handler.finish())
 }
 
-fn is_word_tag(name: &str, expected: &str) -> bool {
-    match name.split_once(':') {
-        Some((prefix, local)) => prefix == "w" && local == expected,
-        None => name == expected,
-    }
-}
-
 /// Explicit outline level declared on a style or paragraph.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum OutlineSpec {
@@ -87,6 +83,8 @@ struct StyleEntry {
 
 #[derive(Debug, Default)]
 struct StylesHandler {
+    ns: NsScopeStack,
+    alt: AltStack,
     styles: HashMap<String, StyleEntry>,
     current_id: Option<String>,
     current: StyleEntry,
@@ -133,17 +131,19 @@ impl StylesHandler {
     }
 }
 
-impl StructuredXmlHandler for StylesHandler {
-    fn on_start(
-        &mut self,
-        name: &str,
-        attrs: &[XmlAttr],
-        kind: TagKind,
-    ) -> Result<(), ExtractDocumentError> {
-        if is_word_tag(name, "style") {
-            let style_type = attr_value(attrs, "type");
+impl StylesHandler {
+    fn handle_start(&mut self, name: &str, attrs: &[XmlAttr], kind: TagKind) {
+        let mc = self.ns.mc_tag(name);
+        if self.alt.on_start(&self.ns, mc, attrs, kind) || self.alt.is_skipping() {
+            return;
+        }
+        let Some(word) = self.ns.word_tag(name) else {
+            return;
+        };
+        if word == "style" {
+            let style_type = self.ns.word_attr(attrs, "type");
             if (style_type.is_none() || style_type == Some("paragraph"))
-                && let Some(id) = attr_value(attrs, "styleId")
+                && let Some(id) = self.ns.word_attr(attrs, "styleId")
                 && self.styles.len() < MAX_STYLES
             {
                 self.current_id = Some(id.to_owned());
@@ -154,36 +154,56 @@ impl StructuredXmlHandler for StylesHandler {
                     self.styles.insert(id, std::mem::take(&mut self.current));
                 }
             }
-            return Ok(());
+            return;
         }
         if self.current_id.is_none() {
-            return Ok(());
+            return;
         }
-        if is_word_tag(name, "pPr") && kind == TagKind::Open {
-            self.in_p_pr = true;
-        } else if is_word_tag(name, "name") {
-            self.current.name = attr_value(attrs, "val").map(str::to_owned);
-        } else if is_word_tag(name, "basedOn") {
-            self.current.based_on = attr_value(attrs, "val").map(str::to_owned);
-        } else if self.in_p_pr
-            && is_word_tag(name, "outlineLvl")
-            && let Some(raw) = attr_value(attrs, "val")
-            && let Ok(num) = raw.trim().parse::<u32>()
-        {
-            self.current.outline = OutlineSpec::from_raw(num);
+        match word {
+            "pPr" if kind == TagKind::Open => self.in_p_pr = true,
+            "name" => self.current.name = self.ns.word_attr(attrs, "val").map(str::to_owned),
+            "basedOn" => self.current.based_on = self.ns.word_attr(attrs, "val").map(str::to_owned),
+            "outlineLvl" if self.in_p_pr => {
+                if let Some(num) = self
+                    .ns
+                    .word_attr(attrs, "val")
+                    .and_then(|raw| raw.trim().parse::<u32>().ok())
+                {
+                    self.current.outline = OutlineSpec::from_raw(num);
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+impl StructuredXmlHandler for StylesHandler {
+    fn on_start(
+        &mut self,
+        name: &str,
+        attrs: &[XmlAttr],
+        kind: TagKind,
+    ) -> Result<(), ExtractDocumentError> {
+        let checkpoint = self.ns.enter_tag(attrs);
+        self.handle_start(name, attrs, kind);
+        self.ns.finish_start(checkpoint, kind);
         Ok(())
     }
 
     fn on_end(&mut self, name: &str) -> Result<(), ExtractDocumentError> {
-        if is_word_tag(name, "pPr") {
-            self.in_p_pr = false;
-        } else if is_word_tag(name, "style")
-            && let Some(id) = self.current_id.take()
-        {
-            self.in_p_pr = false;
-            self.styles.insert(id, std::mem::take(&mut self.current));
+        if !self.alt.on_end() && !self.alt.is_skipping() {
+            match self.ns.word_tag(name) {
+                Some("pPr") => self.in_p_pr = false,
+                Some("style") => {
+                    if let Some(id) = self.current_id.take() {
+                        self.in_p_pr = false;
+                        self.styles.insert(id, std::mem::take(&mut self.current));
+                    }
+                }
+                _ => {}
+            }
         }
+        self.ns.pop_frame();
         Ok(())
     }
 
@@ -252,10 +272,12 @@ struct NestedRow {
 
 #[derive(Debug)]
 struct DocxBodyHandler {
+    ns: NsScopeStack,
     styles: HashMap<String, OutlineSpec>,
     builder: DocBuilder,
     in_body: bool,
     skip_depth: usize,
+    alt: AltStack,
     text_depth: usize,
     para_stack: Vec<ActivePara>,
     table_depth: usize,
@@ -266,10 +288,12 @@ struct DocxBodyHandler {
 impl DocxBodyHandler {
     fn new(styles: HashMap<String, OutlineSpec>) -> Self {
         Self {
+            ns: NsScopeStack::default(),
             styles,
             builder: DocBuilder::default(),
             in_body: false,
             skip_depth: 0,
+            alt: AltStack::default(),
             text_depth: 0,
             para_stack: Vec::new(),
             table_depth: 0,
@@ -298,11 +322,11 @@ impl DocxBodyHandler {
 
     fn handle_table_start(
         &mut self,
-        name: &str,
+        word: Option<&str>,
         attrs: &[XmlAttr],
         kind: TagKind,
     ) -> Result<bool, ExtractDocumentError> {
-        if is_word_tag(name, "tbl") {
+        if word == Some("tbl") {
             if kind == TagKind::Open {
                 self.table_depth = self.table_depth.saturating_add(1);
                 if self.table_depth == 1 {
@@ -312,24 +336,27 @@ impl DocxBodyHandler {
             return Ok(true);
         }
         if self.table_depth == 1 {
-            return self.handle_top_table_start(name, attrs, kind);
+            return self.handle_top_table_start(word, attrs, kind);
         }
         if self.table_depth > 1 {
-            if is_word_tag(name, "tr") {
-                self.builder.charge_table_row()?;
-                if kind == TagKind::Open {
-                    self.nested_rows.push(NestedRow::default());
+            match word {
+                Some("tr") => {
+                    self.builder.charge_table_row()?;
+                    if kind == TagKind::Open {
+                        self.nested_rows.push(NestedRow::default());
+                    }
+                    return Ok(true);
                 }
-                return Ok(true);
-            }
-            if is_word_tag(name, "tc") {
-                self.builder.charge_table_cell()?;
-                if kind == TagKind::Open
-                    && let Some(row) = self.nested_rows.last_mut()
-                {
-                    row.current_cell.clear();
+                Some("tc") => {
+                    self.builder.charge_table_cell()?;
+                    if kind == TagKind::Open
+                        && let Some(row) = self.nested_rows.last_mut()
+                    {
+                        row.current_cell.clear();
+                    }
+                    return Ok(true);
                 }
-                return Ok(true);
+                _ => {}
             }
         }
         Ok(false)
@@ -337,14 +364,17 @@ impl DocxBodyHandler {
 
     fn handle_top_table_start(
         &mut self,
-        name: &str,
+        word: Option<&str>,
         attrs: &[XmlAttr],
         kind: TagKind,
     ) -> Result<bool, ExtractDocumentError> {
+        let Some(word) = word else {
+            return Ok(false);
+        };
         if self.active_table.is_none() {
             return Ok(false);
         }
-        if is_word_tag(name, "tr") {
+        if word == "tr" {
             self.builder.charge_table_row()?;
             if kind == TagKind::Open
                 && let Some(table) = self.active_table.as_mut()
@@ -353,7 +383,7 @@ impl DocxBodyHandler {
             }
             return Ok(true);
         }
-        if is_word_tag(name, "tc") {
+        if word == "tc" {
             self.builder.charge_table_cell()?;
             if kind == TagKind::Open
                 && let Some(table) = self.active_table.as_mut()
@@ -362,53 +392,52 @@ impl DocxBodyHandler {
             }
             return Ok(true);
         }
+        let val_attr = self.ns.word_attr(attrs, "val");
         let Some(table) = self.active_table.as_mut() else {
             return Ok(false);
         };
-        if is_word_tag(name, "trPr") && kind == TagKind::Open {
-            if let Some(row) = table.active_row.as_mut() {
-                row.in_tr_pr = true;
+        match word {
+            "trPr" if kind == TagKind::Open => {
+                if let Some(row) = table.active_row.as_mut() {
+                    row.in_tr_pr = true;
+                }
             }
-            return Ok(true);
-        }
-        if is_word_tag(name, "tblHeader") {
-            if let Some(row) = table.active_row.as_mut()
-                && row.in_tr_pr
-                && attr_value(attrs, "val") != Some("0")
-                && attr_value(attrs, "val") != Some("false")
-            {
-                row.header = true;
+            "tblHeader" => {
+                if let Some(row) = table.active_row.as_mut()
+                    && row.in_tr_pr
+                    && val_attr != Some("0")
+                    && val_attr != Some("false")
+                {
+                    row.header = true;
+                }
             }
-            return Ok(true);
-        }
-        if is_word_tag(name, "tcPr") && kind == TagKind::Open {
-            if let Some(cell) = table.active_cell.as_mut() {
-                cell.in_tc_pr = true;
+            "tcPr" if kind == TagKind::Open => {
+                if let Some(cell) = table.active_cell.as_mut() {
+                    cell.in_tc_pr = true;
+                }
             }
-            return Ok(true);
-        }
-        if is_word_tag(name, "gridSpan") {
-            if let Some(cell) = table.active_cell.as_mut()
-                && cell.in_tc_pr
-                && let Some(val) = attr_value(attrs, "val")
-                && let Ok(span) = val.trim().parse::<u16>()
-            {
-                cell.colspan = span.clamp(1, 1000);
+            "gridSpan" => {
+                if let Some(cell) = table.active_cell.as_mut()
+                    && cell.in_tc_pr
+                    && let Some(span) = val_attr.and_then(|v| v.trim().parse::<u16>().ok())
+                {
+                    cell.colspan = span.clamp(1, 1000);
+                }
             }
-            return Ok(true);
-        }
-        if is_word_tag(name, "vMerge") {
-            if let Some(cell) = table.active_cell.as_mut()
-                && cell.in_tc_pr
-            {
-                cell.vmerge = match attr_value(attrs, "val") {
-                    Some("restart") => VMerge::Restart,
-                    _ => VMerge::Continue,
-                };
+            "vMerge" => {
+                if let Some(cell) = table.active_cell.as_mut()
+                    && cell.in_tc_pr
+                {
+                    cell.vmerge = if val_attr == Some("restart") {
+                        VMerge::Restart
+                    } else {
+                        VMerge::Continue
+                    };
+                }
             }
-            return Ok(true);
+            _ => return Ok(false),
         }
-        Ok(false)
+        Ok(true)
     }
 
     fn flush_paragraph(&mut self, para: &ActivePara) -> Result<(), ExtractDocumentError> {
@@ -434,14 +463,11 @@ impl DocxBodyHandler {
         }
         if self.table_depth > 1 {
             let text = normalize_paragraph_text(&para.text);
-            if !text.is_empty() && !self.nested_rows.is_empty() {
-                self.builder.charge_text_bytes(text.len())?;
-                if let Some(row) = self.nested_rows.last_mut() {
-                    if !row.current_cell.is_empty() {
-                        append_bounded(&mut row.current_cell, " ")?;
-                    }
-                    append_bounded(&mut row.current_cell, &text)?;
-                }
+            if !text.is_empty()
+                && let Some(row) = self.nested_rows.last_mut()
+            {
+                self.builder
+                    .push_nested_cell_text(&mut row.current_cell, &text)?;
             }
             return Ok(());
         }
@@ -453,14 +479,33 @@ impl DocxBodyHandler {
     }
 }
 
-impl StructuredXmlHandler for DocxBodyHandler {
-    fn on_start(
+impl DocxBodyHandler {
+    fn is_skipped_word(word: Option<&str>) -> bool {
+        matches!(
+            word,
+            Some("del" | "moveFrom" | "instrText" | "delInstrText")
+        )
+    }
+
+    fn handle_body_start(
         &mut self,
         name: &str,
         attrs: &[XmlAttr],
         kind: TagKind,
     ) -> Result<(), ExtractDocumentError> {
-        if is_word_tag(name, "body") {
+        let word = self.ns.word_tag(name);
+        let mc = self.ns.mc_tag(name);
+        if self.skip_depth > 0 {
+            self.alt.note_skipped_open(kind);
+            if kind == TagKind::Open && Self::is_skipped_word(word) {
+                self.skip_depth = self.skip_depth.saturating_add(1);
+            }
+            return Ok(());
+        }
+        if self.alt.on_start(&self.ns, mc, attrs, kind) || self.alt.is_skipping() {
+            return Ok(());
+        }
+        if word == Some("body") {
             if kind == TagKind::Open {
                 self.in_body = true;
             }
@@ -469,86 +514,100 @@ impl StructuredXmlHandler for DocxBodyHandler {
         if !self.in_body {
             return Ok(());
         }
-        if is_word_tag(name, "del")
-            || is_word_tag(name, "moveFrom")
-            || is_word_tag(name, "instrText")
-            || is_word_tag(name, "delInstrText")
-        {
+        if Self::is_skipped_word(word) {
             if kind == TagKind::Open {
                 self.skip_depth = self.skip_depth.saturating_add(1);
             }
             return Ok(());
         }
-        if self.skip_depth > 0 {
+        if self.handle_table_start(word, attrs, kind)? {
             return Ok(());
         }
-        if self.handle_table_start(name, attrs, kind)? {
-            return Ok(());
-        }
-        if is_word_tag(name, "p") {
+        if word == Some("p") {
             if kind == TagKind::Open {
                 self.para_stack.push(ActivePara::default());
             }
             return Ok(());
         }
+        let val_attr = self.ns.word_attr(attrs, "val");
         if let Some(para) = self.para_stack.last_mut() {
-            if is_word_tag(name, "pPr") && kind == TagKind::Open {
-                para.in_p_pr = true;
-            } else if para.in_p_pr && is_word_tag(name, "pStyle") {
-                para.style_id = attr_value(attrs, "val").map(str::to_owned);
-            } else if para.in_p_pr
-                && is_word_tag(name, "outlineLvl")
-                && let Some(raw) = attr_value(attrs, "val")
-                && let Ok(num) = raw.trim().parse::<u32>()
-            {
-                para.outline_override = OutlineSpec::from_raw(num);
-            } else if is_word_tag(name, "t") && kind == TagKind::Open {
-                self.text_depth = self.text_depth.saturating_add(1);
-            } else if is_word_tag(name, "tab") {
-                append_bounded(&mut para.text, " ")?;
-            } else if is_word_tag(name, "br") || is_word_tag(name, "cr") {
-                append_bounded(&mut para.text, "\n")?;
+            match word {
+                Some("pPr") if kind == TagKind::Open => para.in_p_pr = true,
+                Some("pStyle") if para.in_p_pr => para.style_id = val_attr.map(str::to_owned),
+                Some("outlineLvl") if para.in_p_pr => {
+                    if let Some(num) = val_attr.and_then(|raw| raw.trim().parse::<u32>().ok()) {
+                        para.outline_override = OutlineSpec::from_raw(num);
+                    }
+                }
+                Some("t") if kind == TagKind::Open => {
+                    self.text_depth = self.text_depth.saturating_add(1);
+                }
+                Some("tab") => append_bounded(&mut para.text, " ")?,
+                Some("br" | "cr") => append_bounded(&mut para.text, "\n")?,
+                _ => {}
             }
         }
         Ok(())
     }
 
-    fn on_end(&mut self, name: &str) -> Result<(), ExtractDocumentError> {
-        if is_word_tag(name, "body") {
+    fn handle_body_end(&mut self, name: &str) -> Result<(), ExtractDocumentError> {
+        let word = self.ns.word_tag(name);
+        if self.skip_depth > 0 {
+            self.alt.note_skipped_close();
+            if Self::is_skipped_word(word) {
+                self.skip_depth = self.skip_depth.saturating_sub(1);
+            }
+            return Ok(());
+        }
+        if self.alt.on_end() || self.alt.is_skipping() {
+            return Ok(());
+        }
+        if word == Some("body") {
             self.in_body = false;
             return Ok(());
         }
         if !self.in_body {
             return Ok(());
         }
-        if is_word_tag(name, "del")
-            || is_word_tag(name, "moveFrom")
-            || is_word_tag(name, "instrText")
-            || is_word_tag(name, "delInstrText")
-        {
-            self.skip_depth = self.skip_depth.saturating_sub(1);
-            return Ok(());
-        }
-        if self.skip_depth > 0 {
-            return Ok(());
-        }
-        if is_word_tag(name, "t") {
-            self.text_depth = self.text_depth.saturating_sub(1);
-            return Ok(());
-        }
-        if is_word_tag(name, "pPr") {
-            if let Some(para) = self.para_stack.last_mut() {
-                para.in_p_pr = false;
+        match word {
+            Some("t") => {
+                self.text_depth = self.text_depth.saturating_sub(1);
+                Ok(())
             }
-            return Ok(());
-        }
-        if is_word_tag(name, "p") {
-            if let Some(para) = self.para_stack.pop() {
-                self.flush_paragraph(&para)?;
+            Some("pPr") => {
+                if let Some(para) = self.para_stack.last_mut() {
+                    para.in_p_pr = false;
+                }
+                Ok(())
             }
-            return Ok(());
+            Some("p") => {
+                if let Some(para) = self.para_stack.pop() {
+                    self.flush_paragraph(&para)?;
+                }
+                Ok(())
+            }
+            _ => self.handle_table_end(word),
         }
-        self.handle_table_end(name)
+    }
+}
+
+impl StructuredXmlHandler for DocxBodyHandler {
+    fn on_start(
+        &mut self,
+        name: &str,
+        attrs: &[XmlAttr],
+        kind: TagKind,
+    ) -> Result<(), ExtractDocumentError> {
+        let checkpoint = self.ns.enter_tag(attrs);
+        let result = self.handle_body_start(name, attrs, kind);
+        self.ns.finish_start(checkpoint, kind);
+        result
+    }
+
+    fn on_end(&mut self, name: &str) -> Result<(), ExtractDocumentError> {
+        let result = self.handle_body_end(name);
+        self.ns.pop_frame();
+        result
     }
 
     fn on_text(&mut self, text: &str) -> Result<(), ExtractDocumentError> {
@@ -559,7 +618,7 @@ impl StructuredXmlHandler for DocxBodyHandler {
     }
 
     fn text_mode(&self) -> TextMode {
-        if self.in_body && self.skip_depth == 0 && self.text_depth > 0 {
+        if self.in_body && self.skip_depth == 0 && !self.alt.is_skipping() && self.text_depth > 0 {
             TextMode::Emit
         } else {
             TextMode::Skip
@@ -568,8 +627,11 @@ impl StructuredXmlHandler for DocxBodyHandler {
 }
 
 impl DocxBodyHandler {
-    fn handle_table_end(&mut self, name: &str) -> Result<(), ExtractDocumentError> {
-        if is_word_tag(name, "tbl") {
+    fn handle_table_end(&mut self, word: Option<&str>) -> Result<(), ExtractDocumentError> {
+        let Some(word) = word else {
+            return Ok(());
+        };
+        if word == "tbl" {
             if self.table_depth == 1
                 && let Some(raw) = self.active_table.take()
             {
@@ -583,32 +645,38 @@ impl DocxBodyHandler {
             let Some(table) = self.active_table.as_mut() else {
                 return Ok(());
             };
-            if is_word_tag(name, "tcPr") {
-                if let Some(cell) = table.active_cell.as_mut() {
-                    cell.in_tc_pr = false;
+            match word {
+                "tcPr" => {
+                    if let Some(cell) = table.active_cell.as_mut() {
+                        cell.in_tc_pr = false;
+                    }
                 }
-            } else if is_word_tag(name, "tc") {
-                if let (Some(row), Some(cell)) =
-                    (table.active_row.as_mut(), table.active_cell.take())
-                {
-                    row.cells.push(cell);
+                "tc" => {
+                    if let (Some(row), Some(cell)) =
+                        (table.active_row.as_mut(), table.active_cell.take())
+                    {
+                        row.cells.push(cell);
+                    }
                 }
-            } else if is_word_tag(name, "trPr") {
-                if let Some(row) = table.active_row.as_mut() {
-                    row.in_tr_pr = false;
+                "trPr" => {
+                    if let Some(row) = table.active_row.as_mut() {
+                        row.in_tr_pr = false;
+                    }
                 }
-            } else if is_word_tag(name, "tr")
-                && let Some(row) = table.active_row.take()
-            {
-                table.rows.push(row);
+                "tr" => {
+                    if let Some(row) = table.active_row.take() {
+                        table.rows.push(row);
+                    }
+                }
+                _ => {}
             }
         } else if self.table_depth > 1 {
-            if is_word_tag(name, "tc") {
+            if word == "tc" {
                 if let Some(row) = self.nested_rows.last_mut() {
                     let cell_text = std::mem::take(&mut row.current_cell);
                     row.cells.push(cell_text);
                 }
-            } else if is_word_tag(name, "tr")
+            } else if word == "tr"
                 && let Some(row) = self.nested_rows.pop()
             {
                 let line = row

@@ -42,6 +42,7 @@ describe('a registration that waits for its address', () => {
     await fill(/^user name$/i, 'grace');
     await fill(/email/i, ' grace@example.test ');
     await fill(/^password$/i, 'a long password');
+    await fill(/^confirm password$/i, 'a long password');
     await fireEvent.submit(screen.getByTestId('register-form'));
 
     const heading = await screen.findByRole('heading', { name: 'Check your email' });
@@ -110,6 +111,7 @@ describe('a registration that waits for its address', () => {
     await fill(/^user name$/i, 'grace');
     await fill(/email/i, 'grace@example.test');
     await fill(/^password$/i, 'a long password');
+    await fill(/^confirm password$/i, 'a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     expect(await screen.findByTestId('check-mail')).toHaveTextContent('grace@example.test');
     expect(onJoined).not.toHaveBeenCalled();
@@ -123,6 +125,7 @@ describe('a registration that waits for its address', () => {
     expect(screen.getByLabelText(/^user name$/i)).toHaveValue('grace');
     await fill(/email/i, 'grace@example.org');
     await fill(/^password$/i, 'a long password');
+    await fill(/^confirm password$/i, 'a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     expect(await screen.findByTestId('check-mail')).toHaveTextContent('grace@example.org');
     expect(accept).toHaveBeenCalledTimes(2);

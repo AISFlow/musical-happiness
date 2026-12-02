@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use fvoci_model::{
     CheckedAccount, MAXIMUM_PASSWORD_BYTES, PersonName, RegisterRequest, Registration, Session,
-    User, new_id,
+    User, check_new_password_for, new_id,
 };
 use fvoci_store::{ConfirmedPassword, SignupLookup, StoreError, Taken};
 
@@ -500,6 +500,11 @@ impl App {
         account: &CheckedAccount,
         replacing: Option<&str>,
     ) -> Result<User, AppError> {
+        check_new_password_for(
+            account.password(),
+            Some(account.username()),
+            Some(account.email()),
+        )?;
         // Asked first so that a taken name costs no hash. Two registrations at once
         // both pass these, and then the unique indexes decide: the same conflict.
         // A registration whose address is not confirmed yet holds its name and address
@@ -584,13 +589,14 @@ impl App {
     /// Sets the password of the user with the given name, ends that user's sessions and
     /// closes their websocket connections, so that nobody stays signed in with the old
     /// password. For a password the server's operator sets, recorded as theirs in each
-    /// organization of the user ([`fvoci_store::Store::reset_user_password`]); the
-    /// caller has checked it.
+    /// organization of the user ([`fvoci_store::Store::reset_user_password`]), after
+    /// validating `password` with [`check_new_password_for`].
     ///
     /// # Errors
     ///
-    /// Returns a not-found error if no user has that name; neither the password nor any
-    /// session changes then.
+    /// Returns a bad-request error if `password` violates the password creation rules, or
+    /// a not-found error if no user has that name; neither the password nor any session
+    /// changes then.
     pub async fn reset_user_password(
         &self,
         username: &str,
@@ -610,9 +616,9 @@ impl App {
     /// Returns a 429 with the time to wait if the old password was got wrong too often,
     /// as for a login to the account by its name: a session is not the password, and
     /// whoever holds one must not get to guess at it without end. Returns a bad-request
-    /// error if the old password is wrong, a not-found error if there is no such user, a
-    /// conflict if the password was set anew while this change was under way, or the
-    /// store's error.
+    /// error if `new_password` violates [`check_new_password_for`] (`newPassword`) or if
+    /// the old password is wrong, a not-found error if there is no such user, a conflict
+    /// if the password was set anew while this change was under way, or the store's error.
     pub async fn change_password(
         &self,
         session: &Session,
@@ -621,6 +627,8 @@ impl App {
         address: Option<IpAddr>,
     ) -> Result<String, AppError> {
         let user = self.store().get_user_by_id(&session.user_id).await?;
+        check_new_password_for(new_password, Some(&user.username), Some(&user.email))
+            .map_err(|error| error.about("newPassword"))?;
         self.confirm_password(
             &user,
             old_password,
@@ -660,16 +668,17 @@ impl App {
     /// the account's other sessions, as [`App::change_password`] does: the session it
     /// came through stays, under a new token, which is returned. There is no password
     /// to know: what is asked for is a session made through a provider no more than
-    /// five minutes ago (`FRESH_SIGN_IN_MILLIS`). The caller has checked the password.
+    /// five minutes ago (`FRESH_SIGN_IN_MILLIS`). Checks `password` against the account
+    /// with [`check_new_password_for`].
     ///
     /// # Errors
     ///
     /// Returns a conflict if the account has a password, also one set while this was
     /// under way: that one is changed by who knows it. Returns a 403 (reason
-    /// `sign_in_again`) for a session that was not made through a provider just now,
-    /// a 429 if the server has
-    /// too much password work to do, a not-found error if there is no such user, or the
-    /// store's error.
+    /// `sign_in_again`) for a session that was not made through a provider just now, a
+    /// bad-request error if `password` violates [`check_new_password_for`], a 429 if the
+    /// server has too much password work to do, a not-found error if there is no such
+    /// user, or the store's error.
     pub async fn set_password(
         &self,
         session: &Session,
@@ -686,6 +695,7 @@ impl App {
         // deleting such an account: a password outlives the session that sets it, ends
         // the account's other sessions and is the proof of what comes after.
         require_fresh_sign_in(session, now_millis(), "set a password")?;
+        check_new_password_for(password, Some(&user.username), Some(&user.email))?;
         let token = new_secret();
         let Some(ended) = self
             .store()

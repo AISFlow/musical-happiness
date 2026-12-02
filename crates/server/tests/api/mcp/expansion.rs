@@ -1081,3 +1081,139 @@ async fn get_file_text_and_search_workspace_attachments_and_diary_zero_exposure(
     assert_attachment_isolation(&th, &scene, &reader, &own_reader).await;
     th.teardown().await;
 }
+
+async fn assert_out_of_reach_time_mutations(
+    handle: &fvoci_server::app::App,
+    user_id: &str,
+    workspace_id: &str,
+    entry_id: &str,
+) {
+    use fvoci_server::app::{DEFAULT_PER_PAGE, ListPage, TimeEntryQuery};
+    use fvoci_server::error::ErrorKind;
+
+    let page = ListPage {
+        page: 0,
+        per_page: DEFAULT_PER_PAGE,
+    };
+    assert_eq!(
+        handle
+            .list_workspace_time_entries(user_id, workspace_id, &TimeEntryQuery::default(), page)
+            .await
+            .expect_err("out-of-reach list must fail")
+            .kind(),
+        ErrorKind::NotFound,
+        "out-of-reach list must return NotFound"
+    );
+    let patch = fvoci_model::TimeEntryPatch {
+        note: Some("nope".to_owned()),
+        ..fvoci_model::TimeEntryPatch::default()
+    };
+    assert_eq!(
+        handle
+            .patch_workspace_time_entry(user_id, workspace_id, entry_id, &patch)
+            .await
+            .expect_err("out-of-reach patch must fail")
+            .kind(),
+        ErrorKind::NotFound,
+        "out-of-reach patch must return NotFound"
+    );
+    assert_eq!(
+        handle
+            .delete_workspace_time_entry(user_id, workspace_id, entry_id)
+            .await
+            .expect_err("out-of-reach delete must fail")
+            .kind(),
+        ErrorKind::NotFound,
+        "out-of-reach delete must return NotFound"
+    );
+}
+
+#[tokio::test]
+async fn create_workspace_time_entry_enforces_workspace_reach_defense_in_depth() {
+    use fvoci_model::{ContainerKinds, CreateTimeEntryRequest, TimeEntryKind};
+    use fvoci_server::error::ErrorKind;
+
+    let th = Setup::native().start().await.init_basic().await;
+    let scene = seed_time_scene(&th).await;
+    let user_id = th.client.me().await.id;
+    let org_handle = th.app.clone().capped_to(ContainerKinds::SHARED);
+    let test_ws_handle = org_handle.in_workspace(TEST_WORKSPACE_ID);
+    let root_ws_handle = org_handle.in_workspace(ROOT_WORKSPACE_ID);
+
+    // 1. Handle scoped to `TEST_WORKSPACE_ID` refuses `ROOT_WORKSPACE_ID` even for targetless entries.
+    let cross_ws_req = CreateTimeEntryRequest {
+        workspace_id: None,
+        container_id: None,
+        block_id: None,
+        kind: TimeEntryKind::Work,
+        started_at: 10_000,
+        ended_at: 20_000,
+        note: "cross-workspace attempt".to_owned(),
+    };
+    let err = test_ws_handle
+        .create_workspace_time_entry(
+            &user_id,
+            ROOT_WORKSPACE_ID,
+            WorkspaceRole::Admin,
+            &cross_ws_req,
+        )
+        .await
+        .expect_err("workspace-scoped handle must refuse sibling workspace");
+    assert_eq!(err.kind(), ErrorKind::NotFound, "{err:?}");
+
+    // 2. Unscoped org handle (`reach.workspace == None`) passed `ROOT_WORKSPACE_ID` refuses a
+    //    `container_id` or `block_id` belonging to `TEST_WORKSPACE_ID`.
+    for (cid, bid) in [
+        (Some(scene.board.clone()), None),
+        (None, Some(scene.card.clone())),
+    ] {
+        let foreign_target_req = CreateTimeEntryRequest {
+            workspace_id: None,
+            container_id: cid,
+            block_id: bid,
+            kind: TimeEntryKind::Work,
+            started_at: 10_000,
+            ended_at: 20_000,
+            note: "foreign target".to_owned(),
+        };
+        let err = org_handle
+            .create_workspace_time_entry(
+                &user_id,
+                ROOT_WORKSPACE_ID,
+                WorkspaceRole::Admin,
+                &foreign_target_req,
+            )
+            .await
+            .expect_err("org handle must scope target lookup to workspace_id");
+        assert_eq!(err.kind(), ErrorKind::NotFound, "{err:?}");
+    }
+
+    // 3. Valid in-reach creation succeeds, while list/patch/delete from an out-of-reach handle fail.
+    let valid_req = CreateTimeEntryRequest {
+        workspace_id: Some(TEST_WORKSPACE_ID.to_owned()),
+        container_id: Some(scene.board.clone()),
+        block_id: Some(scene.card.clone()),
+        kind: TimeEntryKind::Work,
+        started_at: 30_000,
+        ended_at: 60_000,
+        note: "in-reach".to_owned(),
+    };
+    let created = test_ws_handle
+        .create_workspace_time_entry(
+            &user_id,
+            TEST_WORKSPACE_ID,
+            WorkspaceRole::Admin,
+            &valid_req,
+        )
+        .await
+        .expect("in-reach create succeeds");
+    assert_eq!(
+        created.workspace_id.as_deref(),
+        Some(TEST_WORKSPACE_ID),
+        "created time entry must record target workspace_id"
+    );
+
+    assert_out_of_reach_time_mutations(&root_ws_handle, &user_id, TEST_WORKSPACE_ID, &created.id)
+        .await;
+    th.teardown().await;
+}

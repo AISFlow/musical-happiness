@@ -129,16 +129,76 @@ async function switchBoardView(page: Page, viewName: string): Promise<void> {
   await expect(viewsButton).toHaveText(viewName);
 }
 
+/** A course of a long Korean title with units of long titles due today, as the hub lists them. */
+async function longTitledUnitsDueToday(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const { backend } = (
+      window as unknown as {
+        fvociDev: {
+          backend: {
+            accountToday(): Promise<{ today: string }>;
+            course: {
+              createCourse(
+                id: string,
+                draft: { title: string; visibility: 'open' | 'private' },
+              ): Promise<{ id: string }>;
+              createUnit(
+                courseId: string,
+                draft: { kind: 'chapter' | 'unit'; title: string },
+              ): Promise<{ id: string }>;
+              putUnitSchedule(
+                courseId: string,
+                unitId: string,
+                draft: { plannedDate: string },
+              ): Promise<unknown>;
+            };
+          };
+        };
+      }
+    ).fvociDev;
+    const workspaceId = location.pathname.split('/')[2] ?? '';
+    const { today } = await backend.accountToday();
+    const course = await backend.course.createCourse(workspaceId, {
+      // 31 characters: wider than a phone on one line.
+      title: '아주 긴 강좌 제목이 여기에 들어갑니다 정말로 아주 길게',
+      visibility: 'open',
+    });
+    for (const title of [
+      '첫 번째 단원의 제목도 꽤 길게 이어집니다 끝까지',
+      '둘째 단원',
+      '셋째 단원',
+    ]) {
+      const unit = await backend.course.createUnit(course.id, { kind: 'unit', title });
+      await backend.course.putUnitSchedule(course.id, unit.id, { plannedDate: today });
+    }
+  });
+}
+
 test('Today screen fits 390x844 with zero horizontal overflow', async ({ page }) => {
   await openApp(page);
+  await longTitledUnitsDueToday(page);
   await showSidebar(page);
   await sidebar(page).getByTestId('open-today-hub').click();
-  await expect(page.getByTestId('today-hub-page')).toBeVisible();
+  const hub = page.getByTestId('today-hub-page');
+  await expect(hub).toBeVisible();
+  const units = page.getByTestId('today-hub-units');
+  await expect(units.getByRole('listitem')).toHaveCount(3);
 
+  // The hub scrolls itself: nothing in it may be wider than it, a long title least of all.
+  const widths = await hub.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  expect(widths.scroll, `today-hub-page scrollWidth ${widths.scroll}`).toBeLessThanOrEqual(
+    widths.client,
+  );
+  const lastPutOff = units.getByTestId('today-hub-put-off').first().getByRole('button').last();
   await assertScreenFits(page, 'Today', [
     { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
     { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
     { name: 'today-hub-tabs', locator: page.getByTestId('today-hub-tabs') },
+    {
+      name: 'today-hub-unit-complete',
+      locator: units.getByTestId('today-hub-unit-complete').first(),
+    },
+    { name: 'today-hub-put-off +7', locator: lastPutOff },
   ]);
 });
 

@@ -202,6 +202,32 @@ impl DocBuilder {
         Ok(())
     }
 
+    /// Appends one nested-table paragraph to the flattened text of its cell, space-separated,
+    /// charging the paragraph and its separator against [`MAX_DOC_TEXT_BYTES`].
+    ///
+    /// The cell is one `String` rather than a list of paragraphs, so its memory follows its
+    /// charged text bytes however many tiny paragraphs it holds. It has no
+    /// [`MAX_DOC_PARAGRAPH_BYTES`] cap of its own: several large nested paragraphs may share
+    /// one cell within the document's text budget.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExtractDocumentError::LimitsExceeded`] when the document's text budget runs
+    /// out; the cell is then left unchanged.
+    pub(crate) fn push_nested_cell_text(
+        &mut self,
+        cell: &mut String,
+        text: &str,
+    ) -> Result<(), ExtractDocumentError> {
+        let sep = usize::from(!cell.is_empty());
+        self.charge_text_bytes(text.len().saturating_add(sep))?;
+        if sep == 1 {
+            cell.push(' ');
+        }
+        cell.push_str(text);
+        Ok(())
+    }
+
     /// Adds a finalized table block (whose rows, cells, and in-cell paragraphs were already
     /// charged incrementally) if it contains at least one cell.
     pub(crate) fn push_table(&mut self, table: DocTableData) -> Result<(), ExtractDocumentError> {

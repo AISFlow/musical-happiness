@@ -74,7 +74,7 @@ pub(crate) async fn carried_out(hub: &Hub, socket: &mut WebSocket) -> Vec<Messag
 
 pub(crate) const USER1_USERNAME: &str = "user1";
 pub(crate) const USER2_USERNAME: &str = "user2";
-pub(crate) const PASSWORD: &str = "Pa$$word";
+pub(crate) const PASSWORD: &str = "Pa$$word1";
 /// The name of the organization the first user of a test server starts.
 pub(crate) const ORG_NAME: &str = "The Firm";
 /// The root workspace of every test server: the oldest workspace, the one the server would have
