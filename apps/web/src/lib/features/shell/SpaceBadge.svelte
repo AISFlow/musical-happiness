@@ -49,7 +49,7 @@
               data-own-space
               data-testid="own-space-badge"
               aria-label={m.own_space_privacy_trigger({ name })}
-              class="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground roomy:min-h-touch"
+              class="inline-flex min-h-8 shrink-0 items-center justify-center gap-1 rounded-md px-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground roomy:min-h-touch roomy:min-w-touch"
             >
               <LockIcon class="size-4 shrink-0" aria-hidden="true" />
               <span class="sr-only @columns/pane:not-sr-only">{name}</span>

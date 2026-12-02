@@ -5,12 +5,12 @@
  * diary of the reader's own space; and the value a rule of done gives
  * (`logic/done-rule.ts`).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { addDays, type CalendarDate } from '$lib/logic/dates.ts';
 import { doneChoices, doneValue } from '$lib/logic/done-rule.ts';
 import type { DoneRule, PropertyTemplate } from '$lib/logic/wire.ts';
-import { TodayHubStore } from '$lib/state/index.ts';
+import { BackendError, TodayHubStore } from '$lib/state/index.ts';
 
 import { openFirstBoard } from './support.ts';
 
@@ -153,6 +153,95 @@ describe('the hub of today', () => {
     await completing;
     const myProgress = await backend.course.myProgress(course.id);
     expect(myProgress.some((entry) => entry.unitId === unit.id && entry.completedAt !== null)).toBe(
+      true,
+    );
+    hub.close();
+  });
+
+  it('keeps one unit completed off the list while another’s completion is still on its way', async () => {
+    const { backend, workspace, world } = await openFirstBoard();
+    const course = await backend.course.createCourse(world.workspace.id, {
+      title: 'Compilers',
+      visibility: 'private',
+    });
+    const today = (await backend.accountToday()).today as CalendarDate;
+    const ids: string[] = [];
+    for (const title of ['Lexing', 'Parsing', 'Typing']) {
+      const unit = await backend.course.createUnit(course.id, { kind: 'unit', title });
+      await backend.course.putUnitSchedule(course.id, unit.id, { plannedDate: today });
+      ids.push(unit.id);
+    }
+    const [a, b] = ids;
+    const hub = new TodayHubStore(workspace);
+    await hub.load();
+    const itemA = hub.data?.units.find((one) => one.unitId === a);
+    const itemB = hub.data?.units.find((one) => one.unitId === b);
+    if (!itemA || !itemB) throw new Error('the units are not due on the hub');
+
+    // A's save answers first, and the read after it answers while B's save is still out.
+    const real = backend.course.putUnitProgress.bind(backend.course);
+    let letB: () => void = () => undefined;
+    const bHeld = new Promise<void>((resolve) => {
+      letB = resolve;
+    });
+    const saves = vi
+      .spyOn(backend.course, 'putUnitProgress')
+      .mockImplementation(async (...args) => {
+        if (args[1] === b) await bHeld;
+        return real(...args);
+      });
+    const completingB = hub.completeUnit(itemB);
+    const completingA = hub.completeUnit(itemA);
+    // A second press on a unit on its way does nothing.
+    const again = hub.completeUnit(itemB);
+    await completingA;
+    await again;
+    await expect.poll(() => hub.status).toBe('ready');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(hub.data?.units.map((one) => one.unitId)).toEqual([ids[2]]);
+
+    letB();
+    await completingB;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(hub.data?.units.map((one) => one.unitId)).toEqual([ids[2]]);
+    expect(saves).toHaveBeenCalledTimes(2);
+    hub.close();
+  });
+
+  it('puts a unit back where it was when its completion is refused, even when the read after fails', async () => {
+    const { backend, workspace, world } = await openFirstBoard();
+    const course = await backend.course.createCourse(world.workspace.id, {
+      title: 'Databases',
+      visibility: 'private',
+    });
+    const today = (await backend.accountToday()).today as CalendarDate;
+    const ids: string[] = [];
+    for (const title of ['Relations', 'Indexes', 'Transactions']) {
+      const unit = await backend.course.createUnit(course.id, { kind: 'unit', title });
+      await backend.course.putUnitSchedule(course.id, unit.id, { plannedDate: today });
+      ids.push(unit.id);
+    }
+    const hub = new TodayHubStore(workspace);
+    await hub.load();
+    const before = hub.data?.units.map((one) => one.unitId);
+    const middle = hub.data?.units[1];
+    if (!middle || !before) throw new Error('the units are not due on the hub');
+
+    vi.spyOn(backend.course, 'putUnitProgress').mockRejectedValueOnce(new BackendError(500));
+    vi.spyOn(backend, 'accountToday').mockRejectedValueOnce(new BackendError(503));
+    await hub.completeUnit(middle);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(hub.data?.units.map((one) => one.unitId)).toEqual(before);
+    expect(workspace.problems.length).toBeGreaterThan(0);
+
+    // Back on the list, it can be completed again.
+    const again = hub.data?.units.find((one) => one.unitId === middle.unitId);
+    if (!again) throw new Error('the unit is not back');
+    await hub.completeUnit(again);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(hub.data?.units.some((one) => one.unitId === middle.unitId)).toBe(false);
+    const myProgress = await backend.course.myProgress(course.id);
+    expect(myProgress.some((entry) => entry.unitId === middle.unitId && entry.completedAt)).toBe(
       true,
     );
     hub.close();

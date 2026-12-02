@@ -15,10 +15,12 @@ import UnitLessonFooter from '$lib/features/course/UnitLessonFooter.svelte';
 import DayHeader from '$lib/features/diary/DayHeader.svelte';
 import YearCell from '$lib/features/diary/YearCell.svelte';
 import SpaceBadge from '$lib/features/shell/SpaceBadge.svelte';
+import TodayTabs from '$lib/features/today/TodayTabs.svelte';
 import MyTimeScreen from '$lib/features/time/MyTimeScreen.svelte';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import type { MonthDay } from '$lib/logic/diary-days.ts';
 import { CourseStore, DiaryStore, timeTracker } from '$lib/state/index.ts';
+import { closeOwnSpace } from '$lib/state/memory/spaces.ts';
 
 import { setup } from '../state/support.ts';
 
@@ -307,5 +309,43 @@ describe('SpaceBadge privacy popover and TodayHubPage onboarding / counts / 1-ta
       expect(screen.queryByTestId('today-hub-unit-complete')).toBeNull();
       expect(screen.getByTestId('today-tab-count-all').textContent).toBe('0');
     });
+  });
+});
+
+describe('the hub of today, with more than it lists or a space it cannot open', () => {
+  it('counts a tab whose list is cut short as at least what it shows', async () => {
+    render(TodayTabs, {
+      tabs: [
+        { id: 'all', label: 'All', count: 50, more: true },
+        { id: 'learning', label: 'Learning', count: 50, more: true },
+        { id: 'reviews', label: 'Reviews', count: 3, more: false },
+      ],
+      active: 'all',
+      idPrefix: 'tabs',
+      counted: true,
+      onSelect: () => undefined,
+    });
+    expect(screen.getByTestId('today-tab-count-all').textContent).toBe('50+');
+    expect(screen.getByTestId('today-tab-count-learning').textContent).toBe('50+');
+    expect(screen.getByTestId('today-tab-count-reviews').textContent).toBe('3');
+  });
+
+  it('does not welcome a reader whose own space is closed to the session, though nothing is due', async () => {
+    const made = setup();
+    closeOwnSpace(made.world, made.backend.userId, 'a long password');
+    await made.workspace.load();
+    // A server that counts only the shared spaces it could not open.
+    const real = made.backend.accountToday.bind(made.backend);
+    vi.spyOn(made.backend, 'accountToday').mockImplementation(async () => ({
+      ...(await real()),
+      lockedWorkspaceCount: 0,
+    }));
+    history.replaceState(null, '', '/today');
+    const router = new Router('');
+
+    render(TodayHubPage, { workspace: made.workspace, router });
+    const empty = await screen.findByTestId('today-hub-empty');
+    expect(empty).not.toHaveAttribute('data-welcome');
+    expect(screen.queryByTestId('today-hub-start-diary')).toBeNull();
   });
 });

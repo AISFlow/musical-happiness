@@ -141,7 +141,7 @@
         required
         aria-invalid={problem ? 'true' : undefined}
         aria-describedby="{uid}-problem"
-        class="text-base md:text-sm roomy:h-touch roomy:text-base"
+        class="text-base fine:md:text-sm roomy:h-touch roomy:text-base"
       />
     </div>
     <!-- In the page from the start: a live region that appears with its words is often not read. -->
@@ -242,7 +242,7 @@
             <select
               id="{uid}-which"
               bind:value={orgId}
-              class="h-9 rounded-md border bg-background px-3 text-base md:text-sm roomy:h-touch roomy:text-base"
+              class="h-9 rounded-md border bg-background px-3 text-base fine:md:text-sm roomy:h-touch roomy:text-base"
             >
               {#each offered as one (one.orgId)}
                 <option value={one.orgId}>{one.name}</option>

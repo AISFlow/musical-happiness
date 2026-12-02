@@ -3,7 +3,8 @@
   Available to every enrolled course member (including viewers and invited
   guests) and personal-space owners; nothing for a reader of an open course who
   has not joined it (the course's banner joins). Never mounted on public share
-  links.
+  links. Marked complete here, the first review is offered below
+  (`UnitReviewSuggest`), as the lesson bar at the unit's foot offers it there.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -17,18 +18,14 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
   import {
-    courseReviewIntervals,
-    courseReviews,
-    DEFAULT_REVIEW_INTERVALS,
     hasControlChars,
     UNIT_PROGRESS_POSITION_MAX_CHARS,
     type CourseStore,
-    type ScheduleUnitReview,
   } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
 
-  import ReviewIntervalPicker from './ReviewIntervalPicker.svelte';
+  import UnitReviewSuggest from './UnitReviewSuggest.svelte';
 
   interface Props {
     course: CourseStore;
@@ -43,10 +40,6 @@
   const lastPosition = $derived(progress?.lastPosition ?? '');
   const busy = $derived(course.progress.isBusy(unitId));
   const canTrack = $derived(course.canTrackProgress);
-  const reviewStore = $derived(courseReviews(course));
-  const reviewIntervals = $derived(
-    courseReviewIntervals(course.course?.properties as Record<string, unknown> | undefined),
-  );
 
   let editingFor = $state<string | undefined>(undefined);
   let draft = $state('');
@@ -54,38 +47,6 @@
   let inputRef = $state<HTMLInputElement | null>(null);
   let triggerRef = $state<HTMLElement | null>(null);
   const editingPosition = $derived(editingFor === unitId);
-
-  let suggestFor = $state<string | undefined>(undefined);
-  let suggestedDays = $state(DEFAULT_REVIEW_INTERVALS[0] ?? 1);
-  let scheduledNotice = $state<{ unitId: string; text: string } | undefined>(undefined);
-  const showingSuggestion = $derived(canTrack && completed && suggestFor === unitId);
-
-  async function toggleComplete(): Promise<void> {
-    const targetId = unitId;
-    const wasCompleted = completed;
-    scheduledNotice = undefined;
-    const ok = await course.toggleUnitComplete(targetId);
-    if (!ok || unitId !== targetId) return;
-    if (!wasCompleted && course.progress.isCompleted(targetId)) {
-      const nextDays =
-        course.progress.of(targetId)?.suggestedNextIntervalDays ?? reviewIntervals[0] ?? 1;
-      suggestedDays = nextDays;
-      suggestFor = targetId;
-    } else if (suggestFor === targetId) {
-      suggestFor = undefined;
-    }
-  }
-
-  async function scheduleSuggested(selection: ScheduleUnitReview): Promise<void> {
-    const targetId = unitId;
-    const created = await reviewStore.scheduleReview(targetId, selection);
-    if (!created) return;
-    if (suggestFor === targetId) suggestFor = undefined;
-    scheduledNotice = {
-      unitId: targetId,
-      text: m.review_scheduled_status({ date: created.scheduledDate }),
-    };
-  }
 
   async function startEditing(): Promise<void> {
     if (!canTrack || busy) return;
@@ -165,7 +126,7 @@
       disabled={busy}
       data-testid="unit-complete-toggle"
       data-print-hide
-      onclick={() => void toggleComplete()}
+      onclick={() => void course.toggleUnitComplete(unitId, 'head')}
     >
       {#if completed}
         <CircleCheckIcon aria-hidden="true" />
@@ -194,7 +155,7 @@
           autocomplete="off"
           disabled={busy}
           data-testid="unit-last-position-input"
-          class="h-8 max-w-60 min-w-36 flex-1 text-base md:text-sm roomy:h-touch"
+          class="h-8 max-w-60 min-w-36 flex-1 text-base fine:md:text-sm roomy:h-touch"
           oninput={() => {
             if (validationError !== '') validationError = validate(draft);
           }}
@@ -276,29 +237,5 @@
       </Button>
     {/if}
   </div>
-  {#if showingSuggestion}
-    <div class="order-last w-full" data-print-hide>
-      <ReviewIntervalPicker
-        intervals={reviewIntervals}
-        suggested={suggestedDays}
-        title={m.review_suggest_title()}
-        confirmLabel={m.review_suggest_confirm()}
-        skipLabel={m.review_suggest_skip()}
-        busy={reviewStore.reviewsBusy}
-        testId="review-suggest-bar"
-        onConfirm={scheduleSuggested}
-        onSkip={() => {
-          suggestFor = undefined;
-        }}
-      />
-    </div>
-  {:else if scheduledNotice?.unitId === unitId}
-    <p
-      class="order-last w-full text-xs text-muted-foreground"
-      role="status"
-      data-testid="review-scheduled-notice"
-    >
-      {scheduledNotice.text}
-    </p>
-  {/if}
+  <UnitReviewSuggest {course} {unitId} at="head" class="order-last w-full" />
 {/if}

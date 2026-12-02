@@ -30,8 +30,13 @@ export const TIME_NOTE_MAX_CHARS = 1000;
 /** Maximum valid epoch millisecond timestamp accepted by the server. */
 export const TIME_MAX_TIMESTAMP = 8_640_000_000_000_000;
 
-/** Maximum single-entry duration accepted by the natural-language parser (10,000 hours). */
-const MAX_PARSED_DURATION_MS = 10_000 * 3_600_000;
+/**
+ * The longest duration the typed field takes: a day. A bare number is hours (`"1.5"`), so a
+ * slip such as `"45"` or `"90"` meant as minutes, or `"10000h"`, would otherwise make an entry
+ * of days; a longer one is made with its start and end instead.
+ */
+export const MAX_DURATION_INPUT_HOURS = 24;
+const MAX_PARSED_DURATION_MS = MAX_DURATION_INPUT_HOURS * 3_600_000;
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 const SECOND_MS = 1_000;
@@ -90,15 +95,18 @@ export function formatTimerClock(ms: number): string {
   return `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)}`;
 }
 
-/** Formats a positive millisecond duration as compact `"1h 30m"` / `"45m"` / `"30s"` text. */
+/**
+ * Formats a positive millisecond duration as compact `"1h 30m"` / `"45m"` / `"1h 4m 25s"` text,
+ * seconds included whenever there are any: what it shows is what `parseDurationInput` reads back.
+ */
 export function formatDurationInput(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '';
   const { hours, minutes, seconds } = durationParts(Math.round(ms));
   const parts: string[] = [];
   if (hours > 0) parts.push(`${hours}h`);
   if (minutes > 0) parts.push(`${minutes}m`);
-  if (seconds > 0 && hours === 0) parts.push(`${seconds}s`);
-  return parts.join(' ') || '1m';
+  if (seconds > 0) parts.push(`${seconds}s`);
+  return parts.join(' ') || '1s';
 }
 
 const COLON_DURATION = /^(\d+):([0-5]\d)(?::([0-5]\d))?$/;
@@ -118,8 +126,9 @@ function validParsedMs(ms: number): number | undefined {
  * Parses natural-language duration input into milliseconds.
  *
  * Accepts English and Korean unit expressions (`"1h 30m"`, `"1시간 30분"`,
- * `"1시간 반"`, `"90분"`, `"45m"`), colon form (`"1:30"`), and bare decimal or
- * integer hours (`"1.5"` -> 1h 30m). Returns `undefined` when invalid or `<= 0`.
+ * `"1시간 반"`, `"90분"`, `"45m"`, `"1분 30초"`), colon form (`"1:30"`), and bare decimal or
+ * integer hours (`"1.5"` -> 1h 30m). Returns `undefined` when invalid, `<= 0`, or longer
+ * than `MAX_DURATION_INPUT_HOURS`.
  */
 export function parseDurationInput(raw: string): number | undefined {
   const text = raw.trim();
@@ -292,6 +301,27 @@ export function liveSummary(
       [active.kind]: summary.byKind[active.kind] + extra,
     },
   };
+}
+
+/**
+ * The instant the clocks of `timeZone` show `hour:minute` on `date`: read on the wall clock,
+ * so a day of 23 or 25 hours (a change of the clocks) still gets its own `09:00`. A time the
+ * clocks skip is moved past the gap; one they show twice is the first.
+ */
+export function wallClockTime(
+  date: CalendarDate,
+  hour: number,
+  minute: number,
+  timeZone: string,
+): number {
+  const at = new CalendarDateTime(
+    Number(date.slice(0, 4)),
+    Number(date.slice(5, 7)),
+    Number(date.slice(8, 10)),
+    hour,
+    minute,
+  );
+  return toZoned(at, timeZone).toDate().getTime();
 }
 
 /** Formats an epoch ms instant as `YYYY-MM-DDTHH:MM` in `timeZone` for `<input type="datetime-local">`. */

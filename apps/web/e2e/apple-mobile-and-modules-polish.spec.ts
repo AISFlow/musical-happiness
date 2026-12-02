@@ -147,6 +147,17 @@ test('390x844 mobile inputs >= 16px (even in compact density) and --keyboard dia
   await expect(page.getByTestId('unit-view')).toBeVisible();
   await expectNoOverflow(page, 'Course unit 390x844');
 
+  // The unit's comment field, compact as it is elsewhere, stays >= 16px on a touch screen.
+  const commentField = page.getByTestId('comment-composer').getByTestId('comment-field');
+  await commentField.scrollIntoViewIfNeeded();
+  await expectFontAtLeast16px(commentField, 'Unit comment field');
+  // Turned to landscape the window is md wide, where a mouse gets 14px: a finger keeps 16px.
+  await page.setViewportSize({ width: 844, height: 390 });
+  expect(await page.evaluate(() => matchMedia('(pointer: fine)').matches)).toBe(false);
+  await expectFontAtLeast16px(commentField, 'Unit comment field, landscape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('unit-view').scrollIntoViewIfNeeded();
+
   // UnitProgressControls last-position input >= 16px.
   await page.getByTestId('unit-last-position-add').click();
   await expectFontAtLeast16px(
@@ -174,6 +185,11 @@ test('390x844 mobile inputs >= 16px (even in compact density) and --keyboard dia
   await expect(page.getByTestId('unit-lesson-prev')).toBeVisible();
   await page.getByTestId('unit-lesson-complete').click();
   await expect(page.getByTestId('unit-lesson-complete')).toHaveAttribute('aria-pressed', 'true');
+  // Completed at the foot, the first review is offered there too, once.
+  await expect(page.getByTestId('review-suggest-bar')).toHaveCount(1);
+  await expect(page.getByTestId('review-suggest-bar')).toBeVisible();
+  await page.getByTestId('review-suggest-bar-skip').click();
+  await expect(page.getByTestId('review-suggest-bar')).toHaveCount(0);
 
   // Top-bar `⋯` menu on Course exposes both `export` and `print` actions, plus `add-meeting`.
   await topBar(page).getByTestId('bar-menu').click();

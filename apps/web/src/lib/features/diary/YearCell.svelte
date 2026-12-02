@@ -102,6 +102,8 @@
             size="sm"
             class="text-muted-foreground roomy:min-h-touch"
             aria-label={m.diary_fold_entry_of({ date: whole })}
+            aria-expanded="true"
+            aria-controls="{uid}-entry"
             data-testid="entry-fold"
             onclick={() => void foldEntry()}
           >
@@ -134,7 +136,7 @@
     <DayNotes entry={day} label={whole} />
     {@render body(day, whole)}
   {:else if entry && expanded}
-    <div data-testid="entry-expanded">
+    <div id="{uid}-entry" data-testid="entry-expanded">
       <BodyView doc={entry.body} class="text-base">
         {#snippet empty()}
           <p class="text-muted-foreground">{m.diary_entry_empty()}</p>
@@ -164,7 +166,6 @@
         type="button"
         class="absolute inset-0 rounded-md outline-none hover:bg-accent/30 focus-visible:ring-[3px] focus-visible:ring-ring/50"
         aria-label={m.diary_open_entry({ date: whole })}
-        aria-expanded={isPastYear ? false : undefined}
         data-testid="entry-open"
         onclick={() => {
           if (isPastYear) void expandEntry();

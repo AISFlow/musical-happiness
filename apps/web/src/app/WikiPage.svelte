@@ -1,6 +1,26 @@
 <!--
-  One wiki (`/w/<workspace>/wikis/<wiki>/<page>`): its pages as a tree and the
-  open page's body, backlinks, comments, versions, and optional AI assistant.
+  One wiki: its pages as a tree and the page the address names. Which wiki
+  and page comes from the address; this keeps the stores and the address in
+  step.
+
+  A wiki's address without a page shows its first page, the address put in
+  place (no entry of the history). A wiki not there for the reader, a board's
+  identifier at a wiki's address, and a page that is not there show the same
+  "not found" as the rest of the app; one for the invited only that the
+  reader manages without reading it shows a way to its members and to join
+  it (`ManagedContainer`). An open wiki the reader has not joined
+  is read as its viewers read it, under a bar to join it and write in it.
+
+  The page's body is the card's kind of body (`CardBody`), edited together in
+  the page's room; while the wiki is shown the reader is on it, and on the
+  page shown (the wiki's presence), as on a board and its card. Below the body
+  are the page's comments, the card's (`CardComments`, `CommentComposer`),
+  and the page's menu opens the versions of its body, the card's dialog
+  (`BodyVersions`). Where the organization has the AI assistant, the head
+  offers it (`AiAssist`): a suggestion taken goes to the end of the body
+  through its editor. The top bar's tools for the wiki (sharing, its deleted
+  pages, its menu of settings, saving, printing and deletion) come from
+  `wiki-page-tools.ts`; printing has the wiki's title on its first page.
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
@@ -16,10 +36,6 @@
     VersionsReading,
   } from '$lib/features/card/body-versions.svelte.ts';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
-  import {
-    registerContainerBarTools,
-    wikiBarTools,
-  } from '$lib/features/shell/container-bar-tools.svelte.ts';
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
   import { bodyReferences } from '$lib/features/card/body-references.ts';
   import CardBacklinks from '$lib/features/card/CardBacklinks.svelte';
@@ -41,7 +57,6 @@
     embeddedBoards,
     pageTrash,
     referenceTitles,
-    whileHere,
     WikiStore,
     type PageStore,
     type Trash,
@@ -58,6 +73,7 @@
   import NotFound from './NotFound.svelte';
   import { referencePlaces } from './reference-places.ts';
   import type { Router } from './router.svelte.ts';
+  import { deleteWiki, offerWikiTools } from './wiki-page-tools.ts';
 
   let { workspace, router }: { workspace: Workspace; router: Router } = $props();
 
@@ -98,32 +114,22 @@
     let unregisterTools: (() => void) | undefined;
     untrack(() => {
       deactivate = workspace.activateContainer(store);
-      unregisterTools = registerContainerBarTools(workspace, store.wikiId, () =>
-        store.status === 'ready' && !store.missing
-          ? wikiBarTools({
-              title: store.wiki?.title || m.wiki_untitled(),
-              canEdit: store.canEdit,
-              canManage: store.canManage,
-              workspace,
-              containerId: store.wikiId,
-              joinable: store.joinable,
-              onShare: () => {
-                sharing = true;
-              },
-              onTrash: () => {
-                trash = pageTrash(store);
-                trashOpen = true;
-                void trash.read();
-              },
-              onEdit: () => {
-                settingsOpen = true;
-              },
-              onDelete: () => {
-                deleteWikiOpen = true;
-              },
-            })
-          : undefined,
-      );
+      unregisterTools = offerWikiTools(workspace, store, {
+        share: () => {
+          sharing = true;
+        },
+        trash: () => {
+          trash = pageTrash(store);
+          trashOpen = true;
+          void trash.read();
+        },
+        settings: () => {
+          settingsOpen = true;
+        },
+        deleteWiki: () => {
+          deleteWikiOpen = true;
+        },
+      });
       notice = undefined;
       joined = false;
       [trash, trashOpen, sharing] = [undefined, false, false];
@@ -217,19 +223,6 @@
   /** The wiki's deleted pages, read anew each time they are opened. */
   let trash = $state.raw<Trash | undefined>(undefined);
   let trashOpen = $state(false);
-
-  /** Deletes the wiki; the page goes on to the first board or wiki of the sidebar. */
-  async function deleteWiki(store: WikiStore): Promise<void> {
-    const done = await whileHere(workspace, async () => {
-      await workspace.deleteContainer(store.wikiId);
-      return true;
-    });
-    if (!done || workspace.containers.some((left) => left.id === store.wikiId)) return;
-    // The reader went elsewhere meanwhile: they stay there.
-    if (router.route.kind !== 'wiki' || router.route.wikiId !== store.wikiId) return;
-    const next = workspace.sidebar.flatMap((entry) => entry.containers)[0];
-    if (next) router.openContainer(next);
-  }
 
   // The page of the address is the one open; none without one unless a speculative first page is loading.
   $effect(() => {
@@ -476,6 +469,6 @@
     description={m.shell_delete_wiki_info({ title: store.wiki?.title || m.wiki_untitled() })}
     confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
     destructive
-    onConfirm={() => void deleteWiki(store)}
+    onConfirm={() => void deleteWiki(workspace, router, store)}
   />
 {/if}

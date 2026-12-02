@@ -115,7 +115,12 @@
   data-testid="unit-view"
   data-unit={unit.id}
 >
-  <header class="flex flex-col items-start gap-2" data-testid="unit-heading">
+  <!-- Focused (not tabbed to) when the lesson bar steps here, so reading goes on from the top. -->
+  <header
+    class="flex flex-col items-start gap-2 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+    tabindex="-1"
+    data-testid="unit-heading"
+  >
     <div class="flex w-full flex-wrap items-start gap-2">
       <div class="min-w-[min(100%,14rem)] flex-1">
         {#if editable}

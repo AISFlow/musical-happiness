@@ -56,7 +56,9 @@ export function pageTree<P extends PlacedPage>(pages: readonly P[]): PageTreeNod
   for (const page of pages) {
     // At the top: its parent is no page of the list (or itself).
     const parent = page.parentId !== page.id && ids.has(page.parentId) ? page.parentId : '';
-    below.set(parent, [...(below.get(parent) ?? []), page]);
+    const siblings = below.get(parent);
+    if (siblings) siblings.push(page);
+    else below.set(parent, [page]);
   }
   const placed = new Set<string>();
   const grow = (parentId: string): PageTreeNode<P>[] =>

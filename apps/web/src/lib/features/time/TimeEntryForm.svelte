@@ -2,21 +2,25 @@
   Inner form for creating or editing a personal time entry.
   Mounted only while `TimeEntryDialog` is open so initial state comes directly
   from props with no syncing `$effect`. Supports natural-language duration input
-  (`1h 30m`, `1시간 30분`, `90분`, `1.5`), preset/additive quick chips, and defaults
-  to the viewed `defaultDate` (`anchor`) and active `defaultKind`.
+  (`1h 30m`, `1시간 30분`, `90분`, `1.5`, `1분 30초`), preset/additive quick chips, and
+  defaults to the viewed `defaultDate` (`anchor`, at 09:00 on its clocks) and active
+  `defaultKind`. The bounds are held as instants to the millisecond, so what is saved is
+  the length shown, seconds and all.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { dateOfInstant, startOfDay, type CalendarDate } from '$lib/logic/dates.ts';
+  import { dateOfInstant, type CalendarDate } from '$lib/logic/dates.ts';
   import {
     formatDurationInput,
     fromDateTimeInput,
+    MAX_DURATION_INPUT_HOURS,
     parseDurationInput,
     TIME_ENTRY_KINDS,
     TIME_NOTE_MAX_CHARS,
     toDateTimeInput,
+    wallClockTime,
     type TimeEntryKind,
   } from '$lib/logic/time.ts';
   import {
@@ -60,10 +64,10 @@
   }: Props = $props();
 
   const MINUTE_MS = 60_000;
-  const HOUR_MS = 3_600_000;
 
   const uid = $props.id();
-  const initialNow = Date.now();
+  /** Now, to the minute: an untouched new entry saves the minutes its fields show. */
+  const initialNow = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
   const initialZone = untrack(() => timeZone);
   const initialDefaultDate = untrack(() => defaultDate);
   const todayInZone = dateOfInstant(initialNow, initialZone);
@@ -78,7 +82,8 @@
   const initialStart = untrack(() => {
     if (entry) return entry.startedAt;
     if (initialOnOtherDate && initialDefaultDate) {
-      return startOfDay(initialDefaultDate, initialZone) + 9 * HOUR_MS;
+      // 09:00 on the clocks of that day, which may be 23 or 25 hours long.
+      return wallClockTime(initialDefaultDate, 9, 0, initialZone);
     }
     return initialNow - 30 * MINUTE_MS;
   });
@@ -88,12 +93,18 @@
     return initialNow;
   });
 
-  const initialStartedInput = toDateTimeInput(initialStart, initialZone);
-  const initialEndedInput = initialEnd !== null ? toDateTimeInput(initialEnd, initialZone) : '';
+  /**
+   * The bounds as instants, to the millisecond: an entry kept by the timer has its seconds,
+   * and a typed `30s` or a chip on it must save the length it shows. The two fields show them
+   * to the minute and replace a bound only when the reader edits that field. Unset (`undefined`)
+   * while its field is empty or not a time; the end of a running entry starts so.
+   */
+  let startMs = $state<number | undefined>(initialStart);
+  let endMs = $state<number | undefined>(initialEnd ?? undefined);
+  const startedInput = $derived(startMs === undefined ? '' : toDateTimeInput(startMs, timeZone));
+  const endedInput = $derived(endMs === undefined ? '' : toDateTimeInput(endMs, timeZone));
 
   let kind = $state<TimeEntryKind>(untrack(() => entry?.kind ?? defaultKind ?? 'study'));
-  let startedInput = $state(initialStartedInput);
-  let endedInput = $state(initialEndedInput);
   let durationText = $state('');
   let startEdited = $state(false);
   let note = $state(untrack(() => entry?.note ?? ''));
@@ -115,20 +126,20 @@
   ];
 
   function currentSpanMs(): number {
-    const startMs = fromDateTimeInput(startedInput, timeZone) ?? initialStart;
-    const endMs = fromDateTimeInput(endedInput, timeZone) ?? initialNow;
-    return Math.max(0, endMs - startMs);
+    return Math.max(0, (endMs ?? initialNow) - (startMs ?? initialStart));
   }
 
+  /** Gives the entry the length `ms`: back from its end for a new entry of today, else on from its start. */
   function applyDurationMs(ms: number): void {
     errorText = '';
     if (mode === 'create' && !anchorOnOtherDate && !startEdited) {
-      const endMs = fromDateTimeInput(endedInput, timeZone) ?? initialNow;
-      startedInput = toDateTimeInput(endMs - ms, timeZone);
-      if (endedInput.trim() === '') endedInput = toDateTimeInput(endMs, timeZone);
+      const end = endMs ?? initialNow;
+      endMs = end;
+      startMs = end - ms;
     } else {
-      const startMs = fromDateTimeInput(startedInput, timeZone) ?? initialStart;
-      endedInput = toDateTimeInput(startMs + ms, timeZone);
+      const start = startMs ?? initialStart;
+      startMs = start;
+      endMs = start + ms;
     }
   }
 
@@ -151,33 +162,36 @@
     if (parsed !== undefined) applyDurationMs(parsed);
   }
 
+  /** The reader edited the start field: its minute is the start now. */
+  function editStart(value: string): void {
+    startMs = fromDateTimeInput(value, timeZone);
+    startEdited = true;
+    durationText = '';
+    errorText = '';
+  }
+
+  /** The reader edited the end field: its minute is the end now, or none while it is empty. */
+  function editEnd(value: string): void {
+    endMs = value.trim() === '' ? undefined : fromDateTimeInput(value, timeZone);
+    durationText = '';
+    errorText = '';
+  }
+
   function validate(): { startedAt: number; endedAt: number | null } | undefined {
     if (durationText.trim() !== '' && parseDurationInput(durationText) === undefined) {
-      errorText = m.time_error_invalid_duration();
+      errorText = m.time_error_invalid_duration({ max: MAX_DURATION_INPUT_HOURS });
       return undefined;
     }
-    const startUnchanged = mode === 'edit' && entry && startedInput === initialStartedInput;
-    const startedAt = startUnchanged ? entry.startedAt : fromDateTimeInput(startedInput, timeZone);
+    const startedAt = startMs;
     if (startedAt === undefined) {
       errorText = m.time_error_invalid_start();
       return undefined;
     }
-    let endedAt: number | null = null;
-    const endUnchanged = mode === 'edit' && entry && endedInput === initialEndedInput;
-    if (endUnchanged) {
-      endedAt = entry.endedAt;
-    } else if (endedInput.trim() === '') {
-      if (!isRunningEdit) {
-        errorText = mode === 'edit' ? m.time_error_reopen_forbidden() : m.time_error_invalid_end();
-        return undefined;
-      }
-    } else {
-      const parsedEnd = fromDateTimeInput(endedInput, timeZone);
-      if (parsedEnd === undefined) {
-        errorText = m.time_error_invalid_end();
-        return undefined;
-      }
-      endedAt = parsedEnd;
+    // No end: a running entry stays running; any other must have one.
+    const endedAt = endMs ?? null;
+    if (endedAt === null && !isRunningEdit) {
+      errorText = mode === 'edit' ? m.time_error_reopen_forbidden() : m.time_error_invalid_end();
+      return undefined;
     }
     if (endedAt !== null && endedAt < startedAt) {
       errorText = m.time_error_end_before_start();
@@ -280,7 +294,7 @@
         bind:value={durationText}
         placeholder={m.time_field_duration_placeholder()}
         data-testid="time-form-duration"
-        class="text-base md:text-sm roomy:h-touch"
+        class="text-base fine:md:text-sm roomy:h-touch"
         oninput={onDurationInput}
       />
       <div
@@ -323,15 +337,10 @@
       <Input
         id="{uid}-start"
         type="datetime-local"
-        bind:value={startedInput}
+        bind:value={() => startedInput, editStart}
         required
         data-testid="time-form-started-at"
-        class="text-base md:text-sm roomy:h-touch"
-        oninput={() => {
-          startEdited = true;
-          durationText = '';
-          errorText = '';
-        }}
+        class="text-base fine:md:text-sm roomy:h-touch"
       />
     </div>
     <div class="flex flex-col gap-1.5">
@@ -339,14 +348,10 @@
       <Input
         id="{uid}-end"
         type="datetime-local"
-        bind:value={endedInput}
+        bind:value={() => endedInput, editEnd}
         required={!isRunningEdit}
         data-testid="time-form-ended-at"
-        class="text-base md:text-sm roomy:h-touch"
-        oninput={() => {
-          durationText = '';
-          errorText = '';
-        }}
+        class="text-base fine:md:text-sm roomy:h-touch"
       />
     </div>
   </div>
@@ -373,7 +378,7 @@
       rows={3}
       placeholder={m.time_field_note_placeholder()}
       data-testid="time-form-note"
-      class="resize-none text-base md:text-sm"
+      class="resize-none text-base fine:md:text-sm"
     />
   </div>
 
