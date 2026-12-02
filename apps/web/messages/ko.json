@@ -1804,6 +1804,7 @@
   "wiki_import_error_too_deep": "선택한 위치에는 더 이상 하위 페이지를 만들 수 없습니다. 위키의 깊이 한도에 도달했습니다.",
   "wiki_import_error_too_many_pages": "이 위키에 만들 수 있는 페이지 수 한도에 도달했습니다.",
   "wiki_import_error_title": "페이지 제목이 너무 길거나 사용할 수 없는 문자가 들어 있습니다.",
+  "wiki_import_error_parent": "선택한 상위 페이지를 찾을 수 없습니다. 다른 위치를 선택한 뒤 다시 시도해 주세요.",
   "wiki_import_error_forbidden": "이 위키에 페이지를 만들 권한이 없습니다.",
   "wiki_import_error_generic": "문서를 가져오지 못했습니다. 잠시 뒤 다시 시도해 주세요.",
   "diary_untitled": "일기",

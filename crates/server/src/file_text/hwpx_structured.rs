@@ -7,8 +7,8 @@ use zip::ZipArchive;
 
 use super::document::{
     DocBuilder, DocTableCell, DocTableData, DocTableRow, DocumentFormat, ExtractDocumentError,
-    ExtractedDocument, MAX_DOC_TABLE_CELLS, append_bounded, heading_level_from_style_name,
-    normalize_paragraph_text, outline_level_to_heading, zip_entry_is_encrypted,
+    ExtractedDocument, append_bounded, heading_level_from_style_name, normalize_paragraph_text,
+    outline_level_to_heading, zip_entry_is_encrypted,
 };
 use super::xml::{TagKind, TextMode, local_name};
 use super::xml_strict::{StructuredXmlHandler, XmlAttr, attr_value, parse_xml_strict};
@@ -289,7 +289,6 @@ struct HwpxSectionHandler<'a> {
     table_depth: usize,
     active_table: Option<HwpxTable>,
     nested_rows: Vec<NestedRow>,
-    total_raw_cells: usize,
 }
 
 impl<'a> HwpxSectionHandler<'a> {
@@ -304,7 +303,6 @@ impl<'a> HwpxSectionHandler<'a> {
             table_depth: 0,
             active_table: None,
             nested_rows: Vec::new(),
-            total_raw_cells: 0,
         }
     }
 
@@ -317,19 +315,50 @@ impl<'a> HwpxSectionHandler<'a> {
             })
     }
 
-    fn flush_outer_para_before_table(&mut self) -> Result<(), ExtractDocumentError> {
+    fn flush_enclosing_para_before_table(&mut self) -> Result<(), ExtractDocumentError> {
         let Some(para) = self.para_stack.last_mut() else {
             return Ok(());
         };
-        if para.table_depth != 0 || para.text.is_empty() {
+        if para.text.is_empty() || para.table_depth != self.table_depth {
             return Ok(());
         }
-        let text = std::mem::take(&mut para.text);
-        if let Some(level) = para.heading {
-            self.builder.push_heading(level, &text)
-        } else {
-            self.builder.push_paragraph(&text)
+        let raw = std::mem::take(&mut para.text);
+        if para.table_depth == 0 {
+            if let Some(level) = para.heading {
+                return self.builder.push_heading(level, &raw);
+            }
+            return self.builder.push_paragraph(&raw);
         }
+        let text = normalize_paragraph_text(&raw);
+        if text.is_empty() {
+            return Ok(());
+        }
+        if para.table_depth == 1 {
+            if self
+                .active_table
+                .as_ref()
+                .and_then(|table| table.active_cell.as_ref())
+                .is_some()
+            {
+                self.builder.charge_table_paragraph(text.len())?;
+                if let Some(cell) = self
+                    .active_table
+                    .as_mut()
+                    .and_then(|table| table.active_cell.as_mut())
+                {
+                    cell.paragraphs.push(text);
+                }
+            }
+        } else if !self.nested_rows.is_empty() {
+            self.builder.charge_text_bytes(text.len())?;
+            if let Some(row) = self.nested_rows.last_mut() {
+                if !row.current_cell.is_empty() {
+                    append_bounded(&mut row.current_cell, " ")?;
+                }
+                append_bounded(&mut row.current_cell, &text)?;
+            }
+        }
+        Ok(())
     }
 
     fn handle_table_start(
@@ -340,8 +369,8 @@ impl<'a> HwpxSectionHandler<'a> {
     ) -> Result<bool, ExtractDocumentError> {
         if local == "tbl" {
             if kind == TagKind::Open {
+                self.flush_enclosing_para_before_table()?;
                 if self.table_depth == 0 {
-                    self.flush_outer_para_before_table()?;
                     self.active_table = Some(HwpxTable::default());
                 }
                 self.table_depth = self.table_depth.saturating_add(1);
@@ -349,60 +378,21 @@ impl<'a> HwpxSectionHandler<'a> {
             return Ok(true);
         }
         if self.table_depth == 1 {
-            let Some(table) = self.active_table.as_mut() else {
-                return Ok(false);
-            };
-            match local {
-                "tr" if kind == TagKind::Open => {
-                    table.active_row = Some(Vec::new());
-                    return Ok(true);
+            return self.handle_top_table_start(local, attrs, kind);
+        }
+        if self.table_depth > 1 {
+            if local == "tr" {
+                self.builder.charge_table_row()?;
+                if kind == TagKind::Open {
+                    self.nested_rows.push(NestedRow::default());
                 }
-                "tc" if kind == TagKind::Open => {
-                    self.total_raw_cells = self.total_raw_cells.saturating_add(1);
-                    if self.total_raw_cells > MAX_DOC_TABLE_CELLS {
-                        return Err(ExtractDocumentError::LimitsExceeded);
-                    }
-                    let header = attr_value(attrs, "header")
-                        .is_some_and(|val| val == "1" || val.eq_ignore_ascii_case("true"));
-                    table.active_cell = Some(HwpxCell {
-                        header,
-                        ..HwpxCell::default()
-                    });
-                    return Ok(true);
-                }
-                "cellAddr" => {
-                    if let Some(cell) = table.active_cell.as_mut()
-                        && let Some(col) = attr_value(attrs, "colAddr")
-                        && let Ok(parsed) = col.trim().parse::<u16>()
-                    {
-                        cell.col_addr = Some(parsed);
-                    }
-                    return Ok(true);
-                }
-                "cellSpan" => {
-                    if let Some(cell) = table.active_cell.as_mut() {
-                        if let Some(cs) = attr_value(attrs, "colSpan")
-                            && let Ok(parsed) = cs.trim().parse::<u16>()
-                        {
-                            cell.colspan = parsed.clamp(1, 1000);
-                        }
-                        if let Some(rs) = attr_value(attrs, "rowSpan")
-                            && let Ok(parsed) = rs.trim().parse::<u16>()
-                        {
-                            cell.rowspan = parsed.clamp(1, 1000);
-                        }
-                    }
-                    return Ok(true);
-                }
-                _ => {}
-            }
-        } else if self.table_depth > 1 {
-            if local == "tr" && kind == TagKind::Open {
-                self.nested_rows.push(NestedRow::default());
                 return Ok(true);
             }
-            if local == "tc" && kind == TagKind::Open {
-                if let Some(row) = self.nested_rows.last_mut() {
+            if local == "tc" {
+                self.builder.charge_table_cell()?;
+                if kind == TagKind::Open
+                    && let Some(row) = self.nested_rows.last_mut()
+                {
                     row.current_cell.clear();
                 }
                 return Ok(true);
@@ -411,15 +401,91 @@ impl<'a> HwpxSectionHandler<'a> {
         Ok(false)
     }
 
+    fn handle_top_table_start(
+        &mut self,
+        local: &str,
+        attrs: &[XmlAttr],
+        kind: TagKind,
+    ) -> Result<bool, ExtractDocumentError> {
+        if self.active_table.is_none() {
+            return Ok(false);
+        }
+        match local {
+            "tr" => {
+                self.builder.charge_table_row()?;
+                if kind == TagKind::Open
+                    && let Some(table) = self.active_table.as_mut()
+                {
+                    table.active_row = Some(Vec::new());
+                }
+                return Ok(true);
+            }
+            "tc" => {
+                self.builder.charge_table_cell()?;
+                if kind == TagKind::Open {
+                    let header = attr_value(attrs, "header")
+                        .is_some_and(|val| val == "1" || val.eq_ignore_ascii_case("true"));
+                    if let Some(table) = self.active_table.as_mut() {
+                        table.active_cell = Some(HwpxCell {
+                            header,
+                            ..HwpxCell::default()
+                        });
+                    }
+                }
+                return Ok(true);
+            }
+            "cellAddr" => {
+                if let Some(cell) = self
+                    .active_table
+                    .as_mut()
+                    .and_then(|table| table.active_cell.as_mut())
+                    && let Some(col) = attr_value(attrs, "colAddr")
+                    && let Ok(parsed) = col.trim().parse::<u16>()
+                {
+                    cell.col_addr = Some(parsed);
+                }
+                return Ok(true);
+            }
+            "cellSpan" => {
+                if let Some(cell) = self
+                    .active_table
+                    .as_mut()
+                    .and_then(|table| table.active_cell.as_mut())
+                {
+                    if let Some(cs) = attr_value(attrs, "colSpan")
+                        && let Ok(parsed) = cs.trim().parse::<u16>()
+                    {
+                        cell.colspan = parsed.clamp(1, 1000);
+                    }
+                    if let Some(rs) = attr_value(attrs, "rowSpan")
+                        && let Ok(parsed) = rs.trim().parse::<u16>()
+                    {
+                        cell.rowspan = parsed.clamp(1, 1000);
+                    }
+                }
+                return Ok(true);
+            }
+            _ => {}
+        }
+        Ok(false)
+    }
+
     fn flush_para(&mut self, para: &HwpxPara) -> Result<(), ExtractDocumentError> {
         if para.table_depth == 1 {
-            if let Some(cell) = self
-                .active_table
-                .as_mut()
-                .and_then(|table| table.active_cell.as_mut())
+            let text = normalize_paragraph_text(&para.text);
+            if !text.is_empty()
+                && self
+                    .active_table
+                    .as_ref()
+                    .and_then(|table| table.active_cell.as_ref())
+                    .is_some()
             {
-                let text = normalize_paragraph_text(&para.text);
-                if !text.is_empty() {
+                self.builder.charge_table_paragraph(text.len())?;
+                if let Some(cell) = self
+                    .active_table
+                    .as_mut()
+                    .and_then(|table| table.active_cell.as_mut())
+                {
                     cell.paragraphs.push(text);
                 }
             }
@@ -427,13 +493,14 @@ impl<'a> HwpxSectionHandler<'a> {
         }
         if para.table_depth > 1 {
             let text = normalize_paragraph_text(&para.text);
-            if !text.is_empty()
-                && let Some(row) = self.nested_rows.last_mut()
-            {
-                if !row.current_cell.is_empty() {
-                    append_bounded(&mut row.current_cell, " ")?;
+            if !text.is_empty() && !self.nested_rows.is_empty() {
+                self.builder.charge_text_bytes(text.len())?;
+                if let Some(row) = self.nested_rows.last_mut() {
+                    if !row.current_cell.is_empty() {
+                        append_bounded(&mut row.current_cell, " ")?;
+                    }
+                    append_bounded(&mut row.current_cell, &text)?;
                 }
-                append_bounded(&mut row.current_cell, &text)?;
             }
             return Ok(());
         }
@@ -486,12 +553,20 @@ impl<'a> HwpxSectionHandler<'a> {
                     .collect::<Vec<_>>()
                     .join(" | ");
                 if !line.is_empty()
-                    && let Some(outer_cell) = self
+                    && self
+                        .active_table
+                        .as_ref()
+                        .and_then(|table| table.active_cell.as_ref())
+                        .is_some()
+                {
+                    self.builder.charge_table_paragraph(0)?;
+                    if let Some(outer_cell) = self
                         .active_table
                         .as_mut()
                         .and_then(|table| table.active_cell.as_mut())
-                {
-                    outer_cell.paragraphs.push(line);
+                    {
+                        outer_cell.paragraphs.push(line);
+                    }
                 }
             }
         }

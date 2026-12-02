@@ -117,11 +117,17 @@ pub enum ExtractDocumentError {
 }
 
 /// Bounded accumulator used by format-specific structured extractors.
+///
+/// Enforces global caps on blocks, table rows, table cells, and cumulative text bytes
+/// incrementally as structures are parsed so hostile uploads abort immediately rather than
+/// buffering unbounded memory until a closing table tag.
 #[derive(Debug, Default)]
 pub(crate) struct DocBuilder {
     blocks: Vec<DocBlock>,
+    block_count: usize,
     text_bytes: usize,
     cell_count: usize,
+    table_row_count: usize,
 }
 
 impl DocBuilder {
@@ -154,37 +160,65 @@ impl DocBuilder {
         Ok(())
     }
 
-    /// Adds a table block if it contains at least one cell.
-    pub(crate) fn push_table(&mut self, table: DocTableData) -> Result<(), ExtractDocumentError> {
-        let cells: usize = table.rows.iter().map(|row| row.cells.len()).sum();
-        if cells == 0 {
-            return Ok(());
-        }
-        self.cell_count = self.cell_count.saturating_add(cells);
-        if self.cell_count > MAX_DOC_TABLE_CELLS {
+    /// Charges one table row (top-level or nested) against [`MAX_DOC_BLOCKS`].
+    pub(crate) fn charge_table_row(&mut self) -> Result<(), ExtractDocumentError> {
+        self.charge_table_rows(1)
+    }
+
+    /// Charges `count` table rows against [`MAX_DOC_BLOCKS`].
+    pub(crate) fn charge_table_rows(&mut self, count: usize) -> Result<(), ExtractDocumentError> {
+        self.table_row_count = self.table_row_count.saturating_add(count);
+        if self.table_row_count > MAX_DOC_BLOCKS {
             return Err(ExtractDocumentError::LimitsExceeded);
         }
-        let text_len: usize = table
-            .rows
-            .iter()
-            .flat_map(|row| &row.cells)
-            .flat_map(|cell| &cell.paragraphs)
-            .map(String::len)
-            .sum();
-        self.charge_block(text_len)?;
-        self.blocks.push(DocBlock::Table(table));
         Ok(())
     }
 
-    fn charge_block(&mut self, bytes: usize) -> Result<(), ExtractDocumentError> {
-        if self.blocks.len() >= MAX_DOC_BLOCKS {
+    /// Charges one table cell (top-level or nested) against [`MAX_DOC_TABLE_CELLS`].
+    pub(crate) fn charge_table_cell(&mut self) -> Result<(), ExtractDocumentError> {
+        self.cell_count = self.cell_count.saturating_add(1);
+        if self.cell_count > MAX_DOC_TABLE_CELLS {
             return Err(ExtractDocumentError::LimitsExceeded);
         }
+        Ok(())
+    }
+
+    /// Charges one in-cell paragraph (or flattened nested-table line) against both
+    /// [`MAX_DOC_BLOCKS`] and [`MAX_DOC_TEXT_BYTES`].
+    pub(crate) fn charge_table_paragraph(
+        &mut self,
+        bytes: usize,
+    ) -> Result<(), ExtractDocumentError> {
+        self.charge_block(bytes)
+    }
+
+    /// Charges `bytes` of extracted text against [`MAX_DOC_TEXT_BYTES`].
+    pub(crate) fn charge_text_bytes(&mut self, bytes: usize) -> Result<(), ExtractDocumentError> {
         self.text_bytes = self.text_bytes.saturating_add(bytes);
         if self.text_bytes > MAX_DOC_TEXT_BYTES {
             return Err(ExtractDocumentError::LimitsExceeded);
         }
         Ok(())
+    }
+
+    /// Adds a finalized table block (whose rows, cells, and in-cell paragraphs were already
+    /// charged incrementally) if it contains at least one cell.
+    pub(crate) fn push_table(&mut self, table: DocTableData) -> Result<(), ExtractDocumentError> {
+        let has_cell = table.rows.iter().any(|row| !row.cells.is_empty());
+        if !has_cell {
+            return Ok(());
+        }
+        self.charge_block(0)?;
+        self.blocks.push(DocBlock::Table(table));
+        Ok(())
+    }
+
+    fn charge_block(&mut self, bytes: usize) -> Result<(), ExtractDocumentError> {
+        self.block_count = self.block_count.saturating_add(1);
+        if self.block_count > MAX_DOC_BLOCKS {
+            return Err(ExtractDocumentError::LimitsExceeded);
+        }
+        self.charge_text_bytes(bytes)
     }
 
     pub(crate) fn finish(self, format: DocumentFormat) -> ExtractedDocument {

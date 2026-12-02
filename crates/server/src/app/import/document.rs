@@ -192,11 +192,11 @@ fn paragraph_node(text: &str) -> Option<Value> {
 }
 
 #[derive(Debug)]
-struct PlacedCell {
+struct PlacedCell<'a> {
     header: bool,
     colspan: u16,
     rowspan: u16,
-    paragraphs: Vec<String>,
+    paragraphs: &'a [String],
 }
 
 /// Normalizes an extracted table into a `ProseMirror` `table` node guaranteed to satisfy
@@ -209,7 +209,7 @@ fn build_normalized_table(table: &DocTableData) -> Option<Value> {
     }
     let max_cols = usize::from(TABLE_MAX_COLUMNS);
     let mut covered: Vec<Vec<bool>> = vec![Vec::new(); row_count];
-    let mut placed_rows: Vec<Vec<PlacedCell>> = Vec::with_capacity(row_count);
+    let mut placed_rows: Vec<Vec<PlacedCell<'_>>> = Vec::with_capacity(row_count);
 
     for (row_idx, row) in table.rows.iter().enumerate() {
         let mut col = 0_usize;
@@ -219,10 +219,13 @@ fn build_normalized_table(table: &DocTableData) -> Option<Value> {
                 col += 1;
             }
             let wanted_cols = usize::from(cell.colspan.max(1));
-            let colspan = (col..col.saturating_add(wanted_cols))
+            if col >= max_cols || wanted_cols > max_cols - col {
+                return None;
+            }
+            let colspan = (col..col + wanted_cols)
                 .take_while(|&c| !is_covered(&covered, row_idx, c))
                 .count();
-            if colspan == 0 || col.saturating_add(colspan) > max_cols {
+            if colspan == 0 {
                 return None;
             }
             let rowspan = usize::from(cell.rowspan.max(1)).min(row_count - row_idx);
@@ -233,7 +236,7 @@ fn build_normalized_table(table: &DocTableData) -> Option<Value> {
                 header: cell.header,
                 colspan: u16::try_from(colspan).ok()?,
                 rowspan: u16::try_from(rowspan).ok()?,
-                paragraphs: cell.paragraphs.clone(),
+                paragraphs: &cell.paragraphs,
             });
             col += colspan;
         }
@@ -252,7 +255,12 @@ fn build_normalized_table(table: &DocTableData) -> Option<Value> {
         for _ in 0..width.saturating_sub(covered_count) {
             cell_values.push(empty_cell_json());
         }
-        row_values.push(json!({"type": "tableRow", "content": cell_values}));
+        let row_json = if cell_values.is_empty() {
+            json!({"type": "tableRow"})
+        } else {
+            json!({"type": "tableRow", "content": cell_values})
+        };
+        row_values.push(row_json);
     }
 
     let table_value = json!({"type": "table", "content": row_values});
@@ -279,7 +287,7 @@ fn mark_covered(covered: &mut [Vec<bool>], row: usize, cols: std::ops::Range<usi
     }
 }
 
-fn cell_to_json(cell: &PlacedCell) -> Value {
+fn cell_to_json(cell: &PlacedCell<'_>) -> Value {
     let mut blocks: Vec<Value> = cell
         .paragraphs
         .iter()
@@ -319,13 +327,15 @@ fn empty_cell_json() -> Value {
 fn table_fallback_paragraphs(table: &DocTableData) -> Vec<Value> {
     let mut out = Vec::new();
     for row in &table.rows {
-        let line = row
+        let cells: Vec<String> = row
             .cells
             .iter()
-            .map(|cell| cell.paragraphs.join(" "))
-            .filter(|text| !text.is_empty())
-            .collect::<Vec<_>>()
-            .join(" | ");
+            .map(|cell| cell.paragraphs.join(" ").trim().to_owned())
+            .collect();
+        if cells.iter().all(String::is_empty) {
+            continue;
+        }
+        let line = cells.join(" | ");
         if let Some(node) = paragraph_node(&line) {
             out.push(node);
         }
@@ -433,5 +443,111 @@ mod tests {
         );
         assert_eq!(derive_import_title(None, "docs/주간보고.DOCX"), "주간보고");
         assert_eq!(derive_import_title(None, "C:\\tmp\\안내문.hwp"), "안내문");
+    }
+
+    #[test]
+    fn fallback_paragraphs_preserve_empty_columns_and_skip_blank_rows() {
+        let make_row = |values: &[&str]| DocTableRow {
+            cells: values
+                .iter()
+                .map(|val| DocTableCell {
+                    header: false,
+                    colspan: 1,
+                    rowspan: 1,
+                    paragraphs: if val.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![(*val).to_owned()]
+                    },
+                })
+                .collect(),
+        };
+        let mut header: Vec<String> = (0..22).map(|i| format!("H{i}")).collect();
+        let header_refs: Vec<&str> = header.iter_mut().map(|s| s.as_str()).collect();
+        let mut sparse = vec![""; 22];
+        sparse[0] = "0";
+        sparse[2] = "2";
+        sparse[3] = "3";
+        let blank = vec![""; 22];
+
+        let doc = ExtractedDocument {
+            format: DocumentFormat::Docx,
+            blocks: vec![DocBlock::Table(DocTableData {
+                rows: vec![make_row(&header_refs), make_row(&sparse), make_row(&blank)],
+            })],
+        };
+        let body = document_to_body(&doc)
+            .expect("degrades cleanly")
+            .expect("non-empty");
+        let content = body.document()["content"].as_array().expect("content");
+        // Blank row is omitted while empty cells inside a non-blank row keep separators.
+        assert_eq!(content.len(), 2);
+        let row1_text = content[1]["content"][0]["text"].as_str().expect("row text");
+        assert!(
+            row1_text.starts_with("0 |  | 2 | 3"),
+            "expected preserved empty column slot, got: {row1_text}"
+        );
+    }
+
+    #[test]
+    fn converts_hwp_trailing_rowspan_rows_and_literal_script_text() {
+        let doc = ExtractedDocument {
+            format: DocumentFormat::Hwp,
+            blocks: vec![
+                DocBlock::Paragraph("<script>alert(1)</script>".to_owned()),
+                DocBlock::Table(DocTableData {
+                    rows: vec![
+                        DocTableRow {
+                            cells: vec![
+                                DocTableCell {
+                                    header: false,
+                                    colspan: 1,
+                                    rowspan: 3,
+                                    paragraphs: vec!["병합".to_owned()],
+                                },
+                                DocTableCell {
+                                    header: false,
+                                    colspan: 1,
+                                    rowspan: 1,
+                                    paragraphs: vec!["1행".to_owned()],
+                                },
+                            ],
+                        },
+                        DocTableRow {
+                            cells: vec![DocTableCell {
+                                header: false,
+                                colspan: 1,
+                                rowspan: 2,
+                                paragraphs: vec!["2-3행".to_owned()],
+                            }],
+                        },
+                        // Row 2 is fully covered by rowspans from rows 0 and 1.
+                        DocTableRow { cells: Vec::new() },
+                    ],
+                }),
+            ],
+        };
+
+        let body = document_to_body(&doc)
+            .expect("valid body")
+            .expect("non-empty body");
+        let content = body.document()["content"].as_array().expect("content");
+        assert_eq!(content[0]["content"][0]["type"], "text");
+        assert_eq!(
+            content[0]["content"][0]["text"],
+            "<script>alert(1)</script>"
+        );
+        assert!(content[0]["content"][0].get("marks").is_none());
+
+        let table = &content[1];
+        assert_eq!(table["type"], "table");
+        let rows = table["content"].as_array().expect("rows");
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["content"][0]["attrs"]["rowspan"], 3);
+        assert_eq!(rows[1]["content"][0]["attrs"]["rowspan"], 2);
+        assert!(rows[2].get("content").is_none());
+        let grid = TableGrid::of(table).expect("valid grid");
+        assert!(grid.is_filled());
+        assert_eq!(grid.width(), 2);
     }
 }

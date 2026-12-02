@@ -1,5 +1,7 @@
 //! Successful operations on real objects, with destructive cases after their reads.
 
+use fvoci_server::file_text::fixtures::build_simple_docx;
+use reqwest::multipart::{Form, Part};
 use serde_json::json;
 
 use super::{Case, files};
@@ -416,6 +418,15 @@ async fn pages(case: &mut Case, wiki: &str) {
         .await
         .value();
     let below = case.remember(&below, "id");
+    let doc_bytes = build_simple_docx(&[&format!("secret {} imported doc", case.label)]);
+    let import_request = case.request("importPage", at).multipart(
+        Form::new()
+            .part("file", Part::bytes(doc_bytes).file_name("note.docx"))
+            .text("title", format!("secret {} imported", case.label))
+            .text("parentId", page.clone()),
+    );
+    let imported = case.send("importPage", import_request).await.value();
+    let _ = case.remember(&imported, "id");
     case.present("getPageTree", at, &page).await;
     let of_page = &[("wikiId", wiki), ("pageId", page.as_str())];
     case.present("getPage", of_page, &page).await;

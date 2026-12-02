@@ -31,24 +31,20 @@
   let { open = $bindable(), wiki, initialParentId = '', onImported }: Props = $props();
 
   const uid = $props.id();
-  let file = $state.raw<File | undefined>(undefined);
-  let title = $state('');
-  let parentId = $state('');
-  let submitting = $state(false);
-  let errorText = $state<string | undefined>(undefined);
+  // Pure per-open-session token: a new object on every open and `undefined` whenever
+  // `open` becomes `false` (including browser Back via `provideLazyCloseOnBack` or wiki
+  // switching). Writable `$derived` fields reset immediately on close/reopen even if
+  // `open` toggles before `Dialog.Content` finishes unmounting.
+  const session = $derived(open ? { parent: untrack(() => initialParentId) } : undefined);
+  let activeAttempt = $derived<symbol | undefined>(session ? undefined : undefined);
+  let file = $derived<File | undefined>(session ? undefined : undefined);
+  let title = $derived(session ? '' : '');
+  let parentId = $derived(session ? session.parent : '');
+  let errorText = $derived<string | undefined>(session ? undefined : undefined);
 
+  const submitting = $derived(activeAttempt !== undefined);
   const rows = $derived(pageRows(wiki.tree, () => true));
   const canSubmit = $derived(file !== undefined && !submitting);
-
-  function opened(): void {
-    untrack(() => {
-      file = undefined;
-      title = '';
-      parentId = initialParentId;
-      errorText = undefined;
-      submitting = false;
-    });
-  }
 
   function errorMessageOf(error: unknown): string {
     if (!isBackendError(error)) return m.wiki_import_error_generic();
@@ -62,6 +58,7 @@
     if (error.status === 400) {
       if (error.reason === 'page_too_deep') return m.wiki_import_error_too_deep();
       if (error.reason === 'too_many_pages') return m.wiki_import_error_too_many_pages();
+      if (error.refusalAt('/parentId')) return m.wiki_import_error_parent();
       if (error.refusalAt('/title')) return m.wiki_import_error_title();
     }
     return m.wiki_import_error_generic();
@@ -76,8 +73,10 @@
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const chosen = file;
-    if (!chosen || submitting) return;
-    submitting = true;
+    const currentSession = session;
+    if (!chosen || !currentSession || submitting) return;
+    const attempt = Symbol('import');
+    activeAttempt = attempt;
     errorText = undefined;
     const targetWiki = wiki;
     const trimmedTitle = title.trim();
@@ -89,27 +88,42 @@
           ...(chosenParent === '' ? {} : { parentId: chosenParent }),
         }),
       );
-      if (!created || wiki !== targetWiki) return;
+      if (
+        !created ||
+        activeAttempt !== attempt ||
+        session !== currentSession ||
+        !open ||
+        wiki !== targetWiki
+      ) {
+        return;
+      }
       open = false;
       onImported(created);
     } catch (error) {
-      if (wiki === targetWiki) errorText = errorMessageOf(error);
+      if (activeAttempt !== attempt || session !== currentSession || !open || wiki !== targetWiki) {
+        return;
+      }
+      if (isBackendError(error) && error.status === 400 && error.refusalAt('/parentId')) {
+        parentId = '';
+      }
+      errorText = errorMessageOf(error);
     } finally {
-      submitting = false;
+      if (activeAttempt === attempt) activeAttempt = undefined;
     }
   }
 </script>
 
-<Dialog.Root
-  bind:open
-  onOpenChange={(next: boolean) => {
-    if (!next && submitting) open = true;
-  }}
->
+<Dialog.Root bind:open>
   <Dialog.Content
     class="max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] overflow-y-auto"
     data-testid="import-document-dialog"
-    {@attach opened}
+    showCloseButton={!submitting}
+    onEscapeKeydown={(event: KeyboardEvent) => {
+      if (submitting) event.preventDefault();
+    }}
+    onInteractOutside={(event: Event) => {
+      if (submitting) event.preventDefault();
+    }}
   >
     <form class="grid min-h-0 gap-4" onsubmit={(event: SubmitEvent) => void submit(event)}>
       <Dialog.Header>
@@ -129,7 +143,7 @@
             class="block w-full cursor-pointer rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-accent disabled:cursor-not-allowed disabled:opacity-50 roomy:min-h-touch"
             onchange={onFileChange}
             {@attach (input: HTMLInputElement) => {
-              input.value = '';
+              if (session) input.value = '';
             }}
           />
         </div>

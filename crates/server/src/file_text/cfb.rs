@@ -49,6 +49,16 @@ pub(crate) struct DirectoryEntry {
     size: u32,
 }
 
+/// Error reported by [`Cfb::read_stream_strict`] distinguishing budget exhaustion from
+/// malformed/truncated compound file chains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CfbReadError {
+    /// Stream entry, FAT/MiniFAT chain, or backing bytes are malformed or truncated.
+    Corrupt,
+    /// Declared stream size exceeds the remaining extraction budget or sector ceiling.
+    BudgetExceeded,
+}
+
 /// Parsed structure of an OLE2 Compound File borrowed from its input byte slice.
 #[derive(Debug)]
 pub(crate) struct Cfb<'a> {
@@ -225,6 +235,46 @@ impl<'a> Cfb<'a> {
         };
         *budget = budget.saturating_sub(u64::try_from(data.len()).unwrap_or(0));
         Some(data)
+    }
+
+    /// Reads an entire stream strictly under `budget`, returning
+    /// [`CfbReadError::BudgetExceeded`] if `entry.size` exceeds `*budget` or the sector cap
+    /// and [`CfbReadError::Corrupt`] if the entry or chain is broken/truncated.
+    pub(crate) fn read_stream_strict(
+        &self,
+        entry_idx: usize,
+        budget: &mut u64,
+    ) -> Result<Vec<u8>, CfbReadError> {
+        let entry = self.entries.get(entry_idx).ok_or(CfbReadError::Corrupt)?;
+        if entry.entry_type != ENTRY_STREAM {
+            return Err(CfbReadError::Corrupt);
+        }
+        let size_u64 = u64::from(entry.size);
+        if size_u64 > *budget {
+            return Err(CfbReadError::BudgetExceeded);
+        }
+        let want = usize::try_from(size_u64).map_err(|_| CfbReadError::BudgetExceeded)?;
+        if want == 0 {
+            return Ok(Vec::new());
+        }
+        let data = if entry.size < MINI_STREAM_CUTOFF {
+            self.read_mini_stream(entry.start_sector, want)
+                .ok_or(CfbReadError::Corrupt)?
+        } else {
+            let needed_sectors = want.div_ceil(self.sector_size);
+            if needed_sectors > MAX_CFB_DATA_SECTORS {
+                return Err(CfbReadError::BudgetExceeded);
+            }
+            let sectors = follow_chain_prefix(&self.fat, entry.start_sector, needed_sectors)
+                .ok_or(CfbReadError::Corrupt)?;
+            if sectors.len().saturating_mul(self.sector_size) < want {
+                return Err(CfbReadError::Corrupt);
+            }
+            gather_sectors(self.bytes, &sectors, self.sector_size, want)
+                .ok_or(CfbReadError::Corrupt)?
+        };
+        *budget = budget.saturating_sub(u64::try_from(data.len()).unwrap_or(0));
+        Ok(data)
     }
 
     fn read_mini_stream(&self, start_mini_sector: u32, want: usize) -> Option<Vec<u8>> {

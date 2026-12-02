@@ -188,7 +188,7 @@ pub(crate) fn parse_xml_strict<R: Read, H: StructuredXmlHandler>(
                     flush_valid_utf8_prefix_strict(&mut text_buf, handler)?;
                 }
             }
-        } else if !saw_root && !byte.is_ascii_whitespace() {
+        } else if (!saw_root || stack.is_empty()) && !byte.is_ascii_whitespace() {
             return Err(XmlStrictError::Malformed);
         }
     }
@@ -347,6 +347,9 @@ fn handle_start_tag<R: Read, H: StructuredXmlHandler>(
         _ => read_attributes_strict(src, attrs)?,
     };
 
+    if *saw_root && stack.is_empty() {
+        return Err(XmlStrictError::Malformed);
+    }
     *saw_root = true;
     if kind == TagKind::Open {
         if stack.len() >= MAX_XML_DEPTH {

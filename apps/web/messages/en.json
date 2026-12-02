@@ -1804,6 +1804,7 @@
   "wiki_import_error_too_deep": "A page cannot be placed that deep in the wiki.",
   "wiki_import_error_too_many_pages": "This wiki has reached its page limit.",
   "wiki_import_error_title": "The page title is too long or contains invalid characters.",
+  "wiki_import_error_parent": "The chosen parent page is no longer available. Choose another location and try again.",
   "wiki_import_error_forbidden": "You do not have permission to create pages in this wiki.",
   "wiki_import_error_generic": "Could not import the document. Please try again.",
   "diary_untitled": "Diary",

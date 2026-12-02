@@ -543,3 +543,66 @@ async fn enforces_parent_boundary_multipart_validation_and_size_limit() {
     too_big.check_status(StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(too_big.error_reason(), "file_too_large");
 }
+
+#[tokio::test]
+async fn rejects_comment_bombs_row_floods_and_trailing_xml_with_422() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let wiki = create_wiki(&ts.client, ContainerVisibility::Private, "DoS Wiki").await;
+
+    let mut comment_bomb = String::with_capacity(34 * 1024 * 1024 + 256);
+    comment_bomb.push_str(
+        r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><!-- "#,
+    );
+    comment_bomb.push_str(&"a".repeat(34 * 1024 * 1024));
+    comment_bomb.push_str(" --><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>");
+    check_422(
+        &import_doc(
+            &ts.client,
+            &wiki.id,
+            "comment-bomb.docx",
+            build_docx(&comment_bomb, &[]),
+            None,
+            None,
+        )
+        .await,
+        "document_unreadable",
+    );
+
+    let row_flood = format!(
+        r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl>{}</w:tbl></w:body></w:document>"#,
+        "<w:tr></w:tr>".repeat(20_001)
+    );
+    check_422(
+        &import_doc(
+            &ts.client,
+            &wiki.id,
+            "row-flood.docx",
+            build_docx(&row_flood, &[]),
+            None,
+            None,
+        )
+        .await,
+        "document_unreadable",
+    );
+
+    let trailing = r#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>junk"#;
+    check_422(
+        &import_doc(
+            &ts.client,
+            &wiki.id,
+            "trailing.docx",
+            build_docx(trailing, &[]),
+            None,
+            None,
+        )
+        .await,
+        "document_unreadable",
+    );
+
+    let tree: Vec<PageNode> = ts
+        .client
+        .get(&format!("{TEST_WS}/wikis/{}/pages", wiki.id))
+        .await
+        .ok_json();
+    assert!(tree.is_empty(), "rejected imports must create zero pages");
+}

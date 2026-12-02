@@ -7,8 +7,8 @@ use zip::ZipArchive;
 
 use super::document::{
     DocBuilder, DocTableCell, DocTableData, DocTableRow, DocumentFormat, ExtractDocumentError,
-    ExtractedDocument, MAX_DOC_TABLE_CELLS, append_bounded, heading_level_from_style_name,
-    normalize_paragraph_text, outline_level_to_heading, zip_entry_is_encrypted,
+    ExtractedDocument, append_bounded, heading_level_from_style_name, normalize_paragraph_text,
+    outline_level_to_heading, zip_entry_is_encrypted,
 };
 use super::xml::{TagKind, TextMode};
 use super::xml_strict::{StructuredXmlHandler, XmlAttr, attr_value, parse_xml_strict};
@@ -17,6 +17,10 @@ use super::zip_docs::DOCX_MAIN;
 const DOCX_STYLES: &str = "word/styles.xml";
 const MAX_STYLES: usize = 2_048;
 const MAX_STYLE_INHERITANCE: usize = 16;
+/// Maximum logical column slots tracked for OOXML `<w:vMerge>` vertical merge resolution.
+/// Tables wider than `TABLE_MAX_COLUMNS` (20) degrade to paragraphs, so capping vMerge
+/// tracking well above 20 prevents `gridSpan` amplification while preserving merges.
+const MAX_VMERGE_COLS: usize = 256;
 
 /// Extracts a structured [`ExtractedDocument`] from a `.docx` ZIP archive.
 pub(crate) fn extract_docx_document(
@@ -90,37 +94,42 @@ struct StylesHandler {
 }
 
 impl StylesHandler {
-    fn resolve_heading_levels(&self) -> HashMap<String, u8> {
+    fn resolve_heading_levels(&self) -> HashMap<String, OutlineSpec> {
         let mut resolved = HashMap::new();
         for style_id in self.styles.keys() {
-            if let Some(level) = self.resolve_one(style_id) {
-                resolved.insert(style_id.clone(), level);
+            let spec = self.resolve_one(style_id);
+            if spec != OutlineSpec::Inherit {
+                resolved.insert(style_id.clone(), spec);
             }
         }
         resolved
     }
 
-    fn resolve_one(&self, style_id: &str) -> Option<u8> {
+    fn resolve_one(&self, style_id: &str) -> OutlineSpec {
         let mut cursor = Some(style_id);
         for _ in 0..MAX_STYLE_INHERITANCE {
-            let id = cursor?;
-            let entry = self.styles.get(id)?;
+            let Some(id) = cursor else {
+                return OutlineSpec::Inherit;
+            };
+            let Some(entry) = self.styles.get(id) else {
+                return OutlineSpec::Inherit;
+            };
             match entry.outline {
-                OutlineSpec::Heading(level) => return Some(level),
-                OutlineSpec::BodyText => return None,
+                OutlineSpec::Heading(level) => return OutlineSpec::Heading(level),
+                OutlineSpec::BodyText => return OutlineSpec::BodyText,
                 OutlineSpec::Inherit => {}
             }
             if let Some(name) = entry.name.as_deref()
                 && let Some(level) = heading_level_from_style_name(name)
             {
-                return Some(level);
+                return OutlineSpec::Heading(level);
             }
             if let Some(level) = heading_level_from_style_name(id) {
-                return Some(level);
+                return OutlineSpec::Heading(level);
             }
             cursor = entry.based_on.as_deref();
         }
-        None
+        OutlineSpec::Inherit
     }
 }
 
@@ -243,7 +252,7 @@ struct NestedRow {
 
 #[derive(Debug)]
 struct DocxBodyHandler {
-    styles: HashMap<String, u8>,
+    styles: HashMap<String, OutlineSpec>,
     builder: DocBuilder,
     in_body: bool,
     skip_depth: usize,
@@ -252,11 +261,10 @@ struct DocxBodyHandler {
     table_depth: usize,
     active_table: Option<RawTable>,
     nested_rows: Vec<NestedRow>,
-    total_raw_cells: usize,
 }
 
 impl DocxBodyHandler {
-    fn new(styles: HashMap<String, u8>) -> Self {
+    fn new(styles: HashMap<String, OutlineSpec>) -> Self {
         Self {
             styles,
             builder: DocBuilder::default(),
@@ -267,7 +275,6 @@ impl DocxBodyHandler {
             table_depth: 0,
             active_table: None,
             nested_rows: Vec::new(),
-            total_raw_cells: 0,
         }
     }
 
@@ -282,10 +289,11 @@ impl DocxBodyHandler {
             OutlineSpec::Inherit => {}
         }
         let style_id = para.style_id.as_deref()?;
-        self.styles
-            .get(style_id)
-            .copied()
-            .or_else(|| heading_level_from_style_name(style_id))
+        match self.styles.get(style_id).copied() {
+            Some(OutlineSpec::Heading(level)) => Some(level),
+            Some(OutlineSpec::BodyText) => None,
+            Some(OutlineSpec::Inherit) | None => heading_level_from_style_name(style_id),
+        }
     }
 
     fn handle_table_start(
@@ -307,12 +315,18 @@ impl DocxBodyHandler {
             return self.handle_top_table_start(name, attrs, kind);
         }
         if self.table_depth > 1 {
-            if is_word_tag(name, "tr") && kind == TagKind::Open {
-                self.nested_rows.push(NestedRow::default());
+            if is_word_tag(name, "tr") {
+                self.builder.charge_table_row()?;
+                if kind == TagKind::Open {
+                    self.nested_rows.push(NestedRow::default());
+                }
                 return Ok(true);
             }
-            if is_word_tag(name, "tc") && kind == TagKind::Open {
-                if let Some(row) = self.nested_rows.last_mut() {
+            if is_word_tag(name, "tc") {
+                self.builder.charge_table_cell()?;
+                if kind == TagKind::Open
+                    && let Some(row) = self.nested_rows.last_mut()
+                {
                     row.current_cell.clear();
                 }
                 return Ok(true);
@@ -327,13 +341,30 @@ impl DocxBodyHandler {
         attrs: &[XmlAttr],
         kind: TagKind,
     ) -> Result<bool, ExtractDocumentError> {
+        if self.active_table.is_none() {
+            return Ok(false);
+        }
+        if is_word_tag(name, "tr") {
+            self.builder.charge_table_row()?;
+            if kind == TagKind::Open
+                && let Some(table) = self.active_table.as_mut()
+            {
+                table.active_row = Some(RawRow::default());
+            }
+            return Ok(true);
+        }
+        if is_word_tag(name, "tc") {
+            self.builder.charge_table_cell()?;
+            if kind == TagKind::Open
+                && let Some(table) = self.active_table.as_mut()
+            {
+                table.active_cell = Some(RawCell::default());
+            }
+            return Ok(true);
+        }
         let Some(table) = self.active_table.as_mut() else {
             return Ok(false);
         };
-        if is_word_tag(name, "tr") && kind == TagKind::Open {
-            table.active_row = Some(RawRow::default());
-            return Ok(true);
-        }
         if is_word_tag(name, "trPr") && kind == TagKind::Open {
             if let Some(row) = table.active_row.as_mut() {
                 row.in_tr_pr = true;
@@ -348,14 +379,6 @@ impl DocxBodyHandler {
             {
                 row.header = true;
             }
-            return Ok(true);
-        }
-        if is_word_tag(name, "tc") && kind == TagKind::Open {
-            self.total_raw_cells = self.total_raw_cells.saturating_add(1);
-            if self.total_raw_cells > MAX_DOC_TABLE_CELLS {
-                return Err(ExtractDocumentError::LimitsExceeded);
-            }
-            table.active_cell = Some(RawCell::default());
             return Ok(true);
         }
         if is_word_tag(name, "tcPr") && kind == TagKind::Open {
@@ -390,13 +413,20 @@ impl DocxBodyHandler {
 
     fn flush_paragraph(&mut self, para: &ActivePara) -> Result<(), ExtractDocumentError> {
         if self.table_depth == 1 {
-            if let Some(cell) = self
-                .active_table
-                .as_mut()
-                .and_then(|table| table.active_cell.as_mut())
+            let text = normalize_paragraph_text(&para.text);
+            if !text.is_empty()
+                && self
+                    .active_table
+                    .as_ref()
+                    .and_then(|table| table.active_cell.as_ref())
+                    .is_some()
             {
-                let text = normalize_paragraph_text(&para.text);
-                if !text.is_empty() {
+                self.builder.charge_table_paragraph(text.len())?;
+                if let Some(cell) = self
+                    .active_table
+                    .as_mut()
+                    .and_then(|table| table.active_cell.as_mut())
+                {
                     cell.paragraphs.push(text);
                 }
             }
@@ -404,13 +434,14 @@ impl DocxBodyHandler {
         }
         if self.table_depth > 1 {
             let text = normalize_paragraph_text(&para.text);
-            if !text.is_empty()
-                && let Some(row) = self.nested_rows.last_mut()
-            {
-                if !row.current_cell.is_empty() {
-                    append_bounded(&mut row.current_cell, " ")?;
+            if !text.is_empty() && !self.nested_rows.is_empty() {
+                self.builder.charge_text_bytes(text.len())?;
+                if let Some(row) = self.nested_rows.last_mut() {
+                    if !row.current_cell.is_empty() {
+                        append_bounded(&mut row.current_cell, " ")?;
+                    }
+                    append_bounded(&mut row.current_cell, &text)?;
                 }
-                append_bounded(&mut row.current_cell, &text)?;
             }
             return Ok(());
         }
@@ -587,12 +618,20 @@ impl DocxBodyHandler {
                     .collect::<Vec<_>>()
                     .join(" | ");
                 if !line.is_empty()
-                    && let Some(outer_cell) = self
+                    && self
+                        .active_table
+                        .as_ref()
+                        .and_then(|table| table.active_cell.as_ref())
+                        .is_some()
+                {
+                    self.builder.charge_table_paragraph(0)?;
+                    if let Some(outer_cell) = self
                         .active_table
                         .as_mut()
                         .and_then(|table| table.active_cell.as_mut())
-                {
-                    outer_cell.paragraphs.push(line);
+                    {
+                        outer_cell.paragraphs.push(line);
+                    }
                 }
             }
         }
@@ -614,11 +653,12 @@ fn resolve_docx_table(raw: RawTable) -> DocTableData {
 
         for raw_cell in raw_row.cells {
             let colspan = usize::from(raw_cell.colspan.max(1));
-            if active_vmerge.len() < col.saturating_add(colspan) {
-                active_vmerge.resize(col.saturating_add(colspan), None);
+            let track_end = col.saturating_add(colspan).min(MAX_VMERGE_COLS);
+            if active_vmerge.len() < track_end {
+                active_vmerge.resize(track_end, None);
             }
             if raw_cell.vmerge == VMerge::Continue
-                && let Some((orig_row, orig_col)) = active_vmerge[col]
+                && let Some(&(orig_row, orig_col)) = active_vmerge.get(col).and_then(Option::as_ref)
             {
                 if incremented.insert((orig_row, orig_col))
                     && let Some(origin) = rows
@@ -643,8 +683,8 @@ fn resolve_docx_table(raw: RawTable) -> DocTableData {
             } else {
                 None
             };
-            for slot in &mut active_vmerge[col..col + colspan] {
-                *slot = marker;
+            if col < track_end {
+                active_vmerge[col..track_end].fill(marker);
             }
             col = col.saturating_add(colspan);
         }

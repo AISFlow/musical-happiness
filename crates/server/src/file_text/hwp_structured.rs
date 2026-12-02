@@ -5,11 +5,11 @@ use std::io::Read;
 
 use flate2::read::DeflateDecoder;
 
-use super::cfb::{Cfb, read_u16_le, read_u32_le};
+use super::cfb::{Cfb, CfbReadError, read_u16_le, read_u32_le};
 use super::document::{
     DocBuilder, DocTableCell, DocTableData, DocTableRow, DocumentFormat, ExtractDocumentError,
-    ExtractedDocument, MAX_DOC_TABLE_CELLS, append_bounded, heading_level_from_style_name,
-    normalize_paragraph_text, outline_level_to_heading,
+    ExtractedDocument, append_bounded, heading_level_from_style_name, normalize_paragraph_text,
+    outline_level_to_heading,
 };
 use super::hwp::{
     BLOCKED_FLAGS, EXTENDED_RECORD_SIZE, FILE_HEADER_MIN_LEN, FLAG_COMPRESSED, HWP_SIGNATURE,
@@ -36,6 +36,13 @@ const MAX_DOC_INFO_ENTRIES: usize = 4_096;
 /// Row-index ceiling below which sparse empty covered rows are preserved explicitly.
 const PRESERVE_SPARSE_ROW_LIMIT: u16 = 200;
 
+fn map_cfb_error(error: CfbReadError) -> ExtractDocumentError {
+    match error {
+        CfbReadError::Corrupt => ExtractDocumentError::Corrupt,
+        CfbReadError::BudgetExceeded => ExtractDocumentError::LimitsExceeded,
+    }
+}
+
 /// Detects and extracts a structured [`ExtractedDocument`] from an HWP 5.0 compound file.
 ///
 /// Returns `None` if `cfb` is not an HWP 5.0 file (no `FileHeader` with the HWP
@@ -45,8 +52,9 @@ pub(crate) fn extract_hwp_document(
     budget: &mut u64,
 ) -> Option<Result<ExtractedDocument, ExtractDocumentError>> {
     let header_idx = cfb.root_stream("FileHeader")?;
-    let Some(header) = cfb.read_stream(header_idx, budget) else {
-        return Some(Err(ExtractDocumentError::Corrupt));
+    let header = match cfb.read_stream_strict(header_idx, budget) {
+        Ok(bytes) => bytes,
+        Err(error) => return Some(Err(map_cfb_error(error))),
     };
     if header.len() < FILE_HEADER_MIN_LEN
         || header.get(..HWP_SIGNATURE.len()) != Some(HWP_SIGNATURE)
@@ -95,31 +103,20 @@ fn extract_identified_hwp(
     }
 
     let mut builder = DocBuilder::default();
-    let mut total_cells = 0_usize;
     for section_idx in sections {
         let raw = cfb
-            .read_stream(section_idx, budget)
-            .ok_or(ExtractDocumentError::Corrupt)?;
+            .read_stream_strict(section_idx, budget)
+            .map_err(map_cfb_error)?;
         match compression {
             StreamCompression::Deflate => {
                 let mut decoder = DeflateDecoder::new(raw.as_slice());
-                parse_section_structured(
-                    &mut decoder,
-                    &doc_info,
-                    budget,
-                    &mut builder,
-                    &mut total_cells,
-                )?;
+                parse_section_structured(&mut decoder, &doc_info, budget, &mut builder)?;
             }
             StreamCompression::Plain => {
+                // `read_stream_strict` already deducted `raw.len()` from the shared budget.
+                let mut stream_budget = u64::try_from(raw.len()).unwrap_or(u64::MAX);
                 let mut cursor = raw.as_slice();
-                parse_section_structured(
-                    &mut cursor,
-                    &doc_info,
-                    budget,
-                    &mut builder,
-                    &mut total_cells,
-                )?;
+                parse_section_structured(&mut cursor, &doc_info, &mut stream_budget, &mut builder)?;
             }
         }
     }
@@ -152,8 +149,8 @@ fn parse_doc_info(
         return Ok(DocInfoStyles::default());
     };
     let raw = cfb
-        .read_stream(doc_info_idx, budget)
-        .ok_or(ExtractDocumentError::Corrupt)?;
+        .read_stream_strict(doc_info_idx, budget)
+        .map_err(map_cfb_error)?;
     let mut info = DocInfoStyles::default();
     match compression {
         StreamCompression::Deflate => {
@@ -161,8 +158,10 @@ fn parse_doc_info(
             scan_doc_info_records(&mut decoder, budget, &mut info)?;
         }
         StreamCompression::Plain => {
+            // `read_stream_strict` already deducted `raw.len()` from the shared budget.
+            let mut stream_budget = u64::try_from(raw.len()).unwrap_or(u64::MAX);
             let mut cursor = raw.as_slice();
-            scan_doc_info_records(&mut cursor, budget, &mut info)?;
+            scan_doc_info_records(&mut cursor, &mut stream_budget, &mut info)?;
         }
     }
     Ok(info)
@@ -240,6 +239,7 @@ struct HwpTableState {
     ctrl_level: u32,
     saw_table_record: bool,
     header_mode: TableHeaderMode,
+    declared_rows: Option<u16>,
     cells: Vec<HwpCell>,
     active_cell: Option<HwpCell>,
 }
@@ -250,6 +250,7 @@ impl HwpTableState {
             ctrl_level,
             saw_table_record: false,
             header_mode: TableHeaderMode::None,
+            declared_rows: None,
             cells: Vec::new(),
             active_cell: None,
         }
@@ -265,22 +266,16 @@ impl HwpTableState {
 struct SectionState<'a> {
     doc_info: &'a DocInfoStyles,
     builder: &'a mut DocBuilder,
-    total_cells: &'a mut usize,
     skip_above_level: Option<u32>,
     pending_heading: Option<u8>,
     table_stack: Vec<HwpTableState>,
 }
 
 impl<'a> SectionState<'a> {
-    fn new(
-        doc_info: &'a DocInfoStyles,
-        builder: &'a mut DocBuilder,
-        total_cells: &'a mut usize,
-    ) -> Self {
+    fn new(doc_info: &'a DocInfoStyles, builder: &'a mut DocBuilder) -> Self {
         Self {
             doc_info,
             builder,
-            total_cells,
             skip_above_level: None,
             pending_heading: None,
             table_stack: Vec::new(),
@@ -309,11 +304,13 @@ impl<'a> SectionState<'a> {
 
     fn emit_closed_table(&mut self, mut table: HwpTableState) -> Result<(), ExtractDocumentError> {
         table.finish_active_cell();
-        let data = build_hwp_table_data(table.cells, table.header_mode);
-        if let Some(parent_cell) = self
+        let data = build_hwp_table_data(table.cells, table.header_mode, table.declared_rows);
+        self.builder.charge_table_rows(data.rows.len())?;
+        if self
             .table_stack
-            .last_mut()
-            .and_then(|parent| parent.active_cell.as_mut())
+            .last()
+            .and_then(|parent| parent.active_cell.as_ref())
+            .is_some()
         {
             for row in data.rows {
                 let line = row
@@ -324,12 +321,46 @@ impl<'a> SectionState<'a> {
                     .collect::<Vec<_>>()
                     .join(" | ");
                 if !line.is_empty() {
-                    parent_cell.paragraphs.push(line);
+                    self.builder.charge_table_paragraph(0)?;
+                    if let Some(parent_cell) = self
+                        .table_stack
+                        .last_mut()
+                        .and_then(|parent| parent.active_cell.as_mut())
+                    {
+                        parent_cell.paragraphs.push(line);
+                    }
                 }
             }
             return Ok(());
         }
         self.builder.push_table(data)
+    }
+
+    fn handle_list_header(
+        &mut self,
+        level: u32,
+        payload: &[u8],
+    ) -> Result<(), ExtractDocumentError> {
+        let matches_cell = self.table_stack.last().is_some_and(|table| {
+            table.saw_table_record
+                && level == table.ctrl_level.saturating_add(1)
+                && payload.len() >= 16
+        });
+        if !matches_cell {
+            return Ok(());
+        }
+        self.builder.charge_table_cell()?;
+        if let Some(table) = self.table_stack.last_mut() {
+            table.finish_active_cell();
+            table.active_cell = Some(HwpCell {
+                col_addr: read_u16_le(payload, 8).unwrap_or(0),
+                row_addr: read_u16_le(payload, 10).unwrap_or(0),
+                colspan: read_u16_le(payload, 12).unwrap_or(1).clamp(1, 1000),
+                rowspan: read_u16_le(payload, 14).unwrap_or(1).clamp(1, 1000),
+                paragraphs: Vec::new(),
+            });
+        }
+        Ok(())
     }
 
     fn handle_record(
@@ -359,14 +390,22 @@ impl<'a> SectionState<'a> {
             HWPTAG_PARA_TEXT => {
                 let raw_text = decode_hwp_para_text_structured(payload)?;
                 let heading = self.pending_heading.take();
-                if let Some(cell) = self
+                if self
                     .table_stack
-                    .last_mut()
-                    .and_then(|table| table.active_cell.as_mut())
+                    .last()
+                    .and_then(|table| table.active_cell.as_ref())
+                    .is_some()
                 {
                     let normalized = normalize_paragraph_text(&raw_text);
                     if !normalized.is_empty() {
-                        cell.paragraphs.push(normalized);
+                        self.builder.charge_table_paragraph(normalized.len())?;
+                        if let Some(cell) = self
+                            .table_stack
+                            .last_mut()
+                            .and_then(|table| table.active_cell.as_mut())
+                        {
+                            cell.paragraphs.push(normalized);
+                        }
                     }
                 } else if let Some(lvl) = heading {
                     self.builder.push_heading(lvl, &raw_text)?;
@@ -389,6 +428,7 @@ impl<'a> SectionState<'a> {
                     && level == table.ctrl_level.saturating_add(1)
                 {
                     table.saw_table_record = true;
+                    table.declared_rows = read_u16_le(payload, 4);
                     if let Some(props) = read_u32_le(payload, 0) {
                         // Bit 2 of table properties indicates "repeat title row" in HWP 5.0.
                         table.header_mode = if (props & (1 << 2)) != 0 {
@@ -399,30 +439,7 @@ impl<'a> SectionState<'a> {
                     }
                 }
             }
-            HWPTAG_LIST_HEADER => {
-                if let Some(table) = self.table_stack.last_mut()
-                    && table.saw_table_record
-                    && level == table.ctrl_level.saturating_add(1)
-                    && payload.len() >= 16
-                {
-                    table.finish_active_cell();
-                    *self.total_cells = self.total_cells.saturating_add(1);
-                    if *self.total_cells > MAX_DOC_TABLE_CELLS {
-                        return Err(ExtractDocumentError::LimitsExceeded);
-                    }
-                    let col_addr = read_u16_le(payload, 8).unwrap_or(0);
-                    let row_addr = read_u16_le(payload, 10).unwrap_or(0);
-                    let colspan = read_u16_le(payload, 12).unwrap_or(1).clamp(1, 1000);
-                    let rowspan = read_u16_le(payload, 14).unwrap_or(1).clamp(1, 1000);
-                    table.active_cell = Some(HwpCell {
-                        row_addr,
-                        col_addr,
-                        colspan,
-                        rowspan,
-                        paragraphs: Vec::new(),
-                    });
-                }
-            }
+            HWPTAG_LIST_HEADER => self.handle_list_header(level, payload)?,
             _ => {}
         }
         Ok(())
@@ -434,9 +451,8 @@ fn parse_section_structured<R: Read>(
     doc_info: &DocInfoStyles,
     budget: &mut u64,
     builder: &mut DocBuilder,
-    total_cells: &mut usize,
 ) -> Result<(), ExtractDocumentError> {
-    let mut state = SectionState::new(doc_info, builder, total_cells);
+    let mut state = SectionState::new(doc_info, builder);
     let mut payload = Vec::new();
     let mut records = 0_usize;
 
@@ -459,12 +475,31 @@ fn parse_section_structured<R: Read>(
     state.close_all_tables()
 }
 
-fn build_hwp_table_data(mut cells: Vec<HwpCell>, header_mode: TableHeaderMode) -> DocTableData {
+fn build_hwp_table_data(
+    mut cells: Vec<HwpCell>,
+    header_mode: TableHeaderMode,
+    declared_rows: Option<u16>,
+) -> DocTableData {
     if cells.is_empty() {
         return DocTableData::default();
     }
     cells.sort_by_key(|cell| (cell.row_addr, cell.col_addr));
-    let max_row = cells.iter().map(|cell| cell.row_addr).max().unwrap_or(0);
+    let max_row_addr = cells.iter().map(|cell| cell.row_addr).max().unwrap_or(0);
+    let max_span_end = cells
+        .iter()
+        .map(|cell| {
+            cell.row_addr
+                .saturating_add(cell.rowspan.max(1))
+                .saturating_sub(1)
+        })
+        .max()
+        .unwrap_or(0);
+    let declared_last = declared_rows.and_then(|count| count.checked_sub(1));
+    let bounded_span_end = match declared_last {
+        Some(last) => max_span_end.min(last.max(max_row_addr)),
+        None => max_span_end,
+    };
+    let effective_end = max_row_addr.max(bounded_span_end);
 
     let mut by_row: BTreeMap<u16, Vec<DocTableCell>> = BTreeMap::new();
     for cell in cells {
@@ -477,8 +512,8 @@ fn build_hwp_table_data(mut cells: Vec<HwpCell>, header_mode: TableHeaderMode) -
         });
     }
 
-    let rows = if max_row <= PRESERVE_SPARSE_ROW_LIMIT {
-        (0..=max_row)
+    let rows = if effective_end < PRESERVE_SPARSE_ROW_LIMIT {
+        (0..=effective_end)
             .map(|row_idx| DocTableRow {
                 cells: by_row.remove(&row_idx).unwrap_or_default(),
             })

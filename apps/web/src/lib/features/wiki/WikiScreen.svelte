@@ -173,8 +173,9 @@
   /** The page "Move…" asks a place for. */
   let moving = $state<string | undefined>(undefined);
   let movingOpen = $state(false);
-  /** Document-file import dialog state. */
-  let importOpen = $state(false);
+  /** Document-file import dialog state: closed automatically when switching wikis. */
+  const importClosed = (_wikiId: string): boolean => false;
+  let importOpen = $derived(importClosed(wiki.wikiId));
   let importParentId = $state('');
 
   function openImportDialog(parentId = ''): void {
