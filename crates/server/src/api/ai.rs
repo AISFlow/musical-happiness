@@ -1,5 +1,5 @@
 //! The AI assistant of a workspace: whether its members may use it, and what it
-//! suggests about a card or a wiki page.
+//! suggests about a card, a wiki page, or a course unit (including self-check `quiz`).
 //!
 //! Both routes take a session alone, and enter the workspace through the wall of the
 //! shared containers ([`InShared`]): a diary is not there to them, nor an entry of one,

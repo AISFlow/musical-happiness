@@ -11,14 +11,15 @@
 //!   workspaces, and cross-paired identifiers.
 //! - Strict cross-container and cross-organization attachment isolation.
 
+use fvoci_collab::testing::Editor;
 use fvoci_model::{
     AI_MAX_ATTACHMENTS_BYTES, AiAssistResult, Block, BlockType, Body, Container,
-    ContainerVisibility, FileRecord, Workspace, new_id,
+    ContainerVisibility, FileRecord, Session, Workspace, new_id,
 };
 use fvoci_server::file_text::fixtures::{build_simple_docx, build_simple_hwp, build_simple_hwpx};
 use fvoci_store::testing::db_type_of_the_tests;
 use fvoci_store::{ApiKeyChange, DbType, OrgAiChange};
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::ai::{Place, server_with, set};
@@ -747,6 +748,168 @@ async fn cross_container_and_cross_org_attachments_never_mix_into_ai_context() {
         .check_not_found();
     }
     assert_eq!(fake.count(), 1);
+
+    ts.stop().await.expect("server stops");
+    fake.stop();
+}
+
+#[tokio::test]
+async fn collaborative_attachment_removal_flushes_before_ai_context_read() {
+    let fake = FakeAnthropic::start().await;
+    let (ts, org_id) = server_with(fake.settings()).await;
+    let admin = &ts.client;
+    set(admin, &org_id, &json!({"enabled": true})).await;
+
+    let board: Value = admin
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({"title": "협업 보드", "visibility": "private"}),
+        )
+        .await
+        .created_json();
+    let board_id = id_of(&board);
+    let docx = build_simple_docx(&["협업삭제기밀문서"]);
+    let docx_id = upload_ok(
+        admin,
+        ROOT_WORKSPACE_ID,
+        &board_id,
+        "제거될첨부.docx",
+        &docx,
+    )
+    .await;
+    let card: Value = admin
+        .post(
+            &format!("{ROOT_WS}/boards/{board_id}/cards"),
+            &json!({
+                "title": "협업 카드",
+                "body": body_with_files("초기 본문", &[&docx_id]),
+            }),
+        )
+        .await
+        .created_json();
+    let card_id = id_of(&card);
+
+    let payload = json!({
+        "containerId": board_id,
+        "blockId": card_id,
+        "action": "summarize",
+        "includeAttachments": true,
+    });
+    let _: AiAssistResult = assist_payload(admin, ROOT_WS, &payload).await.ok_json();
+    let before = last_user_prompt(&fake);
+    assert!(before.contains("협업삭제기밀문서"), "{before}");
+    assert!(before.contains("[제거될첨부.docx]"), "{before}");
+
+    // Remove the body file node via a collaborative Yjs update without waiting for WRITE_QUIET.
+    let user_id = admin.me().await.id;
+    let entered = ts
+        .app
+        .enter_workspace(
+            &Session {
+                user_id: user_id.clone(),
+                ..Session::default()
+            },
+            ROOT_WORKSPACE_ID,
+        )
+        .await
+        .expect("membership read")
+        .expect("member");
+    let collab = entered.app.collab();
+    let loaded = collab.open(&entered.app, &card_id).await.expect("opened");
+    let editor = Editor::join(101, &loaded.state);
+    let removal = editor.delete_last();
+    let edited = editor.append_paragraph("방금 협업으로 수정한 본문");
+    collab
+        .take(&entered.app, &card_id, loaded.epoch, &user_id, &removal)
+        .await
+        .expect("removal taken");
+    collab
+        .take(&entered.app, &card_id, loaded.epoch, &user_id, &edited)
+        .await
+        .expect("edit taken");
+
+    let _: AiAssistResult = assist_payload(admin, ROOT_WS, &payload).await.ok_json();
+    let after = last_user_prompt(&fake);
+    assert!(after.contains("방금 협업으로 수정한 본문"), "{after}");
+    assert!(!after.contains("협업삭제기밀문서"), "{after}");
+    assert!(!after.contains("제거될첨부.docx"), "{after}");
+
+    ts.stop().await.expect("server stops");
+    fake.stop();
+}
+
+#[tokio::test]
+async fn personal_space_course_unit_quiz_with_hwpx_is_refused_as_ai_disabled() {
+    let fake = FakeAnthropic::start().await;
+    let (ts, _org_id) = server_with(fake.settings()).await;
+    let client = &ts.client;
+
+    let own = crate::own_space::own_workspace(client).await;
+    let own_ws = format!("/w/{}", own.id);
+    let course: Value = client
+        .post(
+            &format!("{own_ws}/courses"),
+            &json!({"title": "개인 강좌", "visibility": "private"}),
+        )
+        .await
+        .created_json();
+    let course_id = id_of(&course);
+    let hwpx = build_simple_hwpx(&["개인공간단원기밀HWPX"]);
+    let hwpx_id = upload_ok(client, &own.id, &course_id, "개인강의안.hwpx", &hwpx).await;
+    let unit: Value = client
+        .post(
+            &format!("{own_ws}/courses/{course_id}/units"),
+            &json!({"kind": "unit", "parentId": "", "title": "개인 단원"}),
+        )
+        .await
+        .created_json();
+    let unit_id = id_of(&unit);
+    client
+        .patch(
+            &format!("{own_ws}/courses/{course_id}/units/{unit_id}"),
+            &json!({
+                "readAt": unit["updatedAt"],
+                "body": body_with_files("개인 단원 본문", &[&hwpx_id]),
+            }),
+        )
+        .await
+        .check_ok();
+
+    let actor_id = client.me().await.id;
+    ts.app
+        .store()
+        .for_org(&own.org_id)
+        .expect("personal org store")
+        .put_org_ai_settings(
+            &OrgAiChange {
+                enabled: true,
+                model: String::new(),
+                api_key: ApiKeyChange::Keep,
+            },
+            &actor_id,
+        )
+        .await
+        .expect("personal org AI enabled in store");
+
+    let payload = json!({
+        "containerId": course_id,
+        "blockId": unit_id,
+        "action": "quiz",
+        "includeAttachments": true,
+    });
+    let json_res = assist_payload(client, &own_ws, &payload).await;
+    json_res.check_status(StatusCode::FORBIDDEN);
+    assert_eq!(json_res.error_reason(), "ai_disabled");
+
+    let sse_res = assist_stream_payload(client, &own_ws, &payload).await;
+    sse_res.check_status(StatusCode::FORBIDDEN);
+    assert_eq!(sse_res.error_reason(), "ai_disabled");
+
+    assert_eq!(
+        fake.count(),
+        0,
+        "personal space unit quiz must never contact external AI"
+    );
 
     ts.stop().await.expect("server stops");
     fake.stop();

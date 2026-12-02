@@ -18,13 +18,27 @@ use crate::error::StoreError;
 
 /// Display name and bounded extracted text of a file currently attached to a block
 /// (`file_refs.in_block = true`), ordered deterministically by `(created_at, id)`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BlockAttachmentText {
     /// Original display filename (`files.original_name`).
     pub original_name: String,
-    /// Trimmed extracted searchable text (`files.search_text`), bounded in SQL to the
-    /// requested cumulative UTF-8 byte budget.
+    /// Trimmed extracted searchable text (`files.search_text`), sliced in SQL at a byte
+    /// ceiling and decoded up to the last valid UTF-8 character boundary.
     pub search_text: String,
+    /// True when the SQL cumulative byte budget truncated this attachment or omitted
+    /// later non-empty attachments.
+    pub truncated: bool,
+}
+
+impl std::fmt::Debug for BlockAttachmentText {
+    /// Logs only byte lengths and truncation state, never raw filenames or text.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BlockAttachmentText")
+            .field("name_bytes", &self.original_name.len())
+            .field("text_bytes", &self.search_text.len())
+            .field("truncated", &self.truncated)
+            .finish()
+    }
 }
 
 pub(crate) const FILE_COLUMNS: &str = "id, container_id, name, original_name, extension, size, path, created_at, version, created_by, updated_at, search_text";
@@ -427,27 +441,31 @@ fn build_block_attachments_sql(
             "",
             "trim(f.search_text, char(9, 10, 13, 32))",
             "length(CAST(trim(f.search_text, char(9, 10, 13, 32)) AS BLOB))",
-            "substr(trimmed_text, 1, ",
+            "substr(CAST(trimmed_text AS BLOB), 1, ",
             " - prior_bytes)",
         ),
         Dialect::Postgres => (
             ", r.org_id",
             r"btrim(f.search_text, E' \t\r\n')",
             r"octet_length(btrim(f.search_text, E' \t\r\n'))",
-            "substr(trimmed_text, 1, CAST(",
+            "substring(convert_to(trimmed_text, 'UTF8') FROM 1 FOR CAST(",
             " - prior_bytes AS INTEGER))",
         ),
     };
     let mut sql = scope.sql(["SELECT original_name, ", take_expr]);
     sql.bind(budget_i64)
+        .push([take_tail, ", (total_bytes > "])
+        .bind(budget_i64)
         .push([
-            take_tail,
-            " FROM (SELECT f.id, f.original_name, ",
+            ") AS truncated FROM (SELECT f.id, f.original_name, ",
             trim_expr,
             " AS trimmed_text, f.created_at, COALESCE(SUM(",
             byte_len_expr,
             ") OVER (ORDER BY f.created_at, f.id \
-             ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prior_bytes \
+             ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prior_bytes, \
+             SUM(",
+            byte_len_expr,
+            ") OVER () AS total_bytes \
              FROM (SELECT r.container_id, r.name",
             org_col,
             " FROM file_refs AS r \
@@ -461,7 +479,8 @@ fn build_block_attachments_sql(
         .push_bind(" WHERE r.in_block = ", true)
         .push_bind(" AND r.block_id = ", Id(block_id))
         .push_bind(" AND r.container_id = ", Id(container_id))
-        .push_bind(" AND w.org_id = ", org.clone());
+        .push_bind(" AND w.org_id = ", org.clone())
+        .push(" AND w.deleted_at IS NULL");
     container_kinds::push_kinds(&mut sql, "c.kind", kinds);
     sql.push([
         " UNION SELECT r.container_id, r.name",
@@ -480,7 +499,8 @@ fn build_block_attachments_sql(
     .push_bind(" AND r.in_block = ", true)
     .push_bind(" AND att.parent_id = ", Id(block_id))
     .push_bind(" AND att.container_id = ", Id(container_id))
-    .push_bind(" AND w.org_id = ", org.clone());
+    .push_bind(" AND w.org_id = ", org.clone())
+    .push(" AND w.deleted_at IS NULL");
     container_kinds::push_kinds(&mut sql, "c.kind", kinds);
     sql.push(") AS a JOIN files AS f ON f.container_id = a.container_id AND f.name = a.name")
         .push(&scope.same_organization(&[("f", "a")]))
@@ -495,11 +515,26 @@ fn build_block_attachments_sql(
     sql
 }
 
+/// Decodes the longest valid UTF-8 prefix of `raw`, dropping any partial trailing
+/// multi-byte sequence produced by byte-level SQL slicing.
+fn utf8_prefix(raw: Vec<u8>) -> String {
+    match String::from_utf8(raw) {
+        Ok(text) => text,
+        Err(err) => {
+            let valid = err.utf8_error().valid_up_to();
+            let mut bytes = err.into_bytes();
+            bytes.truncate(valid);
+            String::from_utf8(bytes).expect("bytes before valid_up_to are valid UTF-8")
+        }
+    }
+}
+
 impl FromRow for BlockAttachmentText {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
         Ok(Self {
             original_name: row.text(0)?,
-            search_text: row.text(1)?,
+            search_text: utf8_prefix(row.bytes(1)?),
+            truncated: row.bool(2)?,
         })
     }
 }

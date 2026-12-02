@@ -1,5 +1,6 @@
 //! The AI assistant: an organization's settings of it as its administrators read and
-//! change them, and what a member asks of it about a card or a page of a board.
+//! change them, and what a member asks of it about a card, a wiki page, or a course unit
+//! (including self-check `quiz`).
 //!
 //! An API key is never in what the server answers: an organization's settings say
 //! whether it has one, and the last characters it is shown by.
@@ -29,8 +30,9 @@ pub const AI_MAX_PROMPT_CHARS: usize = 2000;
 /// The longest language tag taken (BCP 47 as browsers give it), in characters.
 pub const AI_MAX_LANGUAGE_CHARS: usize = 35;
 
-/// How many characters of a card's or a page's title and body together are sent to
-/// the model at most; a longer body is cut there. About 15,000 tokens of English text.
+/// How many characters of a card's, a page's, or a course unit's title and body together
+/// are sent to the model at most; a longer body is cut there. About 15,000 tokens of
+/// English text.
 pub const AI_MAX_CONTEXT_CHARS: usize = 60_000;
 
 /// How many UTF-8 bytes of attached file names and extracted text together are sent

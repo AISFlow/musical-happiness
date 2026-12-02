@@ -20,7 +20,9 @@ use fvoci_model::{
 use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};
 
 use super::App;
-use crate::ai::{Answering, Ask, Attachment, CUT_SHORT, Failure, Finished, Piece};
+use crate::ai::{
+    Answering, Ask, Attachment, CUT_SHORT, Failure, Finished, Piece, check_context_length,
+};
 use crate::config::ai::ApiKey;
 use crate::error::{AppError, OrMissing as _, Reason};
 use crate::permissions::ContainerPermission;
@@ -358,14 +360,22 @@ impl App {
             return Err(refused.into());
         }
         let (key, model) = self.ai_key_and_model(kind).await?;
+        self.collab()
+            .write_bodies(self, std::slice::from_ref(&block.id))
+            .await?;
+        let block = self.block(&block.id).await.or_missing("block")?;
+        if block.container_id != request.container_id {
+            return Err(AppError::not_found("block"));
+        }
         let text = block.body.as_ref().map_or_default(fvoci_model::Body::text);
+        check_context_length(request.action, &block.title, &text)?;
         let stored_attachments = if request.include_attachments {
             self.store()
                 .block_attachment_texts(
                     &block.container_id,
                     &block.id,
                     self.reach.kinds,
-                    AI_MAX_ATTACHMENTS_BYTES + 1,
+                    AI_MAX_ATTACHMENTS_BYTES + 4,
                 )
                 .await?
         } else {
@@ -376,6 +386,7 @@ impl App {
             .map(|item| Attachment {
                 name: &item.original_name,
                 text: &item.search_text,
+                truncated: item.truncated,
             })
             .collect();
         let prompt = Ask {

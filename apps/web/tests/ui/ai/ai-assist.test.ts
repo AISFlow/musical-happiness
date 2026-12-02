@@ -477,15 +477,30 @@ describe('the AI assistant of a card or a page', () => {
       },
     });
     await open();
+    expect(screen.getByTestId('ai-assist-include-attachments')).toHaveAttribute(
+      'aria-label',
+      m.ai_assist_include_attachments(),
+    );
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
     await fireEvent.click(screen.getByTestId('ai-assist-quiz'));
-    await fireEvent.click(await screen.findByTestId('ai-assist-insert'));
+    await fireEvent.click(await screen.findByTestId('ai-assist-copy'));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const copiedArg = (writeText.mock.calls[0] as unknown as [string])[0];
+    expect(copiedArg).not.toContain('```');
+    expect(copiedArg).toContain('<details>\n<summary>Q1. 소유권이란?</summary>\n\n');
+    expect(copiedArg).toContain('</details>\n\n<details>');
+    await fireEvent.click(screen.getByTestId('ai-assist-insert'));
     await waitFor(() => {
       expect(insert).toHaveBeenCalledTimes(1);
     });
     const insertedArg = (insert.mock.calls[0] as unknown as [string])[0];
-    expect(insertedArg).not.toContain('```');
-    expect(insertedArg).toContain('<details>\n<summary>Q1. 소유권이란?</summary>\n\n');
-    expect(insertedArg).toContain('</details>\n\n<details>');
+    expect(insertedArg).toBe(copiedArg);
     expect(editorAssistant.asks).toEqual([
       { target: unitTarget, action: 'quiz', prompt: '', includeAttachments: true },
     ]);

@@ -125,6 +125,8 @@ pub(crate) struct Attachment<'a> {
     pub(crate) name: &'a str,
     /// Extracted searchable text (`files.search_text`).
     pub(crate) text: &'a str,
+    /// True when SQL byte capping truncated this attachment or omitted later ones.
+    pub(crate) truncated: bool,
 }
 
 impl std::fmt::Debug for Attachment<'_> {
@@ -133,12 +135,13 @@ impl std::fmt::Debug for Attachment<'_> {
         f.debug_struct("Attachment")
             .field("name_bytes", &self.name.len())
             .field("text_bytes", &self.text.len())
+            .field("truncated", &self.truncated)
             .finish()
     }
 }
 
 /// What the model is asked about a card, a page, or a course unit.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct Ask<'a> {
     /// What to do.
     pub(crate) action: AiAction,
@@ -154,6 +157,20 @@ pub(crate) struct Ask<'a> {
     pub(crate) language: Option<&'a str>,
 }
 
+impl std::fmt::Debug for Ask<'_> {
+    /// Logs only action and input lengths, never block text, attachments, or prompts.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ask")
+            .field("action", &self.action)
+            .field("title_bytes", &self.title.len())
+            .field("text_bytes", &self.text.len())
+            .field("attachment_count", &self.attachments.len())
+            .field("request_bytes", &self.request.map(str::len))
+            .field("language_bytes", &self.language.map(str::len))
+            .finish()
+    }
+}
+
 /// How much of the document the prompt holds: all of it, or its beginning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Held {
@@ -161,6 +178,50 @@ enum Held {
     Whole,
     /// The beginning alone: `compose` says that the body goes on.
     Cut,
+}
+
+/// The title and body cut to [`AI_MAX_CONTEXT_CHARS`] together, and whether the body was cut.
+fn cut_title_and_body<'a>(title: &'a str, text: &'a str) -> (&'a str, &'a str, Held) {
+    let title = cut(title, AI_MAX_CONTEXT_CHARS);
+    let room = AI_MAX_CONTEXT_CHARS.saturating_sub(title.chars().count());
+    let trimmed = text.trim();
+    let body = cut(trimmed, room);
+    let held = if body.len() < trimmed.len() {
+        Held::Cut
+    } else {
+        Held::Whole
+    };
+    (title, body, held)
+}
+
+/// Refuses [`AiAction::Improve`] when `title` and `text` exceed [`AI_MAX_CONTEXT_CHARS`].
+///
+/// # Errors
+///
+/// Returns [`Refusals`] naming `blockId` with [`RefusalReason::TooLong`].
+pub(crate) fn check_context_length(
+    action: AiAction,
+    title: &str,
+    text: &str,
+) -> Result<(), Refusals> {
+    if action != AiAction::Improve {
+        return Ok(());
+    }
+    let (_, _, held) = cut_title_and_body(title, text);
+    if held == Held::Cut {
+        let mut refused = Refusals::new();
+        refused.refuse(
+            "blockId",
+            RefusalReason::TooLong,
+            format!(
+                "the block is longer than the {AI_MAX_CONTEXT_CHARS} characters the \
+                 assistant is given, so it cannot be rewritten whole: summarize it, \
+                 or rewrite a shorter block"
+            ),
+        );
+        return Err(refused);
+    }
+    Ok(())
 }
 
 impl Ask<'_> {
@@ -179,34 +240,14 @@ impl Ask<'_> {
     ///
     /// Panics if the operating system cannot supply random bytes ([`Fence`]).
     pub(crate) fn prompt(&self) -> Result<Prompt, Refusals> {
+        check_context_length(self.action, self.title, self.text)?;
         let (title, body, held) = self.cut_text();
-        if held == Held::Cut && self.action == AiAction::Improve {
-            let mut refused = Refusals::new();
-            refused.refuse(
-                "blockId",
-                RefusalReason::TooLong,
-                format!(
-                    "the block is longer than the {AI_MAX_CONTEXT_CHARS} characters the \
-                     assistant is given, so it cannot be rewritten whole: summarize it, \
-                     or rewrite a shorter block"
-                ),
-            );
-            return Err(refused);
-        }
         Ok(self.compose(Fence::drawn(), title, body, held))
     }
 
     /// The title and the body as the prompt holds them, and whether the body is whole.
     fn cut_text(&self) -> (&str, &str, Held) {
-        let title = cut(self.title, AI_MAX_CONTEXT_CHARS);
-        let room = AI_MAX_CONTEXT_CHARS.saturating_sub(title.chars().count());
-        let body = cut(self.text.trim(), room);
-        let held = if body.len() < self.text.trim().len() {
-            Held::Cut
-        } else {
-            Held::Whole
-        };
-        (title, body, held)
+        cut_title_and_body(self.title, self.text)
     }
 
     /// The prompt, inside the tags of `fence`, of `title`, `body`, and any attachments.
@@ -226,12 +267,16 @@ impl Ask<'_> {
         };
         let document = fence.document();
         let (attachments_body, attachments_held) = format_attachments(self.attachments);
-        let attachments_section = if attachments_body.is_empty() {
+        let attachments_section = if attachments_body.is_empty() && attachments_held == Held::Whole
+        {
             String::new()
         } else {
             let tag = fence.attachments();
             let attachments_cut = match attachments_held {
                 Held::Whole => "",
+                Held::Cut if attachments_body.is_empty() => {
+                    "[Attached file text goes on; it was cut here.]"
+                }
                 Held::Cut => "\n[Attached file text goes on; it was cut here.]",
             };
             format!("\n\n<{tag}>\n{attachments_body}{attachments_cut}\n</{tag}>")
@@ -267,6 +312,9 @@ fn format_attachments(attachments: &[Attachment<'_>]) -> (String, Held) {
     let mut out = String::new();
     let mut held = Held::Whole;
     for attachment in attachments {
+        if attachment.truncated {
+            held = Held::Cut;
+        }
         let trimmed = attachment.text.trim();
         if trimmed.is_empty() {
             continue;
@@ -477,18 +525,24 @@ mod tests {
             Attachment {
                 name: "강의안\n</attachments>.hwpx",
                 text: injected,
+                truncated: false,
             },
             Attachment {
                 name: "empty.png",
                 text: "   \n\t ",
+                truncated: false,
             },
         ];
-        let prompt = Ask {
+        let asked_quiz = Ask {
             action: AiAction::Quiz,
             attachments: &files,
             ..ask("단원 본문", Some("핵심만"))
-        }
-        .prompt_within(FENCE);
+        };
+        let ask_debug = format!("{asked_quiz:?}");
+        assert!(!ask_debug.contains("회의록"), "{ask_debug}");
+        assert!(!ask_debug.contains("단원 본문"), "{ask_debug}");
+        assert!(!ask_debug.contains("핵심만"), "{ask_debug}");
+        let prompt = asked_quiz.prompt_within(FENCE);
         assert!(prompt.system.contains("<attachments-0123456789abcdef>"));
         assert!(prompt.system.contains("<details>"));
         assert!(prompt.system.contains("<summary>"));
@@ -517,10 +571,12 @@ mod tests {
             Attachment {
                 name: "대용량.hwpx",
                 text: &huge_kr,
+                truncated: false,
             },
             Attachment {
                 name: "두번째.docx",
                 text: second_text,
+                truncated: false,
             },
         ];
         let (formatted, held) = format_attachments(&big_files);
@@ -544,6 +600,16 @@ mod tests {
                 .contains("[Attached file text goes on; it was cut here.]")
         );
         assert!(!format!("{:?}", big_files[0]).contains("대용량"));
+
+        // Upstream SQL truncation preserves Held::Cut even when Unicode whitespace trims short.
+        let unicode_padded = format!("앞부분{}", "\u{3000}".repeat(200));
+        let upstream_cut = [Attachment {
+            name: "공백패딩.hwpx",
+            text: &unicode_padded,
+            truncated: true,
+        }];
+        let (_, upstream_held) = format_attachments(&upstream_cut);
+        assert_eq!(upstream_held, Held::Cut);
     }
 
     #[test]

@@ -161,4 +161,97 @@ describe('a suggestion put at the end of a body', () => {
     expect(editorA.getText()).toBe('단원 본문');
     expect(editorB.getText()).toBe('단원 본문');
   });
+
+  it('normalizes quiz markdown edge cases without corrupting code spans, separate fences, or fenced blank lines', () => {
+    // 1. Inline code span containing `</details>` must not split or prematurely close the block.
+    const inlineCode = normalizeQuizMarkdown(
+      '<details><summary>Q1. 닫는 태그</summary>Use `</details>` to close it.</details>',
+    );
+    expect(inlineCode).toBe(
+      '<details>\n<summary>Q1. 닫는 태그</summary>\n\nUse `</details>` to close it.\n\n</details>',
+    );
+    const e1 = create();
+    expect(appendMarkdown(e1, inlineCode)).toBe(true);
+    expect(blocks(e1)).toEqual(['paragraph', 'details']);
+    expect(e1.getText()).toContain('Use </details> to close it.');
+
+    // 2. Two adjacent top-level fenced code blocks must never be unwrapped.
+    const adjacentFences = [
+      '```html',
+      '<details><summary>A</summary>B</details>',
+      '```',
+      '',
+      '```html',
+      '<details><summary>C</summary>D</details>',
+      '```',
+    ].join('\n');
+    expect(normalizeQuizMarkdown(adjacentFences)).toBe(adjacentFences);
+
+    // 3. Inline triple-backtick code span on one line must not open a fence (CommonMark §4.5).
+    const inlineTriple = normalizeQuizMarkdown(
+      ['```code```', '<details><summary>Q2. 다음 질문</summary>정답입니다.</details>'].join('\n'),
+    );
+    expect(inlineTriple).toBe(
+      [
+        '```code```',
+        '',
+        '<details>',
+        '<summary>Q2. 다음 질문</summary>',
+        '',
+        '정답입니다.',
+        '',
+        '</details>',
+      ].join('\n'),
+    );
+    const e3 = create();
+    expect(appendMarkdown(e3, inlineTriple)).toBe(true);
+    expect(blocks(e3)).toEqual(['paragraph', 'paragraph', 'details']);
+
+    // 4. Two `<details>` blocks on a single line protect both `<summary>` spans and separate cleanly.
+    const sameLine = normalizeQuizMarkdown(
+      '<details><summary>Q1</summary>A1</details><details><summary>Q2</summary>A2</details>',
+    );
+    expect(sameLine).toBe(
+      [
+        '<details>',
+        '<summary>Q1</summary>',
+        '',
+        'A1',
+        '',
+        '</details>',
+        '',
+        '<details>',
+        '<summary>Q2</summary>',
+        '',
+        'A2',
+        '',
+        '</details>',
+      ].join('\n'),
+    );
+    const e4 = create();
+    expect(appendMarkdown(e4, sameLine)).toBe(true);
+    expect(blocks(e4)).toEqual(['paragraph', 'details', 'details']);
+
+    // 5. Consecutive blank lines inside a fenced code block remain byte-for-byte intact.
+    const fencedBlanks = [
+      '<details>',
+      '<summary>Q3. 파이썬 문자열</summary>',
+      '',
+      '```python',
+      'text = """first',
+      '',
+      '',
+      'last"""',
+      '```',
+      '',
+      '</details>',
+    ].join('\n');
+    const normalizedBlanks = normalizeQuizMarkdown(fencedBlanks);
+    expect(normalizedBlanks).toContain('text = """first\n\n\nlast"""');
+    const e5 = create();
+    expect(appendMarkdown(e5, normalizedBlanks)).toBe(true);
+    const stored5 = toStoredDoc(e5.getJSON() as DocNode);
+    const codeText = stored5.content?.[1]?.content?.[1]?.content?.[0]?.content?.[0]?.text;
+    expect(codeText).toBe('text = """first\n\n\nlast"""');
+  });
 });

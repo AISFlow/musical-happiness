@@ -207,13 +207,18 @@ async fn active_block_attachments_dedup_exclude_history_empty_and_enforce_budget
             BlockAttachmentText {
                 original_name: "강의안.hwpx".to_owned(),
                 search_text: "소유권과 빌림".to_owned(),
+                truncated: false,
             },
             BlockAttachmentText {
                 original_name: "실습과제.docx".to_owned(),
                 search_text: "별첨 실습 내용".to_owned(),
+                truncated: false,
             },
         ]
     );
+    let debug = format!("{found:?}");
+    assert!(!debug.contains("강의안.hwpx"), "{debug}");
+    assert!(!debug.contains("소유권과 빌림"), "{debug}");
 
     let wrong_container = store
         .block_attachment_texts(&board_b.id, &card.id, ContainerKinds::SHARED, 24 * 1024)
@@ -227,6 +232,12 @@ async fn active_block_attachments_dedup_exclude_history_empty_and_enforce_budget
         .expect("budgeted attachments");
     assert_eq!(tight.len(), 1, "second file past cumulative budget skipped");
     assert_eq!(tight[0].original_name, "강의안.hwpx");
+    assert!(
+        tight[0].search_text.len() <= 10,
+        "{}",
+        tight[0].search_text.len()
+    );
+    assert!(tight[0].truncated);
 
     let zero = store
         .block_attachment_texts(&board_a.id, &card.id, ContainerKinds::SHARED, 0)
@@ -388,4 +399,73 @@ async fn cross_organization_and_unscoped_handles_cannot_read_block_attachment_te
         .await
         .expect_err("unscoped handle rejected");
     assert!(matches!(err, StoreError::NoOrganization), "{err:?}");
+}
+
+#[tokio::test]
+async fn byte_budget_slices_multibyte_hangul_within_exact_utf8_ceiling() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let org_id = store.tenant().org_id().expect("org id");
+    let user_id = common::user(store, "ai_hangul_budget_user").await;
+    let workspace_id = common::workspace(store).await;
+    let boards = common::create_test_boards(store, &workspace_id, &user_id, 1).await;
+    let board = &boards[0];
+
+    let hangul_text = "가".repeat(20_000);
+    assert_eq!(hangul_text.len(), 60_000);
+    let large = save_file(
+        store,
+        &org_id,
+        &board.id,
+        1_000,
+        "hangul.hwpx",
+        "대용량강의안.hwpx",
+        &hangul_text,
+    )
+    .await;
+    let second = save_file(
+        store,
+        &org_id,
+        &board.id,
+        2_000,
+        "after.docx",
+        "뒤첨부.docx",
+        "두번째 문서 본문",
+    )
+    .await;
+    let mut card = Block {
+        id: new_id(),
+        container_id: board.id.clone(),
+        block_type: BlockType::Card,
+        title: "한글 대용량".to_owned(),
+        body: Some(file_body(
+            "본문",
+            &[&large.stored_name, &second.stored_name],
+        )),
+        ..Block::default()
+    };
+    store
+        .insert_block(&mut card, &user_id)
+        .await
+        .expect("card inserted");
+
+    let budget = 24_577;
+    let found = store
+        .block_attachment_texts(&board.id, &card.id, ContainerKinds::SHARED, budget)
+        .await
+        .expect("byte-capped hangul attachments");
+    assert_eq!(found.len(), 1, "second file omitted once byte budget met");
+    assert_eq!(found[0].original_name, "대용량강의안.hwpx");
+    assert!(found[0].truncated);
+    let total_returned_bytes: usize = found.iter().map(|item| item.search_text.len()).sum();
+    assert!(
+        total_returned_bytes <= budget,
+        "returned {total_returned_bytes} bytes past {budget}"
+    );
+    // 24_577 = 8_192 * 3 + 1 -> drops the 1 partial trailing byte -> 24_576 valid UTF-8 bytes.
+    assert_eq!(total_returned_bytes, 24_576);
+    assert!(found[0].search_text.chars().all(|ch| ch == '가'));
+    let debug = format!("{found:?}");
+    assert!(!debug.contains("대용량강의안"), "{debug}");
+    assert!(!debug.contains('가'), "{debug}");
 }

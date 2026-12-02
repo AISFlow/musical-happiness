@@ -188,11 +188,15 @@
     }
   }
 
+  function suggestionMarkdown(answer: AiSuggestion): string {
+    return answered === 'quiz' ? normalizeQuizMarkdown(answer.result) : answer.result;
+  }
+
   async function copy(): Promise<void> {
     if (!suggestion) return;
     const generation = askGeneration;
     try {
-      await navigator.clipboard.writeText(suggestion.result);
+      await navigator.clipboard.writeText(suggestionMarkdown(suggestion));
       if (generation === askGeneration) notice = m.ai_assist_copied();
     } catch {
       if (generation === askGeneration) problem = m.ai_refused_failed();
@@ -205,9 +209,7 @@
     notice = '';
     problem = '';
     try {
-      const content =
-        answered === 'quiz' ? normalizeQuizMarkdown(suggestion.result) : suggestion.result;
-      const inserted = await insert(content);
+      const inserted = await insert(suggestionMarkdown(suggestion));
       if (generation !== askGeneration) return;
       if (inserted) notice = m.ai_assist_inserted();
       else problem = m.ai_assist_insert_failed();
@@ -284,6 +286,7 @@
         <Switch
           checked={includeAttachments}
           disabled={asking !== undefined}
+          aria-label={m.ai_assist_include_attachments()}
           data-testid="ai-assist-include-attachments"
           onCheckedChange={(on: boolean) => {
             includeAttachments = on;
