@@ -2854,5 +2854,14 @@
   "board_import_done_title": "Import finished",
   "board_import_done_count": "Cards imported: {count}",
   "board_import_done_notes": "Some values were left out or changed:",
-  "board_import_done_more": "…and {count} more"
+  "board_import_done_more": "…and {count} more",
+  "shell_resize_sidebar": "Resize sidebar",
+  "wiki_resize_tree": "Resize table of contents",
+  "gantt_resize_title": "Resize title column",
+  "card_resize_frame": "Resize card",
+  "card_resize_left": "Resize card from its left edge",
+  "card_resize_right": "Resize card from its right edge",
+  "card_frame_panel": "View in right side panel",
+  "card_frame_dialog": "View in center window",
+  "content_wide_width": "View in wide width"
 }

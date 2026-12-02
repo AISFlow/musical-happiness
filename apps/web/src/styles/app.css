@@ -84,6 +84,21 @@
   --container-card-roomy: 36rem;
 }
 
+/*
+ * The box a document is read in is no wider than its reading column (48rem,
+ * `max-w-3xl`): "wide width" has nothing to widen there. `doc` is the
+ * scroller of a wiki page, a unit and the diary; `card` is the open card,
+ * whose dialog is exactly 48rem wide until the reader widens it.
+ */
+@custom-variant reading-column {
+  @container doc (width <= 48rem) {
+    @slot;
+  }
+  @container card (width <= 48rem) {
+    @slot;
+  }
+}
+
 /* ---------------------------------------------------------------- colour */
 
 :root {
@@ -477,6 +492,19 @@
  */
 #app {
   padding: var(--safe-top) var(--safe-right) 0 var(--safe-left);
+}
+
+/*
+ * A pane's splitter is being dragged (lib/layout/PaneResizer.svelte): no text
+ * is selected along the way, and the resize cursor stays wherever the pointer
+ * goes. One attribute for every drag at once, so that none of them puts back
+ * a value another one set.
+ */
+html[data-pane-resizing],
+html[data-pane-resizing] * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  cursor: col-resize !important;
 }
 
 /* The layer behind a sheet, a drawer or a dialog. */

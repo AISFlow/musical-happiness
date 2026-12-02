@@ -2854,5 +2854,14 @@
   "board_import_done_title": "가져오기를 마쳤습니다",
   "board_import_done_count": "가져온 카드: {count}개",
   "board_import_done_notes": "일부 값은 빠지거나 바뀌었습니다.",
-  "board_import_done_more": "…외 {count}개"
+  "board_import_done_more": "…외 {count}개",
+  "shell_resize_sidebar": "사이드바 너비 조절",
+  "wiki_resize_tree": "목차 너비 조절",
+  "gantt_resize_title": "제목 열 너비 조절",
+  "card_resize_frame": "카드 창 너비 조절",
+  "card_resize_left": "카드 창 너비 조절 (왼쪽 가장자리)",
+  "card_resize_right": "카드 창 너비 조절 (오른쪽 가장자리)",
+  "card_frame_panel": "오른쪽 사이드 패널로 보기",
+  "card_frame_dialog": "가운데 창으로 보기",
+  "content_wide_width": "넓은 폭으로 보기"
 }

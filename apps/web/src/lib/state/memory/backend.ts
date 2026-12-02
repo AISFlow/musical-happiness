@@ -177,7 +177,9 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     storeScreenState(this.world, this.userId, updated, deleted);
   }
   async boards(workspaceId: string): Promise<Container[]> {
-    await this.gateWorkspace('boards', workspaceId);
+    await this.gate('boards');
+    this.#checkNotSuspended();
+    spaces.checkWorkspace(this.world, this.userId, workspaceId);
     return containerOps.boardsOfMemoryWorkspace(this, workspaceId);
   }
   async trashRetentionDays(): Promise<number> {
