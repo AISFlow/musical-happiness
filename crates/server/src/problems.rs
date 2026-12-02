@@ -151,9 +151,10 @@ fn describe_kind(kind: ErrorKind) -> &'static str {
              answer tells the file's length."
         }
         ErrorKind::UnprocessableEntity => {
-            "The request is well-formed, but the uploaded document or entity cannot be \
-             processed: for example, an encrypted, unsupported, corrupt, or unsafe document \
-             file sent to import as a wiki page."
+            "The request is well-formed, but the uploaded file cannot be processed: for \
+             example, an encrypted, unsupported, corrupt, or unsafe document sent to import \
+             as a wiki page, or a spreadsheet sent to import as the cards of a board that \
+             cannot be read or is past a bound."
         }
         ErrorKind::RateLimited => {
             "Too many attempts. `retryAfter`, and the `Retry-After` header, say how many \
@@ -270,10 +271,11 @@ fn describe_reason(reason: Reason) -> &'static str {
     }
 }
 
-/// The description of a reason of uploads and archives, of the search of bodies, of the
-/// limits of a wiki's tree or of a body edited together.
+/// The description of a reason of uploads and archives, of a spreadsheet's import, of the
+/// search of bodies, of the limits of a wiki's tree or of a body edited together.
 fn describe_the_rest(reason: Reason) -> &'static str {
     describe_transfer(reason)
+        .or_else(|| describe_spreadsheet(reason))
         .or_else(|| describe_search(reason))
         .or_else(|| describe_page_tree(reason))
         .or_else(|| describe_diary(reason))
@@ -388,6 +390,41 @@ fn describe_search(reason: Reason) -> Option<&'static str> {
              the database does not stand in for it. Nothing else of the server depends on \
              it: what is written meanwhile is found once the search answers again. Try again \
              later."
+        }
+        _ => return None,
+    })
+}
+
+/// The descriptions of the reasons a spreadsheet is not imported for.
+fn describe_spreadsheet(reason: Reason) -> Option<&'static str> {
+    Some(match reason {
+        Reason::SpreadsheetUnsupported => {
+            "Status 422. The uploaded file is no spreadsheet the server imports: not a CSV or \
+             TSV text, nor an `.xlsx` workbook (a workbook of Excel 97–2003, `.xls`, is not \
+             read). Save it as `.xlsx` or `.csv` and try again."
+        }
+        Reason::SpreadsheetEncrypted => {
+            "Status 422. The uploaded workbook is encrypted with a password. Save it without \
+             one and try again."
+        }
+        Reason::SpreadsheetUnreadable => {
+            "Status 422. The uploaded spreadsheet is corrupt or truncated, or its text is in \
+             no encoding the server reads (UTF-8, UTF-16 with its byte order mark, or CP949 \
+             (EUC-KR)). Save a fresh copy as UTF-8 CSV or `.xlsx` and try again."
+        }
+        Reason::SpreadsheetTooLarge => {
+            "Status 422. The uploaded spreadsheet is past a bound of what an import reads: \
+             a workbook that unpacks to more than 32 MiB or has more than 32 sheets, or a \
+             sheet with more than 64 columns, more than 5,000 rows below its header, or a \
+             cell of more than 64 KiB. Split it and try again."
+        }
+        Reason::SpreadsheetSheetMissing => {
+            "Status 422. The uploaded workbook has no sheet of the name the request asked \
+             for. Its preview lists its sheets."
+        }
+        Reason::SpreadsheetEmpty => {
+            "Status 422. The sheet of the uploaded spreadsheet has nothing in it: not even a \
+             header."
         }
         _ => return None,
     })

@@ -54,6 +54,7 @@ import type { NotificationsOfBackend } from './notification-types.ts';
 import type { PresenceOfContainers } from './presence.ts';
 import type { ReactionsOfBackend, WithReactions } from './reaction-types.ts';
 import type { OfBodies } from './references.ts';
+import type { SpreadsheetImportsOfBackend } from './spreadsheet-import-types.ts';
 import type { TimeOfBackend } from './time-types.ts';
 import type { AssistantOfBackend } from './assistant.ts';
 import type { TrashReads } from './trash-reads.ts';
@@ -82,6 +83,7 @@ export {
   type WorkspaceInfo,
 } from './workspace-types.ts';
 export type * from './import-types.ts';
+export type * from './spreadsheet-import-types.ts';
 export * from './problems.ts';
 
 export interface Backend
@@ -92,6 +94,7 @@ export interface Backend
     OfBodies,
     CardActivityOfBackend,
     WikisOfBackend,
+    SpreadsheetImportsOfBackend,
     DiariesOfBackend,
     CoursesOfBackend,
     ContentSearchOfBackend,

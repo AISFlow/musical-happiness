@@ -58,6 +58,17 @@ pub(super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/archive/uploads", "createImportUpload"),
     ("GET", "/audit", "getWorkspaceAudit"),
     ("POST", "/boards", "createBoard"),
+    ("POST", "/boards/preview-spreadsheet", "previewSpreadsheet"),
+    (
+        "POST",
+        "/boards/import-spreadsheet",
+        "importSpreadsheetBoard",
+    ),
+    (
+        "POST",
+        "/boards/{boardId}/import-spreadsheet",
+        "importSpreadsheetCards",
+    ),
     ("GET", "/boards", "getWorkspaceBoards"),
     ("GET", "/containers", "listWorkspaceContainers"),
     ("GET", "/overview", "getWorkspaceOverview"),

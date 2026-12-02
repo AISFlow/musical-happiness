@@ -17,6 +17,7 @@ mod hwp;
 mod hwp_structured;
 mod hwpx_structured;
 mod normalize;
+mod xlsx_structured;
 mod xml;
 mod xml_strict;
 mod zip_docs;
@@ -36,6 +37,9 @@ pub use document::{
     ExtractedDocument, extract_document,
 };
 pub use normalize::MAX_EXTRACTED_BYTES;
+pub(crate) use xlsx_structured::{
+    ReadWorkbookError, is_compound_file, is_encrypted_workbook, read_workbook,
+};
 
 /// Cumulative decompressed/stream-read byte budget per file (32 MiB).
 pub const MAX_UNPACKED_BYTES: u64 = 32 * 1024 * 1024;
@@ -194,3 +198,5 @@ mod document_tests;
 pub mod fixtures;
 #[cfg(test)]
 mod tests;
+#[cfg(any(test, feature = "test-util"))]
+pub mod xlsx_fixtures;

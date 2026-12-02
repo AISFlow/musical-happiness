@@ -9,6 +9,42 @@ use super::{Case, files};
 /// 👍 as a path gives it.
 const THUMBS_UP: &str = "%F0%9F%91%8D";
 
+/// A spreadsheet's preview for the board, its rows added to the board, and a board made
+/// of it. The row leaves its new property empty: a card's values are keyed by the ids of
+/// properties, which no two organizations share, and `getCards` is compared between them.
+async fn spreadsheets(case: &mut Case, board: &str) {
+    let csv = format!("Title,Status\nsecret {} row,\n", case.label);
+    let form = || {
+        Form::new().part(
+            "file",
+            Part::bytes(csv.clone().into_bytes()).file_name("rows.csv"),
+        )
+    };
+    let preview = case
+        .request("previewSpreadsheet", &[])
+        .multipart(form().text("boardId", board.to_owned()));
+    let previewed = case.send("previewSpreadsheet", preview).await.value();
+    assert_eq!(previewed["totalRows"], 1, "the row is previewed");
+    let options = json!({"columns": [
+        {"column": 0, "target": "title"},
+        {"column": 1, "target": "newProperty", "propertyType": "select"},
+    ]});
+    let cards = case
+        .request("importSpreadsheetCards", &[("boardId", board)])
+        .multipart(form().text("options", options.to_string()));
+    let added = case.send("importSpreadsheetCards", cards).await.value();
+    let card = added["createdCardIds"][0]
+        .as_str()
+        .expect("a card was made");
+    case.identifiers.push(card.to_owned());
+    let options = json!({"boardTitle": format!("secret {} sheet", case.label)});
+    let made = case
+        .request("importSpreadsheetBoard", &[])
+        .multipart(form().text("options", options.to_string()));
+    let made = case.send("importSpreadsheetBoard", made).await.value();
+    let _ = case.remember(&made, "boardId");
+}
+
 pub(super) async fn exercise(case: &mut Case) {
     let workspace = case.workspace.clone();
     case.present("getWorkspace", &[], &workspace).await;
@@ -106,6 +142,7 @@ async fn boards(case: &mut Case, board: &str) {
         json!(["second", "first"]),
         "nonempty properties are reordered"
     );
+    spreadsheets(case, board).await;
     case.run("setPublicLink", at, json!({"enabled": true}))
         .await;
     let sharing = case.run("getPublicLink", at, json!({})).await.value();

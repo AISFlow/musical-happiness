@@ -109,6 +109,7 @@ const REACHED: &[(&str, Reaches)] = &[
     ("exportContainerMarkdown", Reaches::EVERY),
     // What a board holds.
     ("reorderCardProperties", Reaches::BOARDS),
+    ("importSpreadsheetCards", Reaches::BOARDS),
     ("createBoardView", Reaches::BOARDS),
     ("moveBoardView", Reaches::BOARDS),
     ("duplicateBoardView", Reaches::BOARDS),
@@ -747,6 +748,10 @@ impl World {
             "importPage" => {
                 let docx = fvoci_server::file_text::fixtures::build_simple_docx(&["kind test"]);
                 let file = Part::bytes(docx).file_name("kind.docx");
+                request.multipart(Form::new().part("file", file))
+            }
+            "importSpreadsheetCards" => {
+                let file = Part::bytes(b"Title\nkind test\n".to_vec()).file_name("kind.csv");
                 request.multipart(Form::new().part("file", file))
             }
             "putUploadPart" => request.body(b"part".to_vec()),

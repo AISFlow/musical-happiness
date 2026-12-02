@@ -23,7 +23,7 @@ interface RawEdit {
  * Decompresses raw DEFLATE bytes via Web Streams (`DecompressionStream`) up to
  * `maxBytes`, aborting immediately if a ZIP bomb would exceed the cap.
  */
-async function inflateRaw(
+export async function inflateRaw(
   compressed: Uint8Array,
   maxBytes: number,
 ): Promise<Uint8Array | undefined> {

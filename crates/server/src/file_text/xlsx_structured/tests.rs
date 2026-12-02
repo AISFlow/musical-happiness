@@ -1,0 +1,223 @@
+//! Tests of reading a workbook's sheet.
+
+use std::fmt::Write as _;
+
+use super::*;
+use crate::file_text::fixtures::build_zip;
+use crate::file_text::xlsx_fixtures::{XlsxParts, XlsxSheet, build_xlsx, xlsx_styles};
+
+fn texts(sheet: &WorkbookSheet) -> Vec<Vec<&str>> {
+    sheet
+        .rows
+        .iter()
+        .map(|row| row.cells.iter().map(String::as_str).collect())
+        .collect()
+}
+
+#[test]
+fn every_kind_of_cell_reads_as_it_shows() {
+    let styles = xlsx_styles(&[
+        Ok(0),
+        Ok(14),
+        Err("yyyy\"년\" m\"월\" d\"일\""),
+        Ok(22),
+        Ok(20),
+        Err("#,##0.00 \"d\""),
+    ]);
+    let data = r#"
+        <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="inlineStr"><is><t>Due</t></is></c><c r="E1" t="s"><v>2</v></c></row>
+        <row r="2"><c r="A2" t="inlineStr"><is><r><t>Ri</t></r><r><t>ch</t></r><rPh sb="0" eb="1"><t>ふり</t></rPh></is></c><c r="B2" t="b"><v>1</v></c><c r="C2" s="1"><v>45000</v></c><c r="D2" s="2"><v>45000.25</v></c><c r="E2" s="5"><v>1200.5</v></c></row>
+        <row r="4"><c r="A4" t="str"><f>A2&amp;"!"</f><v>Rich!</v></c><c r="B4" t="b"><v>0</v></c><c r="C4" s="3"><v>45000.5</v></c><c r="D4" s="4"><v>0.75</v></c><c r="E4" t="e"><v>#N/A</v></c></row>
+        <row r="5"><c r="A5" s="3"/></row>
+    "#;
+    let bytes = build_xlsx(
+        &[XlsxSheet::new("Tasks", data)],
+        XlsxParts {
+            shared_strings: &["Title", "Done", "Amount"],
+            styles: Some(&styles),
+            date1904: false,
+        },
+    );
+    let sheet = read_workbook(&bytes, None).expect("the workbook is read");
+    assert_eq!(sheet.sheet_names, ["Tasks"]);
+    assert_eq!(sheet.selected, "Tasks");
+    assert_eq!(sheet.formula_cells, 1);
+    assert_eq!(
+        texts(&sheet),
+        [
+            vec!["Title", "Done", "Due", "", "Amount"],
+            vec!["Rich", "TRUE", "2023-03-15", "2023-03-15", "1200.5"],
+            vec!["Rich!", "FALSE", "2023-03-15 12:00", "18:00", "#N/A"],
+        ]
+    );
+    let numbers: Vec<u32> = sheet.rows.iter().map(|row| row.number).collect();
+    assert_eq!(numbers, [1, 2, 4]);
+}
+
+#[test]
+fn the_1900_and_1904_systems_name_their_days() {
+    let styles = xlsx_styles(&[Ok(14)]);
+    let data = r#"<row><c s="0"><v>1</v></c><c s="0"><v>59</v></c><c s="0"><v>60</v></c><c s="0"><v>61</v></c></row>"#;
+    let bytes = build_xlsx(
+        &[XlsxSheet::new("S", data)],
+        XlsxParts {
+            styles: Some(&styles),
+            ..XlsxParts::default()
+        },
+    );
+    let sheet = read_workbook(&bytes, None).expect("the workbook is read");
+    assert_eq!(
+        texts(&sheet),
+        [vec!["1900-01-01", "1900-02-28", "1900-02-29", "1900-03-01"]]
+    );
+    let bytes = build_xlsx(
+        &[XlsxSheet::new(
+            "S",
+            r#"<row><c s="0"><v>0</v></c><c s="0"><v>43538</v></c></row>"#,
+        )],
+        XlsxParts {
+            styles: Some(&styles),
+            date1904: true,
+            ..XlsxParts::default()
+        },
+    );
+    let sheet = read_workbook(&bytes, None).expect("the workbook is read");
+    assert_eq!(texts(&sheet), [vec!["1904-01-01", "2023-03-15"]]);
+}
+
+#[test]
+fn a_sheet_is_chosen_by_name_or_as_the_first_with_cells() {
+    let sheets = [
+        XlsxSheet::new("Empty", r#"<row r="1"><c r="A1" s="0"/></row>"#),
+        XlsxSheet {
+            hidden: true,
+            ..XlsxSheet::new(
+                "Hidden",
+                r#"<row><c t="inlineStr"><is><t>h</t></is></c></row>"#,
+            )
+        },
+        XlsxSheet::new(
+            "Second",
+            r#"<row><c t="inlineStr"><is><t>two</t></is></c></row>"#,
+        ),
+        XlsxSheet::new(
+            "Third",
+            r#"<row><c t="inlineStr"><is><t>three</t></is></c></row>"#,
+        ),
+    ];
+    let bytes = build_xlsx(&sheets, XlsxParts::default());
+    let first = read_workbook(&bytes, None).expect("the workbook is read");
+    assert_eq!(first.sheet_names, ["Empty", "Hidden", "Second", "Third"]);
+    assert_eq!(first.selected, "Second");
+    let named = read_workbook(&bytes, Some("Third")).expect("the sheet is read");
+    assert_eq!(texts(&named), [vec!["three"]]);
+    assert_eq!(
+        read_workbook(&bytes, Some("Fourth")),
+        Err(ReadWorkbookError::NoSuchSheet("Fourth".to_owned()))
+    );
+}
+
+#[test]
+fn bounds_are_held() {
+    let wide = r#"<row><c r="BM1" t="inlineStr"><is><t>x</t></is></c></row>"#;
+    let bytes = build_xlsx(&[XlsxSheet::new("S", wide)], XlsxParts::default());
+    assert_eq!(
+        read_workbook(&bytes, None),
+        Err(ReadWorkbookError::TooManyColumns)
+    );
+
+    let styled = r#"<row><c r="A1" t="inlineStr"><is><t>x</t></is></c><c r="ZZ1" s="1"/></row>"#;
+    let bytes = build_xlsx(&[XlsxSheet::new("S", styled)], XlsxParts::default());
+    assert!(
+        read_workbook(&bytes, None).is_ok(),
+        "an empty cell far right is no column"
+    );
+
+    let tall = (1..=SPREADSHEET_MAX_ROWS + 2).fold(String::new(), |mut rows, n| {
+        write!(rows, r#"<row r="{n}"><c r="A{n}"><v>{n}</v></c></row>"#)
+            .expect("a String takes any text");
+        rows
+    });
+    let bytes = build_xlsx(&[XlsxSheet::new("S", &tall)], XlsxParts::default());
+    assert_eq!(
+        read_workbook(&bytes, None),
+        Err(ReadWorkbookError::TooManyRows)
+    );
+
+    let big = "a".repeat(SPREADSHEET_MAX_CELL_BYTES + 1);
+    let cell = format!(r#"<row><c r="C7" t="inlineStr"><is><t>{big}</t></is></c></row>"#);
+    let bytes = build_xlsx(&[XlsxSheet::new("S", &cell)], XlsxParts::default());
+    assert_eq!(
+        read_workbook(&bytes, None),
+        Err(ReadWorkbookError::CellTooLarge("C7".to_owned()))
+    );
+
+    let repeated = "b".repeat(60_000);
+    let row: String = (0..SPREADSHEET_MAX_COLUMNS)
+        .map(|_| r#"<c t="s"><v>0</v></c>"#)
+        .collect();
+    let rows = (0..20).fold(String::new(), |mut rows, _| {
+        write!(rows, "<row>{row}</row>").expect("a String takes any text");
+        rows
+    });
+    let bytes = build_xlsx(
+        &[XlsxSheet::new("S", &rows)],
+        XlsxParts {
+            shared_strings: &[&repeated],
+            ..XlsxParts::default()
+        },
+    );
+    assert_eq!(
+        read_workbook(&bytes, None),
+        Err(ReadWorkbookError::TooMuchText)
+    );
+}
+
+#[test]
+fn a_part_that_unpacks_past_the_budget_is_refused() {
+    let padding = " ".repeat(usize::try_from(SPREADSHEET_MAX_UNPACKED_BYTES).unwrap_or(0) + 1);
+    let data = format!("<row><c><v>1</v></c></row>{padding}");
+    let bytes = build_xlsx(&[XlsxSheet::new("S", &data)], XlsxParts::default());
+    assert!(bytes.len() < 1_000_000, "the padding packs small");
+    assert_eq!(
+        read_workbook(&bytes, None),
+        Err(ReadWorkbookError::Unpacked)
+    );
+}
+
+#[test]
+fn other_files_are_no_workbooks() {
+    assert_eq!(
+        read_workbook(b"a,b\n1,2\n", None),
+        Err(ReadWorkbookError::NotWorkbook)
+    );
+    let docx = build_zip(&[("word/document.xml", b"<w:document/>")]);
+    assert_eq!(
+        read_workbook(&docx, None),
+        Err(ReadWorkbookError::NotWorkbook)
+    );
+    let broken = build_zip(&[(
+        "xl/workbook.xml",
+        b"<workbook><sheets><sheet name=\"a\" r:id=\"rId1\"/>",
+    )]);
+    assert_eq!(
+        read_workbook(&broken, None),
+        Err(ReadWorkbookError::Corrupt)
+    );
+}
+
+#[test]
+fn custom_formats_are_told_apart() {
+    assert_eq!(custom_kind("yyyy-mm-dd"), NumberKind::Date);
+    assert_eq!(custom_kind("yyyy-mm-dd hh:mm"), NumberKind::DateTime);
+    assert_eq!(custom_kind("h:mm AM/PM"), NumberKind::Time);
+    assert_eq!(custom_kind("[h]:mm:ss"), NumberKind::Time);
+    assert_eq!(custom_kind("mmm"), NumberKind::Date);
+    assert_eq!(custom_kind("[Red]#,##0.00"), NumberKind::Number);
+    assert_eq!(custom_kind("#,##0 \"days\""), NumberKind::Number);
+    assert_eq!(custom_kind("[$-412]yyyy\"년\" m\"월\""), NumberKind::Date);
+    assert_eq!(custom_kind("General"), NumberKind::Number);
+    assert_eq!(builtin_kind(14), NumberKind::Date);
+    assert_eq!(builtin_kind(47), NumberKind::Time);
+    assert_eq!(builtin_kind(4), NumberKind::Number);
+}

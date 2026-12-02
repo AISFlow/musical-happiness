@@ -1,0 +1,229 @@
+//! Tests of the cards a spreadsheet's rows make ([`plan_cards`]) and of the warnings
+//! an import gathers.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::block::{CARD_FIELDS_MAX_CHARS, CARD_VALUES_FIELD};
+use crate::card_property::{CardPropertyDefinition, PropertyColor, PropertyOption};
+
+fn row(number: u32, title: &str, cells: &[&str]) -> ImportRow {
+    ImportRow {
+        row: number,
+        title: title.to_owned(),
+        body: None,
+        cells: cells.iter().map(|cell| (*cell).to_owned()).collect(),
+    }
+}
+
+fn new_column(column: u32, name: &str, property_type: PropertyType) -> ImportColumn {
+    ImportColumn::New {
+        column,
+        name: name.to_owned(),
+        property_type,
+    }
+}
+
+fn values_of(card: &crate::block::Block) -> &serde_json::Map<String, Value> {
+    card.fields
+        .get(CARD_VALUES_FIELD)
+        .and_then(Value::as_object)
+        .expect("a card has its values")
+}
+
+fn status() -> CardPropertyDefinition {
+    CardPropertyDefinition {
+        id: "status".to_owned(),
+        name: "Status".to_owned(),
+        property_type: PropertyType::Select,
+        options: vec![PropertyOption::new("todo", "To do", PropertyColor::Gray)],
+    }
+}
+
+#[test]
+fn new_properties_take_their_options_from_every_row() {
+    let cards = SpreadsheetCards {
+        columns: vec![
+            new_column(1, "Stage", PropertyType::Select),
+            new_column(2, "Points", PropertyType::Number),
+            new_column(3, "Due", PropertyType::Date),
+            new_column(4, "Done", PropertyType::Checkbox),
+            new_column(5, "Tags", PropertyType::MultiSelect),
+        ],
+        rows: vec![
+            row(2, "One", &["Todo", "1,200", "2026.3.5", "예", "a, b"]),
+            row(3, "Two", &["Done", "x", "soon", "no", "b;c;b"]),
+        ],
+    };
+    let plan = plan_cards("board", &[], cards, NewOptions::Added).expect("the rows make cards");
+    assert_eq!(plan.added_property_ids.len(), 5);
+    let stage = &plan.card_properties[0];
+    let labels: Vec<&str> = stage.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["Todo", "Done"],
+        "the options of every row, in order"
+    );
+    let tags = &plan.card_properties[4];
+    assert_eq!(tags.options.len(), 3);
+
+    let first = values_of(&plan.cards[0]);
+    assert_eq!(first[&stage.id], json!(stage.options[0].id));
+    assert_eq!(first[&plan.card_properties[1].id], json!("1200"));
+    assert_eq!(
+        first[&plan.card_properties[2].id],
+        json!({"from": "2026-03-05"})
+    );
+    assert_eq!(first[&plan.card_properties[3].id], json!("true"));
+    assert_eq!(first[&tags.id].as_array().map(Vec::len), Some(2));
+
+    let second = values_of(&plan.cards[1]);
+    assert!(
+        !second.contains_key(&plan.card_properties[1].id),
+        "no number"
+    );
+    assert!(!second.contains_key(&plan.card_properties[2].id), "no day");
+    assert_eq!(second[&plan.card_properties[3].id], json!("false"));
+    assert_eq!(second[&tags.id].as_array().map(Vec::len), Some(2), "b once");
+    let dropped: Vec<_> = plan
+        .warnings
+        .into_list()
+        .into_iter()
+        .filter(|w| w.code == SpreadsheetWarningCode::ValueDropped)
+        .collect();
+    assert_eq!(dropped.len(), 2, "the number and the day of row 3");
+    assert_eq!(dropped[0].row, Some(3));
+    assert_eq!(plan.cards[0].title, "One");
+    assert_eq!(plan.cards[0].container_id, "board");
+}
+
+#[test]
+fn an_existing_property_keeps_its_options_and_gets_new_ones() {
+    let cards = SpreadsheetCards {
+        columns: vec![ImportColumn::Existing {
+            column: 1,
+            property_id: "status".to_owned(),
+        }],
+        rows: vec![row(2, "A", &["to DO"]), row(3, "B", &["Blocked"])],
+    };
+    let plan =
+        plan_cards("board", &[status()], cards, NewOptions::Added).expect("the rows make cards");
+    assert_eq!(plan.added_property_ids, Vec::<String>::new());
+    let options = &plan.card_properties[0].options;
+    assert_eq!(options.len(), 2);
+    assert_eq!(options[0].id, "todo", "matched without case");
+    assert_eq!(options[1].label, "Blocked");
+    assert_eq!(values_of(&plan.cards[0])["status"], json!("todo"));
+    assert_eq!(values_of(&plan.cards[1])["status"], json!(options[1].id));
+}
+
+#[test]
+fn a_property_gone_or_of_another_kind_is_refused() {
+    let gone = SpreadsheetCards {
+        columns: vec![ImportColumn::Existing {
+            column: 2,
+            property_id: "missing".to_owned(),
+        }],
+        rows: vec![row(2, "A", &["x"])],
+    };
+    assert_eq!(
+        plan_cards("board", &[status()], gone, NewOptions::Added),
+        Err(SpreadsheetPlanError::PropertyGone {
+            column: 2,
+            property_id: "missing".to_owned()
+        })
+    );
+    let person = SpreadsheetCards {
+        columns: vec![new_column(1, "Who", PropertyType::Person)],
+        rows: vec![row(2, "A", &["x"])],
+    };
+    assert!(matches!(
+        plan_cards("board", &[], person, NewOptions::Added),
+        Err(SpreadsheetPlanError::NotImportable { column: 1, .. })
+    ));
+}
+
+#[test]
+fn options_past_the_limit_leave_no_value() {
+    let labels: Vec<String> = (0..=SPREADSHEET_MAX_NEW_OPTIONS)
+        .map(|n| format!("label {n}"))
+        .collect();
+    let rows = labels
+        .iter()
+        .enumerate()
+        .map(|(n, label)| row(u32::try_from(n).unwrap_or(0) + 2, "r", &[label]))
+        .collect();
+    let cards = SpreadsheetCards {
+        columns: vec![new_column(1, "Many", PropertyType::Select)],
+        rows,
+    };
+    let plan = plan_cards("board", &[], cards, NewOptions::Added).expect("the rows make cards");
+    assert_eq!(
+        plan.card_properties[0].options.len(),
+        SPREADSHEET_MAX_NEW_OPTIONS
+    );
+    let last = plan.cards.last().expect("a card per row");
+    assert!(values_of(last).is_empty());
+    let warnings = plan.warnings.into_list();
+    assert_eq!(warnings[0].code, SpreadsheetWarningCode::OptionLimit);
+}
+
+#[test]
+fn long_values_are_cut_to_fit_a_card() {
+    let long = "가".repeat(40_000);
+    let cards = SpreadsheetCards {
+        columns: vec![
+            new_column(1, "A", PropertyType::Text),
+            new_column(2, "B", PropertyType::Text),
+        ],
+        rows: vec![row(2, &"t".repeat(20_000), &[&long, &long])],
+    };
+    let plan = plan_cards("board", &[], cards, NewOptions::Added).expect("the rows make cards");
+    let card = &plan.cards[0];
+    let fields = serde_json::to_string(&card.fields).expect("fields serialize");
+    assert!(fields.chars().count() <= CARD_FIELDS_MAX_CHARS);
+    assert_eq!(
+        card.title.chars().count(),
+        crate::block::BLOCK_TITLE_MAX_CHARS
+    );
+    let codes: Vec<_> = plan
+        .warnings
+        .into_list()
+        .into_iter()
+        .map(|w| w.code)
+        .collect();
+    assert!(codes.contains(&SpreadsheetWarningCode::TitleCut));
+    assert!(codes.contains(&SpreadsheetWarningCode::ValueCut));
+}
+
+#[test]
+fn warnings_past_the_limit_are_counted() {
+    let mut warnings = SpreadsheetWarnings::new();
+    for _ in 0..SPREADSHEET_MAX_WARNINGS + 3 {
+        warnings.push(SpreadsheetWarningCode::Other, None, None, "w");
+    }
+    let listed = warnings.into_list();
+    assert_eq!(listed.len(), SPREADSHEET_MAX_WARNINGS + 1);
+    let last = listed.last().expect("the count");
+    assert_eq!(last.code, SpreadsheetWarningCode::More);
+    assert_eq!(last.message, "3 more warnings");
+}
+
+#[test]
+fn without_adding_options_unknown_labels_leave_no_value() {
+    let cards = SpreadsheetCards {
+        columns: vec![ImportColumn::Existing {
+            column: 1,
+            property_id: "status".to_owned(),
+        }],
+        rows: vec![row(2, "A", &["To do"]), row(3, "B", &["Blocked"])],
+    };
+    let plan =
+        plan_cards("board", &[status()], cards, NewOptions::Refused).expect("the rows make cards");
+    assert_eq!(plan.card_properties, [status()], "no option is added");
+    assert_eq!(values_of(&plan.cards[0])["status"], json!("todo"));
+    assert!(values_of(&plan.cards[1]).is_empty());
+    let warnings = plan.warnings.into_list();
+    assert_eq!(warnings[0].code, SpreadsheetWarningCode::OptionLimit);
+    assert_eq!(warnings[0].row, Some(3));
+}

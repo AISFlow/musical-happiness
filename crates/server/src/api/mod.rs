@@ -12,6 +12,7 @@ mod archive;
 mod attachments;
 mod auth;
 mod board_ops;
+mod board_spreadsheet;
 mod body;
 mod body_versions;
 mod calendar_feed;
@@ -211,7 +212,8 @@ fn routes() -> Routes {
     let uploads = OpenApiRouter::new()
         .merge(files::upload_routes())
         .merge(uploads::part_routes())
-        .merge(wikis::upload_routes());
+        .merge(wikis::upload_routes())
+        .merge(board_spreadsheet::upload_routes());
     // What asks whether the server is there needs no session either.
     let unauthenticated = OpenApiRouter::new()
         .merge(auth::unauthenticated_routes())
