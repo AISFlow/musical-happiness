@@ -92,7 +92,7 @@
       id="{uid}-add"
       bind:this={picker}
       bind:value={chosen}
-      class="h-8 min-w-0 flex-1 rounded-md border border-input-border bg-background px-2 roomy:h-touch"
+      class="h-8 min-w-0 flex-1 rounded-md border border-input-border bg-background px-2 text-base md:text-sm roomy:h-touch"
       aria-label={m.account_name_credentials_add()}
       aria-invalid={problem ? 'true' : undefined}
       aria-describedby={problem ? `${uid}-problem` : undefined}

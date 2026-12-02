@@ -1,8 +1,12 @@
 <!--
-  The units due today on the hub of today: each opened by its title, and put
-  off on the reader's own plan by a day, three or a week at a press.
+  The units due today on the hub of today: each opened by its title, marked
+  complete in one tap, or put off on the reader's own plan by a day, three, or
+  a week at a press.
 -->
 <script lang="ts">
+  import CheckIcon from '@lucide/svelte/icons/check';
+
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { TodayHubStore, TodayUnitEntry } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -38,7 +42,18 @@
               {spaceOf(unit)} · {unit.courseTitle || m.course_untitled()} · {unit.effectiveDate}
             </span>
           </button>
-          <span class="ml-auto flex shrink-0 gap-1 pb-1 sm:pb-0" data-testid="today-hub-put-off">
+          <span
+            class="ml-auto flex shrink-0 items-center gap-1 pb-1 sm:pb-0"
+            data-print-hide
+            data-testid="today-hub-put-off"
+          >
+            <IconButton
+              label={m.today_hub_unit_complete({ title })}
+              data-testid="today-hub-unit-complete"
+              onclick={() => void store.completeUnit(unit)}
+            >
+              <CheckIcon />
+            </IconButton>
             {#each PUT_OFF_DAYS as days (days)}
               <Button
                 variant="ghost"

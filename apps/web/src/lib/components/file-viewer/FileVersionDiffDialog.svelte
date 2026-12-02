@@ -206,7 +206,7 @@
         </label>
         <select
           id="{uid}-from"
-          class="h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          class="h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring md:text-sm"
           value={String(fromVersion)}
           data-testid="file-version-diff-from"
           onchange={handleFromChange}
@@ -234,7 +234,7 @@
         </label>
         <select
           id="{uid}-to"
-          class="h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-sm text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          class="h-9 w-full min-w-0 rounded-md border border-input-border bg-background px-2 text-base text-foreground focus-visible:ring-2 focus-visible:ring-ring md:text-sm"
           value={String(toVersion)}
           data-testid="file-version-diff-to"
           onchange={handleToChange}

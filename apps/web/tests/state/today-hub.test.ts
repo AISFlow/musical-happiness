@@ -133,6 +133,30 @@ describe('the hub of today', () => {
     expect(planned?.myPlannedDate).toBe(addDays(today, 3));
     hub.close();
   });
+
+  it('marks a unit due today complete in one action and persists completion', async () => {
+    const { backend, workspace, world } = await openFirstBoard();
+    const course = await backend.course.createCourse(world.workspace.id, {
+      title: 'Systems',
+      visibility: 'private',
+    });
+    const unit = await backend.course.createUnit(course.id, { kind: 'unit', title: 'Lesson 1' });
+    const today = (await backend.accountToday()).today as CalendarDate;
+    await backend.course.putUnitSchedule(course.id, unit.id, { plannedDate: today });
+    const hub = new TodayHubStore(workspace);
+    await hub.load();
+    const item = hub.data?.units.find((one) => one.unitId === unit.id);
+    if (!item) throw new Error('the unit is not due on the hub');
+
+    const completing = hub.completeUnit(item);
+    expect(hub.data?.units.some((one) => one.unitId === unit.id)).toBe(false);
+    await completing;
+    const myProgress = await backend.course.myProgress(course.id);
+    expect(myProgress.some((entry) => entry.unitId === unit.id && entry.completedAt !== null)).toBe(
+      true,
+    );
+    hub.close();
+  });
 });
 
 describe('the value a rule of done gives', () => {

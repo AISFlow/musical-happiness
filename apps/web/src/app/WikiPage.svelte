@@ -1,24 +1,6 @@
 <!--
-  One wiki: its pages as a tree and the page the address names. Which wiki
-  and page comes from the address; this keeps the stores and the address in
-  step.
-
-  A wiki's address without a page shows its first page, the address put in
-  place (no entry of the history). A wiki not there for the reader, a board's
-  identifier at a wiki's address, and a page that is not there show the same
-  "not found" as the rest of the app; one for the invited only that the
-  reader manages without reading it shows a way to its members and to join
-  it (`ManagedContainer`). An open wiki the reader has not joined
-  is read as its viewers read it, under a bar to join it and write in it.
-
-  The page's body is the card's kind of body (`CardBody`), edited together in
-  the page's room; while the wiki is shown the reader is on it, and on the
-  page shown (the wiki's presence), as on a board and its card. Below the body
-  are the page's comments, the card's (`CardComments`, `CommentComposer`),
-  and the page's menu opens the versions of its body, the card's dialog
-  (`BodyVersions`). Where the organization has the AI assistant, the head
-  offers it (`AiAssist`): a suggestion taken goes to the end of the body
-  through its editor.
+  One wiki (`/w/<workspace>/wikis/<wiki>/<page>`): its pages as a tree and the
+  open page's body, backlinks, comments, versions, and optional AI assistant.
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
@@ -122,6 +104,9 @@
               title: store.wiki?.title || m.wiki_untitled(),
               canEdit: store.canEdit,
               canManage: store.canManage,
+              workspace,
+              containerId: store.wikiId,
+              joinable: store.joinable,
               onShare: () => {
                 sharing = true;
               },
@@ -307,6 +292,9 @@
         }}
       />
     {/if}
+    <div data-print-document-title data-testid="print-document-title" class="hidden">
+      {store.wiki?.title || m.wiki_untitled()}
+    </div>
     <div class="min-h-0 flex-1">
       <WikiScreen
         {wiki}

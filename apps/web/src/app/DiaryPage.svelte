@@ -87,6 +87,8 @@
         !store.missing && monthDay
           ? diaryBarTools({
               title: store.diary?.title || m.diary_untitled(),
+              workspace,
+              containerId: store.diaryId,
               onRename: () => {
                 renaming = true;
               },
@@ -258,6 +260,7 @@
     router.openDay(monthDayOf(date), {
       ...(effectiveReach < made ? { reach: effectiveReach } : {}),
     });
+    router.setDiaryOpenYear(undefined);
     chosen = { route: chosen.route, openYear: chosen.openYear, date };
   }
 
@@ -341,6 +344,8 @@
         onStep={step}
         onToday={toToday}
         onPick={pick}
+        openDate={open}
+        diaryTitle={title}
       />
       {#if day === '02-29'}
         <p class="text-sm text-muted-foreground">{m.diary_leap_only()}</p>
@@ -399,6 +404,11 @@
         {/if}
       {/if}
     </div>
+    <div
+      class="h-[calc(var(--safe-bottom)+var(--keyboard))]"
+      aria-hidden="true"
+      data-print-hide
+    ></div>
   </div>
   <!-- Another day or entry shown, the dialog of the one before goes with it. -->
   {#if versions.reading}

@@ -1,14 +1,19 @@
 <!--
   Inner form for creating or editing a personal time entry.
   Mounted only while `TimeEntryDialog` is open so initial state comes directly
-  from props with no syncing `$effect`.
+  from props with no syncing `$effect`. Supports natural-language duration input
+  (`1h 30m`, `1시간 30분`, `90분`, `1.5`), preset/additive quick chips, and defaults
+  to the viewed `defaultDate` (`anchor`) and active `defaultKind`.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { dateOfInstant, startOfDay, type CalendarDate } from '$lib/logic/dates.ts';
   import {
+    formatDurationInput,
     fromDateTimeInput,
+    parseDurationInput,
     TIME_ENTRY_KINDS,
     TIME_NOTE_MAX_CHARS,
     toDateTimeInput,
@@ -34,26 +39,63 @@
     mode: 'create' | 'edit';
     entry?: TimeEntry | undefined;
     timeZone: string;
+    defaultDate?: CalendarDate | undefined;
+    defaultKind?: TimeEntryKind | undefined;
     onCreate: (request: CreateTimeEntryRequest) => Promise<void>;
     onPatch: (entryId: string, patch: TimeEntryPatch) => Promise<void>;
     onCancel: () => void;
     onSaved: () => void;
   }
 
-  let { mode, entry, timeZone, onCreate, onPatch, onCancel, onSaved }: Props = $props();
+  let {
+    mode,
+    entry,
+    timeZone,
+    defaultDate,
+    defaultKind,
+    onCreate,
+    onPatch,
+    onCancel,
+    onSaved,
+  }: Props = $props();
+
+  const MINUTE_MS = 60_000;
+  const HOUR_MS = 3_600_000;
 
   const uid = $props.id();
   const initialNow = Date.now();
-  const initialStart = untrack(() => (entry ? entry.startedAt : initialNow - 30 * 60 * 1000));
-  const initialEnd = untrack(() => (entry ? entry.endedAt : initialNow));
-
   const initialZone = untrack(() => timeZone);
+  const initialDefaultDate = untrack(() => defaultDate);
+  const todayInZone = dateOfInstant(initialNow, initialZone);
+  const initialMode = untrack(() => mode);
+  const anchorOnOtherDate = $derived(
+    mode === 'create' && initialDefaultDate !== undefined && initialDefaultDate !== todayInZone,
+  );
+  const initialOnOtherDate = Boolean(
+    initialMode === 'create' && initialDefaultDate && initialDefaultDate !== todayInZone,
+  );
+
+  const initialStart = untrack(() => {
+    if (entry) return entry.startedAt;
+    if (initialOnOtherDate && initialDefaultDate) {
+      return startOfDay(initialDefaultDate, initialZone) + 9 * HOUR_MS;
+    }
+    return initialNow - 30 * MINUTE_MS;
+  });
+  const initialEnd = untrack(() => {
+    if (entry) return entry.endedAt;
+    if (initialOnOtherDate) return initialStart + 30 * MINUTE_MS;
+    return initialNow;
+  });
+
   const initialStartedInput = toDateTimeInput(initialStart, initialZone);
   const initialEndedInput = initialEnd !== null ? toDateTimeInput(initialEnd, initialZone) : '';
 
-  let kind = $state<TimeEntryKind>(untrack(() => entry?.kind ?? 'study'));
+  let kind = $state<TimeEntryKind>(untrack(() => entry?.kind ?? defaultKind ?? 'study'));
   let startedInput = $state(initialStartedInput);
   let endedInput = $state(initialEndedInput);
+  let durationText = $state('');
+  let startEdited = $state(false);
   let note = $state(untrack(() => entry?.note ?? ''));
   let saving = $state(false);
   let errorText = $state('');
@@ -61,7 +103,59 @@
   const isRunningEdit = $derived(mode === 'edit' && entry?.endedAt === null);
   const noteLength = $derived(Array.from(note).length);
 
+  const PRESET_CHIPS: readonly { id: string; ms: number; label: () => string }[] = [
+    { id: '15m', ms: 15 * MINUTE_MS, label: () => m.time_chip_15m() },
+    { id: '30m', ms: 30 * MINUTE_MS, label: () => m.time_chip_30m() },
+    { id: '60m', ms: 60 * MINUTE_MS, label: () => m.time_chip_1h() },
+  ];
+
+  const ADD_CHIPS: readonly { id: string; deltaMs: number; label: () => string }[] = [
+    { id: 'plus-15m', deltaMs: 15 * MINUTE_MS, label: () => m.time_chip_plus_15m() },
+    { id: 'plus-30m', deltaMs: 30 * MINUTE_MS, label: () => m.time_chip_plus_30m() },
+  ];
+
+  function currentSpanMs(): number {
+    const startMs = fromDateTimeInput(startedInput, timeZone) ?? initialStart;
+    const endMs = fromDateTimeInput(endedInput, timeZone) ?? initialNow;
+    return Math.max(0, endMs - startMs);
+  }
+
+  function applyDurationMs(ms: number): void {
+    errorText = '';
+    if (mode === 'create' && !anchorOnOtherDate && !startEdited) {
+      const endMs = fromDateTimeInput(endedInput, timeZone) ?? initialNow;
+      startedInput = toDateTimeInput(endMs - ms, timeZone);
+      if (endedInput.trim() === '') endedInput = toDateTimeInput(endMs, timeZone);
+    } else {
+      const startMs = fromDateTimeInput(startedInput, timeZone) ?? initialStart;
+      endedInput = toDateTimeInput(startMs + ms, timeZone);
+    }
+  }
+
+  function selectPreset(ms: number): void {
+    applyDurationMs(ms);
+    durationText = formatDurationInput(ms);
+  }
+
+  function addDuration(deltaMs: number): void {
+    const nextMs = currentSpanMs() + deltaMs;
+    applyDurationMs(nextMs);
+    durationText = formatDurationInput(nextMs);
+  }
+
+  function onDurationInput(): void {
+    errorText = '';
+    const trimmed = durationText.trim();
+    if (trimmed === '') return;
+    const parsed = parseDurationInput(trimmed);
+    if (parsed !== undefined) applyDurationMs(parsed);
+  }
+
   function validate(): { startedAt: number; endedAt: number | null } | undefined {
+    if (durationText.trim() !== '' && parseDurationInput(durationText) === undefined) {
+      errorText = m.time_error_invalid_duration();
+      return undefined;
+    }
     const startUnchanged = mode === 'edit' && entry && startedInput === initialStartedInput;
     const startedAt = startUnchanged ? entry.startedAt : fromDateTimeInput(startedInput, timeZone);
     if (startedAt === undefined) {
@@ -176,6 +270,53 @@
     </div>
   </fieldset>
 
+  {#if !isRunningEdit}
+    <div class="flex flex-col gap-2">
+      <Label for="{uid}-duration">{m.time_field_duration()}</Label>
+      <Input
+        id="{uid}-duration"
+        type="text"
+        autocomplete="off"
+        bind:value={durationText}
+        placeholder={m.time_field_duration_placeholder()}
+        data-testid="time-form-duration"
+        class="text-base md:text-sm roomy:h-touch"
+        oninput={onDurationInput}
+      />
+      <div
+        class="flex flex-wrap items-center gap-1.5"
+        role="group"
+        aria-label={m.time_quick_chips_label()}
+        data-testid="time-quick-chips"
+      >
+        {#each PRESET_CHIPS as chip (chip.id)}
+          <button
+            type="button"
+            data-testid="time-chip-{chip.id}"
+            class="inline-flex min-h-8 items-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted roomy:min-h-touch"
+            onclick={() => {
+              selectPreset(chip.ms);
+            }}
+          >
+            {chip.label()}
+          </button>
+        {/each}
+        {#each ADD_CHIPS as chip (chip.id)}
+          <button
+            type="button"
+            data-testid="time-chip-{chip.id}"
+            class="inline-flex min-h-8 items-center rounded-md border border-dashed border-input-border bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted roomy:min-h-touch"
+            onclick={() => {
+              addDuration(chip.deltaMs);
+            }}
+          >
+            {chip.label()}
+          </button>
+        {/each}
+      </div>
+    </div>
+  {/if}
+
   <div class="grid gap-3 sm:grid-cols-2">
     <div class="flex flex-col gap-1.5">
       <Label for="{uid}-start">{m.time_field_started_at()}</Label>
@@ -185,7 +326,12 @@
         bind:value={startedInput}
         required
         data-testid="time-form-started-at"
-        class="roomy:h-touch"
+        class="text-base md:text-sm roomy:h-touch"
+        oninput={() => {
+          startEdited = true;
+          durationText = '';
+          errorText = '';
+        }}
       />
     </div>
     <div class="flex flex-col gap-1.5">
@@ -196,7 +342,11 @@
         bind:value={endedInput}
         required={!isRunningEdit}
         data-testid="time-form-ended-at"
-        class="roomy:h-touch"
+        class="text-base md:text-sm roomy:h-touch"
+        oninput={() => {
+          durationText = '';
+          errorText = '';
+        }}
       />
     </div>
   </div>
@@ -223,7 +373,7 @@
       rows={3}
       placeholder={m.time_field_note_placeholder()}
       data-testid="time-form-note"
-      class="resize-none"
+      class="resize-none text-base md:text-sm"
     />
   </div>
 

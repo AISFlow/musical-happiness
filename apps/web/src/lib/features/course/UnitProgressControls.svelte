@@ -194,7 +194,7 @@
           autocomplete="off"
           disabled={busy}
           data-testid="unit-last-position-input"
-          class="h-8 max-w-60 min-w-36 flex-1 text-sm roomy:h-touch"
+          class="h-8 max-w-60 min-w-36 flex-1 text-base md:text-sm roomy:h-touch"
           oninput={() => {
             if (validationError !== '') validationError = validate(draft);
           }}

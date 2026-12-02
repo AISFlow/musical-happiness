@@ -30,6 +30,12 @@ export const TIME_NOTE_MAX_CHARS = 1000;
 /** Maximum valid epoch millisecond timestamp accepted by the server. */
 export const TIME_MAX_TIMESTAMP = 8_640_000_000_000_000;
 
+/** Maximum single-entry duration accepted by the natural-language parser (10,000 hours). */
+const MAX_PARSED_DURATION_MS = 10_000 * 3_600_000;
+const HOUR_MS = 3_600_000;
+const MINUTE_MS = 60_000;
+const SECOND_MS = 1_000;
+
 /** Period granularity for the personal "My time" summary screen. */
 export type TimePeriod = 'day' | 'week' | 'month';
 
@@ -82,6 +88,93 @@ export function durationParts(ms: number): DurationParts {
 export function formatTimerClock(ms: number): string {
   const { hours, minutes, seconds } = durationParts(ms);
   return `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)}`;
+}
+
+/** Formats a positive millisecond duration as compact `"1h 30m"` / `"45m"` / `"30s"` text. */
+export function formatDurationInput(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const { hours, minutes, seconds } = durationParts(Math.round(ms));
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours}h`);
+  if (minutes > 0) parts.push(`${minutes}m`);
+  if (seconds > 0 && hours === 0) parts.push(`${seconds}s`);
+  return parts.join(' ') || '1m';
+}
+
+const COLON_DURATION = /^(\d+):([0-5]\d)(?::([0-5]\d))?$/;
+const BARE_HOURS = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+const HALF_HOUR_KO = /^반\s*시간$/;
+const DURATION_TOKEN =
+  /(\d+(?:\.\d+)?|\.\d+)\s*(hours?|hrs?|hr|h|시간|minutes?|mins?|min|m|분|seconds?|secs?|sec|s|초)|(반)|(\d+)/giy;
+
+function validParsedMs(ms: number): number | undefined {
+  const rounded = Math.round(ms);
+  return Number.isFinite(rounded) && rounded > 0 && rounded <= MAX_PARSED_DURATION_MS
+    ? rounded
+    : undefined;
+}
+
+/**
+ * Parses natural-language duration input into milliseconds.
+ *
+ * Accepts English and Korean unit expressions (`"1h 30m"`, `"1시간 30분"`,
+ * `"1시간 반"`, `"90분"`, `"45m"`), colon form (`"1:30"`), and bare decimal or
+ * integer hours (`"1.5"` -> 1h 30m). Returns `undefined` when invalid or `<= 0`.
+ */
+export function parseDurationInput(raw: string): number | undefined {
+  const text = raw.trim();
+  if (text === '') return undefined;
+  if (HALF_HOUR_KO.test(text)) return 30 * MINUTE_MS;
+  const colon = COLON_DURATION.exec(text);
+  if (colon) {
+    const h = Number(colon[1]);
+    const m = Number(colon[2]);
+    const s = colon[3] ? Number(colon[3]) : 0;
+    return validParsedMs(h * HOUR_MS + m * MINUTE_MS + s * SECOND_MS);
+  }
+  if (BARE_HOURS.test(text)) {
+    return validParsedMs(Number(text) * HOUR_MS);
+  }
+  let cursor = 0;
+  let totalMs = 0;
+  let seenUnit: 'h' | 'm' | 's' | undefined;
+  const used = new Set<'h' | 'm' | 's'>();
+  while (cursor < text.length) {
+    while (cursor < text.length && /[\s,]/.test(text[cursor] ?? '')) cursor += 1;
+    if (cursor >= text.length) break;
+    DURATION_TOKEN.lastIndex = cursor;
+    const match = DURATION_TOKEN.exec(text);
+    if (!match) return undefined;
+    cursor = DURATION_TOKEN.lastIndex;
+    if (match[3]) {
+      if (seenUnit !== 'h' || used.has('m')) return undefined;
+      used.add('m');
+      seenUnit = 'm';
+      totalMs += 30 * MINUTE_MS;
+    } else if (match[4]) {
+      // Allow trailing minutes after hours (`"1h 30"`, `"1시간 30"`).
+      const mins = Number(match[4]);
+      if (seenUnit !== 'h' || used.has('m') || mins >= 60) return undefined;
+      used.add('m');
+      seenUnit = 'm';
+      totalMs += mins * MINUTE_MS;
+    } else {
+      const amount = Number(match[1]);
+      const unitRaw = (match[2] ?? '').toLowerCase();
+      const bucket: 'h' | 'm' | 's' =
+        unitRaw === '시간' || unitRaw.startsWith('h')
+          ? 'h'
+          : unitRaw === '분' || unitRaw.startsWith('m')
+            ? 'm'
+            : 's';
+      if (used.has(bucket)) return undefined;
+      used.add(bucket);
+      seenUnit = bucket;
+      const factor = bucket === 'h' ? HOUR_MS : bucket === 'm' ? MINUTE_MS : SECOND_MS;
+      totalMs += amount * factor;
+    }
+  }
+  return used.size > 0 ? validParsedMs(totalMs) : undefined;
 }
 
 /** ISO weekday (`1` = Monday .. `7` = Sunday) for a calendar date. */

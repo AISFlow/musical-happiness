@@ -224,6 +224,27 @@ export class TodayHubStore {
     void this.load({ diaries: false });
   }
 
+  /** Marks `unit` complete right from the hub of today, dropping any stale in-flight read. */
+  async completeUnit(unit: TodayUnitEntry): Promise<void> {
+    const course = this.workspace.backend.course;
+    if (!course) return;
+    this.#leave((data) => ({
+      ...data,
+      units: data.units.filter((one) => one.unitId !== unit.unitId),
+    }));
+    try {
+      await course.putUnitProgress(
+        unit.courseId,
+        unit.unitId,
+        { completed: true },
+        unit.workspace.workspaceId,
+      );
+    } catch (error) {
+      this.workspace.report('save', error);
+    }
+    void this.load({ diaries: false });
+  }
+
   close(): void {
     this.#closed = true;
     this.#readings += 1;

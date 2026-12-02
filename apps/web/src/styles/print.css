@@ -161,6 +161,28 @@
   [data-testid='unit-last-position-clear'],
   [data-testid='unit-schedule-add'],
   [data-testid='unit-notes-add'],
+  [data-testid='unit-lesson-footer'],
+  [data-testid='unit-review-schedule-toggle'],
+  [data-testid='review-interval-picker'],
+  [data-testid='review-suggest-bar'],
+  [data-testid='unit-note-form'],
+  [data-testid='unit-note-actions'],
+  [data-testid='reaction-add'],
+  [data-testid='ai-assist-trigger'],
+  [data-testid='active-timer-pill'],
+  [data-testid='time-switch-toast'],
+  [data-testid='target-timer-start'],
+  [data-testid='target-timer-stop'],
+  [data-testid='today-hub-tabs'],
+  [data-testid='today-hub-refresh'],
+  [data-testid='today-hub-put-off'],
+  [data-testid='today-hub-unit-complete'],
+  [data-testid='today-hub-card-done'],
+  [data-testid='today-hub-unlock'],
+  [data-testid='time-entry-edit'],
+  [data-testid='time-entry-delete'],
+  [data-testid='time-entry-stop'],
+  [data-testid='time-load-more'],
   [data-testid='comment-composer'],
   [data-testid='view-header'],
   [data-testid='view-shown'],
@@ -228,6 +250,19 @@
     display: none !important;
   }
 
+  /* Print-only container / document breadcrumb heading replacing the hidden TopBar. */
+  [data-print-document-title] {
+    display: block !important;
+    margin-bottom: 0.75rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--muted-foreground);
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
   /* Strip remote collaborator selection shading without hiding the selected text. */
   .doc-caret-selection {
     background: transparent !important;
@@ -289,7 +324,9 @@
   [data-testid='gantt-scroller'],
   .doc-body .embedded-view-scroll,
   [data-testid='card-scroll'],
-  [data-testid='diary-page'] {
+  [data-testid='diary-page'],
+  [data-testid='today-hub-page'],
+  [data-testid='my-time-screen'] {
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;

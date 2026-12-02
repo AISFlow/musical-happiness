@@ -3,11 +3,13 @@ import { describe, expect, it } from 'vitest';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import {
   durationParts,
+  formatDurationInput,
   formatTimerClock,
   fromDateTimeInput,
   groupEntriesByDay,
   liveSummary,
   msInRange,
+  parseDurationInput,
   periodBounds,
   shiftPeriod,
   toDateTimeInput,
@@ -24,6 +26,37 @@ describe('time logic: duration formatting', () => {
 
   it('splits hours, minutes, and seconds cleanly', () => {
     expect(durationParts(7_385_000)).toEqual({ hours: 2, minutes: 3, seconds: 5 });
+  });
+
+  it('parses natural-language English, Korean, colon, and bare-hour durations', () => {
+    const MIN = 60_000;
+    expect(parseDurationInput('1h 30m')).toBe(90 * MIN);
+    expect(parseDurationInput('1h30m')).toBe(90 * MIN);
+    expect(parseDurationInput('2 hrs 15 mins')).toBe(135 * MIN);
+    expect(parseDurationInput('1시간 30분')).toBe(90 * MIN);
+    expect(parseDurationInput('1시간30분')).toBe(90 * MIN);
+    expect(parseDurationInput('1시간 반')).toBe(90 * MIN);
+    expect(parseDurationInput('반시간')).toBe(30 * MIN);
+    expect(parseDurationInput('90분')).toBe(90 * MIN);
+    expect(parseDurationInput('45m')).toBe(45 * MIN);
+    expect(parseDurationInput('1.5')).toBe(90 * MIN);
+    expect(parseDurationInput('0.5')).toBe(30 * MIN);
+    expect(parseDurationInput('2')).toBe(120 * MIN);
+    expect(parseDurationInput('1:30')).toBe(90 * MIN);
+    expect(parseDurationInput('1h 30')).toBe(90 * MIN);
+    expect(parseDurationInput('1시간 15')).toBe(75 * MIN);
+    expect(parseDurationInput('1분 30초')).toBe(90_000);
+    expect(formatDurationInput(90 * MIN)).toBe('1h 30m');
+    expect(formatDurationInput(45 * MIN)).toBe('45m');
+
+    expect(parseDurationInput('')).toBeUndefined();
+    expect(parseDurationInput('   ')).toBeUndefined();
+    expect(parseDurationInput('0')).toBeUndefined();
+    expect(parseDurationInput('0m')).toBeUndefined();
+    expect(parseDurationInput('-30m')).toBeUndefined();
+    expect(parseDurationInput('1h 2h')).toBeUndefined();
+    expect(parseDurationInput('1:75')).toBeUndefined();
+    expect(parseDurationInput('not a duration')).toBeUndefined();
   });
 });
 
