@@ -17,10 +17,13 @@ use object_store::{
 };
 use tokio::io::{AsyncRead, AsyncWriteExt as _};
 
+use self::watched_writer::WatchedWriter;
 use super::measure::measured;
 use super::{ObjectListing, OpenedFile, StorageError, StoredObject, UNANSWERED_FOR};
 use crate::config::S3Config;
 use crate::metrics::{FilesBackend, FilesOperation, Metrics};
+
+mod watched_writer;
 
 /// How long a request may take to connect to the object store.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -241,8 +244,10 @@ impl S3Files {
             writer: Some(BufWriter::new(Arc::clone(&self.store), self.key(path)?)),
             path: path.to_owned(),
         };
+        // The waits on the bucket are watched, not the time the reader takes.
         let writer = guard.writer.as_mut().expect("writer just initialized");
-        let written = match tokio::io::copy(reader, writer).await {
+        let mut writer = WatchedWriter::new(writer, Arc::clone(&self.failure_epoch));
+        let written = match tokio::io::copy(reader, &mut writer).await {
             Ok(written) => written,
             Err(error) => {
                 // A large object is uploaded in parts; without this they would stay in
@@ -256,7 +261,10 @@ impl S3Files {
             }
         };
         let mut writer = guard.writer.take().expect("writer still held");
-        if let Err(error) = writer.shutdown().await {
+        let ended = WatchedWriter::new(&mut writer, Arc::clone(&self.failure_epoch))
+            .shutdown()
+            .await;
+        if let Err(error) = ended {
             if let Err(abort) = writer.abort().await {
                 tracing::warn!(error = %abort, path, "cannot abort the unfinished upload");
             }

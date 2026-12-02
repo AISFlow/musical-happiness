@@ -351,6 +351,40 @@ async fn ready_within(server: &TestServer, limit: Duration) -> Duration {
 /// answers again, the server is ready again.
 #[tokio::test]
 async fn s3_readiness_fails_within_seconds_when_the_bucket_stops_answering() {
+    stalled_request_makes_the_server_not_ready(|app| {
+        tokio::spawn(async move {
+            let size = app.files().size("org/board/stalled").await;
+            assert!(
+                matches!(size, Ok(None)),
+                "the object is not there: {size:?}"
+            );
+        })
+    })
+    .await;
+}
+
+/// [`s3_readiness_fails_within_seconds_when_the_bucket_stops_answering`] with an
+/// upload: the `PUT` of a file the bucket holds is found as a request is.
+#[tokio::test]
+async fn s3_readiness_fails_within_seconds_when_the_bucket_holds_an_upload() {
+    stalled_request_makes_the_server_not_ready(|app| {
+        tokio::spawn(async move {
+            let written = app
+                .files()
+                .write("org/board/stalled", &mut &b"0123456789"[..])
+                .await;
+            assert!(matches!(written, Ok(10)), "the file is stored: {written:?}");
+        })
+    })
+    .await;
+}
+
+/// Stalls the bucket, sends the request `request` spawns, and checks that `/ready`
+/// answers `503` within seconds of the stall and `200` again once the bucket answers
+/// and the request has ended.
+async fn stalled_request_makes_the_server_not_ready(
+    request: impl FnOnce(fvoci_server::app::App) -> tokio::task::JoinHandle<()>,
+) {
     let s3 = crate::fake_s3::FakeS3::start().await;
     let server = Setup::native()
         .metrics_at("127.0.0.1:0")
@@ -362,8 +396,7 @@ async fn s3_readiness_fails_within_seconds_when_the_bucket_stops_answering() {
 
     s3.stall_requests();
     let stalled = Instant::now();
-    let app = server.app.clone();
-    let hung = tokio::spawn(async move { app.files().size("org/board/stalled").await });
+    let hung = request(server.app.clone());
     ready(&server).await.check_ok();
     assert_eq!(
         s3.counts().ready_puts,
@@ -393,14 +426,10 @@ async fn s3_readiness_fails_within_seconds_when_the_bucket_stops_answering() {
     assert!(!hung.is_finished(), "the request is still unanswered");
 
     s3.recover_requests();
-    let answered = tokio::time::timeout(Duration::from_secs(5), hung)
+    tokio::time::timeout(Duration::from_secs(5), hung)
         .await
         .expect("the request is answered once the bucket is")
-        .expect("the request's task ends");
-    assert!(
-        matches!(answered, Ok(None)),
-        "the object is not there: {answered:?}"
-    );
+        .expect("the request ends as it should");
     ready_within(&server, Duration::from_secs(10)).await;
     server.teardown().await;
 }
