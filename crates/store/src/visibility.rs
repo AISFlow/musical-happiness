@@ -39,12 +39,12 @@ use crate::Tenant;
 /// The least time after an abandoned authorization write that reads are not cached:
 /// longer than a commit that was already sent takes on PostgreSQL with asynchronous
 /// or local commit (a synchronous standby that stalls can hold it longer).
-const SETTLE: Duration = Duration::from_secs(60);
+pub(crate) const SETTLE: Duration = Duration::from_secs(60);
 
 /// Maximum time [`Visibility::version`] waits for an active authorization writer to
 /// finish before falling back to an uncached snapshot (`cacheable: false`), preventing a
 /// long-running write transaction from stalling reads across the organization.
-const VERSION_WAIT: Duration = Duration::from_millis(250);
+pub(crate) const VERSION_WAIT: Duration = Duration::from_millis(250);
 
 /// How long after an abandoned authorization write reads are not cached, for a store
 /// whose statements may wait up to `longest_wait` for another writer (SQLite's busy
@@ -248,6 +248,11 @@ impl Visibility {
 
     async fn version_within(&self, tenant: Tenant, max_wait: Duration) -> VisibilityVersion {
         let reach = Reach::of_reader(tenant);
+        if let Some(version) =
+            self.under_locks(reach, |writers, version| (writers == 0).then_some(version))
+        {
+            return version;
+        }
         let mut changes = self.changed.subscribe();
         let deadline = tokio::time::Instant::now() + max_wait;
         loop {

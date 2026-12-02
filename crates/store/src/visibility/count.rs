@@ -76,6 +76,12 @@ impl Store {
         self.inner.visibility.version(self.tenant).await
     }
 
+    /// The global authorization revision moved by every organization's visibility writes,
+    /// regardless of this handle's tenant.
+    pub async fn every_visibility_version(&self) -> VisibilityVersion {
+        self.inner.visibility.version(crate::Tenant::Unset).await
+    }
+
     /// Runs a dispatch only while its checked revision is current and settled: no
     /// write of its scope started or ended since.
     pub fn if_visibility_current(&self, version: VisibilityVersion, send: impl FnOnce()) -> bool {

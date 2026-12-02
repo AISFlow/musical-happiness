@@ -1,6 +1,7 @@
 //! Authentication: session tokens, passwords, and read tokens of shared boards.
 
 pub mod api_token;
+mod cache;
 pub mod hash_queue;
 pub mod limiter;
 pub mod oidc;
@@ -12,11 +13,12 @@ pub mod token;
 use std::sync::Arc;
 
 use fvoci_model::{ContainerKind, Leaving, Session};
-use fvoci_store::{SharedContainer, Store};
+use fvoci_store::{LiveApiToken, SharedContainer, Store};
 
 use crate::config::Settings;
 use crate::error::AppError;
 use api_token::TokenLimits;
+use cache::AuthCache;
 use token::{Origins, SessionCookie};
 
 /// How long after the last recorded use of a session its next use is recorded: ten
@@ -36,6 +38,8 @@ pub struct Authenticator {
     origins: Origins,
     /// How many requests personal API tokens sent this minute.
     token_limits: Arc<TokenLimits>,
+    /// Revision-exact caches for positive session, API token, and shared-link lookups.
+    cache: Arc<AuthCache>,
 }
 
 /// A session a token was found to stand for.
@@ -64,6 +68,7 @@ impl Authenticator {
             token_limits: Arc::new(TokenLimits::new(
                 limiter::Limits::from_config(config).address_attempts_per_minute,
             )),
+            cache: Arc::default(),
         }
     }
 
@@ -137,27 +142,72 @@ impl Authenticator {
         if api_token::is_api_token(token) {
             return Err(api_token::refused_as_session());
         }
-        match self
-            .store
-            .get_session(
-                &secret::token_digest(token),
-                now,
-                now.saturating_sub(self.session_idle_millis),
-            )
-            .await
+        let digest = secret::token_digest(token);
+        let idle_since = now.saturating_sub(self.session_idle_millis);
+        let revision = self.store.auth_revision().await;
+        if revision.cacheable()
+            && let Some(session) = self.cache.get_session(revision, &digest)
+            && session.expires_at > now
+            && session.last_used_at > idle_since
         {
-            Ok(session) => Ok(session),
+            return Ok(session);
+        }
+        match self.store.get_session(&digest, now, idle_since).await {
+            Ok(session) => {
+                if revision.cacheable() && self.store.auth_revision().await == revision {
+                    self.cache.insert_session(revision, digest, session.clone());
+                }
+                Ok(session)
+            }
             // An unknown or expired token is an everyday refusal; a store that fails is
             // the server's fault and is reported as such. The session of an account that
             // waits to be deleted is told so: it is good for the way back.
             Err(error) if error.is_not_found() => {
-                Err(match self.leaving_session_at(token, now).await? {
+                Err(match self.leaving_session_by_digest(&digest, now).await? {
                     Some(_) => AppError::account_deletion_pending(),
                     None => AppError::unauthorized("invalid session token"),
                 })
             }
             Err(error) => Err(AppError::from(error).context("looking up the session")),
         }
+    }
+
+    /// Looks up the personal API token active at `now` under its SHA-256 digest,
+    /// reusing positive lookups at the same cacheable [`fvoci_store::AuthRevision`].
+    ///
+    /// Invalid, expired, or revoked tokens are never cached.
+    ///
+    /// # Errors
+    ///
+    /// Returns a server error if the store lookup fails.
+    pub async fn authenticate_api_token(
+        &self,
+        token: &str,
+        now: i64,
+    ) -> Result<Option<LiveApiToken>, AppError> {
+        if !api_token::is_well_formed(token) {
+            return Ok(None);
+        }
+        let digest = secret::token_digest(token);
+        let revision = self.store.auth_revision().await;
+        if revision.cacheable()
+            && let Some(live) = self.cache.get_api_token(revision, &digest)
+            && live.expires_at > now
+        {
+            return Ok(Some(live));
+        }
+        let found = self
+            .store
+            .live_api_token(&digest, now)
+            .await
+            .map_err(|error| AppError::from(error).context("looking up the token"))?;
+        if let Some(ref live) = found
+            && revision.cacheable()
+            && self.store.auth_revision().await == revision
+        {
+            self.cache.insert_api_token(revision, digest, live.clone());
+        }
+        Ok(found)
     }
 
     /// The session a token belongs to, if it is one of an account that waits to be
@@ -182,12 +232,17 @@ impl Authenticator {
         if api_token::is_api_token(token) {
             return Ok(None);
         }
+        self.leaving_session_by_digest(&secret::token_digest(token), now)
+            .await
+    }
+
+    async fn leaving_session_by_digest(
+        &self,
+        digest: &str,
+        now: i64,
+    ) -> Result<Option<(Session, Leaving)>, AppError> {
         self.store
-            .leaving_session(
-                &secret::token_digest(token),
-                now,
-                now.saturating_sub(self.session_idle_millis),
-            )
+            .leaving_session(digest, now, now.saturating_sub(self.session_idle_millis))
             .await
             .map_err(|error| AppError::from(error).context("looking up the session"))
     }
@@ -226,13 +281,33 @@ impl Authenticator {
         if !self.public_shared_containers {
             return Ok(None);
         }
+        let revision = (
+            self.store.every_visibility_version().await,
+            self.store.auth_revision().await,
+        );
+        let cacheable = revision.0.cacheable() && revision.1.cacheable();
+        if cacheable && let Some(shared) = self.cache.get_shared(revision, container_id, read_token)
+        {
+            return Ok(Some(shared));
+        }
         // Whose board it is, is not known here, and need not be: the store hands the
         // organization of a shared board to whoever holds its token, and to nobody
         // else.
-        Ok(self
+        let found = self
             .store
             .shared_container(container_id, read_token)
-            .await?)
+            .await?;
+        if let Some(ref shared) = found
+            && cacheable
+            && (
+                self.store.every_visibility_version().await,
+                self.store.auth_revision().await,
+            ) == revision
+        {
+            self.cache
+                .insert_shared(revision, container_id, read_token, shared.clone());
+        }
+        Ok(found)
     }
 }
 

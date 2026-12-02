@@ -199,7 +199,8 @@ impl App {
         workspace_id: &str,
     ) -> Result<Option<WorkspaceAccess>, AppError> {
         let Some(access) = self
-            .store()
+            .inner
+            .request_wall
             .resolve_workspace(asker.user_id, workspace_id)
             .await?
         else {
@@ -279,10 +280,11 @@ impl App {
         if access.kind == OrgKind::Personal {
             return Ok(delegation.allow_personal_space);
         }
+        let org_app = self.in_organization(&access.org_id)?;
         let reach = self
-            .in_organization(&access.org_id)?
-            .store()
-            .api_token_reach(&delegation.token_id, workspace_id)
+            .inner
+            .request_wall
+            .api_token_reach(org_app.store(), &delegation.token_id, workspace_id)
             .await?;
         let Some(reach) = reach else {
             return Ok(false);

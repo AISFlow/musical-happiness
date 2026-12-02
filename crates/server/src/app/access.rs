@@ -10,6 +10,7 @@ use fvoci_model::{Container, ContainerMember, ContainerRole, Upload, UploadPart,
 use fvoci_store::DeletedContainer;
 
 use super::App;
+use super::request_wall::ContainerWallRevision;
 use crate::error::AppError;
 use crate::permissions::{self, Actor, ContainerFacts, ContainerScope, Grant};
 
@@ -71,6 +72,27 @@ impl App {
         user_id: &str,
         container_id: &str,
     ) -> Result<Option<ContainerAccess>, AppError> {
+        let org_id = self.store().tenant().org_id();
+        let rev = if org_id.is_some() && !user_id.is_empty() && !container_id.is_empty() {
+            Some(
+                self.inner
+                    .request_wall
+                    .container_revision(self.store())
+                    .await,
+            )
+        } else {
+            None
+        };
+        if let Some(rev) = rev
+            && rev.cacheable()
+            && let Some(cached) = self
+                .inner
+                .request_wall
+                .get_container(rev, user_id, container_id)
+            && self.reaches_container(&cached.container)
+        {
+            return Ok(Some(cached));
+        }
         let facts = self
             .store()
             .container_access_facts(container_id, user_id)
@@ -88,7 +110,9 @@ impl App {
             Some(container) => &container.workspace_id,
             None => self.reach.workspace.as_deref().unwrap_or(""),
         };
-        let actor = self.actor(user_id, workspace_id).await?;
+        let (actor, actor_org_id) = self
+            .actor_for_container(rev, container.as_ref(), user_id, workspace_id)
+            .await?;
         let Some(container) = container else {
             return Ok(None);
         };
@@ -104,13 +128,68 @@ impl App {
                 },
             )
         };
-        Ok(Some(ContainerAccess {
+        let access = ContainerAccess {
             container,
             actor,
             member,
             team_role,
             grant,
-        }))
+        };
+        if let Some(rev) = rev
+            && rev.cacheable()
+            && access.grant.sees()
+            && !access.container.is_builtin
+            && org_id.is_some()
+            && actor_org_id == org_id
+            && self
+                .inner
+                .request_wall
+                .container_revision(self.store())
+                .await
+                == rev
+        {
+            self.inner
+                .request_wall
+                .insert_container(rev, user_id, container_id, access.clone());
+        }
+        Ok(Some(access))
+    }
+
+    /// Resolves `actor` for a container check: when caching is active for a non-builtin
+    /// container, reads through the revision-pinned workspace wall (0 DB calls on a warm
+    /// hit; fresh DB read if roles moved since `enter_workspace_as`) so a stale
+    /// `known_actor` can never poison the new revision's container cache. When auth
+    /// revisions are unsettled, both present and absent containers take `self.actor` so
+    /// read counts remain identical and the result is not cached.
+    async fn actor_for_container(
+        &self,
+        rev: Option<ContainerWallRevision>,
+        container: Option<&Container>,
+        user_id: &str,
+        workspace_id: &str,
+    ) -> Result<(Actor, Option<String>), AppError> {
+        if let (Some(rev), Some(container)) = (rev, container)
+            && rev.cacheable()
+            && !container.is_builtin
+            && self.inner.request_wall.auth_cacheable().await
+        {
+            let access = self
+                .inner
+                .request_wall
+                .resolve_workspace(user_id, workspace_id)
+                .await?;
+            return Ok(match access {
+                Some(access) => (
+                    Actor {
+                        org: access.org_role,
+                        workspace: Some(access.workspace_role),
+                    },
+                    Some(access.org_id),
+                ),
+                None => (Actor::default(), None),
+            });
+        }
+        Ok((self.actor(user_id, workspace_id).await?, None))
     }
 
     /// Refuses to make a board of a kind this handle does not reach
@@ -259,7 +338,8 @@ impl App {
             return Ok(*actor);
         }
         let access = self
-            .store()
+            .inner
+            .request_wall
             .resolve_workspace(user_id, workspace_id)
             .await?;
         Ok(access.map_or(Actor::default(), |access| Actor {

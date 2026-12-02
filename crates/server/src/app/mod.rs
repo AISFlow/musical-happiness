@@ -75,6 +75,7 @@ mod reactions;
 mod readiness;
 mod reconcile;
 mod references;
+mod request_wall;
 mod search;
 mod server_lock;
 mod slots;
@@ -356,6 +357,8 @@ struct Inner {
     server_lock: server_lock::Holder,
     /// The limit on reads of shared boards whose token opens nothing.
     shared_reads: SharedReads,
+    /// Revision-exact cache for workspace entry, API token reach, and container access.
+    request_wall: request_wall::RequestWall,
     /// Who has which file open in the editor (`file_leases`).
     file_leases: file_leases::FileLeases,
     /// The search of bodies, on the search server if one is configured.
@@ -399,7 +402,9 @@ impl App {
         store.set_file_versions_kept(config.max_file_versions);
         // The authenticator reads what is no organization's (sessions), and asks the
         // directory whose a shared board is: it is given no organization to reach.
-        let auth = Authenticator::new(store.scoped(Tenant::Unset), &settings);
+        let unscoped_store = store.scoped(Tenant::Unset);
+        let auth = Authenticator::new(unscoped_store.clone(), &settings);
+        let request_wall = request_wall::RequestWall::new(unscoped_store);
         let login_limiter =
             LoginLimiter::new(Limits::from_config(config)).with_metrics(metrics.clone());
         let password_work = HashQueue::new(
@@ -469,6 +474,7 @@ impl App {
                 collab,
                 server_lock: server_lock::Holder::default(),
                 shared_reads: SharedReads::default(),
+                request_wall,
                 file_leases: file_leases::FileLeases::default(),
                 search,
                 assistant,

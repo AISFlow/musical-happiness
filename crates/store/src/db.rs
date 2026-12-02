@@ -88,6 +88,7 @@ pub(crate) struct Scope<'c> {
     /// ([`crate::observe::Watch`]).
     writes: Option<&'c AtomicBool>,
     visibility: Option<&'c crate::visibility::Writing<'c>>,
+    auth_revision: Option<&'c crate::auth_revision::Writing<'c>>,
     /// How many versions are kept of a comment and of a card's body.
     versions_kept: VersionsKept,
     /// Whether the store notes changes for the search server
@@ -163,6 +164,7 @@ impl<'c> Scope<'c> {
             wrote: false,
             writes: None,
             visibility: None,
+            auth_revision: None,
             versions_kept,
             search_outbox: None,
             noting: Noting::Named,

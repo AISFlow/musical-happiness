@@ -10,7 +10,7 @@ use fvoci_store::{ByAgent, LiveApiToken, Making};
 
 use super::{App, Asker};
 use crate::auth::api_token::{self, Delegation, USE_RECORDING_INTERVAL_MILLIS};
-use crate::auth::{now_millis, secret};
+use crate::auth::now_millis;
 use crate::error::AppError;
 
 /// How a caller showed who they are.
@@ -179,14 +179,10 @@ impl App {
     ) -> Result<LiveApiToken, AppError> {
         let limits = self.authenticator().token_limits();
         limits.admit_address(address, Instant::now())?;
-        let found = if api_token::is_well_formed(token) {
-            self.store()
-                .live_api_token(&secret::token_digest(token), now)
-                .await
-                .map_err(|error| AppError::from(error).context("looking up the token"))?
-        } else {
-            None
-        };
+        let found = self
+            .authenticator()
+            .authenticate_api_token(token, now)
+            .await?;
         if let Some(live) = found {
             return Ok(live);
         }

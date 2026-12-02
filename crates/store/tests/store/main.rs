@@ -19,6 +19,7 @@ mod ai_attachments;
 mod alone;
 mod api_tokens;
 mod attachment_search;
+mod auth_revision;
 mod block_reads_and_patches;
 mod blocks;
 mod blocks_and_deletion;

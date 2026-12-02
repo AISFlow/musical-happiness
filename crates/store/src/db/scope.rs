@@ -114,12 +114,25 @@ impl<'c> Scope<'c> {
         }
     }
 
+    pub(crate) fn tracking_auth_revision(
+        self,
+        auth_revision: &'c crate::auth_revision::Writing<'c>,
+    ) -> Self {
+        Self {
+            auth_revision: Some(auth_revision),
+            ..self
+        }
+    }
+
     /// Notes that a statement that may write starts.
     pub(super) fn starts_writing(&mut self, sql: &Sql) {
         if let Some(visibility) = self.visibility
             && !sql.changes_no_access
         {
             visibility.statement(&sql.text);
+        }
+        if let Some(auth_revision) = self.auth_revision {
+            auth_revision.statement(&sql.text);
         }
         self.wrote = true;
         if let Some(writes) = self.writes {
