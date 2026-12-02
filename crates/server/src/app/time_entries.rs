@@ -236,6 +236,9 @@ impl App {
         query: &TimeEntryQuery<'_>,
         page: ListPage,
     ) -> Result<TimeEntryList, AppError> {
+        if !self.reaches_workspace(workspace_id) {
+            return Err(AppError::not_found("target"));
+        }
         let filter = TimeEntryFilter {
             from: query.from,
             to: query.to,
@@ -267,10 +270,11 @@ impl App {
         request: &CreateTimeEntryRequest,
     ) -> Result<TimeEntry, AppError> {
         request.check_request()?;
-        if request
-            .workspace_id
-            .as_deref()
-            .is_some_and(|ws| ws != workspace_id)
+        if !self.reaches_workspace(workspace_id)
+            || request
+                .workspace_id
+                .as_deref()
+                .is_some_and(|ws| ws != workspace_id)
         {
             return Err(AppError::not_found("target"));
         }
@@ -279,9 +283,14 @@ impl App {
             .tenant()
             .org_id()
             .ok_or_else(|| AppError::internal("workspace handle stands in no organization"))?;
+        let ws_app = if self.reach.workspace.is_some() {
+            self.clone()
+        } else {
+            self.in_workspace(workspace_id)
+        };
         let target = if let Some(bid) = request.block_id.as_deref() {
             resolve_block_target(
-                self.clone(),
+                ws_app,
                 self.clone(),
                 org_id,
                 workspace_id.to_owned(),
@@ -292,7 +301,7 @@ impl App {
             .await?
         } else if let Some(cid) = request.container_id.as_deref() {
             resolve_container_target(
-                self.clone(),
+                ws_app,
                 self.clone(),
                 org_id,
                 workspace_id.to_owned(),
@@ -351,6 +360,9 @@ impl App {
         patch: &TimeEntryPatch,
     ) -> Result<TimeEntry, AppError> {
         patch.check_request()?;
+        if !self.reaches_workspace(workspace_id) {
+            return Err(AppError::not_found("time entry"));
+        }
         let outcome = self
             .store()
             .patch_workspace_time_entry(user_id, workspace_id, entry_id, patch, now_millis())
@@ -370,6 +382,9 @@ impl App {
         workspace_id: &str,
         entry_id: &str,
     ) -> Result<(), AppError> {
+        if !self.reaches_workspace(workspace_id) {
+            return Err(AppError::not_found("time entry"));
+        }
         if self
             .store()
             .delete_workspace_time_entry(user_id, workspace_id, entry_id)

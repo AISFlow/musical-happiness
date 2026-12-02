@@ -40,6 +40,25 @@ export interface Gesture {
   entries: Entry[];
   /** The history it was begun in (`clear` begins another). */
   history: number;
+  /** Set when an aborted multi-write gesture discards its steps. */
+  aborted?: boolean;
+}
+
+export function gestureStepCount(gesture: Gesture | undefined): number {
+  let count = 0;
+  for (const entry of gesture?.entries ?? []) count += entry.steps.length;
+  return count;
+}
+
+export function abortGesture(gesture: Gesture | undefined): boolean {
+  if (!gesture) return false;
+  gesture.aborted = true;
+  let hadSteps = false;
+  for (const entry of gesture.entries) {
+    if (entry.steps.length > 0) hadSteps = true;
+    entry.steps = [];
+  }
+  return hadSteps;
 }
 
 export type Action = 'undo' | 'redo';

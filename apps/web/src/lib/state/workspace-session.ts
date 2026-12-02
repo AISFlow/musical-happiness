@@ -129,6 +129,92 @@ export class WorkspaceSession {
     return refreshVisitSidebar(this.#visit);
   }
 
+  async #readSessionBootstrap(session: number): Promise<
+    | {
+        me: NonNullable<Workspace['me']>;
+        workspaces: WorkspaceInfo[];
+        settings: AccountSettings;
+        retentionDays: number;
+      }
+    | undefined
+  > {
+    const { backend } = this.#store;
+    const readWorkspaces = () =>
+      backend.workspaces().then(
+        (workspaces) => ({ workspaces, suspended: false }),
+        (error: unknown) => {
+          if (isProcessingSuspended(error)) return { workspaces: [], suspended: true };
+          throw error;
+        },
+      );
+    const readSettings = () =>
+      backend.settings().then(
+        (settings) => ({ settings, suspended: false }),
+        (error: unknown) => {
+          if (isProcessingSuspended(error)) {
+            return { settings: { ...DEFAULT_ACCOUNT_SETTINGS }, suspended: true };
+          }
+          throw error;
+        },
+      );
+    const readRetention = () =>
+      backend.trashRetentionDays().then(
+        (days) => ({ days, suspended: false }),
+        (error: unknown) => ({ days: 30, suspended: isProcessingSuspended(error) }),
+      );
+    let [me, workspacesRes, settingsRes, retentionRes] = await Promise.all([
+      backend.me(),
+      readWorkspaces(),
+      readSettings(),
+      readRetention(),
+    ]);
+    if (session !== this.#sessionGen) return undefined;
+    const anyBlocked = workspacesRes.suspended || settingsRes.suspended || retentionRes.suspended;
+    const anyAllowed = !workspacesRes.suspended || !settingsRes.suspended;
+    if (
+      (anyBlocked && !me.processingSuspendedAt) ||
+      (Boolean(me.processingSuspendedAt) && anyAllowed)
+    ) {
+      const refreshed = await backend.me().catch((error: unknown) => {
+        if (sessionOver(error)) throw error;
+        return undefined;
+      });
+      if (session !== this.#sessionGen) return undefined;
+      if (!refreshed) {
+        if (anyBlocked)
+          me = { ...me, processingSuspendedAt: me.processingSuspendedAt ?? Date.now() };
+      } else if (refreshed.processingSuspendedAt) {
+        me = refreshed;
+        workspacesRes = { workspaces: [], suspended: true };
+        settingsRes = { settings: { ...DEFAULT_ACCOUNT_SETTINGS }, suspended: true };
+      } else {
+        me = refreshed;
+        [workspacesRes, settingsRes, retentionRes] = await Promise.all([
+          workspacesRes.suspended ? readWorkspaces() : Promise.resolve(workspacesRes),
+          settingsRes.suspended ? readSettings() : Promise.resolve(settingsRes),
+          retentionRes.suspended ? readRetention() : Promise.resolve(retentionRes),
+        ]);
+        if (session !== this.#sessionGen) return undefined;
+        if (workspacesRes.suspended || settingsRes.suspended || retentionRes.suspended) {
+          const rechecked = await backend.me().catch((error: unknown) => {
+            if (sessionOver(error)) throw error;
+            return undefined;
+          });
+          if (session !== this.#sessionGen) return undefined;
+          me = rechecked?.processingSuspendedAt
+            ? rechecked
+            : { ...(rechecked ?? me), processingSuspendedAt: Date.now() };
+        }
+      }
+    }
+    return {
+      me,
+      workspaces: workspacesRes.workspaces,
+      settings: settingsRes.settings,
+      retentionDays: retentionRes.days,
+    };
+  }
+
   async load(
     workspaceId?: string,
     leaves?: (settings: AccountSettings) => boolean,
@@ -143,40 +229,9 @@ export class WorkspaceSession {
     store.workspaces = [];
     store.status = 'loading';
     try {
-      const [initialMe, workspacesRes, settingsRes, retentionDays] = await Promise.all([
-        store.backend.me(),
-        store.backend.workspaces().then(
-          (workspaces) => ({ workspaces, suspended: false }),
-          (error: unknown) => {
-            if (isProcessingSuspended(error)) return { workspaces: [], suspended: true };
-            throw error;
-          },
-        ),
-        store.backend.settings().then(
-          (settings) => ({ settings, suspended: false }),
-          (error: unknown) => {
-            if (isProcessingSuspended(error)) {
-              return { settings: { ...DEFAULT_ACCOUNT_SETTINGS }, suspended: true };
-            }
-            throw error;
-          },
-        ),
-        store.backend.trashRetentionDays().catch(() => 30),
-      ]);
-      if (session !== this.#sessionGen) return;
-      const { workspaces } = workspacesRes;
-      const { settings } = settingsRes;
-      let me = initialMe;
-      if ((workspacesRes.suspended || settingsRes.suspended) && !me.processingSuspendedAt) {
-        const refreshed = await store.backend.me().catch((error: unknown) => {
-          if (sessionOver(error)) throw error;
-          return undefined;
-        });
-        if (session !== this.#sessionGen) return;
-        me = refreshed?.processingSuspendedAt
-          ? refreshed
-          : { ...(refreshed ?? me), processingSuspendedAt: Date.now() };
-      }
+      const bootstrap = await this.#readSessionBootstrap(session);
+      if (!bootstrap || session !== this.#sessionGen) return;
+      const { me, workspaces, settings, retentionDays } = bootstrap;
       store.me = me;
       store.workspaces = workspaces;
       store.trashRetentionDays = retentionDays;

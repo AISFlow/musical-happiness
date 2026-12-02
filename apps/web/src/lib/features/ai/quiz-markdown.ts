@@ -21,10 +21,78 @@ const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 const DETAILS_OPEN_LINE = /^ {0,3}<details(?:\s[^>]*)?>/i;
 const DETAILS_CLOSE_LINE = /^ {0,3}<\/details\s*>$/i;
+const ATX_HEADING_OR_HR = /^ {0,3}(?:#{1,6}(?:[ \t]+.*|[ \t]*)|(?:[-*_][ \t]*){3,})$/;
 const SUMMARY_OPEN_AT = /^<summary(?:\s[^>]*)?>/i;
 const SUMMARY_CLOSE_AT = /^<\/summary\s*>/i;
 const SUMMARY_CLOSE_END = /(?<=(?:^|[^\\])(?:\\\\)*)<\/summary\s*>[ \t]*$/i;
 const INLINE_TAG = /<details(?:\s[^>]*)?>|<\/details\s*>|<\/summary\s*>/gi;
+
+function trimBlankLines(text: string): string {
+  const trimmed = text.replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, '');
+  return trimmed.trim() === '' ? '' : trimmed;
+}
+
+/** CommonMark §2.2 / §4.4: non-blank line indented by at least 4 columns (tabs expand to 4). */
+function hasCodeIndent(line: string): boolean {
+  if (line.trim() === '') return false;
+  let col = 0;
+  for (let i = 0; i < line.length && col < 4; i += 1) {
+    const ch = line[i];
+    if (ch === ' ') col += 1;
+    else if (ch === '\t') col += 4 - (col % 4);
+    else return false;
+  }
+  return col >= 4;
+}
+
+function hasNextIndentedCodeLine(lines: readonly string[], fromIndex: number): boolean {
+  for (let i = fromIndex; i < lines.length; i += 1) {
+    const candidate = lines[i] ?? '';
+    if (candidate.trim() === '') continue;
+    return hasCodeIndent(candidate);
+  }
+  return false;
+}
+
+function hasActiveDetailsOutsideCode(text: string): boolean {
+  const lines = text.split('\n');
+  let fence: Fence | undefined;
+  let inIndentedCode = false;
+  let inParagraph = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    if (fence !== undefined) {
+      if (isFenceCloser(line, fence)) fence = undefined;
+      continue;
+    }
+    if (inIndentedCode) {
+      if (line.trim() === '') {
+        if (!hasNextIndentedCodeLine(lines, i + 1)) inIndentedCode = false;
+        continue;
+      }
+      if (hasCodeIndent(line)) continue;
+      inIndentedCode = false;
+    }
+    const opener = parseFenceOpener(line);
+    if (opener !== undefined) {
+      fence = opener;
+      inParagraph = false;
+      continue;
+    }
+    if (line.trim() === '') {
+      inParagraph = false;
+      continue;
+    }
+    if (hasCodeIndent(line)) {
+      if (!inParagraph) inIndentedCode = true;
+      continue;
+    }
+    if (/<details(?:\s[^>]*)?>/i.test(line)) return true;
+    inParagraph = !ATX_HEADING_OR_HR.test(line);
+  }
+  return false;
+}
 
 function parseFenceOpener(line: string): Fence | undefined {
   const match = FENCE_OPEN.exec(line);
@@ -65,8 +133,8 @@ function unwrapOuterFence(text: string): string {
   }
 
   if (stack.length !== 0) return text;
-  const inner = lines.slice(1, -1).join('\n').trim();
-  return /<details(?:\s[^>]*)?>/i.test(inner) ? inner : text;
+  const inner = trimBlankLines(lines.slice(1, -1).join('\n'));
+  return hasActiveDetailsOutsideCode(inner) ? inner : text;
 }
 
 function isEscaped(text: string, index: number): boolean {
@@ -253,52 +321,90 @@ function collapseOutsideFences(entries: readonly OutLine[]): string {
   return result.join('\n');
 }
 
+function appendNormalizedDetailsLine(out: OutLine[], rawLine: string): boolean {
+  let inParagraph = false;
+  for (const part of splitInlineDetailsTags(rawLine)) {
+    if (part === '') {
+      inParagraph = false;
+      out.push({ text: '', fenced: false });
+      continue;
+    }
+    const prev = out.at(-1);
+    const isDetailsBoundary = DETAILS_OPEN_LINE.test(part) || DETAILS_CLOSE_LINE.test(part);
+    if (isDetailsBoundary && prev !== undefined && prev.text.trim() !== '') {
+      out.push({ text: '', fenced: false });
+    }
+    out.push({ text: part, fenced: false });
+    if (SUMMARY_CLOSE_END.test(part) || DETAILS_CLOSE_LINE.test(part)) {
+      out.push({ text: '', fenced: false });
+      inParagraph = false;
+    } else {
+      inParagraph = !isDetailsBoundary && !ATX_HEADING_OR_HR.test(part);
+    }
+  }
+  return inParagraph;
+}
+
 /**
  * Ensures `<details>` quiz blocks are unwrapped from accidental outer fences and
  * separated by blank lines outside code blocks so `readMarkdown` creates one
  * collapsible `details` node per question.
  */
 export function normalizeQuizMarkdown(raw: string): string {
-  const cleaned = unwrapOuterFence(raw.replace(/\r\n?/g, '\n').trim());
+  const cleaned = unwrapOuterFence(trimBlankLines(raw.replace(/\r\n?/g, '\n')));
   if (!/<details(?:\s[^>]*)?>/i.test(cleaned)) return cleaned;
 
   const lines = cleaned.split('\n');
   const out: OutLine[] = [];
   let fence: Fence | undefined;
+  let inIndentedCode = false;
+  let inParagraph = false;
 
-  for (const rawLine of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i] ?? '';
     if (fence !== undefined) {
       if (isFenceCloser(rawLine, fence)) fence = undefined;
       out.push({ text: rawLine, fenced: true });
       continue;
     }
-
+    if (inIndentedCode) {
+      if (rawLine.trim() === '') {
+        if (hasNextIndentedCodeLine(lines, i + 1)) {
+          out.push({ text: rawLine, fenced: true });
+          continue;
+        }
+        inIndentedCode = false;
+      } else if (hasCodeIndent(rawLine)) {
+        out.push({ text: rawLine, fenced: true });
+        continue;
+      } else {
+        inIndentedCode = false;
+      }
+    }
     const opener = parseFenceOpener(rawLine);
     if (opener !== undefined) {
       fence = opener;
+      inParagraph = false;
       out.push({ text: rawLine, fenced: true });
       continue;
     }
-
     if (rawLine.trim() === '') {
+      inParagraph = false;
       out.push({ text: '', fenced: false });
       continue;
     }
-
-    for (const part of splitInlineDetailsTags(rawLine)) {
-      const prev = out.at(-1);
-      if (
-        (DETAILS_OPEN_LINE.test(part) || DETAILS_CLOSE_LINE.test(part)) &&
-        prev !== undefined &&
-        prev.text.trim() !== ''
-      ) {
-        out.push({ text: '', fenced: false });
+    if (hasCodeIndent(rawLine)) {
+      if (!inParagraph) {
+        const prev = out.at(-1);
+        if (prev !== undefined && prev.text.trim() !== '') out.push({ text: '', fenced: false });
+        inIndentedCode = true;
+        out.push({ text: rawLine, fenced: true });
+      } else {
+        out.push({ text: rawLine, fenced: false });
       }
-      out.push({ text: part, fenced: false });
-      if (SUMMARY_CLOSE_END.test(part) || DETAILS_CLOSE_LINE.test(part)) {
-        out.push({ text: '', fenced: false });
-      }
+      continue;
     }
+    inParagraph = appendNormalizedDetailsLine(out, rawLine);
   }
 
   return collapseOutsideFences(out);

@@ -30,10 +30,12 @@
  */
 
 import {
+  abortGesture,
   call,
   cancel,
   deferred,
   detached,
+  gestureStepCount,
   reaim,
   ready,
   replaceCut,
@@ -94,9 +96,8 @@ export class UndoManager {
   }
 
   /**
-   * The number of the step that would be undone next, which no two steps share (the
-   * how-manieth step placed, over the life of the history); 0 without one. A time
-   * can name two steps made in the same millisecond: this cannot.
+   * The number of the step that would be undone next, which no two steps share
+   * (0 without one). Unlike timestamps, two steps in one ms never collide.
    */
   get currentStep(): number {
     return this.#entries[this.#index]?.placed ?? 0;
@@ -161,14 +162,9 @@ export class UndoManager {
   }
 
   /**
-   * Runs a gesture whose changes (performed with the `groupId` it is given)
-   * are one step, in place from the first of them; with `placedAtOnce`, from
-   * its start (a gesture that reads before it changes anything: an undo
-   * asked for during the reading is of it, and it is of the history it was
-   * begun in). An undo asked for while the gesture is under way waits for
-   * its end. A gesture that changes nothing leaves the history as it was:
-   * a step placed at once is no change until its first one, so the undos
-   * and redos asked for before it are dropped then, not when it is placed.
+   * Runs a gesture whose `groupId` changes form one step (from the start when
+   * `placedAtOnce` is set). Undos asked meanwhile wait for the gesture to end;
+   * a gesture that changes nothing leaves history and prior asks intact.
    */
   async group<T>(gesture: (groupId: string) => Promise<T>, placedAtOnce = false): Promise<T> {
     groupCounter += 1;
@@ -191,10 +187,19 @@ export class UndoManager {
       this.#gestures.delete(groupId);
       over.resolve();
       for (const entry of record.entries) {
+        if (record.aborted) entry.steps = [];
         entry.gesture = undefined;
         this.#forgetIfEmpty(entry);
       }
     }
+  }
+
+  groupStepCount(groupId: string): number {
+    return gestureStepCount(this.#gestures.get(groupId));
+  }
+
+  dropGroup(groupId: string): void {
+    if (abortGesture(this.#gestures.get(groupId))) this.onStateDidChange?.();
   }
 
   /**
@@ -237,6 +242,11 @@ export class UndoManager {
   /** The step `step` belongs to: its gesture's, the last step's of its group, or a new one. */
   #place(step: Step, groupId: string | undefined, isDiscardable: boolean): Entry {
     const gesture = groupId === undefined ? undefined : this.#gestures.get(groupId);
+    if (gesture?.aborted) {
+      const ignored = detached(groupId);
+      ignored.steps.push(step);
+      return ignored;
+    }
     const last = this.#entries[this.#index];
     let entry = gesture
       ? this.#continued(gesture)

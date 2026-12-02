@@ -253,5 +253,44 @@ describe('a suggestion put at the end of a body', () => {
     const stored5 = toStoredDoc(e5.getJSON() as DocNode);
     const codeText = stored5.content?.[1]?.content?.[1]?.content?.[0]?.content?.[0]?.text;
     expect(codeText).toBe('text = """first\n\n\nlast"""');
+
+    // 6. CommonMark 4-space (and tab) indented code blocks containing `<details>` / `<summary>`
+    //    stay verbatim code blocks rather than splitting or prematurely closing quiz `<details>`.
+    const indentedInQuiz = normalizeQuizMarkdown(
+      [
+        '<details>',
+        '<summary>Q4. HTML 접기 태그 문법</summary>',
+        '    <details><summary>안쪽 예시</summary>코드 본문</details>',
+        '',
+        '',
+        '\t<details>',
+        '\t<summary>탭 들여쓰기</summary>',
+        '\t</details>',
+        '</details>',
+      ].join('\n'),
+    );
+    const e6 = create();
+    expect(appendMarkdown(e6, indentedInQuiz)).toBe(true);
+    expect(blocks(e6)).toEqual(['paragraph', 'details']);
+    const stored6 = toStoredDoc(e6.getJSON() as DocNode);
+    const q4Content = stored6.content?.[1]?.content?.[1]?.content;
+    expect(q4Content?.[0]?.type).toBe('codeBlock');
+    expect(q4Content?.[0]?.content?.[0]?.text).toBe(
+      [
+        '<details><summary>안쪽 예시</summary>코드 본문</details>',
+        '',
+        '',
+        '<details>',
+        '<summary>탭 들여쓰기</summary>',
+        '</details>',
+      ].join('\n'),
+    );
+
+    // Top-level 4-space indented code block on line 0 is also preserved as a code block.
+    const topLevelIndented = '    <details><summary>코드만</summary>예시</details>';
+    expect(normalizeQuizMarkdown(topLevelIndented)).toBe(topLevelIndented);
+    const e7 = create();
+    expect(appendMarkdown(e7, normalizeQuizMarkdown(topLevelIndented))).toBe(true);
+    expect(blocks(e7)).toEqual(['paragraph', 'codeBlock']);
   });
 });

@@ -199,6 +199,7 @@ describe('Gantt Auto-shift cascade, permission guards, rollback, and UndoManager
     canEdit?: boolean;
     gate?: ReactiveGate;
     shouldFail?: (cardId: string, value: PropertyValue | undefined) => boolean;
+    beforeWrite?: (cardId: string, value: PropertyValue | undefined) => Promise<void> | undefined;
   }
 
   function buildUndoBoard(cards: Card[], options: UndoBoardOptions = {}) {
@@ -237,6 +238,7 @@ describe('Gantt Auto-shift cascade, permission guards, rollback, and UndoManager
         try {
           await undo.perform(
             async () => {
+              await options.beforeWrite?.(cardId, value);
               if (options.shouldFail?.(cardId, value)) throw new Error(`refused ${cardId}`);
               store.cards = store.cards.map((c) =>
                 c.id === cardId
@@ -747,6 +749,8 @@ describe('Gantt Auto-shift cascade, permission guards, rollback, and UndoManager
       to: '2026-11-15',
     });
     expect(dc2.status).toBe('');
+    expect(partial.undo.canUndo).toBe(false);
+    expect(partial.undo.canRedo).toBe(false);
 
     // Undo and Redo must NEVER resurrect a half-shifted state
     await partial.undo.undo();
@@ -767,6 +771,140 @@ describe('Gantt Auto-shift cascade, permission guards, rollback, and UndoManager
       from: '2026-11-13',
       to: '2026-11-14',
     });
+  });
+
+  it('invalidates stale rollback on concurrent drag or remote WebSocket update and leaves no aborted UndoManager step', async () => {
+    function deferredGate() {
+      let resolve!: () => void;
+      const promise = new Promise<void>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    }
+
+    // 1. Prior user edit + remote WebSocket update arriving on `b` before `c` fails:
+    //    `a` rolls back, remote WS value on `b` stays intact, and prior undo entry stays on top.
+    const priorCard = datedCard('p', { from: '2026-11-01' });
+    const a1 = datedCard('a', { from: '2026-11-10', to: '2026-11-12' });
+    const b1 = datedCard('b', { from: '2026-11-13', to: '2026-11-14' }, [
+      relationLink('a', 'fs', 0),
+    ]);
+    const c1 = datedCard('c', { from: '2026-11-14', to: '2026-11-15' }, [
+      relationLink('b', 'fs', 0),
+    ]);
+    const c1Gate = deferredGate();
+    const c1Started = deferredGate();
+    const wsBoard = buildUndoBoard([priorCard, a1, b1, c1], {
+      beforeWrite: (id) => {
+        if (id === 'c') {
+          c1Started.resolve();
+          return c1Gate.promise;
+        }
+        return undefined;
+      },
+      shouldFail: (id, value) => id === 'c' && value !== undefined,
+    });
+    const wsDc = createDateChange(wsBoard.board);
+
+    // Record a real user edit before the aborted auto-shift gesture.
+    wsDc.drop('p', 'move', {
+      first: '2026-11-03' as CalendarDate,
+      last: '2026-11-03' as CalendarDate,
+    });
+    await vi.waitFor(() => {
+      expect(wsDc.writing).toBe(0);
+    });
+    expect(wsBoard.dueOf('p')).toEqual({ from: '2026-11-03' });
+    expect(wsBoard.undo.canUndo).toBe(true);
+
+    wsDc.setAutoShift(true);
+    wsDc.drop('a', 'move', {
+      first: '2026-11-15' as CalendarDate,
+      last: '2026-11-17' as CalendarDate,
+    });
+    await c1Started.promise;
+
+    // Simulate a remote WebSocket update arriving for `b` while `c` is still in flight.
+    wsBoard.store.cards = wsBoard.store.cards.map((card) =>
+      card.id === 'b'
+        ? {
+            ...card,
+            updatedAt: card.updatedAt + 50,
+            fields: {
+              ...card.fields,
+              properties: { ...card.fields.properties, [DUE.id]: { from: '2026-11-28' } },
+            },
+          }
+        : card,
+    );
+    c1Gate.resolve();
+    await vi.waitFor(() => {
+      expect(wsDc.writing).toBe(0);
+    });
+
+    // `a` rolled back to Nov 10..12, `b` preserved remote WS Nov 28, and a single undo reverts `p`!
+    expect(wsBoard.dueOf('a')).toEqual({ from: '2026-11-10', to: '2026-11-12' });
+    expect(wsBoard.dueOf('b')).toEqual({ from: '2026-11-28' });
+    expect(wsBoard.dueOf('c')).toEqual({ from: '2026-11-14', to: '2026-11-15' });
+    await wsBoard.undo.undo();
+    expect(wsBoard.dueOf('p')).toEqual({ from: '2026-11-01' });
+    expect(wsBoard.dueOf('b')).toEqual({ from: '2026-11-28' });
+    expect(wsBoard.undo.canUndo).toBe(false);
+
+    // 2. Concurrent second drag arriving before Drag 1's failing `c` settles:
+    //    Drag 1's rollback must NOT overwrite Drag 2's state or status.
+    const a2 = datedCard('a', { from: '2026-11-10', to: '2026-11-12' });
+    const b2 = datedCard('b', { from: '2026-11-13', to: '2026-11-14' }, [
+      relationLink('a', 'fs', 0),
+    ]);
+    const c2 = datedCard('c', { from: '2026-11-14', to: '2026-11-15' }, [
+      relationLink('b', 'fs', 0),
+    ]);
+    const drag1CGate = deferredGate();
+    const drag1CStarted = deferredGate();
+    let cCalls = 0;
+    const raceBoard = buildUndoBoard([a2, b2, c2], {
+      beforeWrite: (id) => {
+        if (id === 'c') {
+          cCalls += 1;
+          if (cCalls === 1) {
+            drag1CStarted.resolve();
+            return drag1CGate.promise;
+          }
+        }
+        return undefined;
+      },
+      shouldFail: (id, value) =>
+        id === 'c' && typeof value === 'object' && 'from' in value && value.from === '2026-11-18',
+    });
+    const raceDc = createDateChange(raceBoard.board);
+    raceDc.setAutoShift(true);
+
+    // Drag 1: move `a` to Nov 15..17 (`c` will stall and fail)
+    raceDc.drop('a', 'move', {
+      first: '2026-11-15' as CalendarDate,
+      last: '2026-11-17' as CalendarDate,
+    });
+    await drag1CStarted.promise;
+
+    // Drag 2: user immediately drags `a` further to Nov 22..24 (succeeds!)
+    raceDc.drop('a', 'move', {
+      first: '2026-11-22' as CalendarDate,
+      last: '2026-11-24' as CalendarDate,
+    });
+    await vi.waitFor(() => {
+      expect(raceBoard.dueOf('c')).toEqual({ from: '2026-11-25', to: '2026-11-26' });
+    });
+
+    // Now Drag 1's `c` fails late: must NOT roll back `a`, `b`, `c` or clear Drag 2's status!
+    drag1CGate.resolve();
+    await vi.waitFor(() => {
+      expect(raceDc.writing).toBe(0);
+    });
+    expect(raceBoard.dueOf('a')).toEqual({ from: '2026-11-22', to: '2026-11-24' });
+    expect(raceBoard.dueOf('b')).toEqual({ from: '2026-11-24', to: '2026-11-25' });
+    expect(raceBoard.dueOf('c')).toEqual({ from: '2026-11-25', to: '2026-11-26' });
+    expect(raceDc.status).toBe('Auto-shifted 2 dependent cards.');
   });
 
   it('stops safely at cycles in planAutoShiftWrites without infinite loops', () => {

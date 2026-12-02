@@ -275,6 +275,7 @@ struct HwpxTable {
 
 #[derive(Debug, Default)]
 struct NestedRow {
+    table_depth: usize,
     cells: Vec<String>,
     current_cell: String,
 }
@@ -349,14 +350,16 @@ impl<'a> HwpxSectionHandler<'a> {
                     cell.paragraphs.push(text);
                 }
             }
-        } else if !self.nested_rows.is_empty() {
+        } else if let Some(row) = self
+            .nested_rows
+            .last_mut()
+            .filter(|row| row.table_depth == para.table_depth)
+        {
             self.builder.charge_text_bytes(text.len())?;
-            if let Some(row) = self.nested_rows.last_mut() {
-                if !row.current_cell.is_empty() {
-                    append_bounded(&mut row.current_cell, " ")?;
-                }
-                append_bounded(&mut row.current_cell, &text)?;
+            if !row.current_cell.is_empty() {
+                append_bounded(&mut row.current_cell, " ")?;
             }
+            append_bounded(&mut row.current_cell, &text)?;
         }
         Ok(())
     }
@@ -384,14 +387,20 @@ impl<'a> HwpxSectionHandler<'a> {
             if local == "tr" {
                 self.builder.charge_table_row()?;
                 if kind == TagKind::Open {
-                    self.nested_rows.push(NestedRow::default());
+                    self.nested_rows.push(NestedRow {
+                        table_depth: self.table_depth,
+                        ..NestedRow::default()
+                    });
                 }
                 return Ok(true);
             }
             if local == "tc" {
                 self.builder.charge_table_cell()?;
                 if kind == TagKind::Open
-                    && let Some(row) = self.nested_rows.last_mut()
+                    && let Some(row) = self
+                        .nested_rows
+                        .last_mut()
+                        .filter(|row| row.table_depth == self.table_depth)
                 {
                     row.current_cell.clear();
                 }
@@ -493,14 +502,17 @@ impl<'a> HwpxSectionHandler<'a> {
         }
         if para.table_depth > 1 {
             let text = normalize_paragraph_text(&para.text);
-            if !text.is_empty() && !self.nested_rows.is_empty() {
+            if !text.is_empty()
+                && let Some(row) = self
+                    .nested_rows
+                    .last_mut()
+                    .filter(|row| row.table_depth == para.table_depth)
+            {
                 self.builder.charge_text_bytes(text.len())?;
-                if let Some(row) = self.nested_rows.last_mut() {
-                    if !row.current_cell.is_empty() {
-                        append_bounded(&mut row.current_cell, " ")?;
-                    }
-                    append_bounded(&mut row.current_cell, &text)?;
+                if !row.current_cell.is_empty() {
+                    append_bounded(&mut row.current_cell, " ")?;
                 }
+                append_bounded(&mut row.current_cell, &text)?;
             }
             return Ok(());
         }
@@ -539,35 +551,64 @@ impl<'a> HwpxSectionHandler<'a> {
             }
         } else if self.table_depth > 1 {
             if local == "tc" {
-                if let Some(row) = self.nested_rows.last_mut() {
+                if let Some(row) = self
+                    .nested_rows
+                    .last_mut()
+                    .filter(|row| row.table_depth == self.table_depth)
+                {
                     let cell_text = std::mem::take(&mut row.current_cell);
                     row.cells.push(cell_text);
                 }
             } else if local == "tr"
+                && self
+                    .nested_rows
+                    .last()
+                    .is_some_and(|row| row.table_depth == self.table_depth)
                 && let Some(row) = self.nested_rows.pop()
             {
-                let line = row
-                    .cells
-                    .into_iter()
-                    .filter(|cell| !cell.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" | ");
-                if !line.is_empty()
-                    && self
-                        .active_table
-                        .as_ref()
-                        .and_then(|table| table.active_cell.as_ref())
-                        .is_some()
-                {
-                    self.builder.charge_table_paragraph(0)?;
-                    if let Some(outer_cell) = self
-                        .active_table
-                        .as_mut()
-                        .and_then(|table| table.active_cell.as_mut())
-                    {
-                        outer_cell.paragraphs.push(line);
-                    }
-                }
+                self.finish_nested_row(row)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_nested_row(&mut self, row: NestedRow) -> Result<(), ExtractDocumentError> {
+        let non_empty: Vec<String> = row.cells.into_iter().filter(|c| !c.is_empty()).collect();
+        let line = non_empty.join(" | ");
+        if line.is_empty() {
+            return Ok(());
+        }
+        let join_bytes = non_empty.len().saturating_sub(1).saturating_mul(3);
+        let parent_depth = self.table_depth;
+        if let Some(parent_row) = self
+            .nested_rows
+            .iter_mut()
+            .rev()
+            .find(|candidate| candidate.table_depth < parent_depth)
+        {
+            let sep = usize::from(!parent_row.current_cell.is_empty());
+            self.builder
+                .charge_text_bytes(join_bytes.saturating_add(sep))?;
+            if !parent_row.current_cell.is_empty() {
+                append_bounded(&mut parent_row.current_cell, " ")?;
+            }
+            append_bounded(&mut parent_row.current_cell, &line)?;
+            return Ok(());
+        }
+        if self
+            .active_table
+            .as_ref()
+            .and_then(|table| table.active_cell.as_ref())
+            .is_some()
+        {
+            self.builder.charge_text_bytes(join_bytes)?;
+            self.builder.charge_table_paragraph(0)?;
+            if let Some(outer_cell) = self
+                .active_table
+                .as_mut()
+                .and_then(|table| table.active_cell.as_mut())
+            {
+                outer_cell.paragraphs.push(line);
             }
         }
         Ok(())

@@ -99,6 +99,54 @@ describe('PIPA data-subject privacy and operator compliance state', () => {
     // Data-subject export still succeeds while suspended.
     const pkg = await backend.privacy.personalData();
     expect(pkg.account.processingSuspendedAt).toBeDefined();
+
+    // `boards()` in MemoryBackend also enforces `processing_suspended` (403) like the real server.
+    await expect(backend.boards(world.workspace.id)).rejects.toMatchObject({
+      status: 403,
+      reason: 'processing_suspended',
+    });
+    workspace.close();
+  });
+
+  it('retries blocked session bootstrap reads when processing_suspended is lifted before me() resumes', async () => {
+    const { world, readerId, backend } = await setupComplianceWorld();
+    const reader = world.users.get(readerId);
+    if (!reader) throw new Error('expected reader user');
+
+    const origWorkspaces = backend.workspaces.bind(backend);
+    const origSettings = backend.settings.bind(backend);
+    const origRetention = backend.trashRetentionDays.bind(backend);
+    let wsCalls = 0;
+    let settingsCalls = 0;
+    let retentionCalls = 0;
+
+    // First attempt hits 403 `processing_suspended`; suspension is lifted before `me()` re-check runs.
+    vi.spyOn(backend, 'workspaces').mockImplementation(async () => {
+      wsCalls += 1;
+      if (wsCalls === 1) throw new BackendError(403, { reason: 'processing_suspended' });
+      return origWorkspaces();
+    });
+    vi.spyOn(backend, 'settings').mockImplementation(async () => {
+      settingsCalls += 1;
+      if (settingsCalls === 1) throw new BackendError(403, { reason: 'processing_suspended' });
+      return origSettings();
+    });
+    vi.spyOn(backend, 'trashRetentionDays').mockImplementation(async () => {
+      retentionCalls += 1;
+      if (retentionCalls === 1) throw new BackendError(403, { reason: 'processing_suspended' });
+      return origRetention();
+    });
+
+    const workspace = new Workspace({ backend, locale: () => 'en' });
+    await workspace.load();
+
+    expect(wsCalls).toBe(2);
+    expect(settingsCalls).toBe(2);
+    expect(retentionCalls).toBe(2);
+    expect(workspace.status).toBe('ready');
+    expect(workspace.me?.processingSuspendedAt).toBeUndefined();
+    expect(workspace.workspaces.length).toBeGreaterThan(0);
+    expect(workspace.entered).toBe('ready');
     workspace.close();
   });
 
