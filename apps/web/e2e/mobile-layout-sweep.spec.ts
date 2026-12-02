@@ -147,10 +147,8 @@ test('Board screen fits 390x844 across views with zero horizontal overflow', asy
   await expect(page.getByTestId('board-page')).toBeVisible();
   const viewsButton = page.getByTestId('view-header').locator('[data-tool="views"]');
 
-  // The shared space is named at the head of the top bar on a phone too, cut short.
   await assertScreenFits(page, 'Board (default view)', [
     { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
-    { name: 'space-badge-name', locator: topBar(page).getByTestId('space-badge-name') },
     { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
     { name: 'views-switcher', locator: viewsButton },
     { name: 'board-page', locator: page.getByTestId('board-page') },
@@ -207,6 +205,11 @@ test('Wiki screen fits 390x844 with zero horizontal overflow', async ({ page }) 
 test('Course screen fits 390x844 with zero horizontal overflow', async ({ page }) => {
   await openApp(page);
   await showSidebar(page);
+  // The drawer names the space the reader is in, which the phone's top bar leaves out.
+  await expect(sidebar(page).getByTestId('sidebar-space')).not.toBeEmpty();
+  await assertScreenFits(page, 'Sidebar drawer', [
+    { name: 'sidebar-space', locator: sidebar(page).getByTestId('sidebar-space') },
+  ]);
   await sidebar(page).getByTestId('add-board').click();
   const picker = page.getByTestId('template-picker');
   await expect(picker).toBeVisible();

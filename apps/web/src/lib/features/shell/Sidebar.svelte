@@ -1,12 +1,15 @@
 <!--
   The sidebar: workspace switcher, search, categories with their containers,
   and footer navigation/actions (`SidebarDialogs.svelte` holds the dialogs).
+  As a drawer (a phone), its head also names the space the reader is in: the
+  top bar there keeps its room for the title, and names no shared space.
 -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
 
   import BuildingIcon from '@lucide/svelte/icons/building-2';
   import ClockIcon from '@lucide/svelte/icons/clock';
+  import LockIcon from '@lucide/svelte/icons/lock';
   import NotebookPenIcon from '@lucide/svelte/icons/notebook-pen';
   import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -45,6 +48,7 @@
   import type { FavoritePlaces } from './favorite-places.ts';
   import SidebarList from './SidebarList.svelte';
   import SidebarNavButton from './SidebarNavButton.svelte';
+  import { spaceName } from './space-names.ts';
   import WorkspaceSwitcher from './WorkspaceSwitcher.svelte';
 
   interface Props {
@@ -91,6 +95,10 @@
   const shown = $derived(workspace.info ?? workspace.closed);
   const ownSpace = $derived(isOwnSpace(shown));
   const orgNames = $derived(organizationNames(workspace));
+  /** The space's name, as the top bar of a wide pane says it. */
+  const spaceShown = $derived(
+    spaceName(shown, workspace.workspaces, (orgId: string | undefined) => orgNames.of(orgId)),
+  );
   const hasWorkspaceSwitcher = $derived(
     Boolean(onSwitchWorkspace && (workspace.workspaces.length > 1 || onCreateOrganization)),
   );
@@ -225,6 +233,15 @@
     {#if beside}<PanelLeftCloseIcon />{:else}<XIcon />{/if}
   </IconButton>
 </div>
+{#if !beside && shown}
+  <p
+    class="flex min-w-0 shrink-0 items-center gap-1.5 px-4 pb-1 text-sm text-muted-foreground"
+    data-testid="sidebar-space"
+  >
+    {#if ownSpace}<LockIcon class="size-4 shrink-0" aria-hidden="true" />{/if}
+    <span class="min-w-0 truncate" title={spaceShown}>{spaceShown}</span>
+  </p>
+{/if}
 
 <div class="relative shrink-0 px-2 py-1">
   <SearchIcon
