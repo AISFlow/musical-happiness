@@ -60,6 +60,19 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-docs',
 ]);
 
+/** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
+const FORBIDDEN_PREAUTH_MODULES = [
+  'src/app/WorkspaceShellHost.svelte',
+  'src/app/BoardPage.svelte',
+  'src/app/OperatorAdminHost.svelte',
+  'src/lib/features/operator-admin/OperatorAdminPage.svelte',
+  'src/lib/features/operator-admin/operator-export.ts',
+  'src/lib/state/operator-admin.svelte.ts',
+  'src/lib/api/operator.ts',
+  'src/lib/state/memory/organizations.ts',
+  'src/lib/state/memory/operator.ts',
+] as const;
+
 /** Lazy-split module suffixes forbidden inside `WorkspaceShellHost` and `BoardPage` static closures. */
 export const LAZY_SPLIT_MODULES = [
   'src/lib/features/search/SearchDialogBody.svelte',
@@ -78,6 +91,8 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/operator-admin/operator-export.ts',
   'src/lib/state/operator-admin.svelte.ts',
   'src/lib/api/operator.ts',
+  'src/lib/state/memory/organizations.ts',
+  'src/lib/state/memory/operator.ts',
 ] as const;
 
 /** Strips `static/` and `-[hash].js` from an emitted chunk path (`static/App-0123456789abcdef.js` -> `App`). */
@@ -214,15 +229,7 @@ export function verifyChunkIsolation(
       }
       for (const rawId of reached.moduleIds) {
         const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
-        if (
-          norm.endsWith('src/app/WorkspaceShellHost.svelte') ||
-          norm.endsWith('src/app/BoardPage.svelte') ||
-          norm.endsWith('src/app/OperatorAdminHost.svelte') ||
-          norm.endsWith('src/lib/features/operator-admin/OperatorAdminPage.svelte') ||
-          norm.endsWith('src/lib/features/operator-admin/operator-export.ts') ||
-          norm.endsWith('src/lib/state/operator-admin.svelte.ts') ||
-          norm.endsWith('src/lib/api/operator.ts')
-        ) {
+        if (FORBIDDEN_PREAUTH_MODULES.some((suffix) => norm.endsWith(suffix))) {
           problems.push(
             `pre-auth chunk "${entryStem}" statically bundles "${norm}" via "${reached.fileName}"`,
           );
@@ -273,6 +280,7 @@ export function checkChunkIsolation(): Plugin {
       }
       const problems = verifyChunkIsolation(chunks);
       if (problems.length > 0) {
+        chunks.length = 0;
         this.error(`chunk isolation check failed:\n  ${problems.join('\n  ')}`);
       }
     },
