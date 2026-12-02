@@ -593,8 +593,8 @@ impl CardPatch {
         }
         self.property_changes().apply_to(&mut card.properties);
         self.body.apply_to(&mut card.body);
-        if let Some(recurrence) = self.recurrence {
-            card.recurrence = recurrence;
+        if let Some(recurrence) = &self.recurrence {
+            card.recurrence.clone_from(recurrence);
         }
     }
 
@@ -638,7 +638,7 @@ impl CardPatch {
             updated_fields.insert(CARD_ICON_FIELD.to_owned(), Value::from(icon.clone()));
         }
         let mut deleted_fields = Vec::new();
-        match self.recurrence {
+        match &self.recurrence {
             Some(Some(recurrence)) => {
                 updated_fields.insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value());
             }

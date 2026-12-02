@@ -242,8 +242,9 @@ pub use invitation::{
 pub use linked::{LinkedBlock, LinkedKind};
 pub use name::{Named, required_name};
 pub use notification::{
-    Notification, NotificationFilter, NotificationKind, NotificationSubject,
-    UnknownNotificationKind, UnreadNotifications,
+    DueReminderKind, DueReminderTarget, Notification, NotificationFilter, NotificationKind,
+    NotificationSubject, UnknownDueReminderKind, UnknownNotificationKind, UnreadNotifications,
+    classify_due_reminder,
 };
 pub use oidc::{
     LinkedIdentity, LoginOptions, LoginOrganization, OIDC_CLIENT_FIELD_MAX_BYTES,
@@ -278,8 +279,9 @@ pub use reaction::{
     ParseEmojiError, REACTION_KINDS_PER_BLOCK, Reaction, UnitWithReactions,
 };
 pub use recurrence::{
-    InvalidRecurrence, MOST_PERIODS, RECURRED_TO_FIELD, RECURRED_TO_NUMBER_FIELD, RECURRENCE_FIELD,
-    Recurrence, RecurrenceAnchor, RecurrenceUnit, not_done_value, with_tasks_unchecked,
+    IcsRruleKind, InvalidRecurrence, MOST_PERIODS, RECURRED_TO_FIELD, RECURRED_TO_NUMBER_FIELD,
+    RECURRENCE_FIELD, Recurrence, RecurrenceAnchor, RecurrenceMode, RecurrenceUnit,
+    RecurrenceWeekday, not_done_value, with_tasks_unchecked,
 };
 pub use refusal::{NAME_SHOWN_CHARS, Refusal, RefusalReason, Refusals, shown_name};
 pub use relation::{

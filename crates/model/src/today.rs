@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::course_schedule::LearningTodayItem;
+use crate::recurrence::Recurrence;
 use crate::unit_review::TodayReviewItem;
 
 /// Maximum items returned per section (`cards`, `units`, `reviews`, `meetings`).
@@ -52,6 +53,9 @@ pub struct TodayCardItem {
     pub due_at_millis: Option<i64>,
     /// Days relative to `today`: `> 0` overdue, `0` due today, `< 0` due tomorrow / soon.
     pub overdue_days: i32,
+    /// Recurrence rule configured on this card, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recurrence: Option<Recurrence>,
     /// Workspace metadata for cross-workspace navigation.
     pub workspace: TodayWorkspaceMeta,
 }

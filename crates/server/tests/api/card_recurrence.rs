@@ -211,3 +211,111 @@ async fn completing_cards_that_repeat_at_once_tells_of_each_next_after_them() {
     }
     th.teardown().await;
 }
+
+async fn assigned_recurring_board(client: &Client) -> String {
+    let board: Value = client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID,
+                "visibility": "private",
+                "title": "Recurring Ops",
+                "dueDatePropertyId": DUE,
+                "doneWhen": {"propertyId": STATUS, "optionIds": ["done"]},
+                "cardProperties": [
+                    {"id": STATUS, "name": "Status", "type": "select", "options": [
+                        {"id": "todo", "label": "Todo"},
+                        {"id": "done", "label": "Done"}
+                    ]},
+                    {"id": DUE, "name": "Due", "type": "date", "options": []},
+                    {"id": "owner", "name": "Owner", "type": "person", "options": []}
+                ]
+            }),
+        )
+        .await
+        .created_json();
+    board["id"].as_str().expect("board id").to_owned()
+}
+
+#[tokio::test]
+async fn recurrence_validation_and_advance_due_and_today_integration() {
+    let th = Setup::native().start().await.init_basic().await;
+    let me = th.client.me().await.id;
+    let board_id = assigned_recurring_board(&th.client).await;
+
+    // Invalid rules rejected with 400.
+    for bad in [
+        json!({"every": 1, "unit": "month", "anchor": "due", "byWeekday": ["mon"]}),
+        json!({"every": 1, "unit": "week", "anchor": "due", "byWeekday": ["mon", "mon"]}),
+        json!({"every": 1, "unit": "day", "anchor": "due", "until": "2026-02-30"}),
+        json!({"every": 1, "unit": "day", "anchor": "due", "from": "2026-05-10", "until": "2026-05-09"}),
+    ] {
+        th.client
+            .post(
+                &cards_path(&board_id),
+                &json!({"title": "bad", "recurrence": bad}),
+            )
+            .await
+            .check_status(StatusCode::BAD_REQUEST);
+    }
+
+    let today_utc = fvoci_model::day_at(
+        fvoci_server::auth::now_millis(),
+        &fvoci_model::TimeZone::default(),
+    )
+    .expect("today");
+    let rule = json!({
+        "every": 2,
+        "unit": "week",
+        "anchor": "due",
+        "byWeekday": ["mon", "fri"],
+        "mode": "advance_due"
+    });
+    let card: Value = th
+        .client
+        .post(
+            &cards_path(&board_id),
+            &json!({
+                "title": "biweekly sync",
+                "recurrence": rule,
+                "properties": {STATUS: "todo", DUE: {"from": today_utc}, "owner": me}
+            }),
+        )
+        .await
+        .created_json();
+    let card_id = card["id"].as_str().expect("card id").to_owned();
+
+    let today_resp: Value = th.client.get("/users/me/today").await.ok_json();
+    let today_card = today_resp["cards"]
+        .as_array()
+        .expect("cards array")
+        .iter()
+        .find(|item| item["cardId"] == card_id)
+        .expect("recurring card present in Today");
+    assert_eq!(today_card["recurrence"]["every"], 2);
+    assert_eq!(today_card["recurrence"]["byWeekday"], json!(["mon", "fri"]));
+    assert_eq!(today_card["recurrence"]["mode"], "advance_due");
+
+    let updated: Value = th
+        .client
+        .patch(
+            &card_path(&card_id),
+            &json!({"updatedProperties": {STATUS: "done"}}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(updated["id"], card_id);
+    assert_eq!(updated["properties"][STATUS], "todo");
+    assert_eq!(updated.get("recurredTo"), None);
+    let next_from = updated["properties"][DUE]["from"]
+        .as_str()
+        .expect("advanced due date");
+    assert!(next_from > today_utc.as_str(), "got {next_from}");
+    let all_cards: Value = th
+        .client
+        .get(&format!("{TEST_WS}/boards/{board_id}/cards"))
+        .await
+        .ok_json();
+    assert_eq!(all_cards.as_array().expect("cards").len(), 1);
+    th.teardown().await;
+}

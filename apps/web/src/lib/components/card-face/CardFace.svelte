@@ -21,6 +21,7 @@
   import { PropertyValue, type PropertyUser } from '$lib/components/properties/index.ts';
   import { recurrenceText } from '$lib/components/recurrence/recurrence-text.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { dueDateOf } from '$lib/logic/recurrence.ts';
   import type { Regional } from '$lib/logic/regional.ts';
   import { cardRecurrence, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
 
@@ -96,6 +97,10 @@
 
   const shown = $derived(faceProperties(card, templates, shownProperties));
   const repeats = $derived(cardRecurrence(card));
+  const firstDateId = $derived(templates.find((tpl) => tpl.type === 'date')?.id);
+  const dueDate = $derived(
+    firstDateId ? dueDateOf(card.fields.properties[firstDateId], regional.timeZone) : undefined,
+  );
   const title = $derived(card.title || m['KanbanCard.untitled']());
   const large = $derived(size === 'large');
 </script>
@@ -203,7 +208,7 @@
       class={['flex items-center gap-3 text-xs text-muted-foreground', large ? 'mt-3' : 'mt-2']}
     >
       {#if repeats}
-        {@const how = m.card_repeats({ how: recurrenceText(repeats) })}
+        {@const how = m.card_repeats({ how: recurrenceText(repeats, dueDate) })}
         <span data-slot="card-repeats" title={how}>
           <RepeatIcon class="size-3.5" aria-hidden="true" />
           <span class="sr-only">{how}</span>

@@ -7,7 +7,8 @@
 //! module.
 
 use fvoci_model::{
-    BlockFields, BlockType, ContainerKind, ContainerVisibility, OrgKind, WorkspaceRole, is_id,
+    BlockFields, BlockType, ContainerKind, ContainerVisibility, OrgKind, Recurrence, WorkspaceRole,
+    is_id,
 };
 use subtle::ConstantTimeEq as _;
 
@@ -79,6 +80,8 @@ pub struct CalendarFeedCard {
     pub due_date: String,
     /// Exact due timestamp in milliseconds, if the due property stores a timestamp.
     pub due_at_millis: Option<i64>,
+    /// Optional recurrence rule configured on the card (for RFC 5545 `RRULE` export).
+    pub recurrence: Option<Recurrence>,
     /// Last modification timestamp in milliseconds.
     pub updated_at: i64,
 }
@@ -427,6 +430,7 @@ async fn query_cards(
             board_title: row.text(5)?,
             due_date: row.text(6)?,
             due_at_millis: row.opt_time(7)?,
+            recurrence: Recurrence::of_fields(&fields),
             updated_at: row.time(8)?,
         });
     }

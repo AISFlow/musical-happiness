@@ -25,7 +25,7 @@ use crate::config::mail::{MailSettings, Way, is_loopback_url};
 use crate::config::smtp::SmtpSettings;
 use crate::metrics::{MailFailure, MailKind, Metrics, ResetMailDrop};
 
-pub(super) use content::{Content, Invited, Place};
+pub(super) use content::{Content, DueReminderMail, Invited, Place};
 use outbound::{Mailbox, Outbound, Outcome, Outgoing};
 pub(super) use secret_link::{SecretLink, SecretPage};
 pub(super) use share::Organizations;
@@ -48,6 +48,10 @@ const LONGEST_RETRY_WAIT: Duration = Duration::from_mins(15);
 /// attempts the way refused so: a reset link is good for an hour, and the queue's
 /// places are for mail that may still go. Invitations wait as long as it stays closed.
 const LONGEST_PATH_WAIT: Duration = Duration::from_mins(15);
+
+/// Maximum due-reminder emails queued per user per hour so bulk deadlines do not flood
+/// mailboxes or starve invitations.
+const DUE_REMINDER_MAIL_PER_USER_HOUR: u32 = 60;
 
 /// How many messages are queued and not yet delivered or given up, as
 /// [`App::unsent_mail`](super::App::unsent_mail) counts them.
@@ -116,6 +120,8 @@ pub(super) struct Mailer {
     /// Notices of a changed address, per account and hour, up to the same number:
     /// counted apart, so that the links an account asked for never use up its notice.
     notice_quota: Arc<quota::HourlyQuota>,
+    /// Automated due-reminder emails per user and hour.
+    due_reminder_quota: Arc<quota::HourlyQuota>,
     reset_per_hour: u32,
     pace: Arc<pace::Pace>,
     metrics: Metrics,
@@ -208,10 +214,40 @@ impl Mailer {
             verification_quota: Arc::default(),
             change_quota: Arc::default(),
             notice_quota: Arc::default(),
+            due_reminder_quota: Arc::default(),
             reset_per_hour: settings.mail_reset_per_account_hour,
             pace: Arc::new(pace::Pace::new(settings.mail_per_second)),
             metrics,
         })
+    }
+
+    /// Whether outgoing mail transport is configured.
+    pub(super) fn is_enabled(&self) -> bool {
+        self.sender.is_some()
+    }
+
+    /// Takes a non-blocking place for one automated due-reminder email to `user_id`,
+    /// sharing the lower-priority invitation queue so account-recovery mail always goes
+    /// first. Returns `None` when outgoing mail is disabled, the user hit their hourly
+    /// reminder quota, or the queue is full.
+    pub(super) fn queue_due_reminder(&self, user_id: &str) -> Option<Queued> {
+        if !self.is_enabled() {
+            return None;
+        }
+        self.due_reminder_quota
+            .take(
+                user_id,
+                1,
+                DUE_REMINDER_MAIL_PER_USER_HOUR,
+                Instant::now(),
+                || Arc::clone(&self.invitation_queue).try_acquire_owned(),
+            )
+            .ok()
+            .map(|place| Queued {
+                kind: MailKind::DueReminder,
+                place,
+                org: None,
+            })
     }
 
     /// The messages that hold a place in a queue now: waiting for their turn or for

@@ -1,32 +1,40 @@
 //! Cards that repeat ([`fvoci_model::Recurrence`]): the write of a card settles the
 //! members of its recurrence before the row is stored, and the write that completes a
-//! card that repeats makes the next card in the same transaction.
+//! card that repeats either makes the next card in the same transaction
+//! ([`RecurrenceMode::SpawnNext`]) or advances the card's own due date and resets its
+//! completion state ([`RecurrenceMode::AdvanceDue`]).
 //!
 //! A card repeats on a board that has a rule of done whose property it has, and names
 //! one of its date properties as its due date (`dueDatePropertyId`; the first date
-//! property the board falls back to without one is not enough). Setting a recurrence on a card of another board is refused
-//! ([`BlockError::RecurrenceNeedsBoardRules`]), but for a write that tells nobody (a
-//! copy, an import), which drops it: a copy never fails over it. The identifier of the
-//! next card (`recurredTo`) is the server's: what a write sends is replaced by what is
-//! stored, a new card has none, and setting the recurrence again takes it away, so that
-//! the card repeats anew.
+//! property the board falls back to without one is not enough). Setting a recurrence on
+//! a card of another board is refused ([`BlockError::RecurrenceNeedsBoardRules`]), but
+//! for a write that tells nobody (a copy, an import), which drops it: a copy never fails
+//! over it. The identifier of the next card (`recurredTo`) is the server's: what a write
+//! sends is replaced by what is stored, a new card has none, and setting the recurrence
+//! again takes it away, so that the card repeats anew.
 //!
-//! The write that turns a card that repeats from not done to done hands its recurrence
-//! to a new card and keeps the new card's identifier: the next card has the completed
-//! one's title, icon, parent card, values and body, its value of the rule of done set
-//! back ([`fvoci_model::not_done_value`]), its task items unchecked and its due date
-//! moved on in the completer's time zone, counted from the first date of the chain
-//! (`Recurrence::from`), which it is handed too. A change of how a card repeats or of
-//! its due date starts a chain anew; a write that gives a recurrence back to a card
-//! that has none (an undone completion) gives back its chain. It is made by the completer, and nobody is
-//! told of whom it names: they were told of the card it follows. Its making is a line
-//! of its activity (`created`). A template does not repeat; the next card is not made
-//! where the board has lost its rules since.
+//! When a repeating card transitions from not done to done:
+//! - If the next due date would pass `until` (or year 9999), the series ends: the card
+//!   stays completed and its `recurrence` is cleared without spawning or advancing.
+//! - In `spawn_next` mode, the completed card hands its recurrence to a new card and
+//!   keeps the new card's identifier (`recurredTo`, `recurredToNumber`). The next card
+//!   has the completed one's title, icon, parent card, values and body, its rule-of-done
+//!   value set back ([`fvoci_model::not_done_value`]), its task items unchecked and its
+//!   due date moved on in the completer's time zone, counted from the chain origin
+//!   (`Recurrence::from`).
+//! - In `advance_due` mode, the same card's due date advances to the next cycle, its
+//!   rule-of-done value resets to the board's first open state, its task items are
+//!   unchecked, and its recurrence stays on the card with the chain origin preserved.
+//!
+//! A change of how a card repeats or of its due date starts a chain anew; a write that
+//! gives a recurrence back to a card that has none (an undone completion) gives back its
+//! chain. A template does not repeat; the next occurrence is not scheduled if the board
+//! has lost its rules since.
 
 use fvoci_model::{
     Block, BlockError, BlockType, Container, JsonMap, PropertyType, RECURRED_TO_FIELD,
-    RECURRED_TO_NUMBER_FIELD, RECURRENCE_FIELD, Recurrence, TimeZone, is_card_done, new_id,
-    not_done_value, with_tasks_unchecked,
+    RECURRED_TO_NUMBER_FIELD, RECURRENCE_FIELD, Recurrence, RecurrenceMode, TimeZone, is_card_done,
+    new_id, not_done_value, with_tasks_unchecked,
 };
 use fvoci_model::{CARD_ICON_FIELD, CARD_VALUES_FIELD};
 use serde_json::Value;
@@ -39,13 +47,16 @@ use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
 use crate::{card_room, card_values, containers};
 
-/// The next card a write that completes a card makes, as [`settle_change`] plans it.
+/// The next card a write that completes a card makes (`spawn_next`), as
+/// [`settle_change`] plans it.
 #[derive(Debug)]
 pub(crate) struct NextCard {
     /// Its identifier, which the completed card names already.
     id: String,
-    /// How it repeats: as the completed card did.
-    recurrence: Recurrence,
+    /// How the next card repeats, with its chain origin carried forward.
+    handed: Recurrence,
+    /// The next cycle's due property value, already computed in the completer's zone.
+    next_due: Option<Value>,
     /// The value of the property of the rule of done before the card was done.
     before: Option<Value>,
     /// The board of both, as the write read it.
@@ -115,8 +126,8 @@ pub(crate) async fn settle_new(
 }
 
 /// Settles the members of the recurrence of a card that is changed from `existing`
-/// before it is stored, and plans the next card if the change completes a card that
-/// repeats: the card then names it and hands its recurrence to it.
+/// before it is stored, and handles completion of a repeating card: either mutating
+/// `block` in place (`advance_due`) or planning the next card (`spawn_next`).
 ///
 /// # Errors
 ///
@@ -126,6 +137,7 @@ pub(crate) async fn settle_change(
     existing: &Block,
     block: &mut Block,
     telling: Telling,
+    user_id: &str,
 ) -> Result<Option<NextCard>, StoreError> {
     if block.block_type != BlockType::Card {
         return Ok(None);
@@ -142,7 +154,7 @@ pub(crate) async fn settle_change(
     };
     let board = containers::get_container(scope, &block.container_id).await?;
     let had = Recurrence::of_fields(&existing.fields);
-    if had.is_none_or(|had| !had.same_rule(recurrence)) {
+    if had.as_ref().is_none_or(|had| !had.same_rule(&recurrence)) {
         if !repeats_on(&board) {
             refuse_or_drop(block, telling)?;
             return Ok(None);
@@ -157,7 +169,7 @@ pub(crate) async fn settle_change(
     let recurrence = if due_changed {
         recurrence.anew()
     } else {
-        chained(had, recurrence)
+        chained(had.as_ref(), recurrence)
     };
     block
         .fields
@@ -175,22 +187,82 @@ pub(crate) async fn settle_change(
     if done(existing) || !done(block) {
         return Ok(None);
     }
-    let before = board
-        .done_when
-        .as_ref()
-        .and_then(|rule| values_of(existing).get(&rule.property_id).cloned());
-    let id = new_id();
-    block.fields.remove(RECURRENCE_FIELD);
-    block.fields.remove(RECURRED_TO_NUMBER_FIELD);
-    block
-        .fields
-        .insert(RECURRED_TO_FIELD.to_owned(), Value::from(id.as_str()));
-    Ok(Some(NextCard {
-        id,
-        recurrence,
-        before,
-        board,
-    }))
+    complete_repeating_card(scope, existing, block, recurrence, board, user_id).await
+}
+
+/// Applies completion to a repeating card: stops the series if `until` (or year 9999) is
+/// exceeded, advances the card in place for `advance_due`, or plans the next card for
+/// `spawn_next`.
+async fn complete_repeating_card(
+    scope: &mut Scope<'_>,
+    existing: &Block,
+    block: &mut Block,
+    recurrence: Recurrence,
+    board: Container,
+    user_id: &str,
+) -> Result<Option<NextCard>, StoreError> {
+    let time_zone = time_zone_of(scope, user_id).await?;
+    let mut values = values_of(block);
+    let due_prop = board.effective_due_date_property_id();
+    let current_due = due_prop.and_then(|due| values.get(due));
+    let Some(next_due) = recurrence.next_due(current_due, scope.now_millis(), &time_zone) else {
+        // Past `until` or calendar limit: finish the series cleanly without spawning.
+        block.fields.remove(RECURRENCE_FIELD);
+        return Ok(None);
+    };
+    let handed = recurrence.handed_on(current_due, &time_zone);
+    match recurrence.mode {
+        RecurrenceMode::AdvanceDue => {
+            reset_done_property(&board, &mut values, None);
+            if let Some(due) = due_prop {
+                values.insert(due.to_owned(), next_due);
+            }
+            block
+                .fields
+                .insert(CARD_VALUES_FIELD.to_owned(), Value::Object(values));
+            block.body = block.body.as_ref().map(with_tasks_unchecked);
+            block
+                .fields
+                .insert(RECURRENCE_FIELD.to_owned(), handed.to_value());
+            forget_next(block);
+            Ok(None)
+        }
+        RecurrenceMode::SpawnNext => {
+            let before = board
+                .done_when
+                .as_ref()
+                .and_then(|rule| values_of(existing).get(&rule.property_id).cloned());
+            let id = new_id();
+            block.fields.remove(RECURRENCE_FIELD);
+            block.fields.remove(RECURRED_TO_NUMBER_FIELD);
+            block
+                .fields
+                .insert(RECURRED_TO_FIELD.to_owned(), Value::from(id.as_str()));
+            Ok(Some(NextCard {
+                id,
+                handed,
+                next_due: Some(next_due),
+                before,
+                board,
+            }))
+        }
+    }
+}
+
+/// Resets the board's `done_when` property on `values` to an open state.
+fn reset_done_property(board: &Container, values: &mut JsonMap, before: Option<&Value>) {
+    if let Some(rule) = &board.done_when
+        && let Some(definition) = board
+            .card_properties
+            .iter()
+            .find(|definition| definition.id == rule.property_id)
+    {
+        let current = values.get(&rule.property_id);
+        match not_done_value(definition, rule, current, before) {
+            Some(value) => values.insert(rule.property_id.clone(), value),
+            None => values.remove(&rule.property_id),
+        };
+    }
 }
 
 /// Takes away the next card a card names: its identifier and its number.
@@ -200,15 +272,17 @@ pub(crate) fn forget_next(block: &mut Block) {
 }
 
 /// How a card whose due date stays repeats (`sent`), as for the first date of its
-/// chain: the one it had while it repeats as it did (`had`), the one a write gives back
-/// to a card that did not repeat (an undone completion), and none once how it repeats
-/// is changed.
-fn chained(had: Option<Recurrence>, sent: Recurrence) -> Recurrence {
+/// chain: the one it had while its calendar rhythm stays (`had`, provided it does not
+/// exceed a new `until`), the one a write gives back to a card that did not repeat (an
+/// undone completion), and none once its rhythm is changed.
+fn chained(had: Option<&Recurrence>, sent: Recurrence) -> Recurrence {
     match had {
-        Some(had) if had.same_rule(sent) => Recurrence {
-            from: had.from,
-            ..sent
-        },
+        Some(had) if had.same_rhythm(&sent) => {
+            let from = had
+                .from
+                .filter(|from| sent.until.is_none_or(|until| *from <= until));
+            Recurrence { from, ..sent }
+        }
         Some(_) => sent.anew(),
         None => sent,
     }
@@ -230,28 +304,15 @@ pub(crate) async fn make_next(
 ) -> Result<(), StoreError> {
     let NextCard {
         id,
-        recurrence,
+        handed,
+        next_due,
         before,
         board,
     } = next;
-    let time_zone = time_zone_of(scope, user_id).await?;
     let mut values = values_of(completed);
-    if let Some(rule) = &board.done_when
-        && let Some(definition) = board
-            .card_properties
-            .iter()
-            .find(|definition| definition.id == rule.property_id)
-    {
-        let current = values.get(&rule.property_id);
-        match not_done_value(definition, rule, current, before.as_ref()) {
-            Some(value) => values.insert(rule.property_id.clone(), value),
-            None => values.remove(&rule.property_id),
-        };
-    }
-    let mut handed = recurrence.anew();
+    reset_done_property(&board, &mut values, before.as_ref());
     if let Some(due) = board.effective_due_date_property_id() {
-        handed = recurrence.handed_on(values.get(due), &time_zone);
-        match recurrence.next_due(values.get(due), scope.now_millis(), &time_zone) {
+        match next_due {
             Some(value) => values.insert(due.to_owned(), value),
             None => values.remove(due),
         };

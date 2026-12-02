@@ -15,8 +15,8 @@ mod ics;
 use std::fmt::Write as _;
 
 use fvoci_model::{
-    CALENDAR_FEED_MAX_ITEMS, CalendarFeedStatus, ContainerKinds, IssuedCalendarFeed, OrgKind,
-    TimeZone, add_days,
+    CALENDAR_FEED_MAX_ITEMS, CalendarFeedStatus, ContainerKinds, IcsRruleKind, IssuedCalendarFeed,
+    OrgKind, TimeZone, add_days,
 };
 use fvoci_store::{
     CalendarFeedCard, CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview,
@@ -254,13 +254,14 @@ fn append_workspace_events(
 }
 
 fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
-    let (time, sort_key_millis) = if let Some(start_millis) = card.due_at_millis {
+    let (time, sort_key_millis, rrule_kind) = if let Some(start_millis) = card.due_at_millis {
         (
             CalendarEventTime::Timed {
                 start_millis,
                 end_millis: start_millis.saturating_add(TIMED_EVENT_DURATION_MILLIS),
             },
             start_millis,
+            IcsRruleKind::Timed,
         )
     } else {
         let sort_key = date_midnight_utc_millis(&card.due_date)?;
@@ -269,8 +270,13 @@ fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
                 date: card.due_date,
             },
             sort_key,
+            IcsRruleKind::AllDay,
         )
     };
+    let rrule = card
+        .recurrence
+        .as_ref()
+        .and_then(|rule| rule.to_rrule(rrule_kind));
     let summary = if card.title.is_empty() {
         "Untitled card".to_owned()
     } else {
@@ -294,6 +300,7 @@ fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
         location: None,
         categories: "CARD",
         time,
+        rrule,
         updated_at: card.updated_at,
         sort_key_millis,
     })
@@ -328,6 +335,7 @@ fn event_from_meeting(meeting: CalendarFeedMeeting) -> CalendarEvent {
                 .starts_at
                 .saturating_add(TIMED_EVENT_DURATION_MILLIS),
         },
+        rrule: None,
         updated_at: meeting.updated_at,
         sort_key_millis: meeting.starts_at,
     }
@@ -360,6 +368,7 @@ fn event_from_exam(exam: CalendarFeedExam) -> Option<CalendarEvent> {
         time: CalendarEventTime::AllDay {
             date: exam.exam_date,
         },
+        rrule: None,
         updated_at: exam.updated_at,
         sort_key_millis,
     })
@@ -388,6 +397,7 @@ fn event_from_review(review: CalendarFeedReview) -> Option<CalendarEvent> {
         time: CalendarEventTime::AllDay {
             date: review.scheduled_date,
         },
+        rrule: None,
         updated_at: review.updated_at,
         sort_key_millis,
     })

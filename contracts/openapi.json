@@ -6112,6 +6112,7 @@
           "review_due",
           "meeting_upcoming",
           "due_soon",
+          "due_today",
           "added_to_container"
         ],
         "type": "string"
@@ -9108,11 +9109,18 @@
         "type": "object"
       },
       "Recurrence": {
-        "description": "How a card repeats: every `every` days, weeks, months or years, counted from its due\ndate or from the day it was completed.",
+        "description": "How a card repeats: every `every` days, weeks, months or years, counted from its due\ndate or from the day it was completed, optionally constrained to weekdays (`byWeekday`)\nand an inclusive end date (`until`), and either spawning a new card (`spawn_next`) or\nadvancing the card's own due date (`advance_due`) on completion.",
         "properties": {
           "anchor": {
             "$ref": "#/components/schemas/RecurrenceAnchor",
             "description": "What the next due date is counted from."
+          },
+          "byWeekday": {
+            "description": "Specific days of the week for a weekly recurrence (`unit == \"week\"`), kept in\nMonday-to-Sunday order without duplicates. Empty for any other unit or when the\ncard keeps its original weekday.",
+            "items": {
+              "$ref": "#/components/schemas/RecurrenceWeekday"
+            },
+            "type": "array"
           },
           "every": {
             "description": "How many units apart: from 1 to 365.",
@@ -9126,9 +9134,18 @@
             "format": "date",
             "type": "string"
           },
+          "mode": {
+            "$ref": "#/components/schemas/RecurrenceMode",
+            "description": "What happens when the card is completed: spawn the next card (`spawn_next`, the\ndefault) or advance the same card's due date and reset its completion state\n(`advance_due`)."
+          },
           "unit": {
             "$ref": "#/components/schemas/RecurrenceUnit",
             "description": "The unit."
+          },
+          "until": {
+            "description": "Optional inclusive calendar date (`YYYY-MM-DD`) after which no further occurrence\nis scheduled: completing the last occurrence ends the recurrence instead of\nspawning or advancing past `until`.",
+            "format": "date",
+            "type": "string"
           }
         },
         "required": [
@@ -9146,6 +9163,14 @@
         ],
         "type": "string"
       },
+      "RecurrenceMode": {
+        "description": "How a repeating card handles completion.",
+        "enum": [
+          "spawn_next",
+          "advance_due"
+        ],
+        "type": "string"
+      },
       "RecurrenceUnit": {
         "description": "The unit a card repeats by.",
         "enum": [
@@ -9153,6 +9178,19 @@
           "week",
           "month",
           "year"
+        ],
+        "type": "string"
+      },
+      "RecurrenceWeekday": {
+        "description": "A day of the week in Monday-to-Sunday order for weekly recurrences (`byWeekday`).",
+        "enum": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri",
+          "sat",
+          "sun"
         ],
         "type": "string"
       },
@@ -10172,6 +10210,17 @@
             "description": "Days relative to `today`: `> 0` overdue, `0` due today, `< 0` due tomorrow / soon.",
             "format": "int32",
             "type": "integer"
+          },
+          "recurrence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Recurrence",
+                "description": "Recurrence rule configured on this card, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "title": {
             "description": "Card title.",
@@ -12769,6 +12818,7 @@
                 "review_due",
                 "meeting_upcoming",
                 "due_soon",
+                "due_today",
                 "added_to_container"
               ],
               "type": "string"

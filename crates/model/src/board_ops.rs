@@ -48,7 +48,7 @@ pub struct CardDuePoint {
     /// Exact epoch milliseconds when the date property holds a timestamp rather than a
     /// calendar day.
     pub due_millis: Option<i64>,
-    /// Canonical string key identifying this specific due point for `card_due_notices`.
+    /// Canonical string key identifying this specific due point.
     pub due_key: String,
 }
 

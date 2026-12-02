@@ -758,21 +758,25 @@ CREATE POLICY org_wall ON card_assignees USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
-CREATE TABLE card_due_notices (
+CREATE TABLE due_reminder_sent (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    card_id uuid NOT NULL,
     user_id uuid NOT NULL,
-    due_key text NOT NULL,
-    notified_at timestamptz NOT NULL,
-    CONSTRAINT card_due_notices_pkey PRIMARY KEY (org_id, card_id, user_id, due_key),
-    CONSTRAINT card_due_notices_user_id_fkey
+    block_id uuid NOT NULL,
+    due_date text NOT NULL,
+    kind text NOT NULL,
+    sent_at timestamptz NOT NULL,
+    CONSTRAINT due_reminder_sent_pkey PRIMARY KEY (org_id, user_id, block_id, due_date, kind),
+    CONSTRAINT due_reminder_sent_kind_check CHECK (kind IN ('day_before', 'due_day')),
+    CONSTRAINT due_reminder_sent_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT due_reminder_sent_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
-CREATE INDEX card_due_notices_card_idx ON card_due_notices (card_id);
-CREATE INDEX card_due_notices_user_idx ON card_due_notices (user_id);
-ALTER TABLE card_due_notices ENABLE ROW LEVEL SECURITY;
-ALTER TABLE card_due_notices FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_wall ON card_due_notices USING (
+CREATE INDEX due_reminder_sent_block_idx ON due_reminder_sent (block_id);
+CREATE INDEX due_reminder_sent_user_idx ON due_reminder_sent (user_id);
+ALTER TABLE due_reminder_sent ENABLE ROW LEVEL SECURITY;
+ALTER TABLE due_reminder_sent FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON due_reminder_sent USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -1333,7 +1337,7 @@ CREATE TABLE notification_outbox (
     CONSTRAINT notification_outbox_pkey PRIMARY KEY (org_id, recipient_id, kind, source_id),
     CONSTRAINT notification_outbox_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'added_to_container'))
+        'due_today', 'added_to_container'))
 ) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX notification_outbox_block_idx ON notification_outbox (block_id);
 CREATE INDEX notification_outbox_container_idx ON notification_outbox (container_id);
@@ -1365,7 +1369,7 @@ CREATE TABLE notifications (
     CONSTRAINT notifications_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT notifications_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'added_to_container'))
+        'due_today', 'added_to_container'))
 );
 CREATE INDEX notifications_block_idx ON notifications (block_id);
 CREATE INDEX notifications_container_idx ON notifications (container_id);

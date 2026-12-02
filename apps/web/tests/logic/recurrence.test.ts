@@ -6,6 +6,8 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { recurrenceText } from '$lib/components/recurrence/recurrence-text.ts';
+import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { addDays, parseCalendarDate, type CalendarDate } from '$lib/logic/dates.ts';
 import {
   choiceOf,
@@ -194,5 +196,61 @@ describe('how a card repeats', () => {
     expect(notDoneValue(tags, rule, ['done'])).toBeUndefined();
     const box = { ...status, type: 'checkbox', options: [] } as PropertyTemplate;
     expect(notDoneValue(box, { kind: 'checkbox', propertyId: 's' }, 'true')).toBeUndefined();
+  });
+
+  it('supports byWeekday, until, mode, biweekly preset, and localized summaries', () => {
+    // 2026-04-06 is Monday; biweekly Mon/Wed.
+    const rule: Recurrence = {
+      every: 2,
+      unit: 'week',
+      anchor: 'due',
+      byWeekday: ['mon', 'wed'],
+      until: day('2026-04-20'),
+      mode: 'advance_due',
+    };
+    const early = Date.UTC(2026, 3, 6, 9);
+    expect(nextDueValue(rule, { from: '2026-04-06', to: '2026-04-07' }, early, 'UTC')).toEqual({
+      from: '2026-04-08',
+      to: '2026-04-09',
+    });
+    expect(nextDueValue(rule, { from: '2026-04-08', to: '2026-04-09' }, early, 'UTC')).toEqual({
+      from: '2026-04-20',
+      to: '2026-04-21',
+    });
+    // Next after 2026-04-20 is 2026-04-22 > until (2026-04-20) -> stops cleanly.
+    expect(
+      nextDueValue(rule, { from: '2026-04-20' }, Date.UTC(2026, 3, 20, 9), 'UTC'),
+    ).toBeUndefined();
+
+    // Validation rejects non-weekly byWeekday, duplicate weekdays, and until < from.
+    for (const wrong of [
+      { every: 1, unit: 'month', anchor: 'due', byWeekday: ['mon'] },
+      { every: 1, unit: 'week', anchor: 'due', byWeekday: ['mon', 'mon'] },
+      { every: 1, unit: 'day', anchor: 'due', from: '2026-05-10', until: '2026-05-09' },
+      { every: 1, unit: 'day', anchor: 'due', mode: 'bogus' },
+    ]) {
+      expect(readRecurrence(wrong)).toBeUndefined();
+    }
+
+    expect(choiceOf(every(2, 'week'))).toBe('biweekly');
+    expect(recurrenceOfChoice('biweekly')).toEqual(every(2, 'week'));
+
+    try {
+      void setLocale('ko', { reload: false });
+      expect(recurrenceText({ every: 1, unit: 'week', anchor: 'due', byWeekday: ['mon'] })).toBe(
+        '매주 월요일',
+      );
+      expect(recurrenceText(every(1, 'month'), day('2026-01-31'))).toBe('매월 말일');
+      expect(recurrenceText(every(2, 'week'))).toBe('2주마다');
+
+      void setLocale('en', { reload: false });
+      expect(recurrenceText({ every: 1, unit: 'week', anchor: 'due', byWeekday: ['mon'] })).toBe(
+        'Every Monday',
+      );
+      expect(recurrenceText(every(1, 'month'), day('2026-01-31'))).toBe('Monthly on the last day');
+      expect(recurrenceText(every(2, 'week'))).toBe('every 2 weeks');
+    } finally {
+      void setLocale('en', { reload: false });
+    }
   });
 });

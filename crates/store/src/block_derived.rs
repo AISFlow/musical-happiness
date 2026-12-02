@@ -187,7 +187,7 @@ pub(crate) async fn forget_block(
     }
     for prefix in [
         "DELETE FROM card_assignees WHERE card_id = ",
-        "DELETE FROM card_due_notices WHERE card_id = ",
+        "DELETE FROM due_reminder_sent WHERE block_id = ",
     ] {
         let mut sql = scope.sql(prefix);
         sql.changing_no_access().bind(Id(block_id));
@@ -227,21 +227,23 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
     body_links::forget_gone_blocks(scope).await?;
     unit_progress::forget_gone_blocks(scope).await?;
     unit_reviews::forget_gone_blocks(scope).await?;
-    forget_gone_card_due_notices(scope).await?;
+    forget_gone_due_reminders(scope).await?;
     crate::favorites::forget_gone_targets(scope).await?;
     crate::card_events::forget_gone_cards(scope).await?;
     file_refs::forget_gone_blocks(scope).await?;
     file_refs::mark(scope, None).await
 }
 
-async fn forget_gone_card_due_notices(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+async fn forget_gone_due_reminders(scope: &mut Scope<'_>) -> Result<(), StoreError> {
     let mut frag = SqlFragment::of(&[
-        "DELETE FROM card_due_notices WHERE NOT EXISTS (SELECT 1 FROM blocks AS b \
-         WHERE b.id = card_due_notices.card_id",
+        "DELETE FROM due_reminder_sent WHERE NOT EXISTS (SELECT 1 FROM blocks AS b \
+         WHERE b.id = due_reminder_sent.block_id",
     ]);
-    frag.push_fragment(&scope.same_organization(&[("b", "card_due_notices")]))
-        .push(") AND NOT EXISTS (SELECT 1 FROM deleted_blocks AS d WHERE d.id = card_due_notices.card_id")
-        .push_fragment(&scope.same_organization(&[("d", "card_due_notices")]))
+    frag.push_fragment(&scope.same_organization(&[("b", "due_reminder_sent")]))
+        .push(
+            ") AND NOT EXISTS (SELECT 1 FROM deleted_blocks AS d WHERE d.id = due_reminder_sent.block_id",
+        )
+        .push_fragment(&scope.same_organization(&[("d", "due_reminder_sent")]))
         .push(")");
     let mut sql = scope.sql(&frag);
     sql.changing_no_access();

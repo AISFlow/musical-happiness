@@ -133,6 +133,7 @@ export interface TodayCardItem {
   dueDate: string;
   dueAtMillis?: number | null;
   overdueDays: number;
+  recurrence?: Recurrence | undefined;
 }
 
 export type TodayUnitEntry = LearningTodayItem & { workspace: TodayWorkspaceMeta };

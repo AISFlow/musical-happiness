@@ -11106,7 +11106,7 @@ export interface components {
          * @description What a notification tells of.
          * @enum {string}
          */
-        NotificationKind: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "added_to_container";
+        NotificationKind: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container";
         /** @description What a notification is about, for a reader who reads it now. */
         NotificationSubject: {
             /**
@@ -12351,11 +12351,19 @@ export interface components {
         };
         /**
          * @description How a card repeats: every `every` days, weeks, months or years, counted from its due
-         *     date or from the day it was completed.
+         *     date or from the day it was completed, optionally constrained to weekdays (`byWeekday`)
+         *     and an inclusive end date (`until`), and either spawning a new card (`spawn_next`) or
+         *     advancing the card's own due date (`advance_due`) on completion.
          */
         Recurrence: {
             /** @description What the next due date is counted from. */
             anchor: components["schemas"]["RecurrenceAnchor"];
+            /**
+             * @description Specific days of the week for a weekly recurrence (`unit == "week"`), kept in
+             *     Monday-to-Sunday order without duplicates. Empty for any other unit or when the
+             *     card keeps its original weekday.
+             */
+            byWeekday?: components["schemas"]["RecurrenceWeekday"][];
             /**
              * Format: int32
              * @description How many units apart: from 1 to 365.
@@ -12370,8 +12378,21 @@ export interface components {
              *     counts for none.
              */
             from?: string;
+            /**
+             * @description What happens when the card is completed: spawn the next card (`spawn_next`, the
+             *     default) or advance the same card's due date and reset its completion state
+             *     (`advance_due`).
+             */
+            mode?: components["schemas"]["RecurrenceMode"];
             /** @description The unit. */
             unit: components["schemas"]["RecurrenceUnit"];
+            /**
+             * Format: date
+             * @description Optional inclusive calendar date (`YYYY-MM-DD`) after which no further occurrence
+             *     is scheduled: completing the last occurrence ends the recurrence instead of
+             *     spawning or advancing past `until`.
+             */
+            until?: string;
         };
         /**
          * @description What the next due date of a card that repeats is counted from.
@@ -12379,10 +12400,20 @@ export interface components {
          */
         RecurrenceAnchor: "due" | "done";
         /**
+         * @description How a repeating card handles completion.
+         * @enum {string}
+         */
+        RecurrenceMode: "spawn_next" | "advance_due";
+        /**
          * @description The unit a card repeats by.
          * @enum {string}
          */
         RecurrenceUnit: "day" | "week" | "month" | "year";
+        /**
+         * @description A day of the week in Monday-to-Sunday order for weekly recurrences (`byWeekday`).
+         * @enum {string}
+         */
+        RecurrenceWeekday: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
         /**
          * @description Request body for manually redistributing a course's shared schedule or the caller's
          *     personal schedule.
@@ -12904,6 +12935,7 @@ export interface components {
              * @description Days relative to `today`: `> 0` overdue, `0` due today, `< 0` due tomorrow / soon.
              */
             overdueDays: number;
+            recurrence?: components["schemas"]["Recurrence"] | null;
             /** @description Card title. */
             title: string;
             /** @description Workspace metadata for cross-workspace navigation. */
@@ -14387,7 +14419,7 @@ export interface operations {
                 /** @description `true` lists only the notifications not read; `false`, or left out, every one. Anything else is 400. */
                 unread?: boolean;
                 /** @description Lists only the notifications of this kind (`mention`, `assignment`, ...), and of them only those whose `subject` the user reads now: one that says nothing says no kind either, and a page may hold fewer than `perPage` while more follow. Left out, every kind. Anything else is 400. */
-                kind?: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "added_to_container";
+                kind?: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container";
                 /** @description `true` lists the notifications put away (`archiveNotification`) in place of those of the inbox; `false`, or left out, the inbox. Anything else is 400. */
                 archived?: boolean;
             };

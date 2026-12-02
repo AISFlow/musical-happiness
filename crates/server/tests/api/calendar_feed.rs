@@ -805,3 +805,84 @@ async fn calendar_feed_excludes_trashed_cards_trashed_containers_and_removed_mem
             .contains("Card Before Org Removal")
     );
 }
+
+#[tokio::test]
+async fn calendar_feed_emits_rrule_for_due_anchored_recurring_cards_only() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let me = th.client.me().await;
+    let board_id = create_due_board(&th.client, ROOT_WS, "private", "Recurring Feed").await;
+    let today_str = fvoci_model::day_at(
+        fvoci_server::auth::now_millis(),
+        &fvoci_model::TimeZone::default(),
+    )
+    .expect("today");
+    let due_day = fvoci_model::add_days(&today_str, 3).expect("due_day");
+    let until_day = fvoci_model::add_days(&today_str, 30).expect("until_day");
+    let expected_until = until_day.replace('-', "");
+
+    th.client
+        .post(
+            &format!("{ROOT_WS}/boards/{board_id}/cards"),
+            &json!({
+                "title": "Standup Due Anchored",
+                "properties": {
+                    "assignee": me.id,
+                    "due": {"from": due_day},
+                    "status": "todo"
+                },
+                "recurrence": {
+                    "every": 2,
+                    "unit": "week",
+                    "anchor": "due",
+                    "byWeekday": ["mon", "wed"],
+                    "until": until_day
+                }
+            }),
+        )
+        .await
+        .check_created();
+
+    th.client
+        .post(
+            &format!("{ROOT_WS}/boards/{board_id}/cards"),
+            &json!({
+                "title": "Chore Done Anchored",
+                "properties": {
+                    "assignee": me.id,
+                    "due": {"from": due_day},
+                    "status": "todo"
+                },
+                "recurrence": {
+                    "every": 1,
+                    "unit": "week",
+                    "anchor": "done"
+                }
+            }),
+        )
+        .await
+        .check_created();
+
+    let issued: IssuedCalendarFeed = th
+        .client
+        .post("/users/me/calendar-feed", &json!({}))
+        .await
+        .created_json();
+    let feed_path = extract_feed_path(&issued.https_url);
+    let (status, _, ics) = fetch_ics(&th.base_url, feed_path).await;
+    assert_eq!(status, StatusCode::OK);
+    let lines = unfold_ics(&ics);
+    let expected_rrule = format!("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL={expected_until}");
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.starts_with("RRULE:"))
+            .count(),
+        1,
+        "only due-anchored recurring card should emit RRULE: {lines:?}"
+    );
+    assert!(
+        lines.contains(&expected_rrule),
+        "expected {expected_rrule} in {lines:?}"
+    );
+    th.teardown().await;
+}
