@@ -270,11 +270,11 @@
   {@const own = isOwnSpace(shown)}
   <WorkspaceStart
     {own}
-    name={own || !shown ? undefined : nameOfWorkspace(shown, m.shell_workspace_unnamed)}
+    name={own ? undefined : nameOfWorkspace(shown, m.shell_workspace_unnamed)}
     kinds={newKinds(workspace, own)}
     diary={Boolean(workspace.backend.diary)}
     {onAddBoard}
-    onInvite={people && shown && invitesPeople(workspace)
+    onInvite={people && invitesPeople(workspace)
       ? () => {
           people.open = true;
         }

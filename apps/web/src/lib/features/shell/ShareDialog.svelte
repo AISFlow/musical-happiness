@@ -210,12 +210,12 @@
   let removeAsked = $state(false);
 
   /** The shell's opener of the people dialog: nobody found may be invited to the workspace. */
-  const people = peopleOpener();
-  const invites = $derived(people !== undefined && invitesPeople(workspace));
+  const opener = peopleOpener();
+  const invites = $derived(opener !== undefined && invitesPeople(workspace));
 
   function inviteSomebody(): void {
     open = false;
-    if (people) people.open = true;
+    if (opener) opener.open = true;
   }
 </script>
 

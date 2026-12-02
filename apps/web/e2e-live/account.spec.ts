@@ -100,7 +100,10 @@ test('an account that is refused on the page of an invitation says what is wrong
   await expect(form.getByTestId('problem-password')).toHaveText('Use at least 8 characters.');
   await expect(form.getByRole('alert')).toHaveCount(3);
   await expect(name).toHaveAttribute('aria-invalid', 'true');
-  await expect(name).toHaveAttribute('aria-describedby', 'account-username-problem');
+  await expect(name).toHaveAttribute(
+    'aria-describedby',
+    'account-username-problem account-username-hint',
+  );
   // The first field that is wrong is where the reader goes on.
   await expect(name).toBeFocused();
 
@@ -118,7 +121,7 @@ test('an account that is refused on the page of an invitation says what is wrong
   await confirmPassword.fill(who.password);
   await name.fill(taken.username);
   await submit.click();
-  await expect(form.getByTestId('problem-username')).toHaveText('That user name is taken.');
+  await expect(form.getByTestId('problem-username')).toHaveText('That username is taken.');
   await expect(form.getByRole('alert')).toHaveCount(1);
 
   // With everything right the account is made, let in and signed in.
@@ -194,7 +197,7 @@ test('the email address signs in as well as the name, and a name with an @ in it
   await form.getByRole('button', { name: /^create account and join$/i }).click();
   expect((await refused).status()).toBe(400);
   await expect(form.getByTestId('problem-username')).toHaveText(
-    'A user name cannot be an email address or include invisible characters, line breaks or characters that change the direction of text.',
+    'A username cannot be an email address or include invisible characters, line breaks or characters that change the direction of text.',
   );
   await expect(other.getByTestId('app-shell')).toHaveCount(0);
 

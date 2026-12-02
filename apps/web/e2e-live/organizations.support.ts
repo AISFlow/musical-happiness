@@ -203,7 +203,7 @@ export async function invitedColleague(
   await page.goto(invitation);
   const newcomer = person('second-colleague');
   const form = page.getByTestId('invite-register-form');
-  await form.getByLabel(/user name/i).fill(newcomer.username);
+  await form.getByLabel(/^username \(for sign-in\)$/i).fill(newcomer.username);
   await form.getByLabel(/email/i).fill(newcomer.email);
   await form.getByLabel(/^password$/i).fill(newcomer.password);
   await form.getByLabel(/^confirm password$/i).fill(newcomer.password);

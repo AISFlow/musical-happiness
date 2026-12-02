@@ -47,6 +47,15 @@ describe('Caps Lock', () => {
     expect(field).toBeEmptyDOMElement();
   });
 
+  it('takes a bare keydown, as a browser’s autofill sends, for no warning', async () => {
+    render(PasswordInput, { id: 'pw', value: '' });
+    const input = document.getElementById('pw') as HTMLInputElement;
+    await fireEvent.keyDown(input, { key: 'A', modifierCapsLock: true });
+    expect(screen.getByTestId('pw-caps-lock')).toHaveTextContent(m.account_caps_lock_on());
+    await fireEvent(input, new Event('keydown', { bubbles: true }));
+    expect(screen.getByTestId('pw-caps-lock')).toBeEmptyDOMElement();
+  });
+
   it('keeps what else describes the field beside it', async () => {
     render(PasswordInput, { id: 'pw', value: '', ariaDescribedby: 'pw-problem' });
     const input = document.getElementById('pw') as HTMLInputElement;

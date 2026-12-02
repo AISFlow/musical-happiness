@@ -64,9 +64,13 @@
     [ariaDescribedby, capsLock ? capsId : undefined].filter(Boolean).join(' ') || undefined,
   );
 
-  /** Read at every key: it may be turned off or on while the field has the focus. */
-  function readCapsLock(event: KeyboardEvent): void {
-    capsLock = event.getModifierState('CapsLock');
+  /**
+   * Read at every key: it may be turned off or on while the field has the
+   * focus. A browser's autofill sends a bare `keydown` with no modifiers to
+   * read: that says nothing, and the warning goes.
+   */
+  function readCapsLock(event: Event): void {
+    capsLock = event instanceof KeyboardEvent && event.getModifierState('CapsLock');
   }
 
   export function hide(): void {

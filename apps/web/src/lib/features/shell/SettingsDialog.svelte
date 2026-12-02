@@ -251,8 +251,12 @@
     data-testid="settings-dialog"
     data-frame={compact ? 'full' : 'dialog'}
     showCloseButton={false}
-    onEscapeKeydown={(event: KeyboardEvent) => guard.intercept(event, close)}
-    onInteractOutside={(event: Event) => guard.intercept(event, close)}
+    onEscapeKeydown={(event: KeyboardEvent) => {
+      guard.intercept(event, close);
+    }}
+    onInteractOutside={(event: Event) => {
+      guard.intercept(event, close);
+    }}
     class={[
       'flex flex-col gap-0 p-0',
       compact
@@ -270,7 +274,9 @@
       <IconButton
         label={m.ui_close()}
         data-testid="close-settings"
-        onclick={() => guard.close(close)}
+        onclick={() => {
+          guard.close(close);
+        }}
       >
         <XIcon />
       </IconButton>

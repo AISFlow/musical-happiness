@@ -168,7 +168,7 @@
   "legal_new_tab": "(opens in a new tab)",
   "account_working": "One moment…",
   "account_invalid_credentials": "The name or the password is wrong.",
-  "account_username_taken": "That user name is taken.",
+  "account_username_taken": "That username is taken.",
   "account_email_taken": "An account with that email address exists already.",
   "invite_summary": "{inviter} invited you to {workspace}",
   "invite_summary_board": "{inviter} invited you to the board “{board}” of {workspace}",

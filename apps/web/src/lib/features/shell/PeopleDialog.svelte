@@ -51,8 +51,12 @@
     class="flex max-h-[min(calc(90dvh-var(--keyboard)),44rem)] flex-col gap-0 p-0 sm:max-w-lg"
     showCloseButton={false}
     data-testid="people-dialog"
-    onEscapeKeydown={(event: KeyboardEvent) => guard.intercept(event, close)}
-    onInteractOutside={(event: Event) => guard.intercept(event, close)}
+    onEscapeKeydown={(event: KeyboardEvent) => {
+      guard.intercept(event, close);
+    }}
+    onInteractOutside={(event: Event) => {
+      guard.intercept(event, close);
+    }}
   >
     <Dialog.Header class="flex-row items-center gap-2 border-b p-4">
       <div class="min-w-0 flex-1">
@@ -63,7 +67,12 @@
             : m.groups_description({ workspace: workspaceName })}
         </Dialog.Description>
       </div>
-      <IconButton label={m.ui_close()} onclick={() => guard.close(close)}>
+      <IconButton
+        label={m.ui_close()}
+        onclick={() => {
+          guard.close(close);
+        }}
+      >
         <XIcon />
       </IconButton>
     </Dialog.Header>

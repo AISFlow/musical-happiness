@@ -81,13 +81,16 @@ test('a registration that is refused says what is wrong beside each field, and m
   await expect(organization).toBeFocused();
   await look(page, 'a refused registration');
 
+  // The browser keeps a team name to the 64 characters the server takes.
   await organization.fill('x'.repeat(65));
-  await name.fill(ADMIN.username);
+  await expect(organization).toHaveValue('x'.repeat(64));
+  // A username with an "@" passes the browser's check, and the server refuses it.
+  await name.fill(`${ADMIN.username}@example.test`);
   await email.fill(ADMIN.email);
   await password.fill(ADMIN.password);
   await confirmPassword.fill(ADMIN.password);
   await submit.click();
-  await expect(form.getByTestId('problem-organizationName')).toHaveText(/up to 64 characters\./);
+  await expect(form.getByTestId('problem-username')).toHaveText(/cannot be an email address/);
   await expect(form.getByRole('alert')).toHaveCount(1);
   // Nothing was made: the server still takes its first account.
   await page.reload();
@@ -178,9 +181,14 @@ test('somebody starts an organization, and a second person comes in by its link 
   const address = await field.inputValue();
   await look(page, 'the people of the workspace, with a link');
   // The link was neither copied nor mailed: closing is asked about, as it is not shown again.
+  // Esc on the question takes back the closing alone; the link is still there.
   await page.keyboard.press('Escape');
   const asked = page.getByRole('alertdialog');
   await expect(asked).toContainText('This is shown only once');
+  await page.keyboard.press('Escape');
+  await expect(asked).toBeHidden();
+  await expect(people.getByTestId('people-link')).toHaveValue(address);
+  await page.keyboard.press('Escape');
   await asked.getByRole('button', { name: 'Close anyway' }).click();
   await expect(people).toBeHidden();
   const api = await signedIn(base, ADMIN);

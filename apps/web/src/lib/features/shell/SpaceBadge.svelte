@@ -52,6 +52,15 @@
         {m.people_role_guest()}
       </span>
     {/if}
-    <span aria-hidden="true" class="text-muted-foreground/60">/</span>
+    <!-- The lock alone on a phone needs no slash after it; a name does. -->
+    <span
+      aria-hidden="true"
+      class={[
+        'text-muted-foreground/60',
+        isOwnSpace(shown) && !guest && 'hidden @columns/pane:inline',
+      ]}
+    >
+      /
+    </span>
   </span>
 {/if}

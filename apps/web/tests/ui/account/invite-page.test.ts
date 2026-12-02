@@ -174,7 +174,7 @@ describe('the page of an invitation', () => {
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     expect(await screen.findByTestId('problem-username')).toHaveTextContent(
-      'That user name is taken.',
+      'That username is taken.',
     );
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(onJoined).not.toHaveBeenCalled();
