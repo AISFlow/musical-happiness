@@ -4,7 +4,9 @@
  * rejects with. `backend.ts` re-exports them.
  */
 /** The statuses the server answers an error with, as the contract lists them. */
-export const ERROR_STATUSES = [400, 401, 403, 404, 405, 409, 412, 413, 416, 429, 500, 503] as const;
+export const ERROR_STATUSES = [
+  400, 401, 403, 404, 405, 409, 412, 413, 416, 422, 429, 500, 503,
+] as const;
 
 export type ErrorStatus = (typeof ERROR_STATUSES)[number];
 
@@ -57,6 +59,7 @@ const STATUS_PROBLEMS: Record<ErrorStatus, readonly [name: string, title: string
   412: ['precondition-failed', 'Precondition failed'],
   413: ['payload-too-large', 'Payload too large'],
   416: ['range-not-satisfiable', 'Range not satisfiable'],
+  422: ['unprocessable-entity', 'Unprocessable entity'],
   429: ['rate-limited', 'Too many requests'],
   500: ['internal', 'Internal server error'],
   503: ['service-unavailable', 'Service unavailable'],

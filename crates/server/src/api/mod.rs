@@ -208,7 +208,8 @@ fn routes() -> Routes {
         .merge(workspace::routes());
     let uploads = OpenApiRouter::new()
         .merge(files::upload_routes())
-        .merge(uploads::part_routes());
+        .merge(uploads::part_routes())
+        .merge(wikis::upload_routes());
     // What asks whether the server is there needs no session either.
     let unauthenticated = OpenApiRouter::new()
         .merge(auth::unauthenticated_routes())

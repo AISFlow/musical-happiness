@@ -19,15 +19,23 @@
   as a second heading is written and taken out; it stays at the head as the
   page scrolls only with something in it.
 -->
+<script module lang="ts">
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const importDocumentDialogChunk = new LazyChunk(() => import('./ImportDocumentDialog.svelte'));
+</script>
+
 <script lang="ts">
   import { tick, untrack, type Snippet } from 'svelte';
   import type { Attachment } from 'svelte/attachments';
 
   import FilePlusIcon from '@lucide/svelte/icons/file-plus';
+  import FileUpIcon from '@lucide/svelte/icons/file-up';
   import ListTreeIcon from '@lucide/svelte/icons/list-tree';
   import XIcon from '@lucide/svelte/icons/x';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { focusRevealed } from '$lib/focus.ts';
@@ -40,6 +48,7 @@
     type PageDraft,
     type PageStore,
     type WikiPage,
+    type WikiPageDetail,
     type WikiStore,
   } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -164,6 +173,23 @@
   /** The page "Move…" asks a place for. */
   let moving = $state<string | undefined>(undefined);
   let movingOpen = $state(false);
+  /** Document-file import dialog state. */
+  let importOpen = $state(false);
+  let importParentId = $state('');
+
+  function openImportDialog(parentId = ''): void {
+    importParentId = parentId;
+    importOpen = true;
+  }
+
+  function handleImported(importedPage: WikiPageDetail): void {
+    if (importedPage.parentId) {
+      open.set([importedPage.parentId, ...ancestorsOf(wiki.pages, importedPage.parentId)]);
+    }
+    if (drawerOut) drawer = false;
+    made = undefined;
+    onOpenPage(importedPage.id);
+  }
 
   /** Moves a page; the page it goes below unfolds, so that it stays in sight. */
   function move(pageId: string, to: PagePlace): Promise<boolean> {
@@ -294,6 +320,9 @@
       {pageHref}
       onOpenPage={show}
       onCreate={(draft: PageDraft) => void create(draft)}
+      onImportDocument={(parentId?: string) => {
+        openImportDialog(parentId ?? '');
+      }}
       {onDelete}
       onMove={move}
       onMoveTo={(chosen: WikiPage) => {
@@ -346,15 +375,29 @@
         <div class="flex max-w-md flex-col items-center gap-3">
           <p class="text-muted-foreground">{m.wiki_no_pages()}</p>
           {#if wiki.canEdit}
-            <Button
-              class="roomy:min-h-touch"
-              data-testid="wiki-first-page"
-              disabled={creating}
-              onclick={() => void create({})}
-            >
-              <FilePlusIcon aria-hidden="true" />
-              {m.wiki_first_page()}
-            </Button>
+            <div class="flex flex-wrap items-center justify-center gap-2">
+              <Button
+                class="roomy:min-h-touch"
+                data-testid="wiki-first-page"
+                disabled={creating}
+                onclick={() => void create({})}
+              >
+                <FilePlusIcon aria-hidden="true" />
+                {m.wiki_first_page()}
+              </Button>
+              <Button
+                variant="outline"
+                class="roomy:min-h-touch"
+                data-testid="wiki-empty-import-document"
+                disabled={creating}
+                onclick={() => {
+                  openImportDialog('');
+                }}
+              >
+                <FileUpIcon aria-hidden="true" />
+                {m.wiki_import_document()}
+              </Button>
+            </div>
           {/if}
         </div>
       </div>
@@ -407,3 +450,14 @@
   pageId={moving}
   onMove={(pageId: string, to: PagePlace) => void move(pageId, to)}
 />
+
+<LazyDialog chunk={importDocumentDialogChunk} bind:open={importOpen}>
+  {#snippet children(Dialog)}
+    <Dialog
+      bind:open={importOpen}
+      {wiki}
+      initialParentId={importParentId}
+      onImported={handleImported}
+    />
+  {/snippet}
+</LazyDialog>

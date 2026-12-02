@@ -8,11 +8,11 @@ use super::cfb::{Cfb, read_u32_le};
 use super::normalize::{TextCollector, decode_utf16le_at};
 
 /// Prefix of the HWP 5.0 `FileHeader` stream.
-const HWP_SIGNATURE: &[u8] = b"HWP Document File";
+pub(crate) const HWP_SIGNATURE: &[u8] = b"HWP Document File";
 /// Minimum bytes in `FileHeader` needed to read signature, version, and flags.
-const FILE_HEADER_MIN_LEN: usize = 40;
+pub(crate) const FILE_HEADER_MIN_LEN: usize = 40;
 /// Flag bit 0: `BodyText/Section*` streams are raw-DEFLATE compressed.
-const FLAG_COMPRESSED: u32 = 1 << 0;
+pub(crate) const FLAG_COMPRESSED: u32 = 1 << 0;
 /// Flag bit 1: document is password-encrypted.
 const FLAG_ENCRYPTED: u32 = 1 << 1;
 /// Flag bit 2: distribution (read-only encrypted `ViewText`) document.
@@ -24,18 +24,18 @@ const FLAG_CERT_ENCRYPTED: u32 = 1 << 8;
 /// Flag bit 10: certificate DRM-protected document.
 const FLAG_CERT_DRM: u32 = 1 << 10;
 /// Combined flag mask for encrypted, distributed, or DRM-protected documents.
-const BLOCKED_FLAGS: u32 =
+pub(crate) const BLOCKED_FLAGS: u32 =
     FLAG_ENCRYPTED | FLAG_DISTRIBUTED | FLAG_DRM | FLAG_CERT_ENCRYPTED | FLAG_CERT_DRM;
 /// HWP 5.0 record tag ID for paragraph UTF-16LE text (`HWPTAG_PARA_TEXT`).
-const HWPTAG_PARA_TEXT: u32 = 67;
+pub(crate) const HWPTAG_PARA_TEXT: u32 = 67;
 /// Sentinel length in a 32-bit record header indicating a follow-up `u32` size field.
-const EXTENDED_RECORD_SIZE: u32 = 0x0FFF;
+pub(crate) const EXTENDED_RECORD_SIZE: u32 = 0x0FFF;
 /// Upper bound on a single `HWPTAG_PARA_TEXT` record buffer (1 MiB).
-const MAX_PARA_RECORD_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_PARA_RECORD_BYTES: usize = 1024 * 1024;
 /// Scratch chunk size used when skipping non-text records without large allocations.
-const SKIP_CHUNK: usize = 4 * 1024;
+pub(crate) const SKIP_CHUNK: usize = 4 * 1024;
 /// Maximum HWP records scanned per section so zero-filled deflate bombs stop quickly.
-const MAX_HWP_RECORDS: usize = 500_000;
+pub(crate) const MAX_HWP_RECORDS: usize = 500_000;
 
 /// Outcome of reading a fixed-size record header or payload slice under a byte budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +113,7 @@ pub(crate) fn extract_hwp(cfb: &Cfb<'_>, budget: &mut u64, out: &mut TextCollect
 }
 
 /// Returns child stream indices of `BodyText` named `Section<n>`, sorted numerically by `n`.
-fn sorted_sections(cfb: &Cfb<'_>, body_storage: usize) -> Vec<usize> {
+pub(crate) fn sorted_sections(cfb: &Cfb<'_>, body_storage: usize) -> Vec<usize> {
     let mut sections: Vec<(u32, usize)> = cfb
         .children_of(body_storage)
         .into_iter()

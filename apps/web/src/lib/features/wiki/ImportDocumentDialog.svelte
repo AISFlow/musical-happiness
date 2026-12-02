@@ -1,0 +1,204 @@
+<!--
+  Imports a `.hwp`, `.hwpx`, or `.docx` document file directly into a new
+  editable wiki page (at the top of the wiki or beneath a chosen parent page).
+  Loaded lazily on first open via `LazyDialog` so initial boot stays +0 B.
+-->
+<script lang="ts">
+  import { untrack } from 'svelte';
+
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { PAGE_TITLE_MAX, pageRows } from '$lib/logic/page-tree.ts';
+  import {
+    isBackendError,
+    whileHere,
+    type WikiPageDetail,
+    type WikiStore,
+  } from '$lib/state/index.ts';
+  import { Button } from '$lib/ui/button/index.js';
+  import * as Dialog from '$lib/ui/dialog/index.js';
+  import { Input } from '$lib/ui/input/index.js';
+  import { Label } from '$lib/ui/label/index.js';
+
+  interface Props {
+    open: boolean;
+    wiki: WikiStore;
+    /** Pre-selected parent page identifier (`''` for top of the wiki). */
+    initialParentId?: string | undefined;
+    /** Called after a page is imported so the caller can unfold ancestors and open it. */
+    onImported: (page: WikiPageDetail) => void;
+  }
+
+  let { open = $bindable(), wiki, initialParentId = '', onImported }: Props = $props();
+
+  const uid = $props.id();
+  let file = $state.raw<File | undefined>(undefined);
+  let title = $state('');
+  let parentId = $state('');
+  let submitting = $state(false);
+  let errorText = $state<string | undefined>(undefined);
+
+  const rows = $derived(pageRows(wiki.tree, () => true));
+  const canSubmit = $derived(file !== undefined && !submitting);
+
+  function opened(): void {
+    untrack(() => {
+      file = undefined;
+      title = '';
+      parentId = initialParentId;
+      errorText = undefined;
+      submitting = false;
+    });
+  }
+
+  function errorMessageOf(error: unknown): string {
+    if (!isBackendError(error)) return m.wiki_import_error_generic();
+    if (error.status === 422) {
+      if (error.reason === 'document_encrypted') return m.wiki_import_error_encrypted();
+      if (error.reason === 'document_unsupported') return m.wiki_import_error_unsupported();
+      return m.wiki_import_error_unreadable();
+    }
+    if (error.status === 413) return m.wiki_import_error_too_large();
+    if (error.status === 403) return m.wiki_import_error_forbidden();
+    if (error.status === 400) {
+      if (error.reason === 'page_too_deep') return m.wiki_import_error_too_deep();
+      if (error.reason === 'too_many_pages') return m.wiki_import_error_too_many_pages();
+      if (error.refusalAt('/title')) return m.wiki_import_error_title();
+    }
+    return m.wiki_import_error_generic();
+  }
+
+  function onFileChange(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    file = input.files?.[0];
+    errorText = undefined;
+  }
+
+  async function submit(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    const chosen = file;
+    if (!chosen || submitting) return;
+    submitting = true;
+    errorText = undefined;
+    const targetWiki = wiki;
+    const trimmedTitle = title.trim();
+    const chosenParent = parentId;
+    try {
+      const created = await whileHere(targetWiki.workspace, () =>
+        targetWiki.importDocumentPage(chosen, {
+          ...(trimmedTitle === '' ? {} : { title: trimmedTitle }),
+          ...(chosenParent === '' ? {} : { parentId: chosenParent }),
+        }),
+      );
+      if (!created || wiki !== targetWiki) return;
+      open = false;
+      onImported(created);
+    } catch (error) {
+      if (wiki === targetWiki) errorText = errorMessageOf(error);
+    } finally {
+      submitting = false;
+    }
+  }
+</script>
+
+<Dialog.Root
+  bind:open
+  onOpenChange={(next: boolean) => {
+    if (!next && submitting) open = true;
+  }}
+>
+  <Dialog.Content
+    class="max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] overflow-y-auto"
+    data-testid="import-document-dialog"
+    {@attach opened}
+  >
+    <form class="grid min-h-0 gap-4" onsubmit={(event: SubmitEvent) => void submit(event)}>
+      <Dialog.Header>
+        <Dialog.Title>{m.wiki_import_title()}</Dialog.Title>
+        <Dialog.Description>{m.wiki_import_description()}</Dialog.Description>
+      </Dialog.Header>
+
+      <div class="grid gap-3">
+        <div class="grid gap-1.5">
+          <Label for="{uid}-file">{m.wiki_import_file_label()}</Label>
+          <input
+            id="{uid}-file"
+            type="file"
+            accept=".hwp,.hwpx,.docx"
+            disabled={submitting}
+            data-testid="import-document-file"
+            class="block w-full cursor-pointer rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-accent disabled:cursor-not-allowed disabled:opacity-50 roomy:min-h-touch"
+            onchange={onFileChange}
+            {@attach (input: HTMLInputElement) => {
+              input.value = '';
+            }}
+          />
+        </div>
+
+        <div class="grid gap-1.5">
+          <Label for="{uid}-title">{m.wiki_import_title_label()}</Label>
+          <Input
+            id="{uid}-title"
+            type="text"
+            bind:value={title}
+            maxlength={PAGE_TITLE_MAX}
+            disabled={submitting}
+            placeholder={m.wiki_import_title_placeholder()}
+            data-testid="import-document-title"
+            oninput={() => {
+              errorText = undefined;
+            }}
+          />
+        </div>
+
+        <div class="grid gap-1.5">
+          <Label for="{uid}-parent">{m.wiki_import_parent_label()}</Label>
+          <select
+            id="{uid}-parent"
+            bind:value={parentId}
+            disabled={submitting}
+            data-testid="import-document-parent"
+            class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 roomy:min-h-touch"
+            onchange={() => {
+              errorText = undefined;
+            }}
+          >
+            <option value="">{m.wiki_move_top()}</option>
+            {#each rows as row (row.page.id)}
+              {@const indent = '\u00A0\u00A0'.repeat(row.depth)}
+              <option value={row.page.id}>
+                {indent}{row.page.title || m.wiki_page_untitled()}
+              </option>
+            {/each}
+          </select>
+        </div>
+
+        {#if errorText}
+          <p
+            id="{uid}-error"
+            role="alert"
+            data-testid="import-document-error"
+            class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          >
+            {errorText}
+          </p>
+        {/if}
+      </div>
+
+      <Dialog.Footer>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={submitting}
+          onclick={() => {
+            open = false;
+          }}
+        >
+          {m.shared_cancel()}
+        </Button>
+        <Button type="submit" disabled={!canSubmit} data-testid="import-document-submit">
+          {submitting ? m.wiki_import_submitting() : m.wiki_import_submit()}
+        </Button>
+      </Dialog.Footer>
+    </form>
+  </Dialog.Content>
+</Dialog.Root>

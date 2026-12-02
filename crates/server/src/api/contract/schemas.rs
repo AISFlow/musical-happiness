@@ -338,6 +338,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
         Members::Only(&["oldPassword", "newPassword"]),
     ),
     ("FileForm", Members::AsWritten),
+    ("ImportPageForm", Members::AsWritten),
     ("FinishPasswordReset", Members::All),
     ("CompleteEmailVerification", Members::Only(&["token"])),
     ("ConfirmEmailChange", Members::All),
