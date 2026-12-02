@@ -101,11 +101,20 @@
    */
   let startMs = $state<number | undefined>(initialStart);
   let endMs = $state<number | undefined>(initialEnd ?? undefined);
-  const startedInput = $derived(startMs === undefined ? '' : toDateTimeInput(startMs, timeZone));
-  const endedInput = $derived(endMs === undefined ? '' : toDateTimeInput(endMs, timeZone));
+  /** What the reader typed in a field that is not a time: shown as typed, refused on save. */
+  let startUnread = $state<string | undefined>();
+  let endUnread = $state<string | undefined>();
+  const startedInput = $derived(
+    startUnread ?? (startMs === undefined ? '' : toDateTimeInput(startMs, timeZone)),
+  );
+  const endedInput = $derived(
+    endUnread ?? (endMs === undefined ? '' : toDateTimeInput(endMs, timeZone)),
+  );
 
   let kind = $state<TimeEntryKind>(untrack(() => entry?.kind ?? defaultKind ?? 'study'));
   let durationText = $state('');
+  /** The duration was typed, not set by a chip: only typing is held to the parser's cap. */
+  let durationTyped = $state(false);
   let startEdited = $state(false);
   let note = $state(untrack(() => entry?.note ?? ''));
   let saving = $state(false);
@@ -132,6 +141,8 @@
   /** Gives the entry the length `ms`: back from its end for a new entry of today, else on from its start. */
   function applyDurationMs(ms: number): void {
     errorText = '';
+    startUnread = undefined;
+    endUnread = undefined;
     if (mode === 'create' && !anchorOnOtherDate && !startEdited) {
       const end = endMs ?? initialNow;
       endMs = end;
@@ -146,16 +157,20 @@
   function selectPreset(ms: number): void {
     applyDurationMs(ms);
     durationText = formatDurationInput(ms);
+    durationTyped = false;
   }
 
+  /** Adds to the length, past a day too: an end typed in its field may be as late. */
   function addDuration(deltaMs: number): void {
     const nextMs = currentSpanMs() + deltaMs;
     applyDurationMs(nextMs);
     durationText = formatDurationInput(nextMs);
+    durationTyped = false;
   }
 
   function onDurationInput(): void {
     errorText = '';
+    durationTyped = true;
     const trimmed = durationText.trim();
     if (trimmed === '') return;
     const parsed = parseDurationInput(trimmed);
@@ -165,26 +180,42 @@
   /** The reader edited the start field: its minute is the start now. */
   function editStart(value: string): void {
     startMs = fromDateTimeInput(value, timeZone);
+    startUnread = startMs === undefined ? value : undefined;
     startEdited = true;
     durationText = '';
+    durationTyped = false;
     errorText = '';
   }
 
-  /** The reader edited the end field: its minute is the end now, or none while it is empty. */
+  /**
+   * The reader edited the end field: its minute is the end now, or none while it is empty.
+   * One that is not a time is kept apart from an empty one: it is refused, not saved as running.
+   */
   function editEnd(value: string): void {
-    endMs = value.trim() === '' ? undefined : fromDateTimeInput(value, timeZone);
+    const empty = value.trim() === '';
+    endMs = empty ? undefined : fromDateTimeInput(value, timeZone);
+    endUnread = !empty && endMs === undefined ? value : undefined;
     durationText = '';
+    durationTyped = false;
     errorText = '';
   }
 
   function validate(): { startedAt: number; endedAt: number | null } | undefined {
-    if (durationText.trim() !== '' && parseDurationInput(durationText) === undefined) {
+    if (
+      durationTyped &&
+      durationText.trim() !== '' &&
+      parseDurationInput(durationText) === undefined
+    ) {
       errorText = m.time_error_invalid_duration({ max: MAX_DURATION_INPUT_HOURS });
       return undefined;
     }
     const startedAt = startMs;
     if (startedAt === undefined) {
       errorText = m.time_error_invalid_start();
+      return undefined;
+    }
+    if (endUnread !== undefined) {
+      errorText = m.time_error_invalid_end();
       return undefined;
     }
     // No end: a running entry stays running; any other must have one.

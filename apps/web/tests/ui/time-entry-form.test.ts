@@ -46,6 +46,7 @@ function renderForm(props: {
 }) {
   const created: CreateTimeEntryRequest[] = [];
   const patched: TimeEntryPatch[] = [];
+  const saved: true[] = [];
   render(TimeEntryForm, {
     ...props,
     onCreate: (request: CreateTimeEntryRequest) => {
@@ -57,9 +58,11 @@ function renderForm(props: {
       return Promise.resolve();
     },
     onCancel: () => undefined,
-    onSaved: () => undefined,
+    onSaved: () => {
+      saved.push(true);
+    },
   });
-  return { created, patched };
+  return { created, patched, saved };
 }
 
 async function submit(): Promise<void> {
@@ -135,6 +138,40 @@ describe.each(ZONES)('the time entry form with the reader in %s', (zone) => {
     if (!request) throw new Error('nothing was created');
     expect(request.endedAt).toBe(Date.UTC(2026, 10, 24, 5, 0, 0));
     expect(request.endedAt - request.startedAt).toBe(30 * 60_000);
+  });
+
+  it('adds +15m to an entry of a whole day: the cap is on typing, not on the chips', async () => {
+    const start = fromDateTimeInput('2026-11-23T08:00', zone) ?? 0;
+    const end = start + 24 * 3_600_000;
+    const { patched } = renderForm({ mode: 'edit', timeZone: zone, entry: entryOf(start, end) });
+
+    await fireEvent.click(screen.getByTestId('time-chip-plus-15m'));
+    expect(screen.getByTestId<HTMLInputElement>('time-form-duration').value).toBe('24h 15m');
+    await submit();
+    expect(screen.getByTestId('time-form-error').textContent.trim()).toBe('');
+    expect(patched[0]?.endedAt).toBe(end + 15 * 60_000);
+  });
+
+  it('refuses an end that is not a time on a running entry, rather than keeping it running', async () => {
+    const start = fromDateTimeInput('2026-11-24T12:00', zone) ?? 0;
+    const { patched, saved } = renderForm({
+      mode: 'edit',
+      timeZone: zone,
+      entry: entryOf(start, null),
+    });
+    const endField = screen.getByTestId<HTMLInputElement>('time-form-ended-at');
+    await fireEvent.input(endField, { target: { value: '1969-12-31T12:00' } });
+    expect(endField.value).toBe('1969-12-31T12:00');
+    await submit();
+    expect(screen.getByTestId('time-form-error').textContent.trim()).not.toBe('');
+    expect(patched).toHaveLength(0);
+    expect(saved).toHaveLength(0);
+
+    // Emptied, the entry stays running, as before.
+    await fireEvent.input(endField, { target: { value: '' } });
+    await submit();
+    expect(saved).toHaveLength(1);
+    expect(patched).toHaveLength(0);
   });
 
   it('refuses a bare number of more hours than a day, and saves nothing', async () => {

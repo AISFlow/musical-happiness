@@ -166,6 +166,7 @@
         type="button"
         class="absolute inset-0 rounded-md outline-none hover:bg-accent/30 focus-visible:ring-[3px] focus-visible:ring-ring/50"
         aria-label={m.diary_open_entry({ date: whole })}
+        aria-expanded={isPastYear ? false : undefined}
         data-testid="entry-open"
         onclick={() => {
           if (isPastYear) void expandEntry();

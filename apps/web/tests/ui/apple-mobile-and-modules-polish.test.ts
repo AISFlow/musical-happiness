@@ -135,8 +135,16 @@ describe('YearCell past-year read-only expand and DayHeader Today highlight', ()
     });
 
     expect(screen.getByTestId('entry-preview')).toHaveTextContent('A long memory.');
+    // A disclosure: folded, the preview's button says so; unfolded, the fold button says so
+    // and names what it shows.
+    expect(screen.getByTestId('entry-open')).toHaveAttribute('aria-expanded', 'false');
     await fireEvent.click(screen.getByTestId('entry-open'));
     await tick();
+    const fold = screen.getByTestId('entry-fold');
+    expect(fold).toHaveAttribute('aria-expanded', 'true');
+    expect(document.getElementById(fold.getAttribute('aria-controls') ?? '')).toBe(
+      screen.getByTestId('entry-expanded'),
+    );
 
     // Expanded in-place read-only without invoking `onOpen` (current year editor stays undisturbed).
     expect(onOpen).not.toHaveBeenCalled();

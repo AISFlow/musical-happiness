@@ -190,19 +190,36 @@ describe('the hub of today', () => {
         if (args[1] === b) await bHeld;
         return real(...args);
       });
+    // Reads of what is due are held until the test answers them, each in its turn.
+    const realRead = backend.accountToday.bind(backend);
+    const held: (() => void)[] = [];
+    vi.spyOn(backend, 'accountToday').mockImplementation(async () => {
+      const today = await realRead();
+      await new Promise<void>((resolve) => {
+        held.push(resolve);
+      });
+      return today;
+    });
+    async function answerReads(): Promise<void> {
+      await expect.poll(() => held.length).toBeGreaterThan(0);
+      const before = hub.data;
+      for (const answer of held.splice(0)) answer();
+      await expect.poll(() => hub.data).not.toBe(before);
+    }
+
     const completingB = hub.completeUnit(itemB);
     const completingA = hub.completeUnit(itemA);
     // A second press on a unit on its way does nothing.
     const again = hub.completeUnit(itemB);
     await completingA;
     await again;
-    await expect.poll(() => hub.status).toBe('ready');
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    // The read A's save asks for is answered while B's save is held: the server lists B still.
+    await answerReads();
     expect(hub.data?.units.map((one) => one.unitId)).toEqual([ids[2]]);
 
     letB();
     await completingB;
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await answerReads();
     expect(hub.data?.units.map((one) => one.unitId)).toEqual([ids[2]]);
     expect(saves).toHaveBeenCalledTimes(2);
     hub.close();
