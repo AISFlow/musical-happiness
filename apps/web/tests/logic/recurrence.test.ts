@@ -266,5 +266,9 @@ describe('how a card repeats', () => {
     expect(recurrenceText(every(3, 'month'), day('2026-03-31'))).toBe(
       'Every 3 months on the last day',
     );
+    // Counted from the day it is done, it keeps no day of the month at all.
+    expect(recurrenceText({ every: 1, unit: 'month', anchor: 'done' }, day('2026-01-31'))).toBe(
+      'Monthly · from the day it is done',
+    );
   });
 });

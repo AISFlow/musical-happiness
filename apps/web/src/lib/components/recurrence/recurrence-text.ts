@@ -57,7 +57,8 @@ function cadenceText(recurrence: Recurrence, dueDate?: CalendarDate): string {
       ? m.card_repeats_weekly_days({ days: list })
       : m.card_repeats_every_week_days({ count: recurrence.every, days: list });
   }
-  const refDate = recurrence.from ?? dueDate;
+  // A chain counted from the day it is done keeps no day of the month.
+  const refDate = recurrence.anchor === 'done' ? undefined : (recurrence.from ?? dueDate);
   if (recurrence.unit === 'month' && refDate && keepsMonthEnd(refDate)) {
     return recurrence.every === 1
       ? m.card_repeats_monthly_last_day()
