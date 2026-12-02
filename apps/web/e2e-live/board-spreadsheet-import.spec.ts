@@ -13,7 +13,8 @@ import { sidebar } from '../e2e/shell.support.ts';
 import { cell, serial1900, workbook } from '../tests/support/viewer-xlsx.ts';
 
 import {
-  madeABoard,
+  boardPath,
+  makeBoard,
   person,
   placeOf,
   putAwayWelcomeBoard,
@@ -54,13 +55,12 @@ test('rows of a CP949 CSV are added to a board as one step, and a workbook makes
   await page.goto('/');
   await signInOnPage(page, owner);
 
-  // An empty board: "Status" (a select), "Assignee", "Due date", and a kanban by its status.
-  const made = page.waitForResponse(madeABoard);
-  await sidebar(page).getByTestId('add-board').click();
-  await page.getByTestId('template-picker').getByTestId('empty-board').click();
-  await made;
-  await expect(page).toHaveURL(ON_A_VIEW);
-  const place = placeOf(page.url());
+  // A private board with no cards: "Status" (To do, Doing, Done), "Note" and "Due". It is
+  // private so that its "#2" is nobody else's to find: the people of these tests share a
+  // workspace, and an open board's cards are found by every member of it.
+  const place = await makeBoard(api, { title: 'Sheets', cards: [] });
+  await page.goto(boardPath(place, place.viewId));
+  await expect(page.getByTestId('view-header')).toBeVisible();
   expect(await cardTitles(api, place)).toEqual([]);
 
   await page.getByTestId('view-header').locator('[data-tool="more"]').click();

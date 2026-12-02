@@ -37,7 +37,7 @@ export interface WorkbookBounds {
   readonly cellBytes: number;
 }
 
-type Kind = 'number' | 'date' | 'dateTime' | 'time';
+type Kind = 'number' | 'date' | 'dateTime' | 'time' | 'elapsed';
 const MAX_SERIAL_DAY = 2_958_465;
 
 function builtinKind(id: number): Kind {
@@ -50,7 +50,8 @@ function builtinKind(id: number): Kind {
     return 'date';
   }
   if (id === 22) return 'dateTime';
-  if ((id >= 18 && id <= 21) || id === 32 || id === 33 || (id >= 45 && id <= 47)) return 'time';
+  if (id === 46) return 'elapsed';
+  if ((id >= 18 && id <= 21) || id === 32 || id === 33 || id === 45 || id === 47) return 'time';
   return 'number';
 }
 
@@ -66,7 +67,7 @@ function customKind(code: string): Kind {
     } else if (character === '[') {
       const end = code.indexOf(']', at + 1);
       const bracket = code.slice(at + 1, end === -1 ? code.length : end).toLowerCase();
-      if (/^[hms]+$/.test(bracket)) return 'time';
+      if (/^[hms]+$/.test(bracket)) return 'elapsed';
       at = end === -1 ? code.length : end;
     } else {
       tokens += character.toLowerCase();
@@ -81,6 +82,7 @@ function customKind(code: string): Kind {
 
 const pad = (value: number): string => String(value).padStart(2, '0');
 
+/** A time as `HH:MM[:SS]`: of a day, or a span of as many hours as it has (`36:00`). */
 function clock(seconds: number): string {
   const [hours, minutes, rest] = [
     Math.floor(seconds / 3600),
@@ -107,6 +109,7 @@ function numberText(raw: string, kind: Kind, date1904: boolean): string {
   if (raw === '' || kind === 'number') return raw;
   const value = Number(raw);
   if (!Number.isFinite(value) || value < 0 || value > MAX_SERIAL_DAY) return raw;
+  if (kind === 'elapsed') return clock(Math.round(value * 86_400));
   const seconds = Math.min(Math.round((value - Math.trunc(value)) * 86_400), 86_399);
   if (kind === 'time') return clock(seconds);
   const day = serialDay(value, date1904);
@@ -337,11 +340,23 @@ function readSheet(
   return rows;
 }
 
+/**
+ * Text with OOXML's `_xHHHH_` escapes undone in one pass (`_x000D_` is a
+ * carriage return, `_x005F_` an underscore); an escape of a surrogate stays.
+ */
+function unescapeText(text: string): string {
+  if (!text.includes('_x')) return text;
+  return text.replace(/_x([0-9A-Fa-f]{4})_/g, (escape, hex: string) => {
+    const code = Number.parseInt(hex, 16);
+    return code >= 0xd800 && code <= 0xdfff ? escape : String.fromCharCode(code);
+  });
+}
+
 function cellText(cell: { type: string; style: number; text: string }, context: Context): string {
   const raw = cell.text;
   switch (cell.type) {
     case 's':
-      return raw.trim() === '' ? '' : (context.shared[Number(raw.trim())] ?? '');
+      return raw.trim() === '' ? '' : unescapeText(context.shared[Number(raw.trim())] ?? '');
     case 'b':
       return raw.trim() === ''
         ? ''
@@ -350,6 +365,7 @@ function cellText(cell: { type: string; style: number; text: string }, context: 
           : 'FALSE';
     case 'inlineStr':
     case 'str':
+      return unescapeText(raw);
     case 'e':
     case 'd':
       return raw;

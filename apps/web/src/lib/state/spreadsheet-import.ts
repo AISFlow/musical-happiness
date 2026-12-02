@@ -3,11 +3,13 @@
  * of it filed in the sidebar at once, and its rows added to the open board
  * as one step of the history. Undoing that step deletes the cards it made
  * (`batchDeleteCards`, 200 at a time); redoing it brings them back
- * (`batchRestoreCards`). The properties and options it added stay: they are
- * the board's, and other cards may use them by then.
+ * (`batchRestoreCards`). Either goes on past a card somebody else deleted,
+ * restored or moved meanwhile, and either may be tried again after it
+ * stopped halfway. The properties and options it added stay: they are the
+ * board's, and other cards may use them by then.
  */
 import { CARD_BATCH_LIMIT } from './authority-types.ts';
-import { isBackendError, type CardSummary } from './backend.ts';
+import { isBackendError } from './backend.ts';
 import type { BoardStore } from './board.svelte.ts';
 import type {
   SpreadsheetBoardImported,
@@ -31,6 +33,39 @@ function batches(ids: readonly string[]): string[][] {
   for (let at = 0; at < ids.length; at += CARD_BATCH_LIMIT)
     out.push(ids.slice(at, at + CARD_BATCH_LIMIT));
   return out;
+}
+
+const notFound = (error: unknown): boolean => isBackendError(error) && error.status === 404;
+
+/**
+ * Sends `ids` to one of the board's batch routes, a batch at a time. The
+ * server refuses a whole batch (404) when one of its cards is not as the
+ * route needs it: deleted, restored or moved meanwhile, by somebody else or
+ * by an earlier try that stopped halfway. Such a batch is sent again a card
+ * at a time, and a card refused alone is passed over. Resolves to whether
+ * one was.
+ */
+async function sendInBatches(
+  ids: readonly string[],
+  send: (batch: string[]) => Promise<void>,
+): Promise<boolean> {
+  let passedOver = false;
+  for (const batch of batches(ids)) {
+    try {
+      await send(batch);
+    } catch (error) {
+      if (!notFound(error)) throw error;
+      for (const id of batch) {
+        try {
+          await send([id]);
+        } catch (alone) {
+          if (!notFound(alone)) throw alone;
+          passedOver = true;
+        }
+      }
+    }
+  }
+  return passedOver;
 }
 
 export function previewSpreadsheet(
@@ -78,23 +113,18 @@ export async function importSpreadsheetCards(
           await board.refresh();
           return made.createdCardIds;
         }
-        const restored: CardSummary[] = [];
-        for (const batch of batches(made.createdCardIds)) {
-          restored.push(...(await backend.batchRestoreCards(board.boardId, batch)));
-        }
-        board.receiveCards(restored);
+        const passedOver = await sendInBatches(made.createdCardIds, async (batch) => {
+          board.receiveCards(await backend.batchRestoreCards(board.boardId, batch));
+        });
+        // A card passed over is back already (an earlier try brought it) or
+        // gone for good: the board, read again, says which.
+        if (passedOver) await board.refresh();
         return made.createdCardIds;
       }),
     async (cardIds) => {
       for (const id of cardIds) board.deleting(id);
-      for (const batch of batches(cardIds)) {
-        try {
-          await backend.batchDeleteCards(board.boardId, batch);
-        } catch (error) {
-          // Deleted already, by somebody else: gone all the same.
-          if (!isBackendError(error) || error.status !== 404) throw error;
-        }
-      }
+      // A card passed over is deleted already or on another board: gone from this one all the same.
+      await sendInBatches(cardIds, (batch) => backend.batchDeleteCards(board.boardId, batch));
       const gone = new Set(cardIds);
       board.cards = board.cards.filter((card) => !gone.has(card.id));
       if (board.openCard && gone.has(board.openCard.cardId)) board.closeCard();

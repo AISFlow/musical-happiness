@@ -212,11 +212,10 @@ impl<'a> SheetHandler<'a> {
                     return Some(String::new());
                 }
                 let index = raw.trim().parse::<usize>().ok()?;
-                self.context.shared.get(index)?.to_owned()
+                unescape_text(self.context.shared.get(index)?)
             }
-            CellType::Inline | CellType::FormulaText | CellType::Error | CellType::IsoDate => {
-                raw.to_owned()
-            }
+            CellType::Inline | CellType::FormulaText => unescape_text(raw),
+            CellType::Error | CellType::IsoDate => raw.to_owned(),
             CellType::Boolean => match raw.trim() {
                 "1" | "true" => "TRUE".to_owned(),
                 "" => String::new(),
@@ -330,8 +329,8 @@ fn column_of(reference: &str) -> Option<usize> {
     Some(number - 1)
 }
 
-/// The text a number shows in a format of `kind`: itself, a day, a day and its time, or
-/// a time of day.
+/// The text a number shows in a format of `kind`: itself, a day, a day and its time, a
+/// time of day, or a span of time in hours.
 fn number_text(raw: &str, kind: NumberKind, days: DateSystem) -> String {
     if raw.is_empty() || kind == NumberKind::Number {
         return raw.to_owned();
@@ -345,13 +344,16 @@ fn number_text(raw: &str, kind: NumberKind, days: DateSystem) -> String {
     let seconds = seconds_of_day(value);
     match kind {
         NumberKind::Number => raw.to_owned(),
-        NumberKind::Time => clock(seconds),
+        NumberKind::Time => clock(u64::from(seconds)),
+        NumberKind::Elapsed => whole(value * 86_400.0)
+            .and_then(|seconds| u64::try_from(seconds).ok())
+            .map_or_else(|| raw.to_owned(), clock),
         NumberKind::Date | NumberKind::DateTime => {
             let Some(day) = serial_day(value, days) else {
                 return raw.to_owned();
             };
             if kind == NumberKind::DateTime {
-                format!("{day} {}", clock(seconds))
+                format!("{day} {}", clock(u64::from(seconds)))
             } else {
                 day
             }
@@ -373,8 +375,9 @@ fn whole(value: f64) -> Option<i64> {
     format!("{:.0}", value.round()).parse().ok()
 }
 
-/// A time of day as `HH:MM`, with `:SS` where it has seconds.
-fn clock(seconds: u32) -> String {
+/// A time as `HH:MM`, with `:SS` where it has seconds: of a day, or a span of time of
+/// as many hours as it has (`36:00`).
+fn clock(seconds: u64) -> String {
     let hours = seconds / 3_600;
     let minutes = seconds % 3_600 / 60;
     let rest = seconds % 60;
@@ -383,6 +386,38 @@ fn clock(seconds: u32) -> String {
     } else {
         format!("{hours:02}:{minutes:02}:{rest:02}")
     }
+}
+
+/// Text with OOXML's `_xHHHH_` escapes undone in one pass, as Excel writes them in its
+/// strings: `_x000D_` is a carriage return, and `_x005F_` an underscore, so that
+/// `_x005F_x0041_` is the text `_x0041_`. An escape of no character (a surrogate) stays
+/// as it is.
+fn unescape_text(text: &str) -> String {
+    if !text.contains("_x") {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("_x") {
+        out.push_str(&rest[..at]);
+        let escape = &rest[at..];
+        let character = escape
+            .get(2..6)
+            .filter(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .filter(|_| escape.as_bytes().get(6) == Some(&b'_'))
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+            .and_then(char::from_u32);
+        if let Some(character) = character {
+            out.push(character);
+            // `_x`, four hexadecimal digits and `_`: seven bytes of ASCII.
+            rest = &escape[7..];
+        } else {
+            out.push('_');
+            rest = &escape[1..];
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The day a serial number names, as `YYYY-MM-DD`: in the 1904 date system, days after

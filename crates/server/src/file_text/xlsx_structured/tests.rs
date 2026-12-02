@@ -55,6 +55,32 @@ fn every_kind_of_cell_reads_as_it_shows() {
 }
 
 #[test]
+fn spans_of_time_keep_their_days_and_escapes_are_undone() {
+    let styles = xlsx_styles(&[Ok(46), Err("[h]:mm"), Err("[mm]:ss"), Ok(20)]);
+    let data = r#"
+        <row><c s="0"><v>1.5</v></c><c s="1"><v>2.25</v></c><c s="2"><v>0.0625</v></c><c s="3"><v>1.5</v></c></row>
+        <row><c t="s"><v>0</v></c><c t="inlineStr"><is><t>x_x005F_x0041_y</t></is></c><c t="str"><f>A1</f><v>one_x000D__x000A_two</v></c><c t="inlineStr"><is><t>_xD800_ _x41_ _x0041</t></is></c></row>
+    "#;
+    let bytes = build_xlsx(
+        &[XlsxSheet::new("S", data)],
+        XlsxParts {
+            shared_strings: &["a_x000D_b"],
+            styles: Some(&styles),
+            date1904: false,
+        },
+    );
+    let sheet = read_workbook(&bytes, None).expect("the workbook is read");
+    assert_eq!(
+        texts(&sheet),
+        [
+            // 1.5 days as `[h]:mm:ss` is 36 hours; as `h:mm` it is noon.
+            vec!["36:00", "54:00", "01:30", "12:00"],
+            vec!["a\rb", "x_x0041_y", "one\r\ntwo", "_xD800_ _x41_ _x0041"],
+        ]
+    );
+}
+
+#[test]
 fn the_1900_and_1904_systems_name_their_days() {
     let styles = xlsx_styles(&[Ok(14)]);
     let data = r#"<row><c s="0"><v>1</v></c><c s="0"><v>59</v></c><c s="0"><v>60</v></c><c s="0"><v>61</v></c></row>"#;
@@ -211,13 +237,15 @@ fn custom_formats_are_told_apart() {
     assert_eq!(custom_kind("yyyy-mm-dd"), NumberKind::Date);
     assert_eq!(custom_kind("yyyy-mm-dd hh:mm"), NumberKind::DateTime);
     assert_eq!(custom_kind("h:mm AM/PM"), NumberKind::Time);
-    assert_eq!(custom_kind("[h]:mm:ss"), NumberKind::Time);
+    assert_eq!(custom_kind("[h]:mm:ss"), NumberKind::Elapsed);
+    assert_eq!(custom_kind("[$-412][mm]:ss"), NumberKind::Elapsed);
     assert_eq!(custom_kind("mmm"), NumberKind::Date);
     assert_eq!(custom_kind("[Red]#,##0.00"), NumberKind::Number);
     assert_eq!(custom_kind("#,##0 \"days\""), NumberKind::Number);
     assert_eq!(custom_kind("[$-412]yyyy\"년\" m\"월\""), NumberKind::Date);
     assert_eq!(custom_kind("General"), NumberKind::Number);
     assert_eq!(builtin_kind(14), NumberKind::Date);
+    assert_eq!(builtin_kind(46), NumberKind::Elapsed);
     assert_eq!(builtin_kind(47), NumberKind::Time);
     assert_eq!(builtin_kind(4), NumberKind::Number);
 }

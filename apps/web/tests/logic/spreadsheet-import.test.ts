@@ -151,6 +151,28 @@ describe('readGrid', () => {
     });
   });
 
+  it('keeps the days of a span of time, and undoes the escapes of strings, as the server does', async () => {
+    const styles =
+      '<numFmts count="2"><numFmt numFmtId="164" formatCode="[h]:mm"/><numFmt numFmtId="165" formatCode="[mm]:ss"/></numFmts><cellXfs count="5"><xf numFmtId="0"/><xf numFmtId="46"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="20"/></cellXfs>';
+    const rows = [
+      `<row r="1">${cell('A1', 0, 's')}${cell('B1', 0, 'inlineStr', 0, '<is><t>Spent</t></is>')}${cell('C1', 0, 'inlineStr', 0, '<is><t>Pace</t></is>')}${cell('D1', 0, 'inlineStr', 0, '<is><t>At</t></is>')}</row>`,
+      `<row r="2">${cell('A2', 1, 's')}${cell('B2', 1.5, undefined, 1)}${cell('C2', 0.0625, undefined, 3)}${cell('D2', 1.5, undefined, 4)}</row>`,
+      `<row r="3">${cell('A3', 0, 'inlineStr', 0, '<is><t>_xD800_ _x41_</t></is>')}${cell('B3', 2.25, undefined, 2)}${cell('C3', 'one_x0020_two', 'str', 0, '<f>A1</f><v>one_x0020_two</v>')}</row>`,
+    ].join('');
+    const file = workbook({
+      sheets: [{ name: 'Log', xml: `<sheetData>${rows}</sheetData>` }],
+      strings: ['Task_x0021_', 'x_x005F_x0041_y'],
+      stylesXml: styles,
+    });
+    const grid = await readGrid('log.xlsx', new Uint8Array(file), undefined);
+    expect(grid.headers).toEqual(['Task!', 'Spent', 'Pace', 'At']);
+    expect(grid.rows.map((row) => row.cells)).toEqual([
+      // 1.5 days as `[h]:mm:ss` is 36 hours; as `h:mm` it is noon.
+      ['x_x0041_y', '36:00', '01:30', '12:00'],
+      ['_xD800_ _x41_', '54:00', 'one two'],
+    ]);
+  });
+
   it('refuses what is past a bound or no spreadsheet as the server does', async () => {
     const tall = ['Title', ...Array.from({ length: 5_001 }, (_, row) => `row ${row}`)].join('\n');
     const wide = Array.from({ length: 65 }, (_, column) => `c${column}`).join(',');

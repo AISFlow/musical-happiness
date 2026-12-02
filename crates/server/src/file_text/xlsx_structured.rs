@@ -552,22 +552,26 @@ enum NumberKind {
     DateTime,
     /// As a time of day.
     Time,
+    /// As a span of time, whole days in its hours (`[h]:mm`, `[mm]:ss`).
+    Elapsed,
 }
 
 /// How a built-in number format shows a number: 14–17 are days, 22 a day and its time,
-/// 18–21 and 45–47 times; of East Asian locales, 27–31, 34–36 and 50–58 days and 32–33
-/// times.
+/// 18–21, 45 and 47 times, 46 (`[h]:mm:ss`) a span of time; of East Asian locales,
+/// 27–31, 34–36 and 50–58 days and 32–33 times.
 fn builtin_kind(id: u32) -> NumberKind {
     match id {
         14..=17 | 27..=31 | 34..=36 | 50..=58 => NumberKind::Date,
         22 => NumberKind::DateTime,
-        18..=21 | 32 | 33 | 45..=47 => NumberKind::Time,
+        18..=21 | 32 | 33 | 45 | 47 => NumberKind::Time,
+        46 => NumberKind::Elapsed,
         _ => NumberKind::Number,
     }
 }
 
-/// How a format code shows a number: as a day where, past its quoted text, escaped
-/// characters and bracketed parts (colors, locales; `[h]` is an elapsed time), it has
+/// How a format code shows a number: as a span of time where a bracketed part is `h`,
+/// `m` or `s` alone (`[h]`, `[mm]`); else as a day where, past its quoted text, escaped
+/// characters and bracketed parts (colors, locales), it has
 /// `y` or `d` (with its time where it has `h` or `s` too); as a time where it has `h`
 /// or `s` alone; as a day where it has only `m`, a month.
 fn custom_kind(code: &str) -> NumberKind {
@@ -590,7 +594,7 @@ fn custom_kind(code: &str) -> NumberKind {
                 let lower = bracket.to_ascii_lowercase();
                 if !lower.is_empty() && lower.chars().all(|inner| matches!(inner, 'h' | 'm' | 's'))
                 {
-                    return NumberKind::Time;
+                    return NumberKind::Elapsed;
                 }
             }
             other => tokens.push(other.to_ascii_lowercase()),

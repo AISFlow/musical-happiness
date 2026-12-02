@@ -4,7 +4,7 @@
  * the open board as one step of the history (undone and redone whole), and a
  * new board of a sheet filed in the sidebar.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   fileStemOf,
@@ -13,6 +13,7 @@ import {
   rowsForMode,
   rowsProblem,
 } from '$lib/features/board-import/spreadsheet-mapping.ts';
+import { BackendError } from '$lib/state/index.ts';
 import {
   importSpreadsheetBoard,
   importSpreadsheetCards,
@@ -79,6 +80,72 @@ describe('importSpreadsheetCards', () => {
     await settle();
     expect(board.cards).toHaveLength(before + 2);
     expect(board.cards.filter((card) => added.createdCardIds.includes(card.id))).toHaveLength(2);
+  });
+
+  it('undoes past a card another member deleted, and deletes the rest', async () => {
+    const { board, backend, other, workspace } = await openFirstBoard();
+    const before = (await backend.cards(board.boardId)).length;
+    const added = await importSpreadsheetCards(board, csv('Title\nOne\nTwo\nThree\n'), {
+      columns: [{ column: 0, target: 'title' }],
+    });
+    await settle();
+    const [first] = added.createdCardIds;
+    if (!first) throw new Error('no card was made');
+    await other.batchDeleteCards(board.boardId, [first]);
+    await settle();
+
+    // As the server: a batch naming a card that is no longer on the board is refused whole.
+    const remove = backend.batchDeleteCards.bind(backend);
+    const sent: number[] = [];
+    const spy = vi
+      .spyOn(backend, 'batchDeleteCards')
+      .mockImplementation((boardId: string, ids: readonly string[]) => {
+        sent.push(ids.length);
+        return ids.includes(first)
+          ? Promise.reject(new BackendError(404, { detail: 'no such card' }))
+          : remove(boardId, ids);
+      });
+    await workspace.undo.undo();
+    await settle();
+    spy.mockRestore();
+    // The batch of three is refused for the one gone; the others go a card at a time.
+    expect(sent).toEqual([3, 1, 1, 1]);
+    expect(await backend.cards(board.boardId)).toHaveLength(before);
+    expect(board.cards.some((card) => added.createdCardIds.includes(card.id))).toBe(false);
+  });
+
+  it('redoes again after a redo that stopped halfway, past the batch it brought back', async () => {
+    const { board, backend, workspace } = await openFirstBoard();
+    const before = (await backend.cards(board.boardId)).length;
+    const rows = Array.from({ length: 201 }, (_, at) => `Row ${String(at + 1)}`);
+    const added = await importSpreadsheetCards(board, csv(`Title\n${rows.join('\n')}\n`), {
+      columns: [{ column: 0, target: 'title' }],
+    });
+    expect(added.createdCardIds).toHaveLength(201);
+    await workspace.undo.undo();
+    await settle();
+    expect(await backend.cards(board.boardId)).toHaveLength(before);
+
+    // The first batch of 200 comes back; the answer to the second is lost.
+    const restore = backend.batchRestoreCards.bind(backend);
+    let calls = 0;
+    const spy = vi
+      .spyOn(backend, 'batchRestoreCards')
+      .mockImplementation((boardId: string, ids: readonly string[]) => {
+        calls += 1;
+        return calls === 2
+          ? Promise.reject(new BackendError(0, { detail: 'no answer' }))
+          : restore(boardId, ids);
+      });
+    await expect(workspace.undo.redo()).rejects.toMatchObject({ status: 0 });
+    expect(await backend.cards(board.boardId)).toHaveLength(before + 200);
+
+    await workspace.undo.redo();
+    await settle();
+    spy.mockRestore();
+    expect(await backend.cards(board.boardId)).toHaveLength(before + 201);
+    expect(board.cards.filter((card) => added.createdCardIds.includes(card.id))).toHaveLength(201);
+    expect(workspace.undo.canUndo).toBe(true);
   });
 
   it('leaves no step when the rows are refused', async () => {

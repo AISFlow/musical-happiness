@@ -165,6 +165,41 @@ test('a sheet of a workbook makes a new board, opened at its table, on a phone',
   await expect(page.getByTestId('view-header')).toContainText('Table');
 });
 
+test('what the import left out is told before the dialog closes, and the new board then opens', async ({
+  page,
+}) => {
+  await openApp(page);
+  await openImport(page);
+  const dialog = page.getByTestId('import-spreadsheet-dialog');
+  await dialog.getByText('Create a new board', { exact: true }).click();
+  await dialog.getByTestId('import-spreadsheet-file').setInputFiles({
+    name: 'Estimates.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('Task,Points\nDraw,3\nBuild,lots\n'),
+  });
+  await expect(dialog.getByTestId('import-spreadsheet-total')).toHaveText('Rows to import: 2');
+  // "lots" is no number: the column is read as text, and made a number all the same.
+  await expect(dialog.getByTestId('import-spreadsheet-type-1')).toHaveValue('text');
+  await dialog.getByTestId('import-spreadsheet-type-1').selectOption('number');
+  await dialog.getByTestId('import-spreadsheet-submit').click();
+
+  const result = dialog.getByTestId('import-spreadsheet-result');
+  await expect(result).toBeVisible();
+  await expect(result.getByTestId('import-spreadsheet-result-count')).toHaveText(
+    'Cards imported: 2',
+  );
+  await expect(result.getByTestId('import-spreadsheet-result-warnings')).toContainText('Row 3');
+  await expect(result.getByTestId('import-spreadsheet-done')).toBeFocused();
+  await expect(topBar(page).getByTestId('board-title')).not.toHaveValue('Estimates');
+
+  await result.getByTestId('import-spreadsheet-done').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Estimates');
+  await expect
+    .poll(async () => (await cardTitles(page, 'Estimates')).sort())
+    .toEqual(['Build', 'Draw']);
+});
+
 test('a CSV saved by Excel in Korean (CP949) is read as Korean', async ({ page }) => {
   await openApp(page);
   await openImport(page);

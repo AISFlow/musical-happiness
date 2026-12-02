@@ -2850,5 +2850,9 @@
   "board_import_error_gone": "This board is no longer available.",
   "board_import_error_changed": "The board's properties changed meanwhile. Check the columns and try again.",
   "board_import_error_mapping": "A column is mapped to something it cannot fill. Check the columns and try again.",
-  "board_import_error_generic": "Could not import the spreadsheet. Please try again."
+  "board_import_error_generic": "Could not import the spreadsheet. Please try again.",
+  "board_import_done_title": "Import finished",
+  "board_import_done_count": "Cards imported: {count}",
+  "board_import_done_notes": "Some values were left out or changed:",
+  "board_import_done_more": "…and {count} more"
 }

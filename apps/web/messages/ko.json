@@ -2850,5 +2850,9 @@
   "board_import_error_gone": "이 보드를 더는 쓸 수 없습니다.",
   "board_import_error_changed": "그사이 보드의 속성이 바뀌었습니다. 열을 확인하고 다시 시도하세요.",
   "board_import_error_mapping": "채울 수 없는 곳에 이어진 열이 있습니다. 열을 확인하고 다시 시도하세요.",
-  "board_import_error_generic": "스프레드시트를 가져오지 못했습니다. 다시 시도하세요."
+  "board_import_error_generic": "스프레드시트를 가져오지 못했습니다. 다시 시도하세요.",
+  "board_import_done_title": "가져오기를 마쳤습니다",
+  "board_import_done_count": "가져온 카드: {count}개",
+  "board_import_done_notes": "일부 값은 빠지거나 바뀌었습니다.",
+  "board_import_done_more": "…외 {count}개"
 }
