@@ -42,6 +42,7 @@
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import { forgetInviteToken } from '$lib/fragment-token.ts';
   import type { LegalLinks as Links } from '$lib/logic/legal-links.ts';
+  import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import AccountFields from './AccountFields.svelte';
   import CheckMailPage from './CheckMailPage.svelte';
   import InviteSignInFields from './InviteSignInFields.svelte';
@@ -143,6 +144,7 @@
   let displayName = $state('');
   let email = $state('');
   let password = $state('');
+  let accountFields = $state<PasswordConfirmHandle | null>(null);
   let working = $state(false);
   let problem = $state<string | undefined>(undefined);
   let fieldProblems = $state.raw<FieldProblems>({});
@@ -244,17 +246,18 @@
     event.preventDefault();
     if (mode === 'register') {
       return run('register', async (acceptedToken) => {
+        if (accountFields && !(await accountFields.checkConfirm())) return;
         if (!(await terms.check())) return;
         const name = username.trim();
         const accepted = await accept(acceptedToken, {
           username: name,
-          // Trimmed by the server, as it counts white space.
           displayName,
           email: email.trim(),
           password,
         });
         if (accepted === 'waiting') {
           password = '';
+          accountFields?.resetConfirm();
           waitingFor = email.trim();
           return;
         }
@@ -288,6 +291,7 @@
   }
 
   function switchTo(next: 'register' | 'signIn'): void {
+    accountFields?.resetConfirm();
     mode = next;
     terms.problem = undefined;
     signedIn = false;
@@ -424,6 +428,7 @@
 
             {#if mode === 'register'}
               <AccountFields
+                bind:this={accountFields}
                 bind:username
                 bind:displayName
                 bind:email

@@ -45,6 +45,7 @@ async function registering(legalOf?: () => Promise<LegalLinks>) {
   await fill(/^user name$/i, 'grace');
   await fill(/email/i, 'grace@example.test');
   await fill(/^password$/i, 'a long password');
+  await fill(/^confirm password$/i, 'a long password');
   return { onRegister, onSignIn };
 }
 
@@ -216,6 +217,7 @@ describe('the pages of the terms on the page of an invitation', () => {
     await fill(/^user name$/i, 'grace');
     await fill(/email/i, 'grace@example.test');
     await fill(/^password$/i, 'a long password');
+    await fill(/^confirm password$/i, 'a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     expect(await screen.findByTestId('problem-consent')).toHaveTextContent(REQUIRED);
     const box = screen.getByRole('checkbox', { name: AGREE });

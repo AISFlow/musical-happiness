@@ -44,6 +44,33 @@ impl Store {
         .await
     }
 
+    /// Reads the username and email address of the resettable account that `digest` names
+    /// at `now`, without consuming the credential; `None` if the credential is absent,
+    /// expired, or belongs to an account whose password cannot be reset.
+    ///
+    /// # Errors
+    /// Returns the database error if the lookup fails.
+    pub async fn password_reset_account(
+        &self,
+        digest: &str,
+        now: i64,
+    ) -> Result<Option<(String, String)>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut find = scope.sql("SELECT user_id FROM password_resets WHERE token_hash = ");
+            find.bind(digest).push_bind(" AND expires_at > ", Time(now));
+            let Some(user_id) = scope.first::<String>(find).await? else {
+                return Ok(None);
+            };
+            let mut read = scope.sql("SELECT username, email FROM users WHERE ");
+            read.push(RESETTABLE).push_bind(" AND id = ", Id(&user_id));
+            let Some(row) = scope.fetch_optional(read).await? else {
+                return Ok(None);
+            };
+            Ok(Some((row.text(0)?, row.text(1)?)))
+        })
+        .await
+    }
+
     /// Consumes a live credential, changes its user's password and ends all sessions atomically.
     /// Every other credential of the user goes with it: they were issued for the old password.
     /// Returns the user whose sessions ended, or none for an unavailable credential: one

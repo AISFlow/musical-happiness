@@ -5,6 +5,7 @@
   other words.
 -->
 <script lang="ts">
+  import PasswordInput from '$lib/components/password/PasswordInput.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
@@ -53,17 +54,15 @@
 </div>
 <div class="grid gap-1.5">
   <Label for="account-password">{m.account_password()}</Label>
-  <Input
+  <PasswordInput
     id="account-password"
     name="password"
-    type="password"
     bind:value={password}
     oninput={onType}
     autocomplete="current-password"
     required
-    aria-invalid={problems.password ? 'true' : undefined}
-    aria-describedby={problems.password ? 'account-password-problem' : undefined}
-    class="roomy:h-touch roomy:text-base"
+    ariaInvalid={problems.password ? 'true' : undefined}
+    ariaDescribedby={problems.password ? 'account-password-problem' : undefined}
   />
   {@render problemOf('password')}
 </div>

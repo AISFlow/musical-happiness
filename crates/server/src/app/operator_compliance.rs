@@ -892,6 +892,12 @@ impl App {
         password: &str,
         operator_audit: Option<&NewOperatorAudit<'_>>,
     ) -> Result<(), AppError> {
+        let email = match self.store().account_by_username(username).await {
+            Ok(user) => Some(user.email),
+            Err(error) if error.is_not_found() => None,
+            Err(error) => return Err(error.into()),
+        };
+        fvoci_model::check_new_password_for(password, Some(username), email.as_deref())?;
         let set = self
             .store()
             .reset_user_password_with_audit(username, &self.hash(password).await?, operator_audit)

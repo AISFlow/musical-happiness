@@ -566,7 +566,11 @@ impl NewAccount {
         if let Err(error) = display_name(&self.display_name) {
             refused.push(error.into());
         }
-        if let Err(error) = check_new_password(&self.password) {
+        if let Err(error) = check_new_password_for(
+            &self.password,
+            Some(self.username.as_str()),
+            Some(self.email.as_str()),
+        ) {
             refused.push(error.into());
         }
         refused
@@ -701,15 +705,49 @@ impl NewOrganization {
     }
 }
 
-/// Checks a password that is about to be set: on registration, on a password change,
-/// and when an administrator sets one.
+/// Minimum length of a password combining two character classes under the Korean PIPA
+/// technical and managerial safeguards notice (Article 5).
+const TWO_CLASS_MINIMUM_PASSWORD_LENGTH: usize = 10;
+
+/// Minimum length of an email local-part before `@` checked against a new password.
+const EMAIL_LOCAL_PART_MIN_CHARS: usize = 3;
+
+/// Maximum allowed consecutive run of the same character (`eq_ignore_ascii_case`) before
+/// a password is refused (`4` or more identical characters in a row are refused).
+const MAX_CONSECUTIVE_IDENTICAL_CHARS: usize = 3;
+
+/// Checks a password that is about to be set without account identity context.
 ///
 /// # Errors
 ///
-/// Returns an [`AuthParamError`] if the password is empty, has fewer than
-/// [`MINIMUM_PASSWORD_LENGTH`] characters, or more than [`MAXIMUM_PASSWORD_BYTES`]
-/// bytes.
+/// Returns an [`AuthParamError`] naming `password` if the password is empty, contains
+/// control characters, is shorter than [`MINIMUM_PASSWORD_LENGTH`] characters or longer
+/// than [`MAXIMUM_PASSWORD_BYTES`] UTF-8 bytes, lacks required character-class diversity,
+/// or repeats the same character four or more times in a row.
 pub fn check_new_password(password: &str) -> Result<(), AuthParamError> {
+    check_new_password_for(password, None, None)
+}
+
+/// Checks a password that is about to be set for an account with optional `username` and
+/// `email` identifiers under the Korean PIPA password rules.
+///
+/// # Errors
+///
+/// Returns an [`AuthParamError`] naming `password`:
+/// - [`RefusalReason::Required`] if `password` is empty;
+/// - [`RefusalReason::InvalidCharacters`] if any character satisfies `char::is_control`;
+/// - [`RefusalReason::TooShort`] if `password` has fewer than [`MINIMUM_PASSWORD_LENGTH`]
+///   Unicode scalar values;
+/// - [`RefusalReason::TooLong`] if `password` exceeds [`MAXIMUM_PASSWORD_BYTES`] UTF-8 bytes;
+/// - [`RefusalReason::InvalidFormat`] if `password` does not combine at least 3 character
+///   classes with 8+ characters or at least 2 classes with 10+ characters, repeats any
+///   character 4+ times consecutively (`eq_ignore_ascii_case`), or matches `username`,
+///   `email`, or the `@` local-part (3+ characters) after trimming and lowercasing.
+pub fn check_new_password_for(
+    password: &str,
+    username: Option<&str>,
+    email: Option<&str>,
+) -> Result<(), AuthParamError> {
     if password.is_empty() {
         return Err(AuthParamError::new(
             "password",
@@ -717,7 +755,15 @@ pub fn check_new_password(password: &str) -> Result<(), AuthParamError> {
             "password is required",
         ));
     }
-    if password.chars().count() < MINIMUM_PASSWORD_LENGTH {
+    if password.chars().any(char::is_control) {
+        return Err(AuthParamError::new(
+            "password",
+            RefusalReason::InvalidCharacters,
+            "password must not contain control characters",
+        ));
+    }
+    let char_count = password.chars().count();
+    if char_count < MINIMUM_PASSWORD_LENGTH {
         return Err(AuthParamError::new(
             "password",
             RefusalReason::TooShort,
@@ -731,7 +777,89 @@ pub fn check_new_password(password: &str) -> Result<(), AuthParamError> {
             format!("password must be at most {MAXIMUM_PASSWORD_BYTES} bytes"),
         ));
     }
+    let classes = password_character_classes(password);
+    let has_length_and_classes = (classes >= 3 && char_count >= MINIMUM_PASSWORD_LENGTH)
+        || (classes >= 2 && char_count >= TWO_CLASS_MINIMUM_PASSWORD_LENGTH);
+    if !has_length_and_classes {
+        return Err(AuthParamError::new(
+            "password",
+            RefusalReason::InvalidFormat,
+            "password must combine at least 3 character types with 8+ characters, or at least 2 \
+             types with 10+ characters",
+        ));
+    }
+    if has_four_consecutive_repeats(password) {
+        return Err(AuthParamError::new(
+            "password",
+            RefusalReason::InvalidFormat,
+            "password must not contain 4 or more identical consecutive characters",
+        ));
+    }
+    if matches_account_identity(password, username, email) {
+        return Err(AuthParamError::new(
+            "password",
+            RefusalReason::InvalidFormat,
+            "password must not match username or email",
+        ));
+    }
     Ok(())
+}
+
+fn password_character_classes(password: &str) -> usize {
+    let mut has_alpha = false;
+    let mut has_digit = false;
+    let mut has_other = false;
+    for c in password.chars() {
+        if c.is_ascii_alphabetic() {
+            has_alpha = true;
+        } else if c.is_ascii_digit() {
+            has_digit = true;
+        } else if !c.is_control() {
+            has_other = true;
+        }
+    }
+    usize::from(has_alpha) + usize::from(has_digit) + usize::from(has_other)
+}
+
+fn has_four_consecutive_repeats(password: &str) -> bool {
+    let mut prev: Option<char> = None;
+    let mut run = 0usize;
+    for c in password.chars() {
+        if prev.is_some_and(|p| p.eq_ignore_ascii_case(&c)) {
+            run += 1;
+            if run > MAX_CONSECUTIVE_IDENTICAL_CHARS {
+                return true;
+            }
+        } else {
+            prev = Some(c);
+            run = 1;
+        }
+    }
+    false
+}
+
+fn matches_account_identity(password: &str, username: Option<&str>, email: Option<&str>) -> bool {
+    let normalized = password.trim().to_lowercase();
+    if normalized.is_empty() {
+        return false;
+    }
+    if let Some(name) = username.map(str::trim).filter(|name| !name.is_empty())
+        && normalized == name.to_lowercase()
+    {
+        return true;
+    }
+    if let Some(addr) = email.map(str::trim).filter(|addr| !addr.is_empty()) {
+        if normalized == addr.to_lowercase() {
+            return true;
+        }
+        if let Some((local, _)) = addr.split_once('@')
+            && local.chars().count() >= EMAIL_LOCAL_PART_MIN_CHARS
+            && normalized == local.to_lowercase()
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Returns `true` if `email` has the shape of an email address.

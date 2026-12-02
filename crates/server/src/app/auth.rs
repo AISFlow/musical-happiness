@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use fvoci_model::{
     CheckedAccount, MAXIMUM_PASSWORD_BYTES, PersonName, RegisterRequest, Registration, Session,
-    User, new_id,
+    User, check_new_password_for, new_id,
 };
 use fvoci_store::{ConfirmedPassword, SignupLookup, StoreError, Taken};
 
@@ -500,6 +500,11 @@ impl App {
         account: &CheckedAccount,
         replacing: Option<&str>,
     ) -> Result<User, AppError> {
+        check_new_password_for(
+            account.password(),
+            Some(account.username()),
+            Some(account.email()),
+        )?;
         // Asked first so that a taken name costs no hash. Two registrations at once
         // both pass these, and then the unique indexes decide: the same conflict.
         // A registration whose address is not confirmed yet holds its name and address
@@ -621,6 +626,8 @@ impl App {
         address: Option<IpAddr>,
     ) -> Result<String, AppError> {
         let user = self.store().get_user_by_id(&session.user_id).await?;
+        check_new_password_for(new_password, Some(&user.username), Some(&user.email))
+            .map_err(|error| error.about("newPassword"))?;
         self.confirm_password(
             &user,
             old_password,
@@ -686,6 +693,7 @@ impl App {
         // deleting such an account: a password outlives the session that sets it, ends
         // the account's other sessions and is the proof of what comes after.
         require_fresh_sign_in(session, now_millis(), "set a password")?;
+        check_new_password_for(password, Some(&user.username), Some(&user.email))?;
         let token = new_secret();
         let Some(ended) = self
             .store()
