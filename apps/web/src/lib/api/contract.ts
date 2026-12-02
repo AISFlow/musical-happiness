@@ -201,8 +201,9 @@ export interface paths {
          * @description Authenticates by the secret token in the path (without reading any session cookie) and
          *     returns an RFC 5545 `VCALENDAR` containing up to 500 upcoming and recent assigned due
          *     cards, readable course meetings and exams, and pending personal spaced-repetition unit
-         *     reviews. Personal diaries and diary entries are never included. Invalid, revoked, or
-         *     rotated tokens uniformly answer `404 Not Found`.
+         *     reviews from shared workspaces. Personal spaces, personal diaries, diary entries, and
+         *     SSO-walled organizations are never included. Invalid, revoked, or rotated tokens
+         *     uniformly answer `404 Not Found`.
          */
         get: operations["getCalendarFeedIcs"];
         put?: never;

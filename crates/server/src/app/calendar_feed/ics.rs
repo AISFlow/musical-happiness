@@ -44,13 +44,28 @@ pub(crate) struct CalendarEvent {
     pub(crate) sort_key_millis: i64,
 }
 
-/// Prioritizes upcoming events (`sort_key_millis >= now_millis`, soonest first) ahead of
-/// past events (most recent first), truncates to `limit`, and sorts the retained items in
-/// ascending chronological order (`sort_key_millis`, then `uid`).
-pub(crate) fn prioritize_and_cap(events: &mut Vec<CalendarEvent>, now_millis: i64, limit: usize) {
+/// Returns whether `event` is upcoming: an all-day event is upcoming while its calendar
+/// date is on or after `today_date`, and a timed event is upcoming while its timestamp is
+/// at or after `now_millis`.
+fn is_upcoming(event: &CalendarEvent, now_millis: i64, today_date: &str) -> bool {
+    match &event.time {
+        CalendarEventTime::AllDay { date } => date.as_str() >= today_date,
+        CalendarEventTime::Timed { .. } => event.sort_key_millis >= now_millis,
+    }
+}
+
+/// Prioritizes upcoming events (soonest first) ahead of past events (most recent first),
+/// truncates to `limit`, and sorts the retained items in ascending chronological order
+/// (`sort_key_millis`, then `uid`).
+pub(crate) fn prioritize_and_cap(
+    events: &mut Vec<CalendarEvent>,
+    now_millis: i64,
+    today_date: &str,
+    limit: usize,
+) {
     events.sort_by(|a, b| {
-        let a_future = a.sort_key_millis >= now_millis;
-        let b_future = b.sort_key_millis >= now_millis;
+        let a_future = is_upcoming(a, now_millis, today_date);
+        let b_future = is_upcoming(b, now_millis, today_date);
         match (a_future, b_future) {
             (true, false) => std::cmp::Ordering::Less,
             (false, true) => std::cmp::Ordering::Greater,
@@ -367,7 +382,7 @@ mod tests {
             })
             .collect();
 
-        prioritize_and_cap(&mut events, now, 500);
+        prioritize_and_cap(&mut events, now, "1970-01-01", 500);
         assert_eq!(events.len(), 500);
         // Should keep all 200 future events plus the 300 most recent past events (idx 100..600).
         assert_eq!(
@@ -380,6 +395,77 @@ mod tests {
                 .windows(2)
                 .all(|w| w[0].sort_key_millis <= w[1].sort_key_millis),
             "retained events must be chronologically ascending"
+        );
+    }
+
+    #[test]
+    fn prioritize_and_cap_keeps_todays_all_day_events_after_utc_midnight_when_capped() {
+        let today = "2026-12-02";
+        let today_midnight = date_midnight_utc_millis(today).expect("today midnight");
+        // 15:00 UTC (00:00 KST next day, well past 00:00 UTC).
+        let now = today_midnight + 15 * 60 * 60 * 1_000;
+        let yesterday = "2026-12-01";
+        let yesterday_midnight = date_midnight_utc_millis(yesterday).expect("yesterday midnight");
+
+        let mut events = vec![
+            CalendarEvent {
+                uid: "allday-yesterday@fvoci".to_owned(),
+                summary: "Yesterday All Day".to_owned(),
+                description: None,
+                location: None,
+                categories: "CARD",
+                time: CalendarEventTime::AllDay {
+                    date: yesterday.to_owned(),
+                },
+                updated_at: now,
+                sort_key_millis: yesterday_midnight,
+            },
+            CalendarEvent {
+                uid: "allday-today@fvoci".to_owned(),
+                summary: "Today All Day".to_owned(),
+                description: None,
+                location: None,
+                categories: "CARD",
+                time: CalendarEventTime::AllDay {
+                    date: today.to_owned(),
+                },
+                updated_at: now,
+                sort_key_millis: today_midnight,
+            },
+        ];
+        // Add 505 future timed events spread across subsequent days.
+        for idx in 0..505_i64 {
+            let start = now + (idx + 1) * 3_600_000;
+            events.push(CalendarEvent {
+                uid: format!("future-{idx:04}@fvoci"),
+                summary: format!("Future {idx}"),
+                description: None,
+                location: None,
+                categories: "CARD",
+                time: CalendarEventTime::Timed {
+                    start_millis: start,
+                    end_millis: start + 3_600_000,
+                },
+                updated_at: now,
+                sort_key_millis: start,
+            });
+        }
+
+        prioritize_and_cap(&mut events, now, today, 500);
+        assert_eq!(events.len(), 500);
+        assert_eq!(
+            events.first().map(|e| e.uid.as_str()),
+            Some("allday-today@fvoci"),
+            "today's all-day event must remain upcoming after 00:00 UTC and not be evicted"
+        );
+        assert!(
+            !events.iter().any(|e| e.uid == "allday-yesterday@fvoci"),
+            "yesterday's all-day event is past and evicted before future events"
+        );
+        assert_eq!(
+            events.last().map(|e| e.uid.as_str()),
+            Some("future-0498@fvoci"),
+            "furthest future events past the 500 cap are trimmed"
         );
     }
 }

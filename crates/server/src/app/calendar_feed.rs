@@ -4,18 +4,19 @@
 //! link immediately rotates and invalidates the previous secret. Only the SHA-256 hex
 //! digest is persisted in `calendar_feed_tokens`.
 //!
-//! When rendering the `.ics` feed, every workspace is entered through its own
-//! organization handle (`App::enter_workspace_quietly`), capped to boards and courses
-//! (`CALENDAR_FEED_KINDS`) so personal diaries (`ContainerKind::Diary` /
-//! `BlockType::Entry`) are never accessed or exposed.
+//! When rendering the `.ics` feed, only shared organizations (`OrgKind::Shared`) are
+//! visited through their organization handle (`App::enter_workspace_quietly`), skipping
+//! personal spaces (`OrgKind::Personal`) and SSO/password-walled organizations. Personal
+//! spaces and diaries (`ContainerKind::Diary` / `BlockType::Entry`) are never accessed or
+//! exposed.
 
 mod ics;
 
 use std::fmt::Write as _;
 
 use fvoci_model::{
-    CALENDAR_FEED_MAX_ITEMS, CalendarFeedStatus, ContainerKinds, IssuedCalendarFeed, TimeZone,
-    add_days,
+    CALENDAR_FEED_MAX_ITEMS, CalendarFeedStatus, ContainerKinds, IssuedCalendarFeed, OrgKind,
+    TimeZone, add_days,
 };
 use fvoci_store::{
     CalendarFeedCard, CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview,
@@ -46,6 +47,10 @@ const DAY_MILLIS: i64 = 24 * 60 * 60 * 1_000;
 
 /// Maximum accepted raw token length before rejecting without hashing an oversized path.
 const MAX_TOKEN_LEN: usize = 128;
+
+/// Minimum interval between `last_used_at` database writes for repeated `.ics` polls
+/// (5 minutes), avoiding write amplification on read-only calendar fetches.
+const USE_RECORDING_INTERVAL_MILLIS: i64 = 5 * 60 * 1_000;
 
 /// Container kinds reachable while assembling a calendar feed: boards and courses only,
 /// never diaries or wikis.
@@ -134,9 +139,21 @@ impl App {
             return Ok(None);
         };
         let now = now_millis();
-        self.store()
-            .record_calendar_feed_use(&live.user_id, &digest, now)
-            .await?;
+        let should_record_use = live
+            .last_used_at
+            .is_none_or(|at| now.saturating_sub(at) >= USE_RECORDING_INTERVAL_MILLIS);
+        if should_record_use
+            && let Err(error) = self
+                .store()
+                .record_calendar_feed_use(&live.user_id, &digest, now)
+                .await
+        {
+            tracing::warn!(
+                user_id = %live.user_id,
+                error = %error,
+                "failed to record calendar feed last_used_at"
+            );
+        }
 
         let tz: TimeZone = live.time_zone.parse().unwrap_or_default();
         let today_str = day_in(now, &tz)?;
@@ -154,7 +171,7 @@ impl App {
         };
 
         let mut events = self.collect_calendar_events(&live.user_id, &window).await?;
-        prioritize_and_cap(&mut events, now, CALENDAR_FEED_MAX_ITEMS);
+        prioritize_and_cap(&mut events, now, &today_str, CALENDAR_FEED_MAX_ITEMS);
         let cal_name = if live.owner_name.is_empty() {
             "fvoci".to_owned()
         } else {
@@ -179,12 +196,18 @@ impl App {
         };
         let mut events = Vec::new();
         for ws in workspaces {
-            if ws.sso_required || ws.password_required {
+            if ws.kind == OrgKind::Personal || ws.sso_required || ws.password_required {
                 continue;
             }
             let Some(entered) = self.enter_workspace_quietly(asker, &ws.id).await? else {
                 continue;
             };
+            if entered.kind == OrgKind::Personal {
+                continue;
+            }
+            // Cap container kinds on the entered handle too; personal-space and diary
+            // exclusion on `Store::workspace_calendar_feed_items` is enforced directly by
+            // this loop and by the SQL predicates in `crates/store/src/calendar_feed.rs`.
             let capped = entered.app.capped_to(CALENDAR_FEED_KINDS);
             let items = capped
                 .store()

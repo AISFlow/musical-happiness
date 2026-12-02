@@ -2,7 +2,9 @@
 //! which sessions open what is the organization's, what keeps the organization from
 //! locking itself out, and that nothing of it is reached around the wall.
 
-use fvoci_model::{Container, ContainerVisibility, OidcProvider, UserWorkspace, new_id};
+use fvoci_model::{
+    Container, ContainerVisibility, IssuedCalendarFeed, OidcProvider, UserWorkspace, new_id,
+};
 use fvoci_server::auth::secret::token_digest;
 use fvoci_store::Identity;
 use reqwest::{Method, StatusCode};
@@ -560,9 +562,14 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     // organization the session does not open is given to none
     // (`api_tokens::an_organization_that_takes_no_password_gives_its_workspaces_to_tokens_while_it_lets`).
     "createApiToken",
+    // The account's personal `.ics` calendar feed management is the account's own, and
+    // the secret-token `.ics` endpoint skips SSO-walled organizations and personal spaces
+    // (checked live below).
+    "createCalendarFeed",
     // Starting an organization is the account's own: the new one is no part of the
     // organization the session does not open, and nothing of that one is read for it.
     "createOrganization",
+    "deleteCalendarFeed",
     // Personal time entries live across organizations, leaving out any organization the
     // session does not open (`time_entries_obey_the_sso_wall`, `time_entries_isolation`):
     // `startTimeEntry` and `createTimeEntry` stay in the sweep below targeting the walled
@@ -579,6 +586,8 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     "getAccountToday",
     "getActiveTimeEntry",
     "getApiTokens",
+    "getCalendarFeed",
+    "getCalendarFeedIcs",
     "getClientState",
     "getLoginOptions",
     "getMe",
@@ -1057,8 +1066,92 @@ async fn nothing_of_the_organization_is_reached_around_the_wall() {
         "refused the session made through the provider:\n{}",
         stopped.join("\n")
     );
+    assert_calendar_feed_excludes_walled_org(&ts, &admin, &named).await;
     ts.teardown().await;
     fake.stop();
+}
+
+/// Minting a personal `.ics` feed with a password session and fetching it unauthenticated
+/// never exports a due card, course meeting, dated exam, or unit review from an
+/// organization behind the SSO wall.
+async fn assert_calendar_feed_excludes_walled_org(ts: &TestServer, admin: &Client, named: &Named) {
+    let me = admin.me().await;
+    let today = fvoci_model::utc_date(fvoci_server::auth::now_millis()).expect("today");
+    let due_day = fvoci_model::add_days(&today, 3).expect("due_day");
+    let board = admin
+        .post(
+            &format!("/w/{ROOT_WORKSPACE_ID}/boards"),
+            &json!({
+                "visibility": "open",
+                "title": "Walled Due Board",
+                "dueDatePropertyId": "due",
+                "cardProperties": [
+                    {"id": "assignee", "name": "Assignee", "type": "person", "options": []},
+                    {"id": "due", "name": "Due", "type": "date", "options": []}
+                ]
+            }),
+        )
+        .await;
+    board.check_created();
+    let due_board_id = board.value()["id"].as_str().expect("board id").to_owned();
+    admin
+        .post(
+            &format!("/w/{ROOT_WORKSPACE_ID}/boards/{due_board_id}/cards"),
+            &json!({
+                "title": "Walled Secret Due Card",
+                "properties": {"assignee": me.id, "due": {"from": due_day}}
+            }),
+        )
+        .await
+        .check_created();
+    admin
+        .post(
+            &format!("/w/{ROOT_WORKSPACE_ID}/courses/{}/exams", named.course_id),
+            &json!({
+                "title": "Walled Secret Exam",
+                "examDate": due_day,
+                "maxScore": 100.0
+            }),
+        )
+        .await
+        .check_created();
+
+    let issued: IssuedCalendarFeed = ts
+        .client
+        .post("/users/me/calendar-feed", &json!({}))
+        .await
+        .created_json();
+    let idx = issued
+        .https_url
+        .find("/api/v1/calendar/")
+        .expect("calendar path");
+    let feed_path = &issued.https_url[idx..];
+    let resp = reqwest::Client::new()
+        .get(format!("{}{feed_path}", ts.base_url))
+        .send()
+        .await
+        .expect("fetch .ics");
+    assert_eq!(resp.status(), StatusCode::OK, "feed responds 200");
+    let ics = resp.text().await.expect("ics body");
+    assert!(
+        !ics.contains("BEGIN:VEVENT"),
+        "SSO-walled org must export zero VEVENTs, got:\n{ics}"
+    );
+    for forbidden in [
+        "Walled Secret Due Card",
+        "A meeting",
+        "Walled Secret Exam",
+        "A unit of the organization",
+    ] {
+        assert!(
+            !ics.contains(forbidden),
+            "SSO-walled org item {forbidden:?} leaked into .ics:\n{ics}"
+        );
+    }
+    ts.client
+        .delete("/users/me/calendar-feed")
+        .await
+        .check_no_content();
 }
 
 /// An import looks at no upload for a session that does not open the workspace's

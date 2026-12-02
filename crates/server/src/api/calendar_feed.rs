@@ -2,7 +2,8 @@
 //! secret-token live RFC 5545 feed (`/calendar/{token}.ics`).
 
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::rejection::RawPathParamsRejection;
+use axum::extract::{RawPathParams, State};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
 };
@@ -100,8 +101,9 @@ async fn handle_delete_calendar_feed(
 /// Authenticates by the secret token in the path (without reading any session cookie) and
 /// returns an RFC 5545 `VCALENDAR` containing up to 500 upcoming and recent assigned due
 /// cards, readable course meetings and exams, and pending personal spaced-repetition unit
-/// reviews. Personal diaries and diary entries are never included. Invalid, revoked, or
-/// rotated tokens uniformly answer `404 Not Found`.
+/// reviews from shared workspaces. Personal spaces, personal diaries, diary entries, and
+/// SSO-walled organizations are never included. Invalid, revoked, or rotated tokens
+/// uniformly answer `404 Not Found`.
 #[utoipa::path(
     get,
     path = "/calendar/{token}",
@@ -119,10 +121,20 @@ async fn handle_delete_calendar_feed(
 async fn handle_get_calendar_feed_ics(
     State(app): State<App>,
     client: Option<Extension<ClientAddress>>,
-    Path(token): Path<String>,
+    params: Result<RawPathParams, RawPathParamsRejection>,
 ) -> ApiResult {
     let address = address_of(client);
     app.shared_reads().admit(address)?;
+    let token = match params {
+        Ok(raw) => raw
+            .iter()
+            .find(|(name, _)| *name == "token")
+            .map(|(_, value)| value.to_owned())
+            .ok_or_else(|| AppError::internal("the route names no calendar feed token"))?,
+        // A path segment that is not valid UTF-8 names no valid feed token.
+        Err(RawPathParamsRejection::InvalidUtf8InPathParam(_)) => String::new(),
+        Err(_) => return Err(AppError::internal("the route has no path parameters")),
+    };
     let Some(raw_token) = token.strip_suffix(".ics") else {
         app.shared_reads().failed(address);
         return Err(AppError::not_found("calendar feed"));

@@ -6,7 +6,7 @@
   only once immediately after issuance or rotation and cleared when dismissed.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
@@ -61,8 +61,10 @@
     };
   });
 
-  function focusOnShow(node: HTMLElement): void {
-    node.focus();
+  function focusIssued(current: IssuedCalendarFeed) {
+    return (node: HTMLElement): void => {
+      if (current.httpsUrl) node.focus();
+    };
   }
 
   async function createOrRotate(): Promise<void> {
@@ -91,6 +93,7 @@
     busy = true;
     problem = '';
     status = '';
+    let revoked = false;
     try {
       await revoke();
       if (token !== seq) return;
@@ -98,11 +101,15 @@
       copied = undefined;
       feed = { active: false };
       status = m.account_calendar_feed_revoked_status();
-      actionRef?.focus();
+      revoked = true;
     } catch {
       if (token === seq) problem = m.account_calendar_feed_failed();
     } finally {
       if (token === seq) busy = false;
+    }
+    if (revoked) {
+      await tick();
+      if (token === seq) actionRef?.focus();
     }
   }
 
@@ -142,7 +149,7 @@
 
   {#if issued}
     <div
-      {@attach focusOnShow}
+      {@attach focusIssued(issued)}
       tabindex="-1"
       class="grid min-w-0 gap-3 rounded-md border p-3 outline-none"
       data-testid="calendar-feed-issued"

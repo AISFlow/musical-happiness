@@ -2736,7 +2736,7 @@
   "shortcuts_docs_title_edit": "페이지·단원 제목 편집 완료 또는 취소",
   "shortcuts_docs_save_version": "페이지·단원·일기 본문 버전 저장",
   "account_calendar_feed_title": "캘린더 구독 (Apple 캘린더 · Google 캘린더)",
-  "account_calendar_feed_hint": "담당 카드 마감일, 강좌 일정, 복습 예정일을 Apple 캘린더나 Google 캘린더에서 실시간으로 구독합니다. 개인 일기는 포함되지 않습니다.",
+  "account_calendar_feed_hint": "담당 카드 마감일, 강좌 일정, 복습 예정일을 Apple 캘린더나 Google 캘린더에서 실시간으로 구독합니다. 개인 공간과 개인 일기는 포함되지 않습니다.",
   "account_calendar_feed_inactive": "활성화된 캘린더 구독 링크가 없습니다.",
   "account_calendar_feed_active": "구독 링크 활성화됨",
   "account_calendar_feed_created": "{date} 발급",

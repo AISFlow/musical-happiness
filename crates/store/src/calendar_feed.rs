@@ -7,7 +7,7 @@
 //! module.
 
 use fvoci_model::{
-    BlockFields, BlockType, ContainerKind, ContainerVisibility, WorkspaceRole, is_id,
+    BlockFields, BlockType, ContainerKind, ContainerVisibility, OrgKind, WorkspaceRole, is_id,
 };
 use subtle::ConstantTimeEq as _;
 
@@ -380,15 +380,37 @@ async fn query_cards(
         .push_bind(" AND b.due_date >= ", window.min_date)
         .push_bind(" AND b.due_date <= ", window.max_date)
         .push_bind(" AND w.org_id = ", org.clone())
+        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+        .push_bind(" AND o.is_system = ", false)
+        .push_bind(" AND w.is_system = ", false)
         .push(" AND w.deleted_at IS NULL")
         .push(" AND o.deleted_at IS NULL")
         .push(&scope.same_organization(&[("ca", "b"), ("b", "c"), ("c", "w"), ("wm", "w")]));
     push_container_read_filter(&mut sql, scope, org, &inherited);
-    sql.push_bind(" ORDER BY CASE WHEN b.due_date >= ", window.today_date)
-        .push(" THEN 0 ELSE 1 END ASC, CASE WHEN b.due_date >= ")
-        .bind(window.today_date)
-        .push(" THEN b.due_date END ASC, b.due_date DESC, b.id ASC LIMIT ")
-        .bind(window.limit);
+    sql.push_bind(
+        " ORDER BY CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ",
+        Time(window.now_millis),
+    )
+    .push_bind(
+        ") OR (b.due_at IS NULL AND b.due_date >= ",
+        window.today_date,
+    )
+    .push(") THEN 0 ELSE 1 END ASC, CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ")
+    .bind(Time(window.now_millis))
+    .push_bind(
+        ") OR (b.due_at IS NULL AND b.due_date >= ",
+        window.today_date,
+    )
+    .push(") THEN b.due_date END ASC, CASE WHEN (b.due_at IS NOT NULL AND b.due_at >= ")
+    .bind(Time(window.now_millis))
+    .push_bind(
+        ") OR (b.due_at IS NULL AND b.due_date >= ",
+        window.today_date,
+    )
+    .push(") THEN CASE WHEN b.due_at IS NULL THEN 0 ELSE 1 END END ASC, CASE WHEN b.due_at IS NOT NULL AND b.due_at >= ")
+    .bind(Time(window.now_millis))
+    .push(" THEN b.due_at END ASC, b.due_date DESC, CASE WHEN b.due_at IS NULL THEN 0 ELSE 1 END ASC, b.due_at DESC, b.id ASC LIMIT ")
+    .bind(window.limit);
 
     let rows = scope.fetch_all(sql).await?;
     let mut cards = Vec::with_capacity(rows.len());
@@ -437,6 +459,9 @@ async fn query_meetings(
         .push_bind(" AND m.starts_at >= ", Time(window.min_millis))
         .push_bind(" AND m.starts_at <= ", Time(window.max_millis))
         .push_bind(" AND w.org_id = ", org.clone())
+        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+        .push_bind(" AND o.is_system = ", false)
+        .push_bind(" AND w.is_system = ", false)
         .push(" AND w.deleted_at IS NULL")
         .push(" AND o.deleted_at IS NULL")
         .push(&scope.same_organization(&[("m", "c"), ("c", "w"), ("wm", "w")]));
@@ -481,6 +506,9 @@ async fn query_exams(
         .push_bind(" AND e.exam_date >= ", window.min_date)
         .push_bind(" AND e.exam_date <= ", window.max_date)
         .push_bind(" AND w.org_id = ", org.clone())
+        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+        .push_bind(" AND o.is_system = ", false)
+        .push_bind(" AND w.is_system = ", false)
         .push(" AND w.deleted_at IS NULL")
         .push(" AND o.deleted_at IS NULL")
         .push(&scope.same_organization(&[("e", "c"), ("c", "w"), ("wm", "w")]));
@@ -526,6 +554,9 @@ async fn query_reviews(
         .push_bind(" AND c.kind = ", ContainerKind::Course.as_str())
         .push_bind(" AND c.is_template = ", false)
         .push_bind(" AND w.org_id = ", org.clone())
+        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+        .push_bind(" AND o.is_system = ", false)
+        .push_bind(" AND w.is_system = ", false)
         .push(" AND w.deleted_at IS NULL")
         .push(" AND o.deleted_at IS NULL")
         .push(&scope.same_organization(&[("ur", "b"), ("b", "c"), ("c", "w"), ("wm", "w")]));

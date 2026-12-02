@@ -11817,7 +11817,7 @@
     },
     "/api/v1/calendar/{token}.ics": {
       "get": {
-        "description": "Authenticates by the secret token in the path (without reading any session cookie) and\nreturns an RFC 5545 `VCALENDAR` containing up to 500 upcoming and recent assigned due\ncards, readable course meetings and exams, and pending personal spaced-repetition unit\nreviews. Personal diaries and diary entries are never included. Invalid, revoked, or\nrotated tokens uniformly answer `404 Not Found`.",
+        "description": "Authenticates by the secret token in the path (without reading any session cookie) and\nreturns an RFC 5545 `VCALENDAR` containing up to 500 upcoming and recent assigned due\ncards, readable course meetings and exams, and pending personal spaced-repetition unit\nreviews from shared workspaces. Personal spaces, personal diaries, diary entries, and\nSSO-walled organizations are never included. Invalid, revoked, or rotated tokens\nuniformly answer `404 Not Found`.",
         "operationId": "getCalendarFeedIcs",
         "parameters": [
           {

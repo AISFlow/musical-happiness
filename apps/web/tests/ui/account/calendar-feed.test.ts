@@ -44,6 +44,9 @@ describe('CalendarFeedSection', () => {
     });
 
     const { issue } = mountSection();
+    expect(
+      screen.getByText(/Personal spaces and private diaries are never included\./),
+    ).toBeInTheDocument();
     const issueButton = await screen.findByTestId('calendar-feed-issue');
     await fireEvent.click(issueButton);
     expect(issue).toHaveBeenCalledTimes(1);
@@ -75,10 +78,14 @@ describe('CalendarFeedSection', () => {
     expect(screen.getByTestId('calendar-feed-active')).toBeInTheDocument();
   });
 
-  it('requires confirmation before rotating an active link and shows the new URLs', async () => {
+  it('requires confirmation before rotating an active link and re-focuses new URLs', async () => {
+    let count = 0;
     const { issue } = mountSection({
       status: { active: true, createdAt: T0, lastUsedAt: T0 + 3_600_000 },
-      issue: () => Promise.resolve(sampleIssued('rotated-token-2')),
+      issue: () => {
+        count += 1;
+        return Promise.resolve(sampleIssued(`rotated-token-${count}`));
+      },
     });
 
     const rotateBtn = await screen.findByTestId('calendar-feed-rotate');
@@ -92,12 +99,25 @@ describe('CalendarFeedSection', () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Rotate link' }));
     expect(issue).toHaveBeenCalledTimes(1);
     const panel = await screen.findByTestId('calendar-feed-issued');
+    expect(panel).toHaveFocus();
     expect(within(panel).getByTestId('calendar-feed-https-url')).toHaveTextContent(
-      'rotated-token-2.ics',
+      'rotated-token-1.ics',
     );
+
+    // Rotate again while the issued panel is still mounted -> focus moves back to the panel.
+    await fireEvent.click(screen.getByTestId('calendar-feed-rotate'));
+    const secondDialog = await screen.findByRole('alertdialog');
+    await fireEvent.click(within(secondDialog).getByRole('button', { name: 'Rotate link' }));
+    expect(issue).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => {
+      expect(within(panel).getByTestId('calendar-feed-https-url')).toHaveTextContent(
+        'rotated-token-2.ics',
+      );
+      expect(panel).toHaveFocus();
+    });
   });
 
-  it('requires confirmation before revoking and returns to inactive state', async () => {
+  it('requires confirmation before revoking, returns to inactive state, and focuses Create', async () => {
     const { revoke } = mountSection({
       status: { active: true, createdAt: T0 },
     });
@@ -107,7 +127,9 @@ describe('CalendarFeedSection', () => {
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke subscription' }));
 
     expect(revoke).toHaveBeenCalledTimes(1);
-    expect(await screen.findByTestId('calendar-feed-issue')).toBeInTheDocument();
+    const issueBtn = await screen.findByTestId('calendar-feed-issue');
+    expect(issueBtn).toBeInTheDocument();
+    expect(issueBtn).toHaveFocus();
   });
 
   it('shows retry UI when loading fails and recovers on retry', async () => {

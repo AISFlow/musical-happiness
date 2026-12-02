@@ -5,8 +5,8 @@
 
 use fvoci_model::{
     Block, BlockType, CardPropertyDefinition, Container, ContainerKind, ContainerMember,
-    ContainerRole, ContainerVisibility, NewCourseExam, NewCourseMeeting, NewUnitReview,
-    PropertyType, WorkspaceRole, new_id,
+    ContainerRole, ContainerVisibility, DiaryMaking, NewCourseExam, NewCourseMeeting,
+    NewUnitReview, PropertyType, WorkspaceRole, new_id,
 };
 use fvoci_store::{CalendarFeedWindow, Erasing};
 use serde_json::json;
@@ -394,6 +394,22 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
     let (course_id, meeting_id, exam_id, review_id) =
         seed_course_events(store, &ws_id, &alice, &bob).await;
 
+    // Seed a real personal-space Diary + Entry, personal board card, and personal course
+    // meeting/exam/review: SQL predicates (`o.kind = 'shared'`) and container-kind filters
+    // must exclude all personal-space and diary items completely.
+    let (own_store, own_ws_id) = common::in_own_space(&test, &bob).await;
+    let diary = own_store
+        .create_diary(
+            crate::diaries::new_diary(&own_ws_id),
+            &bob,
+            DiaryMaking::Another,
+        )
+        .await
+        .expect("create personal diary");
+    crate::diaries::written(&own_store, &diary.diary.id, "2026-12-02", &bob).await;
+    seed_boards_and_cards(&own_store, &own_ws_id, &bob, &bob).await;
+    seed_course_events(&own_store, &own_ws_id, &bob, &bob).await;
+
     let window = CalendarFeedWindow {
         min_date: "2025-01-01",
         max_date: "2027-12-31",
@@ -403,6 +419,22 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
         now_millis: T0,
         limit: 500,
     };
+    let own_items = own_store
+        .workspace_calendar_feed_items(&own_ws_id, &bob, &window)
+        .await
+        .expect("query own space");
+    assert_eq!(own_items.cards, [], "personal-space cards excluded in SQL");
+    assert_eq!(
+        own_items.meetings,
+        [],
+        "personal-space meetings excluded in SQL"
+    );
+    assert_eq!(own_items.exams, [], "personal-space exams excluded in SQL");
+    assert_eq!(
+        own_items.reviews,
+        [],
+        "personal-space reviews excluded in SQL"
+    );
     let items = store
         .workspace_calendar_feed_items(&ws_id, &bob, &window)
         .await
@@ -445,6 +477,117 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
         .await
         .expect("query as guest");
     assert_eq!(as_guest.cards, []);
+
+    test.teardown().await;
+}
+
+fn make_due_card(board_id: &str, assignee: &str, title: String, due: &serde_json::Value) -> Block {
+    Block {
+        id: new_id(),
+        container_id: board_id.to_owned(),
+        block_type: BlockType::Card,
+        title,
+        fields: json!({"properties": {"assignee": assignee, "due": due}})
+            .as_object()
+            .expect("object")
+            .clone(),
+        ..Block::default()
+    }
+}
+
+async fn insert_due_board(store: &fvoci_store::Store, ws_id: &str, owner: &str) -> String {
+    let mut board = Container {
+        id: new_id(),
+        workspace_id: ws_id.to_owned(),
+        kind: ContainerKind::Board,
+        visibility: ContainerVisibility::Open,
+        title: "Cap Board".to_owned(),
+        card_properties: vec![
+            CardPropertyDefinition {
+                id: "assignee".to_owned(),
+                name: "Assignee".to_owned(),
+                property_type: PropertyType::Person,
+                options: Vec::new(),
+            },
+            CardPropertyDefinition {
+                id: "due".to_owned(),
+                name: "Due".to_owned(),
+                property_type: PropertyType::Date,
+                options: Vec::new(),
+            },
+        ],
+        due_date_property_id: Some("due".to_owned()),
+        ..Container::default()
+    };
+    store
+        .insert_container(&mut board, owner)
+        .await
+        .expect("insert cap board");
+    board.id
+}
+
+#[tokio::test]
+async fn query_cards_upcoming_first_limit_does_not_evict_tomorrow_for_500_overdue_today() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let alice = common::user(store, "cap_alice").await;
+    let ws_id = common::workspace_of(store, &[&alice]).await;
+    let board_id = insert_due_board(store, &ws_id, &alice).await;
+
+    // Anchor at 2025-12-02T12:00:00Z so 500 overdue timed cards at 1-minute intervals
+    // earlier on 2025-12-02 all share `due_date == "2025-12-02"` while `due_at < now`.
+    let now = T0 + 12 * 60 * 60 * 1_000;
+    let mut cards: Vec<Block> = (1..=500_i64)
+        .map(|minute| {
+            make_due_card(
+                &board_id,
+                &alice,
+                format!("Overdue Today #{minute:03}"),
+                &json!({"from": now - minute * 60_000}),
+            )
+        })
+        .collect();
+    cards.push(make_due_card(
+        &board_id,
+        &alice,
+        "Upcoming Later Today".to_owned(),
+        &json!({"from": now + 60_000}),
+    ));
+    cards.push(make_due_card(
+        &board_id,
+        &alice,
+        "Upcoming All-Day Today".to_owned(),
+        &json!({"from": "2025-12-02"}),
+    ));
+    cards.push(make_due_card(
+        &board_id,
+        &alice,
+        "Upcoming Tomorrow".to_owned(),
+        &json!({"from": "2025-12-03"}),
+    ));
+    for chunk in cards.chunks_mut(100) {
+        common::insert_blocks(store, chunk, &alice).await;
+    }
+
+    let window = CalendarFeedWindow {
+        min_date: "2025-09-01",
+        max_date: "2026-12-02",
+        today_date: "2025-12-02",
+        min_millis: now - 90 * 86_400_000,
+        max_millis: now + 365 * 86_400_000,
+        now_millis: now,
+        limit: 500,
+    };
+    let items = store
+        .workspace_calendar_feed_items(&ws_id, &alice, &window)
+        .await
+        .expect("query capped cards");
+    assert_eq!(items.cards.len(), 500);
+    assert_eq!(items.cards[0].title, "Upcoming All-Day Today");
+    assert_eq!(items.cards[1].title, "Upcoming Later Today");
+    assert_eq!(items.cards[2].title, "Upcoming Tomorrow");
+    assert_eq!(items.cards[3].title, "Overdue Today #001");
+    assert!(!items.cards.iter().any(|c| c.title == "Overdue Today #500"));
 
     test.teardown().await;
 }

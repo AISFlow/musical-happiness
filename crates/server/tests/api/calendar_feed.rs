@@ -5,14 +5,18 @@
 
 use std::fmt::Write as _;
 
-use fvoci_model::{CalendarFeedStatus, IssuedCalendarFeed};
+use fvoci_model::{CalendarFeedStatus, IssuedApiToken, IssuedCalendarFeed};
+use fvoci_store::testing::time_sql;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use crate::common::{Client, Setup, TEST_WS};
+use crate::common::{Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WS};
 use crate::diaries::{a_diary, write_body, written};
+use crate::fake_oidc::FakeProvider;
+use crate::oidc::{org_of, server_for, set_provider};
 use crate::own_space::own_workspace;
+use crate::sso::admin_through_provider;
 
 const DIARY_SENTINEL: &str = "PRIVATE-DIARY-SECRET-0x9f8e7d";
 const SCORE_SENTINEL: &str = "PRIVATE-EXAM-SCORE-NOTE-0x4b2a";
@@ -106,7 +110,7 @@ async fn create_card(
     assignee_id: &str,
     due_value: Value,
     status_id: &str,
-) {
+) -> String {
     let resp = client
         .post(
             &format!("{ws}/boards/{board_id}/cards"),
@@ -121,6 +125,7 @@ async fn create_card(
         )
         .await;
     resp.check_created();
+    resp.value()["id"].as_str().expect("card id").to_owned()
 }
 
 async fn seed_course_with_events(client: &Client, ws: &str, today_str: &str) {
@@ -512,4 +517,291 @@ async fn calendar_feed_enforces_live_permission_revocation_and_user_isolation() 
     assert_eq!(status_after, StatusCode::OK);
     assert!(!ics_after.contains("Bob Secret Task"));
     assert!(!ics_after.contains("Seminar Kickoff"));
+}
+
+#[tokio::test]
+async fn calendar_feed_excludes_personal_space_including_under_sso_only_session() {
+    let fake = FakeProvider::start().await;
+    let th = server_for(&fake).await;
+    let org_id = org_of(&th).await;
+    set_provider(&th, &org_id, &fake).await;
+
+    let me = th.client.me().await;
+    let today_str = fvoci_model::utc_date(fvoci_server::auth::now_millis()).expect("today");
+    let due_day = fvoci_model::add_days(&today_str, 3).expect("due_day");
+
+    // Seed shared workspace card + personal space board card & course meeting.
+    let shared_ws = format!("/w/{ROOT_WORKSPACE_ID}");
+    let shared_board = create_due_board(&th.client, &shared_ws, "open", "Shared Board").await;
+    create_card(
+        &th.client,
+        &shared_ws,
+        &shared_board,
+        "Shared Visible Card",
+        &me.id,
+        json!({"from": due_day}),
+        "todo",
+    )
+    .await;
+
+    let own_ws = format!("/w/{}", own_workspace(&th.client).await.id);
+    let own_board = create_due_board(&th.client, &own_ws, "private", "Personal Board").await;
+    create_card(
+        &th.client,
+        &own_ws,
+        &own_board,
+        "Personal Secret Card",
+        &me.id,
+        json!({"from": due_day}),
+        "todo",
+    )
+    .await;
+    let own_course = th
+        .client
+        .post(
+            &format!("{own_ws}/courses"),
+            &json!({"visibility": "private", "title": "Personal Course"}),
+        )
+        .await;
+    own_course.check_created();
+    let own_course_id = own_course.value()["id"]
+        .as_str()
+        .expect("course id")
+        .to_owned();
+    th.client
+        .post(
+            &format!("{own_ws}/courses/{own_course_id}/meetings"),
+            &json!({
+                "title": "Personal Secret Meeting",
+                "startsAt": fvoci_server::auth::now_millis() + 86_400_000,
+                "location": "",
+                "notes": ""
+            }),
+        )
+        .await
+        .check_created();
+
+    // SSO-only session is blocked from personal space (401 password_sign_in_required),
+    // yet can still mint a calendar feed — which MUST exclude all personal-space items.
+    let sso_client = admin_through_provider(&th, &fake, &org_id).await;
+    let own_blocked = sso_client.get(&format!("{own_ws}/boards")).await;
+    own_blocked.check_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(own_blocked.error_reason(), "password_sign_in_required");
+
+    let issued: IssuedCalendarFeed = sso_client
+        .post("/users/me/calendar-feed", &json!({}))
+        .await
+        .created_json();
+    let (status, _, ics) = fetch_ics(&th.base_url, extract_feed_path(&issued.https_url)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(ics.contains("Shared Visible Card"));
+    assert!(!ics.contains("Personal Secret Card"));
+    assert!(!ics.contains("Personal Secret Meeting"));
+
+    th.teardown().await;
+    fake.stop();
+}
+
+#[tokio::test]
+async fn calendar_feed_returns_404_on_invalid_utf8_and_enforces_account_and_pat_guards() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let me = th.client.me().await;
+
+    // Invalid UTF-8 path parameter answers uniform 404 Not Found (never 400).
+    let (bad_utf8, _, _) = fetch_ics(&th.base_url, "/api/v1/calendar/%FF.ics").await;
+    assert_eq!(bad_utf8, StatusCode::NOT_FOUND);
+
+    // Personal API tokens are forbidden on account-level calendar feed management routes.
+    let pat: IssuedApiToken = th
+        .client
+        .post(
+            "/users/me/api-tokens",
+            &json!({"name": "agent", "scope": "write", "workspaceIds": [ROOT_WORKSPACE_ID]}),
+        )
+        .await
+        .created_json();
+    let agent = th.client_with_token(&pat.token);
+    for resp in [
+        agent.get("/users/me/calendar-feed").await,
+        agent.post("/users/me/calendar-feed", &json!({})).await,
+        agent.delete("/users/me/calendar-feed").await,
+    ] {
+        resp.check_status(StatusCode::FORBIDDEN);
+        assert_eq!(resp.error_reason(), "token_forbidden_endpoint");
+    }
+
+    let issued: IssuedCalendarFeed = th
+        .client
+        .post("/users/me/calendar-feed", &json!({}))
+        .await
+        .created_json();
+    let feed_path = extract_feed_path(&issued.https_url);
+    assert_eq!(fetch_ics(&th.base_url, feed_path).await.0, StatusCode::OK);
+
+    // processing_suspended_at blocks both management API (403) and live .ics feed (404).
+    let now_sql = time_sql(fvoci_server::auth::now_millis());
+    th.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET processing_suspended_at = {now_sql}, processing_suspended_reason = 'audit' WHERE id = '{}'",
+            me.id
+        ))
+        .await
+        .expect("suspend user");
+    for resp in [
+        th.client.get("/users/me/calendar-feed").await,
+        th.client.post("/users/me/calendar-feed", &json!({})).await,
+        th.client.delete("/users/me/calendar-feed").await,
+    ] {
+        resp.check_status(StatusCode::FORBIDDEN);
+        assert_eq!(resp.error_reason(), "processing_suspended");
+    }
+    assert_eq!(
+        fetch_ics(&th.base_url, feed_path).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    // Soft-deleted and erased accounts also return 404 on live .ics fetches.
+    th.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET processing_suspended_at = NULL, processing_suspended_reason = NULL, deleted_at = {now_sql} WHERE id = '{}'",
+            me.id
+        ))
+        .await
+        .expect("soft delete user");
+    assert_eq!(
+        fetch_ics(&th.base_url, feed_path).await.0,
+        StatusCode::NOT_FOUND
+    );
+    th.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET erase_started_at = {now_sql}, erased_at = {now_sql} WHERE id = '{}'",
+            me.id
+        ))
+        .await
+        .expect("mark erased");
+    assert_eq!(
+        fetch_ics(&th.base_url, feed_path).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn calendar_feed_excludes_trashed_cards_trashed_containers_and_removed_members() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let bob_me = th.client2.me().await;
+    let org_id = org_of(&th).await;
+    let today_str = fvoci_model::utc_date(fvoci_server::auth::now_millis()).expect("today");
+    let due_day = fvoci_model::add_days(&today_str, 2).expect("due_day");
+
+    let board1 = create_due_board(&th.client, ROOT_WS, "open", "Board One").await;
+    let board2 = create_due_board(&th.client, ROOT_WS, "open", "Board Two").await;
+    let board3 = create_due_board(&th.client, TEST_WS, "open", "Board Three").await;
+    let card_trash_id = create_card(
+        &th.client,
+        ROOT_WS,
+        &board1,
+        "Card To Trash",
+        &bob_me.id,
+        json!({"from": due_day}),
+        "todo",
+    )
+    .await;
+    create_card(
+        &th.client,
+        ROOT_WS,
+        &board2,
+        "Card On Trashed Board",
+        &bob_me.id,
+        json!({"from": due_day}),
+        "todo",
+    )
+    .await;
+    create_card(
+        &th.client,
+        ROOT_WS,
+        &board1,
+        "Card Before Workspace Removal",
+        &bob_me.id,
+        json!({"from": due_day}),
+        "todo",
+    )
+    .await;
+    create_card(
+        &th.client,
+        TEST_WS,
+        &board3,
+        "Card Before Org Removal",
+        &bob_me.id,
+        json!({"from": due_day}),
+        "todo",
+    )
+    .await;
+
+    let bob_feed: IssuedCalendarFeed = th
+        .client2
+        .post("/users/me/calendar-feed", &json!({}))
+        .await
+        .created_json();
+    let feed_path = extract_feed_path(&bob_feed.https_url);
+
+    let (status, _, ics0) = fetch_ics(&th.base_url, feed_path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(ics0.contains("Card To Trash"));
+    assert!(ics0.contains("Card On Trashed Board"));
+    assert!(ics0.contains("Card Before Workspace Removal"));
+    assert!(ics0.contains("Card Before Org Removal"));
+
+    // Trash card -> excluded immediately.
+    th.client
+        .post(
+            &format!("{ROOT_WS}/boards/{board1}/cards/batch-delete"),
+            &json!({"cardIds": [card_trash_id]}),
+        )
+        .await
+        .check_no_content();
+    assert!(
+        !fetch_ics(&th.base_url, feed_path)
+            .await
+            .2
+            .contains("Card To Trash")
+    );
+
+    // Trash board -> excluded immediately.
+    th.client
+        .delete(&format!("{ROOT_WS}/containers/{board2}"))
+        .await
+        .check_no_content();
+    assert!(
+        !fetch_ics(&th.base_url, feed_path)
+            .await
+            .2
+            .contains("Card On Trashed Board")
+    );
+
+    // Remove Bob from ROOT_WS -> ROOT_WS card excluded while TEST_WS card remains.
+    th.client
+        .delete(&format!("{ROOT_WS}/members/{}", bob_me.id))
+        .await
+        .check_no_content();
+    let (_, _, ics_ws) = fetch_ics(&th.base_url, feed_path).await;
+    assert!(!ics_ws.contains("Card Before Workspace Removal"));
+    assert!(ics_ws.contains("Card Before Org Removal"));
+
+    // Remove Bob from the organization -> TEST_WS card excluded immediately.
+    th.client
+        .delete(&format!("/org/{org_id}/members/{}", bob_me.id))
+        .await
+        .check_no_content();
+    assert!(
+        !fetch_ics(&th.base_url, feed_path)
+            .await
+            .2
+            .contains("Card Before Org Removal")
+    );
 }

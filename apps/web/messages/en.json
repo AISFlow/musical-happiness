@@ -2736,7 +2736,7 @@
   "shortcuts_docs_title_edit": "Confirm or cancel page/unit title edit",
   "shortcuts_docs_save_version": "Save a page, unit, or diary body version",
   "account_calendar_feed_title": "Calendar subscription (Apple Calendar · Google Calendar)",
-  "account_calendar_feed_hint": "Subscribe to assigned card due dates, course events, and scheduled reviews in Apple Calendar or Google Calendar. Private diaries are never included.",
+  "account_calendar_feed_hint": "Subscribe to assigned card due dates, course events, and scheduled reviews in Apple Calendar or Google Calendar. Personal spaces and private diaries are never included.",
   "account_calendar_feed_inactive": "No active calendar subscription link.",
   "account_calendar_feed_active": "Subscription link active",
   "account_calendar_feed_created": "Issued {date}",
