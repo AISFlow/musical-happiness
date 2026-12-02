@@ -40,6 +40,8 @@
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { focusRevealed } from '$lib/focus.ts';
   import { coverPane } from '$lib/layout/over-pane.svelte.ts';
+  import { paneWidths, TREE_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
+  import PaneResizer from '$lib/layout/PaneResizer.svelte';
   import { pane } from '$lib/layout/room.svelte.ts';
   import type { PagePlace } from '$lib/logic/page-moves.ts';
   import { ancestorsOf, PAGE_TITLE_MAX } from '$lib/logic/page-tree.ts';
@@ -295,11 +297,12 @@
     aria-modal={drawerOut ? 'true' : undefined}
     aria-label={drawerOut ? m.wiki_pages() : undefined}
     inert={narrow && !drawer}
+    style:width={narrow ? undefined : `${paneWidths.tree}px`}
     class={[
       'flex min-h-0 flex-col bg-background',
       narrow
         ? 'absolute inset-y-0 left-0 z-30 w-[min(18rem,85%)] border-r shadow-lg'
-        : 'w-72 shrink-0 border-r',
+        : 'shrink-0 border-r',
       narrow &&
         (drawer
           ? '[transition:translate_200ms_ease-out]'
@@ -333,6 +336,22 @@
       busy={creating}
     />
   </div>
+
+  {#if !narrow}
+    <PaneResizer
+      testId="wiki-tree-resizer"
+      label={m.wiki_resize_tree()}
+      value={paneWidths.tree}
+      min={TREE_WIDTH.min}
+      max={TREE_WIDTH.max}
+      onChange={(px: number) => {
+        paneWidths.setTreeWidth(px);
+      }}
+      onReset={() => {
+        paneWidths.resetTreeWidth();
+      }}
+    />
+  {/if}
 
   <div
     class="min-w-0 flex-1 overflow-y-auto overscroll-contain"
@@ -405,7 +424,7 @@
     {:else if page?.missing}
       {@render missingPage()}
     {:else if page && shown}
-      <OutlineColumns {outline} id="{uid}-outline">
+      <OutlineColumns {outline} id="{uid}-outline" wide={paneWidths.wideContent}>
         {#if notice}{@render told(notice)}{/if}
         {#key page}
           <PageView
@@ -428,7 +447,10 @@
 
 {#snippet told(text: string)}
   <div
-    class="mx-auto mt-4 flex max-w-3xl items-center gap-2 rounded-lg border bg-muted px-3 py-2"
+    class={[
+      'mt-4 flex items-center gap-2 rounded-lg border bg-muted px-3 py-2',
+      paneWidths.wideContent ? 'mx-4 @columns/pane:mx-8' : 'mx-auto max-w-3xl',
+    ]}
     role="status"
     data-testid="wiki-notice"
   >

@@ -9,7 +9,9 @@
   import BottomSheet from '$lib/components/sheet/BottomSheet.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { overlayPresentation } from '$lib/layout/presentation.ts';
-  import { page, Room } from '$lib/layout/room.svelte.ts';
+  import { GANTT_TITLE_WIDTH, paneWidths } from '$lib/layout/pane-widths.svelte.ts';
+  import PaneResizer from '$lib/layout/PaneResizer.svelte';
+  import { page, pane, Room } from '$lib/layout/room.svelte.ts';
   import { datesWritable } from '$lib/logic/calendar.ts';
   import { dateOfInstant, type CalendarDate } from '$lib/logic/dates.ts';
   import type { Days } from '$lib/logic/dependencies.ts';
@@ -266,7 +268,8 @@
   data-last={axis.last}
   data-edges={chart.relations.edges.length}
   data-late={chart.relations.late.size}
-  class="flex h-full min-h-0 flex-col [--gantt-row:2.25rem] [--gantt-title:7rem] @columns/pane:[--gantt-title:14rem] roomy:[--gantt-row:2.75rem]"
+  class="flex h-full min-h-0 flex-col [--gantt-row:2.25rem] [--gantt-title:7rem] @columns/pane:[--gantt-title:var(--gantt-title-wide,14rem)] roomy:[--gantt-row:2.75rem]"
+  style:--gantt-title-wide="{paneWidths.ganttTitle}px"
   style:--gantt-width="{axis.width}rem"
 >
   <p class="sr-only" role="status" aria-live="polite" data-testid="gantt-autoshift-status">
@@ -318,6 +321,24 @@
         {cardHref}
         ontoggle={toggleParent}
         onChangeDate={dateChange.change}
+      />
+    {/if}
+
+    {#if box.measured && pane.columns}
+      <PaneResizer
+        testId="gantt-title-resizer"
+        placement="overlay"
+        class="max-@columns/pane:hidden top-0 bottom-3 left-(--gantt-title) z-30 -translate-x-1/2"
+        label={m.gantt_resize_title()}
+        value={paneWidths.ganttTitle}
+        min={GANTT_TITLE_WIDTH.min}
+        max={GANTT_TITLE_WIDTH.max}
+        onChange={(px: number) => {
+          paneWidths.setGanttTitleWidth(px);
+        }}
+        onReset={() => {
+          paneWidths.resetGanttTitleWidth();
+        }}
       />
     {/if}
 

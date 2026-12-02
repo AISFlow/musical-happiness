@@ -5,7 +5,7 @@
   after, and the calendar of written days (`WrittenDays`).
 -->
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import CalendarIcon from '@lucide/svelte/icons/calendar-days';
   import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -35,9 +35,11 @@
     onToday: () => void;
     /** A day was picked, of any year up to today. */
     onPick: (date: CalendarDate) => void;
+    actions?: Snippet | undefined;
   }
 
-  let { calendar, monthDay, today, locale, weekStart, onStep, onToday, onPick }: Props = $props();
+  let { calendar, monthDay, today, locale, weekStart, onStep, onToday, onPick, actions }: Props =
+    $props();
 
   /** The day of the year shown, written for this leap year: `02-29` is one of them. */
   const shown = $derived(`2000-${monthDay}` as CalendarDate);
@@ -96,6 +98,7 @@
     {/if}
   </div>
   <div class="flex shrink-0 items-center gap-1">
+    {@render actions?.()}
     <IconButton
       label={m.diary_previous_day()}
       data-testid="diary-previous"

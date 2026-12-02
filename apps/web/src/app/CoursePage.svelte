@@ -34,6 +34,7 @@
   import { TreeOpen } from '$lib/features/wiki/tree-open.svelte.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { courseTreeRules, type PagePlace } from '$lib/logic/page-moves.ts';
   import { ancestorsOf, firstUnit } from '$lib/logic/page-tree.ts';
@@ -364,7 +365,7 @@
           {/if}
         {/snippet}
         {#snippet outlineWrap(content: Snippet)}
-          <OutlineColumns {outline} id="{uid}-outline">
+          <OutlineColumns {outline} id="{uid}-outline" wide={paneWidths.wideContent}>
             {@render content()}
           </OutlineColumns>
         {/snippet}

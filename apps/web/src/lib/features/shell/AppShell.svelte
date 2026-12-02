@@ -22,6 +22,8 @@
   import { closeOnBack, overlayOpen } from '$lib/layout/back.svelte.ts';
   import { focusRevealed, Opener } from '$lib/focus.ts';
   import { sidebarShape } from '$lib/layout/presentation.ts';
+  import { paneWidths, SIDEBAR_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
+  import PaneResizer from '$lib/layout/PaneResizer.svelte';
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
   import { page, pane } from '$lib/layout/room.svelte.ts';
   import {
@@ -349,10 +351,11 @@
     aria-label={m.ui_sidebar_title()}
     tabindex="-1"
     inert={layout.list === 'over' && !drawerOut}
+    style:width={layout.list === 'beside' ? `${paneWidths.sidebar}px` : undefined}
     class={[
       'flex flex-col bg-sidebar text-sidebar-foreground outline-none',
       layout.list === 'beside'
-        ? 'w-64 shrink-0 border-r'
+        ? 'shrink-0 border-r'
         : 'fixed inset-y-0 left-0 z-40 w-[calc(min(18rem,75vw)+var(--safe-left))] border-r pt-(--safe-top) pl-(--safe-left) shadow-lg',
       layout.list === 'over' &&
         (drawerOut
@@ -384,6 +387,22 @@
       {onCreateOrganization}
     />
   </div>
+
+  {#if layout.list === 'beside'}
+    <PaneResizer
+      testId="sidebar-resizer"
+      label={m.shell_resize_sidebar()}
+      value={paneWidths.sidebar}
+      min={SIDEBAR_WIDTH.min}
+      max={SIDEBAR_WIDTH.max}
+      onChange={(px: number) => {
+        paneWidths.setSidebarWidth(px);
+      }}
+      onReset={() => {
+        paneWidths.resetSidebarWidth();
+      }}
+    />
+  {/if}
 
   <main
     bind:this={mainPane}
