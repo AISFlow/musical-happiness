@@ -138,6 +138,9 @@
               title: store.course?.title || m.course_untitled(),
               canEdit: store.canEdit,
               canManage: store.canManage,
+              workspace,
+              containerId: store.courseId,
+              joinable: store.joinable,
               onShare:
                 !isSharedRoute(router.route) && !store.course?.isTemplate
                   ? () => {
@@ -304,6 +307,9 @@
     {#snippet progressHeader()}<CourseProgressBar course={store} /><CourseSchedulePanel
         course={store}
       />{/snippet}
+    <div data-print-document-title data-testid="print-document-title" class="hidden">
+      {store.course?.title || m.course_untitled()}
+    </div>
     <div class="min-h-0 flex-1">
       <CourseScreen
         course={store}
@@ -423,6 +429,13 @@
             {unit}
             {openings}
             outlined={outline.source}
+            unitHref={(id: string) =>
+              router.href({
+                workspaceId: workspaceIdOf(router.route),
+                courseId,
+                unitId: id,
+              })}
+            onOpenUnit={page.openUnit}
             onEditor={(editor: TiptapEditor) => {
               unitEditor = { unitId: unit.unitId, editor };
             }}

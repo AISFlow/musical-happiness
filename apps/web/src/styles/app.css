@@ -27,6 +27,14 @@
 @custom-variant can-hover (@media (hover: hover));
 
 /*
+ * The main pointer is precise (a mouse, a trackpad). A field's text is 16px
+ * unless it is (`text-base fine:md:text-sm`): iOS Safari zooms the page into
+ * a field of smaller text when it takes the focus, and a phone held sideways
+ * is as wide as `md`.
+ */
+@custom-variant fine (@media (pointer: fine));
+
+/*
  * WebKit alone (no other engine knows `hanging-punctuation`). Its scroll
  * anchoring moves a box a pixel and back, frame after frame, when the box is
  * scrolled after it changed size: a box whose place is kept to the pixel

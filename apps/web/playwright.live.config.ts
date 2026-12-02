@@ -1,4 +1,4 @@
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig, devices, type Project } from '@playwright/test';
 
 /**
  * End-to-end tests against the real server: `pnpm --filter web run e2e:live`.
@@ -13,6 +13,14 @@ import { defineConfig, devices } from '@playwright/test';
  * `FVOCI_LIVE_PORT` moves it to another port (18510 by default), so that
  * two checkouts can run at once. The tests share the one server: each makes
  * the accounts and boards it needs, under names of its own.
+ *
+ * The servers and their tests come in two groups that share nothing, and
+ * `FVOCI_LIVE_SUITE` runs one of them alone (the CI runs each on a machine of
+ * its own): `sqlite`, the server above and the tests of `first-use`, `desktop`
+ * and `sso`; `orgs`, the open server on PostgreSQL four ports up and the one
+ * that confirms registrations by mail eight up, and the tests of
+ * `organizations` and `verifying`. Unset or empty, a run has both; any other
+ * value stops it.
  */
 const PORT = Number(process.env.FVOCI_LIVE_PORT ?? 18510);
 /** The tests of the first use of a server (e2e-live/first-use.spec.ts). */
@@ -25,22 +33,18 @@ const VERIFYING = /verify-email\.spec\.ts$/;
 /** The tests that close the server's one organization to passwords. */
 const SSO = /(^|\/)sso(-operator|-pending|-provider-move)?\.spec\.ts$/;
 
-export default defineConfig({
-  testDir: 'e2e-live',
-  outputDir: 'test-results/live',
-  forbidOnly: Boolean(process.env.CI),
-  reporter: [['list']],
-  // One server, one database: the tests run one after another.
-  workers: 1,
-  use: {
-    baseURL: `http://localhost:${PORT}`,
-    trace: 'retain-on-failure',
-  },
-  // The tests of the first use start on a server that nobody has used: they
-  // run first, and make the administrator the others work beside. The test
-  // that closes that administrator's organization to passwords runs after the
-  // others are done, whose passwords it would refuse meanwhile (alone:
-  // `e2e:live --project=sso --no-deps`).
+/** Tests, and the arguments of tools/live-server.ts for each server they run against. */
+interface Suite {
+  projects: Project[];
+  servers: string[];
+}
+
+// The tests of the first use start on a server that nobody has used: they
+// run first, and make the administrator the others work beside. The test
+// that closes that administrator's organization to passwords runs after the
+// others are done, whose passwords it would refuse meanwhile (alone:
+// `e2e:live --project=sso --no-deps`).
+const SQLITE: Suite = {
   projects: [
     { name: 'first-use', testMatch: FIRST_USE, use: { ...devices['Desktop Chrome'] } },
     {
@@ -55,6 +59,14 @@ export default defineConfig({
       dependencies: ['desktop'],
       use: { ...devices['Desktop Chrome'] },
     },
+  ],
+  servers: [`${PORT}`],
+};
+
+// The PostgreSQL server needs the database of .github/scripts/test-services.sh
+// (`postgres`); the other two run on SQLite.
+const ORGS: Suite = {
+  projects: [
     {
       name: 'organizations',
       testMatch: ORGANIZATIONS,
@@ -66,9 +78,45 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'], baseURL: `http://localhost:${PORT + 8}` },
     },
   ],
-  webServer: [
-    {
-      command: `node tools/live-server.ts ${PORT}`,
+  servers: [`${PORT + 4} --organizations`, `${PORT + 8} --verifying`],
+};
+
+const SUITE = process.env.FVOCI_LIVE_SUITE ?? '';
+
+/** The groups `FVOCI_LIVE_SUITE` asks for; a name it does not know stops the run. */
+function suites(): Suite[] {
+  switch (SUITE) {
+    case '':
+      return [SQLITE, ORGS];
+    case 'sqlite':
+      return [SQLITE];
+    case 'orgs':
+      return [ORGS];
+    default:
+      throw new Error(
+        `FVOCI_LIVE_SUITE is ${JSON.stringify(SUITE)}: it is sqlite, orgs, or unset for both`,
+      );
+  }
+}
+
+const chosen = suites();
+
+export default defineConfig({
+  testDir: 'e2e-live',
+  outputDir: 'test-results/live',
+  forbidOnly: Boolean(process.env.CI),
+  reporter: [['list']],
+  // One server, one database: the tests run one after another.
+  workers: 1,
+  use: {
+    baseURL: `http://localhost:${PORT}`,
+    trace: 'retain-on-failure',
+  },
+  projects: chosen.flatMap((suite) => suite.projects),
+  webServer: chosen
+    .flatMap((suite) => suite.servers)
+    .map((server) => ({
+      command: `node tools/live-server.ts ${server}`,
       // No `url` or `port`: on this host a connection to a closed port hangs
       // instead of being refused (playwright.config.ts says more).
       wait: { stdout: /live: http/ },
@@ -76,22 +124,5 @@ export default defineConfig({
       stderr: 'pipe',
       timeout: 60_000,
       gracefulShutdown: { signal: 'SIGTERM', timeout: 15_000 },
-    },
-    {
-      command: `node tools/live-server.ts ${PORT + 4} --organizations`,
-      wait: { stdout: /live: http/ },
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout: 60_000,
-      gracefulShutdown: { signal: 'SIGTERM', timeout: 15_000 },
-    },
-    {
-      command: `node tools/live-server.ts ${PORT + 8} --verifying`,
-      wait: { stdout: /live: http/ },
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout: 60_000,
-      gracefulShutdown: { signal: 'SIGTERM', timeout: 15_000 },
-    },
-  ],
+    })),
 });
