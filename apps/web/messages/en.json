@@ -2808,5 +2808,14 @@
   "account_calendar_feed_revoke_title": "Revoke calendar subscription?",
   "account_calendar_feed_revoke_info": "The subscription link will be invalidated immediately and calendar apps will no longer receive updates.",
   "account_calendar_feed_revoked_status": "Calendar subscription link revoked.",
-  "account_calendar_feed_failed": "Could not update the calendar subscription. Try again."
+  "account_calendar_feed_failed": "Could not update the calendar subscription. Try again.",
+  "shell_resize_sidebar": "Resize sidebar",
+  "wiki_resize_tree": "Resize table of contents",
+  "gantt_resize_title": "Resize title column",
+  "card_resize_frame": "Resize card",
+  "card_resize_left": "Resize card from its left edge",
+  "card_resize_right": "Resize card from its right edge",
+  "card_frame_panel": "View in right side panel",
+  "card_frame_dialog": "View in center window",
+  "content_wide_width": "View in wide width"
 }
