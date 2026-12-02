@@ -14,6 +14,7 @@
   import { onMount } from 'svelte';
 
   import AccountDeletion from '$lib/features/account/AccountDeletion.svelte';
+  import CalendarFeedSection from '$lib/features/account/CalendarFeedSection.svelte';
   import LegalLinks from '$lib/features/account/LegalLinks.svelte';
   import ApiTokensSection from '$lib/features/account/ApiTokensSection.svelte';
   import { tokenWorkspaces } from '$lib/features/account/api-tokens.ts';
@@ -152,6 +153,11 @@
     hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
     hasPassword={workspace.me?.hasPassword !== false}
     origin={location.origin}
+  />
+  <CalendarFeedSection
+    read={() => signedIn(() => currentAccount.calendarFeed.status())}
+    issue={() => signedIn(() => currentAccount.calendarFeed.issue())}
+    revoke={() => signedIn(() => currentAccount.calendarFeed.revoke())}
   />
   <OrganizationLeaving
     organizations={leavable}

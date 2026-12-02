@@ -25,6 +25,7 @@ mod body_digest;
 mod body_docs;
 mod body_links;
 mod body_versions;
+mod calendar_feed;
 mod card_events;
 mod card_hierarchy;
 mod card_numbers;
@@ -145,6 +146,10 @@ pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{
     BodyBefore, ByAgent, ByHand, DEFAULT_BODY_VERSIONS_KEPT, DEFAULT_BODY_VERSIONS_MAX_BYTES,
     KeptVersion,
+};
+pub use calendar_feed::{
+    CalendarFeedCard, CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview,
+    CalendarFeedTokenRecord, CalendarFeedWindow, LiveCalendarFeedToken, WorkspaceCalendarFeedItems,
 };
 pub use category_containers::ContainerPlace;
 pub use clock::Clock;

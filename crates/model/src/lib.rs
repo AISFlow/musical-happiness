@@ -18,6 +18,7 @@ mod board_ops;
 mod body;
 mod body_markdown;
 mod body_version;
+mod calendar_feed;
 mod card;
 mod card_event;
 mod card_order;
@@ -134,6 +135,7 @@ pub use body_version::{
     BodyVersion, BodyVersionCause, BodyVersionContent, KeptBodyVersion, KeptOutcome,
     ParseBodyVersionCauseError,
 };
+pub use calendar_feed::{CALENDAR_FEED_MAX_ITEMS, CalendarFeedStatus, IssuedCalendarFeed};
 pub use card::{
     CARD_ICON_FIELD, CARD_PREVIEW_TEXT_LENGTH, CARDS_PER_BOARD, Card, CardError, CardPatch,
     CardPreview, CardPreviewEntry, CompactCard, MAX_CARD_DEPTH,

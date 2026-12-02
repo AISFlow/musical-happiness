@@ -189,6 +189,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/calendar/{token}.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live personal RFC 5545 `.ics` calendar feed
+         * @description Authenticates by the secret token in the path (without reading any session cookie) and
+         *     returns an RFC 5545 `VCALENDAR` containing up to 500 upcoming and recent assigned due
+         *     cards, readable course meetings and exams, and pending personal spaced-repetition unit
+         *     reviews. Personal diaries and diary entries are never included. Invalid, revoked, or
+         *     rotated tokens uniformly answer `404 Not Found`.
+         */
+        get: operations["getCalendarFeedIcs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/client-config": {
         parameters: {
             query?: never;
@@ -2194,6 +2218,38 @@ export interface paths {
          *     taken back.
          */
         delete: operations["revokeApiToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/calendar-feed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Status of the signed-in user's personal calendar feed
+         * @description Returns whether a calendar subscription token is active along with its `createdAt` and
+         *     `lastUsedAt` timestamps. Never returns the plaintext token or subscription URL.
+         */
+        get: operations["getCalendarFeed"];
+        put?: never;
+        /**
+         * Create or rotate the signed-in user's personal calendar feed link
+         * @description Generates a fresh 256-bit secret token, immediately invalidating any previously issued
+         *     calendar subscription URL, and returns the `https://` and `webcal://` subscription
+         *     URLs once. Only the SHA-256 hex digest is stored on the server.
+         */
+        post: operations["createCalendarFeed"];
+        /**
+         * Revoke the signed-in user's personal calendar feed link
+         * @description Immediately deletes the active subscription token. Any subsequent requests to the old
+         *     `.ics` URL answer `404 Not Found`.
+         */
+        delete: operations["deleteCalendarFeed"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8311,6 +8367,28 @@ export interface components {
              */
             version: number;
         };
+        /**
+         * @description Status of the signed-in user's personal `.ics` calendar subscription feed.
+         *
+         *     Never contains the plaintext subscription token or subscription URL: those are shown
+         *     once when the link is created or rotated.
+         */
+        CalendarFeedStatus: {
+            /** @description Whether an active calendar subscription token exists for the account. */
+            active: boolean;
+            /**
+             * Format: int64
+             * @description When the current token was created, in milliseconds since the Unix epoch; absent
+             *     when `active` is `false`.
+             */
+            createdAt?: number | null;
+            /**
+             * Format: int64
+             * @description When a calendar client last fetched the feed with this token, in milliseconds
+             *     since the Unix epoch; absent if never fetched or inactive.
+             */
+            lastUsedAt?: number | null;
+        };
         /** @description A card: a titled group of properties with a body on a board. */
         Card: {
             /** @description The identifier of the board the card belongs to. */
@@ -10008,6 +10086,28 @@ export interface components {
              *     not shown again.
              */
             token: string;
+        };
+        /**
+         * @description Newly issued (or rotated) personal `.ics` calendar subscription feed.
+         *
+         *     `httpsUrl` and `webcalUrl` embed the plaintext secret token and are returned once;
+         *     the server stores only its SHA-256 hex digest.
+         */
+        IssuedCalendarFeed: {
+            /** @description Always `true` for a newly issued calendar subscription feed. */
+            active: boolean;
+            /**
+             * Format: int64
+             * @description When this token was created, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /**
+             * @description Full HTTP(S) subscription URL (`https://.../api/v1/calendar/{token}.ics` or
+             *     `http://...` on plain-HTTP servers).
+             */
+            httpsUrl: string;
+            /** @description Full `webcal://` subscription URL for Apple Calendar on macOS and iOS. */
+            webcalUrl: string;
         };
         /** @description The answer to an editor who asked to keep a body as a version now. */
         KeptBodyVersion: {
@@ -13609,6 +13709,38 @@ export interface operations {
             };
         };
     };
+    getCalendarFeedIcs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The secret subscription token issued by `createCalendarFeed`. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description RFC 5545 iCalendar feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/calendar; charset=utf-8": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getClientConfig: {
         parameters: {
             query?: never;
@@ -16358,6 +16490,91 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The token opens nothing. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getCalendarFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Calendar subscription status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarFeedStatus"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createCalendarFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The newly issued calendar subscription URLs, shown once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedCalendarFeed"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteCalendarFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The calendar subscription link was revoked. */
             204: {
                 headers: {
                     [name: string]: unknown;

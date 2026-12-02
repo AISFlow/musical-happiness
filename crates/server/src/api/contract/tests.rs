@@ -110,12 +110,13 @@ fn the_contract_says_when_each_reason_comes() {
 }
 
 /// The operations that need no session at all.
-const NO_SESSION: [&str; 17] = [
+const NO_SESSION: [&str; 18] = [
     "completeEmailVerification",
     "completePasswordReset",
     "confirmEmailChange",
     "finishHeldOidcLogin",
     "finishOidcLogin",
+    "getCalendarFeedIcs",
     "getClientConfig",
     "getLoginOptions",
     "login",

@@ -16,6 +16,7 @@ mod board_ops;
 mod board_parts;
 mod body_markdown;
 mod body_versions;
+mod calendar_feed;
 mod caller;
 mod card_filters;
 mod card_reverts;

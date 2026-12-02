@@ -241,10 +241,11 @@ user may not do, 404 for what is not there for them, 405 for a method the path d
 body that is too large, 416 for a range that is not there, 429 for too many requests, 500 for \
 a failure of the server, 503 for a server that cannot serve for now.";
 
-/// Paths whose parameter names the router cannot have: a position of the router has one
-/// name, and these two routes read the first position after `/subscriptions` as
-/// different things. The document names each as what it is.
-const RENAMED_PATHS: [(&str, &str); 2] = [
+/// Paths whose wire form the Axum router cannot express directly: shared parameter
+/// positions with distinct names, or static suffixes on a path segment (`.ics`). The
+/// OpenAPI document exposes each path in its exact wire form.
+const RENAMED_PATHS: [(&str, &str); 3] = [
+    ("/api/v1/calendar/{token}", "/api/v1/calendar/{token}.ics"),
     (
         "/api/v1/w/{workspaceId}/subscriptions/{blockOrUserId}/{userId}",
         "/api/v1/w/{workspaceId}/subscriptions/{blockId}/{userId}",
