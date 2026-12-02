@@ -53,6 +53,9 @@
   let verifyConfirmOpen = $state(false);
   let eraseDialogOpen = $state(false);
   let ssoConfirmOpen = $state(false);
+  const emptyEraseProblem = (_key: string): string => '';
+  const eraseProblemKey = $derived(`${eraseDialogOpen ? '1' : '0'}\u0000${user.id}`);
+  let eraseProblem = $derived(emptyEraseProblem(eraseProblemKey));
   let alive = true;
 
   onDestroy(() => {
@@ -138,13 +141,20 @@
   async function confirmErase(): Promise<void> {
     const reason = requireReason();
     if (!reason) {
-      eraseDialogOpen = false;
+      eraseProblem = m.operator_reason_required();
       return;
     }
     const targetId = user.id;
     const targetUsername = user.username;
+    eraseProblem = '';
     await runAction(targetId, async () => {
-      const done = await store.eraseUser(targetId, reason);
+      let done: boolean;
+      try {
+        done = await store.eraseUser(targetId, reason);
+      } catch (error) {
+        if (alive && user.id === targetId) eraseProblem = operatorErrorMessage(error);
+        throw error;
+      }
       if (alive && user.id === targetId) eraseDialogOpen = false;
       if (!done) return;
       if (alive && user.id === targetId) {
@@ -419,5 +429,6 @@
   {user}
   reason={actionReason.trim()}
   {working}
+  problem={eraseProblem}
   onConfirm={confirmErase}
 />

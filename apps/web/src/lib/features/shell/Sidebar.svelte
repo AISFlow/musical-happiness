@@ -18,6 +18,7 @@
   import XIcon from '@lucide/svelte/icons/x';
 
   import Avatar from '$lib/components/avatar/Avatar.svelte';
+  import BrandMark from '$lib/components/brand/BrandMark.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
@@ -90,6 +91,9 @@
   const shown = $derived(workspace.info ?? workspace.closed);
   const ownSpace = $derived(isOwnSpace(shown));
   const orgNames = $derived(organizationNames(workspace));
+  const hasWorkspaceSwitcher = $derived(
+    Boolean(onSwitchWorkspace && (workspace.workspaces.length > 1 || onCreateOrganization)),
+  );
   $effect(() => {
     orgNames.follow(workspace.workspaces);
   });
@@ -205,19 +209,14 @@
 </script>
 
 <div class="flex shrink-0 items-center gap-1 px-2 pt-2 pb-1">
-  {#if onSwitchWorkspace && (workspace.workspaces.length > 1 || onCreateOrganization)}
-    <WorkspaceSwitcher
-      workspaces={workspace.workspaces}
-      current={shown?.id}
-      orgName={(orgId: string | undefined) => orgNames.of(orgId)}
-      onSwitch={onSwitchWorkspace}
-      {onCreateOrganization}
-    />
-  {:else}
-    <span class="min-w-0 flex-1 truncate pl-2 text-lg font-semibold tracking-tight" translate="no">
-      {m.app_name()}
-    </span>
-  {/if}
+  <div
+    data-testid="sidebar-brand"
+    translate="no"
+    class="flex min-w-0 flex-1 items-center gap-2 px-2 select-none"
+  >
+    <BrandMark class="size-6" />
+    <span class="min-w-0 truncate text-lg font-semibold tracking-tight">FVOCI</span>
+  </div>
   <IconButton
     label={beside ? m.shell_collapse_sidebar() : m.shell_close_sidebar()}
     data-testid="close-sidebar"
@@ -389,6 +388,17 @@
       onclick={onOpenOperatorAdmin}
       icon={ShieldCheckIcon}
     />
+  {/if}
+  {#if hasWorkspaceSwitcher && onSwitchWorkspace}
+    <div class="mt-1 border-t pt-1 first:mt-0 first:border-t-0 first:pt-0">
+      <WorkspaceSwitcher
+        workspaces={workspace.workspaces}
+        current={shown?.id}
+        orgName={(orgId: string | undefined) => orgNames.of(orgId)}
+        onSwitch={onSwitchWorkspace}
+        {onCreateOrganization}
+      />
+    </div>
   {/if}
   <button
     type="button"
