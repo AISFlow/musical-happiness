@@ -5,7 +5,7 @@
   after, and the calendar of written days (`WrittenDays`).
 -->
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, type Snippet } from 'svelte';
   import CalendarIcon from '@lucide/svelte/icons/calendar-days';
   import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
@@ -39,6 +39,7 @@
     openDate?: CalendarDate | undefined;
     /** Optional diary volume title rendered only on printed paper (`@media print`). */
     diaryTitle?: string | undefined;
+    actions?: Snippet | undefined;
   }
 
   let {
@@ -52,6 +53,7 @@
     onPick,
     openDate,
     diaryTitle,
+    actions,
   }: Props = $props();
 
   /** The day of the year shown, written for this leap year: `02-29` is one of them. */
@@ -117,6 +119,7 @@
     {/if}
   </div>
   <div class="flex shrink-0 items-center gap-1">
+    {@render actions?.()}
     <IconButton
       label={m.diary_previous_day()}
       data-testid="diary-previous"

@@ -52,7 +52,7 @@ fn login_request(username: &str, email: &str, password: &str) -> LoginRequest {
 #[tokio::test]
 async fn user_register() {
     let th = Setup::native().start().await;
-    let request = register_request(&new_id());
+    let request = register_request("Pa$$word-1");
 
     th.client.post("/register", &request).await.check_created();
 
@@ -67,7 +67,7 @@ async fn user_register() {
     // With an invitation, the name is found to be taken.
     let link = th.member_link().await;
     let mut account = json!({
-        "username": request.username, "email": "another@test.com", "password": new_id(),
+        "username": request.username, "email": "another@test.com", "password": "Pa$$word-2",
     });
     let taken = th
         .client
@@ -111,7 +111,7 @@ async fn user_login_with_nonexist_user() {
 #[tokio::test]
 async fn user_login_with_registered_user() {
     let th = Setup::native().start().await;
-    let password = new_id();
+    let password = "Pa$$word-1".to_owned();
     th.client
         .post("/register", &register_request(&password))
         .await
@@ -148,7 +148,7 @@ async fn user_login_with_registered_user() {
 async fn login_cases() {
     let th = Setup::native().start().await;
     th.client
-        .post("/register", &register_request("testPassword"))
+        .post("/register", &register_request("test-password"))
         .await
         .check_created();
 
@@ -174,7 +174,7 @@ async fn login_cases() {
     for (title, username, email) in successes {
         let response = th
             .client
-            .post("/login", &login_request(username, email, "testPassword"))
+            .post("/login", &login_request(username, email, "test-password"))
             .await;
         assert_eq!(
             response.status,
@@ -194,7 +194,7 @@ async fn login_cases() {
         json!(null),
     ] {
         let with_type = |password: &str| json!({"type": login_type, "username": FAKE_USERNAME, "password": password});
-        let response = th.client.post("/login", &with_type("testPassword")).await;
+        let response = th.client.post("/login", &with_type("test-password")).await;
         assert_eq!(
             response.status,
             StatusCode::NO_CONTENT,
@@ -256,7 +256,7 @@ async fn register_user_cases() {
     // checked before a user is created.
     let cases = [
         (
-            json!({"username": "", "email": "new@example.com", "password": "testPassword", "organizationName": "Ours"}),
+            json!({"username": "", "email": "new@example.com", "password": "test-password", "organizationName": "Ours"}),
             "username is required",
         ),
         (
@@ -264,11 +264,11 @@ async fn register_user_cases() {
             "4 members of the request were refused",
         ),
         (
-            json!({"username": "newUsername", "email": "", "password": "testPassword", "organizationName": "Ours"}),
+            json!({"username": "newUsername", "email": "", "password": "test-password", "organizationName": "Ours"}),
             "email is required",
         ),
         (
-            json!({"username": "newUsername", "email": "not-an-address", "password": "testPassword", "organizationName": "Ours"}),
+            json!({"username": "newUsername", "email": "not-an-address", "password": "test-password", "organizationName": "Ours"}),
             "invalid email format",
         ),
         (
@@ -280,15 +280,15 @@ async fn register_user_cases() {
             "password must be at least",
         ),
         (
-            json!({"username": "newUsername", "email": "new@example.com", "password": "testPassword"}),
+            json!({"username": "newUsername", "email": "new@example.com", "password": "test-password"}),
             "organization name is required",
         ),
         (
-            json!({"username": "newUsername", "email": "new@example.com", "password": "testPassword", "organizationName": "  "}),
+            json!({"username": "newUsername", "email": "new@example.com", "password": "test-password", "organizationName": "  "}),
             "organization name is required",
         ),
         (
-            json!({"username": "newUsername", "email": "new@example.com", "password": "testPassword", "organizationName": "x".repeat(65)}),
+            json!({"username": "newUsername", "email": "new@example.com", "password": "test-password", "organizationName": "x".repeat(65)}),
             "an organization name has at most 64 characters",
         ),
     ];
@@ -313,7 +313,7 @@ async fn register_user_cases() {
     );
 
     // "success"
-    let body = json!({"username": " newUsername ", "email": " new@example.com ", "password": "testPassword", "organizationName": "Our Firm"});
+    let body = json!({"username": " newUsername ", "email": " new@example.com ", "password": "test-password", "organizationName": "Our Firm"});
     let made: User = th.client.post("/register", &body).await.created_json();
     assert_eq!(made.username, "newUsername", "the name is answered trimmed");
     let user = th
@@ -333,7 +333,7 @@ async fn register_user_cases() {
         user.password_hash
     );
     assert!(
-        !user.password_hash.contains("testPassword"),
+        !user.password_hash.contains("test-password"),
         "and not as itself"
     );
 
@@ -445,9 +445,8 @@ async fn get_me_not_login_yet() {
 #[tokio::test]
 async fn get_me_logged_in() {
     let th = Setup::native().start().await;
-    let password = new_id();
     let client = th
-        .register_and_login(FAKE_USERNAME, FAKE_EMAIL, &password)
+        .register_and_login(FAKE_USERNAME, FAKE_EMAIL, PASSWORD)
         .await;
 
     let response = client.get("/users/me").await;
@@ -495,7 +494,7 @@ async fn get_me_logged_in() {
 async fn get_user() {
     let th = Setup::native().start().await;
     let client = th
-        .register_and_login(FAKE_USERNAME, FAKE_EMAIL, &new_id())
+        .register_and_login(FAKE_USERNAME, FAKE_EMAIL, PASSWORD)
         .await;
     let me = client.me().await;
 
@@ -631,11 +630,11 @@ async fn users_list_and_profiles() {
 #[tokio::test]
 async fn user_change_password() {
     let th = Setup::native().start().await;
-    let password = new_id();
+    let password = "Pa$$word-1".to_owned();
     let client = th
         .register_and_login(FAKE_USERNAME, FAKE_EMAIL, &password)
         .await;
-    let new_password = new_id();
+    let new_password = "Pa$$word-2".to_owned();
 
     let request = ChangePasswordRequest {
         old_password: password.clone(),
@@ -685,13 +684,13 @@ async fn app_change_password_cases() {
     }
     assert!(
         th.app
-            .change_password(&session, "wrongPassword", "newPassword", None)
+            .change_password(&session, "wrongPassword", "new-password", None)
             .await
             .is_err(),
         "fail, invalid password"
     );
     th.app
-        .change_password(&session, PASSWORD, "newPassword", None)
+        .change_password(&session, PASSWORD, "new-password", None)
         .await
         .expect("success, with the right old password");
 
@@ -712,10 +711,106 @@ async fn app_update_user_password_cases() {
         "fail, invalid username"
     );
     th.app
-        .reset_user_password("user1", "testPassword")
+        .reset_user_password("user1", "test-password")
         .await
         .expect("success, username");
-    th.login("user1", "testPassword").await;
+    th.login("user1", "test-password").await;
+
+    th.teardown().await;
+}
+
+/// New passwords on registration, invitation acceptance, password change, and password
+/// reset enforce PIPA rules (including account-identity exclusion), while existing accounts
+/// with pre-PIPA hashes can still sign in and confirm their password.
+#[tokio::test]
+async fn pipa_rules_apply_only_to_new_passwords_and_never_lock_out_existing_logins() {
+    let th = Setup::native().start().await.init_basic().await;
+
+    // 1. Registration (and invitation acceptance) rejects identity-matching or weak passwords.
+    let link = th.member_link().await;
+    for bad_pw in [
+        "Pa$$word",
+        "aaaa1!bc",
+        "newcomer_1!",
+        "newcomer_1!@sample.com",
+    ] {
+        let invited = accept(
+            &th,
+            &link,
+            &json!({
+                "username": "newcomer_1!",
+                "email": "newcomer_1!@sample.com",
+                "password": bad_pw,
+            }),
+        )
+        .await;
+        invited.check_bad_request();
+        assert_eq!(invited.refused_at(), "/account/password", "{bad_pw}");
+    }
+
+    // 2. Password change rejects new passwords matching the signed-in user's identity or 4-repeats.
+    for bad_new in ["user1@sample.com", "aaaa1!bc", "Pa$$word"] {
+        let changed = th
+            .client
+            .post(
+                "/users/me/password",
+                &ChangePasswordRequest {
+                    old_password: PASSWORD.to_owned(),
+                    new_password: bad_new.to_owned(),
+                },
+            )
+            .await;
+        changed.check_bad_request();
+        assert_eq!(changed.refused_at(), "/newPassword", "{bad_new}");
+    }
+
+    // 3. Password reset rejects identity-matching password without consuming the single-use link.
+    let reset_url = th
+        .app
+        .password_reset_link("user1")
+        .await
+        .expect("reset link");
+    let reset_token = reset_url.split_once('#').expect("fragment").1;
+    let refused_reset = th
+        .anonymous()
+        .post(
+            "/password-reset/complete",
+            &json!({"token": reset_token, "password": "user1@sample.com"}),
+        )
+        .await;
+    refused_reset.check_bad_request();
+    assert_eq!(refused_reset.refused_at(), "/password");
+
+    // The reset link is still valid for a PIPA-compliant password.
+    th.anonymous()
+        .post(
+            "/password-reset/complete",
+            &json!({"token": reset_token, "password": "Reset-pass-1!"}),
+        )
+        .await
+        .check_no_content();
+    let fresh = th.login("user1", "Reset-pass-1!").await;
+
+    // 4. Legacy pre-PIPA hash stored on an existing account still signs in and confirms.
+    let user2 = th
+        .app
+        .store()
+        .get_user_by_username("user2")
+        .await
+        .expect("user2");
+    let legacy_hash =
+        fvoci_server::auth::password::hash_password("legacy").expect("hash legacy short password");
+    th.app
+        .store()
+        .replace_password_hash(&user2.id, &user2.password_hash, &legacy_hash)
+        .await
+        .expect("store legacy hash");
+    let legacy_client = th.login("user2", "legacy").await;
+    legacy_client
+        .post("/users/me/password/confirm", &json!({"password": "legacy"}))
+        .await
+        .check_no_content();
+    fresh.get("/users/me").await.check_ok();
 
     th.teardown().await;
 }
@@ -1521,18 +1616,20 @@ async fn passwords_are_bounded_by_characters_below_and_by_bytes_above() {
     };
 
     // Longer than the 72 bytes the previous hash looked at; every byte counts.
-    let long = "p".repeat(200);
+    let prefix = "p1-".repeat(66);
+    let long = format!("{prefix}pa");
+    assert_eq!(long.len(), 200);
     register("long", &long).await.check_ok();
     th.login("long", &long).await;
-    let mut other_end = "p".repeat(199);
-    other_end.push('q');
+    let other_end = format!("{prefix}pb");
     th.anonymous()
         .login("long", &other_end)
         .await
         .check_unauthorized();
 
     // The limits, where a password is set.
-    let longest = "가".repeat(341);
+    let longest = format!("{}가a1!?", "가나다".repeat(113));
+    assert_eq!(longest.len(), 1024);
     register("longest", &longest).await.check_ok();
     th.login("longest", &longest).await;
     for (username, password, message) in [

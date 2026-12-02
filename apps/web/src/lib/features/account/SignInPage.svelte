@@ -35,6 +35,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
 
+  import PasswordInput from '$lib/components/password/PasswordInput.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import {
@@ -45,6 +46,7 @@
   } from '$lib/state/index.ts';
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import type { LegalLinks as Links } from '$lib/logic/legal-links.ts';
+  import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
@@ -153,6 +155,7 @@
   let displayName = $state('');
   let email = $state('');
   let password = $state('');
+  let accountFields = $state.raw<PasswordConfirmHandle | null>(null);
   let working = $state(false);
   let problem = $state<string | undefined>(oidcError ? oidcProblemOf(oidcError) : undefined);
 
@@ -217,7 +220,9 @@
           document.getElementById('account-organizationName')?.focus();
           return;
         }
+        if (accountFields && !(await accountFields.checkConfirm())) return;
         if (!(await terms.check())) return;
+        if (accountFields && !(await accountFields.checkConfirm())) return;
         const registered = await onRegister({
           ...(named ? { organizationName: started } : {}),
           username: username.trim(),
@@ -228,6 +233,7 @@
         });
         if (registered === 'waiting') {
           password = '';
+          accountFields?.resetConfirm();
           waitingFor = email.trim();
           return;
         }
@@ -259,6 +265,7 @@
   }
 
   function switchTo(next: 'signIn' | 'register'): void {
+    accountFields?.resetConfirm();
     mode = next;
     terms.problem = undefined;
     problem = undefined;
@@ -359,16 +366,14 @@
         </div>
         <div class="grid gap-1.5">
           <Label for="account-password">{m.account_password()}</Label>
-          <Input
+          <PasswordInput
             id="account-password"
             name="password"
-            type="password"
             bind:value={password}
             autocomplete="current-password"
             required
-            aria-invalid={fieldProblems.password ? 'true' : undefined}
-            aria-describedby={fieldProblems.password ? 'account-password-problem' : undefined}
-            class="roomy:h-touch roomy:text-base"
+            ariaInvalid={fieldProblems.password ? 'true' : undefined}
+            ariaDescribedby={fieldProblems.password ? 'account-password-problem' : undefined}
           />
           {@render fieldProblem('password')}
         </div>
@@ -382,6 +387,7 @@
           />
         {/await}
         <AccountFields
+          bind:this={accountFields}
           bind:username
           bind:displayName
           bind:email

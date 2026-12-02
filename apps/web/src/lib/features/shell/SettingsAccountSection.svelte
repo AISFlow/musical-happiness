@@ -52,7 +52,11 @@
   {/if}
 
   {#if onChangePassword}
-    <PasswordChange onChange={onChangePassword} />
+    <PasswordChange
+      onChange={onChangePassword}
+      username={workspace.me?.username}
+      email={workspace.me?.email}
+    />
   {/if}
 
   {@render account?.()}

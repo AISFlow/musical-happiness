@@ -15,6 +15,7 @@ import {
 import type { CalendarDate, DateValue } from '$lib/logic/dates.ts';
 import { cascadeAutoShift, relationEdges, type Days } from '$lib/logic/dependencies.ts';
 import { xOfDay, type Axis } from '$lib/logic/gantt.ts';
+import { toStepSet, type Step } from '$lib/logic/undo-parts.ts';
 import {
   cardProperty,
   formatDateValue,
@@ -118,6 +119,52 @@ export function planAutoShiftWrites(
   return { writes, cycleDetected };
 }
 
+interface WrittenCardSnapshot {
+  cardId: string;
+  prior: PropertyValue | undefined;
+  expected: StoredDateValue;
+  step: Step;
+}
+
+type CascadeWriteOutcome =
+  { kind: 'noop' } | { kind: 'failed' } | { kind: 'committed'; snapshot: WrittenCardSnapshot };
+
+async function writeCascadeCard(
+  board: BoardStore,
+  groupId: string,
+  cardId: string,
+  propertyId: string,
+  target: StoredDateValue,
+): Promise<CascadeWriteOutcome> {
+  const before = board.card(cardId);
+  if (!before) return { kind: 'failed' };
+  if (keptCardDate(board, cardId, propertyId, target)) return { kind: 'noop' };
+  const prior = cardProperty(before, propertyId);
+  const undo = board.workspace.undo;
+  const prevStep = undo.latestGroupStep(groupId);
+  const writing = board.setCardProperty(cardId, propertyId, target, groupId);
+  const placed = undo.latestGroupStep(groupId);
+  const step = placed !== prevStep ? placed : undefined;
+  await writing;
+  if (!board.card(cardId) || !step || !undo.hasGroupStep(groupId, step)) return { kind: 'failed' };
+  return { kind: 'committed', snapshot: { cardId, prior, expected: target, step } };
+}
+
+async function revertCascadeCard(
+  board: BoardStore,
+  rollbackGroupId: string,
+  snap: WrittenCardSnapshot,
+  propertyId: string,
+): Promise<boolean> {
+  const undo = board.workspace.undo;
+  const prevStep = undo.latestGroupStep(rollbackGroupId);
+  const writing = board.setCardProperty(snap.cardId, propertyId, snap.prior, rollbackGroupId);
+  const placed = undo.latestGroupStep(rollbackGroupId);
+  const step = placed !== prevStep ? placed : undefined;
+  await writing;
+  return step !== undefined && undo.hasGroupStep(rollbackGroupId, step);
+}
+
 export class GanttDateChange {
   readonly #source: GanttDateChangeSource;
 
@@ -129,6 +176,9 @@ export class GanttDateChange {
   status = $state('');
   /** The card last named to the picker: the picker forgets it as it closes. Not reactive. */
   #changed: string | undefined;
+  #changeGen = 0;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal concurrency guard, never rendered
+  readonly #cardGen = new Map<string, number>();
 
   constructor(source: GanttDateChangeSource) {
     this.#source = source;
@@ -166,6 +216,8 @@ export class GanttDateChange {
               await this.#applyDateChange(target, card, template, parsed);
               return;
             }
+            const gen = ++this.#changeGen;
+            this.#cardGen.set(cardId, gen);
             await target.setCardProperty(cardId, propertyId, value, groupId);
           };
         }
@@ -211,6 +263,8 @@ export class GanttDateChange {
     nextRootValue: StoredDateValue,
   ): Promise<void> {
     if (!board.canEdit || !datesWritable(template)) return;
+    const gen = ++this.#changeGen;
+    this.#cardGen.set(rootCard.id, gen);
     this.status = '';
     const dependency = this.#source.dependency();
     if (!this.autoShift || !dependency) {
@@ -226,52 +280,29 @@ export class GanttDateChange {
       nextRootValue,
       timeZone,
     );
+    for (const { cardId } of writes) this.#cardGen.set(cardId, gen);
     if (writes.length === 0) {
       await board.setCardProperty(rootCard.id, template.id, nextRootValue);
-      if (!keptCardDate(board, rootCard.id, template.id, nextRootValue)) return;
+      if (gen !== this.#changeGen || !keptCardDate(board, rootCard.id, template.id, nextRootValue))
+        return;
       if (cycleDetected) this.status = m.gantt_autoshift_cycle_stopped();
       return;
     }
-    const priorValues = Object.create(null) as Record<string, PropertyValue | undefined>;
-    priorValues[rootCard.id] = cardProperty(rootCard, template.id);
-    for (const { cardId } of writes) {
-      const existing = board.card(cardId);
-      if (existing) priorValues[cardId] = cardProperty(existing, template.id);
+    const { keptWrites, rolledBack } = await this.#runAutoShiftCascade(
+      board,
+      rootCard,
+      template.id,
+      nextRootValue,
+      writes,
+      gen,
+    );
+    if (
+      rolledBack ||
+      gen !== this.#changeGen ||
+      !keptCardDate(board, rootCard.id, template.id, nextRootValue)
+    ) {
+      return;
     }
-    const { keptWrites, rolledBack } = await board.inOneStep(async (groupId) => {
-      await board.setCardProperty(rootCard.id, template.id, nextRootValue, groupId);
-      if (!keptCardDate(board, rootCard.id, template.id, nextRootValue)) {
-        return { keptWrites: 0, rolledBack: false };
-      }
-      await Promise.all(
-        writes.map(({ cardId, value }) =>
-          board.setCardProperty(cardId, template.id, value, groupId),
-        ),
-      );
-      const rootKept = keptCardDate(board, rootCard.id, template.id, nextRootValue);
-      const succeeded = writes.filter(({ cardId, value }) =>
-        keptCardDate(board, cardId, template.id, value),
-      );
-      if (!rootKept || succeeded.length < writes.length) {
-        const revert: [string, PropertyValue | undefined][] = [
-          ...(rootKept
-            ? [[rootCard.id, priorValues[rootCard.id]] as [string, PropertyValue | undefined]]
-            : []),
-          ...succeeded.map(({ cardId }): [string, PropertyValue | undefined] => [
-            cardId,
-            priorValues[cardId],
-          ]),
-        ];
-        await Promise.all(
-          revert.map(([cardId, previous]) =>
-            board.setCardProperty(cardId, template.id, previous, groupId),
-          ),
-        );
-        return { keptWrites: 0, rolledBack: true };
-      }
-      return { keptWrites: succeeded.length, rolledBack: false };
-    });
-    if (rolledBack || !keptCardDate(board, rootCard.id, template.id, nextRootValue)) return;
     const shifted =
       keptWrites === 1
         ? m.gantt_autoshift_shifted_one()
@@ -283,6 +314,116 @@ export class GanttDateChange {
       cycleDetected ? m.gantt_autoshift_cycle_stopped() : undefined,
     ].filter((part) => part !== undefined);
     if (messages.length > 0) this.status = messages.join(' ');
+  }
+
+  #canRollbackCard(
+    board: BoardStore,
+    propertyId: string,
+    snap: WrittenCardSnapshot,
+    gen: number,
+  ): boolean {
+    if (this.#cardGen.get(snap.cardId) !== gen) return false;
+    // By the date alone: a remote edit to another field leaves the cascade's date to take back.
+    return keptCardDate(board, snap.cardId, propertyId, snap.expected);
+  }
+
+  async #rollbackCascade(
+    board: BoardStore,
+    groupId: string,
+    propertyId: string,
+    committed: readonly WrittenCardSnapshot[],
+    gen: number,
+  ): Promise<void> {
+    const undo = board.workspace.undo;
+    const droppable: Step[] = [];
+    const revert: WrittenCardSnapshot[] = [];
+    for (const snap of committed) {
+      if (this.#cardGen.get(snap.cardId) !== gen) {
+        // Superseded by an overlapping local Gantt edit: keep `snap.step` so multi-step undo stays intact.
+        continue;
+      }
+      if (this.#canRollbackCard(board, propertyId, snap, gen)) {
+        revert.push(snap);
+      } else {
+        // Overwritten externally (e.g. remote WebSocket update) or removed: preserve remote state and drop step.
+        droppable.push(snap.step);
+      }
+    }
+    if (revert.length > 0) {
+      await undo.withoutHistory(async (rollbackGroupId) => {
+        await Promise.all(
+          revert.map(async (snap) => {
+            if (await revertCascadeCard(board, rollbackGroupId, snap, propertyId)) {
+              droppable.push(snap.step);
+            }
+          }),
+        );
+      });
+    }
+    const droppableSteps = toStepSet(droppable);
+    if (droppableSteps.size === committed.length) {
+      undo.dropGroup(groupId);
+    } else {
+      undo.dropGroupSteps(groupId, droppableSteps);
+    }
+  }
+
+  async #runAutoShiftCascade(
+    board: BoardStore,
+    rootCard: Card,
+    propertyId: string,
+    nextRootValue: StoredDateValue,
+    writes: readonly { cardId: string; value: StoredDateValue }[],
+    gen: number,
+  ): Promise<{ keptWrites: number; rolledBack: boolean }> {
+    return board.inOneStep(async (groupId) => {
+      const undo = board.workspace.undo;
+      const rootOutcome = await writeCascadeCard(
+        board,
+        groupId,
+        rootCard.id,
+        propertyId,
+        nextRootValue,
+      );
+      if (rootOutcome.kind === 'failed') {
+        undo.dropGroup(groupId);
+        return { keptWrites: 0, rolledBack: false };
+      }
+      if (
+        this.#cardGen.get(rootCard.id) !== gen ||
+        !keptCardDate(board, rootCard.id, propertyId, nextRootValue)
+      ) {
+        return { keptWrites: 0, rolledBack: false };
+      }
+      // A successor a later local edit took over while the root was in flight keeps that edit.
+      const outcomes = await Promise.all(
+        writes.map(({ cardId, value }) =>
+          this.#cardGen.get(cardId) === gen
+            ? writeCascadeCard(board, groupId, cardId, propertyId, value)
+            : Promise.resolve<CascadeWriteOutcome>({ kind: 'noop' }),
+        ),
+      );
+      // A remote edit moved the root or a non-superseded successor meanwhile: the cascade no longer holds.
+      const externallyOverwritten =
+        (this.#cardGen.get(rootCard.id) === gen &&
+          !keptCardDate(board, rootCard.id, propertyId, nextRootValue)) ||
+        writes.some(
+          ({ cardId, value }) =>
+            this.#cardGen.get(cardId) === gen && !keptCardDate(board, cardId, propertyId, value),
+        );
+      if (!externallyOverwritten && outcomes.every((outcome) => outcome.kind !== 'failed')) {
+        const keptWrites = writes.filter(({ cardId, value }) =>
+          keptCardDate(board, cardId, propertyId, value),
+        ).length;
+        return { keptWrites, rolledBack: false };
+      }
+      const committed = [
+        ...(rootOutcome.kind === 'committed' ? [rootOutcome.snapshot] : []),
+        ...outcomes.flatMap((outcome) => (outcome.kind === 'committed' ? [outcome.snapshot] : [])),
+      ];
+      await this.#rollbackCascade(board, groupId, propertyId, committed, gen);
+      return { keptWrites: 0, rolledBack: true };
+    });
   }
 
   #closePicker(): void {

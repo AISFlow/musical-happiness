@@ -63,6 +63,11 @@ async function fill(label: RegExp | string, value: string): Promise<void> {
   await fireEvent.input(screen.getByLabelText(label), { target: { value } });
 }
 
+async function fillNewPassword(value: string): Promise<void> {
+  await fill(/^password$/i, value);
+  await fill(/^confirm password$/i, value);
+}
+
 describe('the page of an invitation', () => {
   it('says who invites and where to, and lets in whoever is signed in with one press', async () => {
     const { accept, onSignIn, onJoined } = mount({ signedInAs: 'Grace (@grace)' });
@@ -137,7 +142,7 @@ describe('the page of an invitation', () => {
     await fill(/^user name$/i, ' grace ');
     await fill(/^display name$/i, 'Grace Hopper');
     await fill(/email/i, ' grace@example.test ');
-    await fill(/^password$/i, 'a long password');
+    await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     await waitFor(() => {
       expect(onJoined).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'w1', containerId: 'b1' });
@@ -166,7 +171,7 @@ describe('the page of an invitation', () => {
     await screen.findByTestId('invite-register-form');
     await fill(/^user name$/i, 'grace');
     await fill(/email/i, 'grace@example.test');
-    await fill(/^password$/i, 'a long password');
+    await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     expect(await screen.findByTestId('problem-username')).toHaveTextContent(
       'That user name is taken.',
@@ -416,7 +421,7 @@ describe('the sign-in page and who may make an account', () => {
     expect(screen.queryByLabelText(m.account_organization_name())).toBeNull();
     await fill(/^user name$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
-    await fill(/^password$/i, 'a long password');
+    await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
     await waitFor(() => {
       expect(onSignIn).toHaveBeenCalledExactlyOnceWith('ada', 'a long password');
@@ -438,7 +443,7 @@ describe('the sign-in page and who may make an account', () => {
     await fill(m.account_organization_name(), ' Acme ');
     await fill(/^user name$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
-    await fill(/^password$/i, 'a long password');
+    await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
     await waitFor(() => {
       expect(onRegister).toHaveBeenCalledExactlyOnceWith({
@@ -490,7 +495,7 @@ describe('the sign-in page and who may make an account', () => {
     await fill(m.account_organization_name(), 'Acme');
     await fill(/^user name$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
-    await fill(/^password$/i, 'a long password');
+    await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
     await waitFor(() => {
       expect(onRegister).toHaveBeenCalledExactlyOnceWith(
@@ -514,13 +519,70 @@ describe('the sign-in page and who may make an account', () => {
     await screen.findByTestId('register-first');
     await fill(/^user name$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
-    await fill(/^password$/i, 'a long password');
+    await fillNewPassword('a long password');
     await fireEvent.submit(screen.getByTestId('register-form'));
     await waitFor(() => {
       expect(onRegister).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ organizationName: '', username: 'ada' }),
       );
     });
+  });
+
+  it('blocks mismatched password confirmation, focuses confirm field, toggles visibility, and updates PIPA checklist', async () => {
+    try {
+      void setLocale('ko', { reload: false });
+      const { onRegister } = signInPage(true);
+
+      // Sign-in mode has show/hide toggle and no confirm field.
+      expect(screen.queryByLabelText('비밀번호 확인')).toBeNull();
+      const loginPw = screen.getByLabelText('비밀번호');
+      const loginToggle = screen.getByRole('button', { name: '비밀번호 보기' });
+      expect(loginPw).toHaveAttribute('type', 'password');
+      expect(loginToggle).toHaveAttribute('aria-pressed', 'false');
+      await fireEvent.click(loginToggle);
+      expect(loginPw).toHaveAttribute('type', 'text');
+      expect(loginToggle).toHaveAttribute('aria-label', '비밀번호 보기');
+      expect(loginToggle).toHaveAttribute('aria-pressed', 'true');
+      expect(loginToggle).toHaveAttribute('title', '비밀번호 숨기기');
+
+      // Switch to register mode.
+      await fireEvent.click(await screen.findByRole('button', { name: '처음인가요? 계정 만들기' }));
+      await fill('사용자 이름', 'ada_1234');
+      await fill('이메일 주소', 'ada_1234@example.test');
+      const pw = screen.getByLabelText('비밀번호');
+      const confirm = screen.getByLabelText('비밀번호 확인');
+
+      expect(screen.getByTestId('password-rule-classes')).toHaveTextContent('•');
+      expect(screen.getByTestId('password-rule-distinct')).toHaveTextContent('•');
+
+      await fireEvent.input(pw, { target: { value: 'ada_1234' } });
+      expect(screen.getByTestId('password-rule-distinct')).toHaveTextContent('•');
+
+      await fireEvent.input(pw, { target: { value: 'Pa$$word1' } });
+      expect(screen.getByTestId('password-rule-classes')).toHaveTextContent('✓');
+      expect(screen.getByTestId('password-rule-distinct')).toHaveTextContent('✓');
+      await fireEvent.input(confirm, { target: { value: 'Pa$$word2' } });
+      expect(screen.getByTestId('problem-password-confirm')).toHaveTextContent(
+        '비밀번호가 일치하지 않습니다.',
+      );
+      await fireEvent.submit(screen.getByTestId('register-form'));
+      await waitFor(() => {
+        expect(confirm).toHaveFocus();
+      });
+      expect(onRegister).not.toHaveBeenCalled();
+
+      await fireEvent.input(confirm, { target: { value: 'Pa$$word1' } });
+      expect(screen.queryByTestId('problem-password-confirm')).toBeNull();
+      expect(screen.getByTestId('password-confirm-match')).toHaveTextContent(
+        '비밀번호가 일치합니다.',
+      );
+      await fireEvent.submit(screen.getByTestId('register-form'));
+      await waitFor(() => {
+        expect(onRegister).toHaveBeenCalledOnce();
+      });
+    } finally {
+      void setLocale('en', { reload: false });
+    }
   });
 
   it('offers no account where the server has its organization, and says what to ask for', async () => {
