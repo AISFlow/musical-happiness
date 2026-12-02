@@ -650,16 +650,11 @@ pub(crate) async fn admit(
                 return Ok(Err(OidcRefusal::AccountChanged));
             }
             user_id.clone_into(&mut session.user_id);
-            // An account that waits to be deleted or has processing suspended is signed
-            // in to without mutating memberships or discarding pending signups: it joins
-            // nothing, and the registration at its address stays. Evaluated before
-            // `auto_join` so a suspended or pending-deletion data subject with zero
-            // organization memberships can still sign in through a closed provider to
-            // exercise statutory self-access and account deletion.
-            if matches!(
-                signed_into,
-                sessions::SignedInto::Waiting | sessions::SignedInto::Suspended
-            ) {
+            // A data subject whose processing is suspended may have zero organization
+            // memberships and must still be able to sign in through a closed provider to
+            // exercise statutory self-access and account deletion without mutating
+            // memberships or discarding pending signups.
+            if matches!(signed_into, sessions::SignedInto::Suspended) {
                 return Ok(Ok(false));
             }
             // A guest of one of its workspaces is let in as they are, and joins
@@ -667,6 +662,12 @@ pub(crate) async fn admit(
             let has_place = has_place(scope, user_id).await?;
             if !has_place && !auto_join {
                 return Ok(Err(OidcRefusal::JoinClosed));
+            }
+            // An account that waits to be deleted comes in only by a door open to it
+            // (`JoinClosed` above still refuses a closed organization in which it has no
+            // place), and once let in joins nothing and leaves any pending registration.
+            if matches!(signed_into, sessions::SignedInto::Waiting) {
+                return Ok(Ok(false));
             }
             // Let in: only now does a registration at the address go, its link held
             // before the account joins anything, as an acceptance holds it.

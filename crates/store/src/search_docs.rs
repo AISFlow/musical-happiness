@@ -235,8 +235,8 @@ fn build_attachments_sql(scope: &Scope<'_>, chunk: &[SearchDocument]) -> Sql {
         ),
         Dialect::Postgres => (
             ", r.org_id",
-            "btrim(f.search_text, E' \t\r\n')",
-            "octet_length(btrim(f.search_text, E' \t\r\n'))",
+            r"btrim(f.search_text, E' \t\r\n')",
+            r"octet_length(btrim(f.search_text, E' \t\r\n'))",
             "substr(trimmed_text, 1, CAST(",
             " - prior_bytes AS INTEGER)) ELSE '' END",
         ),

@@ -134,10 +134,7 @@ impl App {
             .write_staged_files(bundle, &mut prepared_files, limits.max_file_bytes)
             .await?;
 
-        let records: Vec<FileRecord> = prepared_files
-            .iter()
-            .map(|file| file.record.clone())
-            .collect();
+        let records: Vec<FileRecord> = prepared_files.into_iter().map(|file| file.record).collect();
         let commit_result = self
             .store()
             .create_containers(
