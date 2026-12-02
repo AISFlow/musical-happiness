@@ -29,7 +29,7 @@ export interface StartedBackend {
   account?: Account;
   /** Managing who is in a workspace; only a backend with accounts has it. */
   people?: People;
-  /** The organization's administration and the workspaces' records; only the server has them. */
+  /** The organization's administration and the workspaces' records; provided by the server, or by the in-memory stub with `?org=1`. */
   organizations?: Organizations;
   /** Lazily loads the SaaS operator compliance API chunk only when `/admin` mounts. */
   loadOperatorAdmin?: () => Promise<OperatorAdminApi>;

@@ -38,9 +38,16 @@ const COUNT_ROWS: &str = "SELECT table_name || '=' || (xpath('/row/c/text()', \
 const LIST_FILES: &str = "cd /data/files && find . -type f -not -path './.tmp/*' \
      -not -name .fvoci-ready -exec sha256sum {} + | sort -k 2";
 
-/// The tables that [`Kept`] writes a row in beside the users and the blocks, those of
-/// the newest migrations: the card's activity, its reaction and the board's star.
-const KEPT_TABLES: [&str; 3] = ["card_events", "reactions", "favorites"];
+/// The tables that [`Kept`] writes a row in beside the users and the blocks: the card's
+/// activity, its reaction, the board's star, and the three exact-parity PIPA ledgers.
+const KEPT_TABLES: [&str; 6] = [
+    "card_events",
+    "reactions",
+    "favorites",
+    "admin_privilege_log",
+    "privacy_destruction_log",
+    "user_consent_log",
+];
 
 /// The emoji of the reaction [`Kept`] puts on its card.
 const REACTION: &str = "\u{1f44d}";
@@ -68,6 +75,11 @@ pub(super) fn round_trip(trial: &Trial, directory: &Path) -> Result<()> {
     let kept = Kept::write(trial, directory)?;
     let rows = counted_rows(trial)?;
     let audit_before = integrity::operator_audit_rows(trial)?;
+    ensure!(
+        !audit_before.is_empty(),
+        "operator_audit_log has no row before backup"
+    );
+    let pipa_before = integrity::pipa_register_snapshots(trial)?;
     for table in KEPT_TABLES {
         ensure!(
             rows_in(&rows, table).is_some_and(|count| count > 0),
@@ -120,6 +132,10 @@ pub(super) fn round_trip(trial: &Trial, directory: &Path) -> Result<()> {
     integrity::verify_operator_audit_after_restore(
         &audit_before,
         &integrity::operator_audit_rows(trial)?,
+    )?;
+    integrity::verify_pipa_registers_after_restore(
+        &pipa_before,
+        &integrity::pipa_register_snapshots(trial)?,
     )?;
     integrity::verify_post_restore_security(trial)?;
     let files_now = listed_files(trial)?;
@@ -492,16 +508,46 @@ fn take_volumes_away(trial: &Trial) -> Result<()> {
 }
 
 /// What a person keeps in the installation before the backup: an account, a card whose
-/// body the search finds, and a file.
+/// body and `.docx` attachment the search finds, a plain file, and rows across all four
+/// PIPA registers.
 struct Kept {
     password: String,
     workspace: String,
-    /// The board, whose folder of the storage holds the file.
+    /// The board, whose folder of the storage holds the files.
     board: String,
     card: String,
-    /// The path the file is read back from.
+    /// The path the plain-text file is read back from.
     file_path: String,
     contents: String,
+    /// Stored identifier (`files.name`) of the extractable `.docx` attachment.
+    docx_file: String,
+    /// Extracted `files.search_text` snapshot recorded before `backup.sh`.
+    docx_search_text: String,
+}
+
+/// Uploads `bytes` under `filename` to `board` and returns the server's `fileId`.
+fn upload_board_file(
+    client: &Client<'_>,
+    w: &str,
+    board: &str,
+    directory: &Path,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<String> {
+    let upload = directory.join(filename);
+    super::write_private_bytes(&upload, bytes)?;
+    let answer = client.upload(&format!("{w}/containers/{board}/files"), &upload);
+    let _ = std::fs::remove_file(&upload);
+    let answer = answer?;
+    ensure!(
+        answer.status == 201,
+        "the upload of {filename} answered {}: {}",
+        answer.status,
+        answer.body
+    );
+    let uploaded: serde_json::Value =
+        serde_json::from_str(&answer.body).context("the upload's answer")?;
+    scenario::text(&uploaded, "fileId")
 }
 
 impl Kept {
@@ -537,29 +583,34 @@ impl Kept {
             Some(&json!({"visibility": "open", "title": "Kept"})),
         )?;
         let board = scenario::text(&board, "id")?;
-        let card = scenario::write_card(&client, &w, &board)?;
-        // Text, so that it is read back as it was written.
+        // Plain UTF-8 text so it can be downloaded and compared byte for byte.
         let contents = super::hex(&super::random::<1024>()?);
-        let upload = directory.join("kept.txt");
-        super::write_private(&upload, &contents)?;
-        let answer = client.upload(&format!("{w}/containers/{board}/files"), &upload);
-        let _ = std::fs::remove_file(&upload);
-        let answer = answer?;
+        let file = upload_board_file(
+            &client,
+            &w,
+            &board,
+            directory,
+            "kept.txt",
+            contents.as_bytes(),
+        )?;
+        // Minimal valid .docx so `files.search_text` and post-restore attachment search are exercised.
+        let docx_bytes = integrity::build_minimal_docx(integrity::ATTACHMENT_TEXT);
+        let docx_file =
+            upload_board_file(&client, &w, &board, directory, "kept.docx", &docx_bytes)?;
+        let docx_search_text = integrity::file_search_text(trial, &board, &docx_file)?;
         ensure!(
-            answer.status == 201,
-            "the upload answered {}: {}",
-            answer.status,
-            answer.body
+            docx_search_text.contains(integrity::ATTACHMENT_KOREAN)
+                && docx_search_text.contains(integrity::ATTACHMENT_TOKEN),
+            "files.search_text for kept.docx did not contain expected Korean/ASCII tokens: {docx_search_text:?}"
         );
-        let uploaded: serde_json::Value =
-            serde_json::from_str(&answer.body).context("the upload's answer")?;
-        let file = scenario::text(&uploaded, "fileId")?;
+        let card = scenario::write_card_with_file(&client, &w, &board, &docx_file)?;
         client.expect(
             "PUT",
             &format!("{w}/containers/{board}/blocks/{card}/reactions/{REACTION_IN_PATH}"),
             None,
         )?;
         client.expect("PUT", &format!("{w}/favorites/{board}"), None)?;
+        integrity::seed_pipa_registers(trial, directory, &client)?;
         Ok(Self {
             password,
             file_path: format!("{w}/containers/{board}/files/{file}"),
@@ -567,11 +618,13 @@ impl Kept {
             board,
             card,
             contents,
+            docx_file,
+            docx_search_text,
         })
     }
 
-    /// Signs in anew and finds the card with its reaction, the star and the file as they
-    /// were.
+    /// Signs in anew and verifies the plain file, `files.search_text`, reaction, star,
+    /// card body search, and post-reindex `.docx` attachment search.
     fn check(&self, trial: &Trial, directory: &Path) -> Result<()> {
         let client = Client::new(&trial.base, directory)?;
         client.expect(
@@ -584,6 +637,14 @@ impl Kept {
             file.status == 200 && file.body == self.contents,
             "the file is not read back as it was written ({})",
             file.status
+        );
+        let restored_search_text =
+            integrity::file_search_text(trial, &self.board, &self.docx_file)?;
+        ensure!(
+            restored_search_text == self.docx_search_text,
+            "files.search_text for kept.docx differed after restore:\nbefore {:?}\nafter  {:?}",
+            self.docx_search_text,
+            restored_search_text
         );
         let card = client.expect(
             "GET",
@@ -600,7 +661,13 @@ impl Kept {
             favorites.to_string().contains(&self.board),
             "the board's star is gone: {favorites}"
         );
-        scenario::find_card(&client, &self.workspace, &self.card)
+        scenario::find_card(&client, &self.workspace, &self.card)?;
+        scenario::find_card_for(
+            &client,
+            &self.workspace,
+            &self.card,
+            integrity::ATTACHMENT_QUERY,
+        )
     }
 }
 

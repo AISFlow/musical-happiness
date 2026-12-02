@@ -28,9 +28,9 @@ interface OverflowSnapshot {
   offenders: string[];
 }
 
-/** Measures document horizontal overflow and names any element extending past `innerWidth`. */
-async function measureOverflow(page: Page): Promise<OverflowSnapshot> {
-  return page.evaluate(() => {
+/** Measures document horizontal overflow and names any element extending past `limitWidth`. */
+async function measureOverflow(page: Page, limitWidth: number): Promise<OverflowSnapshot> {
+  return page.evaluate((limit) => {
     const innerWidth = window.innerWidth;
     const offenders: string[] = [];
     for (const el of document.querySelectorAll('*')) {
@@ -54,9 +54,9 @@ async function measureOverflow(page: Page): Promise<OverflowSnapshot> {
         }
         parent = parent.parentElement;
       }
-      if (!clipped && rect.right > innerWidth + 1) {
+      if (!clipped && rect.right > limit + 1) {
         const id = el.getAttribute('data-testid') ?? (el.id || el.tagName.toLowerCase());
-        offenders.push(`${id}(right=${Math.round(rect.right)}>${innerWidth})`);
+        offenders.push(`${id}(right=${Math.round(rect.right)}>${limit})`);
         if (offenders.length >= 8) break;
       }
     }
@@ -66,7 +66,7 @@ async function measureOverflow(page: Page): Promise<OverflowSnapshot> {
       bodyScrollWidth: document.body.scrollWidth,
       offenders,
     };
-  });
+  }, limitWidth);
 }
 
 /** Asserts zero horizontal overflow and that each key control is visible, in-bounds, and unobstructed. */
@@ -75,15 +75,20 @@ async function assertScreenFits(
   screenName: string,
   controls: { name: string; locator: Locator }[],
 ): Promise<void> {
-  const snapshot = await measureOverflow(page);
+  const viewportWidth = page.viewportSize()?.width ?? 390;
+  const snapshot = await measureOverflow(page, viewportWidth);
+  expect(
+    snapshot.innerWidth,
+    `${screenName}: window.innerWidth (${snapshot.innerWidth}) > viewportWidth (${viewportWidth}); offenders=${snapshot.offenders.join(', ')}`,
+  ).toBeLessThanOrEqual(viewportWidth);
   expect(
     snapshot.docScrollWidth,
-    `${screenName}: documentElement.scrollWidth (${snapshot.docScrollWidth}) > innerWidth (${snapshot.innerWidth}); offenders=${snapshot.offenders.join(', ')}`,
-  ).toBeLessThanOrEqual(snapshot.innerWidth);
+    `${screenName}: documentElement.scrollWidth (${snapshot.docScrollWidth}) > viewportWidth (${viewportWidth}); offenders=${snapshot.offenders.join(', ')}`,
+  ).toBeLessThanOrEqual(viewportWidth);
   expect(
     snapshot.bodyScrollWidth,
-    `${screenName}: body.scrollWidth (${snapshot.bodyScrollWidth}) > innerWidth (${snapshot.innerWidth})`,
-  ).toBeLessThanOrEqual(snapshot.innerWidth);
+    `${screenName}: body.scrollWidth (${snapshot.bodyScrollWidth}) > viewportWidth (${viewportWidth})`,
+  ).toBeLessThanOrEqual(viewportWidth);
 
   for (const { name, locator } of controls) {
     await expect(locator, `${screenName}: ${name} visible`).toBeVisible();
@@ -96,20 +101,32 @@ async function assertScreenFits(
     expect(box.x, `${screenName}: ${name} not clipped on left`).toBeGreaterThanOrEqual(-0.5);
     expect(
       box.x + box.width,
-      `${screenName}: ${name} right (${Math.round(box.x + box.width)}) fits within 390px`,
-    ).toBeLessThanOrEqual(snapshot.innerWidth + 0.5);
+      `${screenName}: ${name} right (${Math.round(box.x + box.width)}) fits within ${viewportWidth}px`,
+    ).toBeLessThanOrEqual(viewportWidth + 0.5);
 
-    const obstructed = await locator.evaluate((el) => {
+    const obstructed = await locator.evaluate((el, limit) => {
       const rect = el.getBoundingClientRect();
-      const cx = Math.min(window.innerWidth - 1, Math.max(0, rect.left + rect.width / 2));
+      const cx = Math.min(limit - 1, Math.max(0, rect.left + rect.width / 2));
       const cy = Math.min(window.innerHeight - 1, Math.max(0, rect.top + rect.height / 2));
       const hit = document.elementFromPoint(cx, cy);
       if (!hit) return 'elementFromPoint returned null';
       if (hit === el || el.contains(hit) || hit.contains(el)) return '';
       return `covered by ${hit.tagName.toLowerCase()}[data-testid="${hit.getAttribute('data-testid') ?? ''}"]`;
-    });
+    }, viewportWidth);
     expect(obstructed, `${screenName}: ${name} not obstructed`).toBe('');
   }
+}
+
+/** Opens the mobile board view switcher sheet and navigates to the named view. */
+async function switchBoardView(page: Page, viewName: string): Promise<void> {
+  const viewsButton = page.getByTestId('view-header').locator('[data-tool="views"]');
+  await expect(viewsButton).toBeVisible();
+  await viewsButton.click();
+  const sheet = page.getByRole('dialog', { name: 'Views' });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole('menuitem', { name: viewName, exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(viewsButton).toHaveText(viewName);
 }
 
 test('Today screen fits 390x844 with zero horizontal overflow', async ({ page }) => {
@@ -128,20 +145,36 @@ test('Today screen fits 390x844 with zero horizontal overflow', async ({ page })
 test('Board screen fits 390x844 across views with zero horizontal overflow', async ({ page }) => {
   await openApp(page);
   await expect(page.getByTestId('board-page')).toBeVisible();
+  const viewsButton = page.getByTestId('view-header').locator('[data-tool="views"]');
 
   await assertScreenFits(page, 'Board (default view)', [
     { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
     { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'views-switcher', locator: viewsButton },
     { name: 'board-page', locator: page.getByTestId('board-page') },
   ]);
 
-  // Switch to the table view of Project schedule if offered in the view picker.
-  const switcher = page.getByTestId('view-picker');
-  if (await switcher.isVisible()) {
-    await assertScreenFits(page, 'Board (view-picker)', [
-      { name: 'view-picker', locator: switcher },
-    ]);
-  }
+  // Switch explicitly to the seeded board's kanban view via the mobile view switcher.
+  await switchBoardView(page, 'Status board');
+  await expect(page.getByTestId('kanban')).toBeVisible();
+  await assertScreenFits(page, 'Board (kanban view)', [
+    { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'views-switcher', locator: viewsButton },
+    { name: 'new-card', locator: page.getByTestId('new-card') },
+    { name: 'kanban', locator: page.getByTestId('kanban') },
+  ]);
+
+  // Switch explicitly to the seeded board's table view via the mobile view switcher.
+  await switchBoardView(page, 'Task table');
+  await expect(page.getByTestId('table')).toBeVisible();
+  await assertScreenFits(page, 'Board (table view)', [
+    { name: 'open-sidebar', locator: topBar(page).getByTestId('open-sidebar') },
+    { name: 'open-search', locator: topBar(page).getByTestId('open-search') },
+    { name: 'views-switcher', locator: viewsButton },
+    { name: 'new-card', locator: page.getByTestId('new-card') },
+    { name: 'table', locator: page.getByTestId('table') },
+  ]);
 });
 
 test('Wiki screen fits 390x844 with zero horizontal overflow', async ({ page }) => {
