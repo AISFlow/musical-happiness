@@ -196,7 +196,7 @@ pub(super) fn read_grid(
             (read_text_rows(&text, delimiter)?, sheets)
         }
     };
-    let grid_rows = clean_rows(raw, &mut sheet_of.warnings);
+    let grid_rows = clean_rows(raw, &mut sheet_of.warnings)?;
     grid_of(grid_rows, sheet_of)
 }
 
@@ -261,18 +261,28 @@ pub(super) fn decode_text(bytes: &[u8]) -> Result<(String, SpreadsheetEncoding),
 }
 
 /// The delimiter of a CSV text: of a comma, a semicolon and a tab, the one its first
-/// line has most of outside quotes; a comma where it has none.
+/// line with something in it has most of outside quotes (a line break in quotes is of
+/// the line); a comma where it has none.
 fn sniff_delimiter(text: &str) -> u8 {
     let mut counts = [0_usize; 3];
     let mut quoted = false;
+    let mut something = false;
     for character in text.chars() {
         match character {
-            '"' => quoted = !quoted,
-            '\n' | '\r' if !quoted => break,
+            '"' => {
+                quoted = !quoted;
+                something = true;
+            }
+            '\n' | '\r' if !quoted => {
+                if something {
+                    break;
+                }
+                counts = [0; 3];
+            }
             ',' if !quoted => counts[0] += 1,
             ';' if !quoted => counts[1] += 1,
             '\t' if !quoted => counts[2] += 1,
-            _ => {}
+            other => something |= !other.is_whitespace(),
         }
     }
     let delimiters = *b",;\t";
@@ -318,13 +328,20 @@ fn read_text_rows(text: &str, delimiter: u8) -> Result<Vec<GridRow>, AppError> {
         };
         let end = byte_of(reader.position()).min(text.len()).max(first);
         content_end = Some(end - newlines_before(&text.as_bytes()[first..end]));
-        let mut cells: Vec<String> = record.iter().map(str::to_owned).collect();
-        while cells.last().is_some_and(|cell| cell.trim().is_empty()) {
-            cells.pop();
-        }
-        if cells.is_empty() {
+        // The width up to its last field with something in it, known before a field is copied.
+        let width = (0..record.len())
+            .rev()
+            .find(|&at| record.get(at).is_some_and(|cell| !cell.trim().is_empty()))
+            .map_or(0, |last| last + 1);
+        if width == 0 {
             continue;
         }
+        if width > SPREADSHEET_MAX_COLUMNS {
+            return Err(too_large(format_args!(
+                "row {number} has more than {SPREADSHEET_MAX_COLUMNS} columns"
+            )));
+        }
+        let cells: Vec<String> = record.iter().take(width).map(str::to_owned).collect();
         check_row(&cells, number)?;
         if rows.len() > SPREADSHEET_MAX_ROWS {
             return Err(too_large(format_args!(
@@ -392,31 +409,48 @@ fn check_row(cells: &[String], number: u32) -> Result<(), AppError> {
 }
 
 /// The rows with each cell in NFC, its line breaks as `\n`, and without the control
-/// characters it had besides tabs and line breaks, which a warning counts.
-fn clean_rows(rows: Vec<GridRow>, warnings: &mut SpreadsheetWarnings) -> Vec<GridRow> {
+/// characters it had besides tabs and line breaks, which a warning counts. A row left
+/// with nothing in it goes; the others keep their numbers.
+///
+/// # Errors
+///
+/// Returns 422 `spreadsheet_too_large` for a cell that NFC makes longer than a cell may
+/// be.
+fn clean_rows(
+    rows: Vec<GridRow>,
+    warnings: &mut SpreadsheetWarnings,
+) -> Result<Vec<GridRow>, AppError> {
     let mut removed: u64 = 0;
     let mut first_row = None;
-    let cleaned = rows
-        .into_iter()
-        .map(|row| {
-            let cells = row
-                .cells
-                .iter()
-                .map(|cell| {
-                    let (text, count) = clean_cell(cell);
-                    if count > 0 {
-                        removed = removed.saturating_add(count);
-                        first_row.get_or_insert(row.number);
-                    }
-                    text
-                })
-                .collect();
-            GridRow {
+    let mut cleaned = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut cells = Vec::with_capacity(row.cells.len());
+        for (column, cell) in row.cells.iter().enumerate() {
+            let (text, count) = clean_cell(cell);
+            if count > 0 {
+                removed = removed.saturating_add(count);
+                first_row.get_or_insert(row.number);
+            }
+            if text.len() > SPREADSHEET_MAX_CELL_BYTES {
+                return Err(too_large(format_args!(
+                    "the cell of row {}, column {} holds more than \
+                     {SPREADSHEET_MAX_CELL_BYTES} bytes in NFC",
+                    row.number,
+                    column + 1
+                )));
+            }
+            cells.push(text);
+        }
+        while cells.last().is_some_and(|cell| cell.trim().is_empty()) {
+            cells.pop();
+        }
+        if !cells.is_empty() {
+            cleaned.push(GridRow {
                 number: row.number,
                 cells,
-            }
-        })
-        .collect();
+            });
+        }
+    }
     if removed > 0 {
         warnings.push(
             SpreadsheetWarningCode::ControlCharacters,
@@ -425,7 +459,7 @@ fn clean_rows(rows: Vec<GridRow>, warnings: &mut SpreadsheetWarnings) -> Vec<Gri
             format!("{removed} control characters were removed"),
         );
     }
-    cleaned
+    Ok(cleaned)
 }
 
 /// A cell's text as [`clean_rows`] makes it, and how many characters it lost.

@@ -113,92 +113,151 @@ fn plain_whole(whole: &str) -> Option<String> {
 }
 
 /// `text` as a calendar day (`YYYY-MM-DD`), if it names one: `2026-03-05`,
-/// `2026.03.05`, `2026/3/5`, `2026. 3. 5.`, or `2026년 3월 5일`, with a time after it
-/// (`2026-03-05 14:30`, `2026-03-05T14:30:00Z`) left out.
+/// `2026.03.05`, `2026/3/5`, `2026. 3. 5.`, or `2026년 3월 5일`, one separator
+/// throughout; with a time after it left out, where it is a time: after `T` in ISO 8601
+/// (`2026-03-05T14:30:00Z`), or after white space, of 24 hours or of a half day
+/// (`2026-03-05 14:30`, `2026-03-05 2:30 PM`, `2026. 3. 5. 오후 2:30`).
 #[must_use]
 pub fn parse_day(text: &str) -> Option<String> {
     let trimmed = text.trim();
-    let date_part = trimmed
-        .split_once('T')
-        .filter(|(date, _)| date.len() == 10)
-        .map_or(trimmed, |(date, _)| date);
-    let parts = day_parts(date_part)?;
-    let [year, month, day] = parts;
-    if !(1..=9999).contains(&year) {
+    let (year, rest) = take_digits(trimmed, 4, 4)?;
+    let ([month, day], rest) = if rest.starts_with(['년', ' ']) && trimmed.contains('년') {
+        korean_month_day(rest)?
+    } else {
+        separated_month_day(rest)?
+    };
+    if !(1..=9999).contains(&year) || !trailing_is_time_or_end(rest) {
         return None;
     }
     let formatted = format!("{year:04}-{month:02}-{day:02}");
     is_calendar_date(&formatted).then_some(formatted)
 }
 
-/// The year, month and day a day's text names, in one of the forms of [`parse_day`];
-/// a time after the day, past a space, is let go.
-fn day_parts(text: &str) -> Option<[u32; 3]> {
-    let korean = text.contains('년');
-    let mut numbers = [0_u32; 3];
-    let mut found = 0_usize;
-    let mut chars = text.chars().peekable();
-    while let Some(&character) = chars.peek() {
-        if character.is_ascii_digit() {
-            if found == 3 {
-                return None;
-            }
-            let mut value: u32 = 0;
-            let mut length = 0_usize;
-            while let Some(&digit) = chars.peek() {
-                let Some(digit_value) = digit.to_digit(10) else {
-                    break;
-                };
-                value = value.checked_mul(10)?.checked_add(digit_value)?;
-                length += 1;
-                chars.next();
-            }
-            let fits = if found == 0 {
-                length == 4
-            } else {
-                (1..=2).contains(&length)
-            };
-            if !fits {
-                return None;
-            }
-            numbers[found] = value;
-            found += 1;
-            continue;
-        }
-        if found == 3 {
-            // What follows the day: its own end (`.`, `일`), then a time after a space.
-            let rest: String = chars.collect();
-            return trailing_is_time_or_end(rest.trim_start_matches(['.', '일']))
-                .then_some(numbers);
-        }
-        let separator = if korean {
-            matches!(character, '년' | '월' | ' ')
-        } else {
-            matches!(character, '-' | '.' | '/' | ' ')
-        };
-        if !separator || found == 0 {
-            return None;
-        }
-        chars.next();
+/// The number the ASCII digits at the start of `text` make, `least..=most` of them, and
+/// what follows them.
+fn take_digits(text: &str, least: usize, most: usize) -> Option<(u32, &str)> {
+    let length = text.bytes().take_while(u8::is_ascii_digit).count();
+    if !(least..=most).contains(&length) {
+        return None;
     }
-    (found == 3).then_some(numbers)
+    let (digits, rest) = text.split_at(length);
+    Some((digits.parse().ok()?, rest))
 }
 
-/// Whether what follows a day's text is nothing, or a time of day after white space.
+/// The month and day after a year of `2026-03-05`, `2026/3/5`, `2026.3.5` or
+/// `2026. 3. 5.`: the same separator before each (a dot may have one space after it),
+/// and a dot after the day where the separator is one.
+fn separated_month_day(rest: &str) -> Option<([u32; 2], &str)> {
+    let separator = rest
+        .chars()
+        .next()
+        .filter(|c| matches!(c, '-' | '/' | '.'))?;
+    // A dot may be followed by one space (`2026. 3. 5.`); each separator is the first's.
+    let lead = if separator == '.' && rest[1..].starts_with(' ') {
+        ". "
+    } else {
+        &rest[..1]
+    };
+    let (month, rest) = take_digits(rest.strip_prefix(lead)?, 1, 2)?;
+    let (day, mut rest) = take_digits(rest.strip_prefix(lead)?, 1, 2)?;
+    if separator == '.' {
+        rest = rest.strip_prefix('.').unwrap_or(rest);
+    }
+    Some(([month, day], rest))
+}
+
+/// The month and day after a year of `2026년 3월 5일`, white space around each part
+/// let be, `일` left out or not.
+fn korean_month_day(rest: &str) -> Option<([u32; 2], &str)> {
+    let rest = rest.trim_start().strip_prefix('년')?.trim_start();
+    let (month, rest) = take_digits(rest, 1, 2)?;
+    let rest = rest.trim_start().strip_prefix('월')?.trim_start();
+    let (day, rest) = take_digits(rest, 1, 2)?;
+    let trimmed = rest.trim_start();
+    Some(([month, day], trimmed.strip_prefix('일').unwrap_or(rest)))
+}
+
+/// Whether what follows a day's text is nothing; after `T`, a time of ISO 8601
+/// (`14:30`, `14:30:00.5Z`, `14:30+09:00`); or after white space, a time of 24 hours
+/// (`14:30`, `9:05:30`) or of a half day (`2:30 PM`, `오후 2:30`).
 fn trailing_is_time_or_end(rest: &str) -> bool {
     if rest.trim().is_empty() {
         return true;
     }
-    if !rest.starts_with(char::is_whitespace) {
-        return false;
+    if let Some(time) = rest.strip_prefix('T') {
+        return iso_time(time);
     }
-    let time = rest.trim();
-    time.split([':', ' ', '.'])
-        .next()
-        .is_some_and(|hours| !hours.is_empty() && hours.len() <= 2)
-        && time
-            .chars()
-            .all(|character| character.is_ascii_digit() || " :.APMapm오전후".contains(character))
+    rest.starts_with(char::is_whitespace) && clock_time(rest.trim())
+}
+
+/// Whether `text` is a time of ISO 8601: `HH:MM`, seconds and their fraction if any,
+/// then `Z` or an offset if any.
+fn iso_time(text: &str) -> bool {
+    let Some((hours, minutes, rest)) = hours_and_minutes(text, 2) else {
+        return false;
+    };
+    let rest = seconds_after(rest).unwrap_or(rest);
+    let zone_ok = match rest.chars().next() {
+        None => true,
+        Some('Z' | 'z') => rest.len() == 1,
+        Some('+' | '-') => {
+            let zone = rest[1..].replace(':', "");
+            zone.len() == 4
+                && zone.bytes().all(|byte| byte.is_ascii_digit())
+                && zone[..2].parse::<u32>().is_ok_and(|hours| hours <= 23)
+                && zone[2..].parse::<u32>().is_ok_and(|minutes| minutes <= 59)
+        }
+        Some(_) => false,
+    };
+    hours <= 23 && minutes <= 59 && zone_ok
+}
+
+/// Whether `text` is a time of a clock: of 24 hours, or of a half day with `AM`/`PM`
+/// after it or `오전`/`오후` before it (any case, one space between or none).
+fn clock_time(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let (half_day, time) = if let Some(time) = lower
+        .strip_prefix("오전")
+        .or_else(|| lower.strip_prefix("오후"))
+    {
+        (true, time.trim_start())
+    } else if let Some(time) = lower
+        .strip_suffix("am")
+        .or_else(|| lower.strip_suffix("pm"))
+    {
+        (true, time.trim_end())
+    } else {
+        (false, lower.as_str())
+    };
+    let Some((hours, minutes, rest)) = hours_and_minutes(time, 1) else {
+        return false;
+    };
+    let rest = seconds_after(rest).unwrap_or(rest);
+    let hours_ok = if half_day {
+        (1..=12).contains(&hours)
+    } else {
+        hours <= 23
+    };
+    rest.is_empty() && hours_ok && minutes <= 59
+}
+
+/// The hours (`least` or two digits) and minutes (two digits) at the start of `text`,
+/// between a colon, and what follows them.
+fn hours_and_minutes(text: &str, least: usize) -> Option<(u32, u32, &str)> {
+    let (hours, rest) = take_digits(text, least, 2)?;
+    let (minutes, rest) = take_digits(rest.strip_prefix(':')?, 2, 2)?;
+    Some((hours, minutes, rest))
+}
+
+/// What follows `:SS` (up to 59) and a fraction of it, if `text` starts with them.
+fn seconds_after(text: &str) -> Option<&str> {
+    let (seconds, rest) = take_digits(text.strip_prefix(':')?, 2, 2)?;
+    if seconds > 59 {
+        return None;
+    }
+    Some(rest.strip_prefix('.').map_or(rest, |fraction| {
+        fraction.trim_start_matches(|c: char| c.is_ascii_digit())
+    }))
 }
 
 /// Whether `text` is a web address: `http://` or `https://`, something after it, and no

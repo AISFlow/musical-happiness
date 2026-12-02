@@ -159,6 +159,42 @@ describe('importSpreadsheetCards', () => {
   });
 });
 
+describe('the memory backend, as the server', () => {
+  it('previews for no board of another workspace', async () => {
+    const { backend, board, world } = await openFirstBoard();
+    const own = await backend.spreadsheets.previewSpreadsheet(world.workspace.id, csv('T\nA\n'), {
+      boardId: board.boardId,
+    });
+    expect(own.totalRows).toBe(1);
+    const other = [...world.containers.values()].find(
+      (each) => each.workspaceId !== world.workspace.id,
+    )?.workspaceId;
+    const elsewhere = other ?? 'no-such-workspace';
+    await expect(
+      backend.spreadsheets.previewSpreadsheet(elsewhere, csv('T\nA\n'), { boardId: board.boardId }),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('adds no cards to a board deleted while the file was read', async () => {
+    const { backend, board, world } = await openFirstBoard();
+    let release: (bytes: ArrayBuffer) => void = () => undefined;
+    const slow = {
+      name: 'slow.csv',
+      arrayBuffer: () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          release = resolve;
+        }),
+    } as unknown as File;
+    const importing = backend.spreadsheets.importSpreadsheetCards(board.boardId, slow);
+    await settle();
+    await backend.deleteContainer(board.boardId);
+    release(new TextEncoder().encode('Title\nOne\n').buffer);
+    await expect(importing).rejects.toMatchObject({ status: 404 });
+    const made = [...world.blocks.values()].filter((block) => block.title === 'One');
+    expect(made).toEqual([]);
+  });
+});
+
 describe('importSpreadsheetBoard', () => {
   it('makes a board of a table and a kanban by its first select, filed in the sidebar', async () => {
     const { workspace } = await openFirstBoard();

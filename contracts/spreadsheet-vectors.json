@@ -57,7 +57,20 @@
     ["2026-03", null],
     ["20260305", null],
     ["yesterday", null],
-    ["", null]
+    ["", null],
+    ["2026-03-05TBD", null],
+    ["2026-/03--05", null],
+    ["2026-03/05", null],
+    ["2026..03..05", null],
+    ["2026-03-05 99:99", null],
+    ["2026-03-05 14:30 later", null],
+    ["2026-03-05T25:00", null],
+    ["2026-03-05 2:30 PM", "2026-03-05"],
+    ["2026. 3. 5. 오후 2:30", "2026-03-05"],
+    ["2026-03-05T14:30:00.250+09:00", "2026-03-05"],
+    ["2026-03-05 09:05:30", "2026-03-05"],
+    ["2026년3월5일", "2026-03-05"],
+    ["2026 년 3 월 5", "2026-03-05"]
   ],
   "url": [
     ["https://example.com", true],
@@ -65,7 +78,9 @@
     ["http://", false],
     ["example.com", false],
     ["https://a b", false],
-    ["ftp://example.com", false]
+    ["ftp://example.com", false],
+    ["https://a\u0085b", false],
+    ["https://a\ufeffb", true]
   ],
   "email": [
     ["someone@example.com", true],
@@ -136,6 +151,11 @@
       "title": 1
     },
     { "headers": ["A", "B"], "columns": [["1", "2"], ["3", "4"]], "title": 0 },
-    { "headers": ["A", "B"], "columns": [[], []], "title": 0 }
+    { "headers": ["A", "B"], "columns": [[], []], "title": 0 },
+    {
+      "headers": ["Status", "Description"],
+      "columns": [["Open", "Closed"], ["Fix login", "Review copy"]],
+      "title": 1
+    }
   ]
 }

@@ -59,6 +59,36 @@ fn rows_are_numbered_as_a_spreadsheet_numbers_them() {
 }
 
 #[test]
+fn a_blank_line_first_is_passed_for_the_delimiter_and_a_row_cleaned_empty_goes() {
+    let grid = read_grid("lead.csv", b"\r\n  \r\nTitle;Note\r\nA;B\r\n", None).expect("read");
+    assert_eq!(grid.headers, ["Title", "Note"]);
+    assert_eq!(grid.rows[0].cell(1), "B");
+    assert_eq!(grid.rows[0].number, 4);
+
+    // A first row of control characters alone is no header: it goes, with a warning.
+    let grid = read_grid("bell.csv", b"\x07\nTitle\nTask\n", None).expect("read");
+    assert_eq!(grid.headers, ["Title"]);
+    let numbers: Vec<u32> = grid.rows.iter().map(|row| row.number).collect();
+    assert_eq!(numbers, [3]);
+    assert!(
+        grid.warnings
+            .into_list()
+            .iter()
+            .any(|warning| warning.code == SpreadsheetWarningCode::ControlCharacters)
+    );
+}
+
+#[test]
+fn a_cell_that_nfc_makes_too_long_is_refused() {
+    // U+0344 is two bytes, and NFC makes it U+0308 U+0301: four.
+    let cell = "\u{344}".repeat(20_000);
+    let text = format!("Title\n{cell}\n");
+    assert!(cell.len() <= fvoci_model::SPREADSHEET_MAX_CELL_BYTES);
+    let refused = read_grid("nfc.csv", text.as_bytes(), None).expect_err("too long in NFC");
+    assert_eq!(reason_of(&refused), Some(Reason::SpreadsheetTooLarge));
+}
+
+#[test]
 fn headers_are_named_and_control_characters_go() {
     let text = "Name,,name,Name\na\u{0}b,c\u{7}\u{1b},,d\n";
     let grid = read_grid("h.csv", text.as_bytes(), None).expect("read");
@@ -123,6 +153,30 @@ fn the_preview_infers_and_samples() {
     assert_eq!(preview.inferred_columns[2].options, ["Todo"]);
     assert_eq!(preview.sample_rows.len(), 2);
     assert_eq!(preview.total_rows, 2);
+}
+
+#[test]
+fn a_column_with_nothing_in_any_row_is_skipped() {
+    let grid = read_grid("u.csv", b"Task,Unused\nWrite,\nRead,\n", None).expect("read");
+    let preview = preview_of(grid, "u.csv".to_owned());
+    let targets: Vec<ColumnTarget> = preview
+        .inferred_columns
+        .iter()
+        .map(|column| column.target)
+        .collect();
+    assert_eq!(targets, [ColumnTarget::Title, ColumnTarget::Skip]);
+
+    // A value past the rows sampled keeps the column.
+    let text = format!(
+        "Task,Late\n{}last,here\n",
+        "t,\n".repeat(fvoci_model::SPREADSHEET_INFERENCE_ROWS + 1)
+    );
+    let grid = read_grid("l.csv", text.as_bytes(), None).expect("read");
+    let preview = preview_of(grid, "l.csv".to_owned());
+    assert_eq!(
+        preview.inferred_columns[1].target,
+        ColumnTarget::NewProperty
+    );
 }
 
 #[test]

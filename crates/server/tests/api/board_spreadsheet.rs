@@ -418,6 +418,20 @@ async fn rows_are_added_to_a_board_with_the_options_and_properties_they_name() {
         json!("2")
     );
     assert!(cards[1].has_body && !cards[2].has_body);
+
+    // Rows that make no cards change nothing: not the properties they name either.
+    let blank = "Title,Stage,Notes\n,,keep\n";
+    let options = json!({"columns": [
+        {"column": 0, "target": "title"},
+        {"column": 1, "target": "newProperty", "propertyType": "select"},
+        {"column": 2, "target": "skip"},
+    ]});
+    let none = import_cards(&ts.client, &board.id, "b.csv", blank.into(), Some(options)).await;
+    none.check_created();
+    let none: SpreadsheetCardsImported = none.json();
+    assert_eq!((none.imported_count, none.skipped_empty_rows), (0, 1));
+    assert_eq!(none.added_property_ids, Vec::<String>::new());
+    assert_eq!(none.board.card_properties, added.board.card_properties);
     ts.teardown().await;
 }
 

@@ -6,6 +6,7 @@
  * `/columns/N`, options matched without case and added at most 100 a
  * property, values of each type or dropped with a warning.
  */
+import { markdownToBlocks } from '../../editor/markdown.ts';
 import type { DocNode } from '../../editor/schema.ts';
 import type {
   PropertyColor,
@@ -30,6 +31,8 @@ import {
   parseDay,
   parseNumber,
   splitChoices,
+  trimWhite,
+  hasWhite,
 } from './spreadsheet-cells.ts';
 import { warn, type Grid } from './spreadsheet-read.ts';
 
@@ -38,6 +41,8 @@ const PREVIEW_ROWS = 10;
 const MAX_NEW_OPTIONS = 100;
 const MAX_HEADER_CHARS = 200;
 const TITLE_MAX_CHARS = 255;
+const MAX_CHOICES_PER_CELL = 20;
+const MAX_OPTION_LABEL_CHARS = 200;
 const OPTION_COLORS: PropertyColor[] = [
   'blue',
   'green',
@@ -53,12 +58,16 @@ const OPTION_COLORS: PropertyColor[] = [
 export function inferColumns(grid: Grid): InferredColumn[] {
   const sampled = grid.rows.slice(0, INFERENCE_ROWS);
   const values = grid.headers.map((_, index) =>
-    sampled.map((row) => (row.cells[index] ?? '').trim()).filter((value) => value !== ''),
+    sampled.map((row) => trimWhite(row.cells[index] ?? '')).filter((value) => value !== ''),
   );
   const title = chooseTitleColumn(grid.headers, values);
   return grid.headers.map((header, index) => {
     if (index === title)
       return { index, header, target: 'title', propertyType: 'text', options: [] };
+    // Nothing in any row read, past the rows sampled too: no property is made of it.
+    const empty = (values[index] ?? []).length === 0;
+    if (empty && grid.rows.every((row) => trimWhite(row.cells[index] ?? '') === ''))
+      return { index, header, target: 'skip', propertyType: 'text', options: [] };
     const kind = inferColumn(header, values[index] ?? []);
     return {
       index,
@@ -153,7 +162,7 @@ export function layoutOf(
         const propertyType = mapping.propertyType ?? 'text';
         if (!isImportableType(propertyType))
           refuseAt(index, 'a property of that type takes no values from a spreadsheet');
-        const name = mapping.name?.trim() || header || '';
+        const name = trimWhite(mapping.name ?? '') || header || '';
         layout.properties.push({
           column: mapping.column,
           name: Array.from(name).slice(0, MAX_HEADER_CHARS).join(''),
@@ -179,18 +188,63 @@ export interface CardsPlan {
   readonly warnings: SpreadsheetWarning[];
 }
 
-const optionKey = (label: string): string => label.normalize('NFC').trim().toLowerCase();
+/**
+ * A label as an option is made of it: in NFC, cut to 200 characters, without
+ * white space around it after the cut too, so that a label made of a label is
+ * itself.
+ */
+const optionLabel = (label: string): string =>
+  trimWhite(
+    Array.from(trimWhite(label).normalize('NFC')).slice(0, MAX_OPTION_LABEL_CHARS).join(''),
+  );
+const optionKey = (label: string): string => optionLabel(label).toLowerCase();
 
+/** The labels a cell names of a property of choices, as many as a cell keeps. */
+function labelsOf(type: PropertyType, cell: string): string[] {
+  if (type === 'select') return cell === '' ? [] : [optionLabel(cell)];
+  if (type !== 'multiSelect') return [];
+  return splitChoices(cell).slice(0, MAX_CHOICES_PER_CELL).map(optionLabel);
+}
+
+/**
+ * Warns of a cell of choices the import does not take whole: one with more
+ * choices than a cell keeps, the rest left out, and one with a choice longer
+ * than an option's label, cut.
+ */
+function choiceWarnings(
+  type: PropertyType,
+  cell: string,
+  [row, column]: [number, number],
+  warnings: SpreadsheetWarning[],
+): void {
+  if (type !== 'select' && type !== 'multiSelect') return;
+  const choices = type === 'select' ? [cell] : splitChoices(cell);
+  const past = choices.length - MAX_CHOICES_PER_CELL;
+  if (past > 0)
+    warn(
+      warnings,
+      'valueDropped',
+      `${past} choices past the first ${MAX_CHOICES_PER_CELL} were left out`,
+      row,
+      column,
+    );
+  const long = choices
+    .slice(0, MAX_CHOICES_PER_CELL)
+    .some((choice) => Array.from(choice.normalize('NFC')).length > MAX_OPTION_LABEL_CHARS);
+  if (long)
+    warn(
+      warnings,
+      'valueCut',
+      `a choice was cut to ${MAX_OPTION_LABEL_CHARS} characters`,
+      row,
+      column,
+    );
+}
+
+/** The body a row's Markdown makes, read as the server reads it; none for none. */
 function bodyOf(markdown: string): DocNode | null {
-  const lines = markdown.split('\n');
-  return {
-    type: 'doc',
-    content: lines.map((line) =>
-      line.trim() === ''
-        ? { type: 'paragraph' }
-        : { type: 'paragraph', content: [{ type: 'text', text: line }] },
-    ),
-  };
+  const { content } = markdownToBlocks(markdown);
+  return content.length === 0 ? null : { type: 'doc', content };
 }
 
 function valueOf(property: PropertyTemplate, cell: string, keys: Map<string, string>): unknown {
@@ -206,13 +260,13 @@ function valueOf(property: PropertyTemplate, cell: string, keys: Map<string, str
       return checked === undefined ? undefined : String(checked);
     }
     case 'url':
-      return /\s/u.test(cell.trim()) || !/[\p{L}\p{N}]/u.test(cell) ? undefined : cell.trim();
+      return hasWhite(trimWhite(cell)) || !/[\p{L}\p{N}]/u.test(cell) ? undefined : trimWhite(cell);
     case 'email':
-      return isEmailAddress(cell) ? cell.trim() : undefined;
+      return isEmailAddress(cell) ? trimWhite(cell) : undefined;
     case 'select':
       return keys.get(optionKey(cell)) ?? null;
     case 'multiSelect': {
-      const ids = splitChoices(cell).map((label) => keys.get(optionKey(label)) ?? null);
+      const ids = labelsOf('multiSelect', cell).map((label) => keys.get(optionKey(label)) ?? null);
       return ids.includes(null) ? null : ids.length === 0 ? undefined : [...new Set(ids)];
     }
     default:
@@ -237,12 +291,8 @@ function optionKeysOf(
     if (!newId || (property.type !== 'select' && property.type !== 'multiSelect')) return;
     let added = 0;
     for (const cells of rows) {
-      const labels =
-        property.type === 'select'
-          ? [cells[at] ?? ''].filter(Boolean)
-          : splitChoices(cells[at] ?? '');
-      for (const label of labels) {
-        if (keys.has(optionKey(label)) || added === MAX_NEW_OPTIONS) continue;
+      for (const label of labelsOf(property.type, cells[at] ?? '')) {
+        if (label === '' || keys.has(optionKey(label)) || added === MAX_NEW_OPTIONS) continue;
         const option: PropertyOption = {
           id: newId(),
           label,
@@ -290,7 +340,7 @@ export function planCards(
   let skippedEmptyRows = grid.skippedEmptyRows;
   const rows = grid.rows.flatMap((row) => {
     const cell = (at: number | undefined): string =>
-      at === undefined ? '' : (row.cells[at] ?? '').trim();
+      at === undefined ? '' : trimWhite(row.cells[at] ?? '');
     const cells = columns.map(({ column }) => cell(column));
     if (
       cell(layout.title) === '' &&
@@ -308,7 +358,7 @@ export function planCards(
     addOptions ? newId : undefined,
   );
   const cards = rows.map(({ row, cells }) => {
-    let title = (layout.title === undefined ? '' : (row.cells[layout.title] ?? '')).trim();
+    let title = trimWhite(layout.title === undefined ? '' : (row.cells[layout.title] ?? ''));
     if (Array.from(title).length > TITLE_MAX_CHARS) {
       title = Array.from(title).slice(0, TITLE_MAX_CHARS).join('');
       warn(
@@ -335,9 +385,10 @@ export function planCards(
         );
         return;
       }
+      choiceWarnings(property.type, text, [row.number, column], warnings);
       properties[property.id] = value;
     });
-    const markdown = layout.body === undefined ? '' : (row.cells[layout.body] ?? '').trim();
+    const markdown = layout.body === undefined ? '' : trimWhite(row.cells[layout.body] ?? '');
     return { title, body: markdown === '' ? null : bodyOf(markdown), properties };
   });
   return { cardProperties, addedPropertyIds, cards, skippedEmptyRows, warnings };

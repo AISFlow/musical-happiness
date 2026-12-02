@@ -25,7 +25,9 @@ import {
   tellContainer,
   type MemoryContainerContext,
 } from './container-ops.ts';
+import { fail } from './refuse.ts';
 import { checkWorkspace } from './spaces.ts';
+import { trimWhite } from './spreadsheet-cells.ts';
 import { layoutOf, planCards, previewOf, type CardsPlan } from './spreadsheet-plan.ts';
 import { fileStem, readGrid } from './spreadsheet-read.ts';
 import { mayManageCards } from './trash.ts';
@@ -58,14 +60,14 @@ export class MemorySpreadsheetImports implements SpreadsheetImports {
     request: { readonly sheet?: string; readonly boardId?: string } = {},
   ): Promise<SpreadsheetPreview> {
     await this.#gate();
-    if (request.boardId)
-      mayManageCards(
-        this.#ctx.world,
-        this.#ctx.userId,
-        request.boardId,
-        'access denied to import cards',
-      );
-    else checkWorkspace(this.#ctx.world, this.#ctx.userId, workspaceId);
+    const { world, userId } = this.#ctx;
+    checkWorkspace(world, userId, workspaceId);
+    if (request.boardId) {
+      // A board of another workspace is not there under this one, as on the server.
+      if (world.containers.get(request.boardId)?.workspaceId !== workspaceId)
+        fail(404, 'no such board');
+      mayManageCards(world, userId, request.boardId, 'access denied to import cards');
+    }
     const grid = await readGrid(file.name, await bytesOf(file), request.sheet);
     return previewOf(grid, file.name);
   }
@@ -86,7 +88,7 @@ export class MemorySpreadsheetImports implements SpreadsheetImports {
       () => world.newId(),
       true,
     );
-    const title = options.boardTitle?.trim() || fileStem(file.name) || grid.selectedSheet;
+    const title = trimWhite(options.boardTitle ?? '') || fileStem(file.name) || grid.selectedSheet;
     const shown = plan.cardProperties.map((property) => property.id);
     const korean = readsKorean(this.#ctx);
     const table = createBoardView().fields;
@@ -125,8 +127,11 @@ export class MemorySpreadsheetImports implements SpreadsheetImports {
     await this.#gate();
     const { world, userId } = this.#ctx;
     mayManageCards(world, userId, boardId, 'access denied to import cards');
-    const board = containerInWorld(world, boardId, 'board');
     const grid = await readGrid(file.name, await bytesOf(file), options.sheet);
+    // The board as it is once the file is read: one deleted, or taken from the caller,
+    // meanwhile gets no cards.
+    mayManageCards(world, userId, boardId, 'access denied to import cards');
+    const board = containerInWorld(world, boardId, 'board');
     const plan = planCards(
       grid,
       layoutOf(grid, options.columns, board.cardProperties),
@@ -134,14 +139,18 @@ export class MemorySpreadsheetImports implements SpreadsheetImports {
       () => world.newId(),
       true,
     );
-    const changed = JSON.stringify(plan.cardProperties) !== JSON.stringify(board.cardProperties);
+    // Rows that make no cards change nothing: not the properties they name either.
+    const none = plan.cards.length === 0;
+    const changed =
+      !none && JSON.stringify(plan.cardProperties) !== JSON.stringify(board.cardProperties);
     if (changed) {
       board.cardProperties = plan.cardProperties;
       board.updatedAt = world.now();
       tellContainer(world, board);
     }
     const made = this.#addCards(board, plan);
-    return { ...this.#answer(boardId, plan, made), addedPropertyIds: plan.addedPropertyIds };
+    const addedPropertyIds = none ? [] : plan.addedPropertyIds;
+    return { ...this.#answer(boardId, plan, made), addedPropertyIds };
   }
 
   #addCards(board: Container, plan: CardsPlan): StoredBlock[] {

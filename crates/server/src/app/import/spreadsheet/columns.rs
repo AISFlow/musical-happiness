@@ -43,6 +43,21 @@ pub(super) fn infer_columns(grid: &Grid) -> Vec<InferredColumn> {
                     options: Vec::new(),
                 };
             }
+            // Nothing in any row read, past the rows sampled too: no property is made of it.
+            if values.is_empty()
+                && grid
+                    .rows
+                    .iter()
+                    .all(|row| row.cell(index).trim().is_empty())
+            {
+                return InferredColumn {
+                    index: column,
+                    header: header.clone(),
+                    target: ColumnTarget::Skip,
+                    property_type: PropertyType::Text,
+                    options: Vec::new(),
+                };
+            }
             let kind = infer_column(header, values);
             InferredColumn {
                 index: column,

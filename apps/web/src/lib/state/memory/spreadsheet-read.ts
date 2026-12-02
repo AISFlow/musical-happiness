@@ -12,6 +12,7 @@ import type {
 } from '../spreadsheet-import-types.ts';
 
 import { fail } from './refuse.ts';
+import { trimWhite } from './spreadsheet-cells.ts';
 import { readWorkbook, WorkbookRefusal } from './spreadsheet-xlsx.ts';
 
 export const SPREADSHEET_BOUNDS = {
@@ -21,6 +22,7 @@ export const SPREADSHEET_BOUNDS = {
   columns: 64,
   rows: 5_000,
   cellBytes: 64 * 1024,
+  textBytes: 32 * 1024 * 1024,
 } as const;
 const MAX_HEADER_CHARS = 200;
 const MAX_WARNINGS = 100;
@@ -72,7 +74,7 @@ export function fileStem(fileName: string): string {
     const code = character.charCodeAt(0);
     return code >= 0x20 && (code < 0x7f || code > 0x9f);
   });
-  return kept.join('').trim();
+  return trimWhite(kept.join(''));
 }
 
 export function columnLetters(index: number): string {
@@ -122,12 +124,16 @@ function sniffDelimiter(text: string): string {
     [';', 0],
     ['\t', 0],
   ]);
-  let quoted = false;
+  let [quoted, something] = [false, false];
   for (const character of text) {
-    if (character === '"') quoted = !quoted;
-    else if (!quoted && (character === '\n' || character === '\r')) break;
-    else if (!quoted && counts.has(character))
+    if (character === '"') [quoted, something] = [!quoted, true];
+    else if (!quoted && (character === '\n' || character === '\r')) {
+      // A line with nothing in it is passed over: the first with something says.
+      if (something) break;
+      for (const key of counts.keys()) counts.set(key, 0);
+    } else if (!quoted && counts.has(character))
       counts.set(character, (counts.get(character) ?? 0) + 1);
+    else if (trimWhite(character) !== '') something = true;
   }
   const most = Math.max(...counts.values());
   if (most === 0) return ',';
@@ -200,7 +206,7 @@ function readTextRows(text: string, delimiter: string): GridRow[] {
     }
     number += startLine - nextLine + 1;
     nextLine = line;
-    while (cells.length > 0 && (cells.at(-1) ?? '').trim() === '') cells.pop();
+    while (cells.length > 0 && trimWhite(cells.at(-1) ?? '') === '') cells.pop();
     if (cells.length === 0) continue;
     checkRow(cells, number);
     if (rows.length > SPREADSHEET_BOUNDS.rows) {
@@ -306,6 +312,8 @@ async function readSource(
         refuse('spreadsheet_sheet_missing', `the workbook has no sheet named "${sheet ?? ''}"`);
       if (error.why === 'tooLarge')
         refuse('spreadsheet_too_large', 'the workbook is larger than an import reads');
+      if (error.why === 'notWorkbook')
+        refuse('spreadsheet_unsupported', 'the file is no .xlsx workbook');
       return refuse('spreadsheet_unreadable', 'the workbook is corrupt');
     }
     if (workbook.formulas > 0) {
@@ -355,14 +363,23 @@ export async function readGrid(
   const warnings: SpreadsheetWarning[] = [];
   const source = await readSource(fileName, bytes, sheet, warnings);
   let [removed, firstRow] = [0, undefined as number | undefined];
-  const rows = source.rows.map((row) => ({
-    number: row.number,
-    cells: row.cells.map((cell) => {
+  const encoder = new TextEncoder();
+  const rows: GridRow[] = [];
+  for (const row of source.rows) {
+    const cells = row.cells.map((cell, column) => {
       const [text, count] = cleanCell(cell);
       if (count > 0) [removed, firstRow] = [removed + count, firstRow ?? row.number];
+      if (encoder.encode(text).byteLength > SPREADSHEET_BOUNDS.cellBytes)
+        refuse(
+          'spreadsheet_too_large',
+          `the cell of row ${row.number}, column ${column + 1} holds more than 64 KiB in NFC`,
+        );
       return text;
-    }),
-  }));
+    });
+    // A row cleaning leaves with nothing in it goes; the others keep their numbers.
+    while (cells.length > 0 && trimWhite(cells.at(-1) ?? '') === '') cells.pop();
+    if (cells.length > 0) rows.push({ number: row.number, cells });
+  }
   if (removed > 0)
     warn(warnings, 'controlCharacters', `${removed} control characters were removed`, firstRow);
   const header = rows.shift();

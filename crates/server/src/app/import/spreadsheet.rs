@@ -190,20 +190,7 @@ impl App {
             map_rows(grid, &options.columns, Destination::Board(&properties))
         })
         .await?;
-        let adds_properties = mapped
-            .cards
-            .columns
-            .iter()
-            .any(|column| matches!(column, ImportColumn::New { .. }));
-        let may_change_properties = on.grant().allows(ContainerPermission::ManageProperties);
-        if adds_properties && !may_change_properties {
-            return Err(on.refusal(IMPORT_PROPERTIES_DENIED));
-        }
-        let new_options = if may_change_properties {
-            NewOptions::Added
-        } else {
-            NewOptions::Refused
-        };
+        new_options_for(on, &mapped.cards.columns)?;
         let MappedRows {
             cards,
             skipped_empty_rows,
@@ -211,6 +198,11 @@ impl App {
         } = mapped;
         let appended = {
             let _structure = self.collab().changing_structure(self, &board.id).await;
+            // What the caller may do now, read again just before the write: a grant taken
+            // away while the sheet was read adds no cards, properties or options.
+            let now = self.reach(on.user_id(), &board.id).await?;
+            require_spreadsheet_board(&now)?;
+            let new_options = new_options_for(&now, &cards.columns)?;
             self.store()
                 .append_spreadsheet_cards(&board.id, cards, new_options, on.user_id())
                 .await?
@@ -236,6 +228,27 @@ impl App {
             warnings: warnings.into_list(),
         })
     }
+}
+
+/// Whether the rows give the board's properties of choices the options they lack: so for
+/// one who may change its properties (`on`'s grant), not for another.
+///
+/// # Errors
+///
+/// Returns 403 where `columns` add a property, for one who may not change them.
+fn new_options_for(on: &Reached, columns: &[ImportColumn]) -> Result<NewOptions, AppError> {
+    let may_change_properties = on.grant().allows(ContainerPermission::ManageProperties);
+    let adds_properties = columns
+        .iter()
+        .any(|column| matches!(column, ImportColumn::New { .. }));
+    if adds_properties && !may_change_properties {
+        return Err(on.refusal(IMPORT_PROPERTIES_DENIED));
+    }
+    Ok(if may_change_properties {
+        NewOptions::Added
+    } else {
+        NewOptions::Refused
+    })
 }
 
 /// What the client is told of rows that make no cards on the board as it is held.

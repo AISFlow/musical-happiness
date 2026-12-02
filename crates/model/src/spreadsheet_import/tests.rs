@@ -197,6 +197,76 @@ fn long_values_are_cut_to_fit_a_card() {
 }
 
 #[test]
+fn a_typed_value_too_long_goes_whole_and_is_never_cut() {
+    let address = format!("{}@example.com", "a".repeat(65_000));
+    assert!(is_email_address(&address));
+    let cards = SpreadsheetCards {
+        columns: vec![new_column(1, "Mail", PropertyType::Email)],
+        rows: vec![row(2, "t", &[&address])],
+    };
+    let plan = plan_cards("board", &[], cards, NewOptions::Added).expect("the row makes a card");
+    assert!(values_of(&plan.cards[0]).is_empty());
+    let codes: Vec<_> = plan
+        .warnings
+        .into_list()
+        .into_iter()
+        .map(|w| w.code)
+        .collect();
+    assert_eq!(codes, [SpreadsheetWarningCode::ValueDropped]);
+}
+
+#[test]
+fn choices_past_a_cell_s_limit_and_labels_past_an_option_s_are_told() {
+    let many: Vec<String> = (1..=22).map(|at| format!("c{at}")).collect();
+    let long_a = format!("{} B", "A".repeat(199));
+    let (same_x, same_y) = (
+        format!("{}X", "Q".repeat(200)),
+        format!("{}Y", "Q".repeat(200)),
+    );
+    let cards = SpreadsheetCards {
+        columns: vec![
+            new_column(1, "Tags", PropertyType::MultiSelect),
+            new_column(2, "Kind", PropertyType::Select),
+        ],
+        rows: vec![
+            row(2, "many", &[&many.join(","), &long_a]),
+            row(3, "x", &["c1", &same_x]),
+            row(4, "y", &["c2", &same_y]),
+        ],
+    };
+    let plan = plan_cards("board", &[], cards, NewOptions::Added).expect("the rows make cards");
+    let [tags, kind] = [&plan.card_properties[0], &plan.card_properties[1]];
+    let first = values_of(&plan.cards[0]);
+    assert_eq!(
+        first.get(&tags.id).and_then(Value::as_array).map(Vec::len),
+        Some(SPREADSHEET_MAX_CHOICES_PER_CELL)
+    );
+    // The label cut at 200 ends in a space: the option and the value meet all the same.
+    assert_eq!(kind.options[0].label, "A".repeat(199));
+    assert_eq!(first.get(&kind.id), Some(&json!(kind.options[0].id)));
+    // Two values alike up to the cut are one option, and each says it was cut.
+    assert_eq!(
+        values_of(&plan.cards[1]).get(&kind.id),
+        values_of(&plan.cards[2]).get(&kind.id)
+    );
+    let told: Vec<_> = plan
+        .warnings
+        .into_list()
+        .into_iter()
+        .map(|w| (w.row, w.code))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (Some(2), SpreadsheetWarningCode::ValueDropped),
+            (Some(2), SpreadsheetWarningCode::ValueCut),
+            (Some(3), SpreadsheetWarningCode::ValueCut),
+            (Some(4), SpreadsheetWarningCode::ValueCut),
+        ]
+    );
+}
+
+#[test]
 fn warnings_past_the_limit_are_counted() {
     let mut warnings = SpreadsheetWarnings::new();
     for _ in 0..SPREADSHEET_MAX_WARNINGS + 3 {

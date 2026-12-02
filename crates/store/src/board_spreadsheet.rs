@@ -61,6 +61,17 @@ impl Store {
                 Ok(plan) => plan,
                 Err(refused) => return Ok(Err(refused)),
             };
+            if plan.cards.is_empty() {
+                // Rows that make no cards change nothing: not the properties they name either.
+                return Ok(Ok(SpreadsheetAppend {
+                    board,
+                    properties_changed: false,
+                    added_property_ids: Vec::new(),
+                    cards: Vec::new(),
+                    renumbered: Vec::new(),
+                    warnings: plan.warnings,
+                }));
+            }
             let properties_changed = plan.card_properties != board.card_properties;
             if properties_changed {
                 board.card_properties = plan.card_properties;

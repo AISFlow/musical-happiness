@@ -14,6 +14,8 @@ use super::{CellContext, DateSystem, MAX_SERIAL_DAY, NumberKind, ReadWorkbookErr
 
 /// The most letters of a cell's column (`XFD` is the last column of a sheet).
 const MAX_COLUMN_LETTERS: usize = 3;
+/// The bytes of an escape of a character in a cell's text as OOXML writes it (`_x0041_`).
+const ESCAPE_BYTES: usize = 7;
 
 /// What a sheet's rows came to.
 #[derive(Debug, Default)]
@@ -222,13 +224,13 @@ impl<'a> SheetHandler<'a> {
                 _ => "FALSE".to_owned(),
             },
             CellType::Number => {
+                let raw = raw.trim();
                 let kind = self
                     .context
                     .formats
                     .get(cell.style)
-                    .copied()
-                    .unwrap_or(NumberKind::Number);
-                number_text(raw.trim(), kind, self.context.days)
+                    .map_or(NumberKind::Number, |format| format.kind_for(raw));
+                number_text(raw, kind, self.context.days)
             }
         })
     }
@@ -292,7 +294,10 @@ impl StructuredXmlHandler for SheetHandler<'_> {
             return Ok(());
         };
         cell.text.push_str(text);
-        if cell.text.len() > SPREADSHEET_MAX_CELL_BYTES {
+        // The text as written: an escape (`_xHHHH_`, seven bytes) stands for a character
+        // of one byte or more, so a cell whose text fits is no more than seven times as
+        // long here. `close_cell` bounds the text it stands for.
+        if cell.text.len() > SPREADSHEET_MAX_CELL_BYTES.saturating_mul(ESCAPE_BYTES) {
             let reference = cell.reference.clone();
             return Err(self.fail(ReadWorkbookError::CellTooLarge(reference)));
         }

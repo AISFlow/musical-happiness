@@ -2,8 +2,9 @@
  * A spreadsheet read into a board in the in-memory world (Chromium and
  * WebKit): a CSV's rows added to the open board from its "…", taken back
  * whole by one ⌘Z (Ctrl+Z); a workbook's second sheet made a new board,
- * opened at its table, at 390px with nothing wider than the screen; a CSV
- * in CP949 read as Korean.
+ * opened at its table, at 390px with nothing wider than the screen; a sheet
+ * that cannot be read leaving the one read before; a CSV in CP949 read as
+ * Korean.
  */
 import { expect, test, type Page } from '@playwright/test';
 
@@ -198,6 +199,42 @@ test('what the import left out is told before the dialog closes, and the new boa
   await expect
     .poll(async () => (await cardTitles(page, 'Estimates')).sort())
     .toEqual(['Build', 'Draw']);
+});
+
+test('a sheet that cannot be read leaves the one read before, and its picker', async ({ page }) => {
+  await openApp(page);
+  const inline = (reference: string, text: string): string =>
+    cell(reference, 0, 'inlineStr', 0, `<is><t>${text}</t></is>`);
+  // 65 columns are one past what a sheet may have.
+  const wide = Array.from({ length: 65 }, (_, at) =>
+    inline(`${at < 26 ? '' : 'A'}${String.fromCharCode(65 + (at % 26))}1`, `c${at}`),
+  ).join('');
+  const file = workbook({
+    sheets: [
+      {
+        name: 'Tasks',
+        xml: `<sheetData><row r="1">${inline('A1', 'Title')}</row><row r="2">${inline('A2', 'Kept')}</row></sheetData>`,
+      },
+      { name: 'Wide', xml: `<sheetData><row r="1">${wide}</row></sheetData>` },
+    ],
+  });
+  await openImport(page);
+  const dialog = page.getByTestId('import-spreadsheet-dialog');
+  await dialog.getByText('Create a new board', { exact: true }).click();
+  await dialog.getByTestId('import-spreadsheet-file').setInputFiles({
+    name: 'Two sheets.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: file,
+  });
+  await expect(dialog.getByTestId('import-spreadsheet-total')).toHaveText('Rows to import: 1');
+  const sheet = dialog.getByTestId('import-spreadsheet-sheet');
+  await sheet.selectOption('Wide');
+  await expect(dialog.getByTestId('import-spreadsheet-error')).toBeVisible();
+  await expect(sheet).toHaveValue('Tasks');
+  await expect(dialog.getByTestId('import-spreadsheet-total')).toHaveText('Rows to import: 1');
+  await dialog.getByTestId('import-spreadsheet-submit').click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => cardTitles(page, 'Two sheets')).toEqual(['Kept']);
 });
 
 test('a CSV saved by Excel in Korean (CP949) is read as Korean', async ({ page }) => {

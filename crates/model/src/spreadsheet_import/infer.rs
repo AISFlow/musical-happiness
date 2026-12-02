@@ -62,8 +62,10 @@ pub fn choose_title_column(headers: &[String], columns: &[Vec<&str>]) -> Option<
     {
         return Some(named);
     }
-    let texts = columns.iter().position(|values| {
-        !values.is_empty() && infer_column("", values).property_type == PropertyType::Text
+    // Inferred under its own header, as the column will be: one that names a select is none.
+    let texts = columns.iter().enumerate().position(|(at, values)| {
+        let header = headers.get(at).map_or("", String::as_str);
+        !values.is_empty() && infer_column(header, values).property_type == PropertyType::Text
     });
     texts
         .or_else(|| columns.iter().position(|values| !values.is_empty()))

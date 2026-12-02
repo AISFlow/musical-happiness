@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::io::Cursor;
 
+use format::NumberFormat;
 use fvoci_model::{
     SPREADSHEET_MAX_CELL_BYTES, SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS,
     SPREADSHEET_MAX_SHEETS, SPREADSHEET_MAX_TEXT_BYTES, SPREADSHEET_MAX_UNPACKED_BYTES,
@@ -233,7 +234,14 @@ fn select_sheet(
             return Ok((entry.name.clone(), read));
         }
     }
-    Ok((first.name.clone(), ReadSheet::default()))
+    // No visible sheet has cells: the first is read, hidden as it may be (one visible
+    // was read above, and has none).
+    let read = if first.hidden {
+        package.sheet(&first.part, context)?
+    } else {
+        ReadSheet::default()
+    };
+    Ok((first.name.clone(), read))
 }
 
 /// The archive of a workbook and what is left of its budget of unpacked bytes.
@@ -303,17 +311,17 @@ impl Package<'_, '_> {
         Ok(handler.strings)
     }
 
-    fn cell_formats(&mut self, part: &str) -> Result<Vec<NumberKind>, ReadWorkbookError> {
+    fn cell_formats(&mut self, part: &str) -> Result<Vec<NumberFormat>, ReadWorkbookError> {
         let mut handler = StylesHandler::default();
         self.parse(part, &mut handler)?;
         Ok(handler
             .cell_formats
             .iter()
             .map(|id| {
-                handler
-                    .custom
-                    .get(id)
-                    .map_or_else(|| builtin_kind(*id), |code| custom_kind(code))
+                handler.custom.get(id).map_or_else(
+                    || NumberFormat::builtin(*id),
+                    |code| NumberFormat::custom(code),
+                )
             })
             .collect())
     }
@@ -556,68 +564,6 @@ enum NumberKind {
     Elapsed,
 }
 
-/// How a built-in number format shows a number: 14–17 are days, 22 a day and its time,
-/// 18–21, 45 and 47 times, 46 (`[h]:mm:ss`) a span of time; of East Asian locales,
-/// 27–31, 34–36 and 50–58 days and 32–33 times.
-fn builtin_kind(id: u32) -> NumberKind {
-    match id {
-        14..=17 | 27..=31 | 34..=36 | 50..=58 => NumberKind::Date,
-        22 => NumberKind::DateTime,
-        18..=21 | 32 | 33 | 45 | 47 => NumberKind::Time,
-        46 => NumberKind::Elapsed,
-        _ => NumberKind::Number,
-    }
-}
-
-/// How a format code shows a number: as a span of time where a bracketed part is `h`,
-/// `m` or `s` alone (`[h]`, `[mm]`); else as a day where, past its quoted text, escaped
-/// characters and bracketed parts (colors, locales), it has
-/// `y` or `d` (with its time where it has `h` or `s` too); as a time where it has `h`
-/// or `s` alone; as a day where it has only `m`, a month.
-fn custom_kind(code: &str) -> NumberKind {
-    let mut tokens = String::with_capacity(code.len());
-    let mut chars = code.chars();
-    while let Some(character) = chars.next() {
-        match character {
-            '"' => {
-                for inner in chars.by_ref() {
-                    if inner == '"' {
-                        break;
-                    }
-                }
-            }
-            '\\' | '_' | '*' => {
-                chars.next();
-            }
-            '[' => {
-                let bracket: String = chars.by_ref().take_while(|inner| *inner != ']').collect();
-                let lower = bracket.to_ascii_lowercase();
-                if !lower.is_empty() && lower.chars().all(|inner| matches!(inner, 'h' | 'm' | 's'))
-                {
-                    return NumberKind::Elapsed;
-                }
-            }
-            other => tokens.push(other.to_ascii_lowercase()),
-        }
-    }
-    let clock = tokens.contains(['h', 's']);
-    if tokens == "general" {
-        NumberKind::Number
-    } else if tokens.contains(['y', 'd']) {
-        if clock {
-            NumberKind::DateTime
-        } else {
-            NumberKind::Date
-        }
-    } else if clock {
-        NumberKind::Time
-    } else if tokens.contains('m') {
-        NumberKind::Date
-    } else {
-        NumberKind::Number
-    }
-}
-
 #[derive(Debug, Default)]
 struct StylesHandler {
     custom: HashMap<u32, String>,
@@ -673,7 +619,7 @@ impl StructuredXmlHandler for StylesHandler {
 #[derive(Debug, Clone, Copy)]
 struct CellContext<'a> {
     shared: &'a SharedStrings,
-    formats: &'a [NumberKind],
+    formats: &'a [NumberFormat],
     days: DateSystem,
 }
 
@@ -687,6 +633,7 @@ enum DateSystem {
     From1904,
 }
 
+mod format;
 mod sheet;
 
 #[cfg(test)]

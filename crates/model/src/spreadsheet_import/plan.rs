@@ -205,6 +205,13 @@ pub fn plan_cards(
             let definition = &definitions[at[index]];
             match value_of(definition, cell, options.keys(at[index])) {
                 Ok(value) => {
+                    let column = Some(column.column());
+                    choice_warnings(
+                        definition.property_type,
+                        cell,
+                        (row.row, column),
+                        &mut warnings,
+                    );
                     values.insert(definition.id.clone(), value);
                 }
                 Err(code) => warnings.push(
@@ -290,9 +297,51 @@ fn labels_of(property_type: PropertyType, cell: &str) -> Vec<String> {
     }
 }
 
-/// A label as an option is made of it: in NFC, cut to [`MAX_OPTION_LABEL_CHARS`].
+/// A label as an option is made of it: in NFC, cut to [`MAX_OPTION_LABEL_CHARS`], without
+/// white space around it after the cut too, so that a label made of a label is itself.
 fn option_label(label: &str) -> String {
-    label.trim().nfc().take(MAX_OPTION_LABEL_CHARS).collect()
+    let cut: String = label.trim().nfc().take(MAX_OPTION_LABEL_CHARS).collect();
+    cut.trim_end().to_owned()
+}
+
+/// Warns of a cell of choices the import does not take whole, at `(row, column)`: one
+/// with more choices than a cell keeps, the rest left out, and one with a choice longer
+/// than an option's label, cut (two choices alike up to the cut are one option).
+fn choice_warnings(
+    property_type: PropertyType,
+    cell: &str,
+    (row, column): (u32, Option<u32>),
+    warnings: &mut SpreadsheetWarnings,
+) {
+    let choices = match property_type {
+        PropertyType::Select => vec![cell.trim().to_owned()],
+        PropertyType::MultiSelect => split_choices(cell),
+        _ => return,
+    };
+    if let Some(past) = choices.len().checked_sub(SPREADSHEET_MAX_CHOICES_PER_CELL)
+        && past > 0
+    {
+        warnings.push(
+            SpreadsheetWarningCode::ValueDropped,
+            Some(row),
+            column,
+            format!(
+                "{past} choices past the first {SPREADSHEET_MAX_CHOICES_PER_CELL} were left out"
+            ),
+        );
+    }
+    let long = choices
+        .iter()
+        .take(SPREADSHEET_MAX_CHOICES_PER_CELL)
+        .any(|choice| choice.nfc().count() > MAX_OPTION_LABEL_CHARS);
+    if long {
+        warnings.push(
+            SpreadsheetWarningCode::ValueCut,
+            Some(row),
+            column,
+            format!("a choice was cut to {MAX_OPTION_LABEL_CHARS} characters"),
+        );
+    }
 }
 
 /// A label as options are matched by: in NFC, in lowercase, without white space around.
@@ -425,7 +474,14 @@ fn card_of(
             format!("the title was cut to {BLOCK_TITLE_MAX_CHARS} characters"),
         );
     }
-    for (property_id, fitted) in fit_values(&mut values, CARD_FIELDS_MAX_CHARS - FIELDS_ROOM) {
+    // Only text is cut: a number, a day, an address cut is no longer one, and goes whole.
+    let is_text = |property_id: &str| {
+        definitions
+            .iter()
+            .any(|def| def.id == property_id && def.property_type == PropertyType::Text)
+    };
+    let limit = CARD_FIELDS_MAX_CHARS - FIELDS_ROOM;
+    for (property_id, fitted) in fit_values(&mut values, limit, is_text) {
         let (code, verb) = match fitted {
             Fitted::Cut => (SpreadsheetWarningCode::ValueCut, "cut"),
             Fitted::Dropped => (SpreadsheetWarningCode::ValueDropped, "left out"),
@@ -474,9 +530,14 @@ fn json_chars(value: &Value) -> usize {
     serde_json::to_string(value).map_or(usize::MAX, |json| json.chars().count())
 }
 
-/// Cuts the largest of `values`, or leaves it out where it is no text, until they are no
-/// more than `limit` characters as JSON; says which it changed, and how.
-fn fit_values(values: &mut JsonMap, limit: usize) -> Vec<(String, Fitted)> {
+/// Cuts the largest of `values`, or leaves it out where it is not of a property of text
+/// (`is_text`), until they are no more than `limit` characters as JSON; says which it
+/// changed, and how.
+fn fit_values(
+    values: &mut JsonMap,
+    limit: usize,
+    is_text: impl Fn(&str) -> bool,
+) -> Vec<(String, Fitted)> {
     let mut changed: Vec<(String, Fitted)> = Vec::new();
     loop {
         let total: usize = values
@@ -494,8 +555,9 @@ fn fit_values(values: &mut JsonMap, limit: usize) -> Vec<(String, Fitted)> {
         else {
             return changed;
         };
+        let cuttable = is_text(&largest);
         let fitted = match values.get_mut(&largest) {
-            Some(Value::String(text)) if text.chars().count() > excess + 1 => {
+            Some(Value::String(text)) if cuttable && text.chars().count() > excess + 1 => {
                 let keep = text.chars().count() - excess - 1;
                 let end = text
                     .char_indices()

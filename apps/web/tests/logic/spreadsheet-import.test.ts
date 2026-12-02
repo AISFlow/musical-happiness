@@ -106,6 +106,34 @@ describe('readGrid', () => {
     expect(semicolons.rows[0]?.cells).toEqual(['1', '2']);
   });
 
+  it('passes a blank line first for the delimiter, drops a row cleaning empties, and bounds a cell in NFC', async () => {
+    const text = (value: string) => new TextEncoder().encode(value);
+    const lead = await readGrid('lead.csv', text('\r\n  \r\nTitle;Note\r\nA;B\r\n'), undefined);
+    expect(lead.headers).toEqual(['Title', 'Note']);
+    expect(lead.rows).toEqual([{ number: 4, cells: ['A', 'B'] }]);
+    const bell = await readGrid('bell.csv', text('\u0007\nTitle\nTask\n'), undefined);
+    expect(bell.headers).toEqual(['Title']);
+    expect(bell.rows.map((row) => row.number)).toEqual([3]);
+    expect(bell.warnings.map((warning) => warning.code)).toContain('controlCharacters');
+    // U+0344 is two bytes, and NFC makes it U+0308 U+0301: four.
+    const long = `Title\n${'\u0344'.repeat(20_000)}\n`;
+    await expect(readGrid('nfc.csv', text(long), undefined)).rejects.toMatchObject({
+      status: 422,
+      reason: 'spreadsheet_too_large',
+    });
+  });
+
+  it('skips a column with nothing in any row, past the rows sampled too', async () => {
+    const unused = await readGrid('u.csv', bytes('Task,Unused\nWrite,\nRead,\n'), undefined);
+    expect(previewOf(unused, 'u.csv').inferredColumns.map((column) => column.target)).toEqual([
+      'title',
+      'skip',
+    ]);
+    const rows = Array.from({ length: 201 }, (_, row) => `t${row},`).join('\n');
+    const late = await readGrid('l.csv', bytes(`Task,Late\n${rows}\nlast,here\n`), undefined);
+    expect(previewOf(late, 'l.csv').inferredColumns[1]?.target).toBe('newProperty');
+  });
+
   it('names headers that are missing or repeated', async () => {
     const grid = await readGrid('h.csv', bytes('Name,,name\na,b,c\n'), undefined);
     expect(grid.headers).toEqual(['Name', 'B', 'name (2)']);
@@ -228,6 +256,28 @@ describe('planCards', () => {
     expect(plan.addedPropertyIds).toHaveLength(1);
     expect(plan.cards.map((card) => card.title)).toEqual(['A', 'B']);
     expect(plan.cards[0]?.properties).toEqual({ stage: 't', id1: '1' });
+    const bodied = await readGrid('b.csv', bytes('Task,Notes\nA,**중요** 일\n'), undefined);
+    const bodyLayout = layoutOf(
+      bodied,
+      [
+        { column: 0, target: 'title' },
+        { column: 1, target: 'body' },
+      ],
+      undefined,
+    );
+    // The body is Markdown, as the server reads it.
+    expect(planCards(bodied, bodyLayout, [], () => 'b', true).cards[0]?.body).toEqual({
+      type: 'doc',
+      content: [
+        {
+          type: 'paragraph',
+          content: [
+            { type: 'text', text: '중요', marks: [{ type: 'bold' }] },
+            { type: 'text', text: ' 일' },
+          ],
+        },
+      ],
+    });
     expect(plan.cards[1]?.properties.id1).toBeUndefined();
     expect(plan.warnings.map((warning) => warning.code)).toEqual(['valueDropped']);
     expect(plan.skippedEmptyRows).toBe(0);
@@ -241,5 +291,39 @@ describe('planCards', () => {
         existing,
       ),
     ).toThrow(expect.objectContaining({ status: 400 }) as Error);
+  });
+
+  it('keeps 20 choices a cell and cuts labels to 200 as the server does, and says so', async () => {
+    const many = Array.from({ length: 22 }, (_, at) => `c${at + 1}`).join(';');
+    const longA = `${'A'.repeat(199)} B`;
+    const [sameX, sameY] = [`${'Q'.repeat(200)}X`, `${'Q'.repeat(200)}Y`];
+    const csv = `Title\tTags\tKind\nmany\t${many}\t${longA}\nx\tc1\t${sameX}\ny\tc2\t${sameY}\n`;
+    const grid = await readGrid('c.tsv', bytes(csv), undefined);
+    const layout = layoutOf(
+      grid,
+      [
+        { column: 0, target: 'title' },
+        { column: 1, target: 'newProperty', propertyType: 'multiSelect' },
+        { column: 2, target: 'newProperty', propertyType: 'select' },
+      ],
+      undefined,
+    );
+    let next = 0;
+    const plan = planCards(grid, layout, [], () => `id${++next}`, true);
+    const [tags, kind] = plan.cardProperties;
+    const first = plan.cards[0]?.properties ?? {};
+    expect(first[tags?.id ?? '']).toHaveLength(20);
+    // The label cut at 200 ends in a space: the option and the value meet all the same.
+    expect(kind?.options[0]?.label).toBe('A'.repeat(199));
+    expect(first[kind?.id ?? '']).toBe(kind?.options[0]?.id);
+    expect(plan.cards[1]?.properties[kind?.id ?? '']).toBe(
+      plan.cards[2]?.properties[kind?.id ?? ''],
+    );
+    expect(plan.warnings.map((warning) => [warning.row, warning.code])).toEqual([
+      [2, 'valueDropped'],
+      [2, 'valueCut'],
+      [3, 'valueCut'],
+      [4, 'valueCut'],
+    ]);
   });
 });

@@ -96,7 +96,12 @@
     );
   }
 
-  async function read(chosen: File, sheet: string | undefined): Promise<void> {
+  /**
+   * Reads `sheet` of the file (its first with cells where left out) into the
+   * preview; whether it did. A sheet of the same file that cannot be read
+   * leaves the preview of the one read before, its picker with it.
+   */
+  async function read(chosen: File, sheet: string | undefined): Promise<boolean> {
     const [attempt, asked, target, appending] = [Symbol('read'), session, board, mode === 'append'];
     [reading, errorText] = [attempt, undefined];
     try {
@@ -106,12 +111,15 @@
           ...(appending ? { boardId: target.boardId } : {}),
         }),
       );
-      if (!read || !current(attempt, asked, target)) return;
+      if (!read || !current(attempt, asked, target)) return false;
       preview = read;
       rows = initialRows(read, properties, mode);
+      return true;
     } catch (error) {
-      if (!current(attempt, asked, target)) return;
-      [preview, rows, errorText] = [undefined, [], importErrorText(error)];
+      if (!current(attempt, asked, target)) return false;
+      if (sheet === undefined) [preview, rows] = [undefined, []];
+      errorText = importErrorText(error);
+      return false;
     } finally {
       if (reading === attempt) reading = undefined;
     }
@@ -283,7 +291,12 @@
               disabled={busy}
               data-testid="import-spreadsheet-sheet"
               onchange={(event: Event) => {
-                if (file) void read(file, (event.currentTarget as HTMLSelectElement).value);
+                const select = event.currentTarget as HTMLSelectElement;
+                if (!file) return;
+                void read(file, select.value).then((done) => {
+                  // A sheet that could not be read leaves the one read before chosen.
+                  if (!done && preview) select.value = preview.selectedSheet;
+                });
               }}
             >
               {#each preview.sheets as sheet (sheet)}

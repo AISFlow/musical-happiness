@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use super::format::{NumberFormat, builtin_kind, custom_kind};
 use super::*;
 use crate::file_text::fixtures::build_zip;
 use crate::file_text::xlsx_fixtures::{XlsxParts, XlsxSheet, build_xlsx, xlsx_styles};
@@ -144,6 +145,35 @@ fn a_sheet_is_chosen_by_name_or_as_the_first_with_cells() {
 }
 
 #[test]
+fn a_hidden_first_sheet_is_read_where_no_visible_sheet_has_cells() {
+    let sheets = [
+        XlsxSheet {
+            hidden: true,
+            ..XlsxSheet::new(
+                "Data",
+                r#"<row><c t="inlineStr"><is><t>kept</t></is></c></row>"#,
+            )
+        },
+        XlsxSheet::new("Blank", r#"<row r="1"><c r="A1" s="0"/></row>"#),
+    ];
+    let bytes = build_xlsx(&sheets, XlsxParts::default());
+    let read = read_workbook(&bytes, None).expect("the workbook is read");
+    assert_eq!(read.selected, "Data");
+    assert_eq!(texts(&read), [vec!["kept"]]);
+}
+
+#[test]
+fn an_inline_cell_is_bounded_by_the_text_its_escapes_stand_for() {
+    // 9,000 escapes of `A` (63,000 bytes as written) and 1,000 more bytes: 10,000 bytes.
+    let written = format!("{}{}", "_x0041_".repeat(9_000), "b".repeat(5_000));
+    assert!(written.len() > SPREADSHEET_MAX_CELL_BYTES);
+    let cell = format!(r#"<row><c r="A1" t="inlineStr"><is><t>{written}</t></is></c></row>"#);
+    let bytes = build_xlsx(&[XlsxSheet::new("S", &cell)], XlsxParts::default());
+    let read = read_workbook(&bytes, None).expect("the text it stands for fits");
+    assert_eq!(read.rows[0].cells[0].len(), 14_000);
+}
+
+#[test]
 fn bounds_are_held() {
     let wide = r#"<row><c r="BM1" t="inlineStr"><is><t>x</t></is></c></row>"#;
     let bytes = build_xlsx(&[XlsxSheet::new("S", wide)], XlsxParts::default());
@@ -230,6 +260,39 @@ fn other_files_are_no_workbooks() {
         read_workbook(&broken, None),
         Err(ReadWorkbookError::Corrupt)
     );
+}
+
+#[test]
+fn a_number_takes_the_kind_of_the_section_that_shows_it() {
+    let signed = NumberFormat::custom("0.00;[Red]-0.00;h:mm");
+    assert_eq!(signed.kind_for("1.5"), NumberKind::Number);
+    assert_eq!(signed.kind_for("-2"), NumberKind::Number);
+    assert_eq!(signed.kind_for("0"), NumberKind::Time);
+    assert_eq!(
+        NumberFormat::custom("h:mm").kind_for("1.5"),
+        NumberKind::Time
+    );
+    let two = NumberFormat::custom("yyyy-mm-dd;\"before\"");
+    assert_eq!(two.kind_for("0"), NumberKind::Date);
+    assert_eq!(two.kind_for("-1"), NumberKind::Number);
+    let conditioned = NumberFormat::custom("[<1]h:mm;0.00");
+    assert_eq!(conditioned.kind_for("0.5"), NumberKind::Time);
+    assert_eq!(conditioned.kind_for("3"), NumberKind::Number);
+    // A `;` quoted or escaped parts no sections.
+    let quoted = NumberFormat::custom("0\"a;b\"\\;0;h");
+    assert_eq!(quoted.kind_for("-1"), NumberKind::Time);
+
+    let styles = xlsx_styles(&[Err("0.00;[Red]-0.00;h:mm")]);
+    let data = r#"<row><c s="0"><v>1.5</v></c><c s="0"><v>0</v></c></row>"#;
+    let bytes = build_xlsx(
+        &[XlsxSheet::new("S", data)],
+        XlsxParts {
+            styles: Some(&styles),
+            ..XlsxParts::default()
+        },
+    );
+    let read = read_workbook(&bytes, None).expect("the workbook is read");
+    assert_eq!(texts(&read), [vec!["1.5", "00:00"]]);
 }
 
 #[test]

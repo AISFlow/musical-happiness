@@ -9,13 +9,26 @@ import { SaxesParser } from 'saxes';
 
 import { zipEntries, type ZipEntry } from '../../file-viewer/zip-directory.ts';
 
-import { inflateRaw } from './file-versions-diff.ts';
+import { inflateRawWithin } from './file-versions-diff.ts';
+import {
+  builtinFormat,
+  customFormat,
+  kindFor,
+  type Kind,
+  type NumberFormat,
+} from './spreadsheet-xlsx-format.ts';
+import { trimWhite } from './spreadsheet-cells.ts';
 
-/** Why a workbook is not read; the caller answers each as the server does. */
+/**
+ * Why a workbook is not read; the caller answers each as the server does.
+ * `notWorkbook` is a sound ZIP archive with no workbook in it (a `.docx`).
+ */
+type Refused = 'unreadable' | 'tooLarge' | 'noSheet' | 'notWorkbook';
+
 export class WorkbookRefusal extends Error {
-  readonly why: 'unreadable' | 'tooLarge' | 'noSheet';
+  readonly why: Refused;
 
-  constructor(why: 'unreadable' | 'tooLarge' | 'noSheet') {
+  constructor(why: Refused) {
     super(why);
     this.why = why;
   }
@@ -35,50 +48,11 @@ export interface WorkbookBounds {
   readonly columns: number;
   readonly rows: number;
   readonly cellBytes: number;
+  /** The most bytes of text a sheet's cells hold together. */
+  readonly textBytes: number;
 }
 
-type Kind = 'number' | 'date' | 'dateTime' | 'time' | 'elapsed';
 const MAX_SERIAL_DAY = 2_958_465;
-
-function builtinKind(id: number): Kind {
-  if (
-    (id >= 14 && id <= 17) ||
-    (id >= 27 && id <= 31) ||
-    (id >= 34 && id <= 36) ||
-    (id >= 50 && id <= 58)
-  ) {
-    return 'date';
-  }
-  if (id === 22) return 'dateTime';
-  if (id === 46) return 'elapsed';
-  if ((id >= 18 && id <= 21) || id === 32 || id === 33 || id === 45 || id === 47) return 'time';
-  return 'number';
-}
-
-function customKind(code: string): Kind {
-  let tokens = '';
-  for (let at = 0; at < code.length; at += 1) {
-    const character = code[at] ?? '';
-    if (character === '"') {
-      const end = code.indexOf('"', at + 1);
-      at = end === -1 ? code.length : end;
-    } else if ('\\_*'.includes(character)) {
-      at += 1;
-    } else if (character === '[') {
-      const end = code.indexOf(']', at + 1);
-      const bracket = code.slice(at + 1, end === -1 ? code.length : end).toLowerCase();
-      if (/^[hms]+$/.test(bracket)) return 'elapsed';
-      at = end === -1 ? code.length : end;
-    } else {
-      tokens += character.toLowerCase();
-    }
-  }
-  const clock = /[hs]/.test(tokens);
-  if (tokens === 'general') return 'number';
-  if (/[yd]/.test(tokens)) return clock ? 'dateTime' : 'date';
-  if (clock) return 'time';
-  return tokens.includes('m') ? 'date' : 'number';
-}
 
 const pad = (value: number): string => String(value).padStart(2, '0');
 
@@ -162,6 +136,10 @@ class Package {
     this.#budget = budget;
   }
 
+  has(name: string): boolean {
+    return this.#entries.has(name);
+  }
+
   async part(name: string): Promise<string | undefined> {
     const entry = this.#entries.get(name);
     if (!entry) return undefined;
@@ -171,14 +149,12 @@ class Package {
     if (at + 30 > this.#bytes.byteLength) throw new WorkbookRefusal('unreadable');
     const start = at + 30 + view.getUint16(at + 26, true) + view.getUint16(at + 28, true);
     const packed = this.#bytes.subarray(start, start + entry.compressedSize);
-    let plain: Uint8Array | undefined;
-    if (entry.method === 0) plain = packed.byteLength <= this.#budget ? packed : undefined;
-    else if (entry.method === 8) plain = await inflateRaw(packed, this.#budget);
-    else throw new WorkbookRefusal('unreadable');
-    if (!plain)
-      throw new WorkbookRefusal(
-        entry.method === 8 && packed.byteLength > 0 ? 'tooLarge' : 'unreadable',
-      );
+    if (entry.method !== 0 && entry.method !== 8) throw new WorkbookRefusal('unreadable');
+    // Past the budget is too large; a stream that is no DEFLATE is corrupt.
+    const plain = entry.method === 0 ? packed : await inflateRawWithin(packed, this.#budget);
+    if (plain === 'corrupt') throw new WorkbookRefusal('unreadable');
+    if (plain === 'tooLarge' || plain.byteLength > this.#budget)
+      throw new WorkbookRefusal('tooLarge');
     this.#budget -= plain.byteLength;
     return new TextDecoder().decode(plain);
   }
@@ -194,21 +170,25 @@ function resolve(base: string, target: string): string {
   return parts.join('/');
 }
 
-/** The parts the part `of` links to, by identifier, and by type the first of each. */
+/**
+ * The parts the part `of` links to, by identifier with the type of the link,
+ * and by type the first of each.
+ */
 async function relationships(
   pkg: Package,
   of: string,
-): Promise<{ byId: Map<string, string>; byType: Map<string, string> }> {
+): Promise<{ byId: Map<string, { part: string; type: string }>; byType: Map<string, string> }> {
   const slash = of.lastIndexOf('/');
   const name = `${of.slice(0, slash + 1)}_rels/${of.slice(slash + 1)}.rels`;
-  const [byId, byType] = [new Map<string, string>(), new Map<string, string>()];
+  const byId = new Map<string, { part: string; type: string }>();
+  const byType = new Map<string, string>();
   const text = await pkg.part(name);
   if (text !== undefined) {
     readXml(text, (tag, attributes) => {
       if (tag !== 'Relationship' || !attributes.Id || !attributes.Target) return;
       const part = resolve(of, attributes.Target);
       const type = (attributes.Type ?? '').split('/').at(-1) ?? '';
-      byId.set(attributes.Id, part);
+      byId.set(attributes.Id, { part, type });
       if (!byType.has(type)) byType.set(type, part);
     });
   }
@@ -217,7 +197,7 @@ async function relationships(
 
 interface Context {
   readonly shared: string[];
-  readonly kinds: Kind[];
+  readonly formats: NumberFormat[];
   readonly date1904: boolean;
 }
 
@@ -245,10 +225,10 @@ async function sharedStrings(pkg: Package, part: string | undefined): Promise<st
   return strings;
 }
 
-async function numberKinds(pkg: Package, part: string | undefined): Promise<Kind[]> {
+async function numberFormats(pkg: Package, part: string | undefined): Promise<NumberFormat[]> {
   const text = part === undefined ? undefined : await pkg.part(part);
-  const kinds: Kind[] = [];
-  if (text === undefined) return kinds;
+  const formats: NumberFormat[] = [];
+  if (text === undefined) return formats;
   const own = new Map<number, string>();
   let inCellXfs = false;
   readXml(
@@ -259,14 +239,14 @@ async function numberKinds(pkg: Package, part: string | undefined): Promise<Kind
       else if (tag === 'xf' && inCellXfs) {
         const id = Number(attributes.numFmtId ?? '0');
         const code = own.get(id);
-        kinds.push(code === undefined ? builtinKind(id) : customKind(code));
+        formats.push(code === undefined ? builtinFormat(id) : customFormat(code));
       }
     },
     (tag) => {
       if (tag === 'cellXfs') inCellXfs = false;
     },
   );
-  return kinds;
+  return formats;
 }
 
 function columnOf(reference: string): number | undefined {
@@ -286,7 +266,8 @@ function readSheet(
   let row: { number: number; cells: string[] } | undefined;
   let cell:
     { column: number; type: string; style: number; text: string; formula: boolean } | undefined;
-  let [reading, phonetic, nextRow, nextColumn, formulas] = [false, 0, 1, 0, 0];
+  let [reading, phonetic, nextRow, nextColumn, formulas, textBytes] = [false, 0, 1, 0, 0, 0];
+  const encoder = new TextEncoder();
   readXml(
     text,
     (tag, attributes) => {
@@ -314,11 +295,14 @@ function readSheet(
       else if (tag === 'rPh') phonetic -= 1;
       else if (tag === 'c' && cell && row) {
         const shown = cellText(cell, context);
-        if (new TextEncoder().encode(shown).byteLength > bounds.cellBytes)
-          throw new WorkbookRefusal('tooLarge');
+        if (shown === undefined) throw new WorkbookRefusal('unreadable');
         if (cell.formula) formulas += 1;
-        if (shown.trim() !== '') {
+        if (trimWhite(shown) !== '') {
           if (cell.column >= bounds.columns) throw new WorkbookRefusal('tooLarge');
+          const size = encoder.encode(shown).byteLength;
+          textBytes += size;
+          if (size > bounds.cellBytes || textBytes > bounds.textBytes)
+            throw new WorkbookRefusal('tooLarge');
           while (row.cells.length < cell.column) row.cells.push('');
           row.cells[cell.column] = shown;
         }
@@ -352,15 +336,23 @@ function unescapeText(text: string): string {
   });
 }
 
-function cellText(cell: { type: string; style: number; text: string }, context: Context): string {
+/** The text a cell shows; none for a shared string it names that is not there. */
+function cellText(
+  cell: { type: string; style: number; text: string },
+  context: Context,
+): string | undefined {
   const raw = cell.text;
   switch (cell.type) {
-    case 's':
-      return raw.trim() === '' ? '' : unescapeText(context.shared[Number(raw.trim())] ?? '');
+    case 's': {
+      const index = trimWhite(raw);
+      if (index === '') return '';
+      const shared = /^\+?[0-9]+$/.test(index) ? context.shared[Number(index)] : undefined;
+      return shared === undefined ? undefined : unescapeText(shared);
+    }
     case 'b':
-      return raw.trim() === ''
+      return trimWhite(raw) === ''
         ? ''
-        : raw.trim() === '1' || raw.trim() === 'true'
+        : trimWhite(raw) === '1' || trimWhite(raw) === 'true'
           ? 'TRUE'
           : 'FALSE';
     case 'inlineStr':
@@ -369,8 +361,11 @@ function cellText(cell: { type: string; style: number; text: string }, context: 
     case 'e':
     case 'd':
       return raw;
-    default:
-      return numberText(raw.trim(), context.kinds[cell.style] ?? 'number', context.date1904);
+    default: {
+      const number = trimWhite(raw);
+      const format = context.formats[cell.style];
+      return numberText(number, format ? kindFor(format, number) : 'number', context.date1904);
+    }
   }
 }
 
@@ -384,8 +379,8 @@ export async function readWorkbook(
   if (!entries) throw new WorkbookRefusal('unreadable');
   const pkg = new Package(bytes, entries, bounds.unpacked);
   const office = (await relationships(pkg, '')).byType.get('officeDocument') ?? 'xl/workbook.xml';
-  const workbookText = await pkg.part(office);
-  if (workbookText === undefined) throw new WorkbookRefusal('unreadable');
+  if (!pkg.has(office)) throw new WorkbookRefusal('notWorkbook');
+  const workbookText = (await pkg.part(office)) ?? '';
   const links = await relationships(pkg, office);
   const sheets: { name: string; part: string; hidden: boolean }[] = [];
   let date1904 = false;
@@ -394,18 +389,19 @@ export async function readWorkbook(
       date1904 = attributes.date1904 === '1' || attributes.date1904 === 'true';
     if (tag === 'sheet') {
       if (sheets.length === bounds.sheets) throw new WorkbookRefusal('tooLarge');
-      const part = links.byId.get(attributes.id ?? '');
-      if (part)
+      // A chart sheet, or a link to no worksheet, is no sheet of cells.
+      const link = links.byId.get(attributes.id ?? '');
+      if (link?.type === 'worksheet')
         sheets.push({
           name: (attributes.name ?? '').normalize('NFC'),
-          part,
+          part: link.part,
           hidden: !!attributes.state && attributes.state !== 'visible',
         });
     }
   });
   const context: Context = {
     shared: await sharedStrings(pkg, links.byType.get('sharedStrings')),
-    kinds: await numberKinds(pkg, links.byType.get('styles')),
+    formats: await numberFormats(pkg, links.byType.get('styles')),
     date1904,
   };
   const names = sheets.map((sheet) => sheet.name);
@@ -416,10 +412,14 @@ export async function readWorkbook(
     const rows = await read(sheet.part);
     return { sheets: names, selected: sheet.name, rows, formulas: rows.formulas ?? 0 };
   }
+  const first = sheets[0];
+  if (!first) throw new WorkbookRefusal('noSheet');
   for (const sheet of sheets.filter((each) => !each.hidden)) {
     const rows = await read(sheet.part);
     if (rows.length > 0)
       return { sheets: names, selected: sheet.name, rows, formulas: rows.formulas ?? 0 };
   }
-  return { sheets: names, selected: names[0] ?? '', rows: [], formulas: 0 };
+  // No visible sheet has cells: the first is read, hidden as it may be.
+  const rows = first.hidden ? await read(first.part) : [];
+  return { sheets: names, selected: first.name, rows, formulas: rows.formulas ?? 0 };
 }
