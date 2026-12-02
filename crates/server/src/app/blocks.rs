@@ -435,7 +435,7 @@ impl App {
     /// # Errors
     ///
     /// Returns a not-found error if the card is gone.
-    async fn read_past_body_writes(
+    pub(super) async fn read_past_body_writes(
         &self,
         read: &Block,
         mut patch: BlockPatch,
@@ -455,6 +455,27 @@ impl App {
             patch.read_at = Some(now.updated_at);
         }
         Ok(patch)
+    }
+
+    /// `batch` with the `readAt` of each patch of a block of `read` moved past what was
+    /// written of its body alone since it was read ([`App::read_past_body_writes`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns a not-found error if one of the blocks is gone.
+    async fn read_batch_past_body_writes(
+        &self,
+        read: &[Block],
+        mut batch: BlockPatchBatch,
+    ) -> Result<BlockPatchBatch, AppError> {
+        for (block_id, patch) in batch.block_ids.iter().zip(&mut batch.block_patches) {
+            if let Some(block) = read.iter().find(|block| block.id == *block_id) {
+                *patch = self
+                    .read_past_body_writes(block, std::mem::take(patch))
+                    .await?;
+            }
+        }
+        Ok(batch)
     }
 
     /// Applies each patch of a batch to the block at the same position, all or none;
@@ -486,12 +507,19 @@ impl App {
             .iter()
             .map(|block| block.container_id.clone())
             .collect();
+        // As they were read, the blocks written around their documents.
+        let read: Vec<Block> = blocks
+            .iter()
+            .filter(|block| card_ids.iter().any(|(card_id, _)| *card_id == block.id))
+            .cloned()
+            .collect();
         let (owned_batch, modified_by) = (batch.clone(), modified_by.to_owned());
         let renumbered = self
             .write_blocks(containers, card_ids, async move |app| {
+                let batch = app.read_batch_past_body_writes(&read, owned_batch).await?;
                 Ok(app
                     .store_telling(notification)
-                    .patch_blocks_renumbering(&owned_batch, &modified_by)
+                    .patch_blocks_renumbering(&batch, &modified_by)
                     .await?)
             })
             .await?;

@@ -473,23 +473,14 @@ fn to_rrule_generates_rfc5545_rules_for_due_anchored_recurrences() {
         ..every(2, Week, Due)
     };
     assert_eq!(
-        weekly.to_rrule(start, IcsRruleKind::AllDay).as_deref(),
+        weekly.to_rrule(start).as_deref(),
         Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261231")
     );
     assert_eq!(
-        weekly.to_rrule(start, IcsRruleKind::Timed).as_deref(),
-        Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261231T235959Z")
-    );
-    assert_eq!(
-        every(1, Month, Due)
-            .to_rrule(start, IcsRruleKind::AllDay)
-            .as_deref(),
+        every(1, Month, Due).to_rrule(start).as_deref(),
         Some("FREQ=MONTHLY")
     );
-    assert_eq!(
-        every(1, Week, Done).to_rrule(start, IcsRruleKind::AllDay),
-        None
-    );
+    assert_eq!(every(1, Week, Done).to_rrule(start), None);
 }
 
 /// The days an `RRULE` of `FREQ=MONTHLY` (or `YEARLY` with `BYMONTH`) and
@@ -573,11 +564,7 @@ fn an_rrule_clamps_to_the_ends_of_months_as_the_chain_does() {
     ] {
         let recurrence = every(every_n, unit, Due);
         let start: Date = first.parse().expect("a date");
-        assert_eq!(
-            recurrence.to_rrule(start, IcsRruleKind::AllDay).as_deref(),
-            Some(rule),
-            "{first}"
-        );
+        assert_eq!(recurrence.to_rrule(start).as_deref(), Some(rule), "{first}");
         // Each card of the chain, its `from` the chain's first, says the same rule,
         // and the rule gives the dates the chain moves on to.
         let dues = chain(recurrence.clone(), first, 26, 0);
@@ -590,14 +577,12 @@ fn an_rrule_clamps_to_the_ends_of_months_as_the_chain_does() {
         for due in &dues {
             let day: Date = due.parse().expect("a date");
             assert_eq!(
-                handed.to_rrule(day, IcsRruleKind::AllDay).as_deref(),
+                handed.to_rrule(day).as_deref(),
                 Some(rule),
                 "the card due {due} of the chain from {first}"
             );
             handed = handed.handed_on(Some(&json!({"from": due})), &utc());
         }
-        // A timed card near the end of a month may be due on another day where it is.
-        assert_eq!(recurrence.to_rrule(start, IcsRruleKind::Timed), None);
     }
 }
 
@@ -612,8 +597,7 @@ fn an_rrule_is_left_out_where_the_start_is_not_the_day_of_its_chain() {
     };
     for off_chain in ["2026-03-30", "2026-04-29"] {
         assert_eq!(
-            chained_from_the_31st
-                .to_rrule(off_chain.parse().expect("a date"), IcsRruleKind::AllDay),
+            chained_from_the_31st.to_rrule(off_chain.parse().expect("a date")),
             None,
             "{off_chain}"
         );
@@ -624,44 +608,20 @@ fn an_rrule_is_left_out_where_the_start_is_not_the_day_of_its_chain() {
         ..every(1, Month, Due)
     };
     assert_eq!(
-        chained_from_the_15th.to_rrule(jiff::civil::date(2026, 3, 30), IcsRruleKind::AllDay),
+        chained_from_the_15th.to_rrule(jiff::civil::date(2026, 3, 30)),
         None
     );
     assert_eq!(
         chained_from_the_15th
-            .to_rrule(jiff::civil::date(2026, 3, 15), IcsRruleKind::Timed)
+            .to_rrule(jiff::civil::date(2026, 3, 15))
             .as_deref(),
         Some("FREQ=MONTHLY")
     );
-    for near_the_end in [
-        jiff::civil::date(2026, 3, 1),
-        jiff::civil::date(2026, 3, 28),
-    ] {
-        assert_eq!(
-            every(1, Month, Due).to_rrule(near_the_end, IcsRruleKind::Timed),
-            None,
-            "{near_the_end}"
-        );
-    }
-    let yearly = every(1, Year, Due);
-    assert_eq!(
-        yearly
-            .to_rrule(jiff::civil::date(2026, 7, 4), IcsRruleKind::Timed)
-            .as_deref(),
-        Some("FREQ=YEARLY")
-    );
-    assert_eq!(
-        yearly.to_rrule(jiff::civil::date(2027, 3, 1), IcsRruleKind::Timed),
-        None
-    );
     let leap_chain = Recurrence {
         from: Some(jiff::civil::date(2024, 2, 29)),
-        ..yearly
+        ..every(1, Year, Due)
     };
-    assert_eq!(
-        leap_chain.to_rrule(jiff::civil::date(2025, 3, 1), IcsRruleKind::AllDay),
-        None
-    );
+    assert_eq!(leap_chain.to_rrule(jiff::civil::date(2025, 3, 1)), None);
 }
 
 #[test]

@@ -35,7 +35,7 @@ import type {
   CardMovesInput,
   CardMovesOutput,
   CardPatch,
-  CardPropertiesPatch,
+  CardBatchWrite,
   CardRevertInput,
   CardSummary,
   CardTelling,
@@ -363,7 +363,7 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   revertCards(b: string, cards: readonly CardRevertInput[], t?: CardTelling) {
     return this.#bulk.revertCards(b, cards, t);
   }
-  batchPatchCards(b: string, ids: readonly string[], p: CardPropertiesPatch, t?: CardTelling) {
+  batchPatchCards(b: string, ids: readonly string[], p: CardBatchWrite, t?: CardTelling) {
     return this.#bulk.batchPatchCards(b, ids, p, t);
   }
   batchDeleteCards(boardId: string, cardIds: readonly string[]): Promise<void> {

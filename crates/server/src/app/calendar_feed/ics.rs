@@ -39,7 +39,7 @@ pub(crate) struct CalendarEvent {
     /// Start and end timing.
     pub(crate) time: CalendarEventTime,
     /// Optional RFC 5545 `RRULE` value (without the `RRULE:` prefix), emitted for
-    /// due-anchored recurring cards.
+    /// due-anchored recurring cards due on a date (`Recurrence::to_rrule`).
     pub(crate) rrule: Option<String>,
     /// Last modification time in milliseconds since the Unix epoch.
     pub(crate) updated_at: i64,

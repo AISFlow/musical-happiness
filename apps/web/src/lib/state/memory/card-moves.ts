@@ -47,6 +47,7 @@ export function moveMemoryViewCards(
     }
     return block;
   });
+  checkMovesRead(movedCards, move);
   const after = move.afterCardId;
   if (after !== undefined && after !== null && after !== '') {
     const card = ctx.world.blocks.get(after) as StoredCard | undefined;
@@ -70,6 +71,20 @@ export function moveMemoryViewCards(
   }
   const summary = (card: StoredCard) => withLastComment(ctx.world, summaryOf(card));
   return { cards: moved.map(summary), companionCards: companions.map(summary) };
+}
+
+/**
+ * Refuses a `readAt` of a card the move does not name (400), and, where the move gives
+ * the cards the group's value, a card named in it that changed since (409).
+ */
+function checkMovesRead(movedCards: readonly StoredCard[], move: CardMovesInput): void {
+  for (const [cardId, readAt] of Object.entries(move.readAt ?? {})) {
+    const card = movedCards.find((one) => one.id === cardId);
+    if (!card) fail(400, 'readAt names a card the move does not', { field: 'readAt' });
+    if (move.groupPropertyId && card.updatedAt !== readAt) {
+      fail(409, 'the card changed since it was read');
+    }
+  }
 }
 
 /** Gives the moved cards the group's value; the next cards of those it makes done go to `made`. */

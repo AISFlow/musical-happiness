@@ -408,12 +408,163 @@ async fn a_rule_with_null_members_is_one_without_them() {
     th.teardown().await;
 }
 
-/// A completion that advances a card in place while its body is open: what the editors
-/// typed is written to the card first, and is not taken for a change since the writer
-/// read it; the body is then written whole with its tasks unchecked, the room is told
-/// to load it again, and an editor that does finds both.
+/// `readAt` of a batch or a move: the card's `updatedAt`, by its identifier.
+fn read_at_of(card: &Card) -> Value {
+    json!({ card.id.clone(): card.updated_at })
+}
+
+/// Two clients complete the same occurrence of a card that advances itself in batches
+/// of cards, each with the `readAt` it read: one advances it, the other is refused, and
+/// the card is advanced by one step. A `readAt` of a card the batch does not name is
+/// refused.
 #[tokio::test]
-async fn completing_a_card_that_advances_itself_writes_around_its_open_document() {
+async fn completing_one_occurrence_twice_at_once_in_batches_advances_the_card_once() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let card = advancing_card(&th.client, &board_id, "2099-01-31").await;
+    let batch = format!("{TEST_WS}/boards/{board_id}/cards/batch-patch");
+    let completion = json!({
+        "cardIds": [card.id], "updatedProperties": {STATUS: "done"}, "readAt": read_at_of(&card)
+    });
+    let (first, second) = tokio::join!(
+        th.client.post(&batch, &completion),
+        th.client.post(&batch, &completion)
+    );
+    let mut statuses = [first.status.as_u16(), second.status.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409]);
+    let read: Card = th.client.get(&card_path(&card.id)).await.ok_json();
+    assert_eq!(
+        read.properties[DUE],
+        json!({"from": "2099-02-28"}),
+        "one step"
+    );
+    assert_eq!(read.properties[STATUS], "todo");
+
+    let other = advancing_card(&th.client, &board_id, "2099-01-31").await;
+    th.client
+        .post(
+            &batch,
+            &json!({
+                "cardIds": [card.id], "updatedProperties": {STATUS: "done"},
+                "readAt": read_at_of(&other)
+            }),
+        )
+        .await
+        .check_status(StatusCode::BAD_REQUEST);
+    th.teardown().await;
+}
+
+/// Two clients move the same occurrence of a card that advances itself to the column
+/// of done, each with the `readAt` it read: one advances it, the other is refused. A
+/// `readAt` of a card the move does not name is refused.
+#[tokio::test]
+async fn moving_one_occurrence_to_done_twice_at_once_advances_the_card_once() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let view_id = crate::card_moves::view_of(&th.client, &board_id).await;
+    let card = advancing_card(&th.client, &board_id, "2099-01-31").await;
+    let moves = format!("{TEST_WS}/boards/{board_id}/views/{view_id}/card-moves");
+    let to_done = |read_at: Value| {
+        json!({
+            "cardIds": [card.id], "groupPropertyId": STATUS, "groupValue": "done",
+            "readAt": read_at
+        })
+    };
+    let completion = to_done(read_at_of(&card));
+    let (first, second) = tokio::join!(
+        th.client.post(&moves, &completion),
+        th.client.post(&moves, &completion)
+    );
+    let mut statuses = [first.status.as_u16(), second.status.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409]);
+    let read: Card = th.client.get(&card_path(&card.id)).await.ok_json();
+    assert_eq!(
+        read.properties[DUE],
+        json!({"from": "2099-02-28"}),
+        "one step"
+    );
+
+    let other = advancing_card(&th.client, &board_id, "2099-01-31").await;
+    th.client
+        .post(&moves, &to_done(read_at_of(&other)))
+        .await
+        .check_status(StatusCode::BAD_REQUEST);
+    th.teardown().await;
+}
+
+/// A value of a card that advances itself changed while its body is open, which does
+/// not complete it: the card is written around its document all the same, which keeps
+/// its body; its room is not told to load it again, and its editors go on.
+#[tokio::test]
+async fn a_value_changed_under_the_open_body_of_a_card_that_advances_itself_leaves_its_editors_be()
+{
+    use fvoci_server::collab::DocChange;
+
+    use crate::collab::{editing_app, joined, told};
+
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let card = advancing_card(&th.client, &board_id, "2099-01-31").await;
+    let e = editing_app(&th).await;
+    let collab = e.app.collab();
+    let mut events = collab.subscribe();
+    let (editor, epoch) = joined(collab, &e.app, &card.id, 101).await;
+    collab
+        .take(
+            &e.app,
+            &card.id,
+            epoch,
+            &e.user1,
+            &editor.append_paragraph("typed"),
+        )
+        .await
+        .expect("taken");
+
+    let owned: Card = th
+        .client
+        .patch(
+            &card_path(&card.id),
+            &json!({"updatedProperties": {"owner": e.user1}}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(owned.properties[DUE], json!({"from": "2099-01-31"}));
+    assert!(
+        !told(&mut events, &card.id, DocChange::Replaced),
+        "the room is not told to load its body again"
+    );
+    collab
+        .take(
+            &e.app,
+            &card.id,
+            epoch,
+            &e.user1,
+            &editor.append_paragraph("more"),
+        )
+        .await
+        .expect("the editor is still in step");
+    th.teardown().await;
+}
+
+/// How a test completes a card that advances itself.
+#[derive(Clone, Copy)]
+enum Completion {
+    /// `patchCard`.
+    Patch,
+    /// A batch of cards (`batch-patch`).
+    Batch,
+    /// A move to the column of done of a view (`card-moves`).
+    Move,
+}
+
+/// A completion that advances a card in place while its body is open, sent `how` with
+/// the `readAt` read before its editors typed: what they typed is written to the card
+/// first, and is not taken for a change since the writer read it; the body is then
+/// written whole with its tasks unchecked, the room is told to load it again, and an
+/// editor that does finds both.
+async fn completes_around_its_open_document(how: Completion) {
     use fvoci_server::collab::DocChange;
 
     use crate::collab::{body_of, editing_app, joined, told};
@@ -436,18 +587,49 @@ async fn completing_a_card_that_advances_itself_writes_around_its_open_document(
         .await
         .expect("taken");
 
-    let done: Card = th
-        .client
-        .patch(
-            &card_path(&card.id),
-            &json!({"updatedProperties": {STATUS: "done"}, "readAt": card.updated_at}),
-        )
-        .await
-        .ok_json();
-    assert_eq!(done.properties[DUE], json!({"from": "2099-02-28"}));
+    let answer = match how {
+        Completion::Patch => {
+            th.client
+                .patch(
+                    &card_path(&card.id),
+                    &json!({"updatedProperties": {STATUS: "done"}, "readAt": card.updated_at}),
+                )
+                .await
+        }
+        Completion::Batch => {
+            th.client
+                .post(
+                    &format!("{TEST_WS}/boards/{board_id}/cards/batch-patch"),
+                    &json!({
+                        "cardIds": [card.id], "updatedProperties": {STATUS: "done"},
+                        "readAt": read_at_of(&card)
+                    }),
+                )
+                .await
+        }
+        Completion::Move => {
+            let view_id = crate::card_moves::view_of(&th.client, &board_id).await;
+            th.client
+                .post(
+                    &format!("{TEST_WS}/boards/{board_id}/views/{view_id}/card-moves"),
+                    &json!({
+                        "cardIds": [card.id], "groupPropertyId": STATUS, "groupValue": "done",
+                        "readAt": read_at_of(&card)
+                    }),
+                )
+                .await
+        }
+    };
+    answer.check_status(StatusCode::OK);
     assert!(
         told(&mut events, &card.id, DocChange::Replaced),
         "the room is told"
+    );
+    let done: Card = th.client.get(&card_path(&card.id)).await.ok_json();
+    assert_eq!(
+        done.properties[DUE],
+        json!({"from": "2099-02-28"}),
+        "advanced one step"
     );
     let body = body_of(&done).expect("a body");
     let text = body.to_string();
@@ -457,6 +639,25 @@ async fn completing_a_card_that_advances_itself_writes_around_its_open_document(
         "the tasks are unchecked: {text}"
     );
     let (again, _) = joined(collab, &e.app, &card.id, 102).await;
-    assert_eq!(again.body().map(|body| body.document().clone()), Some(body));
+    assert_eq!(
+        again.body().map(|body| body.document().clone()),
+        Some(body),
+        "an editor that loads it again finds the body written"
+    );
     th.teardown().await;
+}
+
+#[tokio::test]
+async fn completing_a_card_that_advances_itself_writes_around_its_open_document() {
+    completes_around_its_open_document(Completion::Patch).await;
+}
+
+#[tokio::test]
+async fn completing_a_card_that_advances_itself_in_a_batch_writes_around_its_open_document() {
+    completes_around_its_open_document(Completion::Batch).await;
+}
+
+#[tokio::test]
+async fn moving_a_card_that_advances_itself_to_done_writes_around_its_open_document() {
+    completes_around_its_open_document(Completion::Move).await;
 }

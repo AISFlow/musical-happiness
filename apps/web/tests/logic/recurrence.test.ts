@@ -252,4 +252,19 @@ describe('how a card repeats', () => {
       void setLocale('en', { reload: false });
     }
   });
+
+  it('says a monthly rule falls on the last day only when every month clamps it there', () => {
+    // A chain keeps the number of its first day: from April 30 it goes on to May 30, from
+    // February 28 to March 28, from January 30 to March 30. Only a 31st is clamped to the
+    // last day of each shorter month.
+    for (const first of ['2026-04-30', '2026-02-28', '2028-02-29', '2026-01-30']) {
+      expect(recurrenceText(every(1, 'month'), day(first))).toBe('Monthly');
+    }
+    // Counted from a 31st, it is on the last day also while due on a shorter month's.
+    const fromThe31st = { ...every(1, 'month'), from: day('2026-01-31') };
+    expect(recurrenceText(fromThe31st, day('2026-02-28'))).toBe('Monthly on the last day');
+    expect(recurrenceText(every(3, 'month'), day('2026-03-31'))).toBe(
+      'Every 3 months on the last day',
+    );
+  });
 });

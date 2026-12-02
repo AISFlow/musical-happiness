@@ -8618,6 +8618,18 @@ export interface components {
              */
             deletedProperties?: string[];
             /**
+             * @description The `updatedAt` of cards of the batch as the client read them, by identifier:
+             *     if one of them has changed since, the batch is refused with 409 and changes
+             *     nothing, as `patchCard`'s `readAt` refuses the change of one. Send it with a
+             *     completion of cards that advance their own due date (`recurrence.mode`
+             *     `advance_due`), so that of two clients that complete the same occurrence the
+             *     second is refused rather than advancing a card a second step. A card left out
+             *     is changed as it is; one named here must be one of `cardIds`.
+             */
+            readAt?: {
+                [key: string]: number;
+            };
+            /**
              * @description Property values to set, by property identifier, as `patchCard` sets them: each
              *     replaces the card's value for that property, and the card's other values stay.
              */
@@ -8700,6 +8712,18 @@ export interface components {
             groupPropertyId?: string | null;
             /** @description Value to assign to `groupPropertyId` (`null` or empty clears the property). */
             groupValue?: unknown;
+            /**
+             * @description The `updatedAt` of moved cards as the client read them, by identifier: where the
+             *     move gives them the value of `groupPropertyId`, it is refused with 409 and changes
+             *     nothing if one of them has changed since, as `patchCard`'s `readAt` refuses the
+             *     change of one. Send it for cards that a move into the board's done column
+             *     completes and that advance their own due date (`recurrence.mode`
+             *     `advance_due`). A card left out is moved as it is; one named here must be one of
+             *     `cardIds`.
+             */
+            readAt?: {
+                [key: string]: number;
+            };
         };
         /** @description Response returned by `POST /w/{ws}/boards/{boardId}/views/{viewId}/card-moves`. */
         CardMovesResult: {

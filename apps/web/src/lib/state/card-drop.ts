@@ -3,7 +3,9 @@
  * transaction and one step of undo: places the moved cards between their new
  * neighbours in the board's manual order, the cards' own (`order`), and (when
  * dropped into another column) gives them the column's value. Moved into the
- * column of done, a card that repeats makes its next card. The undo sets the
+ * column of done, a card that repeats makes its next card; one that advances its
+ * own due date instead is sent as it was read (`readAt`), so that of two drops of
+ * the same occurrence the second is refused rather than advancing it twice. The undo sets the
  * moved cards back in one write (`revertCards`): their places, the places of
  * the cards the server numbered anew to make room, their values, and the next
  * cards, which go while the cards repeat again.
@@ -23,7 +25,7 @@ import { withCardProperty, type CardDrop } from './board-parts.ts';
 import { performBoardAction } from './board-sync.ts';
 import type { BoardStore } from './board.svelte.ts';
 import { droppedCardOrder, placeAmongAll } from './card-order.ts';
-import { advancedFrom } from './card-advances.ts';
+import { advancedFrom, completesAdvancing, readNow } from './card-advances.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { nextCardNotices, nextMadeBy, type MadeNext } from './next-cards.svelte.ts';
 
@@ -157,6 +159,17 @@ function applyOptimisticCardDrop(board: BoardStore, plan: PlannedCardDrop): void
   });
 }
 
+/** The moved cards of `plan` it completes, as the board shows them now, that advance their own due date. */
+function completedAdvancing(board: BoardStore, plan: PlannedCardDrop): string[] {
+  const groupBy = plan.needsGroupChange ? plan.groupBy : undefined;
+  if (groupBy === undefined) return [];
+  const value = plan.optionId === '' ? undefined : plan.optionId;
+  return plan.targetIds.filter((id) => {
+    const card = board.card(id);
+    return card && completesAdvancing(board.board, card, withCardProperty(card, groupBy, value));
+  });
+}
+
 /**
  * Takes back a drop in one write: the places of the moved cards and of those
  * numbered anew for them (`companions`, by their place before), the values,
@@ -212,13 +225,20 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
   const performing = performBoardAction(
     board,
     async () => {
+      // Those it completes that advance their own due date are sent as read once no
+      // write of one of them alone is under way; any other drop is shown at once.
+      const completing = completedAdvancing(board, plan);
+      const move =
+        completing.length === 0
+          ? plan.forwardMove
+          : { ...plan.forwardMove, readAt: await readNow(board, completing) };
       const prevCards = board.cards;
       applyOptimisticCardDrop(board, plan);
       try {
         const res = await board.workspace.backend.moveViewCards(
           board.boardId,
           plan.viewId,
-          plan.forwardMove,
+          move,
           said ? { quiet: true } : undefined,
         );
         said = true;

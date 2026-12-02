@@ -807,7 +807,7 @@ async fn calendar_feed_excludes_trashed_cards_trashed_containers_and_removed_mem
 }
 
 #[tokio::test]
-async fn calendar_feed_emits_rrule_for_due_anchored_recurring_cards_only() {
+async fn calendar_feed_emits_rrule_for_due_anchored_recurring_cards_due_on_a_date_only() {
     let th = Setup::local_mode().start().await.init_basic().await;
     let me = th.client.me().await;
     let board_id = create_due_board(&th.client, ROOT_WS, "private", "Recurring Feed").await;
@@ -862,6 +862,29 @@ async fn calendar_feed_emits_rrule_for_due_anchored_recurring_cards_only() {
         .await
         .check_created();
 
+    // Due at a time, it keeps its wall-clock time and weekday where it is completed,
+    // which no rule from its UTC `DTSTART` keeps: its event is its next due point alone.
+    th.client
+        .post(
+            &format!("{ROOT_WS}/boards/{board_id}/cards"),
+            &json!({
+                "title": "Timed Weekly",
+                "properties": {
+                    "assignee": me.id,
+                    "due": {"from": fvoci_server::auth::now_millis() + 3 * 86_400_000},
+                    "status": "todo"
+                },
+                "recurrence": {
+                    "every": 1,
+                    "unit": "week",
+                    "anchor": "due",
+                    "byWeekday": ["mon"]
+                }
+            }),
+        )
+        .await
+        .check_created();
+
     let issued: IssuedCalendarFeed = th
         .client
         .post("/users/me/calendar-feed", &json!({}))
@@ -871,6 +894,10 @@ async fn calendar_feed_emits_rrule_for_due_anchored_recurring_cards_only() {
     let (status, _, ics) = fetch_ics(&th.base_url, feed_path).await;
     assert_eq!(status, StatusCode::OK);
     let lines = unfold_ics(&ics);
+    assert!(
+        lines.iter().any(|line| line == "SUMMARY:Timed Weekly"),
+        "the timed card is in the feed: {lines:?}"
+    );
     let expected_rrule = format!("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL={expected_until}");
     assert_eq!(
         lines
@@ -878,7 +905,7 @@ async fn calendar_feed_emits_rrule_for_due_anchored_recurring_cards_only() {
             .filter(|line| line.starts_with("RRULE:"))
             .count(),
         1,
-        "only due-anchored recurring card should emit RRULE: {lines:?}"
+        "only the due-anchored card due on a date should emit RRULE: {lines:?}"
     );
     assert!(
         lines.contains(&expected_rrule),

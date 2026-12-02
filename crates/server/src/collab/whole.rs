@@ -54,10 +54,20 @@ pub fn writes_body_whole(block: &Block, patch: &BlockPatch) -> bool {
             .deleted_fields
             .iter()
             .any(|field| field == CARD_VALUES_FIELD);
-    let advances = |fields: &JsonMap| {
-        Recurrence::of_fields(fields).is_some_and(|rule| rule.mode == RecurrenceMode::AdvanceDue)
-    };
     changes_values && (advances(&block.fields) || advances(&patch.updated_fields))
+}
+
+/// Whether a change of the values of `block`, and of nothing else of it, writes its body
+/// whole ([`writes_body_whole`]): a card that advances its own due date when it is
+/// completed.
+#[must_use]
+pub fn values_write_body_whole(block: &Block) -> bool {
+    block.block_type.has_room() && advances(&block.fields)
+}
+
+/// Whether `fields` hold a rule of recurrence that advances its card's own due date.
+fn advances(fields: &JsonMap) -> bool {
+    Recurrence::of_fields(fields).is_some_and(|rule| rule.mode == RecurrenceMode::AdvanceDue)
 }
 
 /// The cards and pages whose bodies a batch of patches writes: of `blocks`, those

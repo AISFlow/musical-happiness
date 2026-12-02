@@ -229,16 +229,6 @@ impl RecurrenceMode {
     }
 }
 
-/// Whether an RFC 5545 `.ics` `VEVENT` uses a date-only or UTC date-time `DTSTART`,
-/// determining the format of `RRULE` `UNTIL`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IcsRruleKind {
-    /// `DTSTART;VALUE=DATE:YYYYMMDD` — `UNTIL` uses `YYYYMMDD`.
-    AllDay,
-    /// `DTSTART:YYYYMMDDTHHMMSSZ` — `UNTIL` uses `YYYYMMDDT235959Z`.
-    Timed,
-}
-
 /// A [`Recurrence`] as JSON has it, before its invariants are checked.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -470,9 +460,9 @@ impl Recurrence {
                     == Some(day))
     }
 
-    /// Builds an RFC 5545 `RRULE` property value for `.ics` export of a card whose
-    /// `DTSTART` falls on `start` (the all-day date, or the UTC day of a timed card),
-    /// when the recurrence is anchored to its due date (`RecurrenceAnchor::Due`).
+    /// Builds an RFC 5545 `RRULE` property value for `.ics` export of a card due on the
+    /// date `start` (`DTSTART;VALUE=DATE`), when the recurrence is anchored to its due
+    /// date (`RecurrenceAnchor::Due`).
     ///
     /// A chain counted from the 29th, 30th or 31st of a month clamps to the last day of
     /// a shorter month ([`Recurrence::next_due`]), where RFC 5545 skips the month: the
@@ -481,16 +471,17 @@ impl Recurrence {
     /// the 29th of February the 28th of a year without one.
     ///
     /// Returns `None` for completion-anchored rules, whose schedule cannot be expressed
-    /// statically, and where the subscriber's dates could differ from the server's: a
-    /// `start` that is not the day the chain clamps to, and a timed card whose UTC day
-    /// (or chain) is near the end of a month, or of February for a yearly one, which
-    /// may be another day where it is due.
+    /// statically, and for a `start` that is not the day the chain clamps to, where the
+    /// subscriber's dates would differ from the server's. A card due at a time has no
+    /// rule: its chain keeps its wall-clock time and weekdays in the time zone of whoever
+    /// completes it, which a `DTSTART` in UTC does not carry across offsets and their
+    /// changes, and which nothing exported can name beforehand.
     #[must_use]
-    pub fn to_rrule(&self, start: Date, kind: IcsRruleKind) -> Option<String> {
+    pub fn to_rrule(&self, start: Date) -> Option<String> {
         if self.anchor != RecurrenceAnchor::Due {
             return None;
         }
-        let clamped_days = self.clamped_days(start, kind)?;
+        let clamped_days = self.clamped_days(start)?;
         let freq = match self.unit {
             RecurrenceUnit::Day => "DAILY",
             RecurrenceUnit::Week => "WEEKLY",
@@ -512,15 +503,13 @@ impl Recurrence {
         }
         rrule.push_str(clamped_days);
         if let Some(until) = self.until {
-            let compact = format!("{:04}{:02}{:02}", until.year(), until.month(), until.day());
-            match kind {
-                IcsRruleKind::AllDay => {
-                    let _ = write!(rrule, ";UNTIL={compact}");
-                }
-                IcsRruleKind::Timed => {
-                    let _ = write!(rrule, ";UNTIL={compact}T235959Z");
-                }
-            }
+            let _ = write!(
+                rrule,
+                ";UNTIL={:04}{:02}{:02}",
+                until.year(),
+                until.month(),
+                until.day()
+            );
         }
         Some(rrule)
     }
@@ -528,18 +517,12 @@ impl Recurrence {
     /// The members of an `RRULE` (after `FREQ`, `INTERVAL` and `BYDAY`) that keep the
     /// days of a chain that clamps to the ends of shorter months: `""` for a chain that
     /// never clamps, `None` where `start` cannot be shown to be the chain's own day.
-    fn clamped_days(&self, start: Date, kind: IcsRruleKind) -> Option<&'static str> {
+    fn clamped_days(&self, start: Date) -> Option<&'static str> {
         let origin = self.origin(start);
-        let timed = kind == IcsRruleKind::Timed;
         match self.unit {
             RecurrenceUnit::Day | RecurrenceUnit::Week => Some(""),
             RecurrenceUnit::Month => {
                 let day = origin.day();
-                // A UTC day from the 28th on, or the 1st, may be a day of another
-                // length of month where the card is due.
-                if timed && (day >= 28 || start.day() >= 28 || start.day() == 1) {
-                    return None;
-                }
                 if day < 29 && start.day() < 29 {
                     return Some("");
                 }
@@ -554,10 +537,6 @@ impl Recurrence {
             }
             RecurrenceUnit::Year => {
                 let leap_day = (origin.month(), origin.day()) == (2, 29);
-                let near_leap_day = matches!((start.month(), start.day()), (2, 28 | 29) | (3, 1));
-                if timed && (leap_day || near_leap_day) {
-                    return None;
-                }
                 if !leap_day && (start.month(), start.day()) != (2, 29) {
                     return Some("");
                 }

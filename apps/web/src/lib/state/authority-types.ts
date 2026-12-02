@@ -68,6 +68,13 @@ export interface CardMovesInput {
   groupPropertyId?: string | null;
   groupValue?: PropertyValue | null;
   afterCardId?: string | null;
+  /**
+   * The `updatedAt` of moved cards as they were read, by card: where the move gives
+   * them the group's value, it is refused (409) if one changed since. Sent for the cards
+   * it completes that advance their own due date, so that one occurrence is not
+   * completed twice.
+   */
+  readAt?: Readonly<Record<string, number>>;
 }
 
 export interface CardMovesOutput {
@@ -101,6 +108,15 @@ export const CARD_BATCH_LIMIT = 200;
 
 /** What `batchPatchCards` sets and clears on every card it is given alike: property values only. */
 export type CardPropertiesPatch = Pick<CardPatch, 'updatedProperties' | 'deletedProperties'>;
+
+/**
+ * What `batchPatchCards` sends: the values, and the `updatedAt` of cards as they were
+ * read, by card, refused (409) if one changed since. Sent for the cards it completes
+ * that advance their own due date, so that one occurrence is not completed twice.
+ */
+export interface CardBatchWrite extends CardPropertiesPatch {
+  readAt?: Readonly<Record<string, number>>;
+}
 
 /** Request and response for `POST /w/{ws}/containers/{containerId}/copy-to-workspace`. */
 export interface CopyToWorkspaceInput {
@@ -222,7 +238,7 @@ export interface ServerAuthorityOfBackend {
   batchPatchCards(
     boardId: string,
     cardIds: readonly string[],
-    patch: CardPropertiesPatch,
+    patch: CardBatchWrite,
     telling?: CardTelling,
   ): Promise<CardSummary[]>;
   /**

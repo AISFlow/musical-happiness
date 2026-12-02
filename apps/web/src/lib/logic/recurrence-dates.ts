@@ -33,12 +33,14 @@ function daysInMonth(year: number, month: number): number {
   return month === 2 && leap ? 29 : (MONTH_DAYS[month - 1] ?? 31);
 }
 
-/** Whether `date` falls on the last day of its calendar month (e.g. Jan 31, Feb 28/29, Apr 30). */
-export function isMonthEnd(date: CalendarDate): boolean {
-  const year = Number(date.slice(0, 4));
-  const month = Number(date.slice(5, 7));
-  const day = Number(date.slice(8, 10));
-  return day === daysInMonth(year, month);
+/**
+ * Whether a monthly chain counted from `date` falls on the last day of every month: only one
+ * counted from a 31st, which each shorter month clamps to its last day. A chain keeps the
+ * number of its first day, so one from April 30 goes on to May 30, and one from February 28
+ * to March 28.
+ */
+export function keepsMonthEnd(date: CalendarDate): boolean {
+  return Number(date.slice(8, 10)) === 31;
 }
 
 /** Zero-based Monday-first weekday index (0 = Mon .. 6 = Sun) of a calendar date. */

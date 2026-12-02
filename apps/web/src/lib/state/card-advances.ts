@@ -15,6 +15,7 @@ import {
 } from '../logic/wire.ts';
 
 import type { CardPatch } from './backend.ts';
+import type { BoardStore } from './board.svelte.ts';
 import { sameValue } from './inverse-values.ts';
 
 /** Whether `after`, the change of `before`, completes a card that advances its own due date. */
@@ -28,6 +29,41 @@ export function completesAdvancing(
   return (
     !isDoneValue(rule, cardProperty(before, rule.propertyId)) &&
     isDoneValue(rule, cardProperty(after, rule.propertyId))
+  );
+}
+
+/**
+ * The `updatedAt` the cards of `cardIds` have once no write of one of them alone is under
+ * way, by card: the `readAt` of a write of several cards that completes them.
+ */
+export async function readNow(
+  store: Pick<BoardStore, 'settled' | 'card'>,
+  cardIds: readonly string[],
+): Promise<Record<string, number>> {
+  await store.settled(cardIds);
+  const read: Record<string, number> = {};
+  for (const cardId of cardIds) {
+    const card = store.card(cardId);
+    if (card) read[cardId] = card.updatedAt;
+  }
+  return read;
+}
+
+/**
+ * Whether the value `value` of `propertyId` completes an occurrence of `card`, which
+ * advances its own due date: a done value of the property of the board's rule of done.
+ */
+export function completesAnOccurrence(
+  board: Container | undefined,
+  card: Card,
+  propertyId: string,
+  value: PropertyValue | undefined,
+): boolean {
+  const rule = board?.doneWhen;
+  return (
+    rule?.propertyId === propertyId &&
+    cardRecurrence(card)?.mode === 'advance_due' &&
+    isDoneValue(rule, value)
   );
 }
 

@@ -15,8 +15,8 @@ mod ics;
 use std::fmt::Write as _;
 
 use fvoci_model::{
-    CALENDAR_FEED_MAX_ITEMS, CalendarFeedStatus, ContainerKinds, IcsRruleKind, IssuedCalendarFeed,
-    OrgKind, TimeZone, add_days,
+    CALENDAR_FEED_MAX_ITEMS, CalendarFeedStatus, ContainerKinds, IssuedCalendarFeed, OrgKind,
+    TimeZone, add_days,
 };
 use fvoci_store::{
     CalendarFeedCard, CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview,
@@ -254,33 +254,33 @@ fn append_workspace_events(
 }
 
 fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
-    // The day `DTSTART` falls on: the date of an all-day card, the UTC day of a timed
-    // one (the store indexes a timed due point by its UTC day).
-    let start = card.due_date.parse::<jiff::civil::Date>().ok();
-    let (time, sort_key_millis, rrule_kind) = if let Some(start_millis) = card.due_at_millis {
+    // Only a card due on a date repeats in the feed: one due at a time keeps its
+    // wall-clock time where it is completed, which no rule from a UTC `DTSTART` keeps
+    // (`Recurrence::to_rrule`). Its event is its next due point, and moves with it.
+    let (time, sort_key_millis, rrule) = if let Some(start_millis) = card.due_at_millis {
         (
             CalendarEventTime::Timed {
                 start_millis,
                 end_millis: start_millis.saturating_add(TIMED_EVENT_DURATION_MILLIS),
             },
             start_millis,
-            IcsRruleKind::Timed,
+            None,
         )
     } else {
         let sort_key = date_midnight_utc_millis(&card.due_date)?;
+        let rrule = card
+            .recurrence
+            .as_ref()
+            .zip(card.due_date.parse::<jiff::civil::Date>().ok())
+            .and_then(|(rule, start)| rule.to_rrule(start));
         (
             CalendarEventTime::AllDay {
                 date: card.due_date,
             },
             sort_key,
-            IcsRruleKind::AllDay,
+            rrule,
         )
     };
-    let rrule = card
-        .recurrence
-        .as_ref()
-        .zip(start)
-        .and_then(|(rule, start)| rule.to_rrule(start, rrule_kind));
     let summary = if card.title.is_empty() {
         "Untitled card".to_owned()
     } else {

@@ -4,7 +4,7 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { CalendarDate } from '$lib/logic/dates.ts';
-import { isMonthEnd } from '$lib/logic/recurrence-dates.ts';
+import { keepsMonthEnd } from '$lib/logic/recurrence-dates.ts';
 import {
   modeOf,
   type Recurrence,
@@ -58,7 +58,7 @@ function cadenceText(recurrence: Recurrence, dueDate?: CalendarDate): string {
       : m.card_repeats_every_week_days({ count: recurrence.every, days: list });
   }
   const refDate = recurrence.from ?? dueDate;
-  if (recurrence.unit === 'month' && refDate && isMonthEnd(refDate)) {
+  if (recurrence.unit === 'month' && refDate && keepsMonthEnd(refDate)) {
     return recurrence.every === 1
       ? m.card_repeats_monthly_last_day()
       : m.card_repeats_every_month_last_day({ count: recurrence.every });

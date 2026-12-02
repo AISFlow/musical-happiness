@@ -1383,6 +1383,17 @@
             },
             "type": "array"
           },
+          "readAt": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "The `updatedAt` of cards of the batch as the client read them, by identifier:\nif one of them has changed since, the batch is refused with 409 and changes\nnothing, as `patchCard`'s `readAt` refuses the change of one. Send it with a\ncompletion of cards that advance their own due date (`recurrence.mode`\n`advance_due`), so that of two clients that complete the same occurrence the\nsecond is refused rather than advancing a card a second step. A card left out\nis changed as it is; one named here must be one of `cardIds`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "updatedProperties": {
             "additionalProperties": true,
             "description": "Property values to set, by property identifier, as `patchCard` sets them: each\nreplaces the card's value for that property, and the card's other values stay.",
@@ -1515,6 +1526,17 @@
           },
           "groupValue": {
             "description": "Value to assign to `groupPropertyId` (`null` or empty clears the property)."
+          },
+          "readAt": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "The `updatedAt` of moved cards as the client read them, by identifier: where the\nmove gives them the value of `groupPropertyId`, it is refused with 409 and changes\nnothing if one of them has changed since, as `patchCard`'s `readAt` refuses the\nchange of one. Send it for cards that a move into the board's done column\ncompletes and that advance their own due date (`recurrence.mode`\n`advance_due`). A card left out is moved as it is; one named here must be one of\n`cardIds`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           }
         },
         "required": [
