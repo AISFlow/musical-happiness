@@ -175,8 +175,13 @@ function changedRange(old: string, next: string): { from: number; to: number; in
   return { from, to: old.length - tail, inserted: next.slice(from, next.length - tail) };
 }
 
-/** The splices that give `block` the text `next`, its runs keeping their formatting. */
-export function blockSplices(block: Block, next: string, format: PackageFormat): Splice[] {
+/**
+ * The splices that give `block` the text `wanted`, its runs keeping their
+ * formatting. A paragraph is one line: a tab or a line break pasted in is a
+ * space (the document's own are markup, which a locked paragraph keeps).
+ */
+export function blockSplices(block: Block, wanted: string, format: PackageFormat): Splice[] {
+  const next = wanted.replace(/[\t\r\n]/g, ' ');
   if (block.locked || next === block.text) return [];
   const splices: Splice[] = [];
   if (block.layout) splices.push({ start: block.layout.start, end: block.layout.end, insert: '' });

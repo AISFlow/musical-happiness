@@ -50,7 +50,7 @@
       {@const dirty = dirtyOf(tab)}
       <div
         class={[
-          'tab group flex max-w-60 min-w-0 shrink-0 items-center border border-b-0 text-sm',
+          'tab group flex max-w-60 min-w-0 shrink-0 items-center text-sm',
           selected ? 'border-border bg-background' : 'border-transparent text-muted-foreground',
         ]}
         data-testid="studio-tab"
@@ -104,8 +104,10 @@
 </div>
 
 <style>
-  /* A tab is rounded at its top only, standing on the bar's line. */
+  /* A tab is drawn and rounded at its top and sides only, standing on the bar's line. */
   .tab {
+    border-style: solid;
+    border-width: 1px 1px 0;
     border-start-start-radius: var(--radius-md);
     border-start-end-radius: var(--radius-md);
   }

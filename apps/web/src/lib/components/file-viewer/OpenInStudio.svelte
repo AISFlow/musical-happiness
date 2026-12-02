@@ -2,8 +2,11 @@
   The viewer's "Open in the editing page" (전용 편집 페이지에서 열기): for a
   file the document studio edits (a Word or Hangul document, here) that the
   reader may write a version of, the viewer closes and the studio opens on
-  it. Nothing for another, or where the viewer was opened with no place for
-  it (its `place` or `onOpen` not given). Decided here, in the viewer's own
+  it. Where the viewer was opened without its versions (a body's file
+  block), whether the reader may write is not known here: the studio says
+  so when not. Nothing for another file, for one the reader may not write,
+  or where the viewer was opened with no place for it (its `place` or
+  `onOpen` not given). Decided here, in the viewer's own
   chunk, so that what opens the viewer carries none of it.
 -->
 <script lang="ts">
@@ -22,7 +25,7 @@
 
   let { file, canWrite, onOpen }: Props = $props();
 
-  const place = $derived(canWrite && studioKindOf(file.name) ? file.place : undefined);
+  const place = $derived(canWrite !== false && studioKindOf(file.name) ? file.place : undefined);
 </script>
 
 {#if onOpen && place}

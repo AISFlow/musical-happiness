@@ -7,9 +7,9 @@
  * goes past the screen's width and Back takes the panel away.
  *
  * The preview's data live in the page: a file attached is gone when the page
- * loads again. A reload is tried for what it keeps (the studio at its
- * address, its tabs, the draft on this browser); a draft is offered back on
- * the file opened again in the same page.
+ * loads again, and its identifiers are counted again from the start. After a
+ * reload the same file is put back, under the same identifier, for the draft
+ * kept on this browser to be offered back on it.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -87,7 +87,7 @@ test.describe('document studio', () => {
     await expect.poll(() => draftKeys(page)).toHaveLength(1);
 
     // A second document, from the container's files: a Markdown file as text.
-    await attachThroughApi(page, 'notes.md', NOTES);
+    await uploadThroughApi(page, 'notes.md', new TextEncoder().encode(NOTES), 'text/markdown');
     await page.getByTestId('studio-open').click();
     await page.getByTestId('studio-open-file').filter({ hasText: 'notes.md' }).click();
     await expect(tabs(page)).toHaveCount(2);
@@ -130,7 +130,7 @@ test.describe('document studio', () => {
     await expect(page.getByTestId('file-versions-list').locator('li[data-version]')).toHaveCount(2);
   });
 
-  test('comes back at its address after a reload, with its tabs and the draft', async ({
+  test('comes back at its address after a reload, with its tabs, and offers the draft back', async ({
     page,
   }) => {
     await openStudio(page);
@@ -146,6 +146,18 @@ test.describe('document studio', () => {
     // The preview forgot the file attached; the draft is still on this browser.
     await expect(page.getByTestId('studio-failed')).toBeVisible();
     expect(await draftKeys(page)).toHaveLength(1);
+
+    // The same file put back takes the same identifier: opened again, the draft is offered.
+    const fileId = /\/files\/([^/]+)\/studio$/.exec(new URL(address).pathname)?.[1];
+    expect(await uploadThroughApi(page, 'studio-report.docx', wordDocument(), DOCX)).toBe(
+      fileId && decodeURIComponent(fileId),
+    );
+    await page.getByTestId('studio-failed').getByRole('button', { name: 'Try again' }).click();
+    await expect(studio(page)).toHaveAttribute('data-status', 'ready');
+    await expect(page.getByTestId('studio-draft-offer')).toBeVisible();
+    await page.getByTestId('studio-draft-restore').click();
+    await expect(await fieldOf(page, 'Typed before the reload')).toBeVisible();
+    await expect(saveState(page)).toHaveAttribute('data-state', 'restored');
   });
 
   test('opens a Hangul document, and on a phone nothing goes past the screen', async ({ page }) => {
@@ -187,23 +199,48 @@ test.describe('document studio', () => {
     await expect(page.getByTestId('studio-outline')).toBeHidden();
     await expect(studio(page)).toBeVisible();
     expect(await overflow()).toBe(0);
+
+    // Printed, the page is the document alone: no header, tabs or app around it.
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.getByTestId('studio-paper')).toBeVisible();
+    await expect(await fieldOf(page, '보고서 제목')).toBeVisible();
+    for (const hidden of ['studio-header', 'studio-tab-bar', 'studio-tools']) {
+      await expect(page.getByTestId(hidden), hidden).toBeHidden();
+    }
+    const shown = await page.evaluate(
+      () =>
+        [...document.body.querySelectorAll('*')].filter((element) => {
+          if (element.closest('.document-studio')) return false;
+          if (element.contains(document.querySelector('.document-studio'))) return false;
+          const box = element.getBoundingClientRect();
+          return getComputedStyle(element).display !== 'none' && box.width * box.height > 0;
+        }).length,
+    );
+    expect(shown, 'elements printed beside the studio').toBe(0);
   });
 });
 
-/** Uploads a text file into the card's board, as the reader, through the preview's backend. */
-async function attachThroughApi(page: Page, name: string, text: string): Promise<void> {
-  await page.evaluate(
-    async ({ name, text, path }) => {
+/**
+ * Uploads a file into the studio's container (the card's board), as the
+ * reader, through the preview's backend; says the identifier it was given.
+ */
+function uploadThroughApi(
+  page: Page,
+  name: string,
+  bytes: Uint8Array,
+  type: string,
+): Promise<string> {
+  return page.evaluate(
+    async ({ name, bytes, type, path }) => {
       interface Backend {
         upload(containerId: string, file: File): Promise<{ fileId: string }>;
       }
       const { backend } = (window as unknown as { fvociDev: { backend: Backend } }).fvociDev;
       const containerId = /\/containers\/([^/]+)\//.exec(path)?.[1] ?? '';
-      await backend.upload(
-        decodeURIComponent(containerId),
-        new File([text], name, { type: 'text/markdown' }),
-      );
+      const file = new File([new Uint8Array(bytes)], name, { type });
+      const { fileId } = await backend.upload(decodeURIComponent(containerId), file);
+      return fileId;
     },
-    { name, text, path: new URL(page.url()).pathname },
+    { name, bytes: [...bytes], type, path: new URL(page.url()).pathname },
   );
 }

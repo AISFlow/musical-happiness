@@ -95,7 +95,9 @@ export class StudioDocument {
     this.#keep();
   });
   #closed = false;
-  /** Whether the list of versions was read by `open` already (the list reads itself once, made). */
+  /** Counts what was asked to be shown, an older version or the edited one, so a late read is let go. */
+  #showing = 0;
+  /** Whether `open` ran already: the list reads itself once, made, for the first open alone. */
   #listed = false;
 
   constructor(workspace: Workspace, file: StudioFile, keepsDrafts: boolean) {
@@ -167,6 +169,10 @@ export class StudioDocument {
   /** Reads the file as its newest version, and what drafts there are of it. */
   async open(): Promise<void> {
     this.status = { name: 'loading' };
+    // The list's own first read serves the first open only; any later one (a retry after
+    // a failure, a reload) reads the list again.
+    const listed = this.#listed;
+    this.#listed = true;
     const { backend } = this.#workspace;
     const { containerId, fileId } = this.file;
     try {
@@ -187,8 +193,7 @@ export class StudioDocument {
       this.status = { name: 'failed', reason: 'unsupported' };
       return;
     }
-    await (this.#listed ? this.list?.read() : this.list?.first);
-    this.#listed = true;
+    await (listed ? this.list?.read() : this.list?.first);
     const current = this.list?.current;
     if (!current) {
       this.status = { name: 'failed', reason: 'unreadable' };
@@ -368,18 +373,24 @@ export class StudioDocument {
   async reload(): Promise<void> {
     this.#keeper.flush();
     this.saving = { name: 'idle' };
+    this.#showing += 1;
     this.older = undefined;
     await this.open();
   }
 
-  /** Shows an older version in the edited one's place, to be read; none goes back. */
+  /**
+   * Shows an older version in the edited one's place, to be read; none goes
+   * back. Only the last asked for is shown: one read late, after another was
+   * asked for (or the edited one again), is let go.
+   */
   async showVersion(version: FileVersion | undefined): Promise<boolean> {
+    const turn = (this.#showing += 1);
     if (!version || version.version === this.base) {
       this.older = undefined;
       return true;
     }
     const read = await this.#read(version);
-    if (typeof read === 'string' || this.#closed) return false;
+    if (typeof read === 'string' || this.#closed || turn !== this.#showing) return false;
     this.older = read;
     return true;
   }

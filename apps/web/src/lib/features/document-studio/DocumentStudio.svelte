@@ -111,7 +111,7 @@
   /** A tab with changes not saved, asked about before it closes (the question is open while set). */
   let closing = $state<StudioTab>();
   /** The tab last asked about: the dialog clears `closing` as it closes, before it confirms. */
-  let asked: StudioTab | undefined;
+  let asked = $state.raw<StudioTab>();
   /** Going back, asked about where changes not saved have no draft kept (a diary, the own space). */
   let leaving = $state(false);
 

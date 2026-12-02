@@ -143,7 +143,7 @@
             </ol>
           {/if}
         </nav>
-        <dl class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-sm" data-testid="studio-stats">
+        <dl class="stats grid gap-x-3 gap-y-1 text-sm" data-testid="studio-stats">
           <dt class="text-muted-foreground">{m.documentStudio_stats_characters()}</dt>
           <dd class="text-right tabular-nums" data-testid="studio-stats-characters">
             {stats.characters}
@@ -189,3 +189,10 @@
     {/if}
   </div>
 </div>
+
+<style>
+  /* Each figure's name, and its number at the end of the line. */
+  .stats {
+    grid-template-columns: 1fr auto;
+  }
+</style>

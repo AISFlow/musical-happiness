@@ -189,22 +189,28 @@ class Viewing {
 export const viewing = new Viewing();
 
 /** How the file blocks of `source`'s bodies open the viewer; none for a source that cannot read bytes. */
-export function viewerLinkOf(source: Pick<FileSource, 'bytes'>): FileViewerLink | undefined {
-  const bytes = source.bytes;
+export function viewerLinkOf(
+  source: Pick<FileSource, 'bytes' | 'scope'>,
+): FileViewerLink | undefined {
+  const { bytes, scope } = source;
   if (!bytes) return undefined;
   return {
     opens: (details) =>
       opensInViewer(details.name, details.size) && !(isHangulName(details.name) && hangulRefused()),
-    open: (fileId, details, back) =>
-      viewing.open(
+    open: (fileId, details, back) => {
+      // The container shown, whose file it is: where the document studio opens it.
+      const containerId = scope?.();
+      return viewing.open(
         {
           name: details.name,
           size: details.size,
           // Bytes that cannot be read are the viewer's to tell; the source has reported why.
           read: (signal) => bytes(fileId, signal).catch(() => undefined),
+          place: containerId === undefined ? undefined : { containerId, fileId },
         },
         back,
-      ),
+      );
+    },
   };
 }
 

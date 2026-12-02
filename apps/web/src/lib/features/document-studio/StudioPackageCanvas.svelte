@@ -103,9 +103,9 @@
       <div class="my-1 overflow-x-auto">
         <table class="studio-table w-full border-collapse" data-testid="studio-table">
           <tbody>
-            {#each item.rows as row}
+            {#each item.rows as row, r (r)}
               <tr>
-                {#each row as cell}
+                {#each row as cell, c (c)}
                   <td class="border border-border p-1">
                     {#each cell as index (index)}
                       {@render field(index)}
