@@ -210,7 +210,7 @@ export function operatorErrorMessage(error: unknown, options: OperatorErrorOptio
   if (
     error.status === 409 &&
     error.reason === undefined &&
-    (options.confirmingPassword || options.hasPassword === false)
+    (options.hasPassword === false || (options.confirmingPassword && options.hasPassword !== true))
   ) {
     return m.operator_err_password_not_set();
   }

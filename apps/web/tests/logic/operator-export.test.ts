@@ -132,6 +132,9 @@ describe('operator register CSV exports', () => {
     expect(operatorErrorMessage(new BackendError(409), { confirmingPassword: true })).toContain(
       'Set a password',
     );
+    expect(
+      operatorErrorMessage(new BackendError(409), { confirmingPassword: true, hasPassword: true }),
+    ).not.toContain('Set a password');
     expect(operatorErrorMessage(new BackendError(409), { hasPassword: false })).toContain(
       'Set a password',
     );
@@ -147,5 +150,8 @@ describe('operator register CSV exports', () => {
     expect(operatorErrorMessage(new BackendError(409), { confirmingPassword: true })).toContain(
       '비밀번호를 설정',
     );
+    expect(
+      operatorErrorMessage(new BackendError(409), { confirmingPassword: true, hasPassword: true }),
+    ).not.toContain('비밀번호를 설정');
   });
 });

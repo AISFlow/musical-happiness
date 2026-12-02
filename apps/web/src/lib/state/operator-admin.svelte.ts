@@ -25,6 +25,16 @@ export interface OperatorAdminShell {
   onPoliciesUpdated?(): void;
 }
 
+interface RecentSubjectMutation {
+  seq: number;
+  erased?: true;
+  suspensionSeq?: number;
+  processingSuspendedAt?: number | null;
+  processingSuspendedReason?: string | null;
+  emailVerifiedSeq?: number;
+  emailVerifiedAt?: number;
+}
+
 const REGISTER_PAGE_SIZE = 50;
 
 export class OperatorAdminStore {
@@ -67,6 +77,9 @@ export class OperatorAdminStore {
   #loadGen = 0;
   #overviewGen = 0;
   #searchGen = 0;
+  #mutationSeq = 0;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal reconciliation map, not rendered
+  readonly #recentMutations = new Map<string, RecentSubjectMutation>();
   #auditGen = 0;
   #privilegeGen = 0;
   #destructionGen = 0;
@@ -181,20 +194,49 @@ export class OperatorAdminStore {
     }
   }
 
+  #reconcileSearchResults(
+    users: readonly OperatorUserSummary[],
+    startMutationSeq: number,
+  ): OperatorUserSummary[] {
+    if (this.#mutationSeq === startMutationSeq) return [...users];
+    const reconciled: OperatorUserSummary[] = [];
+    for (const user of users) {
+      const mut = this.#recentMutations.get(user.id);
+      if (!mut || mut.seq <= startMutationSeq) {
+        reconciled.push(user);
+        continue;
+      }
+      if (mut.erased) continue;
+      const next: OperatorUserSummary = { ...user };
+      if (mut.suspensionSeq !== undefined && mut.suspensionSeq > startMutationSeq) {
+        next.processingSuspendedAt = mut.processingSuspendedAt ?? null;
+        next.processingSuspendedReason = mut.processingSuspendedReason ?? null;
+      }
+      if (mut.emailVerifiedSeq !== undefined && mut.emailVerifiedSeq > startMutationSeq) {
+        next.emailVerifiedAt = user.emailVerifiedAt ?? mut.emailVerifiedAt ?? null;
+      }
+      reconciled.push(next);
+    }
+    return reconciled;
+  }
+
   async searchUsers(query: string, reason: string): Promise<OperatorUserSummary[] | undefined> {
     const gen = ++this.#searchGen;
+    const startMutationSeq = this.#mutationSeq;
     try {
       const response = await this.#api.searchUsers(query, reason);
       if (gen !== this.#searchGen) return undefined;
-      this.searchResults = response.users;
+      const reconciled = this.#reconcileSearchResults(response.users, startMutationSeq);
+      this.searchResults = reconciled;
       this.searchQueried = true;
-      if (!response.users.some((user) => user.id === this.selectedUserId)) {
-        this.selectedUserId = response.users[0]?.id;
+      if (!reconciled.some((user) => user.id === this.selectedUserId)) {
+        this.selectedUserId = reconciled[0]?.id;
       }
       await this.refreshOverview();
-      return response.users;
+      return reconciled;
     } catch (error) {
-      if (gen === this.#searchGen && this.#intercept(error)) return undefined;
+      if (gen !== this.#searchGen) return undefined;
+      if (this.#intercept(error)) return undefined;
       throw error;
     }
   }
@@ -220,14 +262,19 @@ export class OperatorAdminStore {
   ): Promise<OperatorSuspensionResult | undefined> {
     try {
       const result = await this.#api.setSuspension(userId, suspended, reason);
+      const seq = ++this.#mutationSeq;
+      const prev = this.#recentMutations.get(userId);
+      const processingSuspendedAt = result.processingSuspendedAt ?? null;
+      const processingSuspendedReason = result.processingSuspendedReason ?? null;
+      this.#recentMutations.set(userId, {
+        ...prev,
+        seq,
+        suspensionSeq: seq,
+        processingSuspendedAt,
+        processingSuspendedReason,
+      });
       this.searchResults = this.searchResults.map((user) =>
-        user.id === userId
-          ? {
-              ...user,
-              processingSuspendedAt: result.processingSuspendedAt ?? null,
-              processingSuspendedReason: result.processingSuspendedReason ?? null,
-            }
-          : user,
+        user.id === userId ? { ...user, processingSuspendedAt, processingSuspendedReason } : user,
       );
       await this.refreshOverview();
       return result;
@@ -241,6 +288,14 @@ export class OperatorAdminStore {
     try {
       await this.#api.verifyEmail(userId, reason);
       const now = Date.now();
+      const seq = ++this.#mutationSeq;
+      const prev = this.#recentMutations.get(userId);
+      this.#recentMutations.set(userId, {
+        ...prev,
+        seq,
+        emailVerifiedSeq: seq,
+        emailVerifiedAt: now,
+      });
       this.searchResults = this.searchResults.map((user) =>
         user.id === userId ? { ...user, emailVerifiedAt: user.emailVerifiedAt ?? now } : user,
       );
@@ -259,6 +314,9 @@ export class OperatorAdminStore {
       if (this.#intercept(error)) return false;
       throw error;
     }
+    const seq = ++this.#mutationSeq;
+    const prev = this.#recentMutations.get(userId);
+    this.#recentMutations.set(userId, { ...prev, seq, erased: true });
     this.searchResults = this.searchResults.filter((user) => user.id !== userId);
     if (this.selectedUserId === userId) this.selectedUserId = this.searchResults[0]?.id;
     await this.refreshOverview();

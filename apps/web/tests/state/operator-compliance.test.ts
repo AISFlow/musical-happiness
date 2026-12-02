@@ -15,6 +15,7 @@ import {
   Workspace,
   type OperatorAuditPage,
   type OperatorOverview,
+  type OperatorUserSearchResponse,
 } from '$lib/state/index.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
@@ -398,5 +399,58 @@ describe('PIPA data-subject privacy and operator compliance state', () => {
     expect(workspace.me?.processingSuspendedAt).toBeDefined();
     expect(workspace.workspaces).toEqual([]);
     workspace.close();
+  });
+
+  it('reconciles overlapping searchUsers against concurrent setSuspension/verifyEmail/eraseUser and suppresses superseded failed searches', async () => {
+    const { world, readerId, otherId, operatorApi } = await setupComplianceWorld();
+    world.passwordConfirmedAt.set(readerId, world.now());
+
+    const thirdId = [...world.users.keys()].find((id) => id !== readerId && id !== otherId);
+    if (!thirdId) throw new Error('expected third user');
+    world.userEmailVerifiedAt.delete(otherId);
+
+    const store = new OperatorAdminStore(operatorApi);
+    await store.load();
+
+    // Capture a pre-mutation search snapshot (otherId unsuspended & unverified, thirdId still present).
+    const snapshot = await operatorApi.searchUsers('example.com', 'baseline snapshot');
+    const pendingSearch = deferred<OperatorUserSearchResponse>();
+    const searchSpy = vi
+      .spyOn(operatorApi, 'searchUsers')
+      .mockReturnValueOnce(pendingSearch.promise);
+
+    // Start searchUsers BEFORE mutations; select the user about to be erased.
+    store.selectedUserId = thirdId;
+    const staleSearch = store.searchUsers('example.com', 'older in-flight search');
+
+    // Run concurrent mutations while older searchUsers is still in flight.
+    await store.setSuspension(otherId, true, 'PIPA Art. 37 suspension');
+    await store.verifyEmail(otherId, 'Manual verification');
+    await store.eraseUser(thirdId, 'PIPA Art. 36 erasure');
+
+    // Now the older search resolves with pre-mutation rows.
+    pendingSearch.resolve(snapshot);
+    const reconciled = await staleSearch;
+    expect(reconciled?.map((u) => u.id)).not.toContain(thirdId);
+    expect(store.searchResults.map((u) => u.id)).not.toContain(thirdId);
+    expect(store.selectedUserId).not.toBe(thirdId);
+
+    const reconciledOther = store.searchResults.find((u) => u.id === otherId);
+    expect(reconciledOther?.processingSuspendedAt).toBeTruthy();
+    expect(reconciledOther?.processingSuspendedReason).toBe('PIPA Art. 37 suspension');
+    expect(reconciledOther?.emailVerifiedAt).toBeTruthy();
+
+    // Superseded failed search must return undefined without rethrowing.
+    const failedOlder = deferred<OperatorUserSearchResponse>();
+    const newerSuccess = deferred<OperatorUserSearchResponse>();
+    searchSpy.mockReturnValueOnce(failedOlder.promise).mockReturnValueOnce(newerSuccess.promise);
+
+    const pOlder = store.searchUsers('a', 'older failing');
+    const pNewer = store.searchUsers('b', 'newer succeeding');
+    failedOlder.reject(new BackendError(500));
+    await expect(pOlder).resolves.toBeUndefined();
+
+    newerSuccess.resolve({ users: reconciled ?? [] });
+    await expect(pNewer).resolves.toBeDefined();
   });
 });
