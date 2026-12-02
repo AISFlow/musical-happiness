@@ -37,7 +37,7 @@
 </script>
 
 <div
-  class="studio-chrome flex min-h-11 items-stretch gap-1 border-b bg-muted/40 px-2"
+  class="studio-chrome flex min-h-10 items-stretch gap-1 border-b bg-muted/40 px-2"
   data-testid="studio-tab-bar"
 >
   <nav
@@ -50,7 +50,7 @@
       {@const dirty = dirtyOf(tab)}
       <div
         class={[
-          'group flex max-w-60 min-w-0 shrink-0 items-center rounded-t-md border-x border-t text-sm',
+          'tab group flex max-w-60 min-w-0 shrink-0 items-center border border-b-0 text-sm',
           selected ? 'border-border bg-background' : 'border-transparent text-muted-foreground',
         ]}
         data-testid="studio-tab"
@@ -62,7 +62,7 @@
           aria-current={selected ? 'page' : undefined}
           aria-label={dirty ? m.documentStudio_tab_unsaved({ name }) : name}
           title={index < 9 ? `${name} (${tabKeyLabel(index)})` : name}
-          class="flex min-h-8 min-w-0 items-center gap-1.5 truncate py-1 ps-2.5 pe-1 outline-none focus-visible:ring-2 focus-visible:ring-ring roomy:min-h-touch"
+          class="flex min-h-8 min-w-0 items-center gap-1.5 truncate py-1 pr-1 pl-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring roomy:min-h-touch"
           onclick={(event) => {
             if (!plainPress(event)) return;
             event.preventDefault();
@@ -77,7 +77,7 @@
         </a>
         <button
           type="button"
-          class="me-1 grid size-7 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none roomy:size-touch"
+          class="mr-1 grid size-7 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none roomy:size-touch"
           aria-label={m.documentStudio_tab_close({ name })}
           title={selected
             ? `${m.documentStudio_tab_close({ name })} (${closeKeyLabel()})`
@@ -102,3 +102,11 @@
     <span class="max-sm:sr-only">{m.documentStudio_open()}</span>
   </button>
 </div>
+
+<style>
+  /* A tab is rounded at its top only, standing on the bar's line. */
+  .tab {
+    border-start-start-radius: var(--radius-md);
+    border-start-end-radius: var(--radius-md);
+  }
+</style>

@@ -32,16 +32,13 @@
 </script>
 
 <div
-  class={[
-    'studio-text mx-auto grid h-full min-h-0 w-full max-w-[min(100%,110rem)] gap-3',
-    mode === 'split' && 'grid-rows-2 md:grid-cols-2 md:grid-rows-1',
-  ]}
+  class={['studio-text grid h-full min-h-0 w-full gap-3', mode === 'split' && 'split']}
   data-testid="studio-text"
   data-mode={mode}
 >
   {#if mode !== 'read'}
     <textarea
-      class="studio-paper min-h-48 w-full resize-none rounded-md bg-background p-4 font-mono text-sm leading-relaxed text-foreground shadow-sm ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      class="studio-paper pane w-full resize-none rounded-md bg-background p-4 font-mono text-sm leading-relaxed text-foreground shadow-sm ring-1 ring-border outline-none focus-visible:ring-2 focus-visible:ring-ring"
       aria-label={m.documentStudio_text_label({ name })}
       value={text}
       readonly={readOnly}
@@ -53,7 +50,7 @@
   {/if}
   {#if mode !== 'edit'}
     <section
-      class="studio-paper min-h-48 overflow-auto rounded-md bg-background p-4 shadow-sm ring-1 ring-border"
+      class="studio-paper pane overflow-auto rounded-md bg-background p-4 shadow-sm ring-1 ring-border"
       aria-label={m.documentStudio_preview()}
       data-testid="studio-text-preview"
     >
@@ -65,3 +62,19 @@
     </section>
   {/if}
 </div>
+
+<style>
+  /* Split: one above the other on a narrow screen, side by side from 48rem. */
+  .split {
+    grid-template-rows: 1fr 1fr;
+  }
+  @media (min-width: 48rem) {
+    .split {
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: none;
+    }
+  }
+  .pane {
+    min-height: 12rem;
+  }
+</style>

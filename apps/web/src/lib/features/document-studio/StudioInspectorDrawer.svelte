@@ -67,7 +67,7 @@
 </script>
 
 <div class="flex h-full min-h-0 w-full flex-col bg-background" data-testid="studio-inspector">
-  <div class="flex min-h-11 items-center gap-1 border-b px-2">
+  <div class="flex min-h-12 items-center gap-1 border-b px-2">
     <div role="tablist" aria-label={m.documentStudio_inspector()} class="flex flex-1 gap-1">
       {#each TABS as each (each.id)}
         <button
@@ -80,7 +80,7 @@
             'min-h-8 rounded-md px-2.5 text-sm roomy:min-h-touch',
             tab === each.id
               ? 'bg-accent font-medium text-foreground'
-              : 'text-muted-foreground hover:bg-accent/60',
+              : 'text-muted-foreground hover:bg-accent',
           ]}
           data-testid="studio-inspector-{each.id}"
           onclick={() => {
@@ -145,13 +145,13 @@
         </nav>
         <dl class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-sm" data-testid="studio-stats">
           <dt class="text-muted-foreground">{m.documentStudio_stats_characters()}</dt>
-          <dd class="text-end tabular-nums" data-testid="studio-stats-characters">
+          <dd class="text-right tabular-nums" data-testid="studio-stats-characters">
             {stats.characters}
           </dd>
           <dt class="text-muted-foreground">{m.documentStudio_stats_words()}</dt>
-          <dd class="text-end tabular-nums">{stats.words}</dd>
+          <dd class="text-right tabular-nums">{stats.words}</dd>
           <dt class="text-muted-foreground">{m.documentStudio_stats_paragraphs()}</dt>
-          <dd class="text-end tabular-nums" data-testid="studio-stats-paragraphs">
+          <dd class="text-right tabular-nums" data-testid="studio-stats-paragraphs">
             {stats.paragraphs}
           </dd>
         </dl>

@@ -11,28 +11,25 @@
 <script lang="ts">
   import type { EditedFile } from '$lib/file-viewer/editing.svelte.ts';
   import type { EditLease } from '$lib/file-viewer/lease.svelte.ts';
+  import type { FilePlace } from '$lib/file-viewer/session.svelte.ts';
   import type { Regional } from '$lib/logic/regional.ts';
 
   import { editorChunk, viewerChunk } from './chunk.svelte.ts';
-  import { viewing, type StudioTarget } from './viewing.svelte.ts';
+  import { viewing } from './viewing.svelte.ts';
 
   interface Props {
     regional?: Regional | undefined;
     /** Opens a file in the document studio, the viewer closed; without it the viewer offers none. */
-    onStudio?: ((target: StudioTarget) => void) | undefined;
+    onStudio?: ((place: FilePlace) => void) | undefined;
   }
 
   let { regional, onStudio }: Props = $props();
 
   /** "Open in the editing page": the viewer closes, and the studio opens on the file. */
-  const openStudio = $derived.by(() => {
-    const target = viewing.studio;
-    if (!target || !onStudio || !viewing.versions?.canWrite) return undefined;
-    return () => {
-      viewing.forget();
-      onStudio(target);
-    };
-  });
+  function openStudio(place: FilePlace): void {
+    viewing.forget();
+    onStudio?.(place);
+  }
 
   const Viewer = $derived(viewerChunk.component);
   const Editor = $derived(editorChunk.component);
@@ -61,7 +58,7 @@
       versions={viewing.versions}
       {regional}
       released={viewing.released}
-      onOpenStudio={openStudio}
+      onOpenStudio={onStudio && openStudio}
       onClose={() => {
         viewing.close();
       }}

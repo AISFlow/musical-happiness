@@ -2888,5 +2888,7 @@
   "documentStudio_heading": "Heading {level}",
   "documentStudio_cell": "Row {row}, column {column}",
   "documentStudio_older": "Version {version}, to read only",
-  "documentStudio_older_back": "Back to the version edited"
+  "documentStudio_older_back": "Back to the version edited",
+  "documentStudio_leave_title": "Leave without saving?",
+  "documentStudio_leave_confirm": "Leave"
 }

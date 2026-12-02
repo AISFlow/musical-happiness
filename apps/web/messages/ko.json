@@ -2888,5 +2888,7 @@
   "documentStudio_heading": "제목 {level}",
   "documentStudio_cell": "{row}행 {column}열",
   "documentStudio_older": "버전 {version} · 읽기 전용",
-  "documentStudio_older_back": "편집하던 버전으로"
+  "documentStudio_older_back": "편집하던 버전으로",
+  "documentStudio_leave_title": "저장하지 않고 나갈까요?",
+  "documentStudio_leave_confirm": "나가기"
 }

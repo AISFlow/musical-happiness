@@ -79,7 +79,7 @@
     regional?: Regional | undefined;
     onClose: () => void;
     /** Opens the file in the document studio, over the whole window; without it the viewer offers none. */
-    onOpenStudio?: (() => void) | undefined;
+    onOpenStudio?: ((place: NonNullable<ViewedFile['place']>) => void) | undefined;
     /** Opens the editor on the version shown, with the file's lease; without it the viewer offers no editing. */
     onEdit?: ((edited: EditedFile, lease: EditLease) => void) | undefined;
     /** A lease of the reader's being let go of: who edits the file is asked once it went. */
@@ -385,7 +385,7 @@
           {m.viewer_older_version()}
         </p>
       {/if}
-      <OpenInStudio onOpen={onOpenStudio} />
+      <OpenInStudio {file} canWrite={versions?.canWrite} onOpen={onOpenStudio} />
       {#if editable}
         <IconButton
           label={m.viewer_edit()}

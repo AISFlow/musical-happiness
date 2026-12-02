@@ -90,7 +90,7 @@
 {/snippet}
 
 <article
-  class="studio-paper mx-auto box-border bg-background px-[clamp(1rem,7%,4.5rem)] py-[clamp(1.25rem,8%,5rem)] text-foreground shadow-sm ring-1 ring-border"
+  class="studio-paper page mx-auto bg-background text-foreground shadow-sm ring-1 ring-border"
   style:width="min({(PAGE_WIDTHS[width] * zoom) / 100}px, 100%)"
   style:font-size="{zoom}%"
   data-testid="studio-paper"
@@ -100,13 +100,13 @@
     {#if item.kind === 'block'}
       {@render field(item.index)}
     {:else}
-      <div class="my-2 overflow-x-auto">
-        <table class="studio-table w-full border-collapse text-[0.95em]" data-testid="studio-table">
+      <div class="my-1 overflow-x-auto">
+        <table class="studio-table w-full border-collapse" data-testid="studio-table">
           <tbody>
-            {#each item.rows as row, rowIndex (rowIndex)}
+            {#each item.rows as row}
               <tr>
-                {#each row as cell, cellIndex (cellIndex)}
-                  <td class="border border-border p-1 align-top">
+                {#each row as cell}
+                  <td class="border border-border p-1">
                     {#each cell as index (index)}
                       {@render field(index)}
                     {/each}
@@ -120,3 +120,16 @@
     {/if}
   {/each}
 </article>
+
+<style>
+  /* The page's margins grow with it, as a document's do; in the studio's chunk, not the app's style sheet. */
+  .page {
+    padding: clamp(1.25rem, 8%, 5rem) clamp(1rem, 7%, 4.5rem);
+  }
+  .studio-table {
+    font-size: 0.95em;
+  }
+  td {
+    vertical-align: top;
+  }
+</style>

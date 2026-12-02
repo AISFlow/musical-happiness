@@ -220,7 +220,7 @@
         {/each}
       </div>
     {/if}
-    <span class="ms-auto text-xs text-muted-foreground tabular-nums sm:hidden" role="status">
+    <span class="ml-auto text-xs text-muted-foreground tabular-nums sm:hidden" role="status">
       {badge}
     </span>
   </div>

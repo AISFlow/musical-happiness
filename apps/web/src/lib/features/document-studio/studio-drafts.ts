@@ -139,18 +139,6 @@ export function dropDraft(place: DraftPlace, base: number): void {
   }
 }
 
-/** Forgets the drafts of a file. */
-export function dropDrafts(place: DraftPlace): void {
-  const kept = storage();
-  if (!kept) return;
-  try {
-    const start = fileKey(place);
-    for (const key of Object.keys(kept)) if (key.startsWith(start)) kept.removeItem(key);
-  } catch {
-    // Nothing to forget without storage.
-  }
-}
-
 /**
  * What the drafts of a file come to, the file being at version `current`:
  * one to offer back (written from `current`), and one in conflict (written

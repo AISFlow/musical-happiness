@@ -22,7 +22,7 @@
   header, tabs, banners and panel are not.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
@@ -108,8 +108,12 @@
   let zoom = $state(100);
   let mode = $state<TextMode>(untrack(() => (page.stage === 'compact' ? 'edit' : 'split')));
   let picking = $state(false);
-  /** A tab with changes not saved, asked about before it closes. */
+  /** A tab with changes not saved, asked about before it closes (the question is open while set). */
   let closing = $state<StudioTab>();
+  /** The tab last asked about: the dialog clears `closing` as it closes, before it confirms. */
+  let asked: StudioTab | undefined;
+  /** Going back, asked about where changes not saved have no draft kept (a diary, the own space). */
+  let leaving = $state(false);
 
   // The studio is over the whole window: the shell round the pane takes no focus meanwhile.
   coverPane(() => true);
@@ -168,10 +172,11 @@
     if (!sameTab(tab, active)) onOpenTab(tab);
   }
 
-  function close(tab: StudioTab, asked = false): void {
+  function close(tab: StudioTab, confirmed = false): void {
     const closed = docs.get(keyOf(tab));
-    if (!asked && (closed?.dirty || closed?.saving.name === 'saving')) {
+    if (!confirmed && (closed?.dirty || closed?.saving.name === 'saving')) {
       closing = tab;
+      asked = tab;
       return;
     }
     closed?.close();
@@ -183,9 +188,16 @@
     else onBack();
   }
 
+  /** Back to the file's container; asked first where changes not saved would be lost. */
+  function leave(): void {
+    const lost = [...docs.values()].some((each) => each.dirty && !keepsOf(each.file.containerId));
+    if (lost) leaving = true;
+    else onBack();
+  }
+
   function onkeydown(event: KeyboardEvent): void {
     // A dialog over the studio has the keys.
-    if (event.defaultPrevented || picking || closing) return;
+    if (event.defaultPrevented || picking || closing || leaving) return;
     if (event.key === 'Escape' && compact && inspectorOpen && !isComposing(event)) {
       event.preventDefault();
       inspectorOpen = false;
@@ -212,8 +224,12 @@
   }
 
   /** Takes the focus to a heading of the outline in the document. */
-  function jump(heading: Heading): void {
-    if (compact) inspectorOpen = false;
+  async function jump(heading: Heading): Promise<void> {
+    if (compact && inspectorOpen) {
+      // The sheet goes first: the document under it is inert until it has.
+      inspectorOpen = false;
+      await tick();
+    }
     if (doc?.kind === 'text') {
       const field = document.querySelector<HTMLTextAreaElement>(
         '[data-testid="studio-text-field"]',
@@ -265,7 +281,7 @@
   <StudioHeader
     {doc}
     {backHref}
-    {onBack}
+    onBack={leave}
     {inspectorOpen}
     onInspector={() => {
       inspectorOpen = !inspectorOpen;
@@ -290,7 +306,7 @@
 
   <div class="relative flex min-h-0 flex-1">
     <main
-      class="studio-scroll min-w-0 flex-1 overflow-auto overscroll-contain bg-muted p-3 sm:p-6"
+      class="studio-scroll min-w-0 flex-1 overflow-auto overscroll-contain bg-muted p-3 sm:p-4"
       inert={compact && inspectorOpen}
       aria-label={doc?.name}
     >
@@ -360,7 +376,9 @@
           onTab={(tab: InspectorTab) => {
             inspectorTab = tab;
           }}
-          onJump={jump}
+          onJump={(heading: Heading) => {
+            void jump(heading);
+          }}
           onClose={() => {
             inspectorOpen = false;
           }}
@@ -388,16 +406,28 @@
       if (!open) closing = undefined;
     }
   }
-  title={m.documentStudio_close_title({ name: closing ? nameOf(closing) : '' })}
-  description={closing && keepsOf(closing.containerId)
+  title={m.documentStudio_close_title({ name: nameOf(closing ?? asked ?? active) })}
+  description={keepsOf((closing ?? asked ?? active).containerId)
     ? m.documentStudio_close_kept()
     : m.documentStudio_close_lost()}
   confirmLabel={m.documentStudio_close_confirm()}
   destructive
   onConfirm={() => {
-    const tab = closing;
-    closing = undefined;
+    const tab = asked;
+    asked = undefined;
     if (tab) close(tab, true);
+  }}
+/>
+
+<ConfirmDialog
+  bind:open={leaving}
+  title={m.documentStudio_leave_title()}
+  description={m.documentStudio_close_lost()}
+  confirmLabel={m.documentStudio_leave_confirm()}
+  destructive
+  onConfirm={() => {
+    leaving = false;
+    onBack();
   }}
 />
 

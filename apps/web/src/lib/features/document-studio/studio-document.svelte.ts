@@ -24,7 +24,6 @@ import {
   DraftKeeper,
   draftsOf,
   dropDraft,
-  dropDrafts,
   keepDraft,
   pickDrafts,
   type DraftBody,
@@ -96,6 +95,8 @@ export class StudioDocument {
     this.#keep();
   });
   #closed = false;
+  /** Whether the list of versions was read by `open` already (the list reads itself once, made). */
+  #listed = false;
 
   constructor(workspace: Workspace, file: StudioFile, keepsDrafts: boolean) {
     this.#workspace = workspace;
@@ -186,7 +187,8 @@ export class StudioDocument {
       this.status = { name: 'failed', reason: 'unsupported' };
       return;
     }
-    await this.list?.read();
+    await (this.#listed ? this.list?.read() : this.list?.first);
+    this.#listed = true;
     const current = this.list?.current;
     if (!current) {
       this.status = { name: 'failed', reason: 'unreadable' };
@@ -255,10 +257,11 @@ export class StudioDocument {
     this.#keeper.schedule();
   }
 
-  /** Throws the draft offered back away. */
+  /** Throws the draft offered back away; what was typed since is kept again. */
   discardOffer(): void {
     if (this.#place) dropDraft(this.#place, this.base);
     this.offer = undefined;
+    if (this.dirty) this.#keeper.schedule();
   }
 
   /** Throws the draft written from an older version away. */
@@ -298,7 +301,8 @@ export class StudioDocument {
     const source = this.source;
     if (!source || !this.canWrite || this.status.name !== 'ready' || this.saving.name === 'saving')
       return;
-    if (!this.dirty) return;
+    // Nothing to save, or an older version shown in its place (the header's button is off too).
+    if (!this.dirty || this.older) return;
     this.saving = { name: 'saving' };
     this.#keeper.flush();
     const text = this.text;
@@ -329,15 +333,25 @@ export class StudioDocument {
     await this.#saved(version, bytes, text, edits);
   }
 
-  /** The save went through: what was saved is what is read now, and what was typed meanwhile stays. */
+  /**
+   * The save went through: what was saved is what is read now, and what was
+   * typed meanwhile stays. The draft of the version saved over goes; one
+   * written from an older version (a conflict) stays until it is thrown away.
+   */
   async #saved(
     version: FileVersion,
     bytes: Uint8Array,
     text: string,
     edits: ReadonlyMap<number, string>,
   ): Promise<void> {
-    if (this.#place) dropDrafts(this.#place);
+    if (this.#place) dropDraft(this.#place, this.base);
     const document = this.kind === 'text' ? undefined : await openPackage(bytes);
+    if (this.kind !== 'text' && !document) {
+      // Saved, but not to be read back here: the newest version is opened from the server.
+      this.saving = { name: 'saved', version: version.version };
+      await this.open();
+      return;
+    }
     const typed = [...this.edits].filter(([index, value]) => edits.get(index) !== value);
     const current = this.text;
     this.#take({ version: version.version, text, document });
@@ -345,6 +359,8 @@ export class StudioDocument {
     for (const [index, value] of typed) this.edits.set(index, value);
     this.offer = undefined;
     this.saving = { name: 'saved', version: version.version };
+    // What was typed while it saved is kept as a draft of the version saved.
+    if (this.dirty) this.#keeper.schedule();
     void this.list?.read();
   }
 

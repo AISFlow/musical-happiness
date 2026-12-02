@@ -8,7 +8,6 @@ import {
   DraftKeeper,
   draftsOf,
   dropDraft,
-  dropDrafts,
   keepDraft,
   keeps,
   pickDrafts,
@@ -65,14 +64,12 @@ describe('keeping drafts', () => {
     expect(draftsOf(PLACE)).toEqual([]);
   });
 
-  it('forgets one version, or all of a file, and nothing of others', () => {
+  it("forgets one version's draft, and nothing of other versions or files", () => {
     keepDraft(PLACE, 1, { kind: 'text', text: 'one' });
     keepDraft(PLACE, 2, { kind: 'text', text: 'two' });
-    keepDraft({ ...PLACE, fileId: 'f2' }, 1, { kind: 'text', text: 'other' });
+    keepDraft({ ...PLACE, fileId: 'f2' }, 2, { kind: 'text', text: 'other' });
     dropDraft(PLACE, 2);
     expect(draftsOf(PLACE).map((draft) => draft.base)).toEqual([1]);
-    dropDrafts(PLACE);
-    expect(draftsOf(PLACE)).toEqual([]);
     expect(draftsOf({ ...PLACE, fileId: 'f2' })).toHaveLength(1);
   });
 

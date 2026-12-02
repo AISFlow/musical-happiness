@@ -24,17 +24,6 @@
 
   let { index, text, level, locked, readOnly, label, onText }: Props = $props();
 
-  const SIZES = [
-    '',
-    'text-[1.75em]',
-    'text-[1.5em]',
-    'text-[1.3em]',
-    'text-[1.15em]',
-    'text-[1.05em]',
-    'text-[1em]',
-  ];
-  const size = $derived(SIZES[level] ?? '');
-
   let field = $state<HTMLTextAreaElement>();
 
   /** Sets the field's height to its text's. */
@@ -77,15 +66,15 @@
   <p
     id="studio-block-{index}"
     class={[
-      'studio-locked relative my-0 py-0.5 ps-5 whitespace-pre-wrap text-muted-foreground',
-      size,
+      'block-text relative py-0.5 ps-5 whitespace-pre-wrap text-muted-foreground',
       level > 0 && 'font-semibold',
     ]}
     title={m.documentStudio_locked()}
     tabindex="-1"
+    data-level={level}
     data-testid="studio-block-locked"
   >
-    <LockIcon class="absolute start-0 top-[0.35em] size-3.5" aria-hidden="true" />
+    <span class="lock" aria-hidden="true"><LockIcon class="size-3.5" /></span>
     <span class="sr-only">{m.documentStudio_locked()}</span>
     {text}
   </p>
@@ -100,9 +89,8 @@
     aria-label={label}
     spellcheck="true"
     class={[
-      'studio-field block w-full resize-none overflow-hidden rounded-sm border-0 bg-transparent px-0.5 py-0.5 leading-relaxed text-foreground outline-none',
-      'focus-visible:bg-accent/40 focus-visible:ring-1 focus-visible:ring-ring',
-      size,
+      'block-text field block w-full resize-none overflow-hidden rounded-sm border-0 bg-transparent px-0.5 py-0.5 leading-relaxed text-foreground outline-none',
+      'focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
       level > 0 && 'font-semibold',
     ]}
     data-studio-block={index}
@@ -115,3 +103,34 @@
     }}
     {onkeydown}></textarea>
 {/if}
+
+<style>
+  /* A heading's size by its level, in the studio's own chunk rather than the app's style sheet. */
+  .block-text[data-level='1'] {
+    font-size: 1.75em;
+  }
+  .block-text[data-level='2'] {
+    font-size: 1.5em;
+  }
+  .block-text[data-level='3'] {
+    font-size: 1.3em;
+  }
+  .block-text[data-level='4'] {
+    font-size: 1.15em;
+  }
+  .block-text[data-level='5'] {
+    font-size: 1.05em;
+  }
+  .lock {
+    position: absolute;
+    inset-inline-start: 0;
+    top: 0.35em;
+  }
+  /* Printed, a paragraph is text: no field's focus or marks. */
+  @media print {
+    .field {
+      background: none;
+      box-shadow: none;
+    }
+  }
+</style>

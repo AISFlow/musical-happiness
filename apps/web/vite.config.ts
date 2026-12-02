@@ -197,6 +197,15 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // A file's versions (list, upload, compare, go back): shared by the viewer, the
+              // editor and the document studio, all fetched when first opened, so kept out of
+              // `i18n-docs`, which the board's own chunks import.
+              name: 'i18n-file-versions',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]file_versions?_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // Course, wiki, diary, personal time, Today hub, and file viewer/editor strings.
               name: 'i18n-docs',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:course|unit|exam|learning|today|wiki|page|diary|entry|time|viewer|editor|hangul|file)_/i,

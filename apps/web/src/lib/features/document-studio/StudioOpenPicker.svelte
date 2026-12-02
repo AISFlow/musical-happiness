@@ -49,7 +49,7 @@
 
 <Dialog.Root bind:open>
   <Dialog.Content
-    class="max-h-[min(36rem,calc(100dvh-2rem))] gap-3 overflow-hidden sm:max-w-md"
+    class="max-h-[min(40rem,calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard)))] gap-3 overflow-hidden sm:max-w-md"
     data-testid="studio-open-picker"
   >
     <Dialog.Header>

@@ -7,12 +7,20 @@
  * say (`Workspace.load` enters it only when it is among their workspaces).
  */
 import { forgetCommentDrafts } from '$lib/features/card/comment-drafts.ts';
-import { STUDIO_KEYS } from '$lib/file-viewer/studio.ts';
 import { QUICK_FILTERS_KEY, quickFilters } from '$lib/state/board-quick.svelte.ts';
 import { forgetCopyOut } from '$lib/state/copy-out.svelte.ts';
 
 import { forgetRecentPlaces } from './recent-places.ts';
 import { forgetWriteToday } from './write-today.ts';
+
+/**
+ * The document studio's keys (lib/file-viewer/studio.ts `STUDIO_KEYS`): its
+ * drafts in `localStorage`, its open tabs in `sessionStorage`. Written out
+ * rather than imported, so that this module, loaded before signing in, does
+ * not fetch the studio's; tests/ui/document-studio/studio-drafts.test.ts
+ * checks that signing out forgets what the studio keeps.
+ */
+const STUDIO_KEYS = 'fvoci:studio-';
 
 const KEY = 'fvoci:last-workspace:';
 
@@ -82,7 +90,7 @@ export function forgetUnscoped(): void {
         localStorage.removeItem(key);
       }
     }
-    // The document studio's drafts and open tabs (lib/file-viewer/studio.ts).
+    // The document studio's open tabs.
     for (const key of Object.keys(sessionStorage)) {
       if (key.startsWith(STUDIO_KEYS)) sessionStorage.removeItem(key);
     }
