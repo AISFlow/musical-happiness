@@ -1597,7 +1597,7 @@
             ]
           },
           "readAt": {
-            "description": "The `updatedAt` of the card as the client read it: if the card has changed since,\nthe patch is refused with 409 and changes nothing. Needed with `body`, and\nchecked whenever it is sent.",
+            "description": "The `updatedAt` of the card as the client read it: if the card has changed since,\nthe patch is refused with 409 and changes nothing. Needed with `body`, and\nchecked whenever it is sent. Send it too with a completion of a card that\nadvances its own due date (`recurrence.mode` `advance_due`): of two clients that\ncomplete the same occurrence at about the same time, the second is refused rather\nthan advancing the card a second step. What its editors had typed into the open\nbody and not yet written to the card when such a completion comes does not refuse\nit: the server writes that first, and the completion sets no body. A body written\nto the card before, between the read and the completion, refuses it as any change.",
             "format": "int64",
             "type": [
               "integer",
@@ -10226,6 +10226,11 @@
             "description": "Card title.",
             "type": "string"
           },
+          "updatedAt": {
+            "description": "When the card last changed (epoch milliseconds): the `readAt` of a change made\nfrom this item, such as its completion.",
+            "format": "int64",
+            "type": "integer"
+          },
           "workspace": {
             "$ref": "#/components/schemas/TodayWorkspaceMeta",
             "description": "Workspace metadata for cross-workspace navigation."
@@ -10240,6 +10245,7 @@
           "icon",
           "overdueDays",
           "title",
+          "updatedAt",
           "workspace"
         ],
         "type": "object"

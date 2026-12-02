@@ -591,10 +591,13 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 8] = [
+    const ALLOWED: [&str; 9] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
+        // The organization of a card whose assignee is reminded of its due date, as
+        // the sweep of the housekeeping's reach read it.
+        "app/due_reminders.rs",
         "app/housekeeping.rs",
         "app/mod.rs",
         "app/notifications.rs",
@@ -637,7 +640,8 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
 /// which is the system's, behind a name `the_systems_reach_is_asked_for_in_few_places`
 /// does not look for: the jobs the server runs by itself (the start and the schedule
 /// in `lib.rs`, the housekeeping, the upkeep of the search index, the list of whom to
-/// tell and the notifications read long ago, the meetings that come up), the erasing
+/// tell and the notifications read long ago, the meetings that come up, the reminders
+/// of due dates), the erasing
 /// of an account, which is of several organizations, and the operator's command on the
 /// administration socket. Nothing that answers the request of a session or a token is
 /// among them: a handler that took it would read every organization for whoever asked.
@@ -648,11 +652,12 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
 /// be as a handler's: it fails here, to be counted in by whoever read it.
 #[test]
 fn the_housekeepings_reach_is_taken_in_few_places() {
-    const TAKEN: [(&str, usize); 7] = [
+    const TAKEN: [(&str, usize); 8] = [
         ("api/admin.rs", 1),
         ("app/account_erasure.rs", 2),
         ("app/course_events.rs", 1),
-        ("app/housekeeping.rs", 3),
+        ("app/due_reminders.rs", 1),
+        ("app/housekeeping.rs", 2),
         ("app/notifications.rs", 2),
         ("lib.rs", 7),
         ("search/upkeep.rs", 3),

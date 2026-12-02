@@ -357,16 +357,20 @@ impl App {
     ) -> Result<Block, AppError> {
         let old_block = self.store().get_block(block_id).await?;
         let container = self.store().get_container(&old_block.container_id).await?;
-        // A whole body is written around the document of a body edited together.
-        let whole_body_cards = if patch.body.is_keep() || !old_block.block_type.has_room() {
-            Vec::new()
-        } else {
+        // A whole body is written around the document of a body edited together: one
+        // the patch sets, and one a completion that advances the card in place unchecks.
+        let whole_body_cards = if crate::collab::writes_body_whole(&old_block, patch) {
             vec![(block_id.to_owned(), old_block.container_id.clone())]
+        } else {
+            Vec::new()
         };
+        // An agent that sets no body writes nothing over what people type: they are
+        // sent the body the server unchecked, after what they typed was written to it.
         let over = match agent {
-            Some(_) => OverEditors::Refuse,
-            None => OverEditors::Replace,
+            Some(_) if !patch.body.is_keep() => OverEditors::Refuse,
+            _ => OverEditors::Replace,
         };
+        let read = (!whole_body_cards.is_empty()).then(|| old_block.clone());
         let agent = agent.map(|agent| {
             (
                 agent.token_id.to_owned(),
@@ -384,6 +388,10 @@ impl App {
                     token_name,
                     notify_self: *notify_self,
                 });
+            let patch = match read {
+                Some(read) => app.read_past_body_writes(&read, patch).await?,
+                None => patch,
+            };
             Ok(app
                 .store_telling(notification)
                 .patch_block_renumbering(&block_id, &patch, &modified_by, agent)
@@ -415,6 +423,38 @@ impl App {
                 .changed(renumbered),
         );
         Ok(block)
+    }
+
+    /// `patch`, which sets no body, with its `readAt` moved past what was written of the
+    /// body of `read` alone since it was read: what its editors typed, written to the card
+    /// before a write around its document. Such a patch holds nothing of the body, and is
+    /// refused only where something else of the card changed since its writer read it
+    /// (another completion that advanced it, a value, its title): the store checks the
+    /// `readAt` against the card as it is then, under the board's lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns a not-found error if the card is gone.
+    async fn read_past_body_writes(
+        &self,
+        read: &Block,
+        mut patch: BlockPatch,
+    ) -> Result<BlockPatch, AppError> {
+        if !patch.body.is_keep() || patch.read_at != Some(read.updated_at) {
+            return Ok(patch);
+        }
+        let now = self.store().get_block(&read.id).await?;
+        let body_alone = (&now.title, &now.parent_id, &now.fields, &now.container_id)
+            == (
+                &read.title,
+                &read.parent_id,
+                &read.fields,
+                &read.container_id,
+            );
+        if body_alone {
+            patch.read_at = Some(now.updated_at);
+        }
+        Ok(patch)
     }
 
     /// Applies each patch of a batch to the block at the same position, all or none;

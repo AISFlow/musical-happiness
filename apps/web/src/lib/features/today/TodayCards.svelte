@@ -93,12 +93,12 @@
                     parseCalendarDate(card.dueDate),
                   )}
                   <span
-                    class="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+                    class="inline-flex max-w-[11rem] min-w-0 shrink items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
                     title={m.card_repeats({ how: repeatSummary })}
                     data-slot="today-card-repeats"
                   >
                     <RepeatIcon class="size-3 shrink-0" aria-hidden="true" />
-                    <span>{repeatSummary}</span>
+                    <span class="truncate">{repeatSummary}</span>
                   </span>
                 {/if}
                 <span

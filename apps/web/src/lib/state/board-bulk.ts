@@ -40,6 +40,7 @@ import { isBackendError, type CardSummary } from './backend.ts';
 import { withCardProperty } from './board-parts.ts';
 import { performBoardAction } from './board-sync.ts';
 import type { BoardStore } from './board.svelte.ts';
+import { noteAdvances } from './card-advances.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { sameValue } from './inverse-values.ts';
 import { nextCardNotices, noteNextCards, type MadeNext } from './next-cards.svelte.ts';
@@ -315,6 +316,8 @@ export async function setCardsProperty(
   let said = false;
   /** The next cards the last redo made, by the card it completed. */
   const made = new Map<string, MadeNext>();
+  /** The due dates the last redo advanced cards from, in place, by card. */
+  const advanced = new Map<string, Record<string, PropertyValue>>();
   const performing = performBoardAction(
     store,
     async () => {
@@ -322,21 +325,26 @@ export async function setCardsProperty(
       await writeCards(store, forward, said);
       said = true;
       noteNextCards(store, before, made);
+      noteAdvances(store.board, before, (cardId) => store.card(cardId), [propertyId], advanced);
     },
     async () => {
-      if (made.size === 0) {
+      if (made.size === 0 && advanced.size === 0) {
         await writeCards(store, backward(), true);
         return;
       }
-      // The values and the next cards go back together, a batch at a time.
+      // The values, the due dates the cards were advanced from and the next cards go
+      // back together, a batch at a time.
       await revertCardsForUndo(
         store,
-        backward().map(({ cardId, patch }) => ({
-          cardId,
-          ...(patch.updatedProperties ? { updatedProperties: patch.updatedProperties } : {}),
-          ...(patch.deletedProperties ? { deletedProperties: patch.deletedProperties } : {}),
-          ...takingBack(made.get(cardId)),
-        })),
+        backward().map(({ cardId, patch }) => {
+          const updated = { ...patch.updatedProperties, ...advanced.get(cardId) };
+          return {
+            cardId,
+            ...(Object.keys(updated).length > 0 ? { updatedProperties: updated } : {}),
+            ...(patch.deletedProperties ? { deletedProperties: patch.deletedProperties } : {}),
+            ...takingBack(made.get(cardId)),
+          };
+        }),
       );
     },
     'changeProperty',

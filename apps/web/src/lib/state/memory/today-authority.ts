@@ -100,6 +100,7 @@ function memoryTodayCards(
         dueDate,
         dueAtMillis: point.instant ?? null,
         overdueDays,
+        updatedAt: raw.updatedAt,
         ...(recurrence ? { recurrence } : {}),
       });
     }

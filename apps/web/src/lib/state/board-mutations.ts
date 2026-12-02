@@ -4,7 +4,7 @@
  */
 import type { BoardView, Card, Container } from '../logic/wire.ts';
 
-import type { CardDraft, CardSummary, ViewDraft } from './backend.ts';
+import type { CardDraft, CardPatch, CardSummary, ViewDraft } from './backend.ts';
 import { deleteCardForUndo, deleteViewForUndo, performBoardAction } from './board-sync.ts';
 import type { BoardWrites, BlockWrites } from './board-writes.ts';
 import type { BoardStore } from './board.svelte.ts';
@@ -16,6 +16,7 @@ import {
   isEmptyContainerPatch,
   viewPatches,
 } from './patches.ts';
+import { advancedFrom, completesAdvancing, propertiesOf, undoOfAdvance } from './card-advances.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { nextCardNotices, nextMadeBy, type MadeNext } from './next-cards.svelte.ts';
 import { authorIds } from './user-names.ts';
@@ -31,19 +32,35 @@ export async function changeBoardCard(
 ): Promise<void> {
   const current = store.card(cardId);
   if (!current) return;
-  const [forward, backward] = cardPatches(change(current), current);
+  const target = change(current);
+  const [forward, backward] = cardPatches(target, current);
   if (isEmptyCardPatch(forward)) return;
+  const completing = completesAdvancing(store.board, current, target);
   let said = false;
   /** The next card the last redo made (completing a card that repeats): its undo takes it back. */
   let made: MadeNext | undefined;
+  /** The due date the last redo advanced the card from, in place: its undo gives it back. */
+  let advanced: ReturnType<typeof advancedFrom>;
   const performing = performBoardAction(
     store,
     async () => {
-      await cardWrites.write(cardId, forward, backward, said);
-      made = nextMadeBy(current, store.card(cardId));
+      // A completion that advances the card goes as the card is read when it is sent, a
+      // redo's as the undo left it: one of the same occurrence from elsewhere refuses it.
+      const sending = completing ? await asReadNow(store, cardWrites, cardId, forward) : forward;
+      const before = store.card(cardId) ?? current;
+      await cardWrites.write(cardId, sending, backward, said);
+      const after = store.card(cardId);
+      made = nextMadeBy(current, after);
+      advanced = completing
+        ? advancedFrom(store.board, before, after, propertiesOf(forward))
+        : undefined;
       said = true;
     },
     async () => {
+      if (advanced) {
+        await cardWrites.write(cardId, undoOfAdvance(backward, advanced), forward, true);
+        return;
+      }
       if (!made) {
         await cardWrites.write(cardId, backward, forward, true);
         return;
@@ -69,6 +86,18 @@ export async function changeBoardCard(
   const step = store.workspace.undo.currentStep;
   await performing;
   if (made) nextCardNotices(store.workspace).say([made], step);
+}
+
+/** `patch` as the card is read once the writes of it under way are answered (`readAt`). */
+async function asReadNow(
+  store: BoardStore,
+  cardWrites: BlockWrites<CardSummary, CardPatch>,
+  cardId: string,
+  patch: CardPatch,
+): Promise<CardPatch> {
+  await cardWrites.settled(cardId);
+  const read = store.card(cardId);
+  return read ? { ...patch, readAt: read.updatedAt } : patch;
 }
 
 export function createBoardCard(

@@ -527,7 +527,13 @@ pub struct CardPatch {
     pub body: BodyChange,
     /// The `updatedAt` of the card as the client read it: if the card has changed since,
     /// the patch is refused with 409 and changes nothing. Needed with `body`, and
-    /// checked whenever it is sent.
+    /// checked whenever it is sent. Send it too with a completion of a card that
+    /// advances its own due date (`recurrence.mode` `advance_due`): of two clients that
+    /// complete the same occurrence at about the same time, the second is refused rather
+    /// than advancing the card a second step. What its editors had typed into the open
+    /// body and not yet written to the card when such a completion comes does not refuse
+    /// it: the server writes that first, and the completion sets no body. A body written
+    /// to the card before, between the read and the completion, refuses it as any change.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub read_at: Option<i64>,
     /// The new body in Markdown, as `getCard` with `format=markdown` gives it

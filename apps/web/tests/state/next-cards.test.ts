@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { cardProperty, cardRecurredTo, cardRecurrence } from '$lib/logic/wire.ts';
-import { nextCardNotices, setCardsProperty } from '$lib/state/index.ts';
+import { isBackendError, nextCardNotices, setCardsProperty } from '$lib/state/index.ts';
 
 import { settle, setup, STATUS } from './support.ts';
 
@@ -188,5 +188,97 @@ describe('the next card of a card that repeats, on a board', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+const monthly = { every: 1, unit: 'month', anchor: 'due', mode: 'advance_due' } as const;
+
+/** The small board as `chores` makes it, with a card due the 31st of January that advances itself monthly. */
+async function closing() {
+  const made = await chores();
+  const card = await made.board.createCard({
+    title: 'Close',
+    properties: { [STATUS]: 'todo', [DUE]: { from: '2099-01-31' } },
+    recurrence: monthly,
+  });
+  if (!card) throw new Error('the card was not made');
+  const due = () => {
+    const shown = made.board.card(card.id);
+    return shown && cardProperty(shown, DUE);
+  };
+  return { ...made, closing: card, due };
+}
+
+describe('a card that advances its own due date, on a board', () => {
+  it('is completed as it was read, given its due date back by the undo, and by the redo the date it was advanced to', async () => {
+    const { backend, board, closing: card, due, workspace } = await closing();
+    const sent: (number | undefined)[] = [];
+    const patching = backend.patchCard.bind(backend);
+    backend.patchCard = async (...args) => {
+      sent.push(args[2].readAt);
+      return patching(...args);
+    };
+    await board.setCardProperty(card.id, STATUS, 'done');
+    expect(due()).toEqual({ from: '2099-02-28' });
+    const read = board.card(card.id)?.updatedAt;
+    await board.setCardProperty(card.id, STATUS, 'done');
+    expect(due()).toEqual({ from: '2099-03-31' });
+    expect(sent).toEqual([card.updatedAt, read]);
+
+    await workspace.undoLast();
+    const undone = board.card(card.id);
+    expect(due()).toEqual({ from: '2099-02-28' });
+    expect(undone && cardProperty(undone, STATUS)).toBe('todo');
+    expect(undone && cardRecurrence(undone)).toEqual({ ...monthly, from: '2099-01-31' });
+
+    await workspace.redoLast();
+    expect(due()).toEqual({ from: '2099-03-31' });
+    const redone = board.card(card.id);
+    expect(redone && cardProperty(redone, STATUS)).toBe('todo');
+    expect(redone && cardRecurrence(redone)).toEqual({ ...monthly, from: '2099-01-31' });
+    // As the redo left it, sent as it was read then.
+    expect(sent.at(-1)).toBe(undone?.updatedAt);
+  });
+
+  it('is refused for a second completion of an occurrence read before the first', async () => {
+    const { backend, board, closing: card } = await closing();
+    await backend.patchCard(board.boardId, card.id, {
+      updatedProperties: { [STATUS]: 'done' },
+      readAt: card.updatedAt,
+    });
+    const refused = await backend
+      .patchCard(board.boardId, card.id, {
+        updatedProperties: { [STATUS]: 'done' },
+        readAt: card.updatedAt,
+      })
+      .catch((error: unknown) => error);
+    expect(isBackendError(refused) && refused.status).toBe(409);
+    const read = await backend.card(board.boardId, card.id);
+    expect(cardProperty(read, DUE)).toEqual({ from: '2099-02-28' });
+  });
+
+  it('is given its due date back by the undo of a drop into the column of done', async () => {
+    const { board, closing: card, due, workspace } = await closing();
+    const view = board.orderedViews[0];
+    if (!view) throw new Error('no view');
+    await board.dropCards({ viewId: view.id, cardIds: [card.id], optionId: 'done', index: 0 });
+    expect(due()).toEqual({ from: '2099-02-28' });
+    await workspace.undoLast();
+    expect(due()).toEqual({ from: '2099-01-31' });
+    await workspace.redoLast();
+    expect(due()).toEqual({ from: '2099-02-28' });
+  });
+
+  it('is given its due date back by the undo of a value set on several cards at once', async () => {
+    const { board, closing: card, due, workspace } = await closing();
+    await board.setCardProperty(card.id, STATUS, 'done');
+    await setCardsProperty(board, [card.id], STATUS, 'done');
+    expect(due()).toEqual({ from: '2099-03-31' });
+    await workspace.undoLast();
+    expect(due()).toEqual({ from: '2099-02-28' });
+    const undone = board.card(card.id);
+    expect(undone && cardRecurrence(undone)).toEqual({ ...monthly, from: '2099-01-31' });
+    await workspace.redoLast();
+    expect(due()).toEqual({ from: '2099-03-31' });
   });
 });

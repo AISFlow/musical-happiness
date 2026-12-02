@@ -27,12 +27,8 @@
   import { page } from '$lib/layout/room.svelte.ts';
   import { orderingRelations } from '$lib/logic/gantt.ts';
   import { SELECTABLE_PROPERTY_TYPES } from '$lib/logic/properties.ts';
-  import {
-    boardLetsCardsRepeat,
-    dueDateOf,
-    duePropertyOf,
-    type Recurrence,
-  } from '$lib/logic/recurrence.ts';
+  import { dueDateOf } from '$lib/logic/recurrence-dates.ts';
+  import { boardLetsCardsRepeat, duePropertyOf, type Recurrence } from '$lib/logic/recurrence.ts';
   import {
     cardRecurrence,
     withCardRecurrence,

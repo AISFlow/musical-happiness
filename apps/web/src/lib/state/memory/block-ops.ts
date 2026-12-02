@@ -129,6 +129,9 @@ export function patchMemoryCard(
 ): CardSummary {
   mayManageCards(ctx.world, ctx.userId, boardId, 'access denied to patch card');
   const before = blockInBoard(ctx.world, boardId, cardId, 'card') as StoredCard;
+  if (patch.readAt !== undefined && before.updatedAt !== patch.readAt) {
+    fail(409, 'the card changed since it was read');
+  }
   const card = applyCardPatch(before, patch);
   const board = containerInWorld(ctx.world, boardId);
   checkCardParent(ctx.world, boardId, card, card.parentId, false, before);

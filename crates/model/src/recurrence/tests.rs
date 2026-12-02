@@ -415,6 +415,12 @@ fn a_recurrence_is_read_within_its_range_and_validates_extended_fields() {
         Some(extended.to_value())
     );
     assert_eq!(read(extended.to_value()), Some(extended));
+    // `null` for the optional members, as the input schema of `save_card` allows.
+    assert_eq!(
+        read(json!({"every": 1, "unit": "week", "anchor": "due",
+            "byWeekday": null, "until": null, "mode": null})),
+        Some(every(1, RecurrenceUnit::Week, RecurrenceAnchor::Due))
+    );
 
     for refused in [
         json!({"every": 0, "unit": "day", "anchor": "due"}),
@@ -460,26 +466,202 @@ fn to_rrule_generates_rfc5545_rules_for_due_anchored_recurrences() {
     use RecurrenceUnit::{Month, Week};
     use RecurrenceWeekday::{Fri, Mon};
 
+    let start = jiff::civil::date(2026, 3, 2);
     let weekly = Recurrence {
         by_weekday: vec![Mon, Fri],
         until: Some(jiff::civil::date(2026, 12, 31)),
         ..every(2, Week, Due)
     };
     assert_eq!(
-        weekly.to_rrule(IcsRruleKind::AllDay).as_deref(),
+        weekly.to_rrule(start, IcsRruleKind::AllDay).as_deref(),
         Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261231")
     );
     assert_eq!(
-        weekly.to_rrule(IcsRruleKind::Timed).as_deref(),
+        weekly.to_rrule(start, IcsRruleKind::Timed).as_deref(),
         Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261231T235959Z")
     );
     assert_eq!(
         every(1, Month, Due)
-            .to_rrule(IcsRruleKind::AllDay)
+            .to_rrule(start, IcsRruleKind::AllDay)
             .as_deref(),
         Some("FREQ=MONTHLY")
     );
-    assert_eq!(every(1, Week, Done).to_rrule(IcsRruleKind::AllDay), None);
+    assert_eq!(
+        every(1, Week, Done).to_rrule(start, IcsRruleKind::AllDay),
+        None
+    );
+}
+
+/// The days an `RRULE` of `FREQ=MONTHLY` (or `YEARLY` with `BYMONTH`) and
+/// `BYMONTHDAY=…;BYSETPOS=-1` gives in each of `count` periods from `start`: of the
+/// days listed, the last that the month has, as RFC 5545 reads it.
+fn last_listed_days(rrule: &str, start: Date, count: i64) -> Vec<String> {
+    let member = |name: &str| {
+        rrule
+            .split(';')
+            .find_map(|part| part.strip_prefix(name))
+            .map(str::to_owned)
+    };
+    let every: i64 = member("INTERVAL=").map_or(1, |n| n.parse().expect("an interval"));
+    let months_per_step = if rrule.starts_with("FREQ=YEARLY") {
+        12
+    } else {
+        1
+    } * every;
+    let days: Vec<i8> = member("BYMONTHDAY=")
+        .expect("the days of the month")
+        .split(',')
+        .map(|day| day.parse().expect("a day"))
+        .collect();
+    assert_eq!(member("BYSETPOS=").as_deref(), Some("-1"), "{rrule}");
+    (1..=count)
+        .map(|step| {
+            let month = start
+                .first_of_month()
+                .checked_add(Span::new().months(step * months_per_step))
+                .expect("a month");
+            let day = days
+                .iter()
+                .copied()
+                .filter(|day| *day <= month.days_in_month())
+                .max()
+                .expect("a day the month has");
+            month
+                .checked_add(Span::new().days(i64::from(day) - 1))
+                .expect("a day")
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn an_rrule_clamps_to_the_ends_of_months_as_the_chain_does() {
+    use RecurrenceAnchor::Due;
+    use RecurrenceUnit::{Month, Year};
+
+    for (unit, every_n, first, rule) in [
+        (
+            Month,
+            1,
+            "2026-01-31",
+            "FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1",
+        ),
+        (
+            Month,
+            1,
+            "2026-03-30",
+            "FREQ=MONTHLY;BYMONTHDAY=28,29,30;BYSETPOS=-1",
+        ),
+        (
+            Month,
+            1,
+            "2027-01-29",
+            "FREQ=MONTHLY;BYMONTHDAY=28,29;BYSETPOS=-1",
+        ),
+        (
+            Month,
+            3,
+            "2026-01-31",
+            "FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=28,29,30,31;BYSETPOS=-1",
+        ),
+        (
+            Year,
+            1,
+            "2024-02-29",
+            "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1",
+        ),
+    ] {
+        let recurrence = every(every_n, unit, Due);
+        let start: Date = first.parse().expect("a date");
+        assert_eq!(
+            recurrence.to_rrule(start, IcsRruleKind::AllDay).as_deref(),
+            Some(rule),
+            "{first}"
+        );
+        // Each card of the chain, its `from` the chain's first, says the same rule,
+        // and the rule gives the dates the chain moves on to.
+        let dues = chain(recurrence.clone(), first, 26, 0);
+        assert_eq!(
+            last_listed_days(rule, start, 26),
+            dues,
+            "{rule} from {first}"
+        );
+        let mut handed = recurrence.handed_on(Some(&json!({"from": first})), &utc());
+        for due in &dues {
+            let day: Date = due.parse().expect("a date");
+            assert_eq!(
+                handed.to_rrule(day, IcsRruleKind::AllDay).as_deref(),
+                Some(rule),
+                "the card due {due} of the chain from {first}"
+            );
+            handed = handed.handed_on(Some(&json!({"from": due})), &utc());
+        }
+        // A timed card near the end of a month may be due on another day where it is.
+        assert_eq!(recurrence.to_rrule(start, IcsRruleKind::Timed), None);
+    }
+}
+
+#[test]
+fn an_rrule_is_left_out_where_the_start_is_not_the_day_of_its_chain() {
+    use RecurrenceAnchor::Due;
+    use RecurrenceUnit::{Month, Year};
+
+    let chained_from_the_31st = Recurrence {
+        from: Some(jiff::civil::date(2026, 1, 31)),
+        ..every(1, Month, Due)
+    };
+    for off_chain in ["2026-03-30", "2026-04-29"] {
+        assert_eq!(
+            chained_from_the_31st
+                .to_rrule(off_chain.parse().expect("a date"), IcsRruleKind::AllDay),
+            None,
+            "{off_chain}"
+        );
+    }
+    // A chain from the 15th never clamps, but a start on the 30th would skip February.
+    let chained_from_the_15th = Recurrence {
+        from: Some(jiff::civil::date(2026, 1, 15)),
+        ..every(1, Month, Due)
+    };
+    assert_eq!(
+        chained_from_the_15th.to_rrule(jiff::civil::date(2026, 3, 30), IcsRruleKind::AllDay),
+        None
+    );
+    assert_eq!(
+        chained_from_the_15th
+            .to_rrule(jiff::civil::date(2026, 3, 15), IcsRruleKind::Timed)
+            .as_deref(),
+        Some("FREQ=MONTHLY")
+    );
+    for near_the_end in [
+        jiff::civil::date(2026, 3, 1),
+        jiff::civil::date(2026, 3, 28),
+    ] {
+        assert_eq!(
+            every(1, Month, Due).to_rrule(near_the_end, IcsRruleKind::Timed),
+            None,
+            "{near_the_end}"
+        );
+    }
+    let yearly = every(1, Year, Due);
+    assert_eq!(
+        yearly
+            .to_rrule(jiff::civil::date(2026, 7, 4), IcsRruleKind::Timed)
+            .as_deref(),
+        Some("FREQ=YEARLY")
+    );
+    assert_eq!(
+        yearly.to_rrule(jiff::civil::date(2027, 3, 1), IcsRruleKind::Timed),
+        None
+    );
+    let leap_chain = Recurrence {
+        from: Some(jiff::civil::date(2024, 2, 29)),
+        ..yearly
+    };
+    assert_eq!(
+        leap_chain.to_rrule(jiff::civil::date(2025, 3, 1), IcsRruleKind::AllDay),
+        None
+    );
 }
 
 #[test]

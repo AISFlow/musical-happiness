@@ -59,6 +59,32 @@ describe('the hub of today', () => {
     hub.close();
   });
 
+  it('completes a card that advances itself once, as it was read, though asked twice at once', async () => {
+    const { board, backend, workspace, card, today } = await dueToday();
+    await backend.patchCard(board.boardId, card.id, {
+      recurrence: { every: 1, unit: 'day', anchor: 'due', mode: 'advance_due' },
+    });
+    const hub = new TodayHubStore(workspace);
+    await hub.load();
+    await expect.poll(() => hub.canMarkDone(board.boardId)).toBe(true);
+    const item = hub.data?.cards.find((one) => one.cardId === card.id);
+    if (!item) throw new Error('the card is not due on the hub');
+    expect(item.updatedAt).toBe((await backend.card(board.boardId, card.id)).updatedAt);
+
+    const sent: (number | undefined)[] = [];
+    const patching = backend.patchCard.bind(backend);
+    backend.patchCard = async (...args) => {
+      sent.push(args[2].readAt);
+      return patching(...args);
+    };
+    await Promise.all([hub.markDone(item), hub.markDone(item)]);
+    expect(sent).toEqual([item.updatedAt]);
+    const read = await backend.card(board.boardId, card.id);
+    expect(read.fields.properties.due).toEqual({ from: addDays(today as CalendarDate, 1) });
+    expect(workspace.problems).toHaveLength(0);
+    hub.close();
+  });
+
   it('keeps a card made done off the list where a read on its way had it still', async () => {
     const { board, backend, workspace, card } = await dueToday();
     const hub = new TodayHubStore(workspace);

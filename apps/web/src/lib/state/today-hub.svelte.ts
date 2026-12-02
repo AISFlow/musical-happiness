@@ -73,6 +73,9 @@ export class TodayHubStore {
   #diariesRead = false;
   #diaryPending: Promise<void> | undefined;
   #closed = false;
+  /** The cards whose completion is on its way: one completion each at a time. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
+  #marking = new Set<string>();
   readonly #stop: () => void;
 
   constructor(workspace: Workspace) {
@@ -159,11 +162,17 @@ export class TodayHubStore {
   /**
    * Gives `card` the value its board's rule calls done, and leaves it off the list. A read
    * on its way, which may have it still, is dropped, and what is due is read again after.
+   * A card that advances its own due date is completed as it was read (`readAt`), so that a
+   * second completion of the same occurrence, from here again or from elsewhere, is refused
+   * rather than advancing it a second step; while one completion of a card is on its way,
+   * another of it from here does nothing.
    */
   async markDone(card: TodayCardItem): Promise<void> {
     const board = this.board(card.boardId)?.board;
     const rule = board?.doneWhen;
     if (!board || !rule || !this.canMarkDone(card.boardId)) return;
+    if (this.#marking.has(card.cardId)) return;
+    this.#marking.add(card.cardId);
     const backend = this.workspace.backend;
     const property = board.cardProperties.find((prop) => prop.id === rule.propertyId);
     this.#leave((data) => ({
@@ -179,10 +188,13 @@ export class TodayHubStore {
       if (value !== undefined) {
         await backend.patchCard(card.boardId, card.cardId, {
           updatedProperties: { [rule.propertyId]: value },
+          ...(card.recurrence?.mode === 'advance_due' ? { readAt: card.updatedAt } : {}),
         });
       }
     } catch (error) {
       this.workspace.report('save', error);
+    } finally {
+      this.#marking.delete(card.cardId);
     }
     void this.load({ diaries: false });
   }

@@ -134,6 +134,8 @@ export interface TodayCardItem {
   dueAtMillis?: number | null;
   overdueDays: number;
   recurrence?: Recurrence | undefined;
+  /** When the card last changed: the `readAt` of its completion from here. */
+  updatedAt: number;
 }
 
 export type TodayUnitEntry = LearningTodayItem & { workspace: TodayWorkspaceMeta };

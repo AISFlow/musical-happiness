@@ -10,13 +10,20 @@
  */
 import { placeCardsAt } from '../logic/card-places.ts';
 import { manualComparator } from '../logic/sort.ts';
-import { cardPlace, withCardPlace, type BoardView, type Card } from '../logic/wire.ts';
+import {
+  cardPlace,
+  withCardPlace,
+  type BoardView,
+  type Card,
+  type PropertyValue,
+} from '../logic/wire.ts';
 
 import type { CardMovesInput, CardRevertInput } from './backend.ts';
 import { withCardProperty, type CardDrop } from './board-parts.ts';
 import { performBoardAction } from './board-sync.ts';
 import type { BoardStore } from './board.svelte.ts';
 import { droppedCardOrder, placeAmongAll } from './card-order.ts';
+import { advancedFrom } from './card-advances.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { nextCardNotices, nextMadeBy, type MadeNext } from './next-cards.svelte.ts';
 
@@ -160,18 +167,25 @@ async function undoCardDrop(
   plan: PlannedCardDrop,
   companions: ReadonlyMap<string, string>,
   made: ReadonlyMap<string, MadeNext>,
+  advanced: ReadonlyMap<string, Record<string, PropertyValue>>,
 ): Promise<void> {
   const groupBy = plan.needsGroupChange ? plan.groupBy : undefined;
   const items: CardRevertInput[] = plan.targetIds.map((cardId) => {
     const prev = plan.prevValues.get(cardId);
-    return {
-      cardId,
-      ...(plan.needsOrderChange ? { order: plan.prevPlaces.get(cardId) ?? '' } : {}),
-      ...(groupBy === undefined || prev === undefined
+    // A card the drop advanced in place is given its due date before back too.
+    const due = advanced.get(cardId) ?? {};
+    const values: Pick<CardRevertInput, 'updatedProperties' | 'deletedProperties'> =
+      groupBy === undefined || prev === undefined
         ? {}
         : prev === ''
           ? { deletedProperties: [groupBy] }
-          : { updatedProperties: { [groupBy]: prev } }),
+          : { updatedProperties: { [groupBy]: prev } };
+    const updated = { ...values.updatedProperties, ...due };
+    return {
+      cardId,
+      ...(plan.needsOrderChange ? { order: plan.prevPlaces.get(cardId) ?? '' } : {}),
+      ...values,
+      ...(Object.keys(updated).length > 0 ? { updatedProperties: updated } : {}),
       ...takingBack(made.get(cardId)),
     };
   });
@@ -192,6 +206,9 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
   const made = new Map<string, MadeNext>();
   /** The cards the last redo numbered anew, with their places before it. */
   const companions = new Map<string, string>();
+  /** The due dates the last redo advanced the moved cards from, in place, by card. */
+  const advanced = new Map<string, Record<string, PropertyValue>>();
+  const changed = plan.needsGroupChange && plan.groupBy ? [plan.groupBy] : [];
   const performing = performBoardAction(
     board,
     async () => {
@@ -207,10 +224,14 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
         said = true;
         made.clear();
         companions.clear();
+        advanced.clear();
         const byId = new Map(prevCards.map((card) => [card.id, card]));
         for (const updated of res.cards) {
-          const next = nextMadeBy(byId.get(updated.id), updated);
+          const was = byId.get(updated.id);
+          const next = nextMadeBy(was, updated);
           if (next) made.set(updated.id, next);
+          const due = was && advancedFrom(board.board, was, updated, changed);
+          if (due) advanced.set(updated.id, due);
         }
         for (const renumbered of res.companionCards) {
           const was = byId.get(renumbered.id);
@@ -222,7 +243,7 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
         throw error;
       }
     },
-    () => undoCardDrop(board, plan, companions, made),
+    () => undoCardDrop(board, plan, companions, made, advanced),
     'moveCard',
   );
   const step = board.workspace.undo.currentStep;

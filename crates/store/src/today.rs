@@ -11,7 +11,7 @@ use fvoci_model::{
 use crate::Store;
 use crate::card_numbers;
 use crate::containers::inherited_members_source;
-use crate::db::{Id, Row, Scope, Sql, SqlFragment, Time};
+use crate::db::{Id, OptTime, Row, Scope, Sql, SqlFragment, Time};
 use crate::directory::org_kind;
 use crate::error::StoreError;
 use crate::notification_outbox::keep_newest;
@@ -171,7 +171,7 @@ impl Store {
             let inherited = inherited_members_source(scope);
             let mut sql = scope.sql(
                 "SELECT b.id, b.number, b.title, b.fields, c.id, c.title, c.icon, \
-                 b.due_date, b.due_at \
+                 b.due_date, b.due_at, b.updated_at \
                  FROM card_assignees AS ca \
                  JOIN blocks AS b ON b.id = ca.card_id AND b.container_id = ca.container_id \
                  JOIN containers AS c ON c.id = ca.container_id \
@@ -353,7 +353,7 @@ impl Store {
                     ("wm", "w"),
                 ]));
             push_board_read_filter(&mut sql, scope, None, &inherited);
-            push_not_both_reminders_sent(&mut sql, scope);
+            push_not_reminded_on_due_day(&mut sql, scope);
             if let Some((due_date, card_id, user_id)) = after {
                 sql.push_bind(" AND (b.due_date > ", due_date)
                     .push_bind(" OR (b.due_date = ", due_date)
@@ -403,17 +403,20 @@ impl Store {
                 return Ok(false);
             }
 
-            if !card_still_eligible(scope, candidate).await? {
+            if !card_still_eligible(scope, candidate, ReminderWay::InApp).await? {
                 return Ok(false);
             }
 
             let claimed = claim_due_reminder_in_tx(
                 scope,
-                &candidate.org_id,
-                &candidate.user_id,
-                &candidate.card_id,
-                local_due_date,
-                reminder_kind,
+                &ReminderClaim {
+                    org_id: &candidate.org_id,
+                    user_id: &candidate.user_id,
+                    block_id: &candidate.card_id,
+                    due_date: local_due_date,
+                    due_at: candidate.due_millis,
+                    kind: reminder_kind,
+                },
                 now,
             )
             .await?;
@@ -446,17 +449,21 @@ impl Store {
         .await
     }
 
-    /// Re-verifies whether `candidate` is still an incomplete, assigned, readable board
-    /// card with the same due point (used before delivering queued reminder emails).
+    /// Re-verifies, before each attempt to mail the reminder of `candidate` (its first
+    /// too, which may have waited for its turn), that it may still be mailed: the card is
+    /// still an incomplete, assigned, readable board card with the same due point, of a
+    /// shared organization and workspace that are no system's, and its assignee still
+    /// has the address the reminder is written to and has not turned due-date
+    /// reminders off (`notifyDue`).
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn is_due_reminder_card_still_eligible(
+    pub async fn is_due_reminder_mail_still_eligible(
         &self,
         candidate: &DueSoonCardCandidate,
     ) -> Result<bool, StoreError> {
-        self.with_conn(async |scope| card_still_eligible(scope, candidate).await)
+        self.with_conn(async |scope| card_still_eligible(scope, candidate, ReminderWay::Mail).await)
             .await
     }
 
@@ -477,46 +484,96 @@ impl Store {
         now: i64,
     ) -> Result<bool, StoreError> {
         self.with_write_conn(async |scope| {
-            claim_due_reminder_in_tx(scope, org_id, user_id, block_id, due_date, kind, now).await
+            let claim = ReminderClaim {
+                org_id,
+                user_id,
+                block_id,
+                due_date,
+                due_at: None,
+                kind,
+            };
+            claim_due_reminder_in_tx(scope, &claim, now).await
+        })
+        .await
+    }
+
+    /// Forgets the reminders recorded in `due_reminder_sent` before `sent_before`,
+    /// among the rows this handle reaches: a row is asked about only while its due date
+    /// is a day or two away, so one older than that holds nothing back. So the rows of
+    /// a card that repeats in place (`advance_due`), one pair a cycle, and of what is
+    /// gone for good do not pile up. Returns how many went.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the statement fails.
+    pub async fn forget_due_reminders_sent_before(
+        &self,
+        sent_before: i64,
+    ) -> Result<u64, StoreError> {
+        self.with_write_conn(async |scope| {
+            let mut sql = scope.sql("DELETE FROM due_reminder_sent WHERE sent_at < ");
+            sql.changing_no_access().bind(Time(sent_before));
+            scope.execute(sql).await
         })
         .await
     }
 }
 
-/// Inserts a deduplication ledger row into `due_reminder_sent`, returning `true` only on
-/// the first insertion for `(org_id, user_id, block_id, due_date, kind)`.
-pub(crate) async fn claim_due_reminder_in_tx(
-    scope: &mut Scope<'_>,
-    org_id: &str,
-    user_id: &str,
-    block_id: &str,
-    due_date: &str,
+/// One reminder of a due date to record in `due_reminder_sent`: of `block_id` (a card,
+/// or another thing that has a due date), to `user_id`, for the due day `due_date` in
+/// the recipient's own days, and the due time `due_at` where the due point is one.
+struct ReminderClaim<'a> {
+    org_id: &'a str,
+    user_id: &'a str,
+    block_id: &'a str,
+    due_date: &'a str,
+    due_at: Option<i64>,
     kind: DueReminderKind,
-    now: i64,
-) -> Result<bool, StoreError> {
-    let mut claim = scope.sql(
-        "INSERT INTO due_reminder_sent (org_id, user_id, block_id, due_date, kind, sent_at) \
-         VALUES (",
-    );
-    claim
-        .changing_no_access()
-        .bind(Id(org_id))
-        .push_bind(", ", Id(user_id))
-        .push_bind(", ", Id(block_id))
-        .push_bind(", ", due_date)
-        .push_bind(", ", kind.as_str())
-        .push_bind(", ", Time(now))
-        .push(") ON CONFLICT (org_id, user_id, block_id, due_date, kind) DO NOTHING");
-    Ok(scope.execute(claim).await? > 0)
 }
 
-/// Verifies inside a transaction that the card is still incomplete, assigned to
-/// `candidate.user_id`, on a live non-template board (never a diary), readable by the
-/// user, in an active workspace/organization, for an active non-suspended account, and
-/// still carries the exact due date/timestamp evaluated by the sweep.
+/// Inserts a deduplication ledger row into `due_reminder_sent`, returning `true` only on
+/// the first insertion for `(org_id, user_id, block_id, due_date, kind)`.
+async fn claim_due_reminder_in_tx(
+    scope: &mut Scope<'_>,
+    claim: &ReminderClaim<'_>,
+    now: i64,
+) -> Result<bool, StoreError> {
+    let mut sql = scope.sql(
+        "INSERT INTO due_reminder_sent \
+         (org_id, user_id, block_id, due_date, kind, sent_at, due_at) VALUES (",
+    );
+    sql.changing_no_access()
+        .bind(Id(claim.org_id))
+        .push_bind(", ", Id(claim.user_id))
+        .push_bind(", ", Id(claim.block_id))
+        .push_bind(", ", claim.due_date)
+        .push_bind(", ", claim.kind.as_str())
+        .push_bind(", ", Time(now))
+        .push_bind(", ", OptTime(claim.due_at))
+        .push(") ON CONFLICT (org_id, user_id, block_id, due_date, kind) DO NOTHING");
+    Ok(scope.execute(sql).await? > 0)
+}
+
+/// How a reminder of a due date reaches its recipient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReminderWay {
+    /// An in-app notification, in personal spaces too.
+    InApp,
+    /// An email: only from a shared organization that is no system's, to the address
+    /// the sweep read, while the recipient keeps due-date reminders on.
+    Mail,
+}
+
+/// Verifies that the card is still incomplete, assigned to `candidate.user_id`, on a
+/// live non-template board (never a diary), readable by the user, in an active
+/// workspace/organization, for an active non-suspended account whose due-date
+/// reminders are on, and still carries the exact due date/timestamp evaluated by the
+/// sweep; for `way` [`ReminderWay::Mail`], also of a shared organization and workspace
+/// that are no system's, to the address the reminder is written to.
 async fn card_still_eligible(
     scope: &mut Scope<'_>,
     candidate: &DueSoonCardCandidate,
+    way: ReminderWay,
 ) -> Result<bool, StoreError> {
     let inherited = inherited_members_source(scope);
     let mut sql = scope.sql(
@@ -529,6 +586,7 @@ async fn card_still_eligible(
          JOIN users AS u ON u.id = ca.user_id \
          JOIN workspace_members AS wm \
            ON wm.workspace_id = w.id AND wm.user_id = ca.user_id \
+         LEFT JOIN user_settings AS us ON us.user_id = u.id \
          WHERE b.id = ",
     );
     sql.bind(Id(&candidate.card_id))
@@ -554,7 +612,15 @@ async fn card_still_eligible(
         .push(" AND u.deleted_at IS NULL")
         .push(" AND u.erased_at IS NULL")
         .push(" AND u.processing_suspended_at IS NULL")
+        .push_bind(" AND COALESCE(us.notify_due, ", true)
+        .push_bind(") = ", true)
         .push(&scope.same_organization(&[("ca", "b"), ("b", "c"), ("c", "w"), ("wm", "w")]));
+    if way == ReminderWay::Mail {
+        sql.push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+            .push_bind(" AND o.is_system = ", false)
+            .push_bind(" AND w.is_system = ", false)
+            .push_bind(" AND u.email = ", &candidate.user_email);
+    }
     push_board_read_filter(&mut sql, scope, None, &inherited);
     scope.exists(sql).await
 }
@@ -592,29 +658,24 @@ fn push_board_read_filter(
         .push(")))");
 }
 
-/// Skips date-only cards for which both `day_before` and `due_day` reminders have already
-/// been recorded for `b.due_date`. Timestamped cards are filtered in Rust after converting
-/// `b.due_at` to each user's IANA time zone.
-fn push_not_both_reminders_sent(sql: &mut Sql, scope: &Scope<'_>) {
+/// Skips the cards whose assignee was reminded on the due day of their due point as
+/// it is now: then the day before is gone in the assignee's days too, and nothing is
+/// left to send. A due date is matched by its day, and a due time by the time itself
+/// (`due_reminder_sent.due_at`), so that the reminders of an occurrence before (a card
+/// that repeats in place keeps its identifier) skip none of the next.
+fn push_not_reminded_on_due_day(sql: &mut Sql, scope: &Scope<'_>) {
     sql.push(
-        " AND NOT (b.due_at IS NULL AND EXISTS (\
-         SELECT 1 FROM due_reminder_sent AS dr1 \
-         WHERE dr1.org_id = w.org_id AND dr1.user_id = ca.user_id \
-           AND dr1.block_id = b.id AND dr1.due_date = b.due_date \
-           AND dr1.kind = ",
-    )
-    .bind(DueReminderKind::DayBefore.as_str())
-    .push(&scope.same_organization(&[("dr1", "b")]))
-    .push(
-        ") AND EXISTS (\
-         SELECT 1 FROM due_reminder_sent AS dr2 \
-         WHERE dr2.org_id = w.org_id AND dr2.user_id = ca.user_id \
-           AND dr2.block_id = b.id AND dr2.due_date = b.due_date \
-           AND dr2.kind = ",
+        " AND NOT EXISTS (SELECT 1 FROM due_reminder_sent AS dr \
+         WHERE dr.org_id = w.org_id AND dr.user_id = ca.user_id AND dr.block_id = b.id \
+           AND dr.kind = ",
     )
     .bind(DueReminderKind::DueDay.as_str())
-    .push(&scope.same_organization(&[("dr2", "b")]))
-    .push("))");
+    .push(
+        " AND ((b.due_at IS NULL AND dr.due_at IS NULL AND dr.due_date = b.due_date) \
+           OR dr.due_at = b.due_at)",
+    )
+    .push(&scope.same_organization(&[("dr", "b")]))
+    .push(")");
 }
 
 fn candidate_from_row(row: &Row) -> Result<DueSoonCardCandidate, StoreError> {
@@ -678,6 +739,7 @@ where
         due_at_millis,
         overdue_days,
         recurrence,
+        updated_at: row.time(9)?,
         workspace: workspace.clone(),
     }))
 }

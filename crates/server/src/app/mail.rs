@@ -498,7 +498,9 @@ impl Queued {
     /// when it refuses; while the way is closed, the message waits for the pace's next
     /// attempt at it, which counts against none of the three (a recovery message for
     /// up to [`LONGEST_PATH_WAIT`]). Each attempt after the first asks `still` whether the
-    /// message stands, and stops if not. What became of the message is logged and counted here,
+    /// message stands, and stops if not ([`Delivered::Withdrawn`]); so does the first, of
+    /// a kind asked before it is written (`MailKind::is_asked_before_written`), once its
+    /// turn came and before `write` is asked. What became of the message is logged and counted here,
     /// without a reply text, an address or a token.
     ///
     /// # Errors
@@ -534,10 +536,10 @@ impl Queued {
                     .closed_since
                     .get_or_insert_with(tokio::time::Instant::now);
             }
-            // An invitation's sendings first, its organization's and the invitations':
-            // they keep waiting only invitations, and an invitation that has its turn
-            // has them, so it neither spends a turn waiting nor uses one after a pause.
-            let held = mailer.invitation_sendings(self.org.as_ref()).await;
+            // An invitation's or a due reminder's sendings first: they keep waiting only
+            // those, and one that has its turn has them, so it neither spends a turn
+            // waiting nor uses one after a pause.
+            let held = mailer.invitation_sendings(kind, self.org.as_ref()).await;
             if !mailer.turn(kind, tried.closed_since).await {
                 delivered = Delivered::GivenUp;
                 tracing::warn!(
@@ -550,18 +552,18 @@ impl Queued {
                 break;
             }
             let sending = mailer.sending(held).await;
+            // What it was written of may have changed while it waited: asked before each
+            // attempt after the first, and before the first of a due reminder.
+            if (message.is_some() || kind.is_asked_before_written()) && !still().await? {
+                delivered = Delivered::Withdrawn;
+                tracing::info!(
+                    kind = kind.as_str(),
+                    attempt,
+                    "mail withdrawn: it no longer stands"
+                );
+                break;
+            }
             let ready: Option<&Outgoing> = if let Some(ref message) = message {
-                // What it was written of may have changed while it waited (a closed way
-                // holds an invitation for as long as it stays closed).
-                if !still().await? {
-                    delivered = Delivered::Withdrawn;
-                    tracing::info!(
-                        kind = kind.as_str(),
-                        attempt,
-                        "mail withdrawn: it no longer stands"
-                    );
-                    break;
-                }
                 Some(message)
             } else {
                 let write = write
@@ -713,7 +715,8 @@ pub(super) enum Delivered {
     /// The way asked for later at every attempt, or for longer than it may wait.
     GivenUp,
     /// Its next attempt found that it no longer stands (its link revoked or ended,
-    /// its sender no longer allowed): nothing more was sent.
+    /// its sender no longer allowed, the card of a due reminder no longer its
+    /// recipient's to be reminded of): nothing more was sent.
     Withdrawn,
     /// Nothing was sent: mail is off.
     Unwritten,
@@ -736,26 +739,33 @@ struct Sending {
 }
 
 impl Mailer {
-    /// Waits for what an invitation of the organization's share `org` holds before its
-    /// turn; a recovery message (no `org`) waits for nothing.
-    async fn invitation_sendings(&self, org: Option<&share::OrgPlace>) -> Held {
-        let Some(org) = org else {
+    /// Waits for what a message of `kind` holds before its turn: an invitation its
+    /// organization's share `org` and one of the invitations' sendings; a due reminder
+    /// (no `org`) one of the invitations' sendings, so that reminders too leave one
+    /// connection for recovery; any other message without `org` (recovery) nothing.
+    async fn invitation_sendings(&self, kind: MailKind, org: Option<&share::OrgPlace>) -> Held {
+        let org = match org {
+            Some(org) => Some(
+                Arc::clone(&org.sending)
+                    .acquire_owned()
+                    .await
+                    .expect(CLOSED),
+            ),
+            None => None,
+        };
+        if org.is_none() && kind != MailKind::DueReminder {
             return Held {
                 _invitations: None,
                 _org: None,
             };
-        };
-        let org = Arc::clone(&org.sending)
-            .acquire_owned()
-            .await
-            .expect(CLOSED);
+        }
         let invitations = Arc::clone(&self.invitation_connections)
             .acquire_owned()
             .await
             .expect(CLOSED);
         Held {
             _invitations: Some(invitations),
-            _org: Some(org),
+            _org: org,
         }
     }
 

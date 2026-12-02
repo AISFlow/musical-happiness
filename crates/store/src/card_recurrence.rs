@@ -162,15 +162,17 @@ pub(crate) async fn settle_change(
         // Set again, it repeats anew: whatever card it made before is another's.
         forget_next(block);
     }
-    let due_changed = board
-        .effective_due_date_property_id()
-        .is_some_and(|due| values_of(existing).get(due) != values_of(block).get(due));
-    // A new due date starts a chain anew.
-    let recurrence = if due_changed {
-        recurrence.anew()
-    } else {
-        chained(had.as_ref(), recurrence)
-    };
+    let due_prop = board.effective_due_date_property_id();
+    let due_changed =
+        due_prop.is_some_and(|due| values_of(existing).get(due) != values_of(block).get(due));
+    // A new due date starts a chain anew, unless it is a date of the card's chain (the
+    // undo of a completion that advanced the card gives its due date before back).
+    let recurrence =
+        if due_changed && !stays_on_chain(scope, had.as_ref(), block, due_prop, user_id).await? {
+            recurrence.anew()
+        } else {
+            chained(had.as_ref(), recurrence)
+        };
     block
         .fields
         .insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value());
@@ -188,6 +190,25 @@ pub(crate) async fn settle_change(
         return Ok(None);
     }
     complete_repeating_card(scope, existing, block, recurrence, board, user_id).await
+}
+
+/// Whether `block`, whose due date (`due_prop`) a write changed, is now due on a date of
+/// the chain it had (`had`): its first date or a step of it, in the days of `user_id`'s
+/// time zone for a due time.
+async fn stays_on_chain(
+    scope: &mut Scope<'_>,
+    had: Option<&Recurrence>,
+    block: &Block,
+    due_prop: Option<&str>,
+    user_id: &str,
+) -> Result<bool, StoreError> {
+    let Some(had) = had.filter(|had| had.from.is_some()) else {
+        return Ok(false);
+    };
+    let values = values_of(block);
+    let due = due_prop.and_then(|due| values.get(due));
+    let time_zone = time_zone_of(scope, user_id).await?;
+    Ok(had.is_on_chain(due, &time_zone))
 }
 
 /// Applies completion to a repeating card: stops the series if `until` (or year 9999) is

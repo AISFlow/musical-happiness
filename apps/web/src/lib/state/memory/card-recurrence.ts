@@ -12,14 +12,13 @@
  */
 import type { DocNode } from '../../editor/schema.ts';
 import { valuesOfCopy } from '../../logic/dependencies.ts';
+import { handedOn, isOnChain, nextDueValue } from '../../logic/recurrence-dates.ts';
 import {
   anew,
   boardLetsCardsRepeat,
   duePropertyOf,
-  handedOn,
   isDoneValue,
   modeOf,
-  nextDueValue,
   notDoneValue,
   sameRecurrence,
   sameRhythm,
@@ -78,10 +77,16 @@ export interface NextCard {
 /**
  * How a changed card repeats (`sent`), as for the first date of its chain:
  * kept while the rhythm stays the same and `from <= until`; dropped when the
- * rhythm or due date changes.
+ * rhythm changes, or the due date changes to one off the chain (`onChain`: the
+ * undo of a completion that advanced the card gives a date of the chain back).
  */
-function chained(had: Recurrence | undefined, sent: Recurrence, dueChanged: boolean): Recurrence {
-  if (dueChanged) return anew(sent);
+function chained(
+  had: Recurrence | undefined,
+  sent: Recurrence,
+  dueChanged: boolean,
+  onChain: boolean,
+): Recurrence {
+  if (dueChanged && !onChain) return anew(sent);
   if (!had) return sent;
   if (!sameRhythm(had, sent)) return anew(sent);
   const base = anew(sent);
@@ -153,7 +158,11 @@ export function settleCardChange(
   const dueChanged =
     due !== undefined &&
     JSON.stringify(cardProperty(before, due.id)) !== JSON.stringify(cardProperty(after, due.id));
-  const recurrence = chained(had, sent, dueChanged);
+  const onChain =
+    dueChanged &&
+    had !== undefined &&
+    isOnChain(had, cardProperty(after, due.id), userTimeZone(ctx));
+  const recurrence = chained(had, sent, dueChanged, onChain);
   after.fields.recurrence = recurrence;
   const rule = board.doneWhen;
   if (after.fields.isTemplate || !rule || !boardLetsCardsRepeat(board)) return undefined;

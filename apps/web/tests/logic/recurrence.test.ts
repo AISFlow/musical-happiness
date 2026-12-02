@@ -9,10 +9,9 @@ import { describe, expect, it } from 'vitest';
 import { recurrenceText } from '$lib/components/recurrence/recurrence-text.ts';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { addDays, parseCalendarDate, type CalendarDate } from '$lib/logic/dates.ts';
+import { handedOn, nextDueValue } from '$lib/logic/recurrence-dates.ts';
 import {
   choiceOf,
-  handedOn,
-  nextDueValue,
   notDoneValue,
   readRecurrence,
   recurrenceOfChoice,

@@ -56,6 +56,9 @@ pub struct TodayCardItem {
     /// Recurrence rule configured on this card, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recurrence: Option<Recurrence>,
+    /// When the card last changed (epoch milliseconds): the `readAt` of a change made
+    /// from this item, such as its completion.
+    pub updated_at: i64,
     /// Workspace metadata for cross-workspace navigation.
     pub workspace: TodayWorkspaceMeta,
 }

@@ -4,8 +4,8 @@
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { CalendarDate } from '$lib/logic/dates.ts';
+import { isMonthEnd } from '$lib/logic/recurrence-dates.ts';
 import {
-  isMonthEnd,
   modeOf,
   type Recurrence,
   type RecurrenceUnit,

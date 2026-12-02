@@ -12,7 +12,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
-use crate::db::{Dialect, Id, OptTime, Param, Scope, SqlFragment};
+use crate::db::{Dialect, Id, OptTime, Param, Scope};
 use crate::error::StoreError;
 use crate::file_refs::{self, NewBodyFiles};
 use crate::search_outbox;
@@ -227,28 +227,10 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
     body_links::forget_gone_blocks(scope).await?;
     unit_progress::forget_gone_blocks(scope).await?;
     unit_reviews::forget_gone_blocks(scope).await?;
-    forget_gone_due_reminders(scope).await?;
     crate::favorites::forget_gone_targets(scope).await?;
     crate::card_events::forget_gone_cards(scope).await?;
     file_refs::forget_gone_blocks(scope).await?;
     file_refs::mark(scope, None).await
-}
-
-async fn forget_gone_due_reminders(scope: &mut Scope<'_>) -> Result<(), StoreError> {
-    let mut frag = SqlFragment::of(&[
-        "DELETE FROM due_reminder_sent WHERE NOT EXISTS (SELECT 1 FROM blocks AS b \
-         WHERE b.id = due_reminder_sent.block_id",
-    ]);
-    frag.push_fragment(&scope.same_organization(&[("b", "due_reminder_sent")]))
-        .push(
-            ") AND NOT EXISTS (SELECT 1 FROM deleted_blocks AS d WHERE d.id = due_reminder_sent.block_id",
-        )
-        .push_fragment(&scope.same_organization(&[("d", "due_reminder_sent")]))
-        .push(")");
-    let mut sql = scope.sql(&frag);
-    sql.changing_no_access();
-    scope.execute(sql).await?;
-    Ok(())
 }
 
 async fn refresh_card_derived(scope: &mut Scope<'_>, block: &Block) -> Result<(), StoreError> {

@@ -319,3 +319,144 @@ async fn recurrence_validation_and_advance_due_and_today_integration() {
     assert_eq!(all_cards.as_array().expect("cards").len(), 1);
     th.teardown().await;
 }
+
+/// A card due today that advances itself, with a checked task in its body.
+async fn advancing_card(client: &Client, board_id: &str, due: &str) -> Card {
+    client
+        .post(
+            &cards_path(board_id),
+            &json!({
+                "title": "monthly closing",
+                "body": {"type": "doc", "content": [
+                    {"type": "taskList", "content": [{"type": "taskItem", "attrs": {"checked": true},
+                        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "reconcile"}]}]}]}
+                ]},
+                "recurrence": {"every": 1, "unit": "month", "anchor": "due", "mode": "advance_due"},
+                "properties": {STATUS: "todo", DUE: {"from": due}}
+            }),
+        )
+        .await
+        .created_json()
+}
+
+/// Two clients complete the same occurrence of a card that advances itself, each with
+/// the `readAt` it read: one advances it, the other is refused, and the card is advanced
+/// by one step.
+#[tokio::test]
+async fn completing_one_occurrence_twice_at_once_advances_the_card_once() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let card = advancing_card(&th.client, &board_id, "2099-01-31").await;
+    let path = card_path(&card.id);
+    let completion = json!({"updatedProperties": {STATUS: "done"}, "readAt": card.updated_at});
+    let (first, second) = tokio::join!(
+        th.client.patch(&path, &completion),
+        th.client.patch(&path, &completion)
+    );
+    let mut statuses = [first.status.as_u16(), second.status.as_u16()];
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409]);
+    let read: Value = th.client.get(&path).await.ok_json();
+    assert_eq!(
+        read["properties"][DUE],
+        json!({"from": "2099-02-28"}),
+        "one step"
+    );
+    assert_eq!(read["properties"][STATUS], "todo");
+    th.teardown().await;
+}
+
+/// A rule whose optional members are sent as `null`, as the input schema of the agents'
+/// `save_card` lets them, is read as one that leaves them out, through the routes and
+/// through the agents' tool.
+#[tokio::test]
+async fn a_rule_with_null_members_is_one_without_them() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let rule = json!({
+        "every": 1, "unit": "week", "anchor": "due",
+        "byWeekday": null, "until": null, "mode": null
+    });
+    let made: Value = th
+        .client
+        .post(
+            &cards_path(&board_id),
+            &json!({"title": "nulls", "recurrence": rule, "properties": {DUE: {"from": "2026-01-15"}}}),
+        )
+        .await
+        .created_json();
+    assert_eq!(made["recurrence"], weekly());
+    let card_id = made["id"].as_str().expect("an id");
+    let changed: Value = th
+        .client
+        .patch(&card_path(card_id), &json!({"recurrence": rule}))
+        .await
+        .ok_json();
+    assert_eq!(changed["recurrence"], weekly());
+
+    let agent = crate::mcp::agent_of(&th, &th.client, "write", &[TEST_WORKSPACE_ID]).await;
+    let saved = crate::mcp::called(
+        &agent,
+        "save_card",
+        &json!({
+            "workspaceId": TEST_WORKSPACE_ID, "boardId": board_id, "title": "agent nulls",
+            "properties": {DUE: {"from": "2026-01-15"}}, "recurrence": rule
+        }),
+    )
+    .await;
+    assert_eq!(saved["recurrence"], weekly(), "{saved}");
+    th.teardown().await;
+}
+
+/// A completion that advances a card in place while its body is open: what the editors
+/// typed is written to the card first, and is not taken for a change since the writer
+/// read it; the body is then written whole with its tasks unchecked, the room is told
+/// to load it again, and an editor that does finds both.
+#[tokio::test]
+async fn completing_a_card_that_advances_itself_writes_around_its_open_document() {
+    use fvoci_server::collab::DocChange;
+
+    use crate::collab::{body_of, editing_app, joined, told};
+
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let card = advancing_card(&th.client, &board_id, "2099-01-31").await;
+    let e = editing_app(&th).await;
+    let collab = e.app.collab();
+    let mut events = collab.subscribe();
+    let (editor, epoch) = joined(collab, &e.app, &card.id, 101).await;
+    collab
+        .take(
+            &e.app,
+            &card.id,
+            epoch,
+            &e.user1,
+            &editor.append_paragraph("typed"),
+        )
+        .await
+        .expect("taken");
+
+    let done: Card = th
+        .client
+        .patch(
+            &card_path(&card.id),
+            &json!({"updatedProperties": {STATUS: "done"}, "readAt": card.updated_at}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(done.properties[DUE], json!({"from": "2099-02-28"}));
+    assert!(
+        told(&mut events, &card.id, DocChange::Replaced),
+        "the room is told"
+    );
+    let body = body_of(&done).expect("a body");
+    let text = body.to_string();
+    assert!(text.contains("typed"), "what was typed is kept: {text}");
+    assert!(
+        text.contains(r#""checked":false"#) && !text.contains(r#""checked":true"#),
+        "the tasks are unchecked: {text}"
+    );
+    let (again, _) = joined(collab, &e.app, &card.id, 102).await;
+    assert_eq!(again.body().map(|body| body.document().clone()), Some(body));
+    th.teardown().await;
+}

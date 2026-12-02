@@ -377,3 +377,175 @@ async fn due_reminders_block_personal_mail_diaries_trashed_revoked_opted_out_and
     assert_eq!(notification_kinds(&opted_out).await, []);
     th.teardown().await;
 }
+
+/// More candidates sort before a card due today than the sweep's old limit read: two
+/// thousand cards due the day before, overdue for their assignee, which no reminder
+/// ever records. The card due today is still reminded of in the first sweep.
+#[tokio::test]
+async fn a_card_due_today_is_reminded_of_behind_two_thousand_overdue_cards() {
+    let th = Setup::native().start().await.init_basic().await;
+    let me = th.client.me().await;
+    let board_id = create_reminder_board(&th.client, ROOT_WS, "open", "Backlog").await;
+    // 2026-09-10 12:00 UTC.
+    let noon_utc: i64 = 1_789_041_600_000;
+    let org_id = th
+        .app
+        .store()
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT CAST(w.org_id AS TEXT) FROM containers AS c \
+             JOIN workspaces AS w ON w.id = c.workspace_id WHERE c.id = '{board_id}'"
+        ))
+        .await
+        .expect("the board's organization")
+        .pop()
+        .expect("one");
+    let mut overdue: Vec<fvoci_model::Block> = (0..2_000)
+        .map(|n| {
+            let mut card = fvoci_model::Block {
+                id: fvoci_model::new_id(),
+                container_id: board_id.clone(),
+                block_type: fvoci_model::BlockType::Card,
+                title: format!("Overdue {n}"),
+                ..fvoci_model::Block::default()
+            };
+            card.fields.insert(
+                "properties".to_owned(),
+                json!({"assignee": me.id, "due": {"from": "2026-09-09"}, "status": "todo"}),
+            );
+            card
+        })
+        .collect();
+    th.app
+        .store()
+        .for_org(&org_id)
+        .expect("the organization")
+        .insert_blocks(&mut overdue, &me.id)
+        .await
+        .expect("the overdue cards are stored");
+    let today = create_assigned_card(
+        &th.client,
+        ROOT_WS,
+        &board_id,
+        "Due Today",
+        &me.id,
+        "2026-09-10",
+        "todo",
+    )
+    .await;
+
+    assert_eq!(
+        th.app.notify_due_reminders(noon_utc).await.expect("sweep"),
+        1
+    );
+    assert_eq!(
+        notification_kinds(&th.client).await,
+        vec![(NotificationKind::DueToday, today)]
+    );
+    th.teardown().await;
+}
+
+/// A reminder's mail waits for its turn while the mail before it is sent: an assignee
+/// who turns due-date reminders off meanwhile, or loses the board, is sent nothing,
+/// not even the first attempt.
+#[tokio::test]
+async fn a_reminder_mail_waiting_for_its_turn_is_withdrawn_when_its_assignee_no_longer_takes_it() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let u1 = th.client.me().await;
+    let u2 = th.client2.me().await;
+    let leaving = th.add_user("leaving").await;
+    let leaving_me = leaving.me().await;
+    // 2026-09-10 12:00 UTC.
+    let noon_utc: i64 = 1_789_041_600_000;
+    let due_day = "2026-09-10";
+
+    // The reminders to the first user take every sending reminders may take, and are
+    // held there.
+    smtp.hold("user1@sample.com");
+    let open_board = create_reminder_board(&th.client, ROOT_WS, "open", "Open Board").await;
+    for n in 0..3 {
+        create_assigned_card(
+            &th.client,
+            ROOT_WS,
+            &open_board,
+            &format!("Held {n}"),
+            &u1.id,
+            due_day,
+            "todo",
+        )
+        .await;
+    }
+    assert_eq!(
+        th.app.notify_due_reminders(noon_utc).await.expect("sweep"),
+        3
+    );
+    smtp.attempted(3).await;
+
+    let private_board =
+        create_reminder_board(&th.client, ROOT_WS, "private", "Private Board").await;
+    th.client
+        .post(
+            &format!("{ROOT_WS}/containers/{private_board}/members"),
+            &json!({"userId": leaving_me.id, "role": "editor"}),
+        )
+        .await
+        .check_ok();
+    create_assigned_card(
+        &th.client,
+        ROOT_WS,
+        &open_board,
+        "Turned Off",
+        &u2.id,
+        due_day,
+        "todo",
+    )
+    .await;
+    create_assigned_card(
+        &th.client,
+        ROOT_WS,
+        &private_board,
+        "Left Behind",
+        &leaving_me.id,
+        due_day,
+        "todo",
+    )
+    .await;
+    assert_eq!(
+        th.app
+            .notify_due_reminders(noon_utc + 60_000)
+            .await
+            .expect("sweep"),
+        2,
+        "told in the app before"
+    );
+    // While their mail waits: one turns the reminders off, the other leaves the board.
+    th.client2
+        .patch("/users/me/settings", &json!({"notifyDue": false}))
+        .await
+        .check_ok();
+    th.client
+        .delete(&format!(
+            "{ROOT_WS}/containers/{private_board}/members/{}",
+            leaving_me.id
+        ))
+        .await
+        .check_no_content();
+    smtp.release();
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+
+    let recipients: Vec<String> = smtp
+        .messages()
+        .await
+        .into_iter()
+        .map(|message| message.recipient)
+        .collect();
+    assert_eq!(recipients, vec!["user1@sample.com"; 3]);
+    assert_eq!(smtp.attempts(), 3, "nothing else was attempted");
+    th.teardown().await;
+}

@@ -765,6 +765,7 @@ CREATE TABLE due_reminder_sent (
     due_date text NOT NULL,
     kind text NOT NULL,
     sent_at timestamptz NOT NULL,
+    due_at timestamptz,
     CONSTRAINT due_reminder_sent_pkey PRIMARY KEY (org_id, user_id, block_id, due_date, kind),
     CONSTRAINT due_reminder_sent_kind_check CHECK (kind IN ('day_before', 'due_day')),
     CONSTRAINT due_reminder_sent_org_id_fkey
@@ -774,6 +775,7 @@ CREATE TABLE due_reminder_sent (
 );
 CREATE INDEX due_reminder_sent_block_idx ON due_reminder_sent (block_id);
 CREATE INDEX due_reminder_sent_user_idx ON due_reminder_sent (user_id);
+CREATE INDEX due_reminder_sent_sent_at_idx ON due_reminder_sent (sent_at);
 ALTER TABLE due_reminder_sent ENABLE ROW LEVEL SECURITY;
 ALTER TABLE due_reminder_sent FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON due_reminder_sent USING (

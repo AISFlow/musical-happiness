@@ -356,12 +356,15 @@ CREATE TABLE due_reminder_sent (
     due_date TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('day_before', 'due_day')),
     sent_at INTEGER NOT NULL,
+    due_at INTEGER,
     PRIMARY KEY (org_id, user_id, block_id, due_date, kind)
 ) STRICT;
 CREATE INDEX due_reminder_sent_block_idx
     ON due_reminder_sent (block_id);
 CREATE INDEX due_reminder_sent_user_idx
     ON due_reminder_sent (user_id);
+CREATE INDEX due_reminder_sent_sent_at_idx
+    ON due_reminder_sent (sent_at);
 
 CREATE TABLE card_events (
     id TEXT NOT NULL PRIMARY KEY,

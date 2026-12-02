@@ -21,7 +21,7 @@
   import { PropertyValue, type PropertyUser } from '$lib/components/properties/index.ts';
   import { recurrenceText } from '$lib/components/recurrence/recurrence-text.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { dueDateOf } from '$lib/logic/recurrence.ts';
+  import { dueDateOf } from '$lib/logic/recurrence-dates.ts';
   import type { Regional } from '$lib/logic/regional.ts';
   import { cardRecurrence, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
 
@@ -33,6 +33,8 @@
     readers?: Snippet;
     /** The definitions of the board's card properties. */
     templates: readonly PropertyTemplate[];
+    /** The date property the board's cards are due by; its first date property where it names none. */
+    dueDatePropertyId?: string | null;
     /** The properties the view shows on its cards, in its order. */
     shownProperties: readonly string[];
     /** The card has a body. */
@@ -73,6 +75,7 @@
     card,
     readers,
     templates,
+    dueDatePropertyId,
     shownProperties,
     hasBody = false,
     tasksTotal = 0,
@@ -97,9 +100,12 @@
 
   const shown = $derived(faceProperties(card, templates, shownProperties));
   const repeats = $derived(cardRecurrence(card));
-  const firstDateId = $derived(templates.find((tpl) => tpl.type === 'date')?.id);
+  const dueId = $derived.by(() => {
+    const dates = templates.filter((tpl) => tpl.type === 'date' && tpl.id !== '');
+    return (dates.find((tpl) => tpl.id === dueDatePropertyId) ?? dates[0])?.id;
+  });
   const dueDate = $derived(
-    firstDateId ? dueDateOf(card.fields.properties[firstDateId], regional.timeZone) : undefined,
+    dueId ? dueDateOf(card.fields.properties[dueId], regional.timeZone) : undefined,
   );
   const title = $derived(card.title || m['KanbanCard.untitled']());
   const large = $derived(size === 'large');

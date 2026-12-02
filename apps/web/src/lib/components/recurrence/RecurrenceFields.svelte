@@ -155,7 +155,7 @@
     </div>
   </div>
 
-  {#if choice === 'custom' && recurrence}
+  {#if choice === 'custom' && recurrence && allowed}
     <div class="flex flex-wrap items-center justify-end gap-1.5 px-2" data-slot="recurrence-own">
       <input
         type="number"
@@ -242,7 +242,7 @@
         {#if recurrence.until}
           <button
             type="button"
-            class="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            class="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground group-data-[presentation=sheet]/surface:size-touch hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={m.property_date_repeat_until_clear()}
             onclick={() => {
               change({ until: undefined });

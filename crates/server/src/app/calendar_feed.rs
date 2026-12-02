@@ -254,6 +254,9 @@ fn append_workspace_events(
 }
 
 fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
+    // The day `DTSTART` falls on: the date of an all-day card, the UTC day of a timed
+    // one (the store indexes a timed due point by its UTC day).
+    let start = card.due_date.parse::<jiff::civil::Date>().ok();
     let (time, sort_key_millis, rrule_kind) = if let Some(start_millis) = card.due_at_millis {
         (
             CalendarEventTime::Timed {
@@ -276,7 +279,8 @@ fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
     let rrule = card
         .recurrence
         .as_ref()
-        .and_then(|rule| rule.to_rrule(rrule_kind));
+        .zip(start)
+        .and_then(|(rule, start)| rule.to_rrule(start, rrule_kind));
     let summary = if card.title.is_empty() {
         "Untitled card".to_owned()
     } else {

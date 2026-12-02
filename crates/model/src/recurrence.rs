@@ -249,12 +249,14 @@ struct RecurrenceShape {
     anchor: RecurrenceAnchor,
     #[serde(default)]
     from: Option<String>,
+    // `null` is as good as left out for each optional member, as the input schema of
+    // `save_card` (`mcp/tools.json`) lets a client send it.
     #[serde(default)]
-    by_weekday: Vec<RecurrenceWeekday>,
+    by_weekday: Option<Vec<RecurrenceWeekday>>,
     #[serde(default)]
     until: Option<String>,
     #[serde(default)]
-    mode: RecurrenceMode,
+    mode: Option<RecurrenceMode>,
 }
 
 /// Why JSON is no [`Recurrence`].
@@ -294,7 +296,7 @@ impl TryFrom<RecurrenceShape> for Recurrence {
         {
             return Err(InvalidRecurrence::UntilBeforeFrom);
         }
-        let mut by_weekday = shape.by_weekday;
+        let mut by_weekday = shape.by_weekday.unwrap_or_default();
         if !by_weekday.is_empty() && shape.unit != RecurrenceUnit::Week {
             return Err(InvalidRecurrence::WeekdayNeedsWeekly);
         }
@@ -309,7 +311,7 @@ impl TryFrom<RecurrenceShape> for Recurrence {
             from,
             by_weekday,
             until,
-            mode: shape.mode,
+            mode: shape.mode.unwrap_or_default(),
         })
     }
 }
@@ -445,14 +447,50 @@ impl Recurrence {
         }
     }
 
-    /// Builds an RFC 5545 `RRULE` property value for `.ics` export when the recurrence
-    /// is anchored to its due date (`RecurrenceAnchor::Due`). Returns `None` for
-    /// completion-anchored rules whose schedule cannot be expressed statically.
+    /// Whether a card due `due` (in `time_zone`'s days) is due on a date of the chain
+    /// this recurrence counts from ([`Recurrence::from`]): its first date, or a whole
+    /// number of steps after it. A due date moved onto its chain (the undo of a
+    /// completion that advanced the card in place gives the date before back) keeps the
+    /// chain; any other starts it anew. Never for a rule counted from the day it is
+    /// done, whose chain is none.
     #[must_use]
-    pub fn to_rrule(&self, kind: IcsRruleKind) -> Option<String> {
+    pub fn is_on_chain(&self, due: Option<&Value>, time_zone: &TimeZone) -> bool {
+        let (Some(from), RecurrenceAnchor::Due) = (self.from, self.anchor) else {
+            return false;
+        };
+        let Some(day) = day_of(due, &zone_of(time_zone)) else {
+            return false;
+        };
+        day == from
+            || (day > from
+                && day
+                    .yesterday()
+                    .ok()
+                    .and_then(|before| self.first_after(from, before))
+                    == Some(day))
+    }
+
+    /// Builds an RFC 5545 `RRULE` property value for `.ics` export of a card whose
+    /// `DTSTART` falls on `start` (the all-day date, or the UTC day of a timed card),
+    /// when the recurrence is anchored to its due date (`RecurrenceAnchor::Due`).
+    ///
+    /// A chain counted from the 29th, 30th or 31st of a month clamps to the last day of
+    /// a shorter month ([`Recurrence::next_due`]), where RFC 5545 skips the month: the
+    /// rule takes the last of the days from the 28th to the chain's day that the month
+    /// has (`BYMONTHDAY=28,29,30,31;BYSETPOS=-1` for the 31st), and a yearly chain from
+    /// the 29th of February the 28th of a year without one.
+    ///
+    /// Returns `None` for completion-anchored rules, whose schedule cannot be expressed
+    /// statically, and where the subscriber's dates could differ from the server's: a
+    /// `start` that is not the day the chain clamps to, and a timed card whose UTC day
+    /// (or chain) is near the end of a month, or of February for a yearly one, which
+    /// may be another day where it is due.
+    #[must_use]
+    pub fn to_rrule(&self, start: Date, kind: IcsRruleKind) -> Option<String> {
         if self.anchor != RecurrenceAnchor::Due {
             return None;
         }
+        let clamped_days = self.clamped_days(start, kind)?;
         let freq = match self.unit {
             RecurrenceUnit::Day => "DAILY",
             RecurrenceUnit::Week => "WEEKLY",
@@ -472,6 +510,7 @@ impl Recurrence {
                 rrule.push_str(day.as_ics_day());
             }
         }
+        rrule.push_str(clamped_days);
         if let Some(until) = self.until {
             let compact = format!("{:04}{:02}{:02}", until.year(), until.month(), until.day());
             match kind {
@@ -484,6 +523,50 @@ impl Recurrence {
             }
         }
         Some(rrule)
+    }
+
+    /// The members of an `RRULE` (after `FREQ`, `INTERVAL` and `BYDAY`) that keep the
+    /// days of a chain that clamps to the ends of shorter months: `""` for a chain that
+    /// never clamps, `None` where `start` cannot be shown to be the chain's own day.
+    fn clamped_days(&self, start: Date, kind: IcsRruleKind) -> Option<&'static str> {
+        let origin = self.origin(start);
+        let timed = kind == IcsRruleKind::Timed;
+        match self.unit {
+            RecurrenceUnit::Day | RecurrenceUnit::Week => Some(""),
+            RecurrenceUnit::Month => {
+                let day = origin.day();
+                // A UTC day from the 28th on, or the 1st, may be a day of another
+                // length of month where the card is due.
+                if timed && (day >= 28 || start.day() >= 28 || start.day() == 1) {
+                    return None;
+                }
+                if day < 29 && start.day() < 29 {
+                    return Some("");
+                }
+                if start.day() != day.min(start.days_in_month()) {
+                    return None;
+                }
+                Some(match day {
+                    29 => ";BYMONTHDAY=28,29;BYSETPOS=-1",
+                    30 => ";BYMONTHDAY=28,29,30;BYSETPOS=-1",
+                    _ => ";BYMONTHDAY=28,29,30,31;BYSETPOS=-1",
+                })
+            }
+            RecurrenceUnit::Year => {
+                let leap_day = (origin.month(), origin.day()) == (2, 29);
+                let near_leap_day = matches!((start.month(), start.day()), (2, 28 | 29) | (3, 1));
+                if timed && (leap_day || near_leap_day) {
+                    return None;
+                }
+                if !leap_day && (start.month(), start.day()) != (2, 29) {
+                    return Some("");
+                }
+                if !leap_day || start.month() != 2 || start.day() != 29.min(start.days_in_month()) {
+                    return None;
+                }
+                Some(";BYMONTH=2;BYMONTHDAY=28,29;BYSETPOS=-1")
+            }
+        }
     }
 
     /// The date the steps of a card due `old` are counted from: its chain's first,
@@ -654,10 +737,16 @@ impl Recurrence {
             }
             return Some(next);
         }
-        let first = if self.unit == RecurrenceUnit::Week && !self.by_weekday.is_empty() {
-            self.first_after_by_weekday(today, today)?
-        } else {
-            today.checked_add(self.periods(1)?).ok()?
+        // Without a due date, counted from the day it is done as with one, and counted
+        // from the due date from today's week.
+        let first = match self.anchor {
+            RecurrenceAnchor::Done => self.next_from_done(today)?,
+            RecurrenceAnchor::Due
+                if self.unit == RecurrenceUnit::Week && !self.by_weekday.is_empty() =>
+            {
+                self.first_after_by_weekday(today, today)?
+            }
+            RecurrenceAnchor::Due => today.checked_add(self.periods(1)?).ok()?,
         };
         let first = self.within_until(first)?;
         Some(json!({"from": date_text(first)?}))

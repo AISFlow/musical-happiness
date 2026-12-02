@@ -58,6 +58,21 @@ impl MailKind {
             Self::Invitation | Self::DueReminder => false,
         }
     }
+
+    /// Whether the message is asked whether it still stands before its first attempt
+    /// too, not only before those after: a due reminder is written of a card and of its
+    /// assignee as the sweep read them, which may have changed while it waited for its
+    /// turn, and writing it makes nothing (a reset link is made when it is written, and
+    /// asked after).
+    pub(crate) fn is_asked_before_written(self) -> bool {
+        match self {
+            Self::DueReminder => true,
+            Self::PasswordReset
+            | Self::Invitation
+            | Self::EmailVerification
+            | Self::EmailChange => false,
+        }
+    }
 }
 
 /// Why a message was given up.
