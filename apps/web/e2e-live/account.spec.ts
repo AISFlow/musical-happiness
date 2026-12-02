@@ -38,6 +38,11 @@ test('somebody invited makes an account on the page of the invitation, and signs
   await form.getByLabel(/^user name$/i).fill(who.username);
   await form.getByLabel(/email/i).fill(who.email);
   await form.getByLabel(/^password$/i).fill(who.password);
+  await form.getByLabel(/^confirm password$/i).fill('different password');
+  await form.getByRole('button', { name: /^create account and join$/i }).click();
+  await expect(form.getByTestId('problem-password-confirm')).toHaveText('Passwords do not match.');
+  await expect(form.getByLabel(/^confirm password$/i)).toBeFocused();
+  await form.getByLabel(/^confirm password$/i).fill(who.password);
   await form.getByRole('button', { name: /^create account and join$/i }).click();
 
   // Signed in at once, in the organization of the invitation; the address is the organization's.
@@ -79,6 +84,7 @@ test('an account that is refused on the page of an invitation says what is wrong
   const name = form.getByLabel(/^user name$/i);
   const email = form.getByLabel(/email/i);
   const password = form.getByLabel(/^password$/i);
+  const confirmPassword = form.getByLabel(/^confirm password$/i);
   const submit = form.getByRole('button', { name: /^create account and join$/i });
 
   // Three fields that the browser's own check lets through and the server
@@ -86,6 +92,7 @@ test('an account that is refused on the page of an invitation says what is wrong
   await name.fill(' ');
   await email.fill(`${'a'.repeat(250)}@example.test`);
   await password.fill('short');
+  await confirmPassword.fill('short');
   await submit.click();
   // All three are told at once, each beside its field.
   await expect(form.getByTestId('problem-username')).toHaveText('Fill this in.');
@@ -108,6 +115,7 @@ test('an account that is refused on the page of an invitation says what is wrong
 
   // What the server finds only when it looks things up is told beside its field too.
   await password.fill(who.password);
+  await confirmPassword.fill(who.password);
   await name.fill(taken.username);
   await submit.click();
   await expect(form.getByTestId('problem-username')).toHaveText('That user name is taken.');
@@ -182,6 +190,7 @@ test('the email address signs in as well as the name, and a name with an @ in it
   await name.fill(byEmail.email);
   await form.getByLabel(/email/i).fill(odd.email);
   await form.getByLabel(/^password$/i).fill(odd.password);
+  await form.getByLabel(/^confirm password$/i).fill(odd.password);
   await form.getByRole('button', { name: /^create account and join$/i }).click();
   expect((await refused).status()).toBe(400);
   await expect(form.getByTestId('problem-username')).toHaveText(

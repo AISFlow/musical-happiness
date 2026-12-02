@@ -5,6 +5,8 @@
   If the network drops before the module arrives, shows a small retry/close dialog.
 -->
 <script module lang="ts">
+  import { isRoutedDialogSurface } from '$lib/layout/dialog-focus.svelte.ts';
+
   interface PendingEntry {
     id: symbol;
     backEntry: boolean;
@@ -23,6 +25,17 @@
     }
     if (pendingStack.some((entry) => entry.backEntry)) return false;
     return pendingStack.at(-1)?.id === id;
+  }
+
+  function detectNewerOpenModal(
+    modals: readonly Element[],
+    preExistingModals: ReadonlySet<Element>,
+    backEntry: boolean,
+  ): boolean {
+    if (!backEntry) {
+      return modals.some((modal) => !preExistingModals.has(modal) || !isRoutedDialogSurface(modal));
+    }
+    return modals.some((modal) => !preExistingModals.has(modal) && !isRoutedDialogSurface(modal));
   }
 </script>
 
@@ -51,7 +64,10 @@
   const isPending = $derived(open && chunk.value === undefined && !chunk.failed);
   let preExistingModals = new Set<Element>();
 
-  provideLazyDialogOpener(() => open);
+  provideLazyDialogOpener(
+    () => open,
+    () => !backEntry,
+  );
 
   $effect.pre(() => {
     const current = chunk;
@@ -83,10 +99,11 @@
   );
 
   function hasNewerOpenModal(): boolean {
-    for (const modal of document.querySelectorAll(OPEN_MODAL_SELECTOR)) {
-      if (!preExistingModals.has(modal)) return true;
-    }
-    return false;
+    return detectNewerOpenModal(
+      Array.from(document.querySelectorAll(OPEN_MODAL_SELECTOR)),
+      preExistingModals,
+      backEntry,
+    );
   }
 
   /** Cancels the topmost pending lazy dialog immediately on Escape before its chunk resolves. */

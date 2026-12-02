@@ -470,4 +470,66 @@ describe('OperatorAdminPage', () => {
       expect(screen.getByTestId('operator-step-up-submit')).toBeEnabled();
     });
   });
+
+  it('keeps EraseUserDialog open and surfaces API errors inline on erase failure, then succeeds on retry', async () => {
+    const { backend, api, store, otherUsername } = await setupOperatorPage(true);
+
+    render(OperatorAdminPage, {
+      props: {
+        store,
+        username: 'hana',
+        locale: 'en',
+        timeZone: 'UTC',
+        homeHref: '/',
+        onGoHome: vi.fn(),
+        onConfirmPassword: async (password: string) => {
+          await backend.confirmPassword(password);
+          await store.afterStepUpConfirmed();
+        },
+      },
+    });
+
+    await fireEvent.click(screen.getByTestId('operator-tab-subjects'));
+    await fireEvent.input(screen.getByTestId('operator-search-query'), {
+      target: { value: otherUsername },
+    });
+    await fireEvent.input(screen.getByTestId('operator-search-reason'), {
+      target: { value: 'PIPA Art. 36 erasure error test' },
+    });
+    await fireEvent.click(screen.getByTestId('operator-search-submit'));
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-subject-card')).toBeInTheDocument();
+    });
+
+    vi.spyOn(api, 'eraseUser').mockRejectedValueOnce(
+      new BackendError(409, { reason: 'last_admin' }),
+    );
+
+    await fireEvent.input(screen.getByTestId('operator-action-reason'), {
+      target: { value: 'Immediate erasure attempt' },
+    });
+    await fireEvent.click(screen.getByTestId('operator-action-erase'));
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-erase-dialog')).toBeInTheDocument();
+    });
+    await fireEvent.input(screen.getByTestId('operator-erase-username-input'), {
+      target: { value: otherUsername },
+    });
+    await fireEvent.click(screen.getByTestId('operator-erase-confirm'));
+
+    // Dialog stays open and surfaces the localized problem message inside the dialog.
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-erase-dialog')).toBeInTheDocument();
+      expect(screen.getByTestId('operator-erase-problem')).toHaveAttribute('role', 'alert');
+      expect(screen.getByTestId('operator-erase-problem').textContent.trim()).not.toBe('');
+      expect(screen.getByTestId('operator-erase-confirm')).toBeEnabled();
+    });
+
+    // Retrying inside the open dialog succeeds and closes it cleanly.
+    await fireEvent.click(screen.getByTestId('operator-erase-confirm'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('operator-erase-dialog')).toBeNull();
+      expect(screen.getByTestId('operator-erase-status')).toBeInTheDocument();
+    });
+  });
 });

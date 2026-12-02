@@ -79,6 +79,21 @@ describe('the notice to set a password, in the app', () => {
     const { setPassword, workspace, backend } = await shown();
     const confirmed = vi.spyOn(backend, 'confirmPassword');
     await fireEvent.input(await screen.findByLabelText('New password'), {
+      target: { value: workspace.me?.email ?? 'hana@example.test' },
+    });
+    expect(screen.getByTestId('password-rule-distinct')).toHaveTextContent('•');
+    await fireEvent.input(screen.getByLabelText('New password'), {
+      target: { value: 'a long password' },
+    });
+    await fireEvent.input(screen.getByLabelText('Confirm password'), {
+      target: { value: 'a different password' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Set password' }));
+    expect(screen.getByTestId('problem-password-confirm')).toHaveTextContent(
+      'Passwords do not match.',
+    );
+    expect(setPassword).not.toHaveBeenCalled();
+    await fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'a long password' },
     });
     await fireEvent.click(screen.getByRole('button', { name: 'Set password' }));
@@ -109,6 +124,9 @@ describe('the notice to set a password, in the app', () => {
     const { workspace, world, backend } = await shown();
     vi.spyOn(backend, 'confirmPassword').mockRejectedValue(new BackendError(429, {}));
     await fireEvent.input(await screen.findByLabelText('New password'), {
+      target: { value: 'a long password' },
+    });
+    await fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'a long password' },
     });
     await fireEvent.click(screen.getByRole('button', { name: 'Set password' }));

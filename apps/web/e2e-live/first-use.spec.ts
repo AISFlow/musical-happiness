@@ -59,6 +59,7 @@ test('a registration that is refused says what is wrong beside each field, and m
   const name = form.getByLabel(/^user name$/i);
   const email = form.getByLabel(/email/i);
   const password = form.getByLabel(/^password$/i);
+  const confirmPassword = form.getByLabel(/^confirm password$/i);
   const submit = form.getByRole('button', { name: 'Create account' });
 
   // Four fields that the browser's own check lets through and the server
@@ -67,6 +68,7 @@ test('a registration that is refused says what is wrong beside each field, and m
   await name.fill(' ');
   await email.fill(`${'a'.repeat(250)}@example.test`);
   await password.fill('short');
+  await confirmPassword.fill('short');
   await submit.click();
   // All are told at once, each beside its field.
   await expect(form.getByTestId('problem-organizationName')).toHaveText('Fill this in.');
@@ -83,6 +85,7 @@ test('a registration that is refused says what is wrong beside each field, and m
   await name.fill(ADMIN.username);
   await email.fill(ADMIN.email);
   await password.fill(ADMIN.password);
+  await confirmPassword.fill(ADMIN.password);
   await submit.click();
   await expect(form.getByTestId('problem-organizationName')).toHaveText(/up to 64 characters\./);
   await expect(form.getByRole('alert')).toHaveCount(1);
@@ -109,6 +112,12 @@ test('somebody starts an organization, and a second person comes in by its link 
   // The server's first account starts its organization: no choice, and the page says why.
   await expect(koreanPage.getByTestId('register-first')).toBeVisible();
   await expect(koreanPage.getByTestId('register-use')).toHaveCount(0);
+  // At 390x844 mobile width, Korean registration form with rules & confirm has 0px overflow.
+  await koreanPage.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await koreanPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+  ).toBe(true);
+  await koreanPage.setViewportSize({ width: 1280, height: 720 });
   await look(koreanPage, 'the form that starts an organization, in Korean');
 
   // Signing up: the name of the organization, and an account.
@@ -119,6 +128,7 @@ test('somebody starts an organization, and a second person comes in by its link 
   await form.getByLabel(/^user name$/i).fill(ADMIN.username);
   await form.getByLabel(/email/i).fill(ADMIN.email);
   await form.getByLabel(/^password$/i).fill(ADMIN.password);
+  await form.getByLabel(/^confirm password$/i).fill(ADMIN.password);
   await look(page, 'the form that starts an organization');
   await shot(page, 'sign-up');
   await form.getByRole('button', { name: 'Create account' }).click();
@@ -179,9 +189,15 @@ test('somebody starts an organization, and a second person comes in by its link 
   await shot(koreanPage, 'invite-member-ko');
   const second = person('second');
   const account = koreanPage.getByTestId('invite-register-form');
+  await koreanPage.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await koreanPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+  ).toBe(true);
+  await koreanPage.setViewportSize({ width: 1280, height: 720 });
   await account.getByLabel('사용자 이름').fill(second.username);
   await account.getByLabel('이메일 주소').fill(second.email);
-  await account.getByLabel('비밀번호').fill(second.password);
+  await account.getByLabel('비밀번호', { exact: true }).fill(second.password);
+  await account.getByLabel('비밀번호 확인').fill(second.password);
   await account.getByRole('button', { name: '계정 만들고 참여' }).click();
   await expect(koreanPage.getByTestId('app-shell')).toBeVisible();
   await look(koreanPage, 'the organization as a newcomer finds it, in Korean');

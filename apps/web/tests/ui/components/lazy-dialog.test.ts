@@ -442,6 +442,149 @@ describe('LazyDialog', () => {
     expect(screen.queryByTestId('loaded-dialog')).toBeNull();
   });
 
+  it('distinguishes underlying routed [data-card-dialog] from nested modals opened above [data-card-dialog]', async () => {
+    const routedGate = deferred<{ default: typeof LazySampleDialog }>();
+    const routedChunk = new chunkReload.LazyChunk(() => routedGate.promise);
+    const routedControl = makeDialogControl(true);
+
+    const pendingOverlayGate = deferred<{ default: typeof LazySampleDialog }>();
+    const pendingOverlayChunk = new chunkReload.LazyChunk(() => pendingOverlayGate.promise);
+    const pendingOverlayControl = makeDialogControl(true);
+
+    const nestedCardChunk = new chunkReload.LazyChunk(() =>
+      Promise.resolve({ default: LazySampleDialog }),
+    );
+    const nestedCardControl = makeDialogControl(false);
+
+    // 1. `pendingOverlay` (`backEntry=true`) opens BEFORE routed `[data-card-dialog]` (`backEntry=false`) resolves.
+    render(LazyDialogHarness, {
+      props: {
+        chunk: pendingOverlayChunk,
+        control: pendingOverlayControl,
+        backEntry: true,
+        label: 'PendingOverlay',
+      },
+    });
+    render(LazyDialogHarness, {
+      props: {
+        chunk: routedChunk,
+        control: routedControl,
+        backEntry: false,
+        label: 'RoutedCard',
+        cardDialog: true,
+      },
+    });
+    routedGate.resolve({ default: LazySampleDialog });
+    expect(await screen.findByText('RoutedCard')).toBeInTheDocument();
+
+    // Now open a nested `[data-card-dialog]` (`backEntry=true`) ON TOP OF the routed `[data-card-dialog]`.
+    render(LazyDialogHarness, {
+      props: {
+        chunk: nestedCardChunk,
+        control: nestedCardControl,
+        backEntry: true,
+        label: 'NestedCardModal',
+        cardDialog: true,
+      },
+    });
+    nestedCardControl.open = true;
+    flushSync();
+    expect(await screen.findByText('NestedCardModal')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-card-dialog]')).toHaveLength(2);
+
+    // First Escape must NOT cancel `pendingOverlay`: `hasNewerOpenModal` detects `NestedCardModal` above `RoutedCard`.
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(pendingOverlayControl.open).toBe(true);
+    expect(routedControl.open).toBe(true);
+    await waitFor(() => {
+      expect(nestedCardControl.open).toBe(false);
+      expect(document.querySelectorAll('[data-card-dialog]')).toHaveLength(1);
+    });
+
+    // Second Escape: only the underlying routed `[data-card-dialog]` remains, so `pendingOverlay` cancels cleanly!
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(pendingOverlayControl.open).toBe(false);
+    expect(routedControl.open).toBe(true);
+    expect(screen.getByText('RoutedCard')).toBeInTheDocument();
+
+    // Third Escape closes the underlying routed `[data-card-dialog]`.
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => {
+      expect(routedControl.open).toBe(false);
+    });
+  });
+
+  it('closes a newly opened embedded [data-card-dialog] (backEntry=true) before a pending overlay even after a prior overlay closes', async () => {
+    const overlayAChunk = new chunkReload.LazyChunk(() =>
+      Promise.resolve({ default: LazySampleDialog }),
+    );
+    const overlayAControl = makeDialogControl(true);
+
+    const pendingBGate = deferred<{ default: typeof LazySampleDialog }>();
+    const pendingBChunk = new chunkReload.LazyChunk(() => pendingBGate.promise);
+    const pendingBControl = makeDialogControl(false);
+
+    const embeddedCardCChunk = new chunkReload.LazyChunk(() =>
+      Promise.resolve({ default: LazySampleDialog }),
+    );
+    const embeddedCardCControl = makeDialogControl(false);
+
+    // 1. `OverlayA` (`backEntry=true`) opens first.
+    render(LazyDialogHarness, {
+      props: {
+        chunk: overlayAChunk,
+        control: overlayAControl,
+        backEntry: true,
+        label: 'OverlayA',
+      },
+    });
+    expect(await screen.findByText('OverlayA')).toBeInTheDocument();
+
+    // 2. `PendingB` (`backEntry=true`) opens while `OverlayA` is open.
+    render(LazyDialogHarness, {
+      props: {
+        chunk: pendingBChunk,
+        control: pendingBControl,
+        backEntry: true,
+        label: 'PendingB',
+      },
+    });
+    pendingBControl.open = true;
+    flushSync();
+
+    // 3. `OverlayA` closes, then `EmbeddedCardC` (`backEntry=true`, `cardDialog=true`) opens on top.
+    overlayAControl.open = false;
+    flushSync();
+    await waitFor(() => {
+      expect(screen.queryByText('OverlayA')).toBeNull();
+    });
+
+    render(LazyDialogHarness, {
+      props: {
+        chunk: embeddedCardCChunk,
+        control: embeddedCardCControl,
+        backEntry: true,
+        label: 'EmbeddedCardC',
+        cardDialog: true,
+      },
+    });
+    embeddedCardCControl.open = true;
+    flushSync();
+    expect(await screen.findByText('EmbeddedCardC')).toBeInTheDocument();
+
+    // 4. First Escape MUST close `EmbeddedCardC` (not `PendingB`), because `EmbeddedCardC` has `backEntry=true`!
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(pendingBControl.open).toBe(true);
+    await waitFor(() => {
+      expect(embeddedCardCControl.open).toBe(false);
+      expect(screen.queryByText('EmbeddedCardC')).toBeNull();
+    });
+
+    // 5. Second Escape now cancels `PendingB`.
+    await fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(pendingBControl.open).toBe(false);
+  });
+
   it('supports idempotent silent LazyChunk.prefetch() and upgrades cleanly when ensure() is called mid-flight', async () => {
     const staleSpy = vi.spyOn(chunkReload.staleBuild, 'check').mockResolvedValue(false);
 
