@@ -1,0 +1,444 @@
+<!--
+  The document studio: files of a board, wiki, course or diary edited over the
+  whole window, out of any dialog. A Word or Hangul document on a page of A4
+  (StudioPackageCanvas.svelte), a text file as text beside how it reads
+  (StudioTextEditor.svelte); saved as the file's new version.
+
+  The documents open are tabs (StudioTabBar.svelte), each its own address;
+  the one the address names is shown, and the others keep what was edited in
+  them while the studio is open. What is edited is kept as a draft on this
+  browser as it is edited (studio-drafts.ts), and offered back when the file
+  is opened again. The panel beside the document (StudioInspectorDrawer.svelte)
+  holds its outline and its versions; on a narrow screen it is over the
+  document, and Back closes it.
+
+  The keys (studio-keys.ts): Ctrl+S (⌘S) saves; Alt+1–9 (⌃1–9 on a Mac) go
+  to a tab, Alt+W (⌃W) closes the one shown, the browser keeping Ctrl+W (⌘W);
+  Escape takes the panel away on a narrow screen. Leaving the page with
+  changes not saved asks first; leaving the studio inside the app keeps them
+  as drafts.
+
+  Printed, only the document is: the shell round it and the studio's own
+  header, tabs, banners and panel are not.
+-->
+<script lang="ts">
+  import { untrack } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
+
+  import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
+  import { isMarkdownName } from '$lib/file-viewer/studio.ts';
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { isComposing } from '$lib/keys.ts';
+  import { closeOnBack } from '$lib/layout/back.svelte.ts';
+  import { coverPane, coverShell } from '$lib/layout/over-pane.svelte.ts';
+  import { page } from '$lib/layout/room.svelte.ts';
+  import type { Regional } from '$lib/logic/regional.ts';
+  import type { ListedFile } from '$lib/state/file-versions.ts';
+  import { isOwnSpace, type Workspace } from '$lib/state/index.ts';
+  import { Button } from '$lib/ui/button/index.js';
+
+  import { StudioDocument } from './studio-document.svelte.ts';
+  import { keeps } from './studio-drafts.ts';
+  import { studioKey } from './studio-keys.ts';
+  import type { Heading } from './studio-outline.ts';
+  import {
+    keepTabs,
+    readTabs,
+    sameTab,
+    withoutTab,
+    withTab,
+    type StudioTab,
+  } from './studio-tabs.ts';
+  import StudioBanners from './StudioBanners.svelte';
+  import StudioHeader from './StudioHeader.svelte';
+  import { stepZoom, type InspectorTab, type PageWidth, type TextMode } from './studio-view.ts';
+  import StudioInspectorDrawer from './StudioInspectorDrawer.svelte';
+  import StudioOpenPicker from './StudioOpenPicker.svelte';
+  import StudioPackageCanvas from './StudioPackageCanvas.svelte';
+  import StudioTabBar from './StudioTabBar.svelte';
+  import StudioTextEditor from './StudioTextEditor.svelte';
+
+  interface Props {
+    workspace: Workspace;
+    containerId: string;
+    fileId: string;
+    regional?: Regional | undefined;
+    /** The address of a tab's document, and going there in place of the one shown. */
+    hrefOf: (tab: StudioTab) => string;
+    onOpenTab: (tab: StudioTab) => void;
+    /** Where the shown file's container is: its address, and going back there. */
+    backHref: string | undefined;
+    onBack: () => void;
+    containerHref: (containerId: string) => string | undefined;
+  }
+
+  let {
+    workspace,
+    containerId,
+    fileId,
+    regional,
+    hrefOf,
+    onOpenTab,
+    backHref,
+    onBack,
+    containerHref,
+  }: Props = $props();
+
+  const keyOf = (tab: StudioTab): string => `${tab.containerId}/${tab.fileId}`;
+  const containerOf = (id: string) => workspace.containers.find((container) => container.id === id);
+  const keepsOf = (id: string): boolean => keeps(containerOf(id), isOwnSpace(workspace.info));
+
+  const active = $derived<StudioTab>({ containerId, fileId });
+  const place = $derived(
+    workspace.me?.id && workspace.info
+      ? { userId: workspace.me.id, workspaceId: workspace.info.id }
+      : undefined,
+  );
+  let tabs = $state<StudioTab[]>(untrack(() => (place ? readTabs(place) : [])));
+  const shown = $derived(withTab(tabs, active));
+  const docs = new SvelteMap<string, StudioDocument>();
+  /** The names of tabs not opened yet, read from the server. */
+  const names = new SvelteMap<string, string>();
+  const doc = $derived(docs.get(keyOf(active)));
+
+  const compact = $derived(page.stage === 'compact');
+  let inspectorOpen = $state(untrack(() => page.stage === 'expanded'));
+  let inspectorTab = $state<InspectorTab>('outline');
+  let width = $state<PageWidth>('a4');
+  let zoom = $state(100);
+  let mode = $state<TextMode>(untrack(() => (page.stage === 'compact' ? 'edit' : 'split')));
+  let picking = $state(false);
+  /** A tab with changes not saved, asked about before it closes. */
+  let closing = $state<StudioTab>();
+
+  // The studio is over the whole window: the shell round the pane takes no focus meanwhile.
+  coverPane(() => true);
+  coverShell(() => true);
+  // Narrow, the panel is over the document: Back takes it away.
+  closeOnBack(
+    () => compact && inspectorOpen,
+    () => {
+      inspectorOpen = false;
+    },
+  );
+
+  // The document the address names is opened once, and kept while its tab is.
+  $effect.pre(() => {
+    const tab = active;
+    untrack(() => {
+      if (docs.has(keyOf(tab))) return;
+      const opened = new StudioDocument(workspace, tab, keepsOf(tab.containerId));
+      docs.set(keyOf(tab), opened);
+      void opened.open();
+    });
+  });
+
+  // The tabs kept for the browser tab: none of a diary or of the own space.
+  $effect(() => {
+    if (place)
+      keepTabs(
+        place,
+        shown.filter((tab) => keepsOf(tab.containerId)),
+      );
+  });
+
+  // The names of tabs whose documents are not open yet.
+  $effect(() => {
+    for (const tab of shown) {
+      const key = keyOf(tab);
+      if (untrack(() => docs.has(key) || names.has(key))) continue;
+      untrack(() => names.set(key, ''));
+      workspace.backend
+        .fileDetails(tab.containerId, tab.fileId)
+        .then((details) => names.set(key, details.name))
+        .catch(() => undefined);
+    }
+  });
+
+  // Every document keeps what waits to be kept as the studio goes.
+  $effect(() => () => {
+    for (const each of docs.values()) each.close();
+  });
+
+  const nameOf = (tab: StudioTab): string =>
+    docs.get(keyOf(tab))?.name || names.get(keyOf(tab)) || tab.fileId;
+  const dirtyOf = (tab: StudioTab): boolean => docs.get(keyOf(tab))?.dirty ?? false;
+
+  function pick(tab: StudioTab): void {
+    if (!sameTab(tab, active)) onOpenTab(tab);
+  }
+
+  function close(tab: StudioTab, asked = false): void {
+    const closed = docs.get(keyOf(tab));
+    if (!asked && (closed?.dirty || closed?.saving.name === 'saving')) {
+      closing = tab;
+      return;
+    }
+    closed?.close();
+    docs.delete(keyOf(tab));
+    const { tabs: rest, next } = withoutTab(shown, tab);
+    tabs = rest;
+    if (!sameTab(tab, active)) return;
+    if (next) onOpenTab(next);
+    else onBack();
+  }
+
+  function onkeydown(event: KeyboardEvent): void {
+    // A dialog over the studio has the keys.
+    if (event.defaultPrevented || picking || closing) return;
+    if (event.key === 'Escape' && compact && inspectorOpen && !isComposing(event)) {
+      event.preventDefault();
+      inspectorOpen = false;
+      return;
+    }
+    const key = studioKey(event);
+    if (!key) return;
+    const tab = key.kind === 'tab' ? shown[key.index] : undefined;
+    if (key.kind === 'tab' && !tab) return;
+    event.preventDefault();
+    if (key.kind === 'save') void doc?.save();
+    else if (tab) pick(tab);
+    else close(active);
+  }
+
+  /** The page goes with changes not saved, or a save under way: the browser asks first. */
+  function onbeforeunload(event: BeforeUnloadEvent): void {
+    if ([...docs.values()].some((each) => each.dirty || each.saving.name === 'saving'))
+      event.preventDefault();
+  }
+
+  function onpagehide(): void {
+    for (const each of docs.values()) each.flush();
+  }
+
+  /** Takes the focus to a heading of the outline in the document. */
+  function jump(heading: Heading): void {
+    if (compact) inspectorOpen = false;
+    if (doc?.kind === 'text') {
+      const field = document.querySelector<HTMLTextAreaElement>(
+        '[data-testid="studio-text-field"]',
+      );
+      field?.focus();
+      field?.setSelectionRange(heading.at, heading.at);
+      return;
+    }
+    const target = document.getElementById(`studio-block-${heading.at}`);
+    target?.scrollIntoView({ block: 'center' });
+    target?.focus({ preventScroll: true });
+  }
+
+  const containerTitle = $derived(containerOf(containerId)?.title);
+  const FAILED = {
+    missing: m.documentStudio_failed_missing,
+    unreadable: m.documentStudio_failed_unreadable,
+    unsupported: m.documentStudio_failed_unsupported,
+    encoding: m.documentStudio_failed_encoding,
+    'too-large': m.documentStudio_failed_too_large,
+  } as const;
+</script>
+
+<svelte:window {onkeydown} {onbeforeunload} {onpagehide} />
+
+{#snippet tabBar()}
+  <StudioTabBar
+    tabs={shown}
+    {active}
+    {nameOf}
+    {dirtyOf}
+    {hrefOf}
+    onPick={pick}
+    onClose={(tab: StudioTab) => {
+      close(tab);
+    }}
+    onOpenPicker={() => {
+      picking = true;
+    }}
+  />
+{/snippet}
+
+<div
+  class="document-studio fixed inset-0 z-40 flex flex-col bg-background pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left)"
+  data-testid="document-studio"
+  data-status={doc?.status.name ?? 'loading'}
+  data-kind={doc?.kind}
+>
+  <StudioHeader
+    {doc}
+    {backHref}
+    {onBack}
+    {inspectorOpen}
+    onInspector={() => {
+      inspectorOpen = !inspectorOpen;
+    }}
+    tabs={tabBar}
+    {width}
+    {zoom}
+    {mode}
+    onWidth={(next: PageWidth) => {
+      width = next;
+    }}
+    onZoom={(step: -1 | 1) => {
+      zoom = stepZoom(zoom, step);
+    }}
+    onMode={(next: TextMode) => {
+      mode = next;
+    }}
+  />
+  {#if doc}
+    <StudioBanners {doc} keepsDrafts={keepsOf(containerId)} />
+  {/if}
+
+  <div class="relative flex min-h-0 flex-1">
+    <main
+      class="studio-scroll min-w-0 flex-1 overflow-auto overscroll-contain bg-muted p-3 sm:p-6"
+      inert={compact && inspectorOpen}
+      aria-label={doc?.name}
+    >
+      {#if !doc || doc.status.name === 'loading'}
+        <p class="grid h-full place-items-center text-muted-foreground" role="status">
+          {m.documentStudio_loading()}
+        </p>
+      {:else if doc.status.name === 'failed'}
+        <div
+          class="grid h-full place-items-center p-6 text-center"
+          role="alert"
+          data-testid="studio-failed"
+        >
+          <div class="grid justify-items-center gap-3">
+            <p class="font-medium">{FAILED[doc.status.reason]()}</p>
+            <Button
+              variant="outline"
+              class="roomy:min-h-touch"
+              onclick={() => {
+                void doc.reload();
+              }}
+            >
+              {m.documentStudio_retry()}
+            </Button>
+          </div>
+        </div>
+      {:else if doc.kind === 'text'}
+        <StudioTextEditor
+          name={doc.name}
+          text={doc.older ? doc.older.text : doc.text}
+          markdown={isMarkdownName(doc.name)}
+          {mode}
+          readOnly={!doc.canWrite || doc.older !== undefined}
+          onText={(text: string) => {
+            doc.setText(text);
+          }}
+        />
+      {:else}
+        {@const read = doc.older?.document ?? doc.document}
+        <StudioPackageCanvas
+          blocks={read?.blocks ?? []}
+          textOf={(index: number) =>
+            doc.older ? (read?.blocks[index]?.text ?? '') : doc.blockText(index)}
+          readOnly={!doc.canWrite || doc.older !== undefined}
+          {width}
+          {zoom}
+          onText={(index: number, text: string) => {
+            doc.setBlock(index, text);
+          }}
+        />
+      {/if}
+    </main>
+    {#if inspectorOpen && doc?.status.name === 'ready'}
+      <aside
+        class={[
+          'studio-chrome',
+          compact ? 'absolute inset-0 z-10 flex' : 'flex w-80 shrink-0 border-s',
+        ]}
+        aria-label={m.documentStudio_inspector()}
+      >
+        <StudioInspectorDrawer
+          {doc}
+          tab={inspectorTab}
+          {regional}
+          {containerTitle}
+          containerHref={containerHref(containerId)}
+          onTab={(tab: InspectorTab) => {
+            inspectorTab = tab;
+          }}
+          onJump={jump}
+          onClose={() => {
+            inspectorOpen = false;
+          }}
+        />
+      </aside>
+    {/if}
+  </div>
+</div>
+
+<StudioOpenPicker
+  bind:open={picking}
+  containerTitle={containerTitle ?? ''}
+  readFiles={() => workspace.backend.fileVersions?.listFiles(containerId) ?? Promise.resolve([])}
+  onPick={(file: ListedFile) => {
+    const tab = { containerId, fileId: file.fileId };
+    tabs = withTab(shown, tab);
+    pick(tab);
+  }}
+/>
+
+<ConfirmDialog
+  bind:open={
+    () => closing !== undefined,
+    (open) => {
+      if (!open) closing = undefined;
+    }
+  }
+  title={m.documentStudio_close_title({ name: closing ? nameOf(closing) : '' })}
+  description={closing && keepsOf(closing.containerId)
+    ? m.documentStudio_close_kept()
+    : m.documentStudio_close_lost()}
+  confirmLabel={m.documentStudio_close_confirm()}
+  destructive
+  onConfirm={() => {
+    const tab = closing;
+    closing = undefined;
+    if (tab) close(tab, true);
+  }}
+/>
+
+<style>
+  /*
+   * Printed, only the document: every element round the studio is let open
+   * (no fixed height, no scroll of its own), and all beside it hidden.
+   */
+  @media print {
+    :global(*:has(.document-studio)) {
+      display: block !important;
+      position: static !important;
+      overflow: visible !important;
+      height: auto !important;
+      min-height: 0 !important;
+      max-height: none !important;
+      width: auto !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: 0 !important;
+    }
+    :global(*:has(.document-studio) > *:not(.document-studio, :has(.document-studio))) {
+      display: none !important;
+    }
+    .document-studio {
+      position: static;
+      display: block;
+      padding: 0;
+    }
+    .document-studio :global(.studio-chrome) {
+      display: none !important;
+    }
+    .document-studio :global(.studio-scroll) {
+      overflow: visible;
+      padding: 0;
+      background: none;
+    }
+    .document-studio :global(.studio-paper) {
+      width: auto !important;
+      box-shadow: none !important;
+      padding: 0;
+    }
+  }
+</style>

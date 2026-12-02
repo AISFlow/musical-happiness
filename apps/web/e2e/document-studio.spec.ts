@@ -1,0 +1,209 @@
+/**
+ * The document studio (`/w/…/containers/…/files/…/studio`): a Word document
+ * opened from the viewer of a card's attachment, edited on its A4 page, a
+ * draft kept as it is edited and offered back, a Markdown file opened beside
+ * it as a second tab, the tabs gone through by key, a new version saved; the
+ * panel's outline and versions; and the phone at 390 by 844, where nothing
+ * goes past the screen's width and Back takes the panel away.
+ *
+ * The preview's data live in the page: a file attached is gone when the page
+ * loads again. A reload is tried for what it keeps (the studio at its
+ * address, its tabs, the draft on this browser); a draft is offered back on
+ * the file opened again in the same page.
+ */
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+import { hangulDocument, wordDocument } from '../tests/support/studio-files.ts';
+
+import { attach, openCard, viewer } from './file-viewer.support.ts';
+
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const NOTES = '# Notes\n\nFirst line of the notes.\n\n## Part two\n\nMore of them.\n';
+const DRAFTS = 'fvoci:studio-draft:';
+
+const studio = (page: Page): Locator => page.getByTestId('document-studio');
+const tabs = (page: Page): Locator => page.getByTestId('studio-tab');
+const saveState = (page: Page): Locator => page.getByTestId('studio-save-state');
+
+/** Whether the page runs as on an Apple device: its keys are ⌘ and ⌃. */
+const isApple = (page: Page): Promise<boolean> =>
+  page.evaluate(() => /Mac|iPhone|iPad|iPod/.test(navigator.platform));
+
+/** The field of the paragraph whose text is `value`. */
+async function fieldOf(page: Page, value: string): Promise<Locator> {
+  const fields = page.locator('textarea[data-studio-block]');
+  await expect(fields.first()).toBeVisible();
+  const index = await fields.evaluateAll(
+    (all, text) => all.findIndex((one) => (one as HTMLTextAreaElement).value === text),
+    value,
+  );
+  expect(index, `a paragraph reading "${value}"`).toBeGreaterThanOrEqual(0);
+  return fields.nth(index);
+}
+
+const draftKeys = (page: Page): Promise<string[]> =>
+  page.evaluate(
+    (prefix) => Object.keys(localStorage).filter((key) => key.startsWith(prefix)),
+    DRAFTS,
+  );
+
+/** Attaches the Word document and opens it in the studio from the viewer. */
+async function openStudio(page: Page): Promise<void> {
+  await openCard(page);
+  const row = await attach(page, 'studio-report.docx', Buffer.from(wordDocument()), DOCX);
+  await row.getByRole('link', { name: 'studio-report.docx' }).click();
+  await expect(viewer(page)).toBeVisible();
+  await page.getByTestId('file-viewer-studio').click();
+  await expect(viewer(page)).toBeHidden();
+  await expect(studio(page)).toHaveAttribute('data-status', 'ready');
+  await expect(page).toHaveURL(/\/containers\/[^/]+\/files\/[^/]+\/studio$/);
+}
+
+/** Opens the panel, if it is not open, on one of its tabs. */
+async function panel(page: Page, tab: 'outline' | 'versions'): Promise<void> {
+  const toggle = page.getByTestId('studio-inspector-toggle');
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await page.getByTestId(`studio-inspector-${tab}`).click();
+}
+
+test.describe('document studio', () => {
+  test('edits a Word document, keeps a draft, goes between tabs and saves a version', async ({
+    page,
+  }) => {
+    await openStudio(page);
+    await expect(page.getByTestId('studio-title')).toHaveText('studio-report.docx');
+    await expect(page.getByTestId('studio-version')).toHaveText('v1');
+    await expect(page.getByTestId('studio-paper')).toHaveAttribute('data-width', 'a4');
+    await expect(page.getByTestId('studio-table')).toBeVisible();
+    await expect(page.getByTestId('studio-block-locked')).toContainText('Beforeafter tab');
+    await expect(page.getByTestId('studio-save')).toBeDisabled();
+
+    // Edited: the state says so, the tab is marked, and a draft is kept on this browser
+    // as the typing rests, before anything leaves the page.
+    const hello = await fieldOf(page, 'Hello world');
+    await hello.fill('Hello studio world');
+    await expect(saveState(page)).toHaveAttribute('data-state', 'editing');
+    await expect(tabs(page).first()).toHaveAttribute('data-dirty', 'true');
+    await expect.poll(() => draftKeys(page)).toHaveLength(1);
+
+    // A second document, from the container's files: a Markdown file as text.
+    await attachThroughApi(page, 'notes.md', NOTES);
+    await page.getByTestId('studio-open').click();
+    await page.getByTestId('studio-open-file').filter({ hasText: 'notes.md' }).click();
+    await expect(tabs(page)).toHaveCount(2);
+    await expect(studio(page)).toHaveAttribute('data-kind', 'text');
+    await expect(page.getByTestId('studio-text-field')).toHaveValue(NOTES);
+
+    // Back to the first by key: what was typed there is still there.
+    const apple = await isApple(page);
+    await page.keyboard.press(apple ? 'Control+1' : 'Alt+1');
+    await expect(studio(page)).toHaveAttribute('data-kind', 'package');
+    await expect(tabs(page).first()).toHaveAttribute('data-selected', 'true');
+    await expect(await fieldOf(page, 'Hello studio world')).toBeVisible();
+
+    // Closing it asks first; the changes stay as a draft, offered when it opens again.
+    await page.getByTestId('studio-tab-close').first().click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Close' }).click();
+    await expect(tabs(page)).toHaveCount(1);
+    await page.getByTestId('studio-open').click();
+    await page.getByTestId('studio-open-file').filter({ hasText: 'studio-report.docx' }).click();
+    await expect(page.getByTestId('studio-draft-offer')).toBeVisible();
+    await expect(await fieldOf(page, 'Hello world')).toBeVisible();
+    await page.getByTestId('studio-draft-restore').click();
+    await expect(await fieldOf(page, 'Hello studio world')).toBeVisible();
+    await expect(saveState(page)).toHaveAttribute('data-state', 'restored');
+
+    // Saved by key as a new version: the draft goes.
+    await page.keyboard.press(apple ? 'Meta+s' : 'Control+s');
+    await expect(page.getByTestId('studio-version')).toHaveText('v2');
+    await expect(saveState(page)).toHaveAttribute('data-state', 'saved');
+    await expect.poll(() => draftKeys(page)).toHaveLength(0);
+
+    // The panel: the outline goes to a heading, the figures, and both versions.
+    await panel(page, 'outline');
+    const items = page.getByTestId('studio-outline-item');
+    await expect(items).toHaveText(['Studio report', 'Second part']);
+    await expect(page.getByTestId('studio-stats-paragraphs')).not.toHaveText('0');
+    await items.last().click();
+    await expect(await fieldOf(page, 'Second part')).toBeFocused();
+    await panel(page, 'versions');
+    await expect(page.getByTestId('file-versions-list').locator('li[data-version]')).toHaveCount(2);
+  });
+
+  test('comes back at its address after a reload, with its tabs and the draft', async ({
+    page,
+  }) => {
+    await openStudio(page);
+    await (await fieldOf(page, 'Hello world')).fill('Typed before the reload');
+    await expect.poll(() => draftKeys(page)).toHaveLength(1);
+    const address = page.url();
+    // Changes not saved: the browser asks before the page goes, and is told to go on.
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.reload();
+    await expect(page).toHaveURL(address);
+    await expect(studio(page)).toBeVisible();
+    await expect(tabs(page)).toHaveCount(1);
+    // The preview forgot the file attached; the draft is still on this browser.
+    await expect(page.getByTestId('studio-failed')).toBeVisible();
+    expect(await draftKeys(page)).toHaveLength(1);
+  });
+
+  test('opens a Hangul document, and on a phone nothing goes past the screen', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openCard(page);
+    const name = 'report.hwpx';
+    const row = await attach(page, name, Buffer.from(hangulDocument()), 'application/hwp+zip');
+    await row.getByRole('link', { name }).click();
+    await expect(viewer(page)).toBeVisible();
+    await page.getByTestId('file-viewer-studio').click();
+    await expect(studio(page)).toHaveAttribute('data-status', 'ready');
+    await expect(await fieldOf(page, '보고서 제목')).toBeVisible();
+    await expect(page.getByTestId('studio-table')).toBeVisible();
+    await expect(await fieldOf(page, '칸 둘')).toBeVisible();
+
+    const overflow = (): Promise<number> =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+    expect(await overflow()).toBe(0);
+    // Under a finger (a coarse pointer) the header's controls are 44 pixels at least.
+    const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+    for (const control of [
+      'studio-save',
+      'studio-inspector-toggle',
+      'studio-back',
+      'studio-open',
+    ]) {
+      const box = await page.getByTestId(control).boundingBox();
+      expect(box?.height ?? 0, control).toBeGreaterThanOrEqual(coarse ? 44 : 32);
+    }
+
+    // The panel is over the document; Back takes it away and leaves the studio open.
+    await panel(page, 'outline');
+    await expect(page.getByTestId('studio-outline')).toBeVisible();
+    await expect(page.locator('main.studio-scroll')).toHaveAttribute('inert', '');
+    expect(await overflow()).toBe(0);
+    await page.goBack();
+    await expect(page.getByTestId('studio-outline')).toBeHidden();
+    await expect(studio(page)).toBeVisible();
+    expect(await overflow()).toBe(0);
+  });
+});
+
+/** Uploads a text file into the card's board, as the reader, through the preview's backend. */
+async function attachThroughApi(page: Page, name: string, text: string): Promise<void> {
+  await page.evaluate(
+    async ({ name, text, path }) => {
+      interface Backend {
+        upload(containerId: string, file: File): Promise<{ fileId: string }>;
+      }
+      const { backend } = (window as unknown as { fvociDev: { backend: Backend } }).fvociDev;
+      const containerId = /\/containers\/([^/]+)\//.exec(path)?.[1] ?? '';
+      await backend.upload(
+        decodeURIComponent(containerId),
+        new File([text], name, { type: 'text/markdown' }),
+      );
+    },
+    { name, text, path: new URL(page.url()).pathname },
+  );
+}

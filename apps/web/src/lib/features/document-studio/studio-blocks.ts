@@ -41,7 +41,8 @@ export interface Block {
   readonly part: string;
   readonly text: string;
   readonly level: number;
-  readonly cell: { readonly table: number; readonly row: number; readonly column: number } | undefined;
+  readonly cell:
+    { readonly table: number; readonly row: number; readonly column: number } | undefined;
   readonly locked: boolean;
   readonly segments: readonly Segment[];
   readonly insertion: Insertion | undefined;
@@ -49,16 +50,44 @@ export interface Block {
   readonly layout: { readonly start: number; readonly end: number } | undefined;
 }
 
-const W = /^(?:http:\/\/schemas\.openxmlformats\.org\/wordprocessingml\/2006\/main|http:\/\/purl\.oclc\.org\/ooxml\/wordprocessingml\/main)$/;
+const W =
+  /^(?:http:\/\/schemas\.openxmlformats\.org\/wordprocessingml\/2006\/main|http:\/\/purl\.oclc\.org\/ooxml\/wordprocessingml\/main)$/;
 const HP = /^http:\/\/www\.hancom\.co\.kr\/hwpml\/\d{4}\/paragraph$/;
 
 /** Elements a Word paragraph shown may be inside of. */
-const WORD_PATH = new Set(['document', 'body', 'tbl', 'tr', 'tc', 'sdt', 'sdtContent', 'customXml']);
+const WORD_PATH = new Set([
+  'document',
+  'body',
+  'tbl',
+  'tr',
+  'tc',
+  'sdt',
+  'sdtContent',
+  'customXml',
+]);
 /** What in a Word paragraph's runs is no plain text: such a paragraph is not edited. */
 const WORD_LOCKS = new Set([
-  'tab', 'br', 'cr', 'sym', 'ptab', 'fldChar', 'instrText', 'fldSimple', 'ins', 'del',
-  'moveFrom', 'moveTo', 'drawing', 'pict', 'object', 'footnoteReference',
-  'endnoteReference', 'noBreakHyphen', 'softHyphen', 'delText', 'ruby',
+  'tab',
+  'br',
+  'cr',
+  'sym',
+  'ptab',
+  'fldChar',
+  'instrText',
+  'fldSimple',
+  'ins',
+  'del',
+  'moveFrom',
+  'moveTo',
+  'drawing',
+  'pict',
+  'object',
+  'footnoteReference',
+  'endnoteReference',
+  'noBreakHyphen',
+  'softHyphen',
+  'delText',
+  'ruby',
 ]);
 /** Elements a Hangul paragraph shown may be inside of. */
 const HANGUL_PATH = new Set(['sec', 'p', 'run', 'tbl', 'tr', 'tc', 'subList']);
@@ -66,7 +95,13 @@ const HANGUL_PATH = new Set(['sec', 'p', 'run', 'tbl', 'tr', 'tc', 'subList']);
 const HANGUL_RUN_PLAIN = new Set(['t', 'secPr', 'ctrl']);
 /** What a control may hold in a paragraph that is edited. */
 const HANGUL_CTRL_PLAIN = new Set([
-  'colPr', 'pageHiding', 'pageNumCtrl', 'pageNum', 'newNum', 'header', 'footer',
+  'colPr',
+  'pageHiding',
+  'pageNumCtrl',
+  'pageNum',
+  'newNum',
+  'header',
+  'footer',
 ]);
 
 const isWord = (element: XmlElement, local: string): boolean =>
@@ -104,15 +139,21 @@ function cellOf(paragraph: XmlElement): Block['cell'] {
   if (!cell || row?.local !== 'tr' || table?.local !== 'tbl') return undefined;
   return {
     table: table.start,
-    row: elementsOf(table).filter((each) => each.local === 'tr').indexOf(row),
-    column: elementsOf(row).filter((each) => each.local === 'tc').indexOf(cell),
+    row: elementsOf(table)
+      .filter((each) => each.local === 'tr')
+      .indexOf(row),
+    column: elementsOf(row)
+      .filter((each) => each.local === 'tc')
+      .indexOf(cell),
   };
 }
 
 /** The text a run of text holds between whatever else it holds, to be shown. */
 function shownText(xml: string, element: XmlElement): string {
   return element.children
-    .map((child) => (child.type === 'text' && !child.cdata ? decodeText(xml.slice(child.start, child.end)) : ''))
+    .map((child) =>
+      child.type === 'text' && !child.cdata ? decodeText(xml.slice(child.start, child.end)) : '',
+    )
     .join('');
 }
 
@@ -144,7 +185,10 @@ function wordRuns(xml: string, paragraph: XmlElement): Found {
   let locked = false;
   let shown = '';
   for (const element of own(paragraph)) {
-    if (element.local === 'AlternateContent' || (W.test(element.ns) && WORD_LOCKS.has(element.local))) {
+    if (
+      element.local === 'AlternateContent' ||
+      (W.test(element.ns) && WORD_LOCKS.has(element.local))
+    ) {
       locked = true;
     } else if (isWord(element, 't')) {
       const segment = segmentOf(xml, element);
@@ -208,7 +252,10 @@ export function wordBlocks(
   return blocks;
 }
 
-function hangulRuns(xml: string, paragraph: XmlElement): Found & { objects: boolean; runs: XmlElement[] } {
+function hangulRuns(
+  xml: string,
+  paragraph: XmlElement,
+): Found & { objects: boolean; runs: XmlElement[] } {
   const segments: Segment[] = [];
   const runs: XmlElement[] = [];
   let locked = false;

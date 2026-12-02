@@ -34,6 +34,12 @@ import {
 import type { ViewedFile } from '$lib/file-viewer/session.svelte.ts';
 import type { VersionsSource } from '$lib/file-viewer/versions.svelte.ts';
 
+/** Where the file open can be edited in the document studio: its container and its identifier. */
+export interface StudioTarget {
+  readonly containerId: string;
+  readonly fileId: string;
+}
+
 import { editorChunk, viewerChunk } from './chunk.svelte.ts';
 
 class Viewing {
@@ -45,6 +51,8 @@ class Viewing {
   edited = $state.raw<EditedFile | undefined>(undefined);
   /** The file's lease, which the editor holds while it is open. */
   lease = $state.raw<EditLease | undefined>(undefined);
+  /** Where the file open is edited in the document studio, where the opener says it may be. */
+  studio = $state.raw<StudioTarget | undefined>(undefined);
   /** The last lease let go of, settled when the server answered or did not. */
   released: Promise<void> = Promise.resolve();
   /** Finds where the focus goes back to. */
@@ -103,6 +111,7 @@ class Viewing {
     file: ViewedFile,
     back: () => HTMLElement | null,
     versions?: VersionsSource,
+    studio?: StudioTarget,
   ): Promise<boolean> {
     if (this.#isOpen()) return true;
     const initialScope = this.#currentScope();
@@ -119,6 +128,7 @@ class Viewing {
       this.#openedScope = this.#scopeOf ? initialScope : undefined;
       this.#back = back;
       this.versions = versions;
+      this.studio = studio;
       this.file = file;
     }
     return arrived;
@@ -180,6 +190,7 @@ class Viewing {
     this.#openedScope = undefined;
     this.file = undefined;
     this.versions = undefined;
+    this.studio = undefined;
     this.edited = undefined;
     this.#back = undefined;
     this.#returning = undefined;

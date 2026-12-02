@@ -135,7 +135,14 @@ describe('a Hangul document in the studio', () => {
     const entries = zipEntries(bytes) ?? [];
     expect(entries[0]).toMatchObject({ name: 'mimetype', method: 0 });
     const again = await opened(bytes);
-    expect(texts(again)).toEqual(['새 제목', '굵은 본문', '바뀐 칸', '칸 둘', '탭뒤', '빈 문단에 쓴 글']);
+    expect(texts(again)).toEqual([
+      '새 제목',
+      '굵은 본문',
+      '바뀐 칸',
+      '칸 둘',
+      '탭뒤',
+      '빈 문단에 쓴 글',
+    ]);
     const xml = again.parts.get('Contents/section0.xml')?.xml ?? '';
     expect(xml).toContain('<hp:run charPrIDRef="0"><hp:t>빈 문단에 쓴 글</hp:t></hp:run></hp:p>');
     // The edited heading lost its layout; the paragraph not edited kept its own.

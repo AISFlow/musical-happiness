@@ -41,7 +41,10 @@ const BOM = [0xef, 0xbb, 0xbf];
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const encoder = new TextEncoder();
 
-async function readText(archive: Archive, name: string): Promise<{ xml: string; bom: boolean } | undefined> {
+async function readText(
+  archive: Archive,
+  name: string,
+): Promise<{ xml: string; bom: boolean } | undefined> {
   const bytes = await readPart(archive, name);
   if (!bytes) return undefined;
   try {
@@ -226,7 +229,8 @@ export function editedParts(
     if (xml === undefined) continue;
     // From the end, so that what is spliced in moves nothing still to be spliced.
     splices.sort((x, y) => y.start - x.start || y.end - x.end);
-    for (const { start, end, insert } of splices) xml = xml.slice(0, start) + insert + xml.slice(end);
+    for (const { start, end, insert } of splices)
+      xml = xml.slice(0, start) + insert + xml.slice(end);
     changed.set(name, xml);
   }
   return changed;

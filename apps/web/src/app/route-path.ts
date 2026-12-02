@@ -183,6 +183,15 @@ function sharedRoute(segments: string[], search: string): Route {
   };
 }
 
+/** `/w/{workspace}/containers/{container}/files/{file}/studio`, given what follows `containers`. */
+function studioRoute(workspaceId: string, segments: readonly string[]): Route {
+  const [containerId, files, fileId, studio, ...rest] = segments;
+  if (!containerId || files !== 'files' || !fileId || studio !== 'studio' || rest.length > 0) {
+    return { kind: 'unknown' };
+  }
+  return { kind: 'studio', workspaceId, containerId, fileId };
+}
+
 /**
  * The route an address stands for. `pathname` is the whole path, base path
  * included; `search` the query, where a public link has its read token.
@@ -266,16 +275,7 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (section === 'learning' && boardId === 'today' && viewId === undefined) {
     return { kind: 'learningToday', workspaceId };
   }
-  // `/w/{workspace}/containers/{container}/files/{file}/studio`: seven segments, the last in `rest`.
-  if (section === 'containers') {
-    return boardId !== undefined &&
-      viewId === 'files' &&
-      cardId !== undefined &&
-      rest.length === 1 &&
-      rest[0] === 'studio'
-      ? { kind: 'studio', workspaceId, containerId: boardId, fileId: cardId }
-      : { kind: 'unknown' };
-  }
+  if (section === 'containers') return studioRoute(workspaceId, segments.slice(3));
   if (
     section === 'learning' &&
     boardId === 'reviews' &&
@@ -449,10 +449,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/learning/today`, basePath);
     case 'studio': {
       const [containerId, fileId] = encodeParts([next.containerId, next.fileId]);
-      return buildUrl(
-        `/w/${encodeURIComponent(next.workspaceId)}/containers/${containerId}/files/${fileId}/studio`,
-        basePath,
-      );
+      const container = `/w/${encodeURIComponent(next.workspaceId)}/containers/${containerId}`;
+      return buildUrl(`${container}/files/${fileId}/studio`, basePath);
     }
     case 'board': {
       const rest = encodeParts([next.boardId, next.viewId, next.cardId]);

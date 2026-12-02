@@ -1,0 +1,146 @@
+/** The studio's drafts: kept on this browser by reader, file and version, offered back or in conflict. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { STUDIO_KEYS } from '$lib/file-viewer/studio.ts';
+import {
+  DRAFT_DELAY,
+  DRAFT_TEXT_LIMIT,
+  DraftKeeper,
+  draftsOf,
+  dropDraft,
+  dropDrafts,
+  keepDraft,
+  keeps,
+  pickDrafts,
+} from '$lib/features/document-studio/studio-drafts.ts';
+
+import { forgetUnscoped } from '../../../src/app/last-workspace.ts';
+
+const PLACE = { userId: 'u1', containerId: 'b1', fileId: 'f1' };
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+describe('keeping drafts', () => {
+  it('keeps a draft by version and reads the newest first', () => {
+    expect(keepDraft(PLACE, 2, { kind: 'text', text: 'two' }, 20)).toBe(true);
+    expect(keepDraft(PLACE, 3, { kind: 'blocks', count: 4, edits: [[1, 'x']] }, 30)).toBe(true);
+    expect(draftsOf(PLACE)).toEqual([
+      { base: 3, savedAt: 30, body: { kind: 'blocks', count: 4, edits: [[1, 'x']] } },
+      { base: 2, savedAt: 20, body: { kind: 'text', text: 'two' } },
+    ]);
+  });
+
+  it('keeps one draft per version: a later one takes its place', () => {
+    keepDraft(PLACE, 2, { kind: 'text', text: 'first' }, 1);
+    keepDraft(PLACE, 2, { kind: 'text', text: 'second' }, 2);
+    expect(draftsOf(PLACE)).toEqual([
+      { base: 2, savedAt: 2, body: { kind: 'text', text: 'second' } },
+    ]);
+  });
+
+  it("never reads another reader's or another file's draft", () => {
+    keepDraft(PLACE, 1, { kind: 'text', text: 'mine' });
+    expect(draftsOf({ ...PLACE, userId: 'u2' })).toEqual([]);
+    expect(draftsOf({ ...PLACE, fileId: 'f2' })).toEqual([]);
+    expect(draftsOf({ ...PLACE, containerId: 'b2' })).toEqual([]);
+    // A file whose identifier starts with another's is not that one.
+    expect(draftsOf({ ...PLACE, fileId: 'f' })).toEqual([]);
+  });
+
+  it('keeps nothing past the limit, and reads nothing malformed', () => {
+    expect(keepDraft(PLACE, 1, { kind: 'text', text: 'x'.repeat(DRAFT_TEXT_LIMIT + 1) })).toBe(
+      false,
+    );
+    expect(draftsOf(PLACE)).toEqual([]);
+    const key = `${STUDIO_KEYS}draft:u1:b1:f1:`;
+    localStorage.setItem(`${key}4`, '{not json');
+    localStorage.setItem(`${key}5`, JSON.stringify({ base: 5, savedAt: 1, body: { kind: 'x' } }));
+    localStorage.setItem(
+      `${key}6`,
+      JSON.stringify({ base: 7, savedAt: 1, body: { kind: 'text', text: '' } }),
+    );
+    expect(draftsOf(PLACE)).toEqual([]);
+  });
+
+  it('forgets one version, or all of a file, and nothing of others', () => {
+    keepDraft(PLACE, 1, { kind: 'text', text: 'one' });
+    keepDraft(PLACE, 2, { kind: 'text', text: 'two' });
+    keepDraft({ ...PLACE, fileId: 'f2' }, 1, { kind: 'text', text: 'other' });
+    dropDraft(PLACE, 2);
+    expect(draftsOf(PLACE).map((draft) => draft.base)).toEqual([1]);
+    dropDrafts(PLACE);
+    expect(draftsOf(PLACE)).toEqual([]);
+    expect(draftsOf({ ...PLACE, fileId: 'f2' })).toHaveLength(1);
+  });
+
+  it('is forgotten with everything of the studio on signing out', () => {
+    keepDraft(PLACE, 1, { kind: 'text', text: 'one' });
+    sessionStorage.setItem(`${STUDIO_KEYS}tabs:u1:w1`, '[]');
+    localStorage.setItem('unrelated', 'kept');
+    forgetUnscoped();
+    expect(draftsOf(PLACE)).toEqual([]);
+    expect(sessionStorage.getItem(`${STUDIO_KEYS}tabs:u1:w1`)).toBeNull();
+    expect(localStorage.getItem('unrelated')).toBe('kept');
+  });
+});
+
+describe('what drafts come to', () => {
+  const draft = (base: number) => ({
+    base,
+    savedAt: base,
+    body: { kind: 'text', text: `${base}` } as const,
+  });
+
+  it('offers back the draft of the current version, and names an older one a conflict', () => {
+    expect(pickDrafts([draft(3), draft(2), draft(1)], 3)).toEqual({
+      restore: draft(3),
+      conflict: draft(2),
+    });
+    expect(pickDrafts([draft(2)], 3)).toEqual({ restore: undefined, conflict: draft(2) });
+    expect(pickDrafts([draft(3)], 3)).toEqual({ restore: draft(3), conflict: undefined });
+    expect(pickDrafts([], 3)).toEqual({ restore: undefined, conflict: undefined });
+  });
+
+  it('keeps no draft of a diary, of the own space, or of a container not known', () => {
+    expect(keeps({ kind: 'board' }, false)).toBe(true);
+    expect(keeps({ kind: 'wiki' }, false)).toBe(true);
+    expect(keeps({ kind: 'diary' }, false)).toBe(false);
+    expect(keeps({ kind: 'board' }, true)).toBe(false);
+    expect(keeps(undefined, false)).toBe(false);
+  });
+});
+
+describe('the draft keeper', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('writes once changes rest, at once when flushed, and not after a cancel', () => {
+    const write = vi.fn();
+    const keeper = new DraftKeeper(write);
+    keeper.schedule();
+    vi.advanceTimersByTime(DRAFT_DELAY - 1);
+    keeper.schedule();
+    vi.advanceTimersByTime(DRAFT_DELAY - 1);
+    expect(write).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(write).toHaveBeenCalledTimes(1);
+
+    keeper.schedule();
+    keeper.flush();
+    expect(write).toHaveBeenCalledTimes(2);
+    keeper.flush();
+    expect(write).toHaveBeenCalledTimes(2);
+
+    keeper.schedule();
+    keeper.cancel();
+    vi.advanceTimersByTime(DRAFT_DELAY * 2);
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+});

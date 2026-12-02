@@ -14,13 +14,25 @@
   import type { Regional } from '$lib/logic/regional.ts';
 
   import { editorChunk, viewerChunk } from './chunk.svelte.ts';
-  import { viewing } from './viewing.svelte.ts';
+  import { viewing, type StudioTarget } from './viewing.svelte.ts';
 
   interface Props {
     regional?: Regional | undefined;
+    /** Opens a file in the document studio, the viewer closed; without it the viewer offers none. */
+    onStudio?: ((target: StudioTarget) => void) | undefined;
   }
 
-  let { regional }: Props = $props();
+  let { regional, onStudio }: Props = $props();
+
+  /** "Open in the editing page": the viewer closes, and the studio opens on the file. */
+  const openStudio = $derived.by(() => {
+    const target = viewing.studio;
+    if (!target || !onStudio || !viewing.versions?.canWrite) return undefined;
+    return () => {
+      viewing.forget();
+      onStudio(target);
+    };
+  });
 
   const Viewer = $derived(viewerChunk.component);
   const Editor = $derived(editorChunk.component);
@@ -49,6 +61,7 @@
       versions={viewing.versions}
       {regional}
       released={viewing.released}
+      onOpenStudio={openStudio}
       onClose={() => {
         viewing.close();
       }}

@@ -24,6 +24,7 @@
 
   import { viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import { studioKindOf } from '$lib/file-viewer/studio.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/format.ts';
   import type { Attachment, BoardStore, CardStore, Transfer } from '$lib/state/index.ts';
@@ -113,7 +114,9 @@
     const back = () =>
       document.querySelector<HTMLElement>(`[data-attachment="${CSS.escape(id)}"] a`);
     const versions = attachmentVersions(board, card, attachment);
-    void viewing.open(file, back, versions).then((arrived) => {
+    // A document the studio edits can be opened there from the viewer.
+    const studio = studioKindOf(name) ? { containerId: board.boardId, fileId } : undefined;
+    void viewing.open(file, back, versions, studio).then((arrived) => {
       if (!arrived) download(fileId, name);
     });
   }

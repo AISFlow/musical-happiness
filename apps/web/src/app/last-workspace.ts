@@ -7,6 +7,7 @@
  * say (`Workspace.load` enters it only when it is among their workspaces).
  */
 import { forgetCommentDrafts } from '$lib/features/card/comment-drafts.ts';
+import { STUDIO_KEYS } from '$lib/file-viewer/studio.ts';
 import { QUICK_FILTERS_KEY, quickFilters } from '$lib/state/board-quick.svelte.ts';
 import { forgetCopyOut } from '$lib/state/copy-out.svelte.ts';
 
@@ -73,9 +74,17 @@ export function forgetUnscoped(): void {
   forgetWriteToday();
   try {
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith('fvoci.calendar.scale.') || key.startsWith(QUICK_FILTERS_KEY)) {
+      if (
+        key.startsWith('fvoci.calendar.scale.') ||
+        key.startsWith(QUICK_FILTERS_KEY) ||
+        key.startsWith(STUDIO_KEYS)
+      ) {
         localStorage.removeItem(key);
       }
+    }
+    // The document studio's drafts and open tabs (lib/file-viewer/studio.ts).
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith(STUDIO_KEYS)) sessionStorage.removeItem(key);
     }
   } catch {
     // Without storage nothing was kept.

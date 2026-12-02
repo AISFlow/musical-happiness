@@ -78,7 +78,9 @@ function tagEnd(xml: string, at: number): number {
 }
 
 class Scope {
-  readonly #stack: Map<string, string>[] = [new Map([['xml', 'http://www.w3.org/XML/1998/namespace']])];
+  readonly #stack: Map<string, string>[] = [
+    new Map([['xml', 'http://www.w3.org/XML/1998/namespace']]),
+  ];
 
   push(attributes: ReadonlyMap<string, string>): void {
     const declared = new Map<string, string>();
@@ -145,10 +147,7 @@ export function readXml(xml: string): XmlElement | undefined {
       at = cdata;
       continue;
     }
-    const special = Math.max(
-      skipSpecial(xml, lt, '<!--', '-->'),
-      skipSpecial(xml, lt, '<?', '?>'),
-    );
+    const special = Math.max(skipSpecial(xml, lt, '<!--', '-->'), skipSpecial(xml, lt, '<?', '?>'));
     if (special !== -2) {
       if (special < 0) return undefined;
       at = special;

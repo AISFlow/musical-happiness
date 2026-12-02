@@ -31,7 +31,11 @@ export interface Archive {
 export function openArchive(bytes: Uint8Array): Archive | undefined {
   const entries = zipEntries(bytes);
   if (!entries || unpacksTooLarge(entries)) return undefined;
-  if (entries.some((entry) => entry.flags & 1 || (entry.method !== STORED && entry.method !== DEFLATED))) {
+  if (
+    entries.some(
+      (entry) => entry.flags & 1 || (entry.method !== STORED && entry.method !== DEFLATED),
+    )
+  ) {
     return undefined;
   }
   return { bytes, entries };
@@ -129,10 +133,18 @@ interface Written {
 }
 
 /** The part as it is written: copied, or its new bytes deflated (stored, where nothing deflates). */
-async function written(archive: Archive, entry: ZipEntry, changed: Uint8Array | undefined): Promise<Written | undefined> {
+async function written(
+  archive: Archive,
+  entry: ZipEntry,
+  changed: Uint8Array | undefined,
+): Promise<Written | undefined> {
   const start = dataStart(archive.bytes, entry);
   if (start === undefined) return undefined;
-  const view = new DataView(archive.bytes.buffer, archive.bytes.byteOffset, archive.bytes.byteLength);
+  const view = new DataView(
+    archive.bytes.buffer,
+    archive.bytes.byteOffset,
+    archive.bytes.byteLength,
+  );
   const time = view.getUint16(entry.offset + 10, true);
   const date = view.getUint16(entry.offset + 12, true);
   if (!changed) {

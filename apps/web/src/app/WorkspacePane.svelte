@@ -12,6 +12,7 @@
   const diaryPageChunk = new LazyChunk(() => import('./DiaryPage.svelte'));
   const myTimePageChunk = new LazyChunk(() => import('./MyTimePage.svelte'));
   const todayHubChunk = new LazyChunk(() => import('./TodayHubPage.svelte'));
+  const studioPageChunk = new LazyChunk(() => import('./DocumentStudioPage.svelte'));
 </script>
 
 <script lang="ts">
@@ -233,6 +234,12 @@
   <div class="grid h-full place-items-center p-6">
     <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
   </div>
+{:else if router.route.kind === 'studio'}
+  <LazyView chunk={studioPageChunk}>
+    {#snippet children(DocumentStudioPage)}
+      <DocumentStudioPage {workspace} {router} />
+    {/snippet}
+  </LazyView>
 {:else if router.route.kind === 'board'}
   <LazyView chunk={boardPageChunk}>
     {#snippet children(BoardPage)}

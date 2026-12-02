@@ -12,7 +12,7 @@
 
 <script lang="ts">
   import FileViewerHost from '$lib/components/file-viewer/FileViewerHost.svelte';
-  import { viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
+  import { viewing, type StudioTarget } from '$lib/components/file-viewer/viewing.svelte.ts';
   import { daysLeft } from '$lib/features/account/account-deletion.ts';
   import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
   import NextCardToast from '$lib/features/card/NextCardToast.svelte';
@@ -319,4 +319,10 @@
 </AppShell>
 <Problems {workspace} />
 <NextCardToast {workspace} />
-<FileViewerHost regional={workspace.regional} />
+<FileViewerHost
+  regional={workspace.regional}
+  onStudio={({ containerId, fileId }: StudioTarget) => {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ workspaceId, containerId, fileId });
+  }}
+/>
