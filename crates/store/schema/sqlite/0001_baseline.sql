@@ -611,6 +611,8 @@ CREATE TABLE file_versions (
     created_at INTEGER NOT NULL,
     created_by TEXT,
     restored_from INTEGER,
+    search_text TEXT,
+    search_text_truncated INTEGER NOT NULL DEFAULT 0 CHECK (search_text_truncated IN (0, 1)),
     PRIMARY KEY (file_id, version)
 ) STRICT;
 CREATE INDEX file_versions_created_by_idx ON file_versions (created_by);
@@ -630,6 +632,8 @@ CREATE TABLE files (
     version INTEGER NOT NULL DEFAULT 1,
     created_by TEXT,
     search_text TEXT NOT NULL DEFAULT '',
+    search_text_extracted INTEGER NOT NULL DEFAULT 0 CHECK (search_text_extracted IN (0, 1)),
+    search_text_truncated INTEGER NOT NULL DEFAULT 0 CHECK (search_text_truncated IN (0, 1)),
     UNIQUE (container_id, name)
 ) STRICT;
 CREATE INDEX files_created_by_idx ON files (created_by);

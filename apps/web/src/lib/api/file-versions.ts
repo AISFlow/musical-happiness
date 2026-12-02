@@ -7,6 +7,7 @@ import type { UploadedFile } from '../state/backend.ts';
 import type {
   FileLease,
   FileVersion,
+  FileVersionDiff,
   FileVersions,
   HeldFileLease,
 } from '../state/file-versions.ts';
@@ -53,6 +54,25 @@ export class ServerFileVersions implements FileVersions {
       '/containers/{containerId}/files/{fileId}/versions/{version}',
       { containerId, fileId, version: String(version) },
       signal,
+    );
+  }
+
+  diff(
+    containerId: string,
+    fileId: string,
+    fromVersion: number,
+    toVersion: number,
+    signal?: AbortSignal,
+  ): Promise<FileVersionDiff> {
+    return this.#ask<Schemas['FileVersionDiff']>(
+      '/containers/{containerId}/files/{fileId}/versions/{fromVersion}/diff/{toVersion}',
+      {
+        containerId,
+        fileId,
+        fromVersion: String(fromVersion),
+        toVersion: String(toVersion),
+      },
+      signal ? { signal } : undefined,
     );
   }
 

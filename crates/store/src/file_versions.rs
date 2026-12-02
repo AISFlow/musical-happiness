@@ -19,13 +19,22 @@
 //! the record goes for good ([`forget`]): with its board out of the trash, or as a file
 //! that no block shows any more.
 
+mod diff_text;
+#[cfg(test)]
+mod tests;
+
+use std::fmt;
 use std::sync::atomic::Ordering;
 
 use fvoci_model::{BlockType, SearchKind};
 
+use self::diff_text::read_file_search_text;
+pub use self::diff_text::{
+    FileVersionPair, FileVersionText, MAX_VERSION_SEARCH_TEXT_BYTES, VersionSearchText,
+};
 use crate::Store;
 use crate::containers;
-use crate::db::{Id, LockRank, OptId, Row, RowLock, Scope, SqlFragment, Time};
+use crate::db::{Id, LockRank, OptId, Param, Row, RowLock, Scope, SqlFragment, Time};
 use crate::error::StoreError;
 use crate::files::check_new_path;
 use crate::loose_objects::{self, LooseState};
@@ -104,7 +113,7 @@ pub enum VersionRestored {
 
 /// An older version's bytes, copied to a place marked as being written
 /// ([`Store::mark_writing`]), to become a file's new version.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct RestoredCopy<'a> {
     /// The version the bytes were copied from.
     pub from: i64,
@@ -112,8 +121,21 @@ pub struct RestoredCopy<'a> {
     pub path: &'a str,
     /// Who goes back to the version.
     pub by: &'a str,
-    /// Extracted searchable plain text of the restored version; empty when none.
-    pub search_text: &'a str,
+    /// Extracted plain text and truncation state of the restored version; `None` when
+    /// extraction could not complete and should be retried lazily later.
+    pub search_text: Option<VersionSearchText<'a>>,
+}
+
+impl fmt::Debug for RestoredCopy<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RestoredCopy")
+            .field("from", &self.from)
+            .field("path", &self.path)
+            .field("by", &self.by)
+            .field("search_text", &self.search_text)
+            .finish()
+    }
 }
 
 impl Store {
@@ -188,6 +210,8 @@ impl Store {
             if let Some(why) = unusable(scope, container_id, upload, &file, &source).await? {
                 return Ok(VersionAdded::Unusable(why));
             }
+            // Read the upload's extracted text before its row is removed from `files`.
+            let source_text = read_file_search_text(scope, &source.id).await?;
             // The upload's record goes, and its object is the version's: one record
             // names the place again once the file's does.
             let mut sql = scope.sql("DELETE FROM files WHERE id = ");
@@ -198,7 +222,7 @@ impl Store {
                 size: source.size,
                 by: user_id,
                 restored_from: None,
-                search_text: &source.search_text,
+                search_text: source_text.as_version_text(),
             };
             write(scope, container_id, stored_name, &file, bytes, kept)
                 .await
@@ -263,8 +287,8 @@ impl Store {
     }
 }
 
-/// The record of a file, as far as its versions go.
-#[derive(Debug, Clone)]
+/// The record of a file, as far as its versions go (without reading TOAST `search_text`).
+#[derive(Clone)]
 struct Head {
     id: String,
     version: i64,
@@ -273,17 +297,32 @@ struct Head {
     created_at: i64,
     created_by: String,
     extension: String,
-    search_text: String,
     /// The organization of the record, where the rows this handle writes must name it
     /// ([`loose_objects::org_column`]).
     org_id: Option<String>,
 }
 
+impl fmt::Debug for Head {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Head")
+            .field("id", &self.id)
+            .field("version", &self.version)
+            .field("path", &self.path)
+            .field("size", &self.size)
+            .field("created_at", &self.created_at)
+            .field("created_by", &self.created_by)
+            .field("extension", &self.extension)
+            .field("org_id", &self.org_id)
+            .finish()
+    }
+}
+
 impl Head {
     const COLUMNS: &'static str =
-        "name, id, version, path, size, created_at, created_by, extension, search_text";
+        "name, id, version, path, size, created_at, created_by, extension";
     /// Where the organization's column is read, when it is: after [`Self::COLUMNS`].
-    const ORG_COLUMN: usize = 9;
+    const ORG_COLUMN: usize = 8;
 
     async fn read(
         scope: &mut Scope<'_>,
@@ -327,7 +366,6 @@ impl Head {
                 created_at: row.time(5)?,
                 created_by: row.id(6)?,
                 extension: row.text(7)?,
-                search_text: row.text(8)?,
                 org_id,
             },
         ))
@@ -454,17 +492,30 @@ async fn versions_of(
 }
 
 /// The bytes of a new version.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct NewBytes<'a> {
     path: &'a str,
     size: i64,
     by: &'a str,
     restored_from: Option<i64>,
-    search_text: &'a str,
+    search_text: Option<VersionSearchText<'a>>,
+}
+
+impl fmt::Debug for NewBytes<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NewBytes")
+            .field("path", &self.path)
+            .field("size", &self.size)
+            .field("by", &self.by)
+            .field("restored_from", &self.restored_from)
+            .field("search_text", &self.search_text)
+            .finish()
+    }
 }
 
 /// One row of `file_versions` to put down.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 struct NewRow<'a> {
     version: i64,
     path: &'a str,
@@ -472,10 +523,33 @@ struct NewRow<'a> {
     created_at: i64,
     created_by: &'a str,
     restored_from: Option<i64>,
+    search_text: Option<VersionSearchText<'a>>,
+}
+
+impl fmt::Debug for NewRow<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NewRow")
+            .field("version", &self.version)
+            .field("path", &self.path)
+            .field("size", &self.size)
+            .field("created_at", &self.created_at)
+            .field("created_by", &self.created_by)
+            .field("restored_from", &self.restored_from)
+            .field("search_text", &self.search_text)
+            .finish()
+    }
 }
 
 async fn insert_row(scope: &mut Scope<'_>, file: &Head, row: NewRow<'_>) -> Result<(), StoreError> {
-    let mut sql = scope.sql("INSERT INTO file_versions (file_id, version, path, size, created_at, created_by, restored_from");
+    let (bounded_text, truncated) = match row.search_text.map(VersionSearchText::bounded) {
+        Some(bounded) => (Some(bounded.text.to_owned()), bounded.truncated),
+        None => (None, false),
+    };
+    let mut sql = scope.sql(
+        "INSERT INTO file_versions \
+         (file_id, version, path, size, created_at, created_by, restored_from, search_text, search_text_truncated",
+    );
     sql.push(if file.org_id.is_some() {
         ", org_id) VALUES ("
     } else {
@@ -491,6 +565,8 @@ async fn insert_row(scope: &mut Scope<'_>, file: &Head, row: NewRow<'_>) -> Resu
         Some(from) => sql.push_bind(", ", from),
         None => sql.push(", NULL"),
     };
+    sql.push_bind(", ", Param::OptText(bounded_text))
+        .push_bind(", ", truncated);
     if let Some(org_id) = &file.org_id {
         sql.push_bind(", ", Id(org_id));
     }
@@ -513,6 +589,7 @@ async fn write(
     // The bytes the record names are a version from now on: its row, if this is the
     // first write of the file.
     if !has_row(scope, &file.id, Some(file.version)).await? {
+        let first_text = read_file_search_text(scope, &file.id).await?;
         let first = NewRow {
             version: file.version,
             path: &file.path,
@@ -520,11 +597,17 @@ async fn write(
             created_at: file.created_at,
             created_by: &file.created_by,
             restored_from: None,
+            search_text: first_text.as_version_text(),
         };
         insert_row(scope, file, first).await?;
     }
     let version = file.version + 1;
     let created_at = scope.now_millis();
+    let (file_text, file_extracted, file_truncated) =
+        match bytes.search_text.map(VersionSearchText::bounded) {
+            Some(bounded) => (bounded.text, true, bounded.truncated),
+            None => ("", false, false),
+        };
     let row = NewRow {
         version,
         path: bytes.path,
@@ -532,6 +615,10 @@ async fn write(
         created_at,
         created_by: bytes.by,
         restored_from: bytes.restored_from,
+        search_text: file_extracted.then_some(VersionSearchText {
+            text: file_text,
+            truncated: file_truncated,
+        }),
     };
     insert_row(scope, file, row).await?;
     let mut sql = scope.sql("UPDATE files SET version = ");
@@ -539,7 +626,9 @@ async fn write(
         .push_bind(", path = ", bytes.path)
         .push_bind(", size = ", bytes.size)
         .push_bind(", updated_at = ", Time(created_at))
-        .push_bind(", search_text = ", bytes.search_text)
+        .push_bind(", search_text = ", file_text)
+        .push_bind(", search_text_extracted = ", file_extracted)
+        .push_bind(", search_text_truncated = ", file_truncated)
         .push_bind(" WHERE id = ", Id(&file.id))
         .push_bind(" AND version = ", file.version);
     if scope.execute(sql).await? != 1 {

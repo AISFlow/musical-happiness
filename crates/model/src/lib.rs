@@ -230,7 +230,10 @@ pub use diary::{
 };
 pub use favorite::{Favorite, FavoriteKind, MAX_FAVORITES, UnknownFavoriteKind};
 pub use file_lease::{FileLease, FileLeaseRequest, HeldFileLease};
-pub use file_version::{FileVersion, FileVersionBase, NewFileVersion};
+pub use file_version::{
+    FileVersion, FileVersionBase, FileVersionDiff, FileVersionDiffHunk, FileVersionDiffLine,
+    FileVersionDiffLineKind, NewFileVersion,
+};
 pub use files::{FileKey, FileRecord, ListedFile, is_storage_path};
 pub use id::{is_id, new_id};
 pub use invitation::{

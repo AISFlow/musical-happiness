@@ -356,7 +356,7 @@ impl App {
                 }
             };
             let mut record = file_record(&container_id, place, stored.size, "");
-            record.search_text = stored.search_text;
+            crate::app::files::apply_text_extraction(&mut record, stored.extraction);
             file_map
                 .entry(container_id)
                 .or_default()

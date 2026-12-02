@@ -105,6 +105,7 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "listContainerFiles",
     "addFileVersion",
     "getFileVersion",
+    "getFileVersionDiff",
     "restoreFileVersion",
     "getFileLease",
     "holdFileLease",

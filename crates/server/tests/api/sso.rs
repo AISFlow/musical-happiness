@@ -726,6 +726,8 @@ impl Named {
             .replace("{reviewId}", &self.review_id)
             .replace("{noteId}", &self.note_id)
             .replace("{version}", "1")
+            .replace("{fromVersion}", "1")
+            .replace("{toVersion}", "1")
             .replace("{fileId}", &self.file_id)
             .replace("{uploadId}", &self.upload_id)
             .replace("{userId}", &self.user_id)
