@@ -61,17 +61,29 @@ export class MemoryAssistant implements Assistant {
     if (block?.containerId !== containerId || block.type !== expectedType) {
       fail(404, 'not found');
     }
+    if (ask.action === 'quiz' && block.type !== 'unit') {
+      fail(400, 'quiz is only available for course units', { field: 'action', reason: 'invalid' });
+    }
     if (!this.#world.aiEnabled || this.#world.workspace.kind === 'personal') {
       fail(403, 'ai_disabled', { reason: 'ai_disabled' });
     }
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const title = block.title || expectedType;
     const pieces =
-      ask.action === 'checklist'
-        ? [`- [ ] ${title} `, '핵심 정리']
-        : ask.action === 'improve'
-          ? [`${title} — `, '다듬은 초안']
-          : [`${title} `, '요약'];
+      ask.action === 'quiz'
+        ? [
+            `<details>\n<summary>Q1. ${title}의 핵심 개념은 무엇인가요?</summary>\n\n`,
+            `${title}에서 다루는 핵심 규칙을 스스로 설명할 수 있어야 합니다.\n\n</details>\n\n` +
+              `<details>\n<summary>Q2. ${title} 적용 시 주의할 점은 무엇인가요?</summary>\n\n` +
+              `예외 상황과 경계 조건을 함께 확인해야 합니다.\n\n</details>\n\n` +
+              `<details>\n<summary>Q3. ${title} 내용을 실전에 어떻게 활용하나요?</summary>\n\n` +
+              `작은 예제에 직접 적용하며 동작을 검증합니다.\n\n</details>`,
+          ]
+        : ask.action === 'checklist'
+          ? [`- [ ] ${title} `, '핵심 정리']
+          : ask.action === 'improve'
+            ? [`${title} — `, '다듬은 초안']
+            : [`${title} `, '요약'];
     for (const piece of pieces) {
       await Promise.resolve();
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');

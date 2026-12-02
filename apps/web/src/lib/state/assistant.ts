@@ -21,7 +21,7 @@ export const offersAssistant = (info: WorkspaceInfo | undefined): boolean =>
   info !== undefined && info.kind !== 'personal' && info.role !== 'guest';
 
 /** What the assistant is asked to do. */
-export type AiAction = 'summarize' | 'improve' | 'checklist';
+export type AiAction = 'summarize' | 'improve' | 'checklist' | 'quiz';
 
 /** What the assistant is asked about: a card of a board, a page of a wiki, or a unit of a course. */
 export type AiTarget =
@@ -36,6 +36,8 @@ export interface AiAsk {
   prompt?: string;
   /** The language to answer in, as a tag (`ko`, `en-US`); the document's own without it. */
   language?: string;
+  /** Whether extracted text of files currently attached to the block is sent with it (defaults to true). */
+  includeAttachments?: boolean;
 }
 
 /** The most characters of the reader's own words a request takes. */

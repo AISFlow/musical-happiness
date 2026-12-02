@@ -474,13 +474,16 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     );
     expect(verifyChunkIsolation(lazyLeak)[0]).toContain('FilterEditor.svelte');
 
-    // (f) OperatorAdminHost and operator modules must never leak into pre-auth entries or WorkspaceShellHost
+    // (f) OperatorAdminHost, operator modules, and memory admin/org stubs must never leak into
+    // pre-auth entries, WorkspaceShellHost, or BoardPage static closures.
     for (const mod of [
       '/repo/apps/web/src/app/OperatorAdminHost.svelte',
       '/repo/apps/web/src/lib/features/operator-admin/OperatorAdminPage.svelte',
       '/repo/apps/web/src/lib/features/operator-admin/operator-export.ts',
       '/repo/apps/web/src/lib/state/operator-admin.svelte.ts',
       '/repo/apps/web/src/lib/api/operator.ts',
+      '/repo/apps/web/src/lib/state/memory/organizations.ts',
+      '/repo/apps/web/src/lib/state/memory/operator.ts',
     ]) {
       const preAuthModLeak = cleanGraph.map((node) =>
         node.fileName.startsWith('static/App-')
@@ -495,6 +498,13 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
           : node,
       );
       expect(verifyChunkIsolation(shellModLeak)[0]).toContain(path.posix.basename(mod));
+
+      const boardModLeak = cleanGraph.map((node) =>
+        node.fileName.startsWith('static/BoardPage-')
+          ? { ...node, moduleIds: [...node.moduleIds, mod] }
+          : node,
+      );
+      expect(verifyChunkIsolation(boardModLeak)[0]).toContain(path.posix.basename(mod));
     }
   });
 
@@ -565,6 +575,85 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       };
       await generate.call(ctx as never, {} as never, bundle as never, false);
       await expect(close.call(ctx as never)).rejects.toThrow(/could not read .*index\.html/);
+      expect(errors).toHaveLength(1);
+    } finally {
+      rmSync(emptyOutDir, { recursive: true, force: true });
+    }
+  });
+
+  it('clears cached chunks on generateBundle failure so closeBundle does not mask leak errors with ENOENT', async () => {
+    const cache = path.join(WEB_ROOT, 'node_modules/.cache');
+    mkdirSync(cache, { recursive: true });
+    const emptyOutDir = mkdtempSync(path.join(cache, 'chunk-isolation-mask-'));
+    try {
+      const plugin = checkChunkIsolation();
+      const generate =
+        typeof plugin.generateBundle === 'function'
+          ? plugin.generateBundle
+          : plugin.generateBundle?.handler;
+      const close =
+        typeof plugin.closeBundle === 'function' ? plugin.closeBundle : plugin.closeBundle?.handler;
+      if (!generate || !close) throw new Error('expected generateBundle and closeBundle hooks');
+      const errors: string[] = [];
+      const ctx = {
+        environment: { config: { root: emptyOutDir, build: { outDir: 'dist' } } },
+        error(message: string): never {
+          errors.push(message);
+          throw new Error(message);
+        },
+      };
+      const leakingBundle = {
+        'static/index-0000000000000001.js': {
+          type: 'chunk' as const,
+          fileName: 'static/index-0000000000000001.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/main.ts'],
+        },
+        'static/App-0000000000000002.js': {
+          type: 'chunk' as const,
+          fileName: 'static/App-0000000000000002.js',
+          imports: [],
+          moduleIds: [
+            '/repo/apps/web/src/app/App.svelte',
+            '/repo/apps/web/src/lib/state/memory/organizations.ts',
+          ],
+        },
+        'static/SignInPage-0000000000000003.js': {
+          type: 'chunk' as const,
+          fileName: 'static/SignInPage-0000000000000003.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/SignInPage.svelte'],
+        },
+        'static/InvitePage-0000000000000004.js': {
+          type: 'chunk' as const,
+          fileName: 'static/InvitePage-0000000000000004.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/InvitePage.svelte'],
+        },
+        'static/AccountLeaving-0000000000000005.js': {
+          type: 'chunk' as const,
+          fileName: 'static/AccountLeaving-0000000000000005.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/AccountLeaving.svelte'],
+        },
+        'static/WorkspaceShellHost-0000000000000006.js': {
+          type: 'chunk' as const,
+          fileName: 'static/WorkspaceShellHost-0000000000000006.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/WorkspaceShellHost.svelte'],
+        },
+        'static/BoardPage-0000000000000007.js': {
+          type: 'chunk' as const,
+          fileName: 'static/BoardPage-0000000000000007.js',
+          imports: [],
+          moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
+        },
+      };
+      expect(() => generate.call(ctx as never, {} as never, leakingBundle as never, false)).toThrow(
+        /organizations\.ts/,
+      );
+      // Rolldown may invoke closeBundle() with no error argument before dist/index.html exists.
+      await expect(close.call(ctx as never)).resolves.toBeUndefined();
       expect(errors).toHaveLength(1);
     } finally {
       rmSync(emptyOutDir, { recursive: true, force: true });

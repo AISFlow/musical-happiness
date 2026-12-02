@@ -139,31 +139,33 @@
     </div>
   {:else if store.status === 'ready'}
     <Tabs.Root bind:value={activeTab} class="grid gap-4">
-      <Tabs.List class="flex h-auto w-full flex-wrap justify-start gap-1">
+      <Tabs.List
+        class="flex h-auto w-full flex-wrap justify-start gap-1 group-data-horizontal/tabs:h-auto"
+      >
         <Tabs.Trigger
           value="overview"
-          class="flex-none px-3 py-1.5 roomy:min-h-touch"
+          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
           data-testid="operator-tab-overview"
         >
           {m.operator_tab_overview()}
         </Tabs.Trigger>
         <Tabs.Trigger
           value="subjects"
-          class="flex-none px-3 py-1.5 roomy:min-h-touch"
+          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
           data-testid="operator-tab-subjects"
         >
           {m.operator_tab_subjects()}
         </Tabs.Trigger>
         <Tabs.Trigger
           value="registers"
-          class="flex-none px-3 py-1.5 roomy:min-h-touch"
+          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
           data-testid="operator-tab-registers"
         >
           {m.operator_tab_registers()}
         </Tabs.Trigger>
         <Tabs.Trigger
           value="destructions"
-          class="flex-none px-3 py-1.5 roomy:min-h-touch"
+          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
           data-testid="operator-tab-destructions"
         >
           {m.operator_tab_destructions()}

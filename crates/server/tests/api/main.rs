@@ -15,6 +15,7 @@ mod account_erasure;
 mod admin;
 mod admins;
 mod ai;
+mod ai_attachments;
 mod alone;
 mod api_tokens;
 mod api_tokens_append;

@@ -15,6 +15,7 @@ mod account_deletion;
 mod account_erasure;
 mod account_erasure_organizations;
 mod account_erasure_tokens;
+mod ai_attachments;
 mod alone;
 mod api_tokens;
 mod attachment_search;
