@@ -4,7 +4,8 @@
  * draft kept as it is edited and offered back, a Markdown file opened beside
  * it as a second tab, the tabs gone through by key, a new version saved; the
  * panel's outline and versions; and the phone at 390 by 844, where nothing
- * goes past the screen's width and Back takes the panel away.
+ * goes past the screen's width and Back takes the panel away. A card's text
+ * file, which the viewer does not show, opens in the studio from its row.
  *
  * The preview's data live in the page: a file attached is gone when the page
  * loads again, and its identifiers are counted again from the start. After a
@@ -158,6 +159,15 @@ test.describe('document studio', () => {
     await page.getByTestId('studio-draft-restore').click();
     await expect(await fieldOf(page, 'Typed before the reload')).toBeVisible();
     await expect(saveState(page)).toHaveAttribute('data-state', 'restored');
+  });
+
+  test("opens a card's text file in the studio from its row", async ({ page }) => {
+    await openCard(page);
+    const row = await attach(page, 'notes.md', Buffer.from(NOTES), 'text/markdown');
+    await row.getByTestId('attachment-studio').click();
+    await expect(studio(page)).toHaveAttribute('data-status', 'ready');
+    await expect(studio(page)).toHaveAttribute('data-kind', 'text');
+    await expect(page.getByTestId('studio-text-field')).toHaveValue(NOTES);
   });
 
   test('opens a Hangul document, and on a phone nothing goes past the screen', async ({ page }) => {

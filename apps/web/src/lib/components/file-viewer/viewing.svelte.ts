@@ -31,7 +31,7 @@ import {
   isHangulName,
   setHangulSource,
 } from '$lib/file-viewer/hangul.ts';
-import type { ViewedFile } from '$lib/file-viewer/session.svelte.ts';
+import type { FilePlace, ViewedFile } from '$lib/file-viewer/session.svelte.ts';
 import type { VersionsSource } from '$lib/file-viewer/versions.svelte.ts';
 
 import { editorChunk, viewerChunk } from './chunk.svelte.ts';
@@ -43,6 +43,12 @@ class Viewing {
   versions = $state.raw<VersionsSource | undefined>(undefined);
   /** The version of the file open that is in the editor, if one is. */
   edited = $state.raw<EditedFile | undefined>(undefined);
+  /**
+   * Opens a file in the document studio, for a file the viewer does not
+   * show (a text file's row); set by the viewer's host where the screen has
+   * the studio (a workspace), none elsewhere.
+   */
+  studio = $state.raw<((place: FilePlace) => void) | undefined>(undefined);
   /** The file's lease, which the editor holds while it is open. */
   lease = $state.raw<EditLease | undefined>(undefined);
   /** The last lease let go of, settled when the server answered or did not. */

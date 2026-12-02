@@ -3,7 +3,9 @@
   in the viewer (lib/components/file-viewer, over the card, as a file
   block's does: `viewing.svelte.ts`), which lists its versions
   (file-versions.ts), and a button beside it
-  downloads it; and, where the reader may edit, attaching more (the
+  downloads it; a text file (`.md`, `.txt`), which the viewer does not show,
+  has one that opens it in the document studio, where the reader may edit;
+  and, where the reader may edit, attaching more (the
   button, or files dropped on this part of the card; several at once),
   following an upload while it runs, giving it up, and deleting a file.
 
@@ -18,6 +20,7 @@
   import DownloadIcon from '@lucide/svelte/icons/download';
   import FileTextIcon from '@lucide/svelte/icons/file-text';
   import PaperclipIcon from '@lucide/svelte/icons/paperclip';
+  import PencilIcon from '@lucide/svelte/icons/pencil';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import UploadIcon from '@lucide/svelte/icons/upload';
   import XIcon from '@lucide/svelte/icons/x';
@@ -119,6 +122,9 @@
       if (!arrived) download(fileId, name);
     });
   }
+
+  /** A text file, which the viewer does not show: the document studio edits it (file-viewer/studio.ts). */
+  const isText = (name: string): boolean => /\.(?:md|markdown|txt)$/i.test(name);
 
   /** Saves a file under its own name (save.ts). */
   function download(fileId: string, name: string): void {
@@ -281,6 +287,17 @@
                 <p class="text-xs text-muted-foreground">{humanFileSize(attachment.size)}</p>
               {/if}
             </div>
+            {#if editable && viewing.studio && isText(attachment.name)}
+              <IconButton
+                label={m.documentStudio_edit_attachment({ name: attachment.name })}
+                data-testid="attachment-studio"
+                onclick={() => {
+                  viewing.studio?.({ containerId: board.boardId, fileId: attachment.fileId });
+                }}
+              >
+                <PencilIcon aria-hidden="true" />
+              </IconButton>
+            {/if}
             {#if url}
               <IconButton
                 label={m.card_attachment_download({ name: attachment.name })}

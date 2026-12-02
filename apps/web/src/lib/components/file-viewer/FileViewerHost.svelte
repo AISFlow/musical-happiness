@@ -31,6 +31,14 @@
     onStudio?.(place);
   }
 
+  // What else opens a file in the studio (a text file's row, which the viewer does not show).
+  $effect(() => {
+    viewing.studio = onStudio;
+    return () => {
+      viewing.studio = undefined;
+    };
+  });
+
   const Viewer = $derived(viewerChunk.component);
   const Editor = $derived(editorChunk.component);
 
