@@ -21,6 +21,8 @@
 
 use std::sync::atomic::Ordering;
 
+use fvoci_model::{BlockType, SearchKind};
+
 use crate::Store;
 use crate::containers;
 use crate::db::{Id, LockRank, OptId, Row, RowLock, Scope, SqlFragment, Time};
@@ -110,6 +112,8 @@ pub struct RestoredCopy<'a> {
     pub path: &'a str,
     /// Who goes back to the version.
     pub by: &'a str,
+    /// Extracted searchable plain text of the restored version; empty when none.
+    pub search_text: &'a str,
 }
 
 impl Store {
@@ -194,8 +198,9 @@ impl Store {
                 size: source.size,
                 by: user_id,
                 restored_from: None,
+                search_text: &source.search_text,
             };
-            write(scope, &file, bytes, kept)
+            write(scope, container_id, stored_name, &file, bytes, kept)
                 .await
                 .map(VersionAdded::Written)
         })
@@ -248,8 +253,9 @@ impl Store {
                 size: source.size,
                 by: copy.by,
                 restored_from: Some(copy.from),
+                search_text: copy.search_text,
             };
-            write(scope, &file, bytes, kept)
+            write(scope, container_id, stored_name, &file, bytes, kept)
                 .await
                 .map(VersionRestored::Written)
         })
@@ -267,6 +273,7 @@ struct Head {
     created_at: i64,
     created_by: String,
     extension: String,
+    search_text: String,
     /// The organization of the record, where the rows this handle writes must name it
     /// ([`loose_objects::org_column`]).
     org_id: Option<String>,
@@ -274,9 +281,9 @@ struct Head {
 
 impl Head {
     const COLUMNS: &'static str =
-        "name, id, version, path, size, created_at, created_by, extension";
+        "name, id, version, path, size, created_at, created_by, extension, search_text";
     /// Where the organization's column is read, when it is: after [`Self::COLUMNS`].
-    const ORG_COLUMN: usize = 8;
+    const ORG_COLUMN: usize = 9;
 
     async fn read(
         scope: &mut Scope<'_>,
@@ -320,6 +327,7 @@ impl Head {
                 created_at: row.time(5)?,
                 created_by: row.id(6)?,
                 extension: row.text(7)?,
+                search_text: row.text(8)?,
                 org_id,
             },
         ))
@@ -452,6 +460,7 @@ struct NewBytes<'a> {
     size: i64,
     by: &'a str,
     restored_from: Option<i64>,
+    search_text: &'a str,
 }
 
 /// One row of `file_versions` to put down.
@@ -490,10 +499,13 @@ async fn insert_row(scope: &mut Scope<'_>, file: &Head, row: NewRow<'_>) -> Resu
     Ok(())
 }
 
-/// Writes `bytes` as the new version of a held file ([`hold`]) and forgets the
-/// versions past the `kept` newest.
+/// Writes `bytes` as the new version of a held file ([`hold`]), forgets the versions past
+/// the `kept` newest, and enqueues every searchable parent block showing the file in
+/// `search_outbox` in the same transaction.
 async fn write(
     scope: &mut Scope<'_>,
+    container_id: &str,
+    stored_name: &str,
     file: &Head,
     bytes: NewBytes<'_>,
     kept: i64,
@@ -527,6 +539,7 @@ async fn write(
         .push_bind(", path = ", bytes.path)
         .push_bind(", size = ", bytes.size)
         .push_bind(", updated_at = ", Time(created_at))
+        .push_bind(", search_text = ", bytes.search_text)
         .push_bind(" WHERE id = ", Id(&file.id))
         .push_bind(" AND version = ", file.version);
     if scope.execute(sql).await? != 1 {
@@ -536,6 +549,7 @@ async fn write(
             reason: format!("the record of file {} changed while it was held", file.id),
         });
     }
+    note_referencing_blocks(scope, container_id, stored_name).await?;
     let mut sql = scope.sql("DELETE FROM file_versions WHERE file_id = ");
     sql.bind(Id(&file.id))
         .push_bind(" AND version <= ", version.saturating_sub(kept))
@@ -556,6 +570,70 @@ async fn write(
         restored_from: bytes.restored_from,
         is_current: true,
     })
+}
+
+/// Notes every live searchable block currently showing `(container_id, stored_name)`
+/// (`in_block = true`), either directly in its body or through a child attachment block,
+/// in `search_outbox` within the caller's transaction.
+async fn note_referencing_blocks(
+    scope: &mut Scope<'_>,
+    container_id: &str,
+    stored_name: &str,
+) -> Result<(), StoreError> {
+    if !scope.keeps_search_outbox() {
+        return Ok(());
+    }
+    let no_template_b = scope.json_is_not_true("b.fields", fvoci_model::TEMPLATE_FIELD);
+    let no_template_p = scope.json_is_not_true("p.fields", fvoci_model::TEMPLATE_FIELD);
+    let kinds = || {
+        SearchKind::ALL
+            .iter()
+            .map(|kind| kind.block_type().as_str().to_owned())
+    };
+    let mut sql = scope.sql(
+        "SELECT b.id FROM file_refs AS r \
+         JOIN blocks AS b ON b.id = r.block_id AND b.container_id = r.container_id",
+    );
+    sql.push(&scope.same_organization(&[("b", "r")]))
+        .push(" JOIN containers AS bo ON bo.id = b.container_id")
+        .push(&scope.same_organization(&[("bo", "b")]))
+        .push_bind(" WHERE r.container_id = ", Id(container_id))
+        .push_bind(" AND r.name = ", stored_name)
+        .push_bind(" AND r.in_block = ", true)
+        .push(" AND bo.is_template = false AND bo.is_builtin = false AND ")
+        .push(&no_template_b)
+        .push(" AND b.type IN (")
+        .bind_list(kinds())
+        .push(
+            ") UNION \
+             SELECT p.id FROM file_refs AS r \
+             JOIN blocks AS att ON att.id = r.block_id AND att.container_id = r.container_id",
+        )
+        .push(&scope.same_organization(&[("att", "r")]))
+        .push(" JOIN blocks AS p ON p.id = att.parent_id AND p.container_id = att.container_id")
+        .push(&scope.same_organization(&[("p", "att")]))
+        .push(" JOIN containers AS bo ON bo.id = p.container_id")
+        .push(&scope.same_organization(&[("bo", "p")]))
+        .push_bind(" WHERE r.container_id = ", Id(container_id))
+        .push_bind(" AND r.name = ", stored_name)
+        .push_bind(" AND r.in_block = ", true)
+        .push_bind(" AND att.type = ", BlockType::Attachment.as_str())
+        .push(" AND bo.is_template = false AND bo.is_builtin = false AND ")
+        .push(&no_template_p)
+        .push(" AND p.type IN (")
+        .bind_list(kinds())
+        .push(") ORDER BY 1");
+    let block_ids: Vec<String> = scope
+        .fetch_all(sql)
+        .await?
+        .iter()
+        .map(|row| row.id(0))
+        .collect::<Result<_, _>>()?;
+    if !block_ids.is_empty() {
+        let refs: Vec<&str> = block_ids.iter().map(String::as_str).collect();
+        crate::search_outbox::note_blocks(scope, &refs).await?;
+    }
+    Ok(())
 }
 
 /// Forgets the versions of files whose records go for good, and dooms their objects,

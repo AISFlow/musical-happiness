@@ -108,6 +108,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "fvoci_server::collab",
             "fvoci_server::config",
             "fvoci_server::error",
+            "fvoci_server::file_text",
             "fvoci_server::permissions",
             "fvoci_server::realtime",
             "fvoci_server::scheduler",

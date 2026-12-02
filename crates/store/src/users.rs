@@ -331,20 +331,17 @@ impl Store {
                     return Ok(AdminChange::NoSuchUser);
                 };
                 if audit_ctx.asker == Asker::Administrator {
-                    let mut sql =
-                        scope.sql("SELECT 1 FROM users WHERE deleted_at IS NULL AND is_admin = ");
+                    let mut sql = scope.sql(
+                        "SELECT 1 FROM users WHERE deleted_at IS NULL \
+                         AND processing_suspended_at IS NULL AND is_admin = ",
+                    );
                     sql.bind(true).push_bind(" AND id = ", Id(actor_id));
                     if !scope.exists(sql).await? {
                         return Ok(AdminChange::NotAnAdministrator);
                     }
                 }
                 if current.is_admin && !is_admin {
-                    let mut sql =
-                        scope.sql("SELECT 1 FROM users WHERE deleted_at IS NULL AND is_admin = ");
-                    sql.bind(true)
-                        .push_bind(" AND id <> ", Id(user_id))
-                        .push(" LIMIT 1");
-                    if !scope.exists(sql).await? {
+                    if !has_another_active_admin(scope, user_id).await? {
                         return Ok(AdminChange::LastAdmin);
                     }
                     if follows && crate::org_admin::is_last_org_admin(scope, user_id).await? {
@@ -913,6 +910,21 @@ pub(crate) async fn lock_instance<'c>(
     Ok(InstanceHeld::new())
 }
 
+/// Whether another active (not deleted or processing-suspended) instance admin exists.
+pub(crate) async fn has_another_active_admin(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+) -> Result<bool, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT 1 FROM users WHERE deleted_at IS NULL \
+         AND processing_suspended_at IS NULL AND is_admin = ",
+    );
+    sql.bind(true)
+        .push_bind(" AND id <> ", Id(user_id))
+        .push(" LIMIT 1");
+    scope.exists(sql).await
+}
+
 /// Makes the user an administrator of the instance if `role` is the organization's
 /// administrator, and ends that otherwise, unless they are its last administrator: then
 /// nothing changes and the answer is `false`.
@@ -930,11 +942,7 @@ pub(crate) async fn follow_org_role<'c>(
         if !scope.exists(sql).await? {
             return Ok(true);
         }
-        let mut sql = scope.sql("SELECT 1 FROM users WHERE deleted_at IS NULL AND is_admin = ");
-        sql.bind(true)
-            .push_bind(" AND id <> ", Id(user_id))
-            .push(" LIMIT 1");
-        if !scope.exists(sql).await? {
+        if !has_another_active_admin(scope, user_id).await? {
             return Ok(false);
         }
     }

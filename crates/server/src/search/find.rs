@@ -9,6 +9,7 @@ use tokio::time::Instant;
 use super::backend::ClientError;
 use super::database::MAX_BOUND_CONTAINERS;
 use super::query::{Containers, MatchBy, Scope, card_number_query};
+use super::snippet::decorate_engine_snippet;
 use super::{Engine, Way, document};
 use crate::app::App;
 use crate::error::{AppError, Reason};
@@ -250,7 +251,7 @@ impl App {
                 let snippet = if matches!(match_by, MatchBy::CardNumber(_)) {
                     Vec::new()
                 } else if hit.digest == document::digest(&document.title, &document.text) {
-                    hit.snippet
+                    decorate_engine_snippet(&document, hit.snippet, &asked.text)
                 } else {
                     Vec::new()
                 };

@@ -40,6 +40,10 @@ pub struct FileRecord {
     /// clients in this record; the file's first version names them.
     #[serde(skip)]
     pub created_by: String,
+    /// Extracted searchable plain text of the file's current version; empty when none.
+    /// Never sent to clients in this record.
+    #[serde(skip)]
+    pub search_text: String,
 }
 
 /// A file of a board or a wiki as a list of them gives it.
@@ -86,6 +90,7 @@ impl Default for FileRecord {
             size: 0,
             version: 1,
             created_by: String::new(),
+            search_text: String::new(),
         }
     }
 }
@@ -193,6 +198,7 @@ mod tests {
             size: 4,
             version: 3,
             created_by: "somebody".to_owned(),
+            search_text: "secret extracted text".to_owned(),
         };
         let encoded = serde_json::to_value(&record).expect("a file record serializes");
         assert_eq!(

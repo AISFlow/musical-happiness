@@ -194,10 +194,12 @@ impl App {
             .await?
             .copy_from(&source.path, size)
             .await?;
+        let search_text = self.extract_stored_file_text(written.path(), size).await;
         let copy = RestoredCopy {
             from: version,
             path: written.path(),
             by: user_id,
+            search_text: &search_text,
         };
         let restored = self
             .store()

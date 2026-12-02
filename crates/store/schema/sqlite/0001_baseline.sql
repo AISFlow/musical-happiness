@@ -590,6 +590,7 @@ CREATE TABLE file_refs (
     block_id TEXT NOT NULL,
     container_id TEXT NOT NULL,
     name TEXT NOT NULL,
+    in_block INTEGER NOT NULL DEFAULT 1 CHECK (in_block IN (0, 1)),
     PRIMARY KEY (block_id, name)
 ) STRICT;
 CREATE INDEX file_refs_container_id_name_idx ON file_refs (container_id, name);
@@ -620,6 +621,7 @@ CREATE TABLE files (
     unreferenced_at INTEGER,
     version INTEGER NOT NULL DEFAULT 1,
     created_by TEXT,
+    search_text TEXT NOT NULL DEFAULT '',
     UNIQUE (container_id, name)
 ) STRICT;
 CREATE INDEX files_created_by_idx ON files (created_by);
@@ -1146,7 +1148,7 @@ CREATE TABLE privacy_destruction_log (
     kind TEXT NOT NULL CHECK (kind IN ('account_erased_grace', 'account_erased_operator', 'expired_signup_purged')),
     actor_channel TEXT NOT NULL CHECK (actor_channel IN ('housekeeping', 'web_admin', 'unix_socket')),
     actor_user_id TEXT REFERENCES users (id) ON DELETE RESTRICT,
-    reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+    reason TEXT NOT NULL CHECK (reason IN ('grace_period_expired', 'operator_erasure', 'expired_signup_purged')),
     destroyed_items TEXT NOT NULL,
     created_at INTEGER NOT NULL
 ) STRICT;

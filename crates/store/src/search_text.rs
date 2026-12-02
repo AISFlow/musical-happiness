@@ -12,7 +12,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-use fvoci_model::SearchKind;
+use fvoci_model::{BlockType, SearchKind};
 
 use crate::Store;
 use crate::db::{Dialect, Id, Scope, Sql};
@@ -79,9 +79,28 @@ fn push_holds(sql: &mut Sql, dialect: Dialect, column: &'static str, word: &str)
 
 /// The body of `b`, empty where it has none.
 const BODY: &str = "COALESCE(b.body_text, '')";
+/// The bracketed original filename of an attached file `f`.
+const ATTACHMENT_NAME: &str = "('[' || f.original_name || ']')";
+/// The extracted searchable text of an attached file `f`.
+const ATTACHMENT_TEXT: &str = "f.search_text";
 
-/// Adds the condition that every word is in the title or in the body.
-fn push_every_word(sql: &mut Sql, dialect: Dialect, words: &[String]) {
+/// Adds the condition that an attached file `f` holds `word` in its filename or extracted text.
+fn push_attachment_holds(sql: &mut Sql, dialect: Dialect, word: &str) {
+    sql.push("(");
+    push_holds(sql, dialect, ATTACHMENT_NAME, word);
+    sql.push(" OR ");
+    push_holds(sql, dialect, ATTACHMENT_TEXT, word);
+    sql.push(")");
+}
+
+/// Adds the condition that every word is in the title, body, or an active (`in_block = true`)
+/// attachment of `b` (either directly referenced in `b` or via a live child `attachment` block).
+fn push_every_word(sql: &mut Sql, scope: &Scope<'_>, words: &[String]) {
+    let dialect = scope.dialect();
+    let same_f_r = scope.same_organization(&[("f", "r")]);
+    let same_r_b = scope.same_organization(&[("r", "b")]);
+    let same_r_att = scope.same_organization(&[("r", "att")]);
+    let same_att_b = scope.same_organization(&[("att", "b")]);
     for (index, word) in words.iter().enumerate() {
         if index > 0 {
             sql.push(" AND ");
@@ -90,7 +109,30 @@ fn push_every_word(sql: &mut Sql, dialect: Dialect, words: &[String]) {
         push_holds(sql, dialect, "b.title", word);
         sql.push(" OR ");
         push_holds(sql, dialect, BODY, word);
-        sql.push(")");
+        sql.push(
+            " OR EXISTS (SELECT 1 FROM file_refs AS r \
+             JOIN files AS f ON f.container_id = r.container_id AND f.name = r.name",
+        );
+        sql.push(&same_f_r)
+            .push(" WHERE r.block_id = b.id AND r.container_id = b.container_id")
+            .push_bind(" AND r.in_block = ", true)
+            .push(&same_r_b)
+            .push(" AND ");
+        push_attachment_holds(sql, dialect, word);
+        sql.push(
+            ") OR EXISTS (SELECT 1 FROM blocks AS att \
+             JOIN file_refs AS r ON r.block_id = att.id AND r.container_id = att.container_id",
+        );
+        sql.push(&same_r_att)
+            .push(" JOIN files AS f ON f.container_id = r.container_id AND f.name = r.name")
+            .push(&same_f_r)
+            .push(" WHERE att.parent_id = b.id AND att.container_id = b.container_id")
+            .push_bind(" AND att.type = ", BlockType::Attachment.as_str())
+            .push_bind(" AND r.in_block = ", true)
+            .push(&same_att_b)
+            .push(" AND ");
+        push_attachment_holds(sql, dialect, word);
+        sql.push("))");
     }
 }
 
@@ -207,7 +249,7 @@ fn statement(scope: &Scope<'_>, search: &TextSearch<'_>, offset: i64, limit: i64
         sql.push_bind(" AND b.type = ", kind.block_type().as_str().to_owned());
     }
     sql.push(" AND ");
-    push_every_word(&mut sql, dialect, search.words);
+    push_every_word(&mut sql, scope, search.words);
     sql.push(" ORDER BY CASE WHEN ");
     push_title_holds_every_word(&mut sql, dialect, search.words);
     sql.push(" THEN 0 ELSE 1 END, b.updated_at DESC, b.id")

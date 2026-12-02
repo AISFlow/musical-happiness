@@ -14,10 +14,10 @@ use crate::common::{Client, PASSWORD, Setup, TEST_WORKSPACE_ID, TEST_WS, TestSer
 use crate::email_verification::{
     SIGNUP_PASSWORD, complete_elsewhere, link_token, registration, verifying,
 };
-use crate::fake_oidc::FakeProvider;
+use crate::fake_oidc::{FakeProvider, Person};
 use crate::fake_smtp::FakeSmtp;
 use crate::notifications::{OWNER, board_with_owner, card_with, give, mentioning};
-use crate::oidc::{org_of, server_for, set_provider};
+use crate::oidc::{Browser, org_of, server_for, set_provider};
 
 /// Confirms the session's password (`POST /users/me/password/confirm`) and returns a
 /// client carrying the rotated session token.
@@ -988,4 +988,152 @@ async fn operator_verify_email_binds_pending_signup_by_exact_id() {
     );
     th.teardown().await;
     smtp.stop().await;
+}
+
+/// When `admin2` is processing-suspended (`processing_suspended_at IS NOT NULL`), `admin1`
+/// is the sole active instance administrator: self-demotion (`PUT /users/{admin1}/admin`),
+/// self-deletion (`POST /users/me/deletion`), and self-erasure
+/// (`POST /operator/users/{admin1}/erase`) must all fail with `409 last_admin`, whereas
+/// demoting or erasing the suspended `admin2` succeeds.
+#[tokio::test]
+async fn suspended_second_admin_blocks_active_admin_demotion_deletion_and_erasure() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let admin1 = ts.client.me().await;
+    let admin2 = ts.client2.me().await;
+
+    // Promote user2 to instance administrator, then suspend user2 via web operator.
+    ts.client
+        .put(
+            &format!("/users/{}/admin", admin2.id),
+            &json!({"isAdmin": true}),
+        )
+        .await
+        .check_ok();
+    let operator = confirm_password(&ts, &ts.client).await;
+    operator
+        .post(
+            &format!("/operator/users/{}/suspension", admin2.id),
+            &json!({"suspended": true, "reason": "PIPA Art 37 suspension"}),
+        )
+        .await
+        .check_ok();
+
+    // admin1 cannot demote self, self-delete, or self-erase while admin2 is suspended.
+    let demote_self = operator
+        .put(
+            &format!("/users/{}/admin", admin1.id),
+            &json!({"isAdmin": false}),
+        )
+        .await;
+    demote_self.check_status(StatusCode::CONFLICT);
+    assert_eq!(demote_self.error_reason(), "last_admin");
+
+    let delete_self = operator
+        .post(
+            "/users/me/deletion",
+            &json!({"username": admin1.username, "password": PASSWORD}),
+        )
+        .await;
+    delete_self.check_status(StatusCode::CONFLICT);
+    assert_eq!(delete_self.error_reason(), "last_admin");
+
+    let erase_self = operator
+        .post(
+            &format!("/operator/users/{}/erase", admin1.id),
+            &json!({"reason": "Attempt self erasure while second admin is suspended"}),
+        )
+        .await;
+    erase_self.check_status(StatusCode::CONFLICT);
+    assert_eq!(erase_self.error_reason(), "last_admin");
+
+    // Demoting the suspended admin2 succeeds because admin1 remains an active admin.
+    operator
+        .put(
+            &format!("/users/{}/admin", admin2.id),
+            &json!({"isAdmin": false}),
+        )
+        .await
+        .check_ok();
+
+    // Re-grant admin to admin2 (while suspended) and erase admin2: succeeds because admin1 is active.
+    operator
+        .put(
+            &format!("/users/{}/admin", admin2.id),
+            &json!({"isAdmin": true}),
+        )
+        .await
+        .check_ok();
+    operator
+        .post(
+            &format!("/operator/users/{}/erase", admin2.id),
+            &json!({"reason": "Erase suspended second admin"}),
+        )
+        .await
+        .check_no_content();
+
+    ts.teardown().await;
+}
+
+/// A processing-suspended OIDC user can still sign in through an organization's provider
+/// to access data-subject rights (`GET /users/me/personal-data`, `POST /users/me/deletion`),
+/// without being auto-joined back into that organization.
+#[tokio::test]
+async fn suspended_oidc_user_can_sign_in_for_data_rights_without_auto_join() {
+    let fake = FakeProvider::start().await;
+    let ts = server_for(&fake).await;
+    let org_id = org_of(&ts).await;
+    set_provider(&ts, &org_id, &fake).await;
+
+    // Sign in as a new OIDC-only user into the organization (auto_join = true).
+    fake.sign_in_as(Person::new("oidc-suspended-sub", "oidc_susp@example.com"));
+    let browser = Browser::new(&ts, &fake);
+    let initial_token = browser.sign_in(&org_id).await.token().to_owned();
+    let oidc_user = ts.client_with_token(&initial_token).me().await;
+
+    // Remove the user from the organization so they have no membership there, then suspend them.
+    ts.client
+        .delete(&format!("/org/{org_id}/members/{}", oidc_user.id))
+        .await
+        .check_no_content();
+    let operator = confirm_password(&ts, &ts.client).await;
+    operator
+        .post(
+            &format!("/operator/users/{}/suspension", oidc_user.id),
+            &json!({"suspended": true, "reason": "PIPA Art 37 suspension"}),
+        )
+        .await
+        .check_ok();
+
+    // Sign in again through the organization's OIDC provider (auto_join = true).
+    let resumed_token = browser.sign_in(&org_id).await.token().to_owned();
+    let suspended_client = ts.client_with_token(&resumed_token);
+
+    // Data-subject personal-data inspection succeeds.
+    suspended_client
+        .get("/users/me/personal-data")
+        .await
+        .check_ok();
+
+    // Suspended user must NOT have been auto-joined back into the organization.
+    let role_in_org = ts
+        .app
+        .store()
+        .org_role_of_user(&oidc_user.id, &org_id)
+        .await
+        .expect("org_role_of_user");
+    assert!(
+        role_in_org.is_none(),
+        "suspended OIDC user must not auto-join org: {role_in_org:?}"
+    );
+
+    // Self-deletion also remains accessible to the suspended OIDC user.
+    suspended_client
+        .post(
+            "/users/me/deletion",
+            &json!({"username": oidc_user.username, "password": ""}),
+        )
+        .await
+        .check_ok();
+
+    ts.teardown().await;
 }

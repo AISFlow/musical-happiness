@@ -81,25 +81,57 @@ pub(crate) async fn refresh(
             (true, false) | (false, true) => true,
         },
     };
+    let mut to_note: Vec<&str> = Vec::new();
     if told {
+        to_note.push(&block.id);
+    }
+    if block.block_type == BlockType::Attachment {
+        match before {
+            Before::Absent | Before::Unknown => {
+                if is_id(&block.parent_id) {
+                    to_note.push(&block.parent_id);
+                }
+            }
+            Before::Unchanged => {}
+            Before::Stored(prev) => {
+                if prev.parent_id != block.parent_id
+                    || prev.fields != block.fields
+                    || prev.body != block.body
+                {
+                    if is_id(&block.parent_id) {
+                        to_note.push(&block.parent_id);
+                    }
+                    if is_id(&prev.parent_id) && prev.parent_id != block.parent_id {
+                        to_note.push(&prev.parent_id);
+                    }
+                }
+            }
+        }
+    }
+    if !to_note.is_empty() {
         // Boxed: every write of a block carries this future, and most never run it.
-        Box::pin(search_outbox::note_blocks(scope, &[&block.id])).await?;
+        Box::pin(search_outbox::note_blocks(scope, &to_note)).await?;
     }
     Ok(())
 }
 
 /// Notes what follows from `blocks` going to the trash, before their rows go: the
-/// search server is to hold no document of them. The files they show, the trash keeps
-/// for them.
+/// search server is to hold no document of them, and parents of trashed attachments are
+/// reindexed without them. The files they show, the trash keeps for them.
 pub(crate) async fn trashed(scope: &mut Scope<'_>, blocks: &[Block]) -> Result<(), StoreError> {
-    let searched: Vec<&str> = blocks
-        .iter()
-        .filter(|block| is_searched(block))
-        .map(|block| block.id.as_str())
-        .collect();
+    let mut searched: Vec<&str> = Vec::new();
+    for block in blocks {
+        if is_searched(block) {
+            searched.push(&block.id);
+        } else if block.block_type == BlockType::Attachment && is_id(&block.parent_id) {
+            searched.push(&block.parent_id);
+        }
+    }
     if searched.is_empty() {
         return Ok(());
     }
+    searched.sort_unstable();
+    searched.dedup();
     search_outbox::note_blocks(scope, &searched).await
 }
 

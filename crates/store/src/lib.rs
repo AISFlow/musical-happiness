@@ -206,7 +206,7 @@ pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;
 pub use reactions::Reacted;
 pub use schema::SchemaCheck;
-pub use search_docs::SearchDocument;
+pub use search_docs::{SearchAttachmentRange, SearchDocument};
 pub use search_outbox::{SearchChange, SearchIndexMark, SearchOutboxCounts, SearchTarget};
 pub use search_text::{NumberSearch, TextFound, TextSearch};
 pub use server_lock::ServerLock;
