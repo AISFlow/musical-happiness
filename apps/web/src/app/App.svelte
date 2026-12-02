@@ -7,6 +7,7 @@
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
   const orgHostChunk = new LazyChunk(() => import('./OrgHost.svelte'));
+  const operatorAdminChunk = new LazyChunk(() => import('./OperatorAdminHost.svelte'));
   const invitePageChunk = new LazyChunk(() => import('$lib/features/account/InvitePage.svelte'));
   const accountLeavingChunk = new LazyChunk(
     () => import('$lib/features/account/AccountLeaving.svelte'),
@@ -32,6 +33,7 @@
     type AcceptedInvitation,
     type Account,
     type NewAccount,
+    type OperatorAdminApi,
     type Registration,
   } from '$lib/state/index.ts';
   import type { Organizations } from '$lib/state/organization.ts';
@@ -58,6 +60,9 @@
   let workspace = $state.raw<Workspace | undefined>(undefined);
   let account = $state.raw<Account | undefined>(undefined);
   let organizations = $state.raw<Organizations | undefined>(undefined);
+  let loadOperatorAdmin = $state.raw<(() => Promise<OperatorAdminApi>) | undefined>(undefined);
+  let onPoliciesUpdated = $state.raw<(() => void) | undefined>(undefined);
+  let policyRevision = $state(0);
   /** The organization the reader administers, once asked; the sidebar then leads to it. */
   const administered = new Administered(
     () => workspace,
@@ -115,6 +120,8 @@
       const { backend } = started;
       account = started.account;
       organizations = started.organizations;
+      loadOperatorAdmin = started.loadOperatorAdmin;
+      onPoliciesUpdated = started.onPoliciesUpdated;
       const goneUserName = (): string => m.people_deleted_user();
       const made = new Workspace({ backend, locale: currentLocale, lastWorkspace, goneUserName });
       if (started.people) {
@@ -216,6 +223,7 @@
     const plan = earlyChunksForRoute({
       status: workspace?.status,
       hasMe: workspace?.me !== undefined,
+      isAdmin: workspace?.me?.isAdmin === true,
       hasAccount: account !== undefined,
       hasInvitation: invitation !== undefined,
       routeKind: router.route.kind,
@@ -224,6 +232,10 @@
     untrack(() => {
       if (plan === 'org') {
         orgHostChunk.ensure();
+        return;
+      }
+      if (plan === 'operator-admin') {
+        operatorAdminChunk.ensure();
         return;
       }
       workspaceShellChunk.ensure();
@@ -354,6 +366,23 @@
       </Button>
     </div>
   </main>
+{:else if router.route.kind === 'operatorAdmin' && workspace.me?.isAdmin === true && loadOperatorAdmin}
+  {@const shownWorkspace = workspace}
+  {@const loadApi = loadOperatorAdmin}
+  <LazyView chunk={operatorAdminChunk} fullPage>
+    {#snippet children(OperatorAdminHost)}
+      <OperatorAdminHost
+        workspace={shownWorkspace}
+        {loadApi}
+        {router}
+        onPoliciesUpdated={() => {
+          onPoliciesUpdated?.();
+          policyRevision += 1;
+        }}
+      />
+    {/snippet}
+  </LazyView>
+  <Problems {workspace} />
 {:else if router.route.kind === 'org'}
   {@const orgId = router.route.orgId}
   {@const shownWorkspace = workspace}
@@ -402,6 +431,7 @@
         onProvider={toProvider}
         onSignOut={() => void signOut()}
         onLeaveAccount={leaveAccount}
+        {policyRevision}
       />
     {/snippet}
   </LazyView>

@@ -460,7 +460,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       )[0],
     ).toContain('missing expected host chunk stem "BoardPage"');
 
-    // (d) Lazy-split module leaking into BoardPage static closure
+    // (d) Lazy-split module leaking into BoardPage or WorkspaceShellHost static closure
     const lazyLeak = cleanGraph.map((node) =>
       node.fileName.startsWith('static/BoardPage-')
         ? {
@@ -473,6 +473,29 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
         : node,
     );
     expect(verifyChunkIsolation(lazyLeak)[0]).toContain('FilterEditor.svelte');
+
+    // (f) OperatorAdminHost and operator modules must never leak into pre-auth entries or WorkspaceShellHost
+    for (const mod of [
+      '/repo/apps/web/src/app/OperatorAdminHost.svelte',
+      '/repo/apps/web/src/lib/features/operator-admin/OperatorAdminPage.svelte',
+      '/repo/apps/web/src/lib/features/operator-admin/operator-export.ts',
+      '/repo/apps/web/src/lib/state/operator-admin.svelte.ts',
+      '/repo/apps/web/src/lib/api/operator.ts',
+    ]) {
+      const preAuthModLeak = cleanGraph.map((node) =>
+        node.fileName.startsWith('static/App-')
+          ? { ...node, moduleIds: [...node.moduleIds, mod] }
+          : node,
+      );
+      expect(verifyChunkIsolation(preAuthModLeak)[0]).toContain(path.posix.basename(mod));
+
+      const shellModLeak = cleanGraph.map((node) =>
+        node.fileName.startsWith('static/WorkspaceShellHost-')
+          ? { ...node, moduleIds: [...node.moduleIds, mod] }
+          : node,
+      );
+      expect(verifyChunkIsolation(shellModLeak)[0]).toContain(path.posix.basename(mod));
+    }
   });
 
   it('fails closeBundle via this.error when dist/index.html cannot be read instead of silently skipping preload verification', async () => {

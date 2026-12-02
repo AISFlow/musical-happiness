@@ -37,7 +37,13 @@
   import LazyView from './LazyView.svelte';
   import NotFound from './NotFound.svelte';
   import { boardPageChunk } from './page-chunks.ts';
-  import { placeRoute, shownContainerId, workspaceIdOf, type Router } from './router.svelte.ts';
+  import {
+    cardIdOf,
+    placeRoute,
+    shownContainerId,
+    workspaceIdOf,
+    type Router,
+  } from './router.svelte.ts';
 
   interface Props {
     workspace: Workspace;
@@ -48,6 +54,7 @@
     openWorkspaces: readonly (WorkspaceInfo & { href: string })[];
     onSso: (orgId: string) => Promise<void>;
     onAddBoard?: (() => void) | undefined;
+    onOpenSettings?: (() => void) | undefined;
   }
 
   let {
@@ -59,6 +66,7 @@
     openWorkspaces,
     onSso,
     onAddBoard,
+    onOpenSettings,
   }: Props = $props();
 
   const routeWorkspaceId = $derived(workspaceIdOf(router.route));
@@ -76,11 +84,23 @@
         Boolean(workspace.backend.course)),
   );
 
+  const processingSuspended = $derived(Boolean(workspace.me?.processingSuspendedAt));
+
   // Fetch `BoardPage` as soon as the route targets a board, without waiting for `shown`.
   $effect.pre(() => {
-    if (router.route.kind === 'board') {
+    if (!processingSuspended && router.route.kind === 'board') {
       untrack(() => {
         boardPageChunk.ensure();
+      });
+    }
+  });
+
+  // Close any open routed card dialog if processing becomes suspended live.
+  $effect(() => {
+    if (!processingSuspended) return;
+    if (cardIdOf(router.route) !== undefined) {
+      untrack(() => {
+        router.closeCard();
       });
     }
   });
@@ -128,10 +148,37 @@
 </script>
 
 <!-- What draws and puts in the board views of the bodies shown here. -->
-<BoardViewHost {workspace} {router} />
+{#if !processingSuspended}
+  <BoardViewHost {workspace} {router} />
+{/if}
 
 {#if refused}
   <SignInNotice problem={refused} {onGoOn} {onOpenLinked} />
+{:else if router.route.kind === 'operatorAdmin'}
+  <NotFound {router} />
+{:else if processingSuspended}
+  <div
+    class="grid h-full place-items-center p-6 text-center"
+    data-testid="workspace-suspended-notice"
+  >
+    <div class="grid max-w-md justify-items-center gap-3">
+      <p class="text-base font-medium text-destructive" role="alert">
+        {m.account_privacy_suspended_title()}
+      </p>
+      <p class="text-sm text-muted-foreground">
+        {m.account_privacy_suspended_workspace_hint()}
+      </p>
+      {#if onOpenSettings}
+        <Button
+          class="roomy:min-h-touch"
+          data-testid="suspended-open-settings"
+          onclick={onOpenSettings}
+        >
+          {m.account_privacy_open_settings()}
+        </Button>
+      {/if}
+    </div>
+  </div>
 {:else if router.route.kind === 'meTime'}
   <LazyView chunk={myTimePageChunk}>
     {#snippet children(MyTimePage)}

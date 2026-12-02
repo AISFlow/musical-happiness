@@ -38,7 +38,6 @@
   import { codeLines } from '$lib/editor/code-lines.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack, isOverlayEntry } from '$lib/layout/back.svelte.ts';
-  import { userDisplayName } from '$lib/logic/users.ts';
   import { page } from '$lib/layout/room.svelte.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
   import {
@@ -68,11 +67,10 @@
   import ArchiveImportSection from './ArchiveImportSection.svelte';
   import { devReadout } from './dev.svelte.ts';
   import { shortcutsDialogBodyChunk } from './dialog-chunks.ts';
-  import NameFields from './NameFields.svelte';
   import NotificationSettings from './NotificationSettings.svelte';
-  import PasswordChange from './PasswordChange.svelte';
   import SettingChoice from './SettingChoice.svelte';
   import SettingPicker from './SettingPicker.svelte';
+  import SettingsAccountSection from './SettingsAccountSection.svelte';
   import {
     AUTO,
     languageName,
@@ -98,6 +96,10 @@
     onChangePassword?: (oldPassword: string, newPassword: string) => Promise<void>;
     /** What else is the account's, below the password: the app's to fill. */
     account?: Snippet;
+    /** Instance operator compliance console link (`/admin`), shown only when `me.isAdmin === true`. */
+    adminHref?: string | undefined;
+    /** Navigates to `/admin` in-app when clicked. */
+    onOpenOperatorAdmin?: (() => void) | undefined;
     /** Opens the workspace's records. Without it (no server) they are not offered. */
     onOpenRecords?: (() => void) | undefined;
     /** Opens the in-app keyboard shortcuts dialog. */
@@ -118,6 +120,8 @@
     onSignOut,
     onChangePassword,
     account,
+    adminHref,
+    onOpenOperatorAdmin,
     onOpenRecords,
     onOpenShortcuts,
     containerHref,
@@ -419,38 +423,17 @@
       {/if}
 
       {#if hasAccount}
-        <section class="grid gap-5 border-t pt-4" aria-labelledby="{uid}-account">
-          <h3 id="{uid}-account" class={GROUP}>{m.shell_settings_group_account()}</h3>
-          {#if workspace.me}
-            <div class="border-t pt-4">
-              <NameFields {workspace} />
-            </div>
-          {/if}
-
-          {#if onChangePassword}
-            <PasswordChange onChange={onChangePassword} />
-          {/if}
-
-          {@render account?.()}
-
-          {#if onSignOut}
-            <div class="flex min-h-8 items-center gap-3 border-t pt-4 roomy:min-h-touch">
-              <span
-                class="min-w-0 flex-1 truncate text-muted-foreground"
-                data-testid="signed-in-as"
-              >
-                {m.account_signed_in_as({
-                  // The reader is not always among the people read of where they
-                  // are (somebody new there, before they are on a board).
-                  name: workspace.me ? userDisplayName(workspace.me) : '',
-                })}
-              </span>
-              <Button variant="outline" class="roomy:min-h-touch" onclick={onSignOut}>
-                {m.account_sign_out()}
-              </Button>
-            </div>
-          {/if}
-        </section>
+        <SettingsAccountSection
+          {workspace}
+          {onChangePassword}
+          {account}
+          {adminHref}
+          {onOpenOperatorAdmin}
+          {onSignOut}
+          onClose={() => {
+            open = false;
+          }}
+        />
       {/if}
 
       <!-- For whoever works on the layout: in a development build only (`?dev=1` anywhere). -->

@@ -11,6 +11,7 @@
   import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import SearchIcon from '@lucide/svelte/icons/search';
+  import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import SunIcon from '@lucide/svelte/icons/sun';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import UsersIcon from '@lucide/svelte/icons/users';
@@ -60,6 +61,7 @@
     onAddBoard: () => void;
     onOpenSettings: () => void;
     orgHref?: string | undefined;
+    onOpenOperatorAdmin?: (() => void) | undefined;
     onSwitchWorkspace?: ((workspaceId: string) => void) | undefined;
     onCreateOrganization?: ((name: string) => Promise<void>) | undefined;
   }
@@ -79,6 +81,7 @@
     onAddBoard,
     onOpenSettings,
     orgHref,
+    onOpenOperatorAdmin,
     onSwitchWorkspace,
     onCreateOrganization,
   }: Props = $props();
@@ -375,6 +378,15 @@
       <BuildingIcon class="size-5 shrink-0 p-0.5" aria-hidden="true" />
       <span class="min-w-0 flex-1 truncate">{m.shell_organization()}</span>
     </a>
+  {/if}
+  {#if workspace.me?.isAdmin === true && onOpenOperatorAdmin}
+    <SidebarNavButton
+      testId="open-operator-admin"
+      active={false}
+      label={m.shell_operator_admin()}
+      onclick={onOpenOperatorAdmin}
+      icon={ShieldCheckIcon}
+    />
   {/if}
   <button
     type="button"

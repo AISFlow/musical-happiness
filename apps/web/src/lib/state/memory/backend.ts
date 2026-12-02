@@ -59,6 +59,7 @@ import { fileDetailsOf, readableBlob, storeUpload } from './files.ts';
 import { MemoryMarkdowns } from './markdowns.ts';
 import { MemoryNotifications } from './notifications.ts';
 import { MemoryPresence } from './presence.ts';
+import { MemoryPrivacy } from './privacy.ts';
 import { MemoryReactions } from './reactions.ts';
 import { MemoryReferences } from './references.ts';
 import { fail } from './refuse.ts';
@@ -92,6 +93,7 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly markdown = new MemoryMarkdowns(this, (signal) => this.gate('markdown', signal));
   readonly reactions = new MemoryReactions(this, () => this.gate('reactions'));
   readonly time = new MemoryTime(this, () => this.gate('time'));
+  readonly privacy: MemoryPrivacy;
   readonly #assistant: MemoryAssistant;
   readonly #categories = new MemoryCategories(this, (method, workspaceId) =>
     this.gateWorkspace(method, workspaceId),
@@ -102,6 +104,7 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     this.presence = new MemoryPresence(world, userId);
     this.bodyVersions = new MemoryBodyVersions(world, userId, () => this.gate('bodyVersions'));
     this.search = new MemoryContentSearch(world, userId, () => this.gate('search'));
+    this.privacy = new MemoryPrivacy(world, userId, () => this.gate('privacy'));
     this.#assistant = new MemoryAssistant(world, userId);
   }
 
@@ -129,6 +132,7 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   }
   async workspaces(): Promise<WorkspaceInfo[]> {
     await this.gate('workspaces');
+    this.#checkNotSuspended();
     return spaces.workspacesOf(this.world, this.userId);
   }
   async organizations(): Promise<UserOrganization[]> {
@@ -149,7 +153,14 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   }
   async settings(): Promise<AccountSettings> {
     await this.gate('settings');
+    this.#checkNotSuspended();
     return copy(settingsOf(this.world, this.userId));
+  }
+  #checkNotSuspended(): void {
+    const user = this.world.users.get(this.userId);
+    if (user?.processingSuspendedAt !== undefined) {
+      fail(403, 'processing is suspended for this account', { reason: 'processing_suspended' });
+    }
   }
   async patchSettings(patch: AccountSettingsPatch): Promise<AccountSettings> {
     await this.gate('patchSettings');

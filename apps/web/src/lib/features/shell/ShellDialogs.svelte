@@ -43,6 +43,8 @@
     onSignOut?: (() => void) | undefined;
     onChangePassword?: ((oldPassword: string, newPassword: string) => Promise<void>) | undefined;
     accountSettings?: Snippet | undefined;
+    adminHref?: string | undefined;
+    onOpenOperatorAdmin?: (() => void) | undefined;
     containerHref: (container: ContainerPlace) => string;
     onOpenContainer: (container: ContainerPlace) => void;
     onCreate: (kind: NewKind, draft: ContainerDraft) => void;
@@ -64,6 +66,8 @@
     onSignOut,
     onChangePassword,
     accountSettings,
+    adminHref,
+    onOpenOperatorAdmin,
     containerHref,
     onOpenContainer,
     onCreate,
@@ -104,6 +108,8 @@
       {onSignOut}
       {onChangePassword}
       account={accountSettings}
+      {adminHref}
+      {onOpenOperatorAdmin}
       {containerHref}
       onOpenContainer={(container: ContainerPlace) => {
         settingsOpen = false;

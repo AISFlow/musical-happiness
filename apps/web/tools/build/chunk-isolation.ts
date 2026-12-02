@@ -53,6 +53,7 @@ export const PREAUTH_ENTRIES = [
 export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'WorkspaceShellHost',
   'BoardPage',
+  'OperatorAdminHost',
   'i18n-shell',
   'i18n-board',
   'i18n-org',
@@ -72,6 +73,11 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/shell/ShortcutsDialogBody.svelte',
   'src/app/TimeHost.svelte',
   'src/app/PasswordNoticeHost.svelte',
+  'src/app/OperatorAdminHost.svelte',
+  'src/lib/features/operator-admin/OperatorAdminPage.svelte',
+  'src/lib/features/operator-admin/operator-export.ts',
+  'src/lib/state/operator-admin.svelte.ts',
+  'src/lib/api/operator.ts',
 ] as const;
 
 /** Strips `static/` and `-[hash].js` from an emitted chunk path (`static/App-0123456789abcdef.js` -> `App`). */
@@ -210,7 +216,12 @@ export function verifyChunkIsolation(
         const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
         if (
           norm.endsWith('src/app/WorkspaceShellHost.svelte') ||
-          norm.endsWith('src/app/BoardPage.svelte')
+          norm.endsWith('src/app/BoardPage.svelte') ||
+          norm.endsWith('src/app/OperatorAdminHost.svelte') ||
+          norm.endsWith('src/lib/features/operator-admin/OperatorAdminPage.svelte') ||
+          norm.endsWith('src/lib/features/operator-admin/operator-export.ts') ||
+          norm.endsWith('src/lib/state/operator-admin.svelte.ts') ||
+          norm.endsWith('src/lib/api/operator.ts')
         ) {
           problems.push(
             `pre-auth chunk "${entryStem}" statically bundles "${norm}" via "${reached.fileName}"`,

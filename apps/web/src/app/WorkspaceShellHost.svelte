@@ -14,15 +14,20 @@
   import FileViewerHost from '$lib/components/file-viewer/FileViewerHost.svelte';
   import { viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
   import { daysLeft } from '$lib/features/account/account-deletion.ts';
+  import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
   import NextCardToast from '$lib/features/card/NextCardToast.svelte';
   import AppShell, { type PaneTools } from '$lib/features/shell/AppShell.svelte';
+  import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
+  import { reconsentStatusOf, type LegalPolicy } from '$lib/logic/legal-links.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
   import {
     isOwnSpace,
     passwordChanged,
+    recordReconsent,
     startOrganization,
     type Account,
     type LinkedIdentity,
+    type PersonalPrivacy,
     type Workspace,
     type WorkspaceInfo,
   } from '$lib/state/index.ts';
@@ -56,6 +61,7 @@
     onProvider: (orgId: string, linkPassword?: string) => Promise<void>;
     onSignOut: () => void;
     onLeaveAccount: () => void;
+    policyRevision?: number;
   }
 
   let {
@@ -76,16 +82,54 @@
     onProvider,
     onSignOut,
     onLeaveAccount,
+    policyRevision = 0,
   }: Props = $props();
 
+  const privacy = $derived(account ?? workspace.backend.privacy);
+  const isOperatorAdmin = $derived(workspace.me?.isAdmin === true);
+  let legalPolicy = $state.raw<LegalPolicy | undefined>(undefined);
+  let policyGen = 0;
+
+  async function refreshLegalPolicy(
+    source: PersonalPrivacy | undefined,
+    meId: string | undefined,
+  ): Promise<void> {
+    const gen = ++policyGen;
+    if (!source || !meId) {
+      legalPolicy = undefined;
+      return;
+    }
+    try {
+      const loaded = await source.legalPolicy();
+      if (gen === policyGen) legalPolicy = loaded;
+    } catch {
+      if (gen === policyGen) legalPolicy = undefined;
+    }
+  }
+
+  $effect(() => {
+    const source = privacy;
+    const meId = workspace.me?.id;
+    if (policyRevision < 0) return;
+    void refreshLegalPolicy(source, meId);
+    return () => {
+      policyGen += 1;
+    };
+  });
+
+  const reconsentStatus = $derived(reconsentStatusOf(legalPolicy, workspace.me));
+
   $effect.pre(() => {
-    if (settingsOpen && account) accountSettingsChunk.ensure();
+    if (settingsOpen && privacy) accountSettingsChunk.ensure();
   });
 
   // Drops any open or in-flight file viewer/editor when the workspace locks or leaves its container.
   const activeContainerId = $derived(shownContainerId(router.route));
   const viewingScope = $derived(
-    workspace.entered === 'ready' && workspace.info && activeContainerId
+    !workspace.me?.processingSuspendedAt &&
+      workspace.entered === 'ready' &&
+      workspace.info &&
+      activeContainerId
       ? `${workspace.info.id}/${activeContainerId}`
       : undefined,
   );
@@ -130,17 +174,34 @@
   const openTodayHub = (): void => {
     router.go({ todayHub: true });
   };
+  const openOperatorAdmin = (): void => {
+    router.go({ operatorAdmin: true });
+  };
+
+  async function agreeToPolicies(): Promise<void> {
+    if (!privacy || !legalPolicy) return;
+    const activePrivacy = privacy;
+    await recordReconsent(
+      workspace,
+      (request) => signedIn(() => activePrivacy.reconsent(request)),
+      {
+        acceptedTerms: Boolean(legalPolicy.terms || legalPolicy.termsVersion !== ''),
+        acceptedPrivacy: Boolean(legalPolicy.privacy || legalPolicy.privacyVersion !== ''),
+        confirmedAge: true,
+      },
+    );
+  }
   let shortcutsOpen = $state(false);
 </script>
 
 {#snippet accountSettings()}
-  {#if account}
-    {@const currentAccount = account}
+  {#if privacy}
     <LazyView chunk={accountSettingsChunk}>
       {#snippet children(AccountSettings)}
         <AccountSettings
           {workspace}
-          account={currentAccount}
+          {account}
+          {privacy}
           {router}
           {signedIn}
           onLink={(orgId: string, password: string) => signedIn(() => onProvider(orgId, password))}
@@ -157,10 +218,24 @@
   {/if}
 {/snippet}
 
+{#snippet policyBanner()}
+  {#if legalPolicy && privacy && reconsentStatus.required}
+    <ReconsentBanner
+      policy={legalPolicy}
+      status={reconsentStatus}
+      onAgree={agreeToPolicies}
+      inert={paneCovered()}
+    />
+  {/if}
+{/snippet}
+
 <AppShell
   {workspace}
   {initialSearch}
   orgHref={administered.orgId ? router.href({ orgId: administered.orgId }) : undefined}
+  adminHref={isOperatorAdmin ? router.href({ operatorAdmin: true }) : undefined}
+  onOpenOperatorAdmin={isOperatorAdmin ? openOperatorAdmin : undefined}
+  banner={reconsentStatus.required ? policyBanner : undefined}
   onSwitchWorkspace={(workspaceId: string) => {
     router.go({ workspaceId });
   }}
@@ -198,7 +273,7 @@
           await passwordChanged(workspace, newPassword);
         })
     : undefined}
-  accountSettings={account ? accountSettings : undefined}
+  accountSettings={privacy ? accountSettings : undefined}
   bind:settingsOpen
   bind:shortcutsOpen
 >
@@ -220,6 +295,9 @@
       {router}
       {refused}
       onAddBoard={addBoard}
+      onOpenSettings={() => {
+        settingsOpen = true;
+      }}
       onGoOn={() => {
         onClearRefusal();
         router.go({}, { replace: true });
