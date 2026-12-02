@@ -251,6 +251,9 @@
     data-testid="board-page"
     style:--fab-room={board.canEdit && !pane.row ? '5rem' : undefined}
   >
+    <div data-print-document-title data-testid="print-document-title" class="hidden">
+      {shownBoard.board?.title || m['Sidebar.untitled-board']()} · {shownView.title}
+    </div>
     {#if board.joinable && !board.joinsOnWrite}
       <WikiJoin
         kind="board"

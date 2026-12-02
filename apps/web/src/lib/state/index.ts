@@ -156,7 +156,13 @@ export type {
   WikiPage,
   WikiPageDetail,
 } from './wiki-types.ts';
-export { CourseStore, type CourseLooks, type CourseStoreTab } from './course.svelte.ts';
+export {
+  CourseStore,
+  type CourseLooks,
+  type CourseStoreTab,
+  type ReviewOffer,
+  type UnitCompletePlace,
+} from './course.svelte.ts';
 export { CourseMeetingsState, type CourseEventWriteResult } from './course-meetings.svelte.ts';
 export { CourseScheduleState, type ScheduleWriteResult } from './course-schedule.svelte.ts';
 export { DeviceToday } from './device-today.svelte.ts';
