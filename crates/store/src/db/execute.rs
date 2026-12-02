@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use futures_util::TryStreamExt as _;
 use sqlx::AssertSqlSafe;
 use sqlx::sqlite::SqliteConnection;
 
@@ -71,6 +72,46 @@ impl Scope<'_> {
                     .fetch_all(&mut **conn)
                     .await?;
                 Ok(rows.into_iter().map(Row::Postgres).collect())
+            }
+        }
+    }
+
+    /// Runs a plain `SELECT` and streams each row to `on_row` without materializing the
+    /// full result set in memory.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::TimeOutOfRange`] if a bound time is out of range,
+    /// [`StoreError::Database`] if the query fails, or any error returned by `on_row`.
+    pub(crate) async fn fetch_each(
+        &mut self,
+        sql: Sql,
+        mut on_row: impl FnMut(Row) -> Result<(), StoreError>,
+    ) -> Result<(), StoreError> {
+        debug_assert!(is_plain_select(&sql.text), "{}", sql.text);
+        if let Some(millis) = sql.invalid_time {
+            return Err(StoreError::TimeOutOfRange(millis));
+        }
+        locks::check_clause(&sql);
+        let text = AssertSqlSafe(sql.text);
+        match &mut self.conn {
+            ConnRef::Sqlite(conn) => {
+                let mut stream =
+                    bind_params!(sqlx::query(text), sql.params, sqlite_id, sqlite_time)
+                        .fetch(&mut **conn);
+                while let Some(row) = stream.try_next().await? {
+                    on_row(Row::Sqlite(row))?;
+                }
+                Ok(())
+            }
+            ConnRef::Postgres(conn) => {
+                let mut stream =
+                    bind_params!(sqlx::query(text), sql.params, postgres_id, postgres_time)
+                        .fetch(&mut **conn);
+                while let Some(row) = stream.try_next().await? {
+                    on_row(Row::Postgres(row))?;
+                }
+                Ok(())
             }
         }
     }

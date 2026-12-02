@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use fvoci_model::{BlockType, ContainerKind, SearchKind};
 
 use crate::Store;
-use crate::db::{FromRow, Id, Row, Scope, Sql};
+use crate::db::{Dialect, FromRow, Id, Row, Scope, Sql};
 use crate::error::StoreError;
 
 /// Bounded parameters however many identifiers are asked for.
@@ -171,9 +171,9 @@ impl Store {
     }
 }
 
-/// Batch-loads active (`in_block = true`) attachments for `documents` (both direct body
-/// file references and live child `attachment` blocks) and appends `[filename]` + extracted
-/// text to each document while recording exact byte spans in `SearchDocument::attachments`.
+/// Streams active (`in_block = true`) attachments for `documents` (both direct body file
+/// references and live child `attachment` blocks) and incrementally appends `[filename]` +
+/// bounded extracted text per parent without materializing unbounded attachment text in RAM.
 async fn attach_files(
     scope: &mut Scope<'_>,
     documents: &mut [SearchDocument],
@@ -181,92 +181,145 @@ async fn attach_files(
     if documents.is_empty() {
         return Ok(());
     }
-    let mut by_parent: HashMap<String, Vec<(String, String)>> = HashMap::new();
-    for chunk in documents.chunks(BATCH) {
-        let mut sql = scope.sql(
-            "SELECT r.block_id, f.id, f.original_name, f.search_text, f.created_at \
-             FROM file_refs AS r \
-             JOIN blocks AS b ON b.id = r.block_id AND b.container_id = r.container_id",
-        );
-        sql.push(&scope.same_organization(&[("b", "r")]))
-            .push(" JOIN files AS f ON f.container_id = r.container_id AND f.name = r.name")
-            .push(&scope.same_organization(&[("f", "r")]))
-            .push_bind(" WHERE r.in_block = ", true)
-            .push(" AND r.block_id IN (")
-            .bind_list(chunk.iter().map(|doc| Id(&doc.id)))
-            .push(
-                ") UNION \
-                 SELECT att.parent_id, f.id, f.original_name, f.search_text, f.created_at \
-                 FROM blocks AS att \
-                 JOIN blocks AS p ON p.id = att.parent_id AND p.container_id = att.container_id",
-            )
-            .push(&scope.same_organization(&[("p", "att")]))
-            .push(
-                " JOIN file_refs AS r ON r.block_id = att.id AND r.container_id = att.container_id",
-            )
-            .push(&scope.same_organization(&[("r", "att")]))
-            .push(" JOIN files AS f ON f.container_id = r.container_id AND f.name = r.name")
-            .push(&scope.same_organization(&[("f", "r")]))
-            .push_bind(" WHERE att.type = ", BlockType::Attachment.as_str())
-            .push_bind(" AND r.in_block = ", true)
-            .push(" AND att.parent_id IN (")
-            .bind_list(chunk.iter().map(|doc| Id(&doc.id)))
-            .push(") ORDER BY 1, 5, 2");
-        for row in scope.fetch_all(sql).await? {
-            let parent_id = row.id(0)?;
-            let original_name = row.text(2)?;
-            let search_text = row.text(3)?;
-            by_parent
-                .entry(parent_id)
-                .or_default()
-                .push((original_name, search_text));
-        }
-    }
-    for doc in documents {
-        if let Some(files) = by_parent.remove(&doc.id) {
-            append_attachments(doc, &files);
-        }
+    for chunk in documents.chunks_mut(BATCH) {
+        let index_by_id: HashMap<String, usize> = chunk
+            .iter()
+            .enumerate()
+            .map(|(idx, doc)| (doc.id.clone(), idx))
+            .collect();
+        let mut remaining = vec![MAX_DOC_ATTACHMENT_TEXT_BYTES; chunk.len()];
+        let sql = build_attachments_sql(scope, chunk);
+        scope
+            .fetch_each(sql, |row| {
+                let parent_id = row.id(0)?;
+                let Some(&doc_idx) = index_by_id.get(&parent_id) else {
+                    return Ok(());
+                };
+                let original_name = row.text(2)?;
+                let remaining_budget = &mut remaining[doc_idx];
+                if *remaining_budget > 0 {
+                    let search_text = row.text(3)?;
+                    append_one_attachment(
+                        &mut chunk[doc_idx],
+                        remaining_budget,
+                        &original_name,
+                        &search_text,
+                    );
+                } else {
+                    append_one_attachment(
+                        &mut chunk[doc_idx],
+                        remaining_budget,
+                        &original_name,
+                        "",
+                    );
+                }
+                Ok(())
+            })
+            .await?;
     }
     Ok(())
 }
 
-fn append_attachments(doc: &mut SearchDocument, files: &[(String, String)]) {
-    let mut remaining_text = MAX_DOC_ATTACHMENT_TEXT_BYTES;
-    for (raw_name, raw_text) in files {
-        let name = sanitize_attachment_name(raw_name);
-        let trimmed = raw_text.trim();
-        let excerpt = truncate_utf8(trimmed, remaining_text).trim_end();
-        if name.is_empty() && excerpt.is_empty() {
-            continue;
-        }
-        if !doc.text.is_empty() {
-            doc.text.push_str("\n\n");
-        }
-        let start = doc.text.len();
-        if !name.is_empty() {
-            doc.text.push('[');
-            doc.text.push_str(&name);
-            doc.text.push(']');
-        }
-        let content_start = if excerpt.is_empty() {
-            doc.text.len()
-        } else {
-            if !name.is_empty() {
-                doc.text.push(' ');
-            }
-            let at = doc.text.len();
-            doc.text.push_str(excerpt);
-            remaining_text = remaining_text.saturating_sub(excerpt.len());
-            at
-        };
-        let end = doc.text.len();
-        doc.attachments.push(SearchAttachmentRange {
-            name,
-            start,
-            content_start,
-            end,
-        });
+/// Builds a bounded query that deduplicates active attachment links before joining `files`
+/// and suppresses `search_text` payloads in SQL once a parent's cumulative budget is spent.
+fn build_attachments_sql(scope: &Scope<'_>, chunk: &[SearchDocument]) -> Sql {
+    let dialect = scope.dialect();
+    let budget_i64 = i64::try_from(MAX_DOC_ATTACHMENT_TEXT_BYTES).unwrap_or(i64::MAX);
+    let (org_col, trim_expr, byte_len_expr, take_expr, take_tail) = match dialect {
+        Dialect::Sqlite => (
+            "",
+            "trim(f.search_text, char(9, 10, 13, 32))",
+            "length(CAST(trim(f.search_text, char(9, 10, 13, 32)) AS BLOB))",
+            "substr(trimmed_text, 1, ",
+            " - prior_bytes) ELSE '' END",
+        ),
+        Dialect::Postgres => (
+            ", r.org_id",
+            "btrim(f.search_text, E' \t\r\n')",
+            "octet_length(btrim(f.search_text, E' \t\r\n'))",
+            "substr(trimmed_text, 1, CAST(",
+            " - prior_bytes AS INTEGER)) ELSE '' END",
+        ),
+    };
+    let mut sql = scope.sql(["SELECT parent_id, id, original_name, CASE WHEN prior_bytes < "]);
+    sql.bind(budget_i64)
+        .push([" THEN ", take_expr])
+        .bind(budget_i64)
+        .push([
+            take_tail,
+            ", created_at FROM (SELECT a.parent_id, f.id, f.original_name, ",
+            trim_expr,
+            " AS trimmed_text, f.created_at, COALESCE(SUM(",
+            byte_len_expr,
+            ") OVER (PARTITION BY a.parent_id ORDER BY f.created_at, f.id \
+             ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prior_bytes \
+             FROM (SELECT r.block_id AS parent_id, r.container_id, r.name",
+            org_col,
+            " FROM file_refs AS r \
+             JOIN blocks AS b ON b.id = r.block_id AND b.container_id = r.container_id",
+        ])
+        .push(&scope.same_organization(&[("b", "r")]))
+        .push_bind(" WHERE r.in_block = ", true)
+        .push(" AND r.block_id IN (")
+        .bind_list(chunk.iter().map(|doc| Id(&doc.id)))
+        .push([
+            ") UNION SELECT att.parent_id AS parent_id, r.container_id, r.name",
+            org_col,
+            " FROM blocks AS att \
+             JOIN blocks AS p ON p.id = att.parent_id AND p.container_id = att.container_id",
+        ])
+        .push(&scope.same_organization(&[("p", "att")]))
+        .push(" JOIN file_refs AS r ON r.block_id = att.id AND r.container_id = att.container_id")
+        .push(&scope.same_organization(&[("r", "att")]))
+        .push_bind(" WHERE att.type = ", BlockType::Attachment.as_str())
+        .push_bind(" AND r.in_block = ", true)
+        .push(" AND att.parent_id IN (")
+        .bind_list(chunk.iter().map(|doc| Id(&doc.id)))
+        .push(")) AS a JOIN files AS f ON f.container_id = a.container_id AND f.name = a.name")
+        .push(&scope.same_organization(&[("f", "a")]))
+        .push(") AS ranked ORDER BY parent_id, created_at, id");
+    sql
+}
+
+fn append_one_attachment(
+    doc: &mut SearchDocument,
+    remaining_text: &mut usize,
+    raw_name: &str,
+    raw_text: &str,
+) {
+    let name = sanitize_attachment_name(raw_name);
+    let trimmed = raw_text.trim();
+    let excerpt = truncate_utf8(trimmed, *remaining_text).trim_end();
+    if name.is_empty() && excerpt.is_empty() {
+        return;
     }
+    if !doc.text.is_empty() {
+        doc.text.push_str("\n\n");
+    }
+    let start = doc.text.len();
+    if !name.is_empty() {
+        doc.text.push('[');
+        doc.text.push_str(&name);
+        doc.text.push(']');
+    }
+    let content_start = if excerpt.is_empty() {
+        doc.text.len()
+    } else {
+        if !name.is_empty() {
+            doc.text.push(' ');
+        }
+        let at = doc.text.len();
+        doc.text.push_str(excerpt);
+        *remaining_text = remaining_text.saturating_sub(excerpt.len());
+        at
+    };
+    let end = doc.text.len();
+    doc.attachments.push(SearchAttachmentRange {
+        name,
+        start,
+        content_start,
+        end,
+    });
 }
 
 /// Strips NUL and control characters from an attachment filename and bounds its UTF-8

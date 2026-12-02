@@ -9,17 +9,18 @@ use fvoci_model::{
 };
 use fvoci_server::config::search::SearchSettings;
 use fvoci_server::file_text::fixtures::{
-    DocPiece, DocProtection, DocTable, build_doc, build_docx, build_hwp, build_simple_hwp,
-    build_simple_hwpx, hwp_para_text,
+    DocPiece, DocProtection, DocTable, build_doc, build_docx, build_hwp, build_simple_docx,
+    build_simple_hwp, build_simple_hwpx, build_zip, hwp_para_text,
 };
 use fvoci_server::search::tend;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::boards::new_board;
+use crate::boards::{duplicate_board, new_board};
 use crate::card_attachments::attachments_of;
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::content_search::{search, started as started_opensearch};
+use crate::export::{import, put_part};
 use crate::fake_meilisearch::FakeMeilisearch;
 use crate::fake_search::FakeSearch;
 use crate::files::{upload, upload_in, uploaded_id};
@@ -604,4 +605,172 @@ async fn opensearch_and_meilisearch_index_attachments_revisions_and_deep_snippet
     tend(&meili_server.app).await;
     verify_engine_attachment_lifecycle(&meili_server, "Meilisearch").await;
     meili_server.teardown().await;
+}
+
+/// Uploads `bytes` under `name` and posts `POST /w/{workspace_id}/archive/import` with `format`.
+async fn import_with_format(
+    client: &Client,
+    workspace_id: &str,
+    name: &str,
+    bytes: &[u8],
+    format: &str,
+) {
+    let opened = client
+        .post(
+            &format!("/w/{workspace_id}/archive/uploads"),
+            &json!({"name": name, "size": bytes.len()}),
+        )
+        .await;
+    opened.check_created();
+    let upload_id = opened.value()["uploadId"]
+        .as_str()
+        .expect("uploadId")
+        .to_owned();
+    let part_size = opened.value()["partSize"]
+        .as_u64()
+        .and_then(|s| usize::try_from(s).ok())
+        .expect("partSize");
+    for (idx, part) in bytes.chunks(part_size).enumerate() {
+        put_part(client, workspace_id, &upload_id, idx + 1, part)
+            .await
+            .check_status(StatusCode::NO_CONTENT);
+    }
+    client
+        .post(
+            &format!("/w/{workspace_id}/archive/import"),
+            &json!({"uploadId": upload_id, "format": format}),
+        )
+        .await
+        .check_ok();
+}
+
+async fn verify_notion_docx_import(client: &Client) {
+    let docx_bytes = build_simple_docx(&["노션스테이징첨부키워드 본문"]);
+    let notion_zip = build_zip(&[
+        (
+            "Export/Guide 0123456789abcdef0123456789abcdef.md",
+            b"# Guide\n\nSee [Spec](Guide%200123456789abcdef0123456789abcdef/spec.docx).\n",
+        ),
+        (
+            "Export/Guide 0123456789abcdef0123456789abcdef/spec.docx",
+            docx_bytes.as_slice(),
+        ),
+    ]);
+    import_with_format(
+        client,
+        TEST_WORKSPACE_ID,
+        "notion.zip",
+        &notion_zip,
+        "notion",
+    )
+    .await;
+    let notion_hits = hits(client, TEST_WS, "노션스테이징첨부키워드").await;
+    assert_eq!(
+        notion_hits.len(),
+        1,
+        "imported Notion wiki page with .docx attachment must be searchable"
+    );
+    assert_eq!(
+        notion_hits[0].kind,
+        SearchKind::Page,
+        "imported Notion page has SearchKind::Page"
+    );
+    assert!(
+        joined_snippet(&notion_hits[0]).starts_with("[spec.docx] "),
+        "imported Notion snippet carries filename: {:?}",
+        joined_snippet(&notion_hits[0])
+    );
+}
+
+/// Native `.fvoci` export/import round-trip, staged external (Notion ZIP) import, and
+/// board duplication all extract or preserve `files.search_text` so imported and copied
+/// `.hwpx`/`.docx` attachments are content-searchable identically to direct uploads.
+#[tokio::test]
+async fn imported_native_and_notion_archives_and_board_copies_are_attachment_searchable() {
+    let th = Setup::native()
+        .search(SearchSettings {
+            search_requests_per_second: 0,
+            ..SearchSettings::default()
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+
+    let board: Container = th
+        .client
+        .create_board(&new_board(
+            TEST_WORKSPACE_ID,
+            ContainerVisibility::Open,
+            "RoundTrip Board",
+        ))
+        .await
+        .created_json();
+    let hwpx_bytes = build_simple_hwpx(&["네이티브이관첨부키워드 본문"]);
+    let file_id = upload_ok(&th.client, &board.id, "이관계약서.hwpx", &hwpx_bytes).await;
+    let original_card: Card = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "이관 카드", "body": body_with_files("개요", &[&file_id])}),
+        )
+        .await
+        .created_json();
+
+    duplicate_board(
+        &th.client,
+        &board.id,
+        &format!("?asTemplate=false&toWorkspace={TEST_WORKSPACE_ID}"),
+    )
+    .await
+    .check_created();
+    assert_eq!(
+        hits(&th.client, TEST_WS, "네이티브이관첨부키워드")
+            .await
+            .len(),
+        2,
+        "both original and duplicated board cards are attachment-searchable"
+    );
+
+    let exported = th
+        .client
+        .get(&format!("{TEST_WS}/containers/{}/archive/export", board.id))
+        .await;
+    exported.check_ok();
+    let archive_bytes = exported.body;
+
+    let existing_boards: Vec<Container> =
+        th.client.get(&format!("{TEST_WS}/boards")).await.ok_json();
+    for b in existing_boards {
+        th.client
+            .delete(&format!("{TEST_WS}/containers/{}", b.id))
+            .await
+            .check_status(StatusCode::NO_CONTENT);
+    }
+    assert_eq!(
+        hits(&th.client, TEST_WS, "네이티브이관첨부키워드").await,
+        EMPTY_HITS
+    );
+
+    import(&th.client, TEST_WORKSPACE_ID, &archive_bytes)
+        .await
+        .check_ok();
+    let native_hits = hits(&th.client, TEST_WS, "네이티브이관첨부키워드").await;
+    assert_eq!(
+        native_hits.len(),
+        1,
+        "imported native card must be searchable"
+    );
+    assert_ne!(
+        native_hits[0].id, original_card.id,
+        "matched card is the newly imported copy"
+    );
+    assert!(
+        joined_snippet(&native_hits[0]).starts_with("[이관계약서.hwpx] "),
+        "imported native snippet carries filename: {:?}",
+        joined_snippet(&native_hits[0])
+    );
+
+    verify_notion_docx_import(&th.client).await;
+    th.teardown().await;
 }

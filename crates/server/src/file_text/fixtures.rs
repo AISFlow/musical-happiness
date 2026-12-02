@@ -14,6 +14,7 @@ use zip::write::SimpleFileOptions;
 use super::cfb::CFB_SIGNATURE;
 
 const SECTOR_SIZE: usize = 512;
+const ENTRIES_PER_FAT_SECTOR: usize = SECTOR_SIZE / 4;
 const MINI_SECTOR_SIZE: usize = 64;
 const MINI_CUTOFF: usize = 4_096;
 const END_OF_CHAIN: u32 = 0xFFFF_FFFE;
@@ -480,7 +481,13 @@ impl CfbBuilder {
         }
         let dir_start = self.alloc_regular(&dir_bytes);
 
-        let fat_sectors_needed = ((self.fat.len() + 1).div_ceil(SECTOR_SIZE / 4)).max(1);
+        // Each 512-byte FAT sector holds 128 entries, one of which describes the FAT sector
+        // itself (`FAT_SECT`), leaving 127 usable entries per FAT sector for non-FAT sectors.
+        let fat_sectors_needed = self.fat.len().div_ceil(ENTRIES_PER_FAT_SECTOR - 1).max(1);
+        assert!(
+            fat_sectors_needed <= 109,
+            "synthetic CFB v3 builder supports up to 109 header-DIFAT FAT sectors"
+        );
         let first_fat_sector = u32::try_from(self.sectors.len()).expect("fat sector fits");
         for _ in 0..fat_sectors_needed {
             self.fat.push(FAT_SECT);

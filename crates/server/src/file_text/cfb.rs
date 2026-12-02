@@ -9,8 +9,10 @@ use std::collections::HashSet;
 /// OLE2 Compound File magic header bytes.
 pub(crate) const CFB_SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
-/// Maximum sectors followed in any single FAT/DIFAT/MiniFAT chain.
-pub(crate) const MAX_CFB_SECTORS: usize = 4_096;
+/// Maximum sectors followed in metadata chains (FAT/DIFAT/MiniFAT/directory).
+pub(crate) const MAX_CFB_META_SECTORS: usize = 4_096;
+/// Maximum sectors followed in a single data-stream chain (65,536 × 512 B = 32 MiB).
+pub(crate) const MAX_CFB_DATA_SECTORS: usize = 65_536;
 /// Maximum directory entries parsed from a compound file.
 pub(crate) const MAX_CFB_ENTRIES: usize = 4_096;
 
@@ -54,6 +56,7 @@ pub(crate) struct Cfb<'a> {
     sector_size: usize,
     fat: Vec<u32>,
     mini_fat: Vec<u32>,
+    root_sectors: Vec<u32>,
     entries: Vec<DirectoryEntry>,
 }
 
@@ -83,7 +86,7 @@ impl<'a> Cfb<'a> {
         fat.truncate(total_sectors);
 
         let first_dir = read_u32_le(bytes, 48)?;
-        let dir_sectors = follow_chain(&fat, first_dir, MAX_CFB_SECTORS)?;
+        let dir_sectors = follow_chain(&fat, first_dir, MAX_CFB_META_SECTORS)?;
         let entries_per_sector = sector_size / ENTRY_SIZE;
         if dir_sectors.len().saturating_mul(entries_per_sector) > MAX_CFB_ENTRIES {
             return None;
@@ -95,12 +98,32 @@ impl<'a> Cfb<'a> {
         }
 
         let first_mini_fat = read_u32_le(bytes, 60)?;
-        let num_mini_fat = read_u32_le(bytes, 64)?;
-        let mini_fat = if first_mini_fat == END_OF_CHAIN || num_mini_fat == 0 {
+        let num_mini_fat = usize::try_from(read_u32_le(bytes, 64)?).ok()?;
+        let mini_fat = if num_mini_fat == 0 {
             Vec::new()
         } else {
-            let mini_sectors = follow_chain(&fat, first_mini_fat, MAX_CFB_SECTORS)?;
+            if num_mini_fat > MAX_CFB_META_SECTORS {
+                return None;
+            }
+            let mini_sectors = follow_chain(&fat, first_mini_fat, MAX_CFB_META_SECTORS)?;
+            if mini_sectors.len() != num_mini_fat {
+                return None;
+            }
             read_u32_table(bytes, &mini_sectors, sector_size)?
+        };
+        let root_sectors = if mini_fat.is_empty() {
+            Vec::new()
+        } else {
+            let root = entries.first()?;
+            if root.size == 0 || root.start_sector == END_OF_CHAIN {
+                Vec::new()
+            } else {
+                follow_chain(
+                    &fat,
+                    root.start_sector,
+                    MAX_CFB_DATA_SECTORS.min(total_sectors),
+                )?
+            }
         };
 
         Some(Self {
@@ -108,6 +131,7 @@ impl<'a> Cfb<'a> {
             sector_size,
             fat,
             mini_fat,
+            root_sectors,
             entries,
         })
     }
@@ -188,7 +212,12 @@ impl<'a> Cfb<'a> {
         let data = if entry.size < MINI_STREAM_CUTOFF {
             self.read_mini_stream(entry.start_sector, want)?
         } else {
-            let sectors = follow_chain(&self.fat, entry.start_sector, MAX_CFB_SECTORS)?;
+            let sector_size_u64 = u64::try_from(self.sector_size).ok()?;
+            let max_data_sectors = usize::try_from((*budget).div_ceil(sector_size_u64))
+                .unwrap_or(MAX_CFB_DATA_SECTORS)
+                .min(MAX_CFB_DATA_SECTORS);
+            let needed_sectors = want.div_ceil(self.sector_size).min(max_data_sectors);
+            let sectors = follow_chain_prefix(&self.fat, entry.start_sector, needed_sectors)?;
             if sectors.len().saturating_mul(self.sector_size) < want {
                 return None;
             }
@@ -200,11 +229,10 @@ impl<'a> Cfb<'a> {
 
     fn read_mini_stream(&self, start_mini_sector: u32, want: usize) -> Option<Vec<u8>> {
         let root = self.entries.first()?;
-        let mini_sectors = follow_chain(&self.mini_fat, start_mini_sector, MAX_CFB_SECTORS)?;
+        let mini_sectors = follow_chain(&self.mini_fat, start_mini_sector, MAX_CFB_META_SECTORS)?;
         if mini_sectors.len().saturating_mul(MINI_SECTOR_SIZE) < want {
             return None;
         }
-        let root_sectors = follow_chain(&self.fat, root.start_sector, MAX_CFB_SECTORS)?;
         let root_size = usize::try_from(root.size).ok()?;
         let mut out = Vec::with_capacity(want);
         for &mini_sector in &mini_sectors {
@@ -221,7 +249,7 @@ impl<'a> Cfb<'a> {
             }
             let fat_idx = mini_offset / self.sector_size;
             let in_sector = mini_offset % self.sector_size;
-            let file_sector = *root_sectors.get(fat_idx)?;
+            let file_sector = *self.root_sectors.get(fat_idx)?;
             let sector_start = sector_byte_offset(file_sector, self.sector_size)?;
             let slice_start = sector_start.checked_add(in_sector)?;
             let slice_end = slice_start.checked_add(take)?;
@@ -238,7 +266,7 @@ fn read_fat_sector_list(
     total_sectors: usize,
 ) -> Option<Vec<u32>> {
     let fat_count = usize::try_from(read_u32_le(bytes, 44)?).ok()?;
-    if fat_count > MAX_CFB_SECTORS || fat_count > total_sectors {
+    if fat_count > MAX_CFB_META_SECTORS || fat_count > total_sectors {
         return None;
     }
     let mut fat_sectors = Vec::with_capacity(fat_count);
@@ -254,7 +282,7 @@ fn read_fat_sector_list(
     let mut seen_difat = HashSet::new();
     while fat_sectors.len() < fat_count {
         if difat_next > MAX_REG_SECT
-            || seen_difat.len() >= MAX_CFB_SECTORS
+            || seen_difat.len() >= MAX_CFB_META_SECTORS
             || !seen_difat.insert(difat_next)
         {
             return None;
@@ -283,6 +311,24 @@ fn follow_chain(table: &[u32], start: u32, max_sectors: usize) -> Option<Vec<u32
     let mut current = start;
     while current != END_OF_CHAIN {
         if current > MAX_REG_SECT || sectors.len() >= max_sectors || !visited.insert(current) {
+            return None;
+        }
+        let idx = usize::try_from(current).ok()?;
+        let next = *table.get(idx)?;
+        sectors.push(current);
+        current = next;
+    }
+    Some(sectors)
+}
+
+/// Follows up to `needed_sectors` of a data-stream FAT chain, rejecting cycles and
+/// invalid sector pointers while allowing budget-capped prefix reads.
+fn follow_chain_prefix(table: &[u32], start: u32, needed_sectors: usize) -> Option<Vec<u32>> {
+    let mut sectors = Vec::with_capacity(needed_sectors.min(4_096));
+    let mut visited = HashSet::new();
+    let mut current = start;
+    while current != END_OF_CHAIN && sectors.len() < needed_sectors {
+        if current > MAX_REG_SECT || !visited.insert(current) {
             return None;
         }
         let idx = usize::try_from(current).ok()?;

@@ -103,7 +103,10 @@ fn decorate_located_attachment(
     core_len: usize,
     query_text: &str,
 ) -> Vec<SnippetPart> {
-    if found_at < att.start || (found_at == att.start && found_at + core_len > att.end) {
+    let starts_before = found_at < att.start;
+    let starts_in_header = found_at > att.start && found_at < att.content_start;
+    let crosses_end = found_at.saturating_add(core_len) > att.end;
+    if starts_before || starts_in_header || crosses_end {
         let terms = matched_or_query_terms(&parts, query_text);
         if let Some(segment) = document.text.get(att.start..att.end) {
             let first = first_match(&segment.to_ascii_lowercase(), &terms).unwrap_or(0..0);
@@ -611,5 +614,138 @@ mod tests {
         ];
         let decorated = decorate_engine_snippet(&doc, body_parts.clone(), "환불");
         assert_eq!(decorated, body_parts);
+    }
+
+    fn doc_with_attachments(body: &str, items: &[(&str, &str)]) -> SearchDocument {
+        let mut text = body.to_owned();
+        let body_end = text.len();
+        let mut attachments = Vec::with_capacity(items.len());
+        for &(name, extracted) in items {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            let start = text.len();
+            text.push('[');
+            text.push_str(name);
+            text.push(']');
+            let content_start = if extracted.is_empty() {
+                text.len()
+            } else {
+                text.push(' ');
+                let at = text.len();
+                text.push_str(extracted);
+                at
+            };
+            let end = text.len();
+            attachments.push(SearchAttachmentRange {
+                name: name.to_owned(),
+                start,
+                content_start,
+                end,
+            });
+        }
+        SearchDocument {
+            id: "c1".to_owned(),
+            org_id: "o1".to_owned(),
+            workspace_id: "w1".to_owned(),
+            container_id: "b1".to_owned(),
+            container_kind: fvoci_model::ContainerKind::Board,
+            container_title: "Board".to_owned(),
+            kind: fvoci_model::SearchKind::Card,
+            title: "카드".to_owned(),
+            text,
+            body_end,
+            attachments,
+            number: Some(1),
+        }
+    }
+
+    #[test]
+    fn engine_snippet_crossing_into_next_attachment_is_clamped_to_matched_attachment() {
+        let doc = doc_with_attachments(
+            "카드 본문",
+            &[
+                ("첫째.hwpx", "앞부분 내용 특약조항 끝"),
+                ("둘째.hwp", "다른파일비밀내용"),
+            ],
+        );
+        // Engine excerpt starts inside attachment A's content and spills past att.end into B.
+        let spilled = vec![
+            SnippetPart {
+                text: "내용 ".to_owned(),
+                matched: false,
+            },
+            SnippetPart {
+                text: "특약조항".to_owned(),
+                matched: true,
+            },
+            SnippetPart {
+                text: " 끝\n\n[둘째.hwp] 다른파일비밀내용".to_owned(),
+                matched: false,
+            },
+        ];
+        let decorated = decorate_engine_snippet(&doc, spilled, "특약조항");
+        let joined: String = decorated.iter().map(|p| p.text.as_str()).collect();
+        assert!(
+            joined.starts_with("[첫째.hwpx] "),
+            "must display under matched attachment A: {joined:?}"
+        );
+        assert!(
+            joined.contains("특약조항"),
+            "must preserve matched text: {joined:?}"
+        );
+        assert!(
+            !joined.contains("둘째.hwp") && !joined.contains("다른파일비밀내용"),
+            "must never leak attachment B text under attachment A: {joined:?}"
+        );
+    }
+
+    #[test]
+    fn engine_snippet_starting_mid_filename_rebuilds_without_duplicating_filename() {
+        let doc = doc_with_attachment("본문", "연간예산안_2026.hwpx", "핵심조항 상세 설명");
+        // Engine excerpt starts mid-filename (`2026.hwpx] 핵심조항`).
+        let mid_name_body_match = vec![
+            SnippetPart {
+                text: "2026.hwpx] ".to_owned(),
+                matched: false,
+            },
+            SnippetPart {
+                text: "핵심조항".to_owned(),
+                matched: true,
+            },
+            SnippetPart {
+                text: " 상세".to_owned(),
+                matched: false,
+            },
+        ];
+        let rebuilt = decorate_engine_snippet(&doc, mid_name_body_match, "핵심조항");
+        let joined: String = rebuilt.iter().map(|p| p.text.as_str()).collect();
+        assert!(
+            joined.starts_with("[연간예산안_2026.hwpx] 핵심조항"),
+            "must rebuild cleanly from attachment boundary: {joined:?}"
+        );
+        assert_eq!(
+            joined.matches("2026.hwpx]").count(),
+            1,
+            "must never partially duplicate filename: {joined:?}"
+        );
+
+        // Filename-only attachment where engine excerpt starts inside the filename itself.
+        let pdf_doc = doc_with_attachment("본문", "연간예산안.pdf", "");
+        let mid_filename_only = vec![
+            SnippetPart {
+                text: "예산안".to_owned(),
+                matched: true,
+            },
+            SnippetPart {
+                text: ".pdf]".to_owned(),
+                matched: false,
+            },
+        ];
+        let rebuilt_pdf = decorate_engine_snippet(&pdf_doc, mid_filename_only, "예산안");
+        assert_eq!(
+            shown(&rebuilt_pdf),
+            [("[연간", false), ("예산안", true), (".pdf]", false)]
+        );
     }
 }

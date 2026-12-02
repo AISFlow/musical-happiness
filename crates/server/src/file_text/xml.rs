@@ -323,7 +323,12 @@ fn read_cdata<R: Read>(
             return false;
         };
         if byte == b']' {
-            brackets += 1;
+            brackets = brackets.saturating_add(1);
+            if mode == TextMode::Emit && brackets >= 1024 {
+                buf.extend(std::iter::repeat_n(b']', brackets - 2));
+                flush_valid_utf8_prefix(&mut buf, out);
+                brackets = 2;
+            }
             continue;
         }
         if byte == b'>' && brackets >= 2 {
@@ -391,13 +396,16 @@ fn skip_declaration<R: Read>(src: &mut ByteSource<'_, R>) -> bool {
     false
 }
 
-/// Decodes an XML entity reference after `&`. Returns `None` if malformed or unrecognized.
+/// Decodes an XML entity reference after `&`. Returns `None` if malformed, unterminated,
+/// or unrecognized.
 fn read_entity<R: Read>(src: &mut ByteSource<'_, R>) -> Option<char> {
     let mut buf = [0_u8; MAX_ENTITY_LEN];
     let mut len = 0;
+    let mut terminated = false;
     while let Some(byte) = src.peek_byte() {
         if byte == b';' {
             let _ = src.next_byte();
+            terminated = true;
             break;
         }
         if byte == b'<' || byte == b'&' || byte.is_ascii_whitespace() || len >= MAX_ENTITY_LEN {
@@ -406,6 +414,9 @@ fn read_entity<R: Read>(src: &mut ByteSource<'_, R>) -> Option<char> {
         buf[len] = byte;
         len += 1;
         let _ = src.next_byte();
+    }
+    if !terminated {
+        return None;
     }
     let entity = std::str::from_utf8(&buf[..len]).ok()?;
     match entity {

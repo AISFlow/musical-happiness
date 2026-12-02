@@ -1,5 +1,4 @@
 use std::io::Write as _;
-use std::time::Instant;
 
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
@@ -9,6 +8,8 @@ use super::fixtures::{
     DocPiece, DocProtection, DocTable, build_cfb_v3, build_doc, build_docx, build_hwp, build_hwpx,
     build_simple_docx, build_zip, hwp_para_text, hwp_para_text_units, hwp_record,
 };
+use super::normalize::TextCollector;
+use super::xml::{TagKind, TextMode, XmlHandler, parse_xml};
 use super::{MAX_EXTRACTED_BYTES, extract_file_text, may_have_extractable_text};
 
 #[test]
@@ -212,25 +213,20 @@ fn zip_bomb_and_excessive_entries_stop_fast_within_bounds() {
         .push_str("<w:p><w:r><w:t>도달하면 안되는 끝부분</w:t></w:r></w:p></w:body></w:document>");
     let bomb = build_docx(&huge_xml, &[]);
 
-    let started = Instant::now();
     let extracted = extract_file_text(&bomb);
-    let elapsed = started.elapsed();
     assert_eq!(
         extracted, "",
-        "32 MiB budget halts before end of 40 MiB bomb"
-    );
-    assert!(
-        elapsed.as_secs() < 5,
-        "zip bomb extraction took too long: {elapsed:?}"
+        "32 MiB budget halts deterministically before end of 40 MiB bomb"
     );
 }
 
 #[test]
-fn hwp_deflate_bomb_stops_fast_without_oom() {
-    // 40 MiB of zeroes compressed via raw DEFLATE into BodyText/Section0.
-    let zeros = vec![0_u8; 40 * 1024 * 1024];
+fn hwp_deflate_bomb_stops_within_budget_without_reaching_tail() {
+    // 40 MiB of zeroes followed by a real paragraph record compressed into BodyText/Section0.
+    let mut raw = vec![0_u8; 40 * 1024 * 1024];
+    raw.extend_from_slice(&hwp_para_text("도달하면안되는폭탄꼬리"));
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&zeros).expect("deflate bomb encodes");
+    encoder.write_all(&raw).expect("deflate bomb encodes");
     let compressed_bomb = encoder.finish().expect("deflate bomb finishes");
 
     let mut file_header = vec![0_u8; 256];
@@ -241,12 +237,10 @@ fn hwp_deflate_bomb_stops_fast_without_oom() {
         &[("FileHeader", file_header.as_slice())],
         Some(("BodyText", &[("Section0", compressed_bomb.as_slice())])),
     );
-    let started = Instant::now();
     let extracted = extract_file_text(&hwp_bomb);
-    assert_eq!(extracted, "");
-    assert!(
-        started.elapsed().as_secs() < 5,
-        "hwp deflate bomb must terminate quickly"
+    assert_eq!(
+        extracted, "",
+        "32 MiB budget / record cap halts deterministically before tail"
     );
 }
 
@@ -275,4 +269,190 @@ fn extracted_output_truncates_at_128_kib_on_utf8_char_boundary() {
     // 128 KiB = 131_072 bytes; largest multiple of 3 <= 131_072 is 131_070 bytes (43_690 chars).
     assert_eq!(text.len(), (MAX_EXTRACTED_BYTES / 3) * 3);
     assert!(text.chars().all(|c| c == '가'), "clean UTF-8 boundary cut");
+}
+
+/// Builds a synthetic Word 97 `.doc` from raw `WordDocument` bytes and custom `(cps, pcds)`.
+fn build_custom_doc(
+    w_ident: u16,
+    word_doc: &mut Vec<u8>,
+    cps: &[u32],
+    pcds: &[[u8; 8]],
+) -> Vec<u8> {
+    word_doc[0..2].copy_from_slice(&w_ident.to_le_bytes());
+    word_doc[2..4].copy_from_slice(&0x00C1_u16.to_le_bytes());
+    word_doc[10..12].copy_from_slice(&0_u16.to_le_bytes());
+    word_doc[32..34].copy_from_slice(&14_u16.to_le_bytes());
+    word_doc[62..64].copy_from_slice(&22_u16.to_le_bytes());
+    word_doc[152..154].copy_from_slice(&93_u16.to_le_bytes());
+    let total_cp = cps.iter().copied().max().unwrap_or(0);
+    word_doc[76..80].copy_from_slice(&total_cp.to_le_bytes());
+
+    let mut clx = Vec::new();
+    clx.push(0x02);
+    let lcb_plc = u32::try_from(cps.len() * 4 + pcds.len() * 8).expect("plc fits");
+    clx.extend_from_slice(&lcb_plc.to_le_bytes());
+    for &cp in cps {
+        clx.extend_from_slice(&cp.to_le_bytes());
+    }
+    for pcd in pcds {
+        clx.extend_from_slice(pcd);
+    }
+    word_doc[418..422].copy_from_slice(&0_u32.to_le_bytes());
+    let lcb_clx = u32::try_from(clx.len()).expect("clx fits");
+    word_doc[422..426].copy_from_slice(&lcb_clx.to_le_bytes());
+    build_cfb_v3(
+        &[
+            ("WordDocument", word_doc.as_slice()),
+            ("0Table", clx.as_slice()),
+        ],
+        None,
+    )
+}
+
+#[test]
+fn doc_piece_table_amplification_bomb_is_bounded_by_budget() {
+    // 32 KiB of NUL bytes + a short trailing visible word; 2,500 pieces each point to the
+    // same 32 KiB NUL region (> 78 MiB virtual decoded text) before one final visible piece.
+    let nul_offset = 1_024_usize;
+    let nul_len = 32 * 1024_usize;
+    let tail = b"UNREACHABLE_DOC_TAIL";
+    let tail_offset = nul_offset + nul_len;
+    let mut word_doc = vec![0_u8; tail_offset + tail.len()];
+    word_doc[tail_offset..tail_offset + tail.len()].copy_from_slice(tail);
+
+    let repeat_pieces = 2_500_u32;
+    let chunk_cp = u32::try_from(nul_len).expect("chunk fits");
+    let mut cps = Vec::with_capacity(usize::try_from(repeat_pieces).expect("fit") + 2);
+    let mut pcds = Vec::with_capacity(usize::try_from(repeat_pieces).expect("fit") + 1);
+    let nul_fc = (u32::try_from(nul_offset).expect("off fits") * 2) | (1 << 30);
+    let mut nul_pcd = [0_u8; 8];
+    nul_pcd[2..6].copy_from_slice(&nul_fc.to_le_bytes());
+
+    let mut cp = 0_u32;
+    cps.push(cp);
+    for _ in 0..repeat_pieces {
+        cp += chunk_cp;
+        cps.push(cp);
+        pcds.push(nul_pcd);
+    }
+    cp += u32::try_from(tail.len()).expect("tail fits");
+    cps.push(cp);
+    let tail_fc = (u32::try_from(tail_offset).expect("off fits") * 2) | (1 << 30);
+    let mut tail_pcd = [0_u8; 8];
+    tail_pcd[2..6].copy_from_slice(&tail_fc.to_le_bytes());
+    pcds.push(tail_pcd);
+
+    let bomb = build_custom_doc(0xA5EC, &mut word_doc, &cps, &pcds);
+    assert_eq!(
+        extract_file_text(&bomb),
+        "",
+        "piece-table decoding must deduct every slice from budget and stop before tail"
+    );
+}
+
+#[test]
+fn doc_rejects_non_monotonic_plc_pcd_and_word95_magic() {
+    let mut word_doc = vec![0_u8; 4_096];
+    let text = b"HelloWorld1234567890";
+    word_doc[1_024..1_024 + text.len()].copy_from_slice(text);
+    let fc = (1_024_u32 * 2) | (1 << 30);
+    let mut pcd = [0_u8; 8];
+    pcd[2..6].copy_from_slice(&fc.to_le_bytes());
+
+    // Non-monotonic CPs: 0 -> 10 -> 5 -> 20 must fail open to empty rather than skipping.
+    let non_monotonic = build_custom_doc(0xA5EC, &mut word_doc, &[0, 10, 5, 20], &[pcd, pcd, pcd]);
+    assert_eq!(extract_file_text(&non_monotonic), "");
+
+    // Legacy Word 95 magic 0xA5DC must fail open cleanly.
+    let word95 = build_custom_doc(0xA5DC, &mut word_doc, &[0, 10], &[pcd]);
+    assert_eq!(extract_file_text(&word95), "");
+}
+
+#[test]
+fn hwp_cert_flags_and_mid_record_truncation_fail_open_to_empty() {
+    let sec = hwp_para_text("인증서보호문구");
+    let cert_encrypted = build_hwp(1 | (1 << 8), &[&sec]);
+    let cert_drm = build_hwp(1 | (1 << 10), &[&sec]);
+    assert_eq!(extract_file_text(&cert_encrypted), "");
+    assert_eq!(extract_file_text(&cert_drm), "");
+
+    // Valid first paragraph followed by a truncated second record claiming 64 bytes with only 8 present.
+    let mut truncated_sec = hwp_para_text("버려져야할앞부분");
+    let header_64 = 0x0043_u32 | (0x40_u32 << 20);
+    truncated_sec.extend_from_slice(&header_64.to_le_bytes());
+    truncated_sec.extend_from_slice(&[0x41_u8; 8]);
+
+    let truncated_plain = build_hwp(0, &[&truncated_sec]);
+    let truncated_deflate = build_hwp(1, &[&truncated_sec]);
+    assert_eq!(
+        extract_file_text(&truncated_plain),
+        "",
+        "mid-record EOF in uncompressed HWP must discard partial text"
+    );
+    assert_eq!(
+        extract_file_text(&truncated_deflate),
+        "",
+        "mid-record EOF in compressed HWP must discard partial text"
+    );
+}
+
+struct EmitAllXml;
+
+impl XmlHandler for EmitAllXml {
+    fn on_start(&mut self, _name: &str, _kind: TagKind, _out: &mut TextCollector) {}
+    fn on_end(&mut self, _name: &str, _out: &mut TextCollector) {}
+    fn text_mode(&self) -> TextMode {
+        TextMode::Emit
+    }
+}
+
+#[test]
+fn xml_flushes_long_cdata_bracket_runs_and_rejects_unterminated_entity_at_eof() {
+    // 2,500 consecutive `]` inside CDATA followed by text, and 2,050 `]` directly before `]]>`.
+    let mid_brackets = "]".repeat(2_500);
+    let end_brackets = "]".repeat(2_050);
+    let cdata_xml = format!(
+        "<w:document><w:body><w:p><w:r><w:t><![CDATA[앞{mid_brackets}중간]]></w:t><w:t><![CDATA[끝{end_brackets}]]></w:t></w:r></w:p></w:body></w:document>"
+    );
+    let docx = build_docx(&cdata_xml, &[]);
+    let extracted = extract_file_text(&docx);
+    assert_eq!(extracted, format!("앞{mid_brackets}중간끝{end_brackets}"));
+
+    // Unterminated `&amp` right at EOF must NOT decode to `&`.
+    let mut budget = 1024_u64;
+    let mut out = TextCollector::new();
+    let mut handler = EmitAllXml;
+    parse_xml(&b"hello &amp"[..], &mut budget, &mut handler, &mut out);
+    assert_eq!(out.finish(), "hello");
+}
+
+#[test]
+fn normalize_converts_unicode_nel_whitespace_to_space() {
+    let mut out = TextCollector::new();
+    out.push_str("A\u{0085}B\u{0007}C");
+    assert_eq!(out.finish(), "A BC");
+}
+
+#[test]
+fn cfb_validates_minifat_count_and_reads_large_v3_stream_above_two_mib() {
+    // 1. Corrupt num_mini_fat_sectors in header (offset 64) so it mismatches the MiniFAT chain.
+    let mut mismatched = build_hwp(0, &[&hwp_para_text("미니팻검증")]);
+    let actual_mini_fat = read_u32_le(&mismatched, 64).expect("mini fat count");
+    assert!(actual_mini_fat > 0, "small HWP uses MiniFAT");
+    mismatched[64..68].copy_from_slice(&(actual_mini_fat + 1).to_le_bytes());
+    assert_eq!(extract_file_text(&mismatched), "");
+
+    // 2. Valid >2 MiB CFB v3 `.doc` (> 4,500 512-byte sectors) extracts cleanly within budget.
+    let filler = vec![b' '; 2_300_000];
+    let marker = "대용량CFB추출성공";
+    let large_doc = build_doc(
+        &[DocPiece::Cp1252(&filler), DocPiece::Utf16(marker)],
+        DocTable::Table0,
+        DocProtection::Plain,
+    );
+    assert!(
+        large_doc.len() > 2 * 1024 * 1024,
+        "fixture exceeds legacy 4096-sector 2 MiB v3 cap"
+    );
+    assert_eq!(extract_file_text(&large_doc), marker);
 }

@@ -1089,3 +1089,108 @@ async fn suspended_oidc_user_signs_in_without_auto_join_or_discarding_pending_si
 
     test.teardown().await;
 }
+
+/// A processing-suspended known OIDC data subject with zero organization memberships must
+/// still be able to sign in through an `auto_join = false` provider so statutory
+/// `GET /users/me/personal-data` and `POST /users/me/deletion` remain reachable, while a
+/// live non-member is still refused with `OidcRefusal::JoinClosed`.
+#[tokio::test]
+async fn suspended_oidc_user_signs_in_when_auto_join_is_closed_and_membership_is_none() {
+    let test = common::setup().await;
+    let (account, password_hash, _open_provider) = known_account_and_provider(&test).await;
+    let org_id = test.tenant().org_id().expect("org id");
+    let now = 3_000_i64;
+
+    let closed_provider = test
+        .put_oidc_provider(&StoredProvider {
+            id: String::new(),
+            org_id: String::new(),
+            issuer: ISSUER.to_owned(),
+            client_id: "fvoci".to_owned(),
+            sealed_client_secret: String::new(),
+            auto_join: false,
+            enabled: true,
+            created_at: 0,
+            updated_at: 0,
+            sso_required: false,
+            revision: 0,
+        })
+        .await
+        .expect("closed provider stored");
+
+    let sign_in = async |digest: &str| {
+        let mut session = Session {
+            id: new_id(),
+            created_at: now,
+            expires_at: i64::MAX,
+            ..Session::default()
+        };
+        test.finish_oidc_sign_in(
+            &closed_provider.id,
+            closed_provider.revision,
+            OidcAccount::Known {
+                user_id: &account,
+                password_hash: &password_hash,
+                identity: Identity {
+                    issuer: ISSUER,
+                    subject: SUBJECT,
+                },
+                proved_email: None,
+            },
+            &mut session,
+            digest,
+        )
+        .await
+        .expect("finish_oidc_sign_in runs")
+    };
+
+    assert_eq!(
+        sign_in(&new_id()).await,
+        Err(OidcRefusal::JoinClosed),
+        "live non-member is refused when auto_join is false"
+    );
+
+    let other_admin = common::user(&test, "oidc_closed_admin").await;
+    test.execute_unchecked(&format!(
+        "UPDATE users SET is_admin = true WHERE id = '{other_admin}'"
+    ))
+    .await
+    .expect("admin promoted");
+    let outcome = test
+        .operator_set_processing_suspended(
+            &account,
+            fvoci_store::SuspensionAction::Suspend {
+                reason: "PIPA Art 37 suspension",
+            },
+            now,
+            None,
+        )
+        .await
+        .expect("account suspended");
+    assert!(
+        matches!(outcome, fvoci_store::SuspensionOutcome::Applied(_)),
+        "expected suspension applied, got {outcome:?}"
+    );
+
+    let digest = new_id();
+    assert_eq!(
+        sign_in(&digest).await,
+        Ok(false),
+        "suspended data subject with zero org memberships signs in without joining when auto_join is false"
+    );
+    let stored_session = test
+        .get_session(&digest, now, 0)
+        .await
+        .expect("session created for suspended OIDC account on closed provider");
+    assert_eq!(stored_session.user_id, account);
+    assert!(stored_session.processing_suspended_at.is_some());
+    assert!(
+        test.org_role_of_user(&account, &org_id)
+            .await
+            .expect("org_role_of_user")
+            .is_none(),
+        "suspended OIDC account must remain a non-member"
+    );
+
+    test.teardown().await;
+}

@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 
 use fvoci_model::{
     Block, BlockPatch, BlockType, Body, BodyChange, Container, ContainerKind, ContainerVisibility,
-    FileRecord, JsonMap, new_id,
+    DuplicateAs, FileRecord, JsonMap, new_id,
 };
 use fvoci_store::{
-    DbType, RestoredCopy, SearchDocument, SearchTarget, Store, Tenant, TextFound, TextSearch,
-    VersionAdded, VersionRestored,
+    CopyChanges, CopyTitles, DbType, RestoredCopy, SearchDocument, SearchTarget, Store, Tenant,
+    TextFound, TextSearch, VersionAdded, VersionRestored,
 };
 use serde_json::json;
 
@@ -123,14 +123,19 @@ async fn insert_sidebar_attachment(
     attachment
 }
 
-async fn run_text_search(store: &Store, workspace_id: &str, words: &[&str]) -> Vec<String> {
+async fn run_text_search_in(
+    store: &Store,
+    workspace_id: &str,
+    containers: Option<&[String]>,
+    words: &[&str],
+) -> Vec<String> {
     let owned: Vec<String> = words.iter().map(|w| (*w).to_owned()).collect();
     let begun = AtomicBool::new(false);
     let found = store
         .search_text(
             &TextSearch {
                 workspace_id,
-                containers: None,
+                containers,
                 kind: None,
                 words: &owned,
                 begun: &begun,
@@ -145,6 +150,10 @@ async fn run_text_search(store: &Store, workspace_id: &str, words: &[&str]) -> V
         TextFound::Ids(ids) => ids,
         TextFound::OutOfTime => panic!("search_text timed out"),
     }
+}
+
+async fn run_text_search(store: &Store, workspace_id: &str, words: &[&str]) -> Vec<String> {
+    run_text_search_in(store, workspace_id, None, words).await
 }
 
 async fn settle_outbox(store: &Store) -> Vec<(SearchTarget, String)> {
@@ -390,7 +399,8 @@ async fn attachment_in_block_separation_keeps_gc_protection_while_excluding_from
         .expect("card body cleared");
     settle_outbox(store).await;
 
-    // Removed attachment vanishes from search while `in_block = false` protects it from GC.
+    // Removed attachment vanishes from both DB search and SearchDocument while
+    // `in_block = false` protects it from GC.
     assert_eq!(
         run_text_search(store, &workspace_id, &["계약특약조항"]).await,
         EMPTY_IDS
@@ -398,6 +408,23 @@ async fn attachment_in_block_separation_keeps_gc_protection_while_excluding_from
     assert_eq!(
         run_text_search(store, &workspace_id, &["계약서"]).await,
         EMPTY_IDS
+    );
+    let docs_after_remove = store
+        .search_documents(&[card.id.as_str()])
+        .await
+        .expect("search_documents after body removal");
+    assert_eq!(docs_after_remove.len(), 1);
+    assert!(
+        !docs_after_remove[0].text.contains("계약특약조항")
+            && !docs_after_remove[0].text.contains("계약서.hwpx"),
+        "removed body attachment must be excluded from SearchDocument: {:?}",
+        docs_after_remove[0].text
+    );
+    assert_eq!(
+        docs_after_remove[0].attachments.len(),
+        1,
+        "only live sidebar attachment remains: {:?}",
+        docs_after_remove[0].attachments
     );
     let collected = store
         .collect_unreferenced_files(i64::MAX)
@@ -548,6 +575,328 @@ async fn attachment_search_enforces_template_and_organization_isolation() {
             EMPTY_DOCS
         );
     }
+
+    test.teardown().await;
+}
+
+/// Two containers inside the same organization sharing the same `files.name` (`stored_name`)
+/// must never bleed attachment `search_text` across containers in `search_text` or
+/// `search_documents` (closing mutation gap `M2a`).
+#[tokio::test]
+async fn cross_container_same_stored_name_is_isolated_in_search_and_documents() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let org_id = store.tenant().org_id().expect("org id");
+    let user_id = common::user(store, "same_stored_name").await;
+    let ws_id = common::workspace(store).await;
+    let mut boards = common::create_test_boards(store, &ws_id, &user_id, 2).await;
+    let board_1 = boards.remove(0);
+    let board_2 = boards.remove(0);
+
+    let f1_body = save_doc_file(
+        store,
+        &org_id,
+        &board_1.id,
+        "shared_body.hwpx",
+        "보드1본문.hwpx",
+        ".hwpx",
+        "보드1본문독점키워드",
+    )
+    .await;
+    let f2_body = save_doc_file(
+        store,
+        &org_id,
+        &board_2.id,
+        "shared_body.hwpx",
+        "보드2본문.hwpx",
+        ".hwpx",
+        "보드2본문타보드비밀",
+    )
+    .await;
+    let f1_side = save_doc_file(
+        store,
+        &org_id,
+        &board_1.id,
+        "shared_side.hwp",
+        "보드1별첨.hwp",
+        ".hwp",
+        "보드1별첨독점키워드",
+    )
+    .await;
+    let f2_side = save_doc_file(
+        store,
+        &org_id,
+        &board_2.id,
+        "shared_side.hwp",
+        "보드2별첨.hwp",
+        ".hwp",
+        "보드2별첨타보드비밀",
+    )
+    .await;
+
+    let card_1 = insert_card_with_files(
+        store,
+        &board_1.id,
+        &user_id,
+        "보드1 카드",
+        "개요",
+        &[&f1_body.stored_name],
+    )
+    .await;
+    insert_sidebar_attachment(store, &board_1.id, &card_1.id, &user_id, &f1_side).await;
+    let card_2 = insert_card_with_files(
+        store,
+        &board_2.id,
+        &user_id,
+        "보드2 카드",
+        "개요",
+        &[&f2_body.stored_name],
+    )
+    .await;
+    insert_sidebar_attachment(store, &board_2.id, &card_2.id, &user_id, &f2_side).await;
+
+    let only_board_1 = std::slice::from_ref(&board_1.id);
+    assert_eq!(
+        run_text_search_in(store, &ws_id, Some(only_board_1), &["보드2본문타보드비밀"]).await,
+        EMPTY_IDS,
+        "direct ref join must scope files by container_id"
+    );
+    assert_eq!(
+        run_text_search_in(store, &ws_id, Some(only_board_1), &["보드2별첨타보드비밀"]).await,
+        EMPTY_IDS,
+        "child attachment join must scope files by container_id"
+    );
+    assert_eq!(
+        run_text_search_in(store, &ws_id, Some(only_board_1), &["보드1본문독점키워드"]).await,
+        [card_1.id.as_str()]
+    );
+    assert_eq!(
+        run_text_search_in(store, &ws_id, Some(only_board_1), &["보드1별첨독점키워드"]).await,
+        [card_1.id.as_str()]
+    );
+
+    let docs_1 = store
+        .search_documents(&[card_1.id.as_str()])
+        .await
+        .expect("search_documents card_1");
+    assert_eq!(docs_1.len(), 1);
+    assert!(docs_1[0].text.contains("보드1본문독점키워드"));
+    assert!(docs_1[0].text.contains("보드1별첨독점키워드"));
+    assert!(
+        !docs_1[0].text.contains("보드2본문타보드비밀")
+            && !docs_1[0].text.contains("보드2별첨타보드비밀"),
+        "search_documents must not leak same-stored-name files from another container"
+    );
+
+    test.teardown().await;
+}
+
+/// Container trash/restore (`delete_container` / `undelete_container`) and container
+/// duplication preserve `files.search_text` and keep attachments searchable.
+#[tokio::test]
+async fn container_trash_restore_and_copy_preserve_attachment_search_text() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let (org_id, user_id, ws_id, board, hwpx, _, _) =
+        setup_board_and_files(store, "container_lifecycle").await;
+    common::works_in(store, &ws_id, &user_id).await;
+    let card = insert_card_with_files(
+        store,
+        &board.id,
+        &user_id,
+        "라이프사이클 카드",
+        "개요",
+        &[&hwpx.stored_name],
+    )
+    .await;
+
+    store
+        .delete_container(&board.id, &user_id)
+        .await
+        .expect("delete_container");
+    assert_eq!(
+        run_text_search(store, &ws_id, &["계약특약조항"]).await,
+        EMPTY_IDS
+    );
+    store
+        .undelete_container(&board.id, &user_id)
+        .await
+        .expect("undelete_container");
+    let restored_file = store
+        .get_file_record(&board.id, &hwpx.stored_name)
+        .await
+        .expect("restored file record");
+    assert_eq!(restored_file.search_text, "초판본문 계약특약조항");
+    assert_finds_card(store, &ws_id, &["계약특약조항"], &card.id).await;
+
+    let (copied, _) = store
+        .duplicate_container(
+            &board.id,
+            &user_id,
+            None,
+            DuplicateAs::Copy,
+            &CopyTitles {
+                copy_of: |title| format!("Copy of {title}"),
+                new_template: "New template",
+            },
+            CopyChanges::default(),
+        )
+        .await
+        .expect("duplicate_container");
+    let copied_board_id = &copied.containers[0].id;
+    let copied_card = copied
+        .blocks
+        .iter()
+        .find(|b| b.block_type == BlockType::Card)
+        .expect("copied card");
+    let copied_file = FileRecord {
+        id: new_id(),
+        container_id: copied_board_id.clone(),
+        path: format!("{org_id}/{copied_board_id}/copiedsecret1"),
+        ..restored_file
+    };
+    store
+        .save_file_record(&copied_file)
+        .await
+        .expect("copied file record saved");
+    let copied_docs = store
+        .search_documents(&[copied_card.id.as_str()])
+        .await
+        .expect("search_documents copied card");
+    assert_eq!(copied_docs.len(), 1);
+    assert!(copied_docs[0].text.contains("계약특약조항"));
+
+    test.teardown().await;
+}
+
+async fn save_timed_file(
+    store: &Store,
+    org_id: &str,
+    board_id: &str,
+    stored_name: &str,
+    original_name: &str,
+    created_at: i64,
+    payload: String,
+) -> String {
+    let record = FileRecord {
+        id: new_id(),
+        container_id: board_id.to_owned(),
+        stored_name: stored_name.to_owned(),
+        created_at,
+        path: format!("{org_id}/{board_id}/{stored_name}"),
+        name: original_name.to_owned(),
+        extension: ".hwpx".to_owned(),
+        size: 1024,
+        search_text: payload,
+        ..FileRecord::default()
+    };
+    store
+        .save_file_record(&record)
+        .await
+        .expect("timed file saved");
+    record.stored_name
+}
+
+/// `search_documents` streams and caps attachment `search_text` per parent at 1 MiB
+/// (`MAX_DOC_ATTACHMENT_TEXT_BYTES`) while always preserving every `[filename]` entry
+/// and cutting boundary multi-byte UTF-8 text cleanly on a character boundary.
+#[tokio::test]
+async fn search_documents_bounds_attachment_text_per_parent_and_keeps_all_filenames() {
+    const ONE_MIB: usize = 1024 * 1024;
+    let test = common::setup().await;
+    let store = &test.store;
+    let org_id = store.tenant().org_id().expect("org id");
+    let user_id = common::user(store, "doc_budget").await;
+    let ws_id = common::workspace(store).await;
+    let board = common::create_test_boards(store, &ws_id, &user_id, 1)
+        .await
+        .remove(0);
+
+    // Card 1: 12 distinct 128 KiB attachments (1.5 MiB raw > 1 MiB budget).
+    let mut stored_names = Vec::with_capacity(12);
+    for idx in 0..12_usize {
+        let prefix = format!("MARK{idx:02}_");
+        let payload = format!("{prefix}{}", "x".repeat(128 * 1024 - prefix.len()));
+        stored_names.push(
+            save_timed_file(
+                store,
+                &org_id,
+                &board.id,
+                &format!("b1_f{idx:02}.hwpx"),
+                &format!("문서_{idx:02}.hwpx"),
+                10_000 + i64::try_from(idx).expect("idx fits"),
+                payload,
+            )
+            .await,
+        );
+    }
+    let name_refs: Vec<&str> = stored_names.iter().map(String::as_str).collect();
+    let card_1 =
+        insert_card_with_files(store, &board.id, &user_id, "대용량카드", "개요", &name_refs).await;
+
+    // Card 2: boundary multi-byte UTF-8 truncation (1_048_500 ASCII + 100 Hangul chars + tail).
+    let card_2_files = [
+        (
+            "b2_head.hwpx",
+            "머리.hwpx",
+            20_000,
+            "a".repeat(ONE_MIB - 76),
+        ),
+        ("b2_mid.hwpx", "경계.hwpx", 20_001, "한".repeat(100)),
+        (
+            "b2_tail.hwpx",
+            "꼬리.hwpx",
+            20_002,
+            "초과꼬리텍스트".to_owned(),
+        ),
+    ];
+    for (stored, orig, ts, payload) in card_2_files {
+        save_timed_file(store, &org_id, &board.id, stored, orig, ts, payload).await;
+    }
+    let card_2 = insert_card_with_files(
+        store,
+        &board.id,
+        &user_id,
+        "경계카드",
+        "개요",
+        &["b2_head.hwpx", "b2_mid.hwpx", "b2_tail.hwpx"],
+    )
+    .await;
+
+    let docs = store
+        .search_documents(&[card_1.id.as_str(), card_2.id.as_str()])
+        .await
+        .expect("search_documents bounded");
+    let doc_1 = docs.iter().find(|d| d.id == card_1.id).expect("doc_1");
+    assert_eq!(doc_1.attachments.len(), 12, "all 12 filenames preserved");
+    let total_extracted_1: usize = doc_1
+        .attachments
+        .iter()
+        .map(|att| att.end - att.content_start)
+        .sum();
+    assert_eq!(total_extracted_1, ONE_MIB, "exact 1 MiB text budget");
+    for idx in 0..8_usize {
+        assert!(doc_1.text.contains(&format!("MARK{idx:02}_")));
+    }
+    for idx in 8..12_usize {
+        assert!(doc_1.text.contains(&format!("[문서_{idx:02}.hwpx]")));
+        assert!(!doc_1.text.contains(&format!("MARK{idx:02}_")));
+        assert_eq!(
+            doc_1.attachments[idx].content_start,
+            doc_1.attachments[idx].end
+        );
+    }
+
+    let doc_2 = docs.iter().find(|d| d.id == card_2.id).expect("doc_2");
+    assert_eq!(doc_2.attachments.len(), 3, "all 3 filenames preserved");
+    assert_eq!(
+        doc_2.attachments[1].end - doc_2.attachments[1].content_start,
+        (76 / 3) * 3,
+        "UTF-8 3-byte Hangul cut cleanly at char boundary"
+    );
+    assert!(doc_2.text.contains("[꼬리.hwpx]"));
+    assert!(!doc_2.text.contains("초과꼬리텍스트"));
+    assert_eq!(doc_2.attachments[2].content_start, doc_2.attachments[2].end);
 
     test.teardown().await;
 }

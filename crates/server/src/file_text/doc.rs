@@ -1,12 +1,10 @@
 //! Pure-Rust Word 97-2003 (`.doc` MS-DOC) text extractor via FIB and `Clx` Piece Table.
 
 use super::cfb::{Cfb, read_u16_le, read_u32_le};
-use super::normalize::{TextCollector, decode_utf16_at};
+use super::normalize::{TextCollector, decode_utf16le_at};
 
 /// Word 97-2003 FIB magic identifier (`wIdent`).
 const FIB_WORD_97: u16 = 0xA5EC;
-/// Legacy Word 6.0/95 FIB magic identifier (`wIdent`).
-const FIB_WORD_95: u16 = 0xA5DC;
 /// `FibBase` flag bit 8 (`0x0100`): document is encrypted.
 const FIB_FLAG_ENCRYPTED: u16 = 1 << 8;
 /// `FibBase` flag bit 9 (`0x0200`): table stream is `1Table` when set, `0Table` when clear.
@@ -84,7 +82,7 @@ pub(crate) fn extract_doc(cfb: &Cfb<'_>, budget: &mut u64, out: &mut TextCollect
     let Some(w_ident) = read_u16_le(&word_doc, 0) else {
         return false;
     };
-    if w_ident != FIB_WORD_97 && w_ident != FIB_WORD_95 {
+    if w_ident != FIB_WORD_97 {
         return false;
     }
     let Some(fib) = parse_fib(&word_doc) else {
@@ -108,7 +106,7 @@ pub(crate) fn extract_doc(cfb: &Cfb<'_>, budget: &mut u64, out: &mut TextCollect
     let Some(plc_pcd) = locate_plc_pcd(clx) else {
         return true;
     };
-    decode_pieces(&word_doc, plc_pcd, fib.total_ccp, out);
+    decode_pieces(&word_doc, plc_pcd, fib.total_ccp, budget, out);
     true
 }
 
@@ -189,17 +187,53 @@ fn locate_plc_pcd(clx: &[u8]) -> Option<&[u8]> {
     None
 }
 
-/// Walks every piece descriptor in `plc_pcd` and decodes its slice from `word_doc`.
-fn decode_pieces(word_doc: &[u8], plc_pcd: &[u8], total_ccp: u32, out: &mut TextCollector) {
+/// Verifies that all `piece_count + 1` character positions in `plc_pcd` are non-decreasing.
+fn has_monotonic_cps(plc_pcd: &[u8], piece_count: usize) -> bool {
+    let Some(mut prev) = read_u32_le(plc_pcd, 0) else {
+        return false;
+    };
+    for idx in 1..=piece_count {
+        let Some(next) = read_u32_le(plc_pcd, idx * 4) else {
+            return false;
+        };
+        if next < prev {
+            return false;
+        }
+        prev = next;
+    }
+    true
+}
+
+/// Clamps `slice` to the remaining byte `budget` and deducts the allowed bytes.
+fn take_budget_slice<'a>(slice: &'a [u8], budget: &mut u64) -> &'a [u8] {
+    let allowed = usize::try_from(*budget)
+        .unwrap_or(usize::MAX)
+        .min(slice.len());
+    *budget = budget.saturating_sub(u64::try_from(allowed).unwrap_or(u64::MAX));
+    &slice[..allowed]
+}
+
+/// Walks every piece descriptor in `plc_pcd` and decodes its slice from `word_doc`
+/// within the shared `budget`. Rejects non-monotonic/corrupt `PlcPcd` tables upfront.
+fn decode_pieces(
+    word_doc: &[u8],
+    plc_pcd: &[u8],
+    total_ccp: u32,
+    budget: &mut u64,
+    out: &mut TextCollector,
+) {
     if plc_pcd.len() < 16 || !(plc_pcd.len() - 4).is_multiple_of(12) {
         return;
     }
     let piece_count = (plc_pcd.len() - 4) / 12;
+    if !has_monotonic_cps(plc_pcd, piece_count) {
+        return;
+    }
     let pcd_base = (piece_count + 1) * 4;
     let mut field_stack: Vec<bool> = Vec::new();
 
     for piece in 0..piece_count {
-        if out.is_full() {
+        if out.is_full() || *budget == 0 {
             break;
         }
         let Some(cp_start) = read_u32_le(plc_pcd, piece * 4) else {
@@ -233,7 +267,8 @@ fn decode_pieces(word_doc: &[u8], plc_pcd: &[u8], total_ccp: u32, out: &mut Text
             let Some(slice) = word_doc.get(offset..end) else {
                 continue;
             };
-            decode_cp1252_piece(slice, &mut field_stack, out);
+            let bounded = take_budget_slice(slice, budget);
+            decode_cp1252_piece(bounded, &mut field_stack, out);
         } else {
             let Ok(offset) = usize::try_from(masked) else {
                 continue;
@@ -247,7 +282,8 @@ fn decode_pieces(word_doc: &[u8], plc_pcd: &[u8], total_ccp: u32, out: &mut Text
             let Some(slice) = word_doc.get(offset..end) else {
                 continue;
             };
-            decode_utf16_piece(slice, &mut field_stack, out);
+            let bounded = take_budget_slice(slice, budget);
+            decode_utf16_piece(bounded, &mut field_stack, out);
         }
     }
 }
@@ -268,15 +304,10 @@ fn decode_cp1252_piece(bytes: &[u8], field_stack: &mut Vec<bool>, out: &mut Text
 }
 
 fn decode_utf16_piece(bytes: &[u8], field_stack: &mut Vec<bool>, out: &mut TextCollector) {
-    let units: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u16::from_le_bytes(*pair))
-        .collect();
+    let pairs = bytes.as_chunks::<2>().0;
     let mut idx = 0;
-    while idx < units.len() && !out.is_full() {
-        let (decoded, consumed) = decode_utf16_at(&units, idx);
+    while idx < pairs.len() && !out.is_full() {
+        let (decoded, consumed) = decode_utf16le_at(pairs, idx);
         if let Some(ch) = decoded {
             emit_doc_char(ch, field_stack, out);
         }

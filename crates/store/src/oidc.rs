@@ -650,20 +650,23 @@ pub(crate) async fn admit(
                 return Ok(Err(OidcRefusal::AccountChanged));
             }
             user_id.clone_into(&mut session.user_id);
-            // A guest of one of its workspaces is let in as they are, and joins
-            // nothing: their board is what they have there.
-            let has_place = has_place(scope, user_id).await?;
-            if !has_place && !auto_join {
-                return Ok(Err(OidcRefusal::JoinClosed));
-            }
             // An account that waits to be deleted or has processing suspended is signed
             // in to without mutating memberships or discarding pending signups: it joins
-            // nothing, and the registration at its address stays.
+            // nothing, and the registration at its address stays. Evaluated before
+            // `auto_join` so a suspended or pending-deletion data subject with zero
+            // organization memberships can still sign in through a closed provider to
+            // exercise statutory self-access and account deletion.
             if matches!(
                 signed_into,
                 sessions::SignedInto::Waiting | sessions::SignedInto::Suspended
             ) {
                 return Ok(Ok(false));
+            }
+            // A guest of one of its workspaces is let in as they are, and joins
+            // nothing: their board is what they have there.
+            let has_place = has_place(scope, user_id).await?;
+            if !has_place && !auto_join {
+                return Ok(Err(OidcRefusal::JoinClosed));
             }
             // Let in: only now does a registration at the address go, its link held
             // before the account joins anything, as an acceptance holds it.

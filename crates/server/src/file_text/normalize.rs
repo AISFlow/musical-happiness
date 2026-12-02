@@ -59,6 +59,13 @@ impl TextCollector {
         }
     }
 
+    /// Discards all collected text and resets the collector to empty.
+    pub(crate) fn clear(&mut self) {
+        self.buf.clear();
+        self.gap = PendingGap::None;
+        self.full = self.limit == 0;
+    }
+
     /// Appends one decoded character, normalizing whitespace and control characters.
     pub(crate) fn push_char(&mut self, ch: char) {
         if self.full {
@@ -68,8 +75,8 @@ impl TextCollector {
             '\0' => {}
             '\r' | '\n' => self.push_newline(),
             '\t' | ' ' | '\u{00A0}' | '\u{3000}' => self.push_space(),
-            c if c.is_control() => {}
             c if c.is_whitespace() => self.push_space(),
+            c if c.is_control() => {}
             c => {
                 let sep = match self.gap {
                     PendingGap::None => None,
@@ -106,20 +113,23 @@ impl TextCollector {
     }
 }
 
-/// Decodes one UTF-16 code unit starting at `index` in `units`, handling surrogate pairs.
+/// Decodes one little-endian UTF-16 code unit starting at `index` in `pairs`, handling
+/// surrogate pairs without allocating an intermediate `Vec<u16>`.
 ///
 /// Returns `(Option<char>, consumed_units)`. Unpaired surrogates return `(None, 1)`.
-pub(crate) fn decode_utf16_at(units: &[u16], index: usize) -> (Option<char>, usize) {
-    let Some(&unit) = units.get(index) else {
+pub(crate) fn decode_utf16le_at(pairs: &[[u8; 2]], index: usize) -> (Option<char>, usize) {
+    let Some(&first) = pairs.get(index) else {
         return (None, 0);
     };
+    let unit = u16::from_le_bytes(first);
     if (0xD800..=0xDBFF).contains(&unit) {
-        if let Some(&low) = units.get(index.saturating_add(1))
-            && (0xDC00..=0xDFFF).contains(&low)
-        {
-            let high_bits = u32::from(unit - 0xD800) << 10;
-            let low_bits = u32::from(low - 0xDC00);
-            return (char::from_u32(0x1_0000 + high_bits + low_bits), 2);
+        if let Some(&second) = pairs.get(index.saturating_add(1)) {
+            let low = u16::from_le_bytes(second);
+            if (0xDC00..=0xDFFF).contains(&low) {
+                let high_bits = u32::from(unit - 0xD800) << 10;
+                let low_bits = u32::from(low - 0xDC00);
+                return (char::from_u32(0x1_0000 + high_bits + low_bits), 2);
+            }
         }
         return (None, 1);
     }
