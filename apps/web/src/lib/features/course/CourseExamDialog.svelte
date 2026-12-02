@@ -154,7 +154,7 @@
       guard.intercept(event, close);
     }}
     class={compact
-      ? 'top-0 left-0 flex h-dvh max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ring-0 sm:max-w-none'
+      ? 'top-0 left-0 flex h-[calc(100dvh-var(--keyboard))] max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 pt-(--safe-top) pr-(--safe-right) pb-[max(0px,var(--safe-bottom)-var(--keyboard))] pl-(--safe-left) ring-0 sm:max-w-none'
       : 'flex max-h-[min(40rem,calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard)))] flex-col gap-0 p-0 sm:max-w-md'}
   >
     <Dialog.Header class="shrink-0 flex-row items-center gap-2 border-b px-4 py-3">
@@ -173,8 +173,14 @@
       </IconButton>
     </Dialog.Header>
 
-    <form novalidate class="flex min-h-0 flex-1 flex-col" onsubmit={(e) => void submit(e)}>
-      <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
+    <form
+      novalidate
+      class="flex min-h-0 flex-1 flex-col overflow-hidden"
+      onsubmit={(e) => void submit(e)}
+    >
+      <div
+        class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto overscroll-contain px-4 py-4"
+      >
         <div class="flex flex-col gap-1">
           <Label for="{uid}-title">{m.course_exams_field_title()}</Label>
           <Input
@@ -263,7 +269,7 @@
         {/if}
       </div>
 
-      <Dialog.Footer class="shrink-0 border-t px-4 py-3">
+      <Dialog.Footer class={['mx-0 mb-0 shrink-0 border-t px-4 py-3', compact && 'rounded-none']}>
         <Button
           type="button"
           variant="outline"

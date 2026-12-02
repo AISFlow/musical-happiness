@@ -84,7 +84,7 @@
         required
         disabled={working}
         aria-describedby="{uid}-hint"
-        class="w-full rounded-md border border-input-border bg-background px-3 py-2 text-sm roomy:text-base"
+        class="w-full rounded-md border border-input-border bg-background px-3 py-2 text-base fine:md:text-sm roomy:text-base"
       ></textarea>
       <p id="{uid}-hint" class="text-xs text-muted-foreground">{hint}</p>
       {#if problem}<p class="text-sm text-destructive" role="alert">{problem}</p>{/if}

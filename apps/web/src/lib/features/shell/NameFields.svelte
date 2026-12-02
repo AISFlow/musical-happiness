@@ -123,7 +123,7 @@
       oninput={edited}
       aria-invalid={problems[member] ? 'true' : undefined}
       aria-describedby={problems[member] ? `${uid}-${member}-problem` : undefined}
-      class="roomy:h-touch roomy:text-base"
+      class="text-base fine:md:text-sm roomy:h-touch roomy:text-base"
     />
     {#if problems[member]}
       <p
@@ -192,7 +192,7 @@
     <Label for="{uid}-title" class="font-medium">{m.account_name_title()}</Label>
     <select
       id="{uid}-title"
-      class="h-8 max-w-full rounded-md border border-input-border bg-background px-2 roomy:h-touch"
+      class="h-8 max-w-full rounded-md border border-input-border bg-background px-2 text-base fine:md:text-sm roomy:h-touch"
       disabled={working}
       value={draft.title ?? ''}
       aria-invalid={problems.title ? 'true' : undefined}
