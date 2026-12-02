@@ -209,7 +209,7 @@
           aria-invalid={validationField === 'days' ? 'true' : undefined}
           aria-describedby={validationField === 'days' ? `${uid}-error` : undefined}
           data-testid="{testId}-custom-days"
-          class="h-8 w-36 bg-background text-sm roomy:h-touch"
+          class="h-8 w-36 bg-background text-base fine:md:text-sm roomy:h-touch"
           oninput={() => {
             if (allowDate && customDays.trim() !== '') customDate = '';
             if (validationError !== '') clearError();
@@ -227,7 +227,7 @@
             aria-invalid={validationField === 'date' ? 'true' : undefined}
             aria-describedby={validationField === 'date' ? `${uid}-error` : undefined}
             data-testid="{testId}-custom-date"
-            class="h-8 w-40 bg-background text-sm roomy:h-touch"
+            class="h-8 w-40 bg-background text-base fine:md:text-sm roomy:h-touch"
             oninput={() => {
               if (customDate.trim() !== '') customDays = '';
               if (validationError !== '') clearError();
