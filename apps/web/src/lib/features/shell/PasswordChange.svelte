@@ -10,6 +10,7 @@
 
   import NewPasswordFields from '$lib/components/password/NewPasswordFields.svelte';
   import PasswordInput from '$lib/components/password/PasswordInput.svelte';
+  import { focusBack } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -51,6 +52,8 @@
     problem = undefined;
     done = false;
     if (passwordFields && !(await passwordFields.checkConfirm())) return;
+    // The fields and the button are off while it is sent, and a browser takes the focus from them.
+    const from = document.activeElement;
     working = true;
     try {
       await onChange(current, next);
@@ -61,8 +64,13 @@
       problem = passwordProblemOf(error, next);
       working = false;
       await tick();
-      if (problem.field === 'current') currentField?.focus();
-      else if (problem.field === 'next') nextField?.focus();
+      // The field the refusal is about, or back to where the focus was.
+      (problem.field === 'current'
+        ? currentField
+        : problem.field === 'next'
+          ? nextField
+          : focusBack(from, currentField)
+      )?.focus();
     } finally {
       working = false;
     }

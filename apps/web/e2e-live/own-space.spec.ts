@@ -292,10 +292,23 @@ test('an account of single sign-on only is asked once in its own space to set a 
     // A session older than five minutes may not give the account its password.
     ageSessions(base, 6);
     await noticeConfirm.fill('a long password of mine');
-    await notice(page).getByRole('button', { name: 'Set password' }).click();
+    await noticeConfirm.press('Enter');
     await expect(page.getByTestId('password-notice-problem')).toHaveText(
       'Sign in through single sign-on again, then set it within five minutes.',
     );
+    // The field it was sent from is off while it is sent: the focus comes back to it.
+    await expect(noticeConfirm).toBeFocused();
+    // In a low window, a phone on its side, it is no taller than its pane: it scrolls inside.
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect
+      .poll(() =>
+        notice(page).evaluate((element) => {
+          const { top, bottom } = element.getBoundingClientRect();
+          return top >= 0 && bottom <= window.innerHeight;
+        }),
+      )
+      .toBe(true);
+    await page.setViewportSize({ width: 1280, height: 720 });
     const boardAddress = page.url();
     const returned = page.waitForResponse((answer) =>
       answer.url().includes('/api/v1/auth/oidc/callback/'),

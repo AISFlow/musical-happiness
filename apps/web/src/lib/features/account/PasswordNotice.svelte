@@ -16,6 +16,7 @@
   import KeyRoundIcon from '@lucide/svelte/icons/key-round';
 
   import NewPasswordFields from '$lib/components/password/NewPasswordFields.svelte';
+  import { focusBack } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -53,6 +54,8 @@
     if (working) return;
     problem = undefined;
     if (passwordFields && !(await passwordFields.checkConfirm())) return;
+    // The fields and buttons are off while it is sent, and a browser takes the focus from them.
+    const from = document.activeElement;
     working = true;
     try {
       await onSet(password);
@@ -65,9 +68,9 @@
     } catch (error) {
       problem = setPasswordProblemOf(error);
       working = false;
-      // The form gives way to what is left to do: the field again, or closing.
+      // The field again, closing where the form gave way, or back to where the focus was.
       await tick();
-      (problem.field ? field : problem.had ? closeButton : null)?.focus();
+      (problem.field ? field : problem.had ? closeButton : focusBack(from, field))?.focus();
     } finally {
       working = false;
     }
@@ -75,6 +78,7 @@
 
   async function signInAgain(): Promise<void> {
     if (!onSignInAgain || working) return;
+    const from = document.activeElement;
     working = true;
     try {
       // Started, the browser is leaving for the provider: the notice stays busy.
@@ -82,12 +86,14 @@
     } catch {
       problem = { text: m.account_oidc_failed(), field: false, again: true, had: false };
       working = false;
+      await tick();
+      focusBack(from, field)?.focus();
     }
   }
 </script>
 
 <section
-  class="grid w-full max-w-md gap-3 rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg"
+  class="grid min-h-0 w-full max-w-md gap-3 overflow-y-auto overscroll-contain rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg"
   aria-labelledby="{uid}-title"
   data-testid="password-notice"
 >

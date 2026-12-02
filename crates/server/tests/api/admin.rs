@@ -332,8 +332,9 @@ pub(crate) mod socket {
         th.teardown().await;
     }
 
-    /// Admin password resets enforce the same password rules as self-service resets: at
-    /// least eight characters and at most 1024 bytes, hashed in full.
+    /// Admin password resets of an account enforce the same password rules as self-service
+    /// resets: at least eight characters and at most 1024 bytes, hashed in full, three kinds of
+    /// character, no four alike in a row, and not the account's user name or email address.
     #[tokio::test]
     async fn admin_set_password_applies_the_password_rules() {
         let (th, socket) = start_with_admin_socket().await;
@@ -389,15 +390,21 @@ pub(crate) mod socket {
         th.teardown().await;
     }
 
-    /// A username that no account has returns 404 before checking PIPA format or hashing.
+    /// A username that no account has returns 404 whatever the password, too short and too long
+    /// included, before any rule is checked or anything hashed: only an empty one is refused first.
     #[tokio::test]
     async fn admin_set_password_of_an_unknown_user_is_not_found() {
         let (th, socket) = start_with_admin_socket().await;
 
-        for password in [NEW_PASSWORD, "Pa$$word"] {
+        let too_long = "x".repeat(1025);
+        for password in [NEW_PASSWORD, "Pa$$word", "a", too_long.as_str()] {
             let body = json!({ "password": password }).to_string();
             let response = set_password(&socket, "nobody", &body).await;
             response.check_error(404, "not-found", "user not found");
+        }
+        for body in [r#"{"password":""}"#, r#"{"password":null}"#] {
+            let response = set_password(&socket, "nobody", body).await;
+            response.check_error(400, "bad-request", "password is required");
         }
         th.teardown().await;
     }

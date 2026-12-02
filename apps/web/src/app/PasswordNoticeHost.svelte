@@ -106,12 +106,13 @@
 {#if dismissed && made && !closed}
   {#await dismissed then gone}
     {#if !gone}
-      <!-- Where the header of a view folds, a board has its round "New" at the foot: above it. -->
+      <!-- Where the header of a view folds, a board has its round "New" at the foot: above it.
+           No taller than the pane: in a low window the notice scrolls instead of losing its top. -->
       <div
         data-print-hide
-        class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center p-3 pb-[calc(5.5rem+var(--safe-bottom))] @view-row/pane:pb-[calc(0.75rem+var(--safe-bottom))]"
+        class="pointer-events-none absolute inset-0 z-20 flex items-end justify-center p-3 pb-[calc(5.5rem+var(--safe-bottom))] @view-row/pane:pb-[calc(0.75rem+var(--safe-bottom))]"
       >
-        <div class="pointer-events-auto w-full max-w-md">
+        <div class="pointer-events-auto flex max-h-full w-full max-w-md flex-col">
           {#if asks}
             <Notice
               username={workspace.me?.username ?? ''}

@@ -133,6 +133,44 @@ describe('a refused change of the password', () => {
     });
   });
 
+  it('gives the focus back to where it was after a refusal that is about no field', async () => {
+    void setLocale('en', { reload: false });
+    let refuse: (error: unknown) => void = () => undefined;
+    const onChange = vi.fn(
+      () =>
+        new Promise<void>((_, reject) => {
+          refuse = reject;
+        }),
+    );
+    render(PasswordChange, { props: { onChange } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    await fireEvent.input(screen.getByLabelText('Current password'), {
+      target: { value: 'Old-pass-1!' },
+    });
+    await fireEvent.input(screen.getByLabelText('New password'), {
+      target: { value: 'New-pass-2!' },
+    });
+    const confirm = screen.getByLabelText('Confirm password');
+    await fireEvent.input(confirm, { target: { value: 'New-pass-2!' } });
+    confirm.focus();
+    const form = confirm.closest('form');
+    if (!form) throw new Error('no form');
+    await fireEvent.submit(form);
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledOnce();
+    });
+    // A browser takes the focus from a control that is turned off; jsdom keeps it there.
+    expect(confirm).toBeDisabled();
+    confirm.blur();
+    refuse(refusal(429));
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Too many tries.');
+    });
+    await waitFor(() => {
+      expect(confirm).toHaveFocus();
+    });
+  });
+
   it('resets revealed visibility, confirmation input, and mismatch state when resetConfirm() runs while mounted', async () => {
     void setLocale('en', { reload: false });
     const { component } = render(NewPasswordFields, {

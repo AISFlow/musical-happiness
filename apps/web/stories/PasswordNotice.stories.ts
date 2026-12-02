@@ -22,6 +22,9 @@ type Story = StoryObj<typeof meta>;
 async function setPassword(canvas: HTMLElement): Promise<void> {
   const field = await storyElement(canvas, '[data-testid="password-notice-field"]');
   await userEvent.type(field, 'a long password');
+  // Sent only once the confirmation matches.
+  const confirm = await storyElement(canvas, `[id="${field.id}-confirm"]`);
+  await userEvent.type(confirm, 'a long password');
   await userEvent.keyboard('{Enter}');
 }
 

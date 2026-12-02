@@ -98,6 +98,113 @@ describe('the notice to set a password', () => {
     });
   });
 
+  describe('after a refusal that is about no field', () => {
+    /** Sends a matching password with the focus on `from`, refused once it is under way. */
+    async function refusedFrom(from: () => HTMLElement, refusal: BackendError) {
+      let refuse: (error: unknown) => void = () => undefined;
+      const props = mount(
+        () =>
+          new Promise<void>((_, reject) => {
+            refuse = reject;
+          }),
+      );
+      const field = screen.getByLabelText('New password');
+      const confirm = screen.getByLabelText('Confirm password');
+      await fireEvent.input(field, { target: { value: 'a long password' } });
+      await fireEvent.input(confirm, { target: { value: 'a long password' } });
+      from().focus();
+      await fireEvent.click(screen.getByRole('button', { name: 'Set password' }));
+      await waitFor(() => {
+        expect(props.onSet).toHaveBeenCalledOnce();
+      });
+      // A browser takes the focus from a control that is turned off; jsdom keeps it there.
+      expect(confirm).toBeDisabled();
+      (document.activeElement as HTMLElement | null)?.blur();
+      return {
+        field,
+        confirm,
+        refuse: () => {
+          refuse(refusal);
+        },
+      };
+    }
+
+    const tooOld = new BackendError(403, { reason: 'sign_in_again', detail: 'again' });
+
+    it('gives the focus back to where it was', async () => {
+      const { confirm, refuse } = await refusedFrom(
+        () => screen.getByLabelText('Confirm password'),
+        tooOld,
+      );
+      refuse();
+      expect(await screen.findByTestId('password-notice-provider')).toBeInTheDocument();
+      await waitFor(() => {
+        expect(confirm).toHaveFocus();
+      });
+    });
+
+    it('gives it to the field where a press left it on a box that only holds it, as in Safari', async () => {
+      const { field, refuse } = await refusedFrom(
+        () => {
+          const holder = screen.getByTestId('password-notice').parentElement;
+          if (!holder) throw new Error('no box around the notice');
+          holder.tabIndex = -1;
+          return holder;
+        },
+        new BackendError(429, { detail: 'slow down' }),
+      );
+      refuse();
+      await waitFor(() => {
+        expect(screen.getByTestId('password-notice-problem')).toHaveTextContent('Too many tries.');
+      });
+      await waitFor(() => {
+        expect(field).toHaveFocus();
+      });
+    });
+
+    it('leaves it where it went on to meanwhile', async () => {
+      const elsewhere = document.body.appendChild(document.createElement('button'));
+      try {
+        const { refuse } = await refusedFrom(
+          () => screen.getByLabelText('Confirm password'),
+          tooOld,
+        );
+        elsewhere.focus();
+        refuse();
+        expect(await screen.findByTestId('password-notice-provider')).toBeInTheDocument();
+        expect(elsewhere).toHaveFocus();
+      } finally {
+        elsewhere.remove();
+      }
+    });
+
+    it('gives it back to the provider’s button where that sign-in fails to start', async () => {
+      const props = mount(() => Promise.reject(tooOld));
+      let fail: (error: unknown) => void = () => undefined;
+      props.onSignInAgain.mockImplementation(
+        () =>
+          new Promise<void>((_, reject) => {
+            fail = reject;
+          }),
+      );
+      await setPassword('a long password');
+      const provider = await screen.findByTestId('password-notice-provider');
+      provider.focus();
+      await fireEvent.click(provider);
+      expect(provider).toBeDisabled();
+      provider.blur();
+      fail(new Error('no provider'));
+      await waitFor(() => {
+        expect(screen.getByTestId('password-notice-problem')).toHaveTextContent(
+          'Signing in through single sign-on did not work.',
+        );
+      });
+      await waitFor(() => {
+        expect(provider).toHaveFocus();
+      });
+    });
+  });
+
   it('closes for good with its own button', async () => {
     const props = mount(() => Promise.resolve());
     await fireEvent.click(screen.getByRole('button', { name: "Don't show again" }));
