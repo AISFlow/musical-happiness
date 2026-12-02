@@ -512,7 +512,7 @@ pub const GLOBAL_TABLES: [&str; 18] = crate::schema::GLOBAL_TABLES;
 
 /// The tables that hold rows of organizations, and the organizations themselves, each
 /// behind the wall on PostgreSQL.
-pub const ORG_TABLES: [&str; 55] = crate::schema::ORG_TABLES;
+pub const ORG_TABLES: [&str; 66] = crate::schema::ORG_TABLES;
 
 impl Store {
     /// A handle to the same database whose writes of blocks note nothing to tell

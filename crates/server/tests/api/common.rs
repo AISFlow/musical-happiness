@@ -176,6 +176,7 @@ pub(crate) struct Setup {
     mail: Option<fvoci_server::config::mail::MailSettings>,
     search: Option<fvoci_server::config::search::SearchSettings>,
     ai: Option<fvoci_server::config::ai::AiSettings>,
+    geo: Option<fvoci_server::config::geo::GeoSettings>,
     tls_files: Option<TlsFiles>,
     database_role: DatabaseRole,
     database: Database,
@@ -299,6 +300,12 @@ impl Setup {
         self
     }
 
+    /// Gives the server these Google Maps geo proxy settings.
+    pub(crate) fn geo(mut self, settings: fvoci_server::config::geo::GeoSettings) -> Self {
+        self.geo = Some(settings);
+        self
+    }
+
     /// Opens the administration socket at `path` (`serve_admin_socket`).
     pub(crate) fn admin_socket(mut self, path: &Path) -> Self {
         self.admin_socket = Some(path.to_owned());
@@ -360,6 +367,9 @@ impl Setup {
                 )),
                 ..CollabSettings::default()
             },
+            oidc_extra_root_certificates: self.oidc_roots,
+            ai: self.ai.unwrap_or_default(),
+            geo: self.geo.unwrap_or_default(),
             ..Configuration::default()
         };
         if let Some(path) = &self.admin_socket {
@@ -369,9 +379,6 @@ impl Setup {
         if let Some(address) = &self.metrics_at {
             address.clone_into(&mut config.metrics_address);
         }
-        config
-            .oidc_extra_root_certificates
-            .clone_from(&self.oidc_roots);
         if let Some(smtp) = self.smtp {
             config.smtp = smtp;
         }
@@ -381,7 +388,6 @@ impl Setup {
         if let Some(search) = self.search {
             config.search = search;
         }
-        config.ai = self.ai.unwrap_or_default();
         for change in &self.configure {
             change(&mut config);
         }

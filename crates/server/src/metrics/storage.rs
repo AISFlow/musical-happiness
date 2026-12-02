@@ -63,7 +63,7 @@ impl ContainerWork {
     }
 }
 
-/// What is copied: a board, a wiki, a diary or a course, the modules of a workspace.
+/// What is copied: a board, a wiki, a diary, a course, or a trip, the modules of a workspace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Module {
     /// A board, with its cards and views.
@@ -74,10 +74,18 @@ pub(crate) enum Module {
     Diary,
     /// A course: exported, imported, and duplicated whole.
     Course,
+    /// A trip: duplicated whole and exported as travel formats.
+    Trip,
 }
 
 impl Module {
-    const ALL: [Self; 4] = [Self::Board, Self::Wiki, Self::Diary, Self::Course];
+    const ALL: [Self; 5] = [
+        Self::Board,
+        Self::Wiki,
+        Self::Diary,
+        Self::Course,
+        Self::Trip,
+    ];
 
     /// The value of the `kind` label.
     fn as_str(self) -> &'static str {
@@ -86,6 +94,7 @@ impl Module {
             Self::Wiki => "wiki",
             Self::Diary => "diary",
             Self::Course => "course",
+            Self::Trip => "trip",
         }
     }
 }

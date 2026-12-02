@@ -273,6 +273,7 @@ impl Invited<'_> {
                     ContainerKind::Wiki => "위키",
                     ContainerKind::Course => "학습 과정",
                     ContainerKind::Diary => "일기",
+                    ContainerKind::Trip => "여행 일정",
                 };
                 format!("{inviter} 님이 {organization}의 {kind} “{title}”에 초대했습니다")
             }
@@ -282,6 +283,7 @@ impl Invited<'_> {
                     ContainerKind::Wiki => "wiki",
                     ContainerKind::Course => "course",
                     ContainerKind::Diary => "diary",
+                    ContainerKind::Trip => "trip",
                 };
                 format!("{inviter} invited you to the {kind} “{title}” of {organization}")
             }

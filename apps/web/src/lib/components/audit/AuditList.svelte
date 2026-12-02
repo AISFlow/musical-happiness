@@ -123,6 +123,7 @@
       case 'api_token_revoked':
         return m.audit_api_token_revoked({ actor, subject, prefix: record.detail ?? '' });
       case 'org_ai_updated':
+      case 'org_geo_updated':
         return m.audit_org_ai_updated({ actor, changes: aiChanges(record.detail) });
     }
   }

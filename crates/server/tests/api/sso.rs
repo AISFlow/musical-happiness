@@ -617,6 +617,7 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     "getSharedFileRecord",
     "getSharedPage",
     "getSharedPageTree",
+    "getSharedTrip",
     "getSharedUnit",
     "getSharedUnitTree",
     "getUserSettings",
@@ -725,6 +726,15 @@ impl Named {
             .replace("{commentId}", &self.unit_comment_id)
             .replace("{reviewId}", &self.review_id)
             .replace("{noteId}", &self.note_id)
+            .replace("{tripId}", &self.board.id)
+            .replace("{travelerId}", &self.board.id)
+            .replace("{stopId}", &self.board.id)
+            .replace("{dayDate}", "2026-07-10")
+            .replace("{itemId}", &self.board.id)
+            .replace("{bookingId}", &self.board.id)
+            .replace("{expenseId}", &self.board.id)
+            .replace("{taskId}", &self.board.id)
+            .replace("{contactId}", &self.board.id)
             .replace("{version}", "1")
             .replace("{fromVersion}", "1")
             .replace("{toVersion}", "1")

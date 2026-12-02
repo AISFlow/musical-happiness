@@ -421,7 +421,7 @@ fn count_imported(combined: &ContainersAndBlocks, files: usize) -> ImportCounts 
             ContainerKind::Board => counts.boards += 1,
             ContainerKind::Wiki => counts.wikis += 1,
             ContainerKind::Course => counts.courses += 1,
-            ContainerKind::Diary => {}
+            ContainerKind::Diary | ContainerKind::Trip => {}
         }
     }
     for block in &combined.blocks {

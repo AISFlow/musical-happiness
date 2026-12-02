@@ -1271,6 +1271,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/{orgId}/geo-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organization Google Maps proxy settings
+         * @description Returns whether external Google Maps proxy features are enabled for this organization,
+         *     whether an organization-owned BYOK key is stored (`hasOrgApiKey`, masked suffix in
+         *     `keyHint`), whether an operator fallback key is configured (`operatorKeyAvailable`), and
+         *     which source is active (`effectiveSource`). Plaintext API keys are never returned.
+         */
+        get: operations["getOrgGeoSettings"];
+        /**
+         * Update organization Google Maps proxy settings
+         * @description Sets whether external Google Maps proxy calls are enabled and optionally seals a
+         *     BYOK `apiKey` using `FVOCI_SECRET_KEY` (409 `secret_key_required` if the server has no
+         *     secret key). Omitting `apiKey` keeps the stored key; setting `clearApiKey` removes it
+         *     so the operator fallback key (if any) applies. Changes are audited under `org_geo_updated`
+         *     without recording any key material.
+         */
+        put: operations["putOrgGeoSettings"];
+        post?: never;
+        /**
+         * Reset organization Google Maps proxy settings
+         * @description Removes the organization's stored `org_geo_settings` row and clears any sealed BYOK
+         *     API key, reverting to server defaults (`operator` key if configured, otherwise `none`).
+         */
+        delete: operations["deleteOrgGeoSettings"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/{orgId}/leave": {
         parameters: {
             query?: never;
@@ -2067,6 +2103,30 @@ export interface paths {
          *     in the trash, and a board's or a course's token are 404.
          */
         get: operations["getSharedPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shared/{containerId}/trip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sanitized read-only 4-tab snapshot of a shared trip
+         * @description Returns the trip's schedule, daily rollups, stored coordinates/polylines, bookings,
+         *     prep lists, and (unless hidden by `shareHideExpenses`) expenses and settlement summary
+         *     for a companion holding the trip's public link read token. Strips all user identifiers,
+         *     honors `shareHideSensitiveNotes`, never calls external Google Maps APIs, and answers
+         *     404 for non-trip containers or invalid tokens.
+         */
+        get: operations["getSharedTrip"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7213,6 +7273,650 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/trips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List trips in a workspace
+         * @description Returns every `ContainerKind::Trip` container the caller can read in the workspace,
+         *     ordered by `createdAt` descending, then by `id`.
+         */
+        get: operations["listTrips"];
+        put?: never;
+        /**
+         * Create a trip container
+         * @description Creates a `ContainerKind::Trip` container, makes the caller its admin, files it under
+         *     their default category, and initializes `trip_settings` (`allowExternalGeo` defaults to
+         *     `false` in personal spaces and `true` in shared organizations). Guests are refused (403).
+         */
+        post: operations["createTrip"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/import-xlsx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import an `.xlsx` travel workbook into a new Trip
+         * @description Parses a bounded `.xlsx` workbook (at most 32 MiB compressed and 32 MiB decompressed)
+         *     across itinerary, wishlist, bookings, travelers, expenses, tasks, packing, and contacts
+         *     sheets, extracting coordinates from `=HYPERLINK(...)` and Google Maps links offline.
+         *     Malformed files or ZIP bombs return 422. Guests are refused (403).
+         */
+        post: operations["importTripXlsx"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Full 4-tab snapshot of a trip
+         * @description Returns container metadata, settings, travelers, computed daily rollups (driving vs stay
+         *     minutes, distance, fuel hints, time-zone shifts, multi-stop Maps URLs), stops with
+         *     conflict badges, Plan B wishlist, bookings, expenses, settlement transfers, tasks,
+         *     packing items, contacts, and effective external geo proxy status. Non-trip containers
+         *     return 404.
+         */
+        get: operations["getTrip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List trip bookings
+         * @description Returns reservations and vouchers ordered by `startAt` ascending, then `sortOrder`, then `id`.
+         */
+        get: operations["listTripBookings"];
+        put?: never;
+        /** Create a trip booking */
+        post: operations["createTripBooking"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/bookings/{bookingId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a trip booking */
+        delete: operations["deleteTripBooking"];
+        options?: never;
+        head?: never;
+        /** Update a trip booking */
+        patch: operations["patchTripBooking"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List trip emergency contacts
+         * @description Returns emergency contacts ordered by `needsInput` descending, then `sortOrder`, then `id`.
+         */
+        get: operations["listTripContacts"];
+        put?: never;
+        /** Create a trip emergency contact */
+        post: operations["createTripContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/contacts/{contactId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a trip emergency contact */
+        delete: operations["deleteTripContact"];
+        options?: never;
+        head?: never;
+        /** Update a trip emergency contact */
+        patch: operations["patchTripContact"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/days/{dayDate}/shift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Atomically ripple-shift a day's stops
+         * @description Shifts `arriveTime` and `departTime` by `deltaMinutes` for `fromStopId` and every later
+         *     stop on `dayDate` within a single transaction. Returns 400 and rolls back untouched if
+         *     any affected stop would cross midnight (`00:00..23:59`).
+         */
+        post: operations["shiftTripDay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/expenses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List trip expenses
+         * @description Returns multi-currency expenses with split entries ordered by `expenseDate` ascending,
+         *     then `createdAt`, then `id`.
+         */
+        get: operations["listTripExpenses"];
+        put?: never;
+        /** Create a trip expense */
+        post: operations["createTripExpense"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/expenses/{expenseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a trip expense */
+        delete: operations["deleteTripExpense"];
+        options?: never;
+        head?: never;
+        /** Update a trip expense */
+        patch: operations["patchTripExpense"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/export.geojson": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export trip stops, bookings, and route lines as `GeoJSON` (offline) */
+        get: operations["exportTripGeoJson"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/export.gpx": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export trip waypoints and routes as GPX 1.1 (offline) */
+        get: operations["exportTripGpx"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/export.ics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export trip itinerary stops and bookings as RFC 5545 iCalendar `.ics` (offline) */
+        get: operations["exportTripIcs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/geo/compute-route": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compute leg travel time, distance, and polyline
+         * @description Calls Google Routes API via the server proxy when external geo is enabled and a key is
+         *     configured (`source: "google_routes"`), and automatically degrades to a pure-Rust
+         *     offline Haversine + road-factor estimate (`source: "haversine_estimate"`) when external
+         *     geo is disabled or unconfigured. May return 429 `geo_rate_limited`, 503
+         *     `geo_key_unreadable`, or 503 `geo_unavailable`.
+         */
+        post: operations["computeTripRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/geo/parse-location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Parse coordinates from a map URL or coordinate string (offline)
+         * @description Extracts `(lat, lng)` and an optional label from Google Maps URLs, Apple Maps URLs,
+         *     decimal coordinates, or degrees-minutes-seconds (DMS) text without making any outbound
+         *     network calls. Returns 400 when no valid coordinates are found.
+         */
+        post: operations["parseTripLocation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/geo/places-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search places via server-proxied Google Places API (New)
+         * @description Proxies Google Places Text Search through the server so the browser never calls Google
+         *     directly or weakens CSP. Refuses with 403 `external_geo_disabled` when the trip or
+         *     organization has external geo turned off (default in personal spaces), 503
+         *     `geo_not_configured` when no API key is set, 503 `geo_key_unreadable` when a sealed
+         *     organization key cannot be opened, 429 `geo_rate_limited` when operator-key hourly
+         *     quotas are exceeded, and 503 `geo_unavailable` if Google does not answer.
+         */
+        post: operations["searchTripPlaces"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/geo/static-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Proxied same-origin static map PNG for a trip or day
+         * @description Renders numbered stop markers and stored route polylines through Google Maps Static API
+         *     (clamped to `64..=640` pixels) and streams the verified `image/png` from the same origin
+         *     with `Cache-Control: private, max-age=3600`. Refuses with 403 `external_geo_disabled`
+         *     when external geo is off, 400 when no geocoded stops exist, 429 `geo_rate_limited`, or
+         *     503 (`geo_not_configured`, `geo_key_unreadable`, `geo_unavailable`).
+         */
+        get: operations["getTripStaticMap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/packing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List trip packing checklist items
+         * @description Returns packing items ordered by `scope` ascending, then `sortOrder`, then `id`.
+         */
+        get: operations["listTripPackingItems"];
+        put?: never;
+        /** Create a trip packing item */
+        post: operations["createTripPackingItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/packing/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a trip packing item */
+        delete: operations["deleteTripPackingItem"];
+        options?: never;
+        head?: never;
+        /** Update a trip packing item */
+        patch: operations["patchTripPackingItem"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update trip settings
+         * @description Replaces date range, home/default currencies, exchange rates, trip principles,
+         *     `allowExternalGeo`, and public-link redaction toggles. Requires editor access.
+         */
+        put: operations["putTripSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/settlement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compute multi-currency settlement summary
+         * @description Aggregates totals by currency, category, and date (accounting for date-active traveler
+         *     headcount changes) in integer minor units with zero rounding drift, and produces a
+         *     minimal directed transfer plan.
+         */
+        get: operations["getTripSettlement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/stops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List trip itinerary stops
+         * @description Returns stops with computed stay duration and conflict/hours warnings, ordered by
+         *     `dayDate` ascending, then `sortOrder`, then `id`.
+         */
+        get: operations["listTripStops"];
+        put?: never;
+        /**
+         * Create an itinerary stop
+         * @description Automatically extracts `(lat, lng)` from `mapsUrl` offline when coordinates are omitted.
+         */
+        post: operations["createTripStop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/stops/{stopId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an itinerary stop */
+        delete: operations["deleteTripStop"];
+        options?: never;
+        head?: never;
+        /** Update an itinerary stop */
+        patch: operations["patchTripStop"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/stops/{stopId}/demote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Demote a scheduled stop to the Plan B wishlist
+         * @description Atomically removes the stop from the schedule and inserts it into `trip_wishlist`,
+         *     preserving its geographic coordinates and metadata.
+         */
+        post: operations["demoteTripStop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List pre-departure trip tasks
+         * @description Returns preparation tasks ordered by `done` ascending, then `sortOrder`, then `id`.
+         */
+        get: operations["listTripTasks"];
+        put?: never;
+        /** Create a pre-departure trip task */
+        post: operations["createTripTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/tasks/{taskId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a pre-departure trip task */
+        delete: operations["deleteTripTask"];
+        options?: never;
+        head?: never;
+        /** Update a pre-departure trip task */
+        patch: operations["patchTripTask"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/travelers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List trip travelers
+         * @description Returns travelers of the trip ordered by `sortOrder` ascending, then by `id`.
+         */
+        get: operations["listTripTravelers"];
+        put?: never;
+        /** Add a traveler to a trip */
+        post: operations["createTripTraveler"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/travelers/{travelerId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a trip traveler */
+        delete: operations["deleteTripTraveler"];
+        options?: never;
+        head?: never;
+        /** Update a trip traveler */
+        patch: operations["patchTripTraveler"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/wishlist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Plan B wishlist items
+         * @description Returns candidate places ordered by `sortOrder` ascending, then by `id`.
+         */
+        get: operations["listTripWishlist"];
+        put?: never;
+        /** Add a Plan B wishlist item */
+        post: operations["createTripWishlistItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/wishlist/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a Plan B wishlist item */
+        delete: operations["deleteTripWishlistItem"];
+        options?: never;
+        head?: never;
+        /** Update a Plan B wishlist item */
+        patch: operations["patchTripWishlistItem"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/trips/{tripId}/wishlist/{itemId}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote a Plan B wishlist item into the itinerary
+         * @description Atomically deletes the wishlist entry and inserts a scheduled stop on `dayDate`,
+         *     carrying over its coordinates, Google Place ID, and notes.
+         */
+        post: operations["promoteTripWishlistItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/uploads/{uploadId}": {
         parameters: {
             query?: never;
@@ -7960,6 +8664,10 @@ export interface components {
             hasMoreMeetings: boolean;
             /** @description Whether more than 100 reviews matched across open workspaces. */
             hasMoreReviews: boolean;
+            /** @description Whether more than 100 trip cancellation warnings matched across open workspaces. */
+            hasMoreTripCancelWarnings: boolean;
+            /** @description Whether more than 100 trips matched across open workspaces. */
+            hasMoreTrips: boolean;
             /** @description Whether more than 100 units matched across open workspaces. */
             hasMoreUnits: boolean;
             /**
@@ -7974,6 +8682,10 @@ export interface components {
             reviews: components["schemas"]["TodayReviewEntry"][];
             /** @description Caller's current calendar day (`YYYY-MM-DD`). */
             today: string;
+            /** @description Trip booking free-cancellation deadlines within 3 days across open workspaces. */
+            tripCancelWarnings: components["schemas"]["TodayTripCancelWarning"][];
+            /** @description Active or upcoming (`D-7`..end) trips across open workspaces (up to 100). */
+            trips: components["schemas"]["TodayTripItem"][];
             /** @description Enrolled course units scheduled for today or overdue across open workspaces. */
             units: components["schemas"]["TodayUnitEntry"][];
         };
@@ -8169,7 +8881,7 @@ export interface components {
          * @description What a record of the audit log says was done.
          * @enum {string}
          */
-        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated";
+        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_geo_updated";
         /** @description A user as a record of the audit log names them. */
         AuditPerson: {
             /** @description The name the user shows; empty for none. */
@@ -9238,11 +9950,12 @@ export interface components {
         };
         /**
          * @description What a container of a workspace is for: a board holds cards and their views, a wiki
-         *     holds pages, a diary holds the entries of its days, and a course holds chapters and
-         *     units. A container is of one kind from when it is made and never of another.
+         *     holds pages, a diary holds the entries of its days, a course holds chapters and
+         *     units, and a trip holds travel plans, bookings, expenses and checklists. A container
+         *     is of one kind from when it is made and never of another.
          * @enum {string}
          */
-        ContainerKind: "board" | "wiki" | "diary" | "course";
+        ContainerKind: "board" | "wiki" | "diary" | "course" | "trip";
         /** @description A user's membership of a board. */
         ContainerMember: {
             /** @description The identifier of the board. */
@@ -10019,6 +10732,24 @@ export interface components {
             /** @description The secret from the reset link's fragment. */
             token: string;
         };
+        /**
+         * @description Whose Google Maps API key a request uses.
+         * @enum {string}
+         */
+        GeoKeySource: "org" | "operator" | "none";
+        /** @description A geographic point (`lat`, `lng`) used in route computation requests. */
+        GeoPoint: {
+            /**
+             * Format: double
+             * @description Latitude in WGS84 degrees (`-90..=90`).
+             */
+            lat: number;
+            /**
+             * Format: double
+             * @description Longitude in WGS84 degrees (`-180..=180`).
+             */
+            lng: number;
+        };
         /** @description A request to turn the invitations of guests to a workspace's boards on or off. */
         GuestInvitationsChange: {
             /** @description Whether the admins of the workspace's boards may invite guests to them. */
@@ -10114,6 +10845,16 @@ export interface components {
             warnings: components["schemas"]["ImportWarning"][];
             /** @description Number of additional skipped items or warnings omitted past `MAX_REPORTED_WARNINGS`. */
             warningsOmitted?: number;
+        };
+        /** @description Multipart form for importing a multi-sheet `.xlsx` travel workbook into a new Trip. */
+        ImportTripXlsxForm: {
+            /**
+             * Format: binary
+             * @description The `.xlsx` workbook file (at most 32 MiB).
+             */
+            file: string;
+            /** @description Optional fallback trip title when the workbook does not specify one. */
+            title?: string;
         };
         /** @description One skipped or degraded item recorded during an import. */
         ImportWarning: {
@@ -10337,7 +11078,7 @@ export interface components {
             diaries?: number;
             /**
              * Format: int64
-             * @description How many files its boards, wikis, diaries and courses in use hold.
+             * @description How many files its boards, wikis, diaries, courses and trips in use hold.
              */
             files?: number;
             /** @description The organization's identifier. */
@@ -10346,6 +11087,11 @@ export interface components {
             kind: components["schemas"]["OrgKind"];
             /** @description Its name; empty if it was given none, as the account's own space always is. */
             name: string;
+            /**
+             * Format: int64
+             * @description How many trips it has in use.
+             */
+            trips?: number;
             /**
              * Format: int64
              * @description How many wikis it has in use.
@@ -11002,6 +11748,300 @@ export interface components {
             /** @description The user of the session: a user subscribes for themselves only. */
             userId: string;
         };
+        /** @description Request payload for `POST /api/v1/w/{workspaceId}/trips`. */
+        NewTrip: {
+            /** @description Trip description; defaults to empty. */
+            description?: string;
+            /** @description Trip icon (typically an emoji); defaults to empty. */
+            icon?: string;
+            /** @description Minimum role for members joining an open trip; defaults to `editor`. */
+            minimumRole?: components["schemas"]["MinimumRole"];
+            /** @description Trip title; defaults to empty. */
+            title?: string;
+            /** @description Whether the trip is `open` to workspace workers or `private` to invited members. */
+            visibility: components["schemas"]["ContainerVisibility"];
+        };
+        /** @description Body for `POST .../bookings`. */
+        NewTripBooking: {
+            /** @description Baggage or pickup note. */
+            baggageNote?: string;
+            /** @description Kind of booking. */
+            bookingKind: components["schemas"]["TripBookingKind"];
+            /** @description Optional flight/booking code. */
+            codeOrFlightNo?: string;
+            /** @description Optional confirmation/PNR code. */
+            confirmationNo?: string;
+            /** @description Optional ISO country code. */
+            countryCode?: string | null;
+            /** @description Optional currency code. */
+            currency?: string;
+            /** @description Destination or street address. */
+            destinationOrAddress?: string;
+            /** @description End date or datetime text. */
+            endAt?: string;
+            /** @description Attached voucher file IDs. */
+            fileIds?: string[];
+            /** @description Optional free-cancellation deadline (`YYYY-MM-DD`). */
+            freeCancelUntil?: string | null;
+            /** @description Optional Google Place ID. */
+            googlePlaceId?: string | null;
+            /** @description Guests or authorized drivers. */
+            guestsOrDrivers?: string;
+            /**
+             * Format: double
+             * @description Optional latitude.
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description Optional longitude.
+             */
+            lng?: number | null;
+            /** @description Origin or region. */
+            originOrRegion?: string;
+            /** @description Cancellation policy note. */
+            policyNote?: string;
+            /** @description Provider name. */
+            provider: string;
+            /**
+             * Format: int32
+             * @description Optional sort order.
+             */
+            sortOrder?: number | null;
+            /** @description Start date or datetime text. */
+            startAt?: string;
+            /** @description Terminal or room label. */
+            terminalOrRoom?: string;
+            /**
+             * Format: int64
+             * @description Optional total cost in minor currency units.
+             */
+            totalCostMinor?: number | null;
+        };
+        /** @description Body for `POST .../contacts`. */
+        NewTripContact: {
+            /** @description Address text. */
+            address?: string;
+            /** @description Email address. */
+            email?: string;
+            /** @description Contact name. */
+            name: string;
+            /** @description Highlights missing contact details that must be filled in. */
+            needsInput?: boolean;
+            /** @description Notes. */
+            notes?: string;
+            /** @description Phone number. */
+            phone?: string;
+            /** @description Role or label. */
+            roleOrLabel?: string;
+            /**
+             * Format: int32
+             * @description Optional sort order.
+             */
+            sortOrder?: number | null;
+        };
+        /** @description Body for `POST .../expenses`. */
+        NewTripExpense: {
+            /**
+             * Format: int64
+             * @description Amount in minor currency units (`>= 0`).
+             */
+            amountMinor: number;
+            /** @description Spending category. */
+            category?: components["schemas"]["TripExpenseCategory"];
+            /** @description Currency code (e.g. `"USD"`, `"KRW"`). */
+            currency: string;
+            /** @description Calendar date of the expense (`YYYY-MM-DD`). */
+            expenseDate: string;
+            /** @description Attached receipt file IDs. */
+            fileIds?: string[];
+            /** @description Optional notes. */
+            notes?: string;
+            /** @description Optional traveler who paid. */
+            paidByTravelerId?: string | null;
+            /** @description Split mode. */
+            splitMode?: components["schemas"]["TripExpenseSplitMode"];
+            /** @description Explicit split participants for `equal_selected` / `exact_amounts`. */
+            splits?: components["schemas"]["TripExpenseSplitInput"][];
+            /** @description Expense title. */
+            title: string;
+        };
+        /** @description Body for `POST .../packing`. */
+        NewTripPackingItem: {
+            /** @description Optional assigned traveler ID. */
+            assigneeTravelerId?: string | null;
+            /** @description Optional category. */
+            category?: string;
+            /** @description Optional notes. */
+            notes?: string;
+            /** @description Whether already packed. */
+            packed?: boolean;
+            /**
+             * Format: int32
+             * @description Quantity (`>= 1`, defaults to 1).
+             */
+            quantity?: number;
+            /** @description Shared vs personal scope. */
+            scope?: components["schemas"]["TripPackingScope"];
+            /**
+             * Format: int32
+             * @description Optional sort order.
+             */
+            sortOrder?: number | null;
+            /** @description Packing item title. */
+            title: string;
+        };
+        /** @description Body for `POST .../stops`. */
+        NewTripStop: {
+            /** @description Optional local arrival time (`HH:MM`). */
+            arriveTime?: string | null;
+            /** @description Optional country code. */
+            countryCode?: string | null;
+            /** @description Calendar day (`YYYY-MM-DD`). */
+            dayDate: string;
+            /** @description Optional local departure time (`HH:MM`). */
+            departTime?: string | null;
+            /**
+             * Format: double
+             * @description Incoming leg distance in kilometers.
+             */
+            distanceKm?: number | null;
+            /**
+             * Format: int32
+             * @description Optional elevation in meters.
+             */
+            elevationM?: number | null;
+            /** @description Attached container file IDs. */
+            fileIds?: string[];
+            /** @description Optional formatted address. */
+            formattedAddress?: string;
+            /** @description Gas/EV charging note. */
+            gasNote?: string;
+            /** @description Optional Google Place ID. */
+            googlePlaceId?: string | null;
+            /** @description Optional IANA time zone. */
+            ianaTz?: string | null;
+            /**
+             * Format: double
+             * @description Optional WGS84 latitude.
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description Optional WGS84 longitude.
+             */
+            lng?: number | null;
+            /** @description Optional Maps URL (coordinates auto-extracted if `lat`/`lng` omitted). */
+            mapsUrl?: string;
+            /** @description Meal note. */
+            mealNote?: string;
+            /** @description Optional venue opening hours text. */
+            openHours?: string;
+            /** @description Parking note. */
+            parking?: string;
+            /** @description Optional place name. */
+            placeName?: string;
+            /** @description Optional reservation time (`HH:MM`). */
+            reservationTime?: string | null;
+            /** @description Optional encoded road polyline. */
+            routePolyline?: string | null;
+            /** @description Incoming route description. */
+            routeText?: string;
+            /**
+             * Format: int32
+             * @description Optional position within `dayDate`.
+             */
+            sortOrder?: number | null;
+            /** @description Tips note. */
+            tipsNote?: string;
+            /** @description Stop title. */
+            title: string;
+            /** @description Incoming leg directions URL. */
+            transitMapsUrl?: string;
+            /**
+             * Format: int32
+             * @description Incoming transit duration in minutes.
+             */
+            transitMinutes?: number | null;
+            /** @description Mode of travel for incoming leg. */
+            transitMode?: components["schemas"]["TripTransitMode"];
+            /** @description Weather note. */
+            weatherNote?: string;
+            /** @description Weather forecast URL. */
+            weatherUrl?: string;
+        };
+        /** @description Body for `POST .../tasks`. */
+        NewTripTask: {
+            /** @description Optional assignee traveler ID. */
+            assigneeTravelerId?: string | null;
+            /** @description Optional category. */
+            category?: string;
+            /** @description Initial completion state. */
+            done?: boolean;
+            /** @description Optional due date (`YYYY-MM-DD`). */
+            dueDate?: string | null;
+            /** @description Optional notes. */
+            notes?: string;
+            /**
+             * Format: int32
+             * @description Optional sort order.
+             */
+            sortOrder?: number | null;
+            /** @description Task title. */
+            title: string;
+        };
+        /** @description Body for `POST .../travelers`. */
+        NewTripTraveler: {
+            /** @description Optional inclusive start date (`YYYY-MM-DD`). */
+            activeFrom?: string | null;
+            /** @description Optional inclusive end date (`YYYY-MM-DD`). */
+            activeUntil?: string | null;
+            /** @description Traveler display name. */
+            name: string;
+            /** @description Optional role label. */
+            role?: string;
+            /**
+             * Format: int32
+             * @description Optional display order.
+             */
+            sortOrder?: number;
+            /** @description Optional linked fvoci user identifier. */
+            userId?: string | null;
+        };
+        /** @description Body for `POST .../wishlist`. */
+        NewTripWishlistItem: {
+            /** @description Candidate category. */
+            category?: components["schemas"]["TripWishlistCategory"];
+            /** @description Optional ISO country code. */
+            countryCode?: string | null;
+            /** @description Optional formatted address. */
+            formattedAddress?: string | null;
+            /** @description Optional Google Place ID. */
+            googlePlaceId?: string | null;
+            /**
+             * Format: double
+             * @description Optional latitude.
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description Optional longitude.
+             */
+            lng?: number | null;
+            /** @description Optional Maps URL. */
+            mapsUrl?: string;
+            /** @description Optional notes. */
+            notes?: string;
+            /** @description Region or city label. */
+            region?: string;
+            /**
+             * Format: int32
+             * @description Optional sort order.
+             */
+            sortOrder?: number | null;
+            /** @description Place title. */
+            title: string;
+        };
         /** @description A unit or chapter to make in a course. */
         NewUnit: {
             /**
@@ -11603,6 +12643,33 @@ export interface components {
              *     counts as the organization's.
              */
             source: components["schemas"]["AiKeySource"];
+        };
+        /** @description Request payload for `PUT /api/v1/org/{orgId}/geo-settings`. */
+        OrgGeoSettingsChange: {
+            /** @description Optional new Google Maps API key to seal and store; omit to keep the current key. */
+            apiKey?: string;
+            /** @description Set to `true` to remove the stored organization key; cannot be paired with `apiKey`. */
+            clearApiKey?: boolean;
+            /** @description Whether external Google Maps API proxy calls are enabled for the organization. */
+            enabled: boolean;
+        };
+        /** @description Organization Google Maps geo proxy settings as administrators inspect them. */
+        OrgGeoSettingsView: {
+            /** @description Active key source used when a trip invokes the geo proxy. */
+            effectiveSource: components["schemas"]["GeoKeySource"];
+            /** @description Whether external Google Maps API proxy calls are enabled for this organization. */
+            enabled: boolean;
+            /** @description Whether the organization has stored its own sealed API key. */
+            hasOrgApiKey: boolean;
+            /** @description Masked trailing characters of the stored key (`…abcd`); empty when none is stored. */
+            keyHint: string;
+            /** @description Whether the server operator configured `FVOCI_GOOGLE_MAPS_API_KEY`. */
+            operatorKeyAvailable: boolean;
+            /**
+             * Format: int64
+             * @description Last modification timestamp in milliseconds since the Unix epoch; `0` if never set.
+             */
+            updatedAt: number;
         };
         /**
          * @description What an organization is.
@@ -12598,7 +13665,7 @@ export interface components {
          * @description The kind of thing a search finds.
          * @enum {string}
          */
-        SearchKind: "card" | "page" | "entry" | "unit";
+        SearchKind: "card" | "page" | "entry" | "unit" | "trip";
         /** @description What `ping` reports about the server. */
         ServerMetadata: {
             /** @description The build date; empty unless set at build time. */
@@ -12648,6 +13715,37 @@ export interface components {
              */
             timeZone?: string | null;
             weekStart?: components["schemas"]["WeekStart"] | null;
+        };
+        /**
+         * @description Sanitized read-only 4-tab view returned over a public link (`GET /api/v1/shared/{containerId}/trip`).
+         *
+         *     Never triggers external Google Maps API calls, strips all fvoci user IDs, and honors
+         *     `shareHideExpenses` and `shareHideSensitiveNotes`.
+         */
+        SharedTripSnapshot: {
+            /** @description Bookings; confirmation numbers and policies redacted when configured. */
+            bookings: components["schemas"]["TripBooking"][];
+            /** @description Contacts; phone/email/address/notes redacted when `shareHideSensitiveNotes` is `true`. */
+            contacts: components["schemas"]["TripContact"][];
+            /** @description Sanitized container metadata (`createdBy`, `modifiedBy`, `workspaceId` cleared). */
+            container: components["schemas"]["Container"];
+            /** @description Computed per-day rollups and multi-stop Google Maps links using stored coordinates only. */
+            days: components["schemas"]["TripDaySummary"][];
+            /** @description Expenses; empty when `settings.shareHideExpenses` is `true`. */
+            expenses: components["schemas"]["TripExpense"][];
+            /** @description Packing checklist items; notes redacted when `shareHideSensitiveNotes` is `true`. */
+            packingItems: components["schemas"]["TripPackingItem"][];
+            /** @description Trip settings with dates, currencies, principles, and active share redaction flags. */
+            settings: components["schemas"]["TripSettings"];
+            settlement?: components["schemas"]["TripSettlementSummary"] | null;
+            /** @description Stops with stored coordinates and polylines; private notes redacted when configured. */
+            stops: components["schemas"]["TripStop"][];
+            /** @description Pre-departure tasks; notes redacted when `shareHideSensitiveNotes` is `true`. */
+            tasks: components["schemas"]["TripTask"][];
+            /** @description Travelers with `userId` always omitted. */
+            travelers: components["schemas"]["TripTraveler"][];
+            /** @description Plan B wishlist; private notes redacted when configured. */
+            wishlist: components["schemas"]["TripWishlistItem"][];
         };
         /** @description A stretch of a snippet: text as it is in the body, never markup. */
         SnippetPart: {
@@ -12981,6 +14079,78 @@ export interface components {
              */
             updatedAt: number;
         };
+        /** @description A booking whose `freeCancelUntil` deadline falls within the next 3 days (`today..=today+3`). */
+        TodayTripCancelWarning: {
+            /** @description Booking identifier. */
+            bookingId: string;
+            /** @description Kind of booking (`flight`, `rental_car`, `lodging`, `transit_or_pass`). */
+            bookingKind: string;
+            /** @description Trip container identifier. */
+            containerId: string;
+            /**
+             * Format: int32
+             * @description Remaining calendar days until the deadline (`0..=3`).
+             */
+            daysLeft: number;
+            /** @description Free-cancellation deadline date (`YYYY-MM-DD`). */
+            freeCancelUntil: string;
+            /** @description Booking provider name. */
+            provider: string;
+            /** @description Trip title. */
+            tripTitle: string;
+            /** @description Workspace metadata. */
+            workspace: components["schemas"]["TodayWorkspaceMeta"];
+        };
+        /** @description A booking starting today (flight departure, lodging check-in, rental pickup, etc.). */
+        TodayTripCheckinSummary: {
+            /** @description Booking identifier. */
+            bookingId: string;
+            /** @description Kind of booking (`flight`, `rental_car`, `lodging`, `transit_or_pass`). */
+            bookingKind: string;
+            /** @description Optional confirmation number. */
+            confirmationNo: string;
+            /** @description Provider or airline/hotel name. */
+            provider: string;
+            /** @description Start date/time text (`YYYY-MM-DD` or ISO timestamp). */
+            startAt: string;
+        };
+        /** @description An active or soon-starting trip (`D-7` through `endDate`) surfaced on `'Today'`. */
+        TodayTripItem: {
+            /** @description Trip container identifier. */
+            containerId: string;
+            /**
+             * Format: int32
+             * @description Days until departure (`<= 0` while the trip is in progress; `1..=7` when upcoming).
+             */
+            daysUntilStart: number;
+            /** @description Trip end date (`YYYY-MM-DD`). */
+            endDate: string;
+            /** @description Trip start date (`YYYY-MM-DD`). */
+            startDate: string;
+            /** @description Bookings starting on `today` (flights, lodging check-ins, rentals). */
+            todayCheckins: components["schemas"]["TodayTripCheckinSummary"][];
+            /** @description Stops scheduled on `today`. */
+            todayStops: components["schemas"]["TodayTripStopSummary"][];
+            /** @description Trip icon, if any. */
+            tripIcon: string;
+            /** @description Trip title. */
+            tripTitle: string;
+            /** @description Workspace metadata. */
+            workspace: components["schemas"]["TodayWorkspaceMeta"];
+        };
+        /** @description A stop scheduled for today inside an active trip. */
+        TodayTripStopSummary: {
+            /** @description Optional local arrival time (`HH:MM`). */
+            arriveTime?: string | null;
+            /** @description Optional local departure time (`HH:MM`). */
+            departTime?: string | null;
+            /** @description Optional place name. */
+            placeName: string;
+            /** @description Stop identifier. */
+            stopId: string;
+            /** @description Stop title. */
+            title: string;
+        };
         /** @description An enrolled course unit scheduled for today or overdue, paired with its workspace. */
         TodayUnitEntry: components["schemas"]["LearningTodayItem"] & {
             /** @description Workspace metadata. */
@@ -12998,6 +14168,1161 @@ export interface components {
             workspaceId: string;
             /** @description Workspace display name (empty for a personal space's unnamed workspace). */
             workspaceName: string;
+        };
+        /** @description One reservation or voucher ticket on Tab 2 (`trip_bookings`). */
+        TripBooking: {
+            /** @description Baggage allowance or pickup counter instructions. */
+            baggageNote: string;
+            /** @description Kind of reservation (`flight`, `rental_car`, `lodging`, `transit_or_pass`). */
+            bookingKind: components["schemas"]["TripBookingKind"];
+            /** @description Flight number, car class, or pass code. */
+            codeOrFlightNo: string;
+            /** @description Booking confirmation / PNR code. */
+            confirmationNo: string;
+            /** @description Owning trip container identifier. */
+            containerId: string;
+            /** @description Optional ISO 3166-1 alpha-2 country code. */
+            countryCode?: string | null;
+            /**
+             * Format: int64
+             * @description Creation time in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Currency code of `totalCostMinor` (e.g. `"USD"`, `"KRW"`). */
+            currency: string;
+            /** @description Arrival airport, dropoff branch, or hotel address. */
+            destinationOrAddress: string;
+            /** @description End date or ISO datetime text. */
+            endAt: string;
+            /** @description Attached voucher file IDs (`containers/{id}/files`). */
+            fileIds: string[];
+            /** @description Optional free-cancellation deadline (`YYYY-MM-DD`). */
+            freeCancelUntil?: string | null;
+            /** @description Optional Google Place ID. */
+            googlePlaceId?: string | null;
+            /** @description Listed guests or authorized drivers. */
+            guestsOrDrivers: string;
+            /** @description Booking identifier. */
+            id: string;
+            /**
+             * Format: double
+             * @description Optional WGS84 latitude.
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description Optional WGS84 longitude.
+             */
+            lng?: number | null;
+            /** @description Departure airport, pickup branch, or region. */
+            originOrRegion: string;
+            /** @description Cancellation and change policy details. */
+            policyNote: string;
+            /** @description Airline, hotel, rental company, or pass provider. */
+            provider: string;
+            /**
+             * Format: int32
+             * @description Sort order (ascending).
+             */
+            sortOrder: number;
+            /** @description Start date or ISO datetime text (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`). */
+            startAt: string;
+            /** @description Terminal, gate, room type, or seat note. */
+            terminalOrRoom: string;
+            /**
+             * Format: int64
+             * @description Optional total cost in minor currency units (e.g. cents for USD, won for KRW).
+             */
+            totalCostMinor?: number | null;
+            /**
+             * Format: int64
+             * @description Last modification time in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /**
+         * @description Kind of reservation or voucher ticket stored on Tab 2.
+         * @enum {string}
+         */
+        TripBookingKind: "flight" | "rental_car" | "lodging" | "transit_or_pass";
+        /** @description Body for `PATCH .../bookings/{bookingId}`. */
+        TripBookingPatch: {
+            /** @description Updated baggage note. */
+            baggageNote?: string | null;
+            bookingKind?: components["schemas"]["TripBookingKind"] | null;
+            /** @description Updated code or flight number. */
+            codeOrFlightNo?: string | null;
+            /** @description Updated confirmation number. */
+            confirmationNo?: string | null;
+            /** @description Updated country code (`Some(None)` clears). */
+            countryCode?: string | null;
+            /** @description Updated currency code. */
+            currency?: string | null;
+            /** @description Updated destination or address. */
+            destinationOrAddress?: string | null;
+            /** @description Updated end date/time. */
+            endAt?: string | null;
+            /** @description Updated attached file IDs. */
+            fileIds?: string[] | null;
+            /** @description Updated free-cancellation deadline (`Some(None)` clears). */
+            freeCancelUntil?: string | null;
+            /** @description Updated Google Place ID (`Some(None)` clears). */
+            googlePlaceId?: string | null;
+            /** @description Updated guests or drivers. */
+            guestsOrDrivers?: string | null;
+            /**
+             * Format: double
+             * @description Updated latitude (`Some(None)` clears).
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description Updated longitude (`Some(None)` clears).
+             */
+            lng?: number | null;
+            /** @description Updated origin or region. */
+            originOrRegion?: string | null;
+            /** @description Updated policy note. */
+            policyNote?: string | null;
+            /** @description Updated provider. */
+            provider?: string | null;
+            /**
+             * Format: int32
+             * @description Updated sort order.
+             */
+            sortOrder?: number | null;
+            /** @description Updated start date/time. */
+            startAt?: string | null;
+            /** @description Updated terminal or room. */
+            terminalOrRoom?: string | null;
+            /**
+             * Format: int64
+             * @description Updated total cost (`Some(None)` clears).
+             */
+            totalCostMinor?: number | null;
+        };
+        /** @description Spending total for one expense category in home currency minor units. */
+        TripCategoryTotal: {
+            /** @description Expense category. */
+            category: components["schemas"]["TripExpenseCategory"];
+            /**
+             * Format: int64
+             * @description Total spent in `homeCurrency` minor units.
+             */
+            homeMinor: number;
+        };
+        /** @description Request for `POST .../geo/compute-route`. */
+        TripComputeRouteRequest: {
+            /** @description Destination coordinate. */
+            destination: components["schemas"]["GeoPoint"];
+            /** @description Starting coordinate. */
+            origin: components["schemas"]["GeoPoint"];
+            /** @description Mode of travel (`drive`, `walk`, `transit`, `flight`, `ferry`, `none`). */
+            transitMode: components["schemas"]["TripTransitMode"];
+        };
+        /** @description Response of `computeTripRoute`. */
+        TripComputeRouteResponse: {
+            /**
+             * Format: double
+             * @description Estimated travel distance in kilometers (rounded to 1 decimal place).
+             */
+            distanceKm: number;
+            /** @description Optional encoded road polyline returned by Google Routes API. */
+            routePolyline?: string | null;
+            /** @description Whether Google Routes API or the offline Haversine fallback answered. */
+            source: components["schemas"]["TripRouteSource"];
+            /**
+             * Format: int32
+             * @description Estimated travel time in minutes.
+             */
+            transitMinutes: number;
+        };
+        /** @description One emergency or trip contact on Tab 4 (`trip_contacts`). */
+        TripContact: {
+            /** @description Street address or office location. */
+            address: string;
+            /** @description Owning trip container identifier. */
+            containerId: string;
+            /**
+             * Format: int64
+             * @description Creation time in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Email address text. */
+            email: string;
+            /** @description Contact identifier. */
+            id: string;
+            /** @description Contact or embassy / insurance / hotel desk name. */
+            name: string;
+            /** @description Flags contacts that still need to be filled in before departure. */
+            needsInput: boolean;
+            /** @description Additional notes. */
+            notes: string;
+            /** @description Phone number text. */
+            phone: string;
+            /** @description Role or category label (e.g. `"Embassy"`, `"Roadside Assistance"`). */
+            roleOrLabel: string;
+            /**
+             * Format: int32
+             * @description Sort order (ascending).
+             */
+            sortOrder: number;
+            /**
+             * Format: int64
+             * @description Last modification time in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /** @description Body for `PATCH .../contacts/{contactId}`. */
+        TripContactPatch: {
+            /** @description Updated address. */
+            address?: string | null;
+            /** @description Updated email address. */
+            email?: string | null;
+            /** @description Updated name. */
+            name?: string | null;
+            /** @description Updated `needsInput` flag. */
+            needsInput?: boolean | null;
+            /** @description Updated notes. */
+            notes?: string | null;
+            /** @description Updated phone number. */
+            phone?: string | null;
+            /** @description Updated role or label. */
+            roleOrLabel?: string | null;
+            /**
+             * Format: int32
+             * @description Updated sort order.
+             */
+            sortOrder?: number | null;
+        };
+        /** @description Spending totals for one original currency. */
+        TripCurrencyTotal: {
+            /**
+             * Format: int64
+             * @description Total spent in this currency's minor units.
+             */
+            amountMinor: number;
+            /** @description ISO 4217 currency code. */
+            currency: string;
+            /**
+             * Format: int64
+             * @description Converted total in the trip's `homeCurrency` minor units.
+             */
+            homeMinor: number;
+        };
+        /** @description Spending total for one calendar day with its active headcount. */
+        TripDayExpenseTotal: {
+            /** @description Number of travelers active on `dayDate`. */
+            activeTravelerCount: number;
+            /** @description Calendar date (`YYYY-MM-DD`). */
+            dayDate: string;
+            /**
+             * Format: int64
+             * @description Total spent on this date in `homeCurrency` minor units.
+             */
+            homeMinor: number;
+        };
+        /** @description Request for `POST .../days/{dayDate}/shift`. */
+        TripDayShiftRequest: {
+            /**
+             * Format: int32
+             * @description Delta in minutes (positive to delay, negative to pull earlier; non-zero, `-720..=720`).
+             */
+            deltaMinutes: number;
+            /** @description First stop on the day to shift; it and all following stops on that day are shifted. */
+            fromStopId: string;
+        };
+        /** @description Result of `shiftTripDay`. */
+        TripDayShiftResult: {
+            /** @description Calendar day that was shifted. */
+            dayDate: string;
+            /** @description Number of stops updated in the transaction. */
+            shiftedCount: number;
+            /** @description Updated stops for `dayDate` in order. */
+            stops: components["schemas"]["TripStop"][];
+        };
+        /** @description Per-day itinerary rollup computed from a trip's stops and lodging bookings. */
+        TripDaySummary: {
+            /** @description Calendar date (`YYYY-MM-DD`). */
+            dayDate: string;
+            /**
+             * Format: int32
+             * @description 1-based day number relative to `settings.startDate` (or earliest stop date).
+             */
+            dayNumber: number;
+            /** @description Earliest arrival or departure clock time (`HH:MM`) on this day. */
+            firstStart?: string | null;
+            /** @description `true` when the next calendar day has `totalDistanceKm >= 400.0` (refuel tonight). */
+            fuelRecommended: boolean;
+            /** @description Latest departure or arrival clock time (`HH:MM`) on this day. */
+            lastEnd?: string | null;
+            /** @description Name of the lodging booking covering this night, if any. */
+            lodgingTitle?: string | null;
+            /** @description `true` when `totalDistanceKm >= 400.0`. */
+            longDriveDay: boolean;
+            /** @description Multi-waypoint Google Maps directions URL across this day's ordered stops. */
+            multiStopMapsUrl?: string | null;
+            /** @description Number of scheduled stops on this day. */
+            stopCount: number;
+            /** @description Time-zone offset delta badge vs prior stop/day (e.g. `"-1h"`, `"+1h"`, `"+30m"`). */
+            timezoneShiftLabel?: string | null;
+            /**
+             * Format: double
+             * @description Sum of incoming leg distances on this day (km, rounded to 1 decimal).
+             */
+            totalDistanceKm: number;
+            /**
+             * Format: int32
+             * @description Sum of pure place stay/activity durations on this day (minutes).
+             */
+            totalStayMinutes: number;
+            /**
+             * Format: int32
+             * @description Sum of incoming pure transit/driving durations on this day (minutes).
+             */
+            totalTransitMinutes: number;
+        };
+        /** @description One trip expense on Tab 3 (`trip_expenses`). */
+        TripExpense: {
+            /**
+             * Format: int64
+             * @description Expense total in minor currency units (`>= 0`).
+             */
+            amountMinor: number;
+            /** @description Spending category. */
+            category: components["schemas"]["TripExpenseCategory"];
+            /** @description Owning trip container identifier. */
+            containerId: string;
+            /**
+             * Format: int64
+             * @description Creation time in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description ISO 4217 currency code (e.g. `"USD"`, `"KRW"`). */
+            currency: string;
+            /** @description Calendar date of the expense (`YYYY-MM-DD`). */
+            expenseDate: string;
+            /** @description Attached receipt file IDs (`containers/{id}/files`). */
+            fileIds: string[];
+            /** @description Expense identifier. */
+            id: string;
+            /** @description Additional expense note. */
+            notes: string;
+            /** @description Traveler who paid; `None` if unassigned or deleted. */
+            paidByTravelerId?: string | null;
+            /** @description How the expense is divided among travelers. */
+            splitMode: components["schemas"]["TripExpenseSplitMode"];
+            /** @description Explicit split entries (required for `equal_selected` and `exact_amounts`). */
+            splits: components["schemas"]["TripExpenseSplit"][];
+            /** @description Expense description. */
+            title: string;
+            /**
+             * Format: int64
+             * @description Last modification time in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /**
+         * @description Spending category for a trip expense on Tab 3.
+         * @enum {string}
+         */
+        TripExpenseCategory: "lodging" | "transport" | "food" | "tickets" | "shopping" | "insurance" | "other";
+        /** @description Body for `PATCH .../expenses/{expenseId}`. */
+        TripExpensePatch: {
+            /**
+             * Format: int64
+             * @description Updated amount in minor currency units.
+             */
+            amountMinor?: number | null;
+            category?: components["schemas"]["TripExpenseCategory"] | null;
+            /** @description Updated currency code. */
+            currency?: string | null;
+            /** @description Updated date (`YYYY-MM-DD`). */
+            expenseDate?: string | null;
+            /** @description Updated receipt file IDs. */
+            fileIds?: string[] | null;
+            /** @description Updated notes. */
+            notes?: string | null;
+            /** @description Updated payer (`Some(None)` clears). */
+            paidByTravelerId?: string | null;
+            splitMode?: components["schemas"]["TripExpenseSplitMode"] | null;
+            /** @description Replacement split list. */
+            splits?: components["schemas"]["TripExpenseSplitInput"][] | null;
+            /** @description Updated title. */
+            title?: string | null;
+        };
+        /** @description One explicit split participant on an expense (`trip_expense_splits`). */
+        TripExpenseSplit: {
+            /**
+             * Format: int64
+             * @description Explicit share in the expense's minor units (used by `exact_amounts`).
+             */
+            shareMinor: number;
+            /** @description Traveler identifier. */
+            travelerId: string;
+            /**
+             * Format: int32
+             * @description Optional integer weight (defaults to 1).
+             */
+            weight: number;
+        };
+        /** @description Split input entry supplied on expense creation or patch. */
+        TripExpenseSplitInput: {
+            /**
+             * Format: int64
+             * @description Share in minor units (used for `exact_amounts`; ignored or `0` for `equal_selected`).
+             */
+            shareMinor?: number;
+            /** @description Traveler identifier. */
+            travelerId: string;
+            /**
+             * Format: int32
+             * @description Optional positive weight (defaults to 1).
+             */
+            weight?: number;
+        };
+        /**
+         * @description How an expense is divided across travelers.
+         * @enum {string}
+         */
+        TripExpenseSplitMode: "all_active_on_date" | "equal_selected" | "exact_amounts";
+        /** @description Effective geo proxy availability reported inside a trip snapshot. */
+        TripGeoStatus: {
+            /** @description Effective API key source for this trip's organization. */
+            effectiveSource: components["schemas"]["GeoKeySource"];
+            /** @description Whether this trip allows external Google Maps proxy requests. */
+            externalGeoAllowed: boolean;
+            /** @description Whether the server operator configured a fallback API key. */
+            operatorKeyAvailable: boolean;
+        };
+        /** @description Counts of rows imported into each tab from an `.xlsx` workbook. */
+        TripImportCounts: {
+            /** @description Bookings created. */
+            bookings: number;
+            /** @description Contacts created. */
+            contacts: number;
+            /** @description Expenses created. */
+            expenses: number;
+            /** @description Packing items created. */
+            packingItems: number;
+            /** @description Itinerary stops created. */
+            stops: number;
+            /** @description Tasks created. */
+            tasks: number;
+            /** @description Travelers created. */
+            travelers: number;
+            /** @description Wishlist items created. */
+            wishlist: number;
+        };
+        /** @description Response of `POST /api/v1/w/{workspaceId}/trips/import-xlsx`. */
+        TripImportResult: {
+            /** @description Newly created `ContainerKind::Trip` container. */
+            container: components["schemas"]["Container"];
+            /** @description Counts of imported records per section. */
+            counts: components["schemas"]["TripImportCounts"];
+            /** @description Non-fatal warnings (e.g. skipped rows or unrecognized sheets). */
+            warnings: string[];
+        };
+        /** @description Request for offline URL or coordinate parsing (`POST .../geo/parse-location`). */
+        TripLocationParseRequest: {
+            /** @description Google Maps URL, Apple Maps URL, decimal coordinates, or DMS coordinates. */
+            text: string;
+        };
+        /**
+         * @description How an offline coordinate parse extracted coordinates.
+         * @enum {string}
+         */
+        TripLocationSource: "google_maps_url" | "apple_maps_url" | "decimal_coords" | "dms_coords";
+        /** @description One packing checklist item on Tab 4 (`trip_packing_items`). */
+        TripPackingItem: {
+            /** @description Optional assigned traveler identifier. */
+            assigneeTravelerId?: string | null;
+            /** @description Category (e.g. `"electronics"`, `"clothing"`, `"medicine"`). */
+            category: string;
+            /** @description Owning trip container identifier. */
+            containerId: string;
+            /**
+             * Format: int64
+             * @description Creation time in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Packing item identifier. */
+            id: string;
+            /** @description Optional notes. */
+            notes: string;
+            /** @description Whether the item is packed. */
+            packed: boolean;
+            /**
+             * Format: int32
+             * @description Quantity to pack (`>= 1`).
+             */
+            quantity: number;
+            /** @description Shared group gear vs personal checklist item. */
+            scope: components["schemas"]["TripPackingScope"];
+            /**
+             * Format: int32
+             * @description Sort order (ascending).
+             */
+            sortOrder: number;
+            /** @description Item name (e.g. `"Universal power adapter"`). */
+            title: string;
+            /**
+             * Format: int64
+             * @description Last modification time in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /** @description Body for `PATCH .../packing/{itemId}`. */
+        TripPackingItemPatch: {
+            /** @description Updated assignee (`Some(None)` clears). */
+            assigneeTravelerId?: string | null;
+            /** @description Updated category. */
+            category?: string | null;
+            /** @description Updated notes. */
+            notes?: string | null;
+            /** @description Updated packed flag. */
+            packed?: boolean | null;
+            /**
+             * Format: int32
+             * @description Updated quantity.
+             */
+            quantity?: number | null;
+            scope?: components["schemas"]["TripPackingScope"] | null;
+            /**
+             * Format: int32
+             * @description Updated sort order.
+             */
+            sortOrder?: number | null;
+            /** @description Updated title. */
+            title?: string | null;
+        };
+        /**
+         * @description Whether a packing checklist item is shared by the group or personal.
+         * @enum {string}
+         */
+        TripPackingScope: "shared" | "personal";
+        /** @description Extracted coordinates and optional human label from `TripLocationParseRequest`. */
+        TripParsedLocation: {
+            /** @description Optional place label extracted from the URL path or query. */
+            label?: string | null;
+            /**
+             * Format: double
+             * @description Latitude in WGS84 degrees (`-90.0..=90.0`).
+             */
+            lat: number;
+            /**
+             * Format: double
+             * @description Longitude in WGS84 degrees (`-180.0..=180.0`).
+             */
+            lng: number;
+            /** @description Which syntax matched. */
+            source: components["schemas"]["TripLocationSource"];
+        };
+        /** @description One candidate returned by `searchTripPlaces`. */
+        TripPlaceCandidate: {
+            /** @description ISO 3166-1 alpha-2 country code if available. */
+            countryCode?: string | null;
+            /** @description Full formatted postal address. */
+            formattedAddress: string;
+            /** @description Stable Google Place ID. */
+            googlePlaceId: string;
+            /** @description IANA time zone identifier if returned by Google Places. */
+            ianaTz?: string | null;
+            /**
+             * Format: double
+             * @description WGS84 latitude.
+             */
+            lat: number;
+            /**
+             * Format: double
+             * @description WGS84 longitude.
+             */
+            lng: number;
+            /** @description Regular opening hours summary text if available. */
+            openHours?: string | null;
+            /** @description Display name of the place. */
+            title: string;
+        };
+        /** @description Request for server-proxied Google Places Text Search (`POST .../geo/places-search`). */
+        TripPlacesSearchRequest: {
+            /**
+             * Format: double
+             * @description Optional latitude bias (`-90..=90`); must be paired with `biasLng`.
+             */
+            biasLat?: number | null;
+            /**
+             * Format: double
+             * @description Optional longitude bias (`-180..=180`); must be paired with `biasLat`.
+             */
+            biasLng?: number | null;
+            /** @description Optional BCP 47 language code (e.g. `"ko"`, `"en"`). */
+            languageCode?: string;
+            /** @description Free-text place query (e.g. `"Grand Canyon South Rim"`). */
+            query: string;
+            /** @description Optional ISO 3166-1 alpha-2 region code (e.g. `"US"`, `"KR"`). */
+            regionCode?: string;
+        };
+        /** @description Response of `searchTripPlaces`. */
+        TripPlacesSearchResponse: {
+            /** @description Matching places from Google Places API (New). */
+            places: components["schemas"]["TripPlaceCandidate"][];
+        };
+        /**
+         * @description Which backend computed a route estimate.
+         * @enum {string}
+         */
+        TripRouteSource: "google_routes" | "haversine_estimate";
+        /** @description Trip-wide settings (`trip_settings`), one row per Trip container. */
+        TripSettings: {
+            /**
+             * @description Whether external Google Maps API proxy calls are permitted for this trip.
+             *     Defaults to `false` in `OrgKind::Personal` and `true` in `OrgKind::Shared`.
+             */
+            allowExternalGeo: boolean;
+            /** @description Trip container identifier. */
+            containerId: string;
+            /** @description Default spending currency code for new expenses (e.g. `"USD"`). */
+            defaultTripCurrency: string;
+            /** @description Optional trip end date (`YYYY-MM-DD`). */
+            endDate?: string | null;
+            /** @description Map of currency code -> 1 unit of that currency in home major units (e.g. `{"USD": 1380.0}`). */
+            exchangeRates: {
+                [key: string]: number;
+            };
+            /** @description Home / settlement currency code (e.g. `"KRW"`). */
+            homeCurrency: string;
+            /** @description Ordered list of trip principles / ground rules shown at the top of the trip. */
+            principles: string[];
+            /** @description When `true`, public links omit Tab 3 expenses and settlement details. */
+            shareHideExpenses: boolean;
+            /**
+             * @description When `true`, public links redact booking confirmation numbers, private notes, and
+             *     emergency contact details.
+             */
+            shareHideSensitiveNotes: boolean;
+            /** @description Optional trip start date (`YYYY-MM-DD`). */
+            startDate?: string | null;
+            /**
+             * Format: int64
+             * @description Last modification time in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /**
+         * @description Body for `PUT /api/v1/w/{workspaceId}/trips/{tripId}/settings`.
+         *
+         *     Omitted fields preserve their current stored values; passing an empty string `""` for
+         *     `startDate` or `endDate` clears that date.
+         */
+        TripSettingsUpdate: {
+            /** @description Whether external Google Maps API proxy calls are allowed for this trip. */
+            allowExternalGeo?: boolean | null;
+            /** @description Default spending currency code (e.g. `"USD"`). */
+            defaultTripCurrency?: string | null;
+            /** @description Optional trip end date (`YYYY-MM-DD`, or `""` to clear). */
+            endDate?: string | null;
+            /** @description Exchange rates to home currency major units (`{"USD": 1380.0}`). */
+            exchangeRates?: {
+                [key: string]: number;
+            } | null;
+            /** @description Home settlement currency code (e.g. `"KRW"`). */
+            homeCurrency?: string | null;
+            /** @description Trip principles list. */
+            principles?: string[] | null;
+            /** @description Whether public share links hide expenses and settlement. */
+            shareHideExpenses?: boolean | null;
+            /** @description Whether public share links redact sensitive notes, confirmations, and contacts. */
+            shareHideSensitiveNotes?: boolean | null;
+            /** @description Optional trip start date (`YYYY-MM-DD`, or `""` to clear). */
+            startDate?: string | null;
+        };
+        /** @description Full multi-currency expense rollup and settlement plan for Tab 3. */
+        TripSettlementSummary: {
+            /** @description Trip settlement / home currency code (e.g. `"KRW"`). */
+            homeCurrency: string;
+            /**
+             * Format: int64
+             * @description Grand total across all convertible expenses in `homeCurrency` minor units.
+             */
+            totalHomeMinor: number;
+            /** @description Totals grouped by expense category. */
+            totalsByCategory: components["schemas"]["TripCategoryTotal"][];
+            /** @description Totals grouped by original currency code. */
+            totalsByCurrency: components["schemas"]["TripCurrencyTotal"][];
+            /** @description Totals grouped by date with active headcount per date. */
+            totalsByDay: components["schemas"]["TripDayExpenseTotal"][];
+            /** @description Minimized directed settlement transfers (`<= travelers.len() - 1`). */
+            transfers: components["schemas"]["TripSettlementTransfer"][];
+            /** @description Per-traveler paid, owed, and net balances ordered by `(sortOrder, id)`. */
+            travelerBalances: components["schemas"]["TripTravelerBalance"][];
+            /** @description Distinct currency codes present in expenses with no configured exchange rate. */
+            unmappedCurrencies: string[];
+        };
+        /** @description One directed transfer in the minimized settlement plan. */
+        TripSettlementTransfer: {
+            /**
+             * Format: int64
+             * @description Transfer amount in `homeCurrency` minor units (`> 0`).
+             */
+            amountHomeMinor: number;
+            /** @description Debtor traveler identifier. */
+            fromTravelerId: string;
+            /** @description Debtor traveler display name. */
+            fromTravelerName: string;
+            /** @description Creditor traveler identifier. */
+            toTravelerId: string;
+            /** @description Creditor traveler display name. */
+            toTravelerName: string;
+        };
+        /** @description Full 4-tab state of a Trip container returned by `GET /api/v1/w/{workspaceId}/trips/{tripId}`. */
+        TripSnapshot: {
+            /** @description Bookings ordered by `(startAt, sortOrder, id)`. */
+            bookings: components["schemas"]["TripBooking"][];
+            /** @description Emergency contacts ordered by `(needsInput DESC, sortOrder, id)`. */
+            contacts: components["schemas"]["TripContact"][];
+            /** @description Underlying `Container` metadata (`kind == "trip"`). */
+            container: components["schemas"]["Container"];
+            /** @description Computed per-day rollups (driving time, stay time, distance, fuel flag, TZ shift, Maps URL). */
+            days: components["schemas"]["TripDaySummary"][];
+            /** @description Expenses ordered by `(expenseDate, createdAt, id)`. */
+            expenses: components["schemas"]["TripExpense"][];
+            /** @description Effective external geo proxy status for this trip. */
+            geoStatus: components["schemas"]["TripGeoStatus"];
+            /** @description Packing checklist items ordered by `(scope, sortOrder, id)`. */
+            packingItems: components["schemas"]["TripPackingItem"][];
+            /** @description Trip settings (dates, currencies, rates, principles, privacy toggles). */
+            settings: components["schemas"]["TripSettings"];
+            /** @description Computed multi-currency totals, per-traveler balances, and minimal settlement transfers. */
+            settlement: components["schemas"]["TripSettlementSummary"];
+            /** @description Stops ordered by `(dayDate, sortOrder, id)` with computed conflict and stay fields. */
+            stops: components["schemas"]["TripStop"][];
+            /** @description Pre-departure tasks ordered by `(done, sortOrder, id)`. */
+            tasks: components["schemas"]["TripTask"][];
+            /** @description Travelers ordered by `(sortOrder, id)`. */
+            travelers: components["schemas"]["TripTraveler"][];
+            /** @description Plan B / candidate places ordered by `(sortOrder, id)`. */
+            wishlist: components["schemas"]["TripWishlistItem"][];
+        };
+        /** @description One itinerary stop on Tab 1 (`trip_stops`), separating place stay from incoming transit leg. */
+        TripStop: {
+            /** @description Local arrival time (`HH:MM`). */
+            arriveTime?: string | null;
+            /** @description Owning trip container identifier. */
+            containerId: string;
+            /** @description Optional ISO 3166-1 alpha-2 country code. */
+            countryCode?: string | null;
+            /**
+             * Format: int64
+             * @description Creation time in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Calendar day (`YYYY-MM-DD`). */
+            dayDate: string;
+            /** @description Local departure time (`HH:MM`). */
+            departTime?: string | null;
+            /**
+             * Format: double
+             * @description Incoming leg distance in kilometers.
+             */
+            distanceKm?: number | null;
+            /**
+             * Format: int32
+             * @description Optional elevation in meters.
+             */
+            elevationM?: number | null;
+            /** @description Attached container file IDs (`containers/{id}/files`). */
+            fileIds: string[];
+            /** @description Normalized address text. */
+            formattedAddress: string;
+            /** @description Fuel / charging station note. */
+            gasNote: string;
+            /** @description Optional Google Place ID. */
+            googlePlaceId?: string | null;
+            /** @description Computed warning when `arriveTime` misses `reservationTime` or falls outside `openHours`. */
+            hoursOrReservationWarning?: string | null;
+            /** @description Optional IANA time zone (e.g. `"America/Phoenix"`). */
+            ianaTz?: string | null;
+            /** @description Stop identifier. */
+            id: string;
+            /**
+             * Format: double
+             * @description WGS84 latitude (`-90..=90`).
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description WGS84 longitude (`-180..=180`).
+             */
+            lng?: number | null;
+            /** @description Optional direct map URL (Google/Apple Maps). */
+            mapsUrl: string;
+            /** @description Meal / restaurant note. */
+            mealNote: string;
+            /** @description Venue opening hours note (e.g. `"09:00-18:00"`). */
+            openHours: string;
+            /** @description Parking details shown in the stop drawer. */
+            parking: string;
+            /** @description Place or venue name. */
+            placeName: string;
+            /** @description Optional reservation time (`HH:MM`). */
+            reservationTime?: string | null;
+            /** @description Optional encoded road polyline from Google Routes API. */
+            routePolyline?: string | null;
+            /** @description Short human-readable route label (e.g. `"I-40 W via Williams"`). */
+            routeText: string;
+            /**
+             * Format: int32
+             * @description Position within `dayDate` (ascending).
+             */
+            sortOrder: number;
+            /**
+             * Format: int32
+             * @description Stay duration in minutes (computed from `arriveTime`..`departTime` when both present).
+             */
+            stayMinutes?: number | null;
+            /** @description Tips / caution note. */
+            tipsNote: string;
+            /** @description Short card title. */
+            title: string;
+            /**
+             * Format: int32
+             * @description Computed shortfall in minutes when `prev.departTime + transitMinutes > arriveTime`.
+             */
+            transitConflictMinutes?: number | null;
+            /** @description Optional directions link for the incoming leg. */
+            transitMapsUrl: string;
+            /**
+             * Format: int32
+             * @description Pure transit duration in minutes for the incoming leg.
+             */
+            transitMinutes?: number | null;
+            /** @description Mode of travel for the leg into this stop. */
+            transitMode: components["schemas"]["TripTransitMode"];
+            /**
+             * Format: int64
+             * @description Last modification time in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+            /** @description Weather expectation note. */
+            weatherNote: string;
+            /** @description Optional weather forecast URL. */
+            weatherUrl: string;
+        };
+        /** @description Optional body for `POST .../stops/{stopId}/demote`. */
+        TripStopDemoteRequest: {
+            /** @description Category to assign in the Plan B wishlist. */
+            category?: components["schemas"]["TripWishlistCategory"];
+            /** @description Optional region label. */
+            region?: string;
+        };
+        /** @description Body for `PATCH .../stops/{stopId}`. */
+        TripStopPatch: {
+            /** @description Updated arrival time (`Some(None)` clears). */
+            arriveTime?: string | null;
+            /** @description Updated country code (`Some(None)` clears). */
+            countryCode?: string | null;
+            /** @description Updated day (`YYYY-MM-DD`). */
+            dayDate?: string | null;
+            /** @description Updated departure time (`Some(None)` clears). */
+            departTime?: string | null;
+            /**
+             * Format: double
+             * @description Updated incoming leg distance (`Some(None)` clears).
+             */
+            distanceKm?: number | null;
+            /**
+             * Format: int32
+             * @description Updated elevation (`Some(None)` clears).
+             */
+            elevationM?: number | null;
+            /** @description Updated attached file IDs. */
+            fileIds?: string[] | null;
+            /** @description Updated formatted address. */
+            formattedAddress?: string | null;
+            /** @description Updated gas note. */
+            gasNote?: string | null;
+            /** @description Updated Google Place ID (`Some(None)` clears). */
+            googlePlaceId?: string | null;
+            /** @description Updated IANA time zone (`Some(None)` clears). */
+            ianaTz?: string | null;
+            /**
+             * Format: double
+             * @description Updated latitude (`Some(None)` clears).
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description Updated longitude (`Some(None)` clears).
+             */
+            lng?: number | null;
+            /** @description Updated Maps URL. */
+            mapsUrl?: string | null;
+            /** @description Updated meal note. */
+            mealNote?: string | null;
+            /** @description Updated opening hours note. */
+            openHours?: string | null;
+            /** @description Updated parking note. */
+            parking?: string | null;
+            /** @description Updated place name. */
+            placeName?: string | null;
+            /** @description Updated reservation time (`Some(None)` clears). */
+            reservationTime?: string | null;
+            /** @description Updated encoded road polyline (`Some(None)` clears). */
+            routePolyline?: string | null;
+            /** @description Updated route description. */
+            routeText?: string | null;
+            /**
+             * Format: int32
+             * @description Updated sort order.
+             */
+            sortOrder?: number | null;
+            /** @description Updated tips note. */
+            tipsNote?: string | null;
+            /** @description Updated title. */
+            title?: string | null;
+            /** @description Updated directions URL. */
+            transitMapsUrl?: string | null;
+            /**
+             * Format: int32
+             * @description Updated incoming transit duration (`Some(None)` clears).
+             */
+            transitMinutes?: number | null;
+            transitMode?: components["schemas"]["TripTransitMode"] | null;
+            /** @description Updated weather note. */
+            weatherNote?: string | null;
+            /** @description Updated weather URL. */
+            weatherUrl?: string | null;
+        };
+        /** @description One pre-departure task on Tab 4 (`trip_tasks`). */
+        TripTask: {
+            /** @description Optional assigned traveler identifier. */
+            assigneeTravelerId?: string | null;
+            /** @description Grouping label (e.g. `"documents"`, `"booking"`, `"insurance"`). */
+            category: string;
+            /** @description Owning trip container identifier. */
+            containerId: string;
+            /**
+             * Format: int64
+             * @description Creation time in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Whether the task is completed. */
+            done: boolean;
+            /** @description Optional due date (`YYYY-MM-DD`). */
+            dueDate?: string | null;
+            /** @description Task identifier. */
+            id: string;
+            /** @description Optional notes. */
+            notes: string;
+            /**
+             * Format: int32
+             * @description Sort order (ascending).
+             */
+            sortOrder: number;
+            /** @description Task title (e.g. `"Apply for ESTA"`). */
+            title: string;
+            /**
+             * Format: int64
+             * @description Last modification time in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /** @description Body for `PATCH .../tasks/{taskId}`. */
+        TripTaskPatch: {
+            /** @description Updated assignee (`Some(None)` clears). */
+            assigneeTravelerId?: string | null;
+            /** @description Updated category. */
+            category?: string | null;
+            /** @description Updated completion flag. */
+            done?: boolean | null;
+            /** @description Updated due date (`Some(None)` clears). */
+            dueDate?: string | null;
+            /** @description Updated notes. */
+            notes?: string | null;
+            /**
+             * Format: int32
+             * @description Updated sort order.
+             */
+            sortOrder?: number | null;
+            /** @description Updated title. */
+            title?: string | null;
+        };
+        /**
+         * @description Mode of transport for the leg leading into a trip stop.
+         * @enum {string}
+         */
+        TripTransitMode: "drive" | "walk" | "transit" | "flight" | "ferry" | "none";
+        /** @description One traveler participating in all or part of a trip (`trip_travelers`). */
+        TripTraveler: {
+            /** @description Optional first active date (`YYYY-MM-DD`) for mid-trip joiners. */
+            activeFrom?: string | null;
+            /** @description Optional last active date (`YYYY-MM-DD`) for early departures. */
+            activeUntil?: string | null;
+            /** @description Owning trip container identifier. */
+            containerId: string;
+            /**
+             * Format: int64
+             * @description Creation time in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Traveler identifier. */
+            id: string;
+            /** @description Display name (used in expenses, tasks, and packing assignments). */
+            name: string;
+            /** @description Optional role label (e.g. `"driver"`, `"organizer"`, `"companion"`). */
+            role: string;
+            /**
+             * Format: int32
+             * @description Display order (ascending).
+             */
+            sortOrder: number;
+            /**
+             * Format: int64
+             * @description Last modification time in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+            /** @description Optional linked fvoci user identifier; omitted on public links. */
+            userId?: string | null;
+        };
+        /** @description One traveler's paid, owed, and net balance in `homeCurrency` minor units. */
+        TripTravelerBalance: {
+            /**
+             * Format: int64
+             * @description `paidHomeMinor - owedHomeMinor` (`> 0` receives money, `< 0` owes money).
+             */
+            netHomeMinor: number;
+            /**
+             * Format: int64
+             * @description Total owed by this traveler (home minor units).
+             */
+            owedHomeMinor: number;
+            /**
+             * Format: int64
+             * @description Total paid by this traveler (home minor units).
+             */
+            paidHomeMinor: number;
+            /** @description Traveler identifier. */
+            travelerId: string;
+            /** @description Traveler display name. */
+            travelerName: string;
+        };
+        /** @description Body for `PATCH .../travelers/{travelerId}`. */
+        TripTravelerPatch: {
+            /** @description Updated first active date (`Some(None)` clears). */
+            activeFrom?: string | null;
+            /** @description Updated last active date (`Some(None)` clears). */
+            activeUntil?: string | null;
+            /** @description Updated display name. */
+            name?: string | null;
+            /** @description Updated role label. */
+            role?: string | null;
+            /**
+             * Format: int32
+             * @description Updated sort order.
+             */
+            sortOrder?: number | null;
+            /** @description Updated linked user identifier (`Some(None)` clears). */
+            userId?: string | null;
+        };
+        /**
+         * @description Category of a Plan B / candidate place in the trip wishlist.
+         * @enum {string}
+         */
+        TripWishlistCategory: "restaurant" | "attraction" | "indoor_backup" | "cafe" | "other";
+        /** @description One candidate or Plan B place stored in the trip wishlist (`trip_wishlist`). */
+        TripWishlistItem: {
+            /** @description Candidate category (`restaurant`, `attraction`, `indoor_backup`, `cafe`, `other`). */
+            category: components["schemas"]["TripWishlistCategory"];
+            /** @description Owning trip container identifier. */
+            containerId: string;
+            /** @description Optional ISO 3166-1 alpha-2 country code. */
+            countryCode?: string | null;
+            /**
+             * Format: int64
+             * @description Creation time in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Optional formatted postal address. */
+            formattedAddress?: string | null;
+            /** @description Optional Google Place ID. */
+            googlePlaceId?: string | null;
+            /** @description Wishlist item identifier. */
+            id: string;
+            /**
+             * Format: double
+             * @description Optional WGS84 latitude.
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description Optional WGS84 longitude.
+             */
+            lng?: number | null;
+            /** @description Optional Maps URL. */
+            mapsUrl: string;
+            /** @description Notes explaining why this backup option is useful. */
+            notes: string;
+            /** @description Region or city grouping label. */
+            region: string;
+            /**
+             * Format: int32
+             * @description Sort order (ascending).
+             */
+            sortOrder: number;
+            /** @description Place title. */
+            title: string;
+            /**
+             * Format: int64
+             * @description Last modification time in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /** @description Body for `PATCH .../wishlist/{itemId}`. */
+        TripWishlistItemPatch: {
+            category?: components["schemas"]["TripWishlistCategory"] | null;
+            /** @description Updated country code (`Some(None)` clears). */
+            countryCode?: string | null;
+            /** @description Updated formatted address (`Some(None)` clears). */
+            formattedAddress?: string | null;
+            /** @description Updated Google Place ID (`Some(None)` clears). */
+            googlePlaceId?: string | null;
+            /**
+             * Format: double
+             * @description Updated latitude (`Some(None)` clears).
+             */
+            lat?: number | null;
+            /**
+             * Format: double
+             * @description Updated longitude (`Some(None)` clears).
+             */
+            lng?: number | null;
+            /** @description Updated Maps URL. */
+            mapsUrl?: string | null;
+            /** @description Updated notes. */
+            notes?: string | null;
+            /** @description Updated region. */
+            region?: string | null;
+            /**
+             * Format: int32
+             * @description Updated sort order.
+             */
+            sortOrder?: number | null;
+            /** @description Updated title. */
+            title?: string | null;
+        };
+        /** @description Body for `POST .../wishlist/{itemId}/promote`. */
+        TripWishlistPromoteRequest: {
+            /** @description Optional arrival time (`HH:MM`). */
+            arriveTime?: string | null;
+            /** @description Target calendar day (`YYYY-MM-DD`). */
+            dayDate: string;
+            /** @description Optional departure time (`HH:MM`). */
+            departTime?: string | null;
+            /**
+             * Format: int32
+             * @description Optional sort order within `dayDate`.
+             */
+            sortOrder?: number | null;
         };
         /** @description A unit or chapter of a course. */
         Unit: {
@@ -13610,6 +15935,10 @@ export interface components {
             hasMoreMeetings: boolean;
             /** @description Whether more than 100 reviews matched. */
             hasMoreReviews: boolean;
+            /** @description Whether more than 100 trip cancellation warnings matched. */
+            hasMoreTripCancelWarnings: boolean;
+            /** @description Whether more than 100 trips matched. */
+            hasMoreTrips: boolean;
             /** @description Whether more than 100 units matched. */
             hasMoreUnits: boolean;
             /** @description Upcoming course meetings starting soon or today (up to 100). */
@@ -13618,6 +15947,10 @@ export interface components {
             reviews: components["schemas"]["TodayReviewEntry"][];
             /** @description Caller's current calendar day (`YYYY-MM-DD`). */
             today: string;
+            /** @description Trip booking free-cancellation deadlines within the next 3 days (up to 100). */
+            tripCancelWarnings: components["schemas"]["TodayTripCancelWarning"][];
+            /** @description Active or upcoming (`D-7`..end) trips in this workspace (up to 100). */
+            trips: components["schemas"]["TodayTripItem"][];
             /** @description Enrolled course units scheduled for today or overdue (up to 100). */
             units: components["schemas"]["TodayUnitEntry"][];
             /** @description Metadata of the queried workspace. */
@@ -15351,6 +17684,106 @@ export interface operations {
             };
         };
     };
+    getOrgGeoSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Organization Google Maps settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgGeoSettingsView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putOrgGeoSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrgGeoSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description Updated organization Google Maps settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgGeoSettingsView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteOrgGeoSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reset organization Google Maps settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgGeoSettingsView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     leaveOrganization: {
         parameters: {
             query?: never;
@@ -16436,6 +18869,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSharedTrip: {
+        parameters: {
+            query: {
+                /** @description The read token of the board, as `getPublicLink` answers it while the board's public link is enabled. */
+                readToken: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the board, the wiki, the diary or the course. */
+                containerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sanitized read-only 4-tab trip snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedTripSnapshot"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
@@ -20010,7 +22478,7 @@ export interface operations {
     listWorkspaceContainers: {
         parameters: {
             query?: {
-                /** @description Only the containers of this kind: `board`, `wiki`, `course` or `diary` (a personal API token reaches no diary). */
+                /** @description Only the containers of this kind: `board`, `wiki`, `course`, `trip` or `diary` (a personal API token reaches no diary). */
                 kind?: string;
                 /** @description Only the containers of this visibility: `open` or `private`. */
                 visibility?: string;
@@ -24530,7 +26998,7 @@ export interface operations {
             query?: {
                 /** @description The words to find, or `#12` (`#00012` normalized to `12`) to match cards by their number across readable boards, at most 200 characters. Without it nothing is found. */
                 q?: string;
-                /** @description The kind of thing to find: `card`, `page`, `entry` or `unit`. Left out, every kind. Anything else is 400. */
+                /** @description The kind of thing to find: `card`, `page`, `entry`, `unit` or `trip`. Left out, every kind. Anything else is 400. */
                 kind?: string;
                 /** @description How many hits to answer with at most, from 1 to 50; 20 if left out. */
                 limit?: number;
@@ -25002,6 +27470,1761 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeletedItem"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTrips: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trips in the workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Container"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createTrip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTrip"];
+            };
+        };
+        responses: {
+            /** @description Created trip container. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Container"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    importTripXlsx: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportTripXlsxForm"];
+            };
+        };
+        responses: {
+            /** @description Imported trip container and row counts. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripImportResult"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTrip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Full 4-tab trip snapshot. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripSnapshot"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTripBookings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trip bookings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripBooking"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createTripBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTripBooking"];
+            };
+        };
+        responses: {
+            /** @description Created booking. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripBooking"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteTripBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the booking belonging to the trip of the path. */
+                bookingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Booking deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchTripBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the booking belonging to the trip of the path. */
+                bookingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripBookingPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated booking. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripBooking"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTripContacts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Emergency contacts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripContact"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createTripContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTripContact"];
+            };
+        };
+        responses: {
+            /** @description Created contact. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripContact"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteTripContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the emergency contact belonging to the trip of the path. */
+                contactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Contact deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchTripContact: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the emergency contact belonging to the trip of the path. */
+                contactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripContactPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated contact. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripContact"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    shiftTripDay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description Calendar date (`YYYY-MM-DD`) whose stops will be ripple-shifted. */
+                dayDate: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripDayShiftRequest"];
+            };
+        };
+        responses: {
+            /** @description Shifted stops. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripDayShiftResult"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTripExpenses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trip expenses. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripExpense"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createTripExpense: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTripExpense"];
+            };
+        };
+        responses: {
+            /** @description Created expense. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripExpense"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteTripExpense: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the expense belonging to the trip of the path. */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Expense deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchTripExpense: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the expense belonging to the trip of the path. */
+                expenseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripExpensePatch"];
+            };
+        };
+        responses: {
+            /** @description Updated expense. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripExpense"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportTripGeoJson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description RFC 7946 GeoJSON FeatureCollection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/geo+json": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportTripGpx: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description GPX 1.1 document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gpx+xml": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportTripIcs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description RFC 5545 iCalendar document. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/calendar; charset=utf-8": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    computeTripRoute: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripComputeRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description Computed or estimated travel leg. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripComputeRouteResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    parseTripLocation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripLocationParseRequest"];
+            };
+        };
+        responses: {
+            /** @description Extracted coordinates and source syntax. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripParsedLocation"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    searchTripPlaces: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripPlacesSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Matching place candidates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripPlacesSearchResponse"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTripStaticMap: {
+        parameters: {
+            query?: {
+                /** @description Optional calendar date (`YYYY-MM-DD`) to restrict rendered markers and polylines to a single day. */
+                day?: string;
+                /** @description Image width in pixels (64-640, default 640). */
+                width?: number;
+                /** @description Image height in pixels (64-640, default 360). */
+                height?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Static map PNG image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTripPackingItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Packing checklist items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripPackingItem"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createTripPackingItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTripPackingItem"];
+            };
+        };
+        responses: {
+            /** @description Created packing item. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripPackingItem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteTripPackingItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the packing item belonging to the trip of the path. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Packing item deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchTripPackingItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the packing item belonging to the trip of the path. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripPackingItemPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated packing item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripPackingItem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putTripSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated trip settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripSettings"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getTripSettlement: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Computed settlement summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripSettlementSummary"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTripStops: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Itinerary stops. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripStop"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createTripStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTripStop"];
+            };
+        };
+        responses: {
+            /** @description Created itinerary stop. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripStop"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteTripStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the itinerary stop belonging to the trip of the path. */
+                stopId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Itinerary stop deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchTripStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the itinerary stop belonging to the trip of the path. */
+                stopId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripStopPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated itinerary stop. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripStop"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    demoteTripStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the itinerary stop belonging to the trip of the path. */
+                stopId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripStopDemoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Created wishlist item. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripWishlistItem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTripTasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pre-departure tasks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripTask"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createTripTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTripTask"];
+            };
+        };
+        responses: {
+            /** @description Created task. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripTask"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteTripTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the pre-departure task belonging to the trip of the path. */
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Task deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchTripTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the pre-departure task belonging to the trip of the path. */
+                taskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripTaskPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripTask"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTripTravelers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trip travelers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripTraveler"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createTripTraveler: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTripTraveler"];
+            };
+        };
+        responses: {
+            /** @description Created traveler. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripTraveler"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteTripTraveler: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the traveler belonging to the trip of the path. */
+                travelerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Traveler removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchTripTraveler: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the traveler belonging to the trip of the path. */
+                travelerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripTravelerPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated traveler. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripTraveler"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTripWishlist: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Plan B wishlist items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripWishlistItem"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createTripWishlistItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTripWishlistItem"];
+            };
+        };
+        responses: {
+            /** @description Created wishlist item. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripWishlistItem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteTripWishlistItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the Plan B wishlist item belonging to the trip of the path. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Wishlist item deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchTripWishlistItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the Plan B wishlist item belonging to the trip of the path. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripWishlistItemPatch"];
+            };
+        };
+        responses: {
+            /** @description Updated wishlist item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripWishlistItem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    promoteTripWishlistItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is. */
+                tripId: string;
+                /** @description The identifier of the Plan B wishlist item belonging to the trip of the path. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TripWishlistPromoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Promoted itinerary stop. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TripStop"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */

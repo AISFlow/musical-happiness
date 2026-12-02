@@ -155,6 +155,9 @@ fn extend_account_today(acc: &mut AccountToday, part: WorkspaceToday) {
     acc.reviews.extend(part.reviews);
     acc.has_more_meetings |= part.has_more_meetings;
     acc.meetings.extend(part.meetings);
+    acc.has_more_trips |= part.has_more_trips;
+    acc.trips.extend(part.trips);
+    acc.trip_cancel_warnings.extend(part.trip_cancel_warnings);
 }
 
 fn finish_account_today(mut acc: AccountToday, today: String) -> AccountToday {
@@ -181,6 +184,17 @@ fn finish_account_today(mut acc: AccountToday, today: String) -> AccountToday {
             .cmp(&b.starts_at)
             .then_with(|| a.meeting_id.cmp(&b.meeting_id))
     });
+    sort_and_cap(&mut acc.trips, &mut acc.has_more_trips, |a, b| {
+        a.start_date
+            .cmp(&b.start_date)
+            .then_with(|| a.container_id.cmp(&b.container_id))
+    });
+    acc.trip_cancel_warnings.sort_by(|a, b| {
+        a.free_cancel_until
+            .cmp(&b.free_cancel_until)
+            .then_with(|| a.booking_id.cmp(&b.booking_id))
+    });
+    acc.trip_cancel_warnings.truncate(TODAY_SECTION_LIMIT);
     acc
 }
 
