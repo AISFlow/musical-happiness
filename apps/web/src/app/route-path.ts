@@ -6,7 +6,10 @@ import { readBasePath } from '$lib/chunk-reload.svelte.ts';
 import { buildUrl, type ContainerPlace } from '$lib/logic/urls.ts';
 import { assertNeverContainerKind } from '$lib/logic/wire.ts';
 
+import { tripAddress, tripPath, tripRoute, type TripRoute, type TripTab } from './trip-route.ts';
+
 export { readBasePath };
+export type { TripTab };
 
 export type CourseTab = 'units' | 'meetings' | 'exams';
 
@@ -59,6 +62,7 @@ export type Route =
       readonly courseTab?: Exclude<CourseTab, 'units'>;
       readonly meetingId?: string;
     }
+  | TripRoute
   | { readonly kind: 'learningToday'; readonly workspaceId: string }
   | { readonly kind: 'reviewsToday'; readonly workspaceId: string }
   | { readonly kind: 'graph'; readonly workspaceId: string };
@@ -91,6 +95,8 @@ export interface RouteFields {
   readonly unitId?: string | undefined;
   readonly courseTab?: Exclude<CourseTab, 'units'> | undefined;
   readonly meetingId?: string | undefined;
+  readonly tripId?: string | undefined;
+  readonly tripTab?: TripTab | undefined;
   readonly reviewsToday?: boolean | undefined;
   readonly learningToday?: boolean | undefined;
   readonly invitation?: string | undefined;
@@ -122,6 +128,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'wiki':
     case 'diary':
     case 'course':
+    case 'trip':
     case 'learningToday':
     case 'reviewsToday':
     case 'graph':
@@ -143,6 +150,8 @@ export function shownContainerId(route: Route): string | undefined {
       return route.diaryId;
     case 'course':
       return route.courseId;
+    case 'trip':
+      return route.tripId;
     default:
       return undefined;
   }
@@ -215,9 +224,7 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (segments[0] === 'me' && segments[1] === 'time' && segments.length === 2) {
     return { kind: 'meTime' };
   }
-  if (segments[0] === 'today' && segments.length === 1) {
-    return { kind: 'todayHub' };
-  }
+  if (segments[0] === 'today' && segments.length === 1) return { kind: 'todayHub' };
   const [w, workspaceId, section, boardId, viewId, cardId, ...rest] = segments;
   if (w !== 'w' || workspaceId === undefined) return { kind: 'unknown' };
   if (section === 'wikis' && boardId !== undefined && cardId === undefined) {
@@ -254,6 +261,7 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
       ...(meetingId ? { meetingId } : {}),
     };
   }
+  if (section === 'trips') return tripAddress(workspaceId, boardId, viewId, search);
   if (section === 'learning' && boardId === 'today' && viewId === undefined) {
     return { kind: 'learningToday', workspaceId };
   }
@@ -342,6 +350,7 @@ export function settled(target: RouteTarget): Route {
       ...(meetingId ? { meetingId } : {}),
     };
   }
+  if (route.tripId) return tripRoute(workspaceId, route.tripId, route.tripTab);
   if (route.kind === 'reviewsToday' || route.reviewsToday) {
     return { kind: 'reviewsToday', workspaceId };
   }
@@ -376,7 +385,7 @@ export function placeRoute(container: ContainerPlace): Route {
     case 'course':
       return { kind: 'course', workspaceId, courseId: id };
     case 'trip':
-      return { kind: 'workspace', workspaceId };
+      return { kind: 'trip', workspaceId, tripId: id };
     default:
       return assertNeverContainerKind(kind);
   }
@@ -429,6 +438,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       );
     case 'learningToday':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/learning/today`, basePath);
+    case 'trip':
+      return tripPath(next, basePath);
     case 'graph':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/graph`, basePath);
     case 'board': {

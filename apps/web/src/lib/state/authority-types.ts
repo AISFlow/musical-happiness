@@ -178,6 +178,44 @@ export interface TodayMeetingItem {
   location: string;
 }
 
+/** A trip under way or soon, on the hub of today. */
+export interface TodayTripItem {
+  workspace: TodayWorkspaceMeta;
+  containerId: string;
+  tripTitle: string;
+  tripIcon: string;
+  startDate: string;
+  endDate: string;
+  /** 0 or less: under way. */
+  daysUntilStart: number;
+  todayStops: {
+    stopId: string;
+    title: string;
+    placeName: string;
+    arriveTime?: string | null;
+    departTime?: string | null;
+  }[];
+  todayCheckins: {
+    bookingId: string;
+    bookingKind: string;
+    provider: string;
+    confirmationNo: string;
+    startAt: string;
+  }[];
+}
+
+/** A booking whose free cancellation ends soon. */
+export interface TodayTripCancelWarning {
+  workspace: TodayWorkspaceMeta;
+  containerId: string;
+  tripTitle: string;
+  bookingId: string;
+  bookingKind: string;
+  provider: string;
+  freeCancelUntil: string;
+  daysLeft: number;
+}
+
 export interface AccountToday {
   today: string;
   lockedWorkspaceCount: number;
@@ -189,6 +227,12 @@ export interface AccountToday {
   hasMoreReviews: boolean;
   meetings: TodayMeetingItem[];
   hasMoreMeetings: boolean;
+  /** Trips under way or starting within a week. */
+  trips: TodayTripItem[];
+  hasMoreTrips: boolean;
+  /** Bookings whose free cancellation ends within three days. */
+  tripCancelWarnings: TodayTripCancelWarning[];
+  hasMoreTripCancelWarnings: boolean;
 }
 
 export interface WorkspaceToday {
@@ -202,6 +246,10 @@ export interface WorkspaceToday {
   hasMoreReviews: boolean;
   meetings: TodayMeetingItem[];
   hasMoreMeetings: boolean;
+  trips: TodayTripItem[];
+  hasMoreTrips: boolean;
+  tripCancelWarnings: TodayTripCancelWarning[];
+  hasMoreTripCancelWarnings: boolean;
 }
 
 /** Server-authority endpoints on `Backend`. */

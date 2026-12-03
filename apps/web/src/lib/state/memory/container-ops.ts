@@ -35,6 +35,7 @@ import { copiedBlocks, copyTitle, insertCopy } from './copies.ts';
 import { purgeMemberExamScores } from './course-exams.ts';
 import { checkDiariesComing } from './diary-places.ts';
 import { fail } from './refuse.ts';
+import { copiedTrip } from './trip-rows.ts';
 import { welcomeTemplate } from './seed-templates.ts';
 import { copy, inPropertyOrder, memberOf, scramble, viewOf, wireOf } from './shapes.ts';
 import * as spaces from './spaces.ts';
@@ -261,7 +262,17 @@ export function duplicateMemoryContainer(
   if (source.isBuiltin !== true && source.workspaceId !== to) fail(404, 'no board');
   const title = copyTitle(source, asTemplate, settingsOf(ctx.world, ctx.userId).language);
   const blocks = copiedBlocks(ctx.world, source);
-  return insertMemoryContainer(ctx, { ...source, isTemplate: asTemplate, title }, blocks, to);
+  const made = insertMemoryContainer(ctx, { ...source, isTemplate: asTemplate, title }, blocks, to);
+  copyTripPlan(ctx.world, source, made);
+  return made;
+}
+
+/** A trip's copy takes its plan with it, as the server's does: a copy without one would not open. */
+function copyTripPlan(world: World, source: Container, made: Container): void {
+  const plan = world.trips.get(source.id);
+  if (source.kind !== 'trip' || !plan) return;
+  const personal = [...world.ownSpaces.values()].some((space) => space.id === made.workspaceId);
+  world.trips.set(made.id, copiedTrip(plan, made.id, personal));
 }
 
 export function copyMemoryContainerToWorkspace(
@@ -287,6 +298,7 @@ export function copyMemoryContainerToWorkspace(
     blocks,
     request.targetWorkspaceId,
   );
+  copyTripPlan(ctx.world, source, container);
   return { container, missingFilesCount: 0 };
 }
 

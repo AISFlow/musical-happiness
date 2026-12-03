@@ -107,6 +107,15 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/operator.ts',
   'src/lib/state/memory/organizations.ts',
   'src/lib/state/memory/operator.ts',
+  'src/app/TripPage.svelte',
+  'src/app/SharedTripPage.svelte',
+  'src/lib/features/trip/TripScreen.svelte',
+  'src/lib/features/trip/TripRouteMap.svelte',
+  'src/lib/state/trip.svelte.ts',
+  'src/lib/state/trip-create.ts',
+  'src/lib/api/trips.ts',
+  'src/lib/api/shared-trip.ts',
+  'src/lib/state/memory/trips.ts',
 ] as const;
 
 /** Strips `static/` and `-[hash].js` from an emitted chunk path (`static/App-0123456789abcdef.js` -> `App`). */
