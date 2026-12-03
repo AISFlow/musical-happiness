@@ -134,10 +134,12 @@ export function swapped(
 /**
  * The numbers of a trip's days, as the server numbers them (`dayNumber`): from
  * its start date, else from the first day of the plan, a stop's or (where a
- * booking comes before every stop) a booking's, so that no day of the plan
- * is numbered 0 or less. A day after days left out (no end date, or past the
- * days filled in) keeps its place: May 3 is Day 3 of a trip from May 1, with
- * or without May 2 listed.
+ * booking comes before every stop) a booking's, so that with no start date no
+ * day of the plan is numbered 0 or less. A start date that is set is the first
+ * day whatever comes before it: a flight the night before is Day 0, as a stop
+ * there always was. A day after days left out (no end date, or past the days
+ * filled in) keeps its place: May 3 is Day 3 of a trip from May 1, with or
+ * without May 2 listed.
  */
 export function dayNumbering(
   settings: Pick<TripSettings, 'startDate'>,

@@ -94,4 +94,24 @@ describe('the days a booking puts on the plan', () => {
     // A start date is still the first day.
     expect(dayNumbering({ startDate: '2031-04-30' }, stops, bookings)('2031-05-01')).toBe(2);
   });
+
+  it('keeps a start date as the first day, a booking before it Day 0 as a stop there is', () => {
+    const night = booking({
+      id: 'n',
+      bookingKind: 'flight',
+      startAt: '2031-04-30T23:30',
+      endAt: '2031-05-01T06:00',
+    });
+    const before = stop({ id: 's', dayDate: '2031-04-30' });
+    expect(tripDayDates({ startDate: '2031-05-01', endDate: null }, [], [night])).toEqual([
+      '2031-04-30',
+      '2031-05-01',
+    ]);
+    const numberOf = dayNumbering({ startDate: '2031-05-01' }, [before], [night]);
+    expect([numberOf('2031-04-30'), numberOf('2031-05-01')]).toEqual([0, 1]);
+    // With no start date the first day of the plan is, whichever it is.
+    expect(
+      dayNumbering(NONE, [stop({ id: 't', dayDate: '2031-05-01' })], [night])('2031-04-30'),
+    ).toBe(1);
+  });
 });
