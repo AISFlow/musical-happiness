@@ -279,17 +279,20 @@ test.describe('the search of cards and pages', () => {
       page.evaluate(() => (history.state as Record<string, unknown> | null)?.fvociOverlay);
     for (const leaving of ['Back', 'Escape', 'close'] as const) {
       await showSidebar(page);
-      // When the drawer's entry of the history went, and when the field had the focus.
+      // When the drawer's entry of the history went, and when the field had the focus: as the
+      // events were made, for the search opens within the app's own `popstate` listener.
       await page.evaluate(() => {
         const times: { popped?: number; focused?: number } = {};
         Object.assign(window, { handoff: times });
-        addEventListener('popstate', () => (times.popped ??= performance.now()), { once: true });
+        addEventListener('popstate', (event) => (times.popped ??= event.timeStamp), {
+          once: true,
+        });
         document.addEventListener('focusin', (event) => {
           if (
             event.target instanceof HTMLElement &&
             event.target.dataset.testid === 'search-field'
           ) {
-            times.focused ??= performance.now();
+            times.focused ??= event.timeStamp;
           }
         });
       });
@@ -302,6 +305,8 @@ test.describe('the search of cards and pages', () => {
         () => (window as unknown as { handoff: { popped?: number; focused?: number } }).handoff,
       );
       expect(popped, leaving).toBeDefined();
+      // The field takes the focus after the drawer's entry went, not before it.
+      expect((focused ?? Infinity) - (popped ?? 0), leaving).toBeGreaterThanOrEqual(0);
       expect((focused ?? Infinity) - (popped ?? 0), leaving).toBeLessThan(1000);
       await expect(shell(page)).toHaveAttribute('data-sidebar', 'closed');
       // One entry of the history, the search's: the drawer's went first.
@@ -646,6 +651,9 @@ test.describe('the search of cards and pages', () => {
     // A card is not found by its words; nothing is said to be searched for.
     await search(page, 'tapir');
     await expect(dialog(page)).toHaveAttribute('data-status', 'none');
+    // Said once the boards of every workspace have answered: not while they are asked for.
+    await expect(dialog(page).locator('[role="listbox"]')).toHaveAttribute('aria-busy', 'false');
+    await expect(page.getByTestId('search-said')).toHaveText('Nothing found.');
     await expect(dialog(page)).toContainText('Nothing found.');
     await expect(hits(page)).toHaveCount(0);
     await search(page, 'issue');

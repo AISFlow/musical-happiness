@@ -51,6 +51,7 @@
   import type { Container } from '$lib/logic/wire.ts';
   import {
     isGuest,
+    isOpen,
     isOwnSpace,
     workspaceFavorites,
     type Favorite,
@@ -83,8 +84,9 @@
   /** Asked of each backend the workspace has (one, for the life of the page). */
   const enabled = $derived(new SearchSwitch(workspace.backend.search));
   // The server says it searches bodies after the search was opened and typed in: asked for now.
+  // Only the switch is followed: what is typed afterwards waits for its pause as ever.
   $effect(() => {
-    if (enabled.on) untrack(() => session)?.searchable();
+    if (enabled.on) untrack(() => session?.searchable());
   });
 
   const keys = searchKeysLabel();
@@ -95,17 +97,19 @@
   /** Which opening of the search the places read last are of: an earlier one's are not shown. */
   let recentsTurn = 0;
 
-  /** The boards of every workspace whose title has what is typed: a guest's are their own alone. */
+  /**
+   * The boards of every workspace whose title has what is typed: a guest's are
+   * their own alone, and none of a workspace locked while they were asked for.
+   */
   const boards = new BoardSearch(async (text) =>
     isGuest(workspace)
       ? []
       : (await workspace.searchBoards(text)).filter((board) =>
-          workspace.workspaces.some((one) => one.id === board.workspaceId),
+          workspace.workspaces.some((one) => one.id === board.workspaceId && isOpen(one)),
         ),
   );
-  onDestroy(() => {
-    boards.stop();
-  });
+  // Nothing of an opening outlives the search: no pause, wait or answer still on its way.
+  onDestroy(endSession);
 
   /** Where the sidebar opens it from. */
   const shell = searchOpener();
@@ -173,7 +177,8 @@
         workspace.report('load', error);
       },
       onType: (query) => {
-        boards.run(query);
+        // A guest has no boards of other workspaces: nothing is asked, nothing waits.
+        if (!isGuest(workspace)) boards.run(query);
       },
     });
   }

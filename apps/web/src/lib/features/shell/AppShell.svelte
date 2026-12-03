@@ -16,7 +16,7 @@
 </script>
 
 <script lang="ts">
-  import { tick, untrack, type Snippet } from 'svelte';
+  import { onDestroy, tick, untrack, type Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
@@ -39,6 +39,7 @@
   import type { AuditRecord } from '$lib/state/organization.ts';
 
   import { devReadout } from './dev.svelte.ts';
+  import { DrawerHandoff } from './drawer-handoff.ts';
   import { shellLayout } from './layout.ts';
   import { makeNew } from './new-container.ts';
   import ShellDialogs from './ShellDialogs.svelte';
@@ -175,6 +176,7 @@
   });
 
   function openDrawer(event: Event): void {
+    handoff.cancel();
     opener.remember(event);
     sidebar.drawerOpen = true;
   }
@@ -217,32 +219,29 @@
   const todayHubEntry = $derived(drawerEntry(todayHub));
   const graphEntry = $derived(drawerEntry(graph));
 
-  /** Closes the drawer, then (once its entry of the history is gone) does `then`; at once without one. */
+  const handoff = new DrawerHandoff();
+  onDestroy(() => void handoff.cancel());
+
+  /** Closes the drawer, then does `then` (`DrawerHandoff`); at once where it is not out. */
   function afterDrawerClosed(then: () => void): void {
-    if (!drawerOut) {
-      then();
-      return;
-    }
-    const done = (): void => {
-      window.removeEventListener('popstate', done);
-      clearTimeout(fallback);
-      then();
-    };
-    const fallback = setTimeout(done, 2000);
-    window.addEventListener('popstate', done);
-    sidebar.drawerOpen = false;
+    handoff.cancel();
+    if (!drawerOut) then();
+    else handoff.start(() => (sidebar.drawerOpen = false), then);
   }
 
   function openSettings(): void {
     afterDrawerClosed(() => {
-      settingsOpen = true;
+      if (!otherOverlayOpen()) settingsOpen = true;
     });
   }
 
   /** From a drawer the focus goes back to what opened the drawer: the button is gone with it. */
   function openSearch(from: HTMLElement): void {
-    if (drawerOut) afterDrawerClosed(() => void searching.open());
-    else searching.open(from);
+    if (!drawerOut) searching.open(from);
+    else
+      afterDrawerClosed(() => {
+        if (!otherOverlayOpen()) searching.open();
+      });
   }
 
   let picking = $state(false);
@@ -274,6 +273,11 @@
   }
 
   function onkeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && handoff.pending && !event.defaultPrevented) {
+      event.preventDefault();
+      handoff.cancel();
+      return;
+    }
     if (event.key === 'Escape' && drawerOut && !event.defaultPrevented) {
       if (event.target instanceof Node && panel?.contains(event.target)) {
         event.preventDefault();

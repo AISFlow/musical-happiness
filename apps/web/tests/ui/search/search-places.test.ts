@@ -2,7 +2,8 @@
  * The places the search of the workspace offers above what it found, on the
  * backend in memory: all that the search of the sidebar found before it, in
  * one list (the open wikis, courses and trips not joined yet, the hidden
- * ones, the boards of another workspace), and a starred one said once.
+ * ones, the boards of another workspace), and a starred one said once, also
+ * where it was opened last.
  */
 import { describe, expect, it, vi } from 'vitest';
 
@@ -105,6 +106,18 @@ describe('the places of the search', () => {
       ways(),
     );
     expect(of(before, 'recent').map((place) => place.id)).toEqual([first.id]);
+    // Before anything is typed, what was opened last and is starred is said among the stars alone.
+    const second = workspace.sidebar.flatMap((entry) => entry.containers)[1];
+    if (!second) throw new Error('no second board');
+    const opened: Favorite = { ...star, targetId: second.id, title: second.title };
+    const both = searchPlaces(
+      workspace,
+      { query: '  ', favorites: [star], recents: [star, opened], found: [] },
+      ways(),
+    );
+    expect(of(both, 'favorites').map((place) => place.id)).toEqual([first.id]);
+    expect(of(both, 'recent').map((place) => place.id)).toEqual([second.id]);
+    expect(both.filter((place) => place.id === first.id)).toHaveLength(1);
   });
 
   it('goes, and fetches ahead, by the ways it was given', async () => {

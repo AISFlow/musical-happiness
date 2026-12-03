@@ -4,7 +4,8 @@
  * it; before anything is typed, what they opened last here; the boards,
  * wikis, courses, trips and diaries of this workspace whose title holds it
  * (`searchJumps`), hidden ones and open ones not yet joined too, each said
- * once (not again where it is starred or was opened last); and the boards the
+ * once (not again where it is starred or was opened last, and what was opened
+ * last not again where it is starred); and the boards the
  * backend found besides (`moreJumps`), each of another workspace named by its
  * workspace. Together they are all that the search of the sidebar found.
  */
@@ -49,7 +50,10 @@ export function searchPlaces(
   ways: PlaceWays,
 ): SearchPlace[] {
   const starred = favoriteJumps(from.favorites, from.query, favoriteTitle);
-  const recents = from.query.trim() === '' ? from.recents : [];
+  const said = new Set(starred.map(placeKey));
+  // What was opened last and is starred too is said once, among the stars.
+  const recents =
+    from.query.trim() === '' ? from.recents.filter((one) => !said.has(placeKey(one))) : [];
   const offered = new Set(
     [...starred, ...recents].filter((one) => one.kind === 'container').map((one) => one.targetId),
   );
@@ -109,6 +113,11 @@ export function searchPlaces(
     ...jumps.map(container('jumps')),
     ...more.map(container('more')),
   ];
+}
+
+/** A star or a place opened last, as the same thing in either. */
+function placeKey(one: Favorite): string {
+  return `${one.kind}:${one.targetId}`;
 }
 
 /** Said after a title: the workspace of a board of another, or that one of this is hidden. */

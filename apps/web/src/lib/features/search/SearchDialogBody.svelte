@@ -102,7 +102,9 @@
         return m.search_searching();
       case 'found':
       case 'none':
-        return listed ? m.search_found({ count: rows.length }) : m.search_none();
+        if (listed) return m.search_found({ count: rows.length });
+        // Boards of every workspace still on their way: nothing is found yet, as the list says.
+        return placesPending ? m.search_searching() : m.search_none();
       case 'limited':
         return m.search_limited();
       case 'stillLimited':
@@ -163,12 +165,18 @@
   /**
    * The places are of the words in the field as they are; the hits shown while
    * newer words are searched for are not: Enter on one of those (or on nothing
-   * yet) goes to the first of what the newer words find, once found.
+   * yet) goes to the first of what the newer words find, once found, and
+   * ⌘/Ctrl+Enter opens none of them in a new tab.
    */
   function onkeydown(event: KeyboardEvent): void {
     const move = listMove(event);
     const row = rows[activeIndex];
-    if (move === 'go' && session.status === 'searching' && !row?.place) {
+    const stale = session.status === 'searching' && !row?.place;
+    if (move === 'goNewTab' && stale) {
+      event.preventDefault();
+      return;
+    }
+    if (move === 'go' && stale) {
       event.preventDefault();
       void session.answered().then((found) => {
         const first = found?.[0];
@@ -207,6 +215,8 @@
     onOpenAutoFocus={(event: Event) => {
       event.preventDefault();
       went = false;
+      // An opening chooses afresh: not the row chosen when it was last closed.
+      chosen = undefined;
       field?.focus();
     }}
     onCloseAutoFocus={(event: Event) => {
@@ -253,8 +263,9 @@
         maxlength={MAX_SEARCH_CHARS}
         placeholder={session.searches ? m.search_placeholder() : m.search_placeholder_titles()}
         value={session.query}
-        class="h-10 w-full min-w-0 rounded-lg border border-input-border bg-transparent pr-2.5 pl-8.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
+        class="h-10 w-full min-w-0 rounded-lg border border-input-border bg-transparent pr-2.5 pl-8.5 text-base outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 roomy:h-touch"
         oninput={(event) => {
+          chosen = undefined;
           session.type(event.currentTarget.value);
         }}
         {onkeydown}
@@ -277,6 +288,7 @@
             data-kind={each.kind ?? 'all'}
             class="rounded-full border px-3 py-1 text-xs aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground roomy:min-h-touch"
             onclick={() => {
+              chosen = undefined;
               session.choose(each.kind);
             }}
           >

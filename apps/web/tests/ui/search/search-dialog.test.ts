@@ -136,3 +136,90 @@ describe('the one list of the search', () => {
     );
   });
 });
+
+describe('the row chosen, afresh', () => {
+  const titleOf = (row: Element | null): string | undefined =>
+    row?.querySelector('[data-place-title]')?.textContent ?? undefined;
+
+  it('is the first again when the search opens again, when the words change and when the kind does', async () => {
+    const { field, rerender } = await shownWith([place('a', 'jumps'), place('b', 'jumps')]);
+    await fireEvent.keyDown(field, { key: 'ArrowDown' });
+    expect(titleOf(chosen())).toBe('Board b');
+
+    await fireEvent.input(field, { target: { value: 'Board' } });
+    expect(titleOf(chosen())).toBe('Board a');
+
+    await fireEvent.keyDown(field, { key: 'ArrowDown' });
+    await fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
+    expect(titleOf(chosen())).toBe('Board a');
+
+    await fireEvent.keyDown(field, { key: 'ArrowDown' });
+    expect(titleOf(chosen())).toBe('Board b');
+    await rerender({ open: false });
+    await waitFor(() => {
+      expect(screen.queryByTestId('search-dialog')).toBeNull();
+    });
+    await rerender({ open: true });
+    await screen.findByTestId('search-field');
+    expect(titleOf(chosen())).toBe('Board a');
+  });
+});
+
+describe('a new tab while newer words are searched for', () => {
+  it('opens no hit of the words before, and a place at once', async () => {
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null);
+    let answer = (_hits: SearchHit[]): void => undefined;
+    const find = vi
+      .fn<() => Promise<SearchHit[]>>()
+      .mockResolvedValueOnce([hit('1')])
+      .mockImplementation(
+        () =>
+          new Promise<SearchHit[]>((resolve) => {
+            answer = resolve;
+          }),
+      );
+    const { field, session, rerender } = await shownWith([], find);
+    await fireEvent.input(field, { target: { value: 'first' } });
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-search-hit]')).toHaveLength(1);
+    });
+    await fireEvent.input(field, { target: { value: 'first words' } });
+    await waitFor(() => {
+      expect(session.status).toBe('searching');
+    });
+    // The hit of "first" is still shown, and chosen: it is not of the words now.
+    expect(chosen()).toHaveAttribute('data-search-hit');
+    await fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true });
+    expect(opened).not.toHaveBeenCalled();
+
+    // A place is of the words as they are: it opens at once.
+    await rerender({ places: [place('plan', 'jumps')] });
+    expect(chosen()).toHaveAttribute('data-search-place', 'plan');
+    await fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true });
+    expect(opened).toHaveBeenCalledWith('#plan', '_blank', 'noopener');
+    answer([]);
+    opened.mockRestore();
+  });
+});
+
+/** The dialog open over `places`, its session asking `find`. */
+async function shownWith(
+  places: SearchPlace[],
+  find: () => Promise<SearchHit[]> = () => Promise.resolve([]),
+) {
+  const session = new SearchSession({ find });
+  const made = render(SearchDialog, {
+    props: {
+      open: true,
+      session,
+      containerOf: () => 'Board',
+      hrefOf: (one: SearchHit) => `#hit-${one.id}`,
+      onGo: vi.fn(),
+      returnTo: () => undefined,
+      locale: 'en',
+      places,
+    },
+  });
+  const field = await screen.findByTestId('search-field');
+  return { field, session, rerender: made.rerender };
+}
