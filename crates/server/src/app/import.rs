@@ -436,6 +436,7 @@ mod notion;
 mod notion_csv;
 mod places;
 mod pointing;
+mod spreadsheet;
 mod staged;
 mod summary;
 #[cfg(test)]
@@ -443,6 +444,10 @@ mod tests;
 mod trello;
 mod trello_wire;
 
+pub use spreadsheet::{
+    IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, SpreadsheetUpload,
+    require_spreadsheet_board,
+};
 pub use summary::{
     BundleLimits, ImportCounts, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
     MAX_REPORTED_WARNINGS, ParseImportFormatError,

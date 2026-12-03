@@ -81,6 +81,37 @@ pub(crate) async fn check_written(
     collect_written_relations(block, &written, before, &board.card_properties)
 }
 
+/// Checks the property values of `card`, a new card that is no view, against
+/// `definitions`, the properties of its board as it is held: as [`check_written`] checks
+/// those of a new block, without reading the board again. Returns what its relation
+/// values name, to be asked for once the write is stored.
+///
+/// # Errors
+///
+/// Returns [`StoreError::InvalidBlock`] for the first value that is refused.
+pub(crate) fn check_new_card(
+    card: &mut Block,
+    definitions: &[CardPropertyDefinition],
+) -> Result<Vec<NamedCards>, StoreError> {
+    let Some(values) = card.card_values() else {
+        return Ok(Vec::new());
+    };
+    validate_card_property_kinds(values, definitions).map_err(|error| {
+        StoreError::InvalidBlock {
+            id: card.id.clone(),
+            source: error.into(),
+        }
+    })?;
+    let relations = relation_property_ids(definitions);
+    if card.block_type != BlockType::Card
+        || !values.keys().any(|id| relations.contains(id.as_str()))
+    {
+        return Ok(Vec::new());
+    }
+    let written = values.clone();
+    collect_written_relations(card, &written, None, definitions)
+}
+
 async fn check_written_view(
     scope: &mut Scope<'_>,
     block: &Block,

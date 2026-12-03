@@ -276,6 +276,10 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
         id: unit.courseId,
         workspaceId: unit.workspace.workspaceId,
       })),
+      ...today.trips.map((trip) => ({
+        id: trip.containerId,
+        workspaceId: trip.workspace.workspaceId,
+      })),
     ]);
     return { ...today, cards: today.cards.map(todayCardOf) };
   }

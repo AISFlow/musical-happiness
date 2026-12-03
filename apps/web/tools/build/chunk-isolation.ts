@@ -79,6 +79,8 @@ const FORBIDDEN_PREAUTH_MODULES = [
   'src/lib/state/memory/operator.ts',
   'src/lib/components/file-viewer/FileVersionDiffDialog.svelte',
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
+  'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
+  'src/lib/features/board-import/spreadsheet-mapping.ts',
 ] as const;
 
 /** Lazy-split module suffixes forbidden inside `WorkspaceShellHost`, `BoardPage`, `WikiPage`, and `FileViewer` static closures. */
@@ -94,6 +96,8 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/shell/ShortcutsDialogBody.svelte',
   'src/lib/components/file-viewer/FileVersionDiffDialog.svelte',
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
+  'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
+  'src/lib/features/board-import/spreadsheet-mapping.ts',
   'src/app/TimeHost.svelte',
   'src/app/PasswordNoticeHost.svelte',
   'src/app/OperatorAdminHost.svelte',
@@ -108,6 +112,15 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/academic/export/docx.ts',
   'src/lib/features/academic/export/hwpx.ts',
   'src/lib/features/academic/cite/format.ts',
+  'src/app/TripPage.svelte',
+  'src/app/SharedTripPage.svelte',
+  'src/lib/features/trip/TripScreen.svelte',
+  'src/lib/features/trip/TripRouteMap.svelte',
+  'src/lib/state/trip.svelte.ts',
+  'src/lib/state/trip-create.ts',
+  'src/lib/api/trips.ts',
+  'src/lib/api/shared-trip.ts',
+  'src/lib/state/memory/trips.ts',
 ] as const;
 
 /** Strips `static/` and `-[hash].js` from an emitted chunk path (`static/App-0123456789abcdef.js` -> `App`). */

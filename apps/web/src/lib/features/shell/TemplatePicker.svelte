@@ -1,7 +1,8 @@
 <!--
   The window of new things, one layer: a title (may stay empty) and, in a
   shared space, who finds it (open by default), asked once at the top; then a
-  card per kind (board, wiki, course, and in the reader's own space a diary,
+  card per kind (board, wiki, course, trip (or one read from an .xlsx sheet),
+  and in the reader's own space a diary,
   another volume each time) that makes it at once, and the templates by kind
   below. The templates are read each time the window opens: the workspace's
   (which can be opened to be changed) and then the built-in ones.
@@ -54,7 +55,10 @@
   /** Readings of the templates begun: only the latest is shown. */
   let readings = 0;
 
-  const kinds = $derived(newKinds(workspace, alone));
+  const kinds = $derived<NewKind[]>([
+    ...newKinds(workspace, alone),
+    ...(workspace.backend.trips ? (['trip'] as const) : []),
+  ]);
 
   closeOnBack(
     () => open,
@@ -79,6 +83,8 @@
 
   /** Where the cards of the kinds are: Enter in the title goes on to the first. */
   let kindsArea = $state<HTMLElement>();
+  /** Picks a workbook to read a trip from. */
+  let xlsxInput = $state<HTMLInputElement>();
 
   /**
    * Enter in the title is done with it: on to the cards of the kinds, one of which makes the
@@ -161,6 +167,30 @@
             onCreate(kind, asked);
           }}
         />
+        {#if workspace.backend.trips}
+          <input
+            bind:this={xlsxInput}
+            type="file"
+            accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            hidden
+            data-testid="new-trip-xlsx-input"
+            onchange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              if (!file) return;
+              const asked = { ...draft(), file };
+              open = false;
+              onCreate('trip', asked);
+            }}
+          />
+          <button
+            type="button"
+            data-testid="new-trip-xlsx"
+            class="flex min-h-touch flex-col items-start gap-1 rounded-lg border bg-card p-3 text-left hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+            onclick={() => xlsxInput?.click()}
+          >
+            <span class="text-xs text-muted-foreground">{m.new_kind_trip_xlsx()}</span>
+          </button>
+        {/if}
       </div>
       {#if templates === undefined}
         <p class="text-muted-foreground" role="status">{m.app_loading()}</p>

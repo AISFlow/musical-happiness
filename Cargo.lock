@@ -1092,6 +1092,7 @@ dependencies = [
  "bytes",
  "clap",
  "csv",
+ "encoding_rs",
  "flate2",
  "futures-util",
  "fvoci-collab",

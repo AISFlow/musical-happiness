@@ -5,7 +5,7 @@
   listed only the first, read again when a tab completes something), a way to
   unlock a locked space, a warm getting-started card for an empty account with
   nothing locked, and the unified feed of diaries, due cards, due units,
-  reviews, and meetings. What is pressed here and answers after the reader
+  reviews, meetings, and trips. What is pressed here and answers after the reader
   left the page leads nowhere.
 -->
 <script lang="ts">
@@ -20,6 +20,7 @@
   import TodayDiaries from '$lib/features/today/TodayDiaries.svelte';
   import TodayHubWelcome from '$lib/features/today/TodayHubWelcome.svelte';
   import TodayMeetings from '$lib/features/today/TodayMeetings.svelte';
+  import TodayTrips from '$lib/features/today/TodayTrips.svelte';
   import TodayReviews from '$lib/features/today/TodayReviews.svelte';
   import type { TodayTab, TodayTabCount } from '$lib/features/today/today-tabs.ts';
   import TodayTabs from '$lib/features/today/TodayTabs.svelte';
@@ -36,6 +37,8 @@
     type TodayCardItem,
     type TodayDiary,
     type TodayMeetingItem,
+    type TodayTripCancelWarning,
+    type TodayTripItem,
     type TodayReviewEntry,
     type TodayUnitEntry,
     type TodayWorkspaceMeta,
@@ -93,6 +96,8 @@
       (data?.units.length ?? 0) +
       (data?.reviews.length ?? 0) +
       (data?.meetings.length ?? 0) +
+      (data?.trips.length ?? 0) +
+      (data?.tripCancelWarnings.length ?? 0) +
       unwrittenDiariesCount,
   );
   const learningCount = $derived(
@@ -113,7 +118,12 @@
       count: allCount,
       more: Boolean(
         data &&
-        (data.hasMoreCards || data.hasMoreUnits || data.hasMoreReviews || data.hasMoreMeetings),
+        (data.hasMoreCards ||
+          data.hasMoreUnits ||
+          data.hasMoreReviews ||
+          data.hasMoreMeetings ||
+          data.hasMoreTrips ||
+          data.hasMoreTripCancelWarnings),
       ),
     },
     {
@@ -181,6 +191,8 @@
       data.units.length === 0 &&
       data.reviews.length === 0 &&
       data.meetings.length === 0 &&
+      data.trips.length === 0 &&
+      data.tripCancelWarnings.length === 0 &&
       store.diaries.every((diary) => diary.writtenToday),
   );
   /** A space of the reader's own that is locked: what it has is not known, so nothing is new. */
@@ -386,6 +398,21 @@
             </p>
           {/if}
         {:else if data}
+          <TodayTrips
+            trips={data.trips}
+            warnings={data.tripCancelWarnings}
+            {spaceOf}
+            onOpen={(trip: TodayTripItem) => {
+              router.go({ workspaceId: trip.workspace.workspaceId, tripId: trip.containerId });
+            }}
+            onOpenBookings={(warning: TodayTripCancelWarning) => {
+              router.go({
+                workspaceId: warning.workspace.workspaceId,
+                tripId: warning.containerId,
+                tripTab: 'bookings',
+              });
+            }}
+          />
           <TodayCards {store} {spaceOf} onOpen={openCard} />
           <TodayUnits
             {store}

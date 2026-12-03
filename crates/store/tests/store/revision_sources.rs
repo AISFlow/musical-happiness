@@ -448,7 +448,7 @@ const DECLARING: [(&str, &str, &str); 7] = [
     ("api_tokens.rs", "of_account", "revoke_of_user"),
     ("sessions.rs", "moving_only", "touch_session"),
     ("api_tokens.rs", "moving_only", "record_api_token_use"),
-    ("card_numbers.rs", "moving_only", "take_next"),
+    ("card_numbers.rs", "moving_only", "take_numbers"),
 ];
 
 #[test]

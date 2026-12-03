@@ -310,6 +310,7 @@ test.describe('the two rows', () => {
     await expect(header(page).getByRole('link')).toHaveCount(0);
     await tool(page, 'more').click();
     await expect(page.getByRole('menuitem')).toHaveText([
+      'Import spreadsheet…',
       'Export to CSV',
       'Export to a calendar (.ics)',
     ]);
