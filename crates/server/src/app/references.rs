@@ -242,7 +242,7 @@ impl App {
     /// open boards, wikis and courses, which whoever works there reads without joining;
     /// templates left out: where to look for what the user reads. Whether the user does
     /// read one is not said here ([`App::containers_read`] asks).
-    async fn containers_held(
+    pub(super) async fn containers_held(
         &self,
         user_id: &str,
         workspace_id: &str,
@@ -261,7 +261,7 @@ impl App {
     /// boards the user holds a role on and of the open wikis, whatever is on them. They
     /// are asked one after another: a request holds no more of the store's connections
     /// than any other does.
-    async fn containers_read(
+    pub(super) async fn containers_read(
         &self,
         user_id: &str,
         containers: Vec<Container>,

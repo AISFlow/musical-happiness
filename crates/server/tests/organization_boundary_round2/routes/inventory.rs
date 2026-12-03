@@ -247,6 +247,7 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("POST", "/references/resolve", "resolveReferences"),
     ("GET", "/references/search?q=secret", "searchReferences"),
     ("GET", "/references/to/{blockId}", "getReferencesTo"),
+    ("GET", "/graph", "getWorkspaceGraph"),
     ("PUT", "/guest-invitations", "setGuestInvitations"),
     ("GET", "/invitations", "getInvitations"),
     ("POST", "/invitations", "createInvitation"),

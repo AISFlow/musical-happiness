@@ -4,10 +4,9 @@
   component keeps the store and the address in step.
 
   The parts are features of their own and meet here (src/lib/README.md):
-  `view-header`, the views (`kanban`, `table`, `gallery`, `calendar`, `gantt`), `card`, and
-  `board-import`.
-  All five board views, the card dialog and the spreadsheet import are loaded on demand via
-  `LazyChunk`.
+  `view-header`, the views (`kanban`, `table`, `gallery`, `calendar`, `gantt`, `canvas`),
+  `card`, and `board-import`. All six board views, the card dialog and the spreadsheet
+  import are loaded on demand via `LazyChunk`.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -16,6 +15,7 @@
   const tableChunk = new LazyChunk(() => import('$lib/features/views/table/Table.svelte'));
   const galleryChunk = new LazyChunk(() => import('$lib/features/views/gallery/Gallery.svelte'));
   const ganttChunk = new LazyChunk(() => import('$lib/features/views/gantt/Gantt.svelte'));
+  const canvasChunk = new LazyChunk(() => import('$lib/features/canvas/CanvasView.svelte'));
   const calendarChunk = new LazyChunk(() => import('$lib/features/views/calendar/Calendar.svelte'));
   const managedContainerChunk = new LazyChunk(() => import('./ManagedContainer.svelte'));
   const boardCardDialogChunk = new LazyChunk(() => import('./BoardCardDialog.svelte'));
@@ -310,6 +310,15 @@
           {#snippet children(Gantt)}
             {#key shownView.id}
               <Gantt board={shownBoard} view={shownView} {cards} {cardHref} onOpenCard={openCard} />
+            {/key}
+          {/snippet}
+        </LazyView>
+      {:else if view.fields.viewType === 'canvas'}
+        <!-- Another canvas starts where it was last looked at; what this one moved is flushed first. -->
+        <LazyView chunk={canvasChunk}>
+          {#snippet children(Canvas)}
+            {#key shownView.id}
+              <Canvas board={shownBoard} view={shownView} {cards} onOpenCard={openCard} />
             {/key}
           {/snippet}
         </LazyView>

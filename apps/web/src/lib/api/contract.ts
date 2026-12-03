@@ -6672,6 +6672,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The knowledge graph of a workspace
+         * @description The boards, wikis and courses of this workspace the user reads (as `getCard`,
+         *     `getPage` and `getUnit` ask), the cards, pages and units on them, and the edges
+         *     between those: what the body of one, or of a comment on it, names (`body_link`, to a
+         *     card, a page or a unit by a reference, or to a board by a board view of one of its
+         *     views), and what a card relation of a card names (`card_relation`, with its
+         *     `relationKind`). A diary and its entries are never in it, nor a template, a card that
+         *     is a template of its board's cards, or anything in the trash; an edge is told only
+         *     between two nodes of the answer. The workspace of the user's own space has no graph
+         *     (404, as a workspace the user is no member of).
+         *
+         *     At most `limit` nodes: the cards, pages and units the most linked first, then those
+         *     changed last, each with its container, then the other containers. `truncated` says
+         *     whether there was more to show than that, of what the user reads: a graph of one
+         *     container (`containerId`) or of fewer kinds (`kinds`) shows more of it.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getWorkspaceGraph"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/guest-invitations": {
         parameters: {
             query?: never;
@@ -10961,6 +10996,53 @@ export interface components {
              */
             lng: number;
         };
+        /**
+         * @description The kind of a container a graph shows: a `ContainerKind` other than a diary or a
+         *     trip, which no graph names, so that no node can say it is of one.
+         * @enum {string}
+         */
+        GraphContainerKind: "board" | "wiki" | "course";
+        /** @description An edge of the graph, between two of its nodes. */
+        GraphEdge: {
+            /** @description What the edge stands for. */
+            kind: components["schemas"]["GraphEdgeKind"];
+            /** @description The dependency kind of a card relation; absent for a body link. */
+            relationKind?: components["schemas"]["RelationKind"];
+            /** @description The node that links: whose body names, or whose card relation does. */
+            sourceId: string;
+            /** @description The node linked to. */
+            targetId: string;
+        };
+        /**
+         * @description What an edge of the graph stands for.
+         * @enum {string}
+         */
+        GraphEdgeKind: "body_link" | "card_relation";
+        /** @description A node of the graph: a board, a wiki or a course, or a card, a page or a unit on one. */
+        GraphNode: {
+            /** @description The board, wiki or course it is, or is on: for a container, its own identifier. */
+            containerId: string;
+            /** @description The kind of that container: never a diary or a trip. */
+            containerKind: components["schemas"]["GraphContainerKind"];
+            /** @description The title of that container. */
+            containerTitle: string;
+            /**
+             * Format: int32
+             * @description How many edges of this graph start or end at it.
+             */
+            degree: number;
+            /** @description The identifier of the container or of the block. */
+            id: string;
+            /** @description What it is. */
+            kind: components["schemas"]["GraphNodeKind"];
+            /** @description Its title; empty for one without. */
+            title: string;
+        };
+        /**
+         * @description What a node of the graph is.
+         * @enum {string}
+         */
+        GraphNodeKind: "board" | "card" | "wiki" | "page" | "course" | "unit";
         /** @description A request to turn the invitations of guests to a workspace's boards on or off. */
         GuestInvitationsChange: {
             /** @description Whether the admins of the workspace's boards may invite guests to them. */
@@ -11750,7 +11832,7 @@ export interface components {
             } | null;
             /** @description Display title of the view. */
             title: string;
-            /** @description Layout kind (`board`, `table`, `gallery`, `calendar`, `gantt`). */
+            /** @description Layout kind (`board`, `table`, `gallery`, `calendar`, `gantt`, `canvas`). */
             viewType: components["schemas"]["ViewType"];
         };
         /** @description A card to make. */
@@ -13781,6 +13863,11 @@ export interface components {
             /** @description The login name. */
             username: string;
         };
+        /**
+         * @description Dependency kind between a predecessor card and a successor card.
+         * @enum {string}
+         */
+        RelationKind: "fs" | "ss" | "ff" | "sf";
         RequestEmailChange: {
             /** @description The address the account is to have. White space around it is dropped. */
             email: string;
@@ -16286,7 +16373,7 @@ export interface components {
          * @description Layout kind of a board view.
          * @enum {string}
          */
-        ViewType: "board" | "table" | "gallery" | "calendar" | "gantt";
+        ViewType: "board" | "table" | "gallery" | "calendar" | "gantt" | "canvas";
         /**
          * @description The day a week starts on.
          * @enum {string}
@@ -16316,6 +16403,18 @@ export interface components {
              * @description Last modification time in milliseconds since the Unix epoch.
              */
             updatedAt: number;
+        };
+        /** @description The knowledge graph of a workspace as the reader is told of it. */
+        WorkspaceGraph: {
+            /** @description The edges between the nodes, each once. */
+            edges: components["schemas"]["GraphEdge"][];
+            /** @description The nodes: the most linked first. */
+            nodes: components["schemas"]["GraphNode"][];
+            /**
+             * @description Whether there was more to show than the limit let in: a narrower graph (a
+             *     container, fewer kinds) shows more of what is there.
+             */
+            truncated: boolean;
         };
         /** @description Caller's today and overdue incomplete units across enrolled courses in a workspace. */
         WorkspaceLearningToday: {
@@ -27073,6 +27172,45 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getWorkspaceGraph: {
+        parameters: {
+            query?: {
+                /** @description The kinds of node the graph shows, separated by commas: `board`, `card`, `wiki`, `page`, `course` and `unit`. Left out or empty, every kind. Any other word is refused (400). */
+                kinds?: string;
+                /** @description Centers the graph on this board, wiki or course: what is on it, and what links with that. 404 unless it is one of the workspace the user reads, of the kinds asked for: a diary, a container in the trash or of another workspace, one the user does not read and an identifier of nothing are answered alike. */
+                containerId?: string;
+                /** @description The most nodes the graph has, from 1 to 500; left out, 250. Any other value is refused (400). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The graph. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceGraph"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
             default: {

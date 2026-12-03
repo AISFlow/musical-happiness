@@ -34,6 +34,7 @@ import { ServerDiaries } from './diaries.ts';
 import { downloadWithProgress } from './download.ts';
 import { ServerEmailChange } from './email-change.ts';
 import { ServerFavorites } from './favorites.ts';
+import { ServerGraph } from './graph.ts';
 import { ServerFileVersions } from './file-versions.ts';
 import type { ApiPath, Http, RequestOptions } from './http.ts';
 import { ServerMarkdowns } from './markdowns.ts';
@@ -97,6 +98,8 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly watches: ServerWatches;
   /** The reader's stars, at the head of the sidebar and of the search. */
   readonly favorites: ServerFavorites;
+  /** The knowledge graph of a workspace: what the reader reads of it, and what links it. */
+  readonly graph: ServerGraph;
   /** Bodies in Markdown, and containers as ZIPs of Markdown files. */
   readonly markdown: ServerMarkdowns;
   /** The emoji the reader answers comments, cards, pages and units with. */
@@ -141,6 +144,9 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       this.inWorkspace(path, params, options, workspaceId),
     );
     this.favorites = new ServerFavorites((path, params, options, workspaceId) =>
+      this.inWorkspace(path, params, options, workspaceId),
+    );
+    this.graph = new ServerGraph((path, params, options, workspaceId) =>
       this.inWorkspace(path, params, options, workspaceId),
     );
     this.markdown = new ServerMarkdowns(
