@@ -27,13 +27,14 @@
 </script>
 
 <div class="grid min-w-0 gap-4">
-  <section class="grid gap-1.5" aria-labelledby="{uid}-samples">
+  <section class="grid min-w-0 gap-1.5" aria-labelledby="{uid}-samples">
     <h3 id="{uid}-samples" class="text-sm font-semibold">{m.filing_samples()}</h3>
     <div class="flex flex-wrap gap-2">
       {#each SAMPLE_BUTTONS as sample (sample.kind)}
+        <!-- A sample's name wraps on a phone rather than widening the panel past the screen. -->
         <Button
           variant="outline"
-          class="roomy:min-h-touch"
+          class="h-auto min-h-8 max-w-full shrink py-2 text-start whitespace-normal roomy:min-h-touch"
           data-testid="filing-sample-{sample.kind}"
           onclick={() => {
             studio.useSample(sample.kind);

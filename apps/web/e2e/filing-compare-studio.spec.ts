@@ -5,15 +5,17 @@
  * and a pair's redline opened side by side and unified; the summary put
  * into the page as a heading, a table and callouts; the report saved as
  * Markdown, Word and Hangul; two years read from files the reader chose;
- * a summary too large for the body's room refused before it goes in. On a
+ * a summary too large for the body's room refused before it goes in; a
+ * card's body, which takes the 10-K sample's summary as a page's does. On a
  * phone (390 × 844) every field is at least 16 px, every control at least
- * 44 px where the pointer is coarse, and nothing is wider than the screen;
- * on a desktop (1280 × 800) the redline shows side by side.
+ * 44 px where the pointer is coarse, and nothing is wider than the screen
+ * nor cut off; on a desktop (1280 × 800) the redline shows side by side.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { openApp } from './shell.support.ts';
 import { slash } from './tables.support.ts';
+import { editor, openTaskCard } from './versions.support.ts';
 import { nameThePage, newWiki, pageBody } from './wiki.support.ts';
 
 test.describe.configure({ mode: 'parallel', timeout: 90_000 });
@@ -78,18 +80,33 @@ const smallTargets = async (page: Page): Promise<string[]> => {
   });
 };
 
-/** Whether the page or the studio is wider than the screen. */
-const overflows = async (page: Page): Promise<boolean> => {
+/**
+ * What is wider than it may be: the page or the studio wider than the
+ * screen, or a box of the studio that cuts off what it holds sideways, hiding
+ * it where no scrolling reaches. A box that scrolls sideways, as the figures
+ * do, is none; nor is text cut short with an ellipsis, a field, or text for a
+ * screen reader alone.
+ */
+const tooWide = async (page: Page): Promise<string[]> => {
   await settled(page);
-  return page.evaluate(() => {
+  return studio(page).evaluate((dialog) => {
+    const problems: string[] = [];
     const root = document.documentElement;
-    const dialog = document.querySelector('[data-testid="filing-studio"]');
-    const box = dialog?.getBoundingClientRect();
-    return (
-      root.scrollWidth > window.innerWidth ||
-      (box !== undefined && (box.left < 0 || box.right > window.innerWidth + 0.5)) ||
-      (dialog !== null && dialog.scrollWidth > dialog.clientWidth + 1)
-    );
+    if (root.scrollWidth > innerWidth) problems.push(`page: ${String(root.scrollWidth)}`);
+    const box = dialog.getBoundingClientRect();
+    if (box.left < 0 || box.right > innerWidth + 0.5) problems.push(`studio: ${String(box.right)}`);
+    for (const element of [dialog, ...dialog.querySelectorAll('*')]) {
+      if (element.matches('input, textarea, select, .sr-only') || element.clientWidth <= 1)
+        continue;
+      const style = getComputedStyle(element);
+      if (!['hidden', 'clip'].includes(style.overflowX) || style.textOverflow === 'ellipsis')
+        continue;
+      if (element.scrollWidth > element.clientWidth + 1) {
+        const sizes = `${String(element.scrollWidth)} > ${String(element.clientWidth)}`;
+        problems.push(`${element.outerHTML.slice(0, 80)}: ${sizes}`);
+      }
+    }
+    return problems;
   });
 };
 
@@ -118,7 +135,7 @@ for (const [name, size, word] of [
     await openStudio(page, body, word);
     if (name === 'phone') expect(await smallFields(page)).toEqual([]);
     expect(await smallTargets(page)).toEqual([]);
-    expect(await overflows(page)).toBe(false);
+    expect(await tooWide(page)).toEqual([]);
 
     await page.getByTestId('filing-sample-dart').click();
     await expect(page.getByTestId('filing-summary')).toHaveText(
@@ -143,10 +160,10 @@ for (const [name, size, word] of [
     await expect(page.getByTestId('filing-figures').locator('tbody tr').first()).toBeVisible();
     if (name === 'phone') expect(await smallFields(page)).toEqual([]);
     expect(await smallTargets(page)).toEqual([]);
-    expect(await overflows(page)).toBe(false);
+    expect(await tooWide(page)).toEqual([]);
     await studio(page).getByRole('button', { name: 'Unified' }).click();
     await expect(page.getByTestId('filing-redline-unified').locator('ins').first()).toBeVisible();
-    expect(await overflows(page)).toBe(false);
+    expect(await tooWide(page)).toEqual([]);
 
     for (const [label, extension] of [
       ['Markdown (.md)', '.md'],
@@ -234,4 +251,26 @@ test('two years read from files are compared, and a summary too large for the bo
   await expect(studio(page)).toHaveCount(0);
   await expect(body.locator('table')).toHaveCount(0);
   await expect(page.getByText('was too large to send')).toHaveCount(0);
+});
+
+test("a card's body opens the studio too, and takes the 10-K sample's summary", async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  await openTaskCard(page);
+  const body = editor(page);
+  await openStudio(page, body, '감사');
+  await page.getByTestId('filing-sample-sec').click();
+  await expect(page.getByTestId('filing-summary')).toHaveText(
+    'FY 2025 → FY 2026: 18 sections compared',
+  );
+  expect(await tooWide(page)).toEqual([]);
+  await studio(page).getByRole('button', { name: 'Insert into body' }).click();
+  await expect(page.getByTestId('filing-status')).toHaveText('Put into the body.');
+  await page.getByTestId('filing-close').click();
+  await expect(studio(page)).toHaveCount(0);
+  await expect(page.getByTestId('card-dialog')).toBeVisible();
+  await expect(body.locator('h2').last()).toHaveText('Filing comparison: FY 2025 → FY 2026');
+  await expect(body.locator('table').first()).toContainText('Note 11 → 12');
+  await expect(body.locator('[data-callout]').first()).toBeVisible();
 });
