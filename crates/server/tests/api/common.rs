@@ -147,13 +147,13 @@ enum Database {
 }
 
 /// The database of a test server, as `role` connects to it.
-async fn test_database(role: DatabaseRole, directory: &Path) -> TestDatabase {
+async fn test_database(role: DatabaseRole) -> TestDatabase {
     match role {
-        DatabaseRole::HeldByTheWall => TestDatabase::create(directory).await,
-        DatabaseRole::Superuser => TestDatabase::create_as_superuser(directory).await,
+        DatabaseRole::HeldByTheWall => TestDatabase::create().await,
+        DatabaseRole::Superuser => TestDatabase::create_as_superuser().await,
         DatabaseRole::NotTheOwner(owner) => {
-            let database = TestDatabase::create_owned_apart(directory, owner).await;
-            Store::connect(database.db_type(), database.owner_database_connection())
+            let database = TestDatabase::create_owned_apart(owner).await;
+            Store::connect(database.owner_database_connection())
                 .await
                 .expect("the owner brings the schema up to date")
                 .close()
@@ -342,7 +342,6 @@ impl Setup {
         web_app_path: &Path,
     ) -> Configuration {
         let mut config = Configuration {
-            database_kind: database.db_type().as_str().to_owned(),
             database_connection: database.database_connection().to_owned(),
             web_app_path: web_app_path.display().to_string(),
             file_storage: if self.s3.is_some() { "s3" } else { "local" }.to_owned(),
@@ -412,7 +411,7 @@ impl Setup {
         let web_app_path = directory.join("web");
         write_test_web_app(&web_app_path);
 
-        let database = test_database(self.database_role, &directory).await;
+        let database = test_database(self.database_role).await;
         let config = self.build_config(&directory, &database, &web_app_path);
 
         let seeded = if self.database == Database::Seeded {
@@ -485,11 +484,7 @@ fn write_test_web_app(web_app_path: &std::path::Path) {
 
 /// Stores the organization of a test server and its two workspaces, the root workspace first.
 async fn seed_workspaces(config: &Configuration) -> String {
-    let db_type = config
-        .database_kind
-        .parse()
-        .expect("the test database type is one the store knows");
-    let store = Store::connect(db_type, &config.database_connection)
+    let store = Store::connect(&config.database_connection)
         .await
         .expect("the test database takes the schema");
     let workspace = |workspace_id: &str| Workspace {
@@ -845,6 +840,19 @@ impl TestServer {
             database: self.database,
             directory: self.directory,
         }
+    }
+
+    /// Runs `statement` on the server's database as the owner of its tables, past the
+    /// server: what the server's role may not, such as renaming or dropping a table, for
+    /// the tests of a database that fails.
+    pub(crate) async fn execute_as_owner(&self, statement: &str) {
+        let owner = Store::open(self.database.owner_database_connection())
+            .await
+            .expect("the owner of the tables connects");
+        // The owner, a superuser, is held by no policy: the statement needs no tenant.
+        let done = owner.execute_unchecked(statement).await;
+        owner.close().await;
+        done.unwrap_or_else(|error| panic!("{statement}: {error}"));
     }
 
     /// Stops the server and removes its temporary database and files.

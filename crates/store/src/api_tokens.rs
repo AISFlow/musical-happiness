@@ -20,7 +20,7 @@ use fvoci_model::{
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
-use crate::db::{Dialect, FromRow, Id, LockRank, OptId, Row, RowLock, Scope, Time};
+use crate::db::{FromRow, Id, LockRank, OptId, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::oidc::{Identity, StoredProvider};
 
@@ -674,43 +674,29 @@ pub(crate) async fn forget_names_of_tokens_of(
 /// name, whatever the block is now, since a comment made a card for a while keeps it.
 struct SignedComments {
     /// The statement up to the names it takes away: those of the user's tokens.
-    unsign: [&'static str; 2],
+    unsign: &'static str,
     /// Who made the comment and who changed it last, as the row has them.
-    made_by: [&'static str; 2],
-    changed_by: [&'static str; 2],
+    made_by: &'static str,
+    changed_by: &'static str,
     /// Whether those are text in JSON rather than identifiers.
     authors_in_json: bool,
 }
 
 /// The comments of live blocks, then of blocks in the trash, which keep the whole block
-/// as JSON: each on PostgreSQL, then on SQLite.
+/// as JSON.
 const SIGNED_COMMENTS: [SignedComments; 2] = [
     SignedComments {
-        unsign: [
-            "UPDATE blocks SET fields = fields - 'agentTokenName' \
-             WHERE fields->>'agentTokenName' IN ",
-            "UPDATE blocks SET fields = json_remove(fields, '$.agentTokenName') \
-             WHERE json_extract(fields, '$.agentTokenName') IN ",
-        ],
-        made_by: [") AND (created_by = "; 2],
-        changed_by: [" OR modified_by = "; 2],
+        unsign: "UPDATE blocks SET fields = fields - 'agentTokenName' \
+                 WHERE fields->>'agentTokenName' IN ",
+        made_by: ") AND (created_by = ",
+        changed_by: " OR modified_by = ",
         authors_in_json: false,
     },
     SignedComments {
-        unsign: [
-            "UPDATE deleted_blocks SET block = block #- '{fields,agentTokenName}' \
-             WHERE block->'fields'->>'agentTokenName' IN ",
-            "UPDATE deleted_blocks SET block = json_remove(block, '$.fields.agentTokenName') \
-             WHERE json_extract(block, '$.fields.agentTokenName') IN ",
-        ],
-        made_by: [
-            ") AND (block->>'createdBy' = ",
-            ") AND (json_extract(block, '$.createdBy') = ",
-        ],
-        changed_by: [
-            " OR block->>'modifiedBy' = ",
-            " OR json_extract(block, '$.modifiedBy') = ",
-        ],
+        unsign: "UPDATE deleted_blocks SET block = block #- '{fields,agentTokenName}' \
+                 WHERE block->'fields'->>'agentTokenName' IN ",
+        made_by: ") AND (block->>'createdBy' = ",
+        changed_by: " OR block->>'modifiedBy' = ",
         authors_in_json: true,
     },
 ];
@@ -724,16 +710,15 @@ async fn forget_names_in_comments_of(
     scope: &mut Scope<'_>,
     user_id: &str,
 ) -> Result<(), StoreError> {
-    let on = usize::from(scope.dialect() != Dialect::Postgres);
     for comments in &SIGNED_COMMENTS {
-        let mut sql = scope.sql(comments.unsign[on]);
+        let mut sql = scope.sql(comments.unsign);
         sql.push_bind("(SELECT name FROM api_tokens WHERE user_id = ", Id(user_id));
         if comments.authors_in_json {
-            sql.push_bind(comments.made_by[on], user_id)
-                .push_bind(comments.changed_by[on], user_id);
+            sql.push_bind(comments.made_by, user_id)
+                .push_bind(comments.changed_by, user_id);
         } else {
-            sql.push_bind(comments.made_by[on], Id(user_id))
-                .push_bind(comments.changed_by[on], Id(user_id));
+            sql.push_bind(comments.made_by, Id(user_id))
+                .push_bind(comments.changed_by, Id(user_id));
         }
         sql.push_bind(
             " OR id IN (SELECT block_id FROM comment_versions WHERE written_by = ",

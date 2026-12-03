@@ -31,6 +31,7 @@ import type {
   TripStopDemoteRequest,
   TripWishlistPromoteRequest,
 } from './trip-types.ts';
+import type { ActiveTrip } from './workspace-types.ts';
 
 export type TripStatus = 'loading' | 'ready' | 'missing' | 'failed';
 
@@ -52,7 +53,9 @@ export async function createTrip(
   return (await tripsOf(backend)).createTrip(workspaceId, draft);
 }
 
-export class TripStore {
+/** A trip on the page; the shell knows it as `ActiveTrip` (`Workspace.activateContainer`). */
+export class TripStore implements ActiveTrip {
+  readonly kind = 'trip' as const;
   readonly workspaceId: string;
   readonly tripId: string;
   readonly #backend: Backend;
@@ -65,6 +68,13 @@ export class TripStore {
   pending = $state(0);
   readonly canEdit = $derived(this.permissions?.canEdit ?? false);
   readonly canShare = $derived(this.permissions?.canShare ?? false);
+  readonly canDelete = $derived(this.permissions?.canDelete ?? false);
+  /**
+   * Never, here: a trip is joined by being added to it, and its screen has no
+   * way to join. What the reader may do (`permissions`) does not tell one who
+   * reads an open trip without being on it from a member who only reads it.
+   */
+  readonly joinable = false;
 
   #trips: Promise<Trips> | undefined;
   #generation = 0;
@@ -113,11 +123,24 @@ export class TripStore {
         this.#generation += 1;
         this.#reading?.abort();
         clearTimeout(this.#timer);
-        this.status = 'missing';
+        this.#markMissing();
       }
     });
     void this.load();
     this.#readPermissions();
+  }
+
+  /**
+   * Not there: deleted, or no longer to be read. Nothing of it is kept to be shown (the
+   * bar's title, icon and star, the page's name), nor who may delete it, and an answer
+   * about that already on its way is dropped.
+   */
+  #markMissing(): void {
+    this.#askedPermissions += 1;
+    this.snapshot = undefined;
+    this.#confirmed = undefined;
+    this.permissions = undefined;
+    this.status = 'missing';
   }
 
   #readPermissions(): void {
@@ -131,9 +154,16 @@ export class TripStore {
     );
   }
 
+  /** The trip as last read; none before the first read. */
+  get trip(): Container | undefined {
+    return this.snapshot?.container;
+  }
+
+  /** Stops; again, as when the workspace closes it before its page does, changes nothing. */
   close(): void {
     this.#closed = true;
     this.#stop?.();
+    this.#stop = undefined;
     this.#reading?.abort();
     clearTimeout(this.#timer);
   }
@@ -171,7 +201,7 @@ export class TripStore {
     } catch (error) {
       if (reading.signal.aborted) return;
       if (isBackendError(error) && (error.status === 404 || error.status === 403)) {
-        this.status = 'missing';
+        this.#markMissing();
       } else if (!this.snapshot) {
         this.status = 'failed';
       }

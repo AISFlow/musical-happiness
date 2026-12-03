@@ -34,8 +34,6 @@ async fn ping_returns_metadata_on_success() {
         json!(env!("CARGO_PKG_VERSION")),
         "the server's own version: {metadata}"
     );
-    let db_type = metadata["dbType"].as_str().unwrap_or_default();
-    assert!(db_type == "sqlite" || db_type == "postgres", "{metadata}");
     assert!(
         !metadata["dbVersion"]
             .as_str()
@@ -51,7 +49,7 @@ async fn ping_returns_metadata_on_success() {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        ["buildDate", "commit", "dbType", "dbVersion", "version"],
+        ["buildDate", "commit", "dbVersion", "version"],
         "expected ping metadata keys"
     );
     th.teardown().await;

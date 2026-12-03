@@ -9,7 +9,7 @@ use reqwest::multipart::{Form, Part};
 use serde_json::{Value, json};
 
 use super::common::{Client, PASSWORD, Setup, TestServer};
-use super::{DbType, OrgRole, WorkspaceRole, db_type_of_the_tests, open};
+use super::{OrgRole, WorkspaceRole, open};
 
 /// What the sweep names in one organization, made by its founder, and the plain member
 /// who asks.
@@ -978,9 +978,6 @@ const MEMBER_READ_OPERATIONS: &[&str] = &[
 
 #[tokio::test]
 async fn every_contract_operation_answers_a_plain_member_alike_in_both_organizations() {
-    if db_type_of_the_tests() != DbType::Postgres {
-        return;
-    }
     let geo = super::fake_geo::FakeGeo::start().await;
     let server = Setup::local_mode()
         .geo(geo.settings())

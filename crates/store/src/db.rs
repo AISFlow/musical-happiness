@@ -1,15 +1,11 @@
-//! The execution layer: one SQL text and one set of parameters for both databases.
+//! The execution layer: SQL text with `$n` placeholders and the values bound to them.
 //!
-//! Queries are written once with `$n` placeholders, which SQLite and PostgreSQL both
-//! accept. [`Sql`] builds the text and collects the parameters, [`Scope`] runs it on one
-//! connection, and [`Row`] reads the result. The few places where the two databases
-//! differ go through [`Dialect`].
+//! [`Sql`] builds the text and collects the parameters, [`Scope`] runs it on one
+//! connection, and [`Row`] reads the result.
 
 use std::sync::atomic::AtomicBool;
 
 use sqlx::postgres::PgConnection;
-use sqlx::sqlite::SqliteConnection;
-use sqlx::types::Uuid;
 
 use crate::Tenant;
 use crate::clock::Clock;
@@ -29,15 +25,6 @@ pub(crate) use locks::{
 pub(crate) use params::{Bound, Id, OptId, OptTime, Param, Time, to_json_text};
 pub(crate) use sql_text::IntoSql;
 
-/// The SQL dialect of the connected database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Dialect {
-    /// SQLite: the database of a server of one organization.
-    Sqlite,
-    /// PostgreSQL.
-    Postgres,
-}
-
 /// Compile-time-checked SQL text fragment built exclusively from `'static` SQL pieces
 /// and validated table aliases. Prevents accidental `format!` runtime interpolation into
 /// SQL statements (`H-6`).
@@ -47,7 +34,6 @@ pub(crate) struct SqlFragment(String);
 /// A SQL statement under construction: text with `$n` placeholders and their values.
 #[derive(Debug, Clone)]
 pub(crate) struct Sql {
-    dialect: Dialect,
     text: String,
     params: Vec<Param>,
     /// The first bound value that had to be an identifier and was not.
@@ -64,22 +50,14 @@ pub(crate) struct Sql {
     may_lock: bool,
 }
 
-/// A borrowed connection to either database.
-#[derive(Debug)]
-pub(crate) enum ConnRef<'c> {
-    Sqlite(&'c mut SqliteConnection),
-    Postgres(&'c mut PgConnection),
-}
-
 /// One connection, or one transaction. Every query of an operation runs through the same
 /// scope.
 #[derive(Debug)]
 pub(crate) struct Scope<'c> {
-    conn: ConnRef<'c>,
-    /// Whose rows the operation reaches. On PostgreSQL the transaction was told so when
-    /// it began.
+    conn: &'c mut PgConnection,
+    /// Whose rows the operation reaches. The transaction was told so when it began.
     tenant: Tenant,
-    /// Whether `fvoci.system` is currently `'on'` in this PostgreSQL transaction.
+    /// Whether `fvoci.system` is currently `'on'` in this transaction.
     wall_open: bool,
     /// Monotonic clock shared with the owning [`crate::Store`].
     clock: Option<&'c Clock>,
@@ -137,28 +115,12 @@ pub(crate) struct VersionsKept {
     pub(crate) body_max_bytes: u64,
 }
 
-/// SQLite keeps identifiers as their canonical text.
-fn sqlite_id(uuid: Uuid) -> String {
-    uuid.hyphenated().to_string()
-}
-
-/// PostgreSQL has a type for them.
-fn postgres_id(uuid: Uuid) -> Uuid {
-    uuid
-}
-
-/// SQLite keeps a time as its milliseconds since the Unix epoch.
-fn sqlite_time(millis: i64) -> i64 {
-    millis
-}
-
-/// PostgreSQL keeps it as a `timestamptz`.
-fn postgres_time(millis: i64) -> time::PgTime {
-    time::PgTime(millis)
-}
-
 impl<'c> Scope<'c> {
-    pub(crate) fn new(conn: ConnRef<'c>, tenant: Tenant, versions_kept: VersionsKept) -> Self {
+    pub(crate) fn new(
+        conn: &'c mut PgConnection,
+        tenant: Tenant,
+        versions_kept: VersionsKept,
+    ) -> Self {
         Self {
             conn,
             tenant,
@@ -215,8 +177,8 @@ impl<'c> Scope<'c> {
     }
 
     /// Runs `operation` as the organization `org_id`, which this transaction makes, in
-    /// place of the one the scope reaches: the scope names it, and on PostgreSQL the
-    /// transaction's wall is moved to it and back, so that the rows `operation` stores
+    /// place of the one the scope reaches: the scope names it, and the transaction's
+    /// wall is moved to it and back, so that the rows `operation` stores
     /// are the new organization's, and nothing of any other is in its reach meanwhile
     /// unless the scope has the system's reach, which stays what it was: it is neither
     /// asked for nor given up here. Only inside a transaction, whose setting the wall
@@ -253,12 +215,9 @@ impl<'c> Scope<'c> {
         }
     }
 
-    /// Tells the policies of a PostgreSQL transaction which organization's rows it
-    /// reaches from here on: `tenant`'s, or no single one's. SQLite has no wall.
+    /// Tells the policies of the transaction which organization's rows it reaches from
+    /// here on: `tenant`'s, or no single one's.
     async fn move_wall_to(&mut self, tenant: Tenant) -> Result<(), StoreError> {
-        if self.dialect() != Dialect::Postgres {
-            return Ok(());
-        }
         let mut sql = self.sql(["SELECT set_config('", crate::ORG_SETTING, "', "]);
         sql.bind(tenant.org_id().unwrap_or_default())
             .push(", true)");

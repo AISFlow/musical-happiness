@@ -16,12 +16,8 @@ use super::{
 };
 use crate::Store;
 use crate::blocks::Paging;
-use crate::db::{Dialect, Id, OptTime, Scope, Sql, Time};
+use crate::db::{Id, OptTime, Scope, Sql, Time};
 use crate::error::StoreError;
-
-/// Divisor used to split SQLite millisecond sums into high/low chunks so `SUM()` never
-/// overflows 64-bit signed integers while preserving exact millisecond totals.
-const SQLITE_SUM_CHUNK: i128 = 1_000_000_000;
 
 impl Store {
     /// Lists one page of `user_id`'s time entries belonging to `workspace_id` in this
@@ -186,24 +182,12 @@ pub(super) async fn read_summary_with(
     filter: &TimeEntryFilter<'_>,
     push_where: impl FnOnce(&mut Sql),
 ) -> Result<TimeEntrySummary, StoreError> {
-    let dialect = scope.dialect();
-    let mut sql = scope.sql("SELECT kind, CAST(COUNT(*) AS BIGINT), ");
-    match dialect {
-        Dialect::Postgres => {
-            sql.push("CAST(LEAST(COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN ");
-            push_ms_in_window(&mut sql, dialect, filter);
-            sql.push(" ELSE 0 END), 0), 9223372036854775807) AS BIGINT)");
-        }
-        // SQLite's SUM fails on an overflow: the sum is read in two parts.
-        Dialect::Sqlite => {
-            sql.push("COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN (");
-            push_ms_in_window(&mut sql, dialect, filter);
-            sql.push(") / 1000000000 ELSE 0 END), 0), ")
-                .push("COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN (");
-            push_ms_in_window(&mut sql, dialect, filter);
-            sql.push(") % 1000000000 ELSE 0 END), 0)");
-        }
-    }
+    let mut sql = scope.sql(
+        "SELECT kind, CAST(COUNT(*) AS BIGINT), \
+         CAST(LEAST(COALESCE(SUM(CASE WHEN ended_at IS NOT NULL THEN ",
+    );
+    push_ms_in_window(&mut sql, filter);
+    sql.push(" ELSE 0 END), 0), 9223372036854775807) AS BIGINT)");
     sql.push(" FROM time_entries WHERE user_id = ");
     push_where(&mut sql);
     sql.push(" GROUP BY kind");
@@ -213,15 +197,7 @@ pub(super) async fn read_summary_with(
     for row in scope.fetch_all(sql).await? {
         let kind = parse_entry_kind(&row.text(0)?)?;
         count = count.saturating_add(row.int(1)?);
-        let duration_ms = match dialect {
-            Dialect::Postgres => row.int(2)?,
-            Dialect::Sqlite => {
-                let high = i128::from(row.int(2)?);
-                let low = i128::from(row.int(3)?);
-                i64::try_from(high * SQLITE_SUM_CHUNK + low).unwrap_or(i64::MAX)
-            }
-        };
-        by_kind.add(kind, duration_ms);
+        by_kind.add(kind, row.int(2)?);
     }
     Ok(TimeEntrySummary {
         total_ms: by_kind.total(),
@@ -233,21 +209,13 @@ pub(super) async fn read_summary_with(
 /// Pushes the milliseconds of an ended entry that fall in the filter's window: its
 /// `[started_at, ended_at)` cut to `[from, to + 1)`, and none if they do not meet. A
 /// day's total is so the time spent in that day, of an entry that ran over midnight too.
-/// SQLite subtracts the milliseconds it keeps; PostgreSQL subtracts two `timestamptz`
-/// into an interval, whose seconds (`EXTRACT(EPOCH ...)`, exact) are counted in
-/// milliseconds.
-fn push_ms_in_window(sql: &mut Sql, dialect: Dialect, filter: &TimeEntryFilter<'_>) {
-    let (greatest, least) = match dialect {
-        Dialect::Postgres => ("GREATEST(", "LEAST("),
-        Dialect::Sqlite => ("MAX(", "MIN("),
-    };
-    sql.push(greatest).push("0, ");
-    if dialect == Dialect::Postgres {
-        sql.push("EXTRACT(EPOCH FROM (");
-    }
+/// Two `timestamptz` subtract into an interval, whose seconds (`EXTRACT(EPOCH ...)`,
+/// exact) are counted in milliseconds.
+fn push_ms_in_window(sql: &mut Sql, filter: &TimeEntryFilter<'_>) {
+    sql.push("GREATEST(0, EXTRACT(EPOCH FROM (");
     match filter.to {
         Some(to) => sql
-            .push(least)
+            .push("LEAST(")
             .push_bind("ended_at, ", Time(to.saturating_add(1)))
             .push(")"),
         None => sql.push("ended_at"),
@@ -255,13 +223,10 @@ fn push_ms_in_window(sql: &mut Sql, dialect: Dialect, filter: &TimeEntryFilter<'
     sql.push(" - ");
     match filter.from {
         Some(from) => sql
-            .push(greatest)
+            .push("GREATEST(")
             .push_bind("started_at, ", Time(from))
             .push(")"),
         None => sql.push("started_at"),
     };
-    if dialect == Dialect::Postgres {
-        sql.push(")) * 1000");
-    }
-    sql.push(")");
+    sql.push(")) * 1000)");
 }

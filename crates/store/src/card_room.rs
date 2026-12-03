@@ -23,7 +23,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
-use crate::db::{Dialect, Id, Scope, Sql, SqlFragment, Time};
+use crate::db::{Id, Scope, Sql, SqlFragment, Time};
 use crate::error::StoreError;
 
 /// Whether the write of `block`, stored before as `stored` (`None` for a new block),
@@ -320,11 +320,8 @@ async fn read_room(scope: &mut Scope<'_>, board_id: &str) -> Result<Room, StoreE
     push_place(&mut sql, &order);
     sql.push("), MAX(");
     push_place(&mut sql, &order);
-    if scope.dialect() == Dialect::Postgres {
-        // The greatest by byte, as orders compare.
-        sql.push(" COLLATE \"C\"");
-    }
-    sql.push(") FROM blocks WHERE ");
+    // The greatest by byte, as orders compare.
+    sql.push(" COLLATE \"C\") FROM blocks WHERE ");
     push_ordinary_cards_of(scope, &mut sql, board_id);
     let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
     let count = u64::try_from(row.int(0)?).unwrap_or(0);
@@ -393,7 +390,7 @@ pub(crate) async fn board_places(
 }
 
 /// How many cards [`write_orders`] sets in one statement: three parameters a card (its
-/// identifier twice, its order), well within what either database binds in one.
+/// identifier twice, its order), well within what PostgreSQL binds in one.
 const ORDERS_PER_STATEMENT: usize = 500;
 
 /// Stores the places of cards of `board_id` (`fields.order`), by identifier, and nothing
@@ -422,11 +419,7 @@ pub(crate) async fn write_orders(
         scope.execute(sql).await?;
     }
     for chunk in unplaced.chunks(ORDERS_PER_STATEMENT) {
-        let mut sql = scope.sql("UPDATE blocks SET fields = ");
-        match scope.dialect() {
-            Dialect::Sqlite => sql.push("json_remove(fields, '$.order')"),
-            Dialect::Postgres => sql.push("fields - 'order'"),
-        };
+        let mut sql = scope.sql("UPDATE blocks SET fields = fields - 'order'");
         push_moved_on(scope, &mut sql);
         push_cards_named(&mut sql, board_id, chunk.iter().map(|(card_id, _)| card_id));
         scope.execute(sql).await?;

@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use fvoci_model::{Session, new_id};
 use fvoci_store::{
-    DbType, Identity, LinkRefusal, LinkingSession, OidcAccount, OidcRefusal, Removal, SessionTaken,
-    Store, StoredProvider, Tenant, Unlinked,
+    Identity, LinkRefusal, LinkingSession, OidcAccount, OidcRefusal, Removal, SessionTaken, Store,
+    StoredProvider, Tenant, Unlinked,
 };
 use sqlx::Connection as _;
 
@@ -114,7 +114,7 @@ async fn concurrent_oidc_joins_of_one_account_both_succeed() {
         "the account has not joined this organization",
     );
 
-    let tasks = if common::db_type() == DbType::Postgres {
+    let tasks = {
         let mut connection = common::connect_past_the_store(&test.database_connection()).await;
         let mut held = connection.begin().await.expect("a test transaction");
         sqlx::query("LOCK TABLE organization_members IN SHARE MODE")
@@ -125,7 +125,10 @@ async fn concurrent_oidc_joins_of_one_account_both_succeed() {
         let waiting = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 let count: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM pg_locks WHERE relation = 'organization_members'::regclass \
+                    // In this test's database: the other tests' databases, copies of one
+                    // template, have a table of the same identifier.
+                    "SELECT count(*) FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+                     AND relation = 'organization_members'::regclass \
                      AND mode = 'RowExclusiveLock' AND NOT granted",
                 ).fetch_one(&mut *held).await.expect("the waiting inserts are observed");
                 if count >= 2 {
@@ -146,8 +149,6 @@ async fn concurrent_oidc_joins_of_one_account_both_succeed() {
             "both callbacks reached their first membership insert"
         );
         tasks
-    } else {
-        (join(), join())
     };
     let (first, second) = tokio::join!(tasks.0, tasks.1);
     let first = first.expect("the first callback task completes");

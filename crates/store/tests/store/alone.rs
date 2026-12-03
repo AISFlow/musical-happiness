@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use fvoci_model::{OrgKind, OrgRole, User, WorkspaceRole, new_id};
 use fvoci_store::{
-    DbType, Founding, Joining, NewLink, OwnSpace, Proof, SIGNUP_LIFETIME_MILLIS, Signup,
-    SignupStart, Started, StartedOrganization, Store, StoreError,
+    Founding, Joining, NewLink, OwnSpace, Proof, SIGNUP_LIFETIME_MILLIS, Signup, SignupStart,
+    Started, StartedOrganization, Store, StoreError,
 };
 use tokio::sync::Barrier;
 
@@ -223,20 +223,6 @@ async fn an_account_starts_as_many_organizations_as_the_limit() {
     let own = store.sign_up_alone(&mut alone, None).await.expect("alone");
     let organizations = rows(store, "organizations").await;
 
-    if common::db_type() == DbType::Sqlite {
-        // The one organization of an SQLite database is there: nobody starts another,
-        // and nothing of the try stays.
-        let refused = store.start_organization(&alone.id, "Theirs", LIMIT).await;
-        assert!(
-            matches!(refused, Err(StoreError::Database(_))),
-            "{refused:?}"
-        );
-        assert_eq!(rows(store, "organizations").await, organizations);
-        assert_eq!(listed(store, &alone.id).await.len(), 1);
-        test.teardown().await;
-        return;
-    }
-
     let nobody = store.start_organization(&new_id(), "Nobody's", LIMIT).await;
     assert!(
         matches!(nobody, Err(StoreError::UserNotFound(_))),
@@ -291,9 +277,6 @@ async fn an_account_starts_as_many_organizations_as_the_limit() {
 /// organization stays whose it is.
 #[tokio::test]
 async fn starts_at_once_keep_the_limit_and_a_maker_goes_with_their_account() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let store = &test.store;
     let mut first = account("first");
@@ -381,10 +364,7 @@ async fn the_schema_lets_nobody_but_its_owner_into_a_space() {
         .remove(0);
     let workspace_id = common::own_workspace(&test, &owner).await;
     let connection = test.database_connection();
-    let workspace_org = match common::db_type() {
-        DbType::Postgres => ("org_id, ", format!("'{org_id}', ")),
-        DbType::Sqlite => ("", String::new()),
-    };
+    let workspace_org = ("org_id, ", format!("'{org_id}', "));
     let statements = [
         format!(
             "INSERT INTO organization_members (org_id, user_id, role, created_at) \
@@ -519,7 +499,7 @@ async fn no_invitation_names_a_space_by_any_of_its_keys() {
     for (statement, by_the_key) in &statements {
         let refused = common::try_execute_raw(&connection, statement).await;
         let error = refused.expect_err(statement).to_string();
-        let refusal = if *by_the_key && common::db_type() == DbType::Postgres {
+        let refusal = if *by_the_key {
             "foreign key"
         } else {
             "invited into the space"

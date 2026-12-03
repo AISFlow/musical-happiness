@@ -198,6 +198,13 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     spaces.checkWorkspace(this.world, this.userId, workspaceId);
     return containerOps.boardsOfMemoryWorkspace(this, workspaceId);
   }
+  /** The trips the reader reads, with the boards: none of the code of a trip (`trips.ts`) for it. */
+  async tripList(workspaceId: string): Promise<Container[]> {
+    await this.gate('tripList');
+    this.#checkNotSuspended();
+    spaces.checkWorkspace(this.world, this.userId, workspaceId);
+    return containerOps.boardsOfMemoryWorkspace(this, workspaceId, 'trip');
+  }
   async trashRetentionDays(): Promise<number> {
     await this.gate('trashRetentionDays');
     return 30;

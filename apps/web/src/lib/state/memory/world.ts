@@ -147,6 +147,11 @@ export class World {
   /** The workspace the world's people share; each also has an own space (`spaces.ts`). */
   workspace: WorkspaceInfo = { id: '', title: '' };
   readonly workspaceMembers = new Set<string>();
+  /**
+   * Who of `workspaceMembers` is a guest of the shared workspace: on the containers they were
+   * added to alone, and on none of its open ones besides, as the server has them (`spaces.ts`).
+   */
+  readonly workspaceGuests = new Set<string>();
   /** Each user's own space, by user, once it was asked for. */
   readonly ownSpaces = new Map<string, WorkspaceInfo>();
   /** Shared organizations each user belongs to, when seeded for tests (`spaces.ts`). */

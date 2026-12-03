@@ -407,9 +407,7 @@ pub struct ServerMetadata {
     pub commit: String,
     /// The build date; empty unless set at build time.
     pub build_date: String,
-    /// The database kind: `sqlite` or `postgres`.
-    pub db_type: String,
-    /// The database's version string.
+    /// The version string of the PostgreSQL the server runs on.
     pub db_version: String,
 }
 
@@ -972,7 +970,6 @@ impl App {
             build_date: option_env!("FVOCI_BUILD_DATE")
                 .unwrap_or_default()
                 .to_owned(),
-            db_type: self.store().db_type().as_str().to_owned(),
             db_version,
         }
     }

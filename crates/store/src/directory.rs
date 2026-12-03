@@ -360,8 +360,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::InvalidId`] if the workspace's identifier is not one, and
-    /// [`StoreError::Database`] if a statement fails, as it does on an SQLite database
-    /// that holds an organization already.
+    /// [`StoreError::Database`] if a statement fails.
     #[expect(
         clippy::disallowed_methods,
         reason = "org creation writes global directory"

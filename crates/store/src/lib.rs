@@ -1,8 +1,7 @@
-//! SQL storage for the fvoci server, on SQLite or PostgreSQL.
+//! SQL storage for the fvoci server, on PostgreSQL 17 or later.
 //!
 //! [`Store`] is the one entry point. It is cheap to clone and safe to share between
-//! tasks. Every method that writes more than one statement runs in a transaction on both
-//! databases.
+//! tasks. Every method that writes more than one statement runs in a transaction.
 //!
 //! The schema is this server's own: a list of migrations applied by sqlx's migrator.
 //!
@@ -109,8 +108,6 @@ mod sessions;
 mod signups;
 mod snapshot;
 mod sql_writes;
-#[cfg(any(test, feature = "test-util"))]
-mod sqlite_seed;
 mod subscriptions;
 mod teams;
 #[cfg(feature = "test-util")]
@@ -134,8 +131,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::Connection as _;
-use sqlx::postgres::PgPool;
-use sqlx::sqlite::SqlitePool;
+use sqlx::postgres::{PgPool, Postgres};
 
 pub use account_deletion::{DeletionAsking, DeletionStanding};
 pub use account_erasure::{
@@ -162,7 +158,6 @@ pub use calendar_feed::{
 pub use category_containers::ContainerPlace;
 pub use clock::Clock;
 pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
-pub use connect::DbType;
 pub use container_membership::Standing;
 pub use containers::{ContainerAccessFacts, Joined, MemberChange};
 pub use containers_and_blocks::{Creator, NewContainers, StreamBatch, StreamCreateError};
@@ -171,7 +166,6 @@ pub use course_exams::{
     MIN_SCORERS_TO_PUBLISH,
 };
 pub use course_meetings::{MeetingNotificationPlace, MeetingNotified};
-pub use db::Dialect;
 pub use diaries::{DiaryMade, EntryMade};
 pub use directory::{
     Looking, Making, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken, SharedContainer,
@@ -246,7 +240,7 @@ pub use visibility::{VisibilityScope, VisibilityVersion};
 pub use workspace_graph::{GraphBlock, GraphLink, GraphLinks};
 pub use workspace_membership::MembershipChange;
 
-use db::{ConnRef, Scope};
+use db::Scope;
 use observe::Watch;
 use sqlx::types::Uuid;
 
@@ -261,11 +255,10 @@ const READY_STATEMENT_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Whose rows the operations of a [`Store`] handle reach.
 ///
 /// The rows of an organization are kept apart from the others' twice. The server
-/// decides who may reach what, and that is the rule. Below it, on PostgreSQL, every
-/// table that holds what is an organization's has a row-level security policy that
-/// lets a connection reach the rows of one organization only, the one the handle
-/// names; so an operation that forgot to ask whose rows it wants reaches none of
-/// another organization. SQLite has no such policy, and holds one organization.
+/// decides who may reach what, and that is the rule. Below it every table that holds
+/// what is an organization's has a row-level security policy that lets a connection
+/// reach the rows of one organization only, the one the handle names; so an operation
+/// that forgot to ask whose rows it wants reaches none of another organization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Tenant {
     /// No organization: the tables of the organizations, and the table of the
@@ -403,9 +396,13 @@ pub struct Store {
 
 #[derive(Debug)]
 struct Inner {
-    pool: Pool,
-    /// The queue of the transactions on an SQLite database; see [`Store::transaction`].
-    sqlite_writers: tokio::sync::Mutex<()>,
+    /// The connections. Nothing takes one but [`Store::with_conn`],
+    /// [`Store::with_write_conn`], [`Store::read_snapshot`], and [`Store::transaction`],
+    /// which begin by telling PostgreSQL whose rows the transaction reaches, and the
+    /// migrator at the start. A transaction that was left open on a connection (a
+    /// request that went away while its `BEGIN` was under way) is therefore harmless:
+    /// the next operation on it sets both settings anew before anything else.
+    pool: PgPool,
     /// See [`Store::set_comment_versions_kept`].
     comment_versions_kept: std::sync::atomic::AtomicUsize,
     /// Whether changes are noted for the search server ([`Store::keep_search_outbox`]).
@@ -425,44 +422,28 @@ struct Inner {
     other_spellings: tokio::sync::OnceCell<bool>,
     /// Monotonic clock shared across operations on this store.
     clock: clock::Clock,
-    /// The file of the lock of the server of an SQLite database in a file
-    /// ([`Store::try_lock_server`]).
-    lock_file: Option<std::path::PathBuf>,
-}
-
-/// The connections. Nothing takes one but [`Store::with_conn`],
-/// [`Store::with_write_conn`], [`Store::read_snapshot`], and [`Store::transaction`],
-/// which begin by telling PostgreSQL whose rows the transaction reaches, and the
-/// migrator at the start. A transaction that was left open on a connection (a request
-/// that went away while its `BEGIN` was under way) is therefore harmless: the next
-/// operation on it sets both settings anew before anything else.
-#[derive(Debug)]
-enum Pool {
-    Sqlite(SqlitePool),
-    Postgres(PgPool),
 }
 
 impl Store {
-    /// Connects to the database described by the server's `database_kind` and
-    /// `database_connection` settings and brings its schema up to date, as
+    /// Connects to the database of the server's `database_connection` setting and brings its schema up to date, as
     /// [`Store::migrate`] does: an empty database gets the whole schema, an older one the
     /// migrations it lacks. A role that does not own the tables opens only a schema that
     /// is up to date.
     ///
     /// The tables have fixed names. To keep them apart from other tables in one
-    /// PostgreSQL database, give the server a schema of its own with `search_path` in
+    /// database, give the server a schema of its own with `search_path` in
     /// `database_connection`.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Config`] if `database_connection` cannot be used,
-    /// [`StoreError::Schema`] if the database is not this server's to open (one with this
+    /// Returns [`StoreError::Config`] if `database_connection` cannot be used or the
+    /// database server runs a PostgreSQL older than 17, [`StoreError::Schema`] if the database is not this server's to open (one with this
     /// server's tables but no migration record, one migrated by a newer server) or the
     /// role may not read and write its tables, [`StoreError::SchemaNotOwned`] if the
     /// schema is to be changed and the role does not own the tables, and
     /// [`StoreError::Database`] if the database cannot be reached.
-    pub async fn connect(db_type: DbType, connection: &str) -> Result<Self, StoreError> {
-        Self::connect_with_max_connections(db_type, connection, DEFAULT_MAX_CONNECTIONS).await
+    pub async fn connect(connection: &str) -> Result<Self, StoreError> {
+        Self::connect_with_max_connections(connection, DEFAULT_MAX_CONNECTIONS).await
     }
 
     /// Connects to the database with an explicit pool size limit (`max_connections`) and
@@ -472,15 +453,10 @@ impl Store {
     ///
     /// As [`Store::connect`].
     pub async fn connect_with_max_connections(
-        db_type: DbType,
         connection: &str,
         max_connections: u32,
     ) -> Result<Self, StoreError> {
-        #[cfg(any(test, feature = "test-util"))]
-        if db_type == DbType::Sqlite {
-            sqlite_seed::seed_if_fresh(connection).await;
-        }
-        let store = Self::open_with_max_connections(db_type, connection, max_connections).await?;
+        let store = Self::open_with_max_connections(connection, max_connections).await?;
         store.migrate().await?;
         Ok(store)
     }
@@ -508,11 +484,7 @@ impl Store {
 
     /// A call of `access` watched, if there is an observer.
     fn watch(&self, access: Access) -> Option<Watch<'_>> {
-        Watch::start(
-            self.inner.observer.get().map(Box::as_ref),
-            self.db_type(),
-            access,
-        )
+        Watch::start(self.inner.observer.get().map(Box::as_ref), access)
     }
 
     /// A handle to the same database that reaches the rows of `tenant`.
@@ -575,39 +547,18 @@ impl Store {
     /// Returns how the connection pool stands: the connections it holds, those of them
     /// that are idle, and how many it may hold.
     pub fn pool_status(&self) -> PoolStatus {
-        let (size, idle, max) = match &self.inner.pool {
-            Pool::Sqlite(pool) => (
-                pool.size(),
-                pool.num_idle(),
-                pool.options().get_max_connections(),
-            ),
-            Pool::Postgres(pool) => (
-                pool.size(),
-                pool.num_idle(),
-                pool.options().get_max_connections(),
-            ),
-        };
+        let pool = &self.inner.pool;
+        let (size, idle, max) = (
+            pool.size(),
+            pool.num_idle(),
+            pool.options().get_max_connections(),
+        );
         // Read one after the other, the two can pass each other: no more are idle than
         // there are.
         PoolStatus {
             connections: size,
             idle: u32::try_from(idle).unwrap_or(u32::MAX).min(size),
             max_connections: max,
-        }
-    }
-
-    /// Returns the kind of database this store is connected to.
-    pub fn db_type(&self) -> DbType {
-        match self.inner.pool {
-            Pool::Sqlite(_) => DbType::Sqlite,
-            Pool::Postgres(_) => DbType::Postgres,
-        }
-    }
-
-    fn dialect(&self) -> Dialect {
-        match self.inner.pool {
-            Pool::Sqlite(_) => Dialect::Sqlite,
-            Pool::Postgres(_) => Dialect::Postgres,
         }
     }
 
@@ -618,11 +569,7 @@ impl Store {
     /// Returns [`StoreError::Database`] if the query fails.
     pub async fn db_version(&self) -> Result<String, StoreError> {
         self.with_conn(async |scope| {
-            let query = match scope.dialect() {
-                Dialect::Sqlite => "SELECT sqlite_version()",
-                Dialect::Postgres => "SELECT current_setting('server_version')",
-            };
-            let sql = scope.sql(query);
+            let sql = scope.sql("SELECT current_setting('server_version')");
             Ok(scope.first(sql).await?.unwrap_or_default())
         })
         .await
@@ -630,10 +577,9 @@ impl Store {
 
     /// Reads one row of the sessions at most, to see that the database answers and holds
     /// the table every signed-in request reads: one connection, one read of the sessions
-    /// (on PostgreSQL after setting its statement timeout). A
-    /// database that answers but has lost this server's tables is not one it can serve
-    /// from; the schema as a whole is not compared. On PostgreSQL the statement gives
-    /// up after one and a half seconds, also while it waits for a lock on the table
+    /// after setting its statement timeout. A database that answers but has lost this
+    /// server's tables is not one it can serve from; the schema as a whole is not
+    /// compared. The statement gives up after one and a half seconds, also while it waits for a lock on the table
     /// (a `VACUUM FULL`, a migration): a check its caller gave up does not keep its
     /// connection from the pool until the lock goes.
     ///
@@ -642,13 +588,11 @@ impl Store {
     /// Returns [`StoreError::Database`] if no connection comes or a statement fails.
     pub async fn check_ready(&self) -> Result<(), StoreError> {
         self.with_conn(async |scope| {
-            if scope.dialect() == Dialect::Postgres {
-                // For this transaction only; a plain SELECT, so the call stays a read.
-                let mut sql = scope.sql("SELECT set_config('statement_timeout', ");
-                sql.bind(format!("{}ms", READY_STATEMENT_TIMEOUT.as_millis()))
-                    .push(", true)");
-                scope.fetch_optional(sql).await?;
-            }
+            // For this transaction only; a plain SELECT, so the call stays a read.
+            let mut sql = scope.sql("SELECT set_config('statement_timeout', ");
+            sql.bind(format!("{}ms", READY_STATEMENT_TIMEOUT.as_millis()))
+                .push(", true)");
+            scope.fetch_optional(sql).await?;
             let sql = scope.sql("SELECT 1 FROM sessions LIMIT 1");
             scope.fetch_optional(sql).await.map(|_| ())
         })
@@ -656,7 +600,7 @@ impl Store {
     }
 
     /// The role the store connects as and the schema it works in, for what a server
-    /// says of them; empty on SQLite.
+    /// says of them.
     ///
     /// # Errors
     ///
@@ -666,17 +610,13 @@ impl Store {
     }
 
     /// The name of the role the store connects as, if the wall between organizations
-    /// does not hold it: a PostgreSQL superuser, or a role with `BYPASSRLS`, passes
-    /// every row-level security policy. `None` for a role the wall holds, and on
-    /// SQLite, which has no wall and one organization.
+    /// does not hold it: a superuser, or a role with `BYPASSRLS`, passes every
+    /// row-level security policy. `None` for a role the wall holds.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
     pub async fn role_past_the_wall(&self) -> Result<Option<String>, StoreError> {
-        if self.dialect() == Dialect::Sqlite {
-            return Ok(None);
-        }
         self.with_conn(async |scope| {
             let sql = scope.sql(
                 "SELECT rolname::text FROM pg_roles \
@@ -689,17 +629,14 @@ impl Store {
 
     /// Closes every connection. Operations started afterwards fail.
     pub async fn close(&self) {
-        match &self.inner.pool {
-            Pool::Sqlite(pool) => pool.close().await,
-            Pool::Postgres(pool) => pool.close().await,
-        }
+        self.inner.pool.close().await;
     }
 
     /// Runs a read-only `operation` on one connection. Single-statement writes use
-    /// [`Store::with_write_conn`] so SQLite writers serialize through `sqlite_writers`.
+    /// [`Store::with_write_conn`], which the observer is told as writes.
     ///
-    /// On SQLite it runs outside a transaction. On PostgreSQL it runs in one, as
-    /// [`Store::transaction`] does: only a transaction carries whose rows it reaches
+    /// It runs in a transaction, as [`Store::transaction`] does: only a transaction
+    /// carries whose rows it reaches
     /// ([`Tenant`]) without leaving that on the connection. An operation that only read
     /// (every statement a plain `SELECT`) does not wait for its transaction to end: it
     /// is rolled back, which for a read is what a commit is.
@@ -721,8 +658,7 @@ impl Store {
         result
     }
 
-    /// Runs a single-statement write on a connection from the pool, serializing SQLite
-    /// writers through `sqlite_writers` before acquiring a pool connection.
+    /// Runs a single-statement write on a connection from the pool.
     async fn with_write_conn<T>(
         &self,
         operation: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
@@ -730,14 +666,9 @@ impl Store {
         let watch = self.watch(Access::Write);
         let visibility = self.inner.visibility.writing(self.tenant);
         let auth = self.inner.revisions.writing(self.tenant.org_uuid());
-        let turn = match &self.inner.pool {
-            Pool::Sqlite(_) => Some(self.inner.sqlite_writers.lock().await),
-            Pool::Postgres(_) => None,
-        };
         let (result, access) = self
             .on_conn(watch.as_ref(), &visibility, &auth, operation)
             .await;
-        drop(turn);
         drop(visibility);
         drop(auth);
         if let Some(watch) = watch {
@@ -754,46 +685,28 @@ impl Store {
         auth: &revisions::Writing<'_>,
         operation: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
     ) -> (Result<T, StoreError>, Access) {
-        match &self.inner.pool {
-            Pool::Sqlite(pool) => {
-                let mut conn = match Watch::acquire(watch, pool).await {
-                    Ok(conn) => conn,
-                    Err(error) => return (Err(error.into()), Access::Read),
-                };
-                let mut scope = self
-                    .scope(ConnRef::Sqlite(&mut conn), visibility, auth)
-                    .reporting_writes_to(watch.map(Watch::writes));
-                let result = operation(&mut scope).await;
-                visibility.settled();
-                auth.settled();
-                (result, Access::of(&scope))
-            }
-            Pool::Postgres(pool) => {
-                let mut conn = match Watch::acquire(watch, pool).await {
-                    Ok(conn) => conn,
-                    Err(error) => return (Err(error.into()), Access::Read),
-                };
-                let mut tx = match conn.begin_with(self.tenant.begin_on_postgres()).await {
-                    Ok(tx) => tx,
-                    Err(error) => return (Err(error.into()), Access::Read),
-                };
-                let mut scope = self
-                    .scope(ConnRef::Postgres(&mut tx), visibility, auth)
-                    .reporting_writes_to(watch.map(Watch::writes));
-                let result = operation(&mut scope).await;
-                let access = Access::of(&scope);
-                if access == Access::Write {
-                    (finish(result, tx, visibility, auth).await, access)
-                } else {
-                    // Nothing to keep or to undo, so nothing to wait for. The dropped
-                    // transaction is rolled back with the check the pool makes of
-                    // every connection it takes back, in the one message that check
-                    // is, behind the caller: the connection is back as soon as it was
-                    // when a read was no transaction.
-                    drop(tx);
-                    (result, access)
-                }
-            }
+        let mut conn = match Watch::acquire(watch, &self.inner.pool).await {
+            Ok(conn) => conn,
+            Err(error) => return (Err(error.into()), Access::Read),
+        };
+        let mut tx = match conn.begin_with(self.tenant.begin_on_postgres()).await {
+            Ok(tx) => tx,
+            Err(error) => return (Err(error.into()), Access::Read),
+        };
+        let mut scope = self
+            .scope(&mut tx, visibility, auth)
+            .reporting_writes_to(watch.map(Watch::writes));
+        let result = operation(&mut scope).await;
+        let access = Access::of(&scope);
+        if access == Access::Write {
+            (finish(result, tx, visibility, auth).await, access)
+        } else {
+            // Nothing to keep or to undo, so nothing to wait for. The dropped transaction
+            // is rolled back with the check the pool makes of every connection it takes
+            // back, in the one message that check is, behind the caller: the connection
+            // is back as soon as it would be were a read no transaction.
+            drop(tx);
+            (result, access)
         }
     }
 
@@ -803,7 +716,7 @@ impl Store {
     /// which they move.
     fn scope<'c>(
         &'c self,
-        conn: ConnRef<'c>,
+        conn: &'c mut sqlx::PgConnection,
         visibility: &'c visibility::Writing<'c>,
         auth: &'c revisions::Writing<'c>,
     ) -> Scope<'c> {
@@ -844,39 +757,17 @@ impl Store {
         auth: &revisions::Writing<'_>,
         operation: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        match &self.inner.pool {
-            Pool::Sqlite(pool) => {
-                // One transaction at a time, in the order they come. SQLite has one
-                // writer anyway, and a connection that waits for it only asks again now
-                // and then until the busy timeout: under a steady stream of writers one
-                // of them can lose every time and fail with "database is locked". The
-                // queue is fair across transactions and `with_write_conn` single-statement
-                // writes, leaving the busy timeout for other processes.
-                let _turn = self.inner.sqlite_writers.lock().await;
-                // Take the write lock up front. A transaction that starts by reading and
-                // then tries to write fails with SQLITE_BUSY as soon as another one does
-                // the same, and no busy timeout can resolve that.
-                let mut conn = Watch::acquire(watch, pool).await?;
-                let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
-                let result =
-                    operation(&mut self.scope(ConnRef::Sqlite(&mut tx), visibility, auth)).await;
-                finish(result, tx, visibility, auth).await
-            }
-            Pool::Postgres(pool) => {
-                let mut conn = Watch::acquire(watch, pool).await?;
-                let mut tx = conn.begin_with(self.tenant.begin_on_postgres()).await?;
-                let result =
-                    operation(&mut self.scope(ConnRef::Postgres(&mut tx), visibility, auth)).await;
-                finish(result, tx, visibility, auth).await
-            }
-        }
+        let mut conn = Watch::acquire(watch, &self.inner.pool).await?;
+        let mut tx = conn.begin_with(self.tenant.begin_on_postgres()).await?;
+        let result = operation(&mut self.scope(&mut tx, visibility, auth)).await;
+        finish(result, tx, visibility, auth).await
     }
 }
 
 /// Commits `tx` if the operation succeeded and rolls it back otherwise.
-async fn finish<T, DB: sqlx::Database>(
+async fn finish<T>(
     result: Result<T, StoreError>,
-    tx: sqlx::Transaction<'_, DB>,
+    tx: sqlx::Transaction<'_, Postgres>,
     visibility: &visibility::Writing<'_>,
     auth: &revisions::Writing<'_>,
 ) -> Result<T, StoreError> {

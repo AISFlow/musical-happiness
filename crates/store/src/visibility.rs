@@ -22,7 +22,7 @@
 //!
 //! A write abandoned before its outcome was known (its future was dropped between its
 //! first authorization statement and its commit or rollback) may still land. For
-//! a while after that ([`settle_after`]) nothing of its scope is cached: every check
+//! a while after that ([`SETTLE`]) nothing of its scope is cached: every check
 //! reads the store anew, and a dispatch is still checked against concurrent writers,
 //! but none is refused for it.
 
@@ -38,8 +38,8 @@ use crate::Tenant;
 use crate::revisions::Clock;
 use crate::sql_writes::{self, Written};
 
-/// The least time after an abandoned authorization write that reads are not cached:
-/// longer than a commit that was already sent takes on PostgreSQL with asynchronous
+/// How long after an abandoned authorization write reads are not cached: by then the
+/// write has landed or never will, longer than a commit that was already sent takes on PostgreSQL with asynchronous
 /// or local commit (a synchronous standby that stalls can hold it longer).
 pub(crate) const SETTLE: Duration = Duration::from_secs(60);
 
@@ -47,14 +47,6 @@ pub(crate) const SETTLE: Duration = Duration::from_secs(60);
 /// finish before falling back to an uncached snapshot (`cacheable: false`), preventing a
 /// long-running write transaction from stalling reads across the organization.
 const VERSION_WAIT: Duration = Duration::from_millis(250);
-
-/// How long after an abandoned authorization write reads are not cached, for a store
-/// whose statements may wait up to `longest_wait` for another writer (SQLite's busy
-/// timeout): by then the write has landed or never will. A commit later than that
-/// is not seen until the next write of the same scope moves its revision on.
-pub(crate) fn settle_after(longest_wait: Duration) -> Duration {
-    SETTLE.max(longest_wait.saturating_mul(2))
-}
 
 mod count;
 use count::Guarded;

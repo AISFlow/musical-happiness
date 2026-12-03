@@ -5,7 +5,6 @@
 mod expansion;
 
 use fvoci_model::{ContainerVisibility, IssuedApiToken, OrgRole, WorkspaceRole};
-use fvoci_store::DbType;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -491,9 +490,7 @@ async fn a_token_lists_the_workspaces_it_was_given_and_reaches_no_diary() {
     }
 
     // A workspace of another organization its owner is let into is not the token's.
-    if fvoci_store::testing::db_type_of_the_tests() == DbType::Postgres {
-        check_another_organization_is_not_reached(&th, &agent, &both, &own).await;
-    }
+    check_another_organization_is_not_reached(&th, &agent, &both, &own).await;
 
     th.teardown().await;
 }

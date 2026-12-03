@@ -40,9 +40,11 @@ export function ownSpaceOf(world: World, userId: string): WorkspaceInfo {
   return own;
 }
 
-/** The user's workspaces, as the server lists them: their own space last. */
+/** The user's workspaces, as the server lists them, with what they are in each: their own space last. */
 export function workspacesOf(world: World, userId: string): WorkspaceInfo[] {
-  return [copy(world.workspace), copy(ownSpaceOf(world, userId))];
+  const shared = copy(world.workspace);
+  if (world.workspaceGuests.has(userId)) shared.role = 'guest';
+  return [shared, copy(ownSpaceOf(world, userId))];
 }
 
 /** The shared organizations the user is a member of (`GET /users/me/organizations`). */
@@ -50,10 +52,20 @@ export function organizationsOf(world: World, userId: string): UserOrganization[
   const explicit = world.organizations.get(userId);
   if (explicit !== undefined) return explicit.map(copy);
   const { orgId, kind, title, role } = world.workspace;
-  if (orgId && kind !== 'personal' && role !== 'guest' && world.workspaceMembers.has(userId)) {
+  const member = world.workspaceMembers.has(userId) && !world.workspaceGuests.has(userId);
+  if (orgId && kind !== 'personal' && role !== 'guest' && member) {
     return [{ id: orgId, name: title, role: 'member' }];
   }
   return [];
+}
+
+/**
+ * Whether the user reads the open containers of the workspace without being on them: works
+ * in it and is no guest of it (`OpenToRead`, which the server reads for no guest).
+ */
+export function readsOpenOnes(world: World, workspaceId: string, userId: string): boolean {
+  if (workspaceId === world.workspace.id && world.workspaceGuests.has(userId)) return false;
+  return workersOf(world, workspaceId).has(userId);
 }
 
 /** Who works in the workspace: its owner alone in an own space; nobody in one that is not there. */

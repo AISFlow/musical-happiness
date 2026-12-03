@@ -546,8 +546,7 @@ async fn mark(
 /// an organization, or refused, before it is asked who is in it; whoever comes after
 /// waits for this transaction, and finds the provider gone and the link revoked. The
 /// providers of every organization are held before the links of any, in the order of
-/// the organizations, as their ranks have them. SQLite's writers wait for each other
-/// already.
+/// the organizations, as their ranks have them.
 async fn wait_for_who_comes_in(
     scope: &mut Scope<'_>,
     organizations: &[OrganizationName],

@@ -75,7 +75,6 @@ mod course_copies;
 mod course_events_isolation;
 mod course_schedules;
 mod courses;
-mod database_busy;
 mod deleted_cards;
 mod deleted_containers_listed;
 mod diaries;

@@ -6,8 +6,7 @@ use fvoci_model::{
     Block, BlockType, Container, ContainerMember, ContainerVisibility, UserWorkspace, new_id,
 };
 use fvoci_server::app::ChangeNotification;
-use fvoci_store::testing::db_type_of_the_tests;
-use fvoci_store::{DbType, Tenant};
+use fvoci_store::Tenant;
 use std::time::Duration;
 
 use reqwest::StatusCode;
@@ -514,9 +513,6 @@ fn open(config: &mut fvoci_server::config::Configuration) {
 /// not the organization.
 #[tokio::test]
 async fn no_provider_is_asked_of_an_account_in_no_organization() {
-    if db_type_of_the_tests() != DbType::Postgres {
-        return;
-    }
     let fake = FakeProvider::start().await;
     let ts = Setup::native()
         .trusting_oidc_provider(&fake.certificate_der)

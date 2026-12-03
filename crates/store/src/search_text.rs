@@ -1,9 +1,9 @@
 //! The search of the cards and pages of a workspace by the letters of their title and
 //! body (`blocks.body_text`), for a server without a search server: every word asked
 //! for is in the title or in the body, as it is written there, ASCII letters in either
-//! case. A word is looked for as text, by position, never as a pattern of `LIKE`: each
-//! comparison of a row is one step SQLite cannot stop in, and `LIKE` of a long word that
-//! almost matches everywhere in a large body takes many times longer than `instr`.
+//! case. A word is looked for as text, by position, never as a pattern of `LIKE`: `LIKE`
+//! of a long word that almost matches everywhere in a large body takes many times
+//! longer than `strpos`.
 //! It reads the blocks that have a document ([`crate::search_docs`]), the same
 //! ones a search server holds, and answers their identifiers alone, the best first:
 //! the caller checks each against what the user reads, as it checks what a search
@@ -16,7 +16,7 @@ use fvoci_model::{BlockType, SearchKind};
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::Store;
-use crate::db::{Dialect, Id, Scope, Sql};
+use crate::db::{Id, Scope, Sql};
 use crate::error::StoreError;
 use crate::search_docs::select_documents;
 
@@ -77,26 +77,22 @@ fn needles(word: &str) -> (String, Option<String>) {
 
 /// Adds the condition, in parentheses, that the column `column` of `b`, with its ASCII
 /// letters in lower case and no other letter changed, holds `word` in one of its
-/// [`needles`]. SQLite's `lower` changes ASCII letters alone; PostgreSQL's does under
-/// the collation `C`.
-fn push_holds(sql: &mut Sql, dialect: Dialect, column: &'static str, word: &str) {
+/// [`needles`]. `lower` changes ASCII letters alone under the collation `C`.
+fn push_holds(sql: &mut Sql, column: &'static str, word: &str) {
     let (composed, decomposed) = needles(word);
     sql.push("(");
-    push_holds_needle(sql, dialect, column, composed);
+    push_holds_needle(sql, column, composed);
     if let Some(decomposed) = decomposed {
         sql.push(" OR ");
-        push_holds_needle(sql, dialect, column, decomposed);
+        push_holds_needle(sql, column, decomposed);
     }
     sql.push(")");
 }
 
 /// Adds the condition that `column` holds `needle` as it is.
-fn push_holds_needle(sql: &mut Sql, dialect: Dialect, column: &'static str, needle: String) {
-    match dialect {
-        Dialect::Sqlite => sql.push_bind(["instr(lower(", column, "), "], needle),
-        Dialect::Postgres => sql.push_bind(["strpos(lower(", column, " COLLATE \"C\"), "], needle),
-    };
-    sql.push(") > 0");
+fn push_holds_needle(sql: &mut Sql, column: &'static str, needle: String) {
+    sql.push_bind(["strpos(lower(", column, " COLLATE \"C\"), "], needle)
+        .push(") > 0");
 }
 
 /// The body of `b`, empty where it has none.
@@ -107,18 +103,17 @@ const ATTACHMENT_NAME: &str = "('[' || f.original_name || ']')";
 const ATTACHMENT_TEXT: &str = "f.search_text";
 
 /// Adds the condition that an attached file `f` holds `word` in its filename or extracted text.
-fn push_attachment_holds(sql: &mut Sql, dialect: Dialect, word: &str) {
+fn push_attachment_holds(sql: &mut Sql, word: &str) {
     sql.push("(");
-    push_holds(sql, dialect, ATTACHMENT_NAME, word);
+    push_holds(sql, ATTACHMENT_NAME, word);
     sql.push(" OR ");
-    push_holds(sql, dialect, ATTACHMENT_TEXT, word);
+    push_holds(sql, ATTACHMENT_TEXT, word);
     sql.push(")");
 }
 
 /// Adds the condition that every word is in the title, body, or an active (`in_block = true`)
 /// attachment of `b` (either directly referenced in `b` or via a live child `attachment` block).
 fn push_every_word(sql: &mut Sql, scope: &Scope<'_>, words: &[String]) {
-    let dialect = scope.dialect();
     let same_f_r = scope.same_organization(&[("f", "r")]);
     let same_r_b = scope.same_organization(&[("r", "b")]);
     let same_r_att = scope.same_organization(&[("r", "att")]);
@@ -128,9 +123,9 @@ fn push_every_word(sql: &mut Sql, scope: &Scope<'_>, words: &[String]) {
             sql.push(" AND ");
         }
         sql.push("(");
-        push_holds(sql, dialect, "b.title", word);
+        push_holds(sql, "b.title", word);
         sql.push(" OR ");
-        push_holds(sql, dialect, BODY, word);
+        push_holds(sql, BODY, word);
         sql.push(
             " OR EXISTS (SELECT 1 FROM file_refs AS r \
              JOIN files AS f ON f.container_id = r.container_id AND f.name = r.name",
@@ -140,7 +135,7 @@ fn push_every_word(sql: &mut Sql, scope: &Scope<'_>, words: &[String]) {
             .push_bind(" AND r.in_block = ", true)
             .push(&same_r_b)
             .push(" AND ");
-        push_attachment_holds(sql, dialect, word);
+        push_attachment_holds(sql, word);
         sql.push(
             ") OR EXISTS (SELECT 1 FROM blocks AS att \
              JOIN file_refs AS r ON r.block_id = att.id AND r.container_id = att.container_id",
@@ -153,7 +148,7 @@ fn push_every_word(sql: &mut Sql, scope: &Scope<'_>, words: &[String]) {
             .push_bind(" AND r.in_block = ", true)
             .push(&same_att_b)
             .push(" AND ");
-        push_attachment_holds(sql, dialect, word);
+        push_attachment_holds(sql, word);
         sql.push("))");
     }
 }
@@ -262,7 +257,6 @@ fn number_statement(scope: &Scope<'_>, search: &NumberSearch<'_>, offset: i64, l
 
 /// The statement of [`Store::search_text`].
 fn statement(scope: &Scope<'_>, search: &TextSearch<'_>, offset: i64, limit: i64) -> Sql {
-    let dialect = scope.dialect();
     let mut sql = select_documents(scope, "b.id");
     sql.push_bind(" AND bo.workspace_id = ", Id(search.workspace_id));
     if let Some(containers) = search.containers {
@@ -276,7 +270,7 @@ fn statement(scope: &Scope<'_>, search: &TextSearch<'_>, offset: i64, limit: i64
     sql.push(" AND ");
     push_every_word(&mut sql, scope, search.words);
     sql.push(" ORDER BY CASE WHEN ");
-    push_title_holds_every_word(&mut sql, dialect, search.words);
+    push_title_holds_every_word(&mut sql, search.words);
     sql.push(" THEN 0 ELSE 1 END, b.updated_at DESC, b.id")
         .push_bind(" LIMIT ", limit)
         .push_bind(" OFFSET ", offset);
@@ -284,12 +278,12 @@ fn statement(scope: &Scope<'_>, search: &TextSearch<'_>, offset: i64, limit: i64
 }
 
 /// Adds the condition that the title holds every word.
-fn push_title_holds_every_word(sql: &mut Sql, dialect: Dialect, words: &[String]) {
+fn push_title_holds_every_word(sql: &mut Sql, words: &[String]) {
     for (index, word) in words.iter().enumerate() {
         if index > 0 {
             sql.push(" AND ");
         }
-        push_holds(sql, dialect, "b.title", word);
+        push_holds(sql, "b.title", word);
     }
 }
 

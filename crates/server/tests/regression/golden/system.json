@@ -34,7 +34,6 @@
     "body": [
       "buildDate",
       "commit",
-      "dbType",
       "dbVersion",
       "version"
     ]
@@ -44,8 +43,7 @@
     "request": "(observation)",
     "status": 0,
     "body": [
-      "<version>",
-      "<db>"
+      "<version>"
     ]
   },
   {

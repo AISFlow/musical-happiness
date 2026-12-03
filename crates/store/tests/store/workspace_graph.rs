@@ -1,5 +1,5 @@
 //! What the knowledge graph of a workspace is read from: every statement is held to the
-//! containers it is given and to what a graph shows of them, on either database.
+//! containers it is given and to what a graph shows of them.
 
 use fvoci_model::{
     Block, BlockType, Body, Container, ContainerKind, ContainerVisibility, DiaryMaking, JsonMap,
