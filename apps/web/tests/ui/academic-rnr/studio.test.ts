@@ -11,6 +11,7 @@ import { parseAsync, renderDocument } from 'docx-preview';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import AcademicRnrStudio from '$lib/features/academic-rnr/AcademicRnrStudio.svelte';
+import { escapeMarkdown } from '$lib/features/academic-rnr/export/markdown.ts';
 import { studioFor } from '$lib/features/academic-rnr/studio.svelte.ts';
 import { newRnrBoard } from '$lib/state/rnr-board.ts';
 import { saveBlob } from '$lib/save.ts';
@@ -153,6 +154,48 @@ describe('coverage and the letter', () => {
     await fireEvent.click(screen.getByTestId('rnr-filter-empty'));
     expect(screen.getAllByTestId('rnr-entry')).toHaveLength(11);
     expect(studioFor(board).bodies.size).toBe(11);
+  });
+
+  it('writes whom a response mentions and what it refers to by name', async () => {
+    const { board, backend, world } = await added();
+    const [target] = board.realCards;
+    const otherId = [...world.users.keys()].find((id) => id !== board.workspace.me?.id);
+    if (!target || !otherId) throw new Error('the seed has no card or no other person');
+    const read = backend.card.bind(backend);
+    vi.spyOn(backend, 'card').mockImplementation(async (boardId, cardId) => ({
+      ...(await read(boardId, cardId)),
+      body: {
+        type: 'doc',
+        content: [
+          { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Response' }] },
+          {
+            type: 'paragraph',
+            content: [
+              { type: 'text', text: 'See ' },
+              { type: 'reference', attrs: { id: target.id } },
+              { type: 'text', text: ', thanks to ' },
+              { type: 'mention', attrs: { userId: otherId } },
+              { type: 'text', text: '.' },
+            ],
+          },
+        ],
+      },
+    }));
+    const writeText = vi.fn((_text: string) => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await fireEvent.click(screen.getByRole('tab', { name: 'Response letter' }));
+    await waitFor(() => {
+      expect(board.workspace.userName(otherId)).toBeTruthy();
+      expect(screen.getByTestId('rnr-letter-summary').textContent).toContain('11');
+    });
+    await waitFor(async () => {
+      writeText.mockClear();
+      await fireEvent.click(screen.getByTestId('rnr-copy-md'));
+      const name = board.workspace.userName(otherId) ?? '';
+      expect(writeText.mock.calls[0]?.[0]).toContain(
+        `See ${escapeMarkdown(target.title)}, thanks to @${escapeMarkdown(name)}.`,
+      );
+    });
   });
 
   it('saves the letter in each form, named by the manuscript, and copies its Markdown', async () => {

@@ -10,6 +10,7 @@ import {
   HEADINGS_EN,
   HEADINGS_KO,
   itemBody,
+  NO_NAMES,
   sectionNamed,
   sectionsOf,
 } from '../../../src/lib/features/academic-rnr/body.ts';
@@ -278,5 +279,36 @@ describe('labels a board may already use (R1 review)', () => {
     });
     expect(rnrProperty([select('상태', ['미착수', '원고 반영'])], 'status')?.id).toBe('상태');
     expect(rnrProperty([select('상태', ['할 일', '완료'])], 'status')).toBeUndefined();
+  });
+});
+
+describe('a response that names somebody or something (Codex)', () => {
+  const body: DocNode = {
+    type: 'doc',
+    content: [
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Response' }] },
+      {
+        type: 'paragraph',
+        content: [
+          { type: 'text', text: 'As ' },
+          { type: 'mention', attrs: { userId: 'u-1' } },
+          { type: 'text', text: ' wrote in ' },
+          { type: 'reference', attrs: { id: 'card-1' } },
+          { type: 'text', text: '.' },
+        ],
+      },
+    ],
+  };
+
+  it('keeps a mention and a reference by name', () => {
+    const names = {
+      user: (id: string) => (id === 'u-1' ? '김하나' : undefined),
+      reference: (id: string) => (id === 'card-1' ? 'Robustness checks' : undefined),
+    };
+    expect(sectionsOf(body, names).response).toBe('As @김하나 wrote in Robustness checks.');
+  });
+
+  it('keeps them by their ids where no name is known', () => {
+    expect(sectionsOf(body, NO_NAMES).response).toBe('As @u-1 wrote in [card-1].');
   });
 });

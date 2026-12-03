@@ -27,7 +27,7 @@
   import ImportPanel from './ImportPanel.svelte';
   import LetterPanel from './LetterPanel.svelte';
   import MatrixPanel from './MatrixPanel.svelte';
-  import { studioFor, type StudioTab } from './studio.svelte.ts';
+  import { namesOf, studioFor, type StudioTab } from './studio.svelte.ts';
 
   interface Props {
     open: boolean;
@@ -38,7 +38,8 @@
 
   const studio = $derived(studioFor(board));
   const properties = $derived(board.board?.cardProperties ?? []);
-  const entries = $derived(entriesOf(board.realCards, properties, studio.bodies));
+  const names = $derived(namesOf(board));
+  const entries = $derived(entriesOf(board.realCards, properties, studio.bodies, names));
   /** What came of the last action; emptied whenever the studio opens. */
   let said = $state('');
 

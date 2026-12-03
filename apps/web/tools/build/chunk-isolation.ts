@@ -65,6 +65,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-org',
   'i18n-docs',
   'i18n-file-versions',
+  'i18n-rnr',
 ]);
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */

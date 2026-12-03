@@ -24,7 +24,7 @@ import {
 } from '$lib/logic/rnr-schema.ts';
 import type { Card, PropertyTemplate } from '$lib/logic/wire.ts';
 
-import { sectionsOf, type ItemSections } from './body.ts';
+import { NO_NAMES, sectionsOf, type InlineNames, type ItemSections } from './body.ts';
 
 export interface RnrEntry {
   cardId: string;
@@ -69,11 +69,15 @@ export function compareEntries(first: RnrEntry, second: RnrEntry): number {
 /** The bodies before any were read. */
 export const NO_BODIES: ReadonlyMap<string, DocNode | null> = new Map();
 
-/** The R&R items among `cards`, in the letter's order, their bodies as read (`bodies`). */
+/**
+ * The R&R items among `cards`, in the letter's order, their bodies as read
+ * (`bodies`), a mention or a reference in them read by `names`.
+ */
 export function entriesOf(
   cards: readonly Card[],
   properties: readonly PropertyTemplate[],
   bodies: ReadonlyMap<string, DocNode | null>,
+  names: InlineNames = NO_NAMES,
 ): RnrEntry[] {
   const found = rnrProperties(properties);
   const entries = cards
@@ -90,7 +94,7 @@ export function entriesOf(
         stage: stageOfLabel(labelOf(card, found.status)),
         location: found.location ? stringOf(values[found.location.id]).trim() : '',
         owner: owner || undefined,
-        sections: sectionsOf(bodies.get(card.id)),
+        sections: sectionsOf(bodies.get(card.id), names),
         read: bodies.has(card.id),
       };
     });

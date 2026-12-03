@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import { readMarkdown } from '../../../src/lib/editor/markdown-paste.ts';
 import type { RnrEntry } from '../../../src/lib/features/academic-rnr/coverage.ts';
 import { letterDocx } from '../../../src/lib/features/academic-rnr/export/docx.ts';
-import { letterHwpx } from '../../../src/lib/features/academic-rnr/export/hwpx.ts';
+import { letterHwpx, sectionXml } from '../../../src/lib/features/academic-rnr/export/hwpx.ts';
 import { escapeTex, letterLatex } from '../../../src/lib/features/academic-rnr/export/latex.ts';
 import {
   letterFileStem,
@@ -283,5 +283,65 @@ describe('files', () => {
     expect(letterFile('md', english).type).toBe('text/markdown');
     expect(letterFile('docx', english).type).toContain('wordprocessingml');
     expect(letterFile('hwpx', english).type).toBe('application/hwp+zip');
+  });
+});
+
+describe('what a letter may hold that its files may not (R1 review)', () => {
+  const one = (patch: Partial<RnrEntry>, meta: Partial<LetterMeta> = {}) =>
+    letterOf([entry('R1.1', patch)], { ...META, ...meta });
+
+  it('leaves half characters and noncharacters out of TeX, and lines of control characters alone', () => {
+    expect(escapeTex('a\ud800b\udc00c\ufffed\uffffe\u{1d400}')).toBe(
+      'abcde\\rnrchar{\u{1d400}}{\\textsf{[U+1D400]}}',
+    );
+    const tex = letterLatex(
+      one({
+        sections: {
+          comment: '\u0007\nThe point.\n\u0001',
+          response: '\u0002\nAnswer.',
+          changes: '\u0003\n\u0004',
+        },
+      }),
+    );
+    expect(tex).toContain('\\begin{rnrcomment}\nThe point.\n\\end{rnrcomment}');
+    expect(tex).toContain('\\rnrlabel{Response.}Answer.\n');
+    expect(tex).not.toMatch(/(?:^|\n)\\\\/);
+    const blank = letterLatex(
+      one({ sections: { comment: 'C.', response: '\u0005', changes: '' } }),
+    );
+    expect(blank).toContain('\\rnrlabel{Response.}\\textit{(Response to be written.)}');
+  });
+
+  it('writes a field of one line on one line in Markdown, and no character it cannot hold', () => {
+    expect(escapeMarkdown('a\u0000b\ud800c\uffffd\r\ne\u000bf')).toBe('abcd\nef');
+    const md = letterMarkdown(
+      one(
+        { title: 'Two\nlines', location: 'p. 3,\n## line 4\t(top)' },
+        { journal: 'J\nof\tX', manuscriptId: 'ID\r\n1' },
+      ),
+    );
+    expect(md).toContain('### R1.1 — Two lines \\[Major\\]\n');
+    expect(md).toContain('**Location in the manuscript:** p. 3, ## line 4 (top)\n');
+    expect(md).toContain('**Journal:** J of X  \n');
+    expect(md).toContain('**Manuscript:** ID 1 — CEO Overconfidence');
+  });
+
+  it('gives Hanja a line as wide as Hangul in the Hangul file, and says the letter’s language', () => {
+    const cell = (comment: string): number => {
+      const xml = sectionXml(
+        one({ sections: { comment, response: '', changes: '' } }, { language: 'ko' }),
+      );
+      const height =
+        /<hp:cellAddr colAddr="0" rowAddr="1"\/><hp:cellSpan[^>]*\/><hp:cellSz width="\d+" height="(\d+)"/.exec(
+          xml,
+        );
+      return Number(height?.[1]);
+    };
+    expect(cell('漢'.repeat(300))).toBe(cell('한'.repeat(300)));
+    expect(cell('豈'.repeat(300))).toBe(cell('한'.repeat(300)));
+    const language = (letter: ReturnType<typeof one>): string =>
+      readZipMember(Buffer.from(letterHwpx(letter)), 'Contents/content.hpf').toString('utf8');
+    expect(language(one({}))).toContain('<opf:language>en</opf:language>');
+    expect(language(one({}, { language: 'ko' }))).toContain('<opf:language>ko</opf:language>');
   });
 });

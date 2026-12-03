@@ -18,6 +18,7 @@ import {
   itemHeading,
   manuscriptLine,
   paragraphsOf,
+  writable,
   type Letter,
   type LetterItem,
 } from './letter.ts';
@@ -88,12 +89,6 @@ const MATH: Record<string, string> = {
   Ω: '\\Omega',
 };
 
-/** Whether a `.tex` file may hold `char`: not a control character (a tab is a space). */
-function printable(char: string): boolean {
-  const code = char.codePointAt(0) ?? 0;
-  return code >= 0x20 && code !== 0x7f && !(code >= 0x80 && code <= 0x9f);
-}
-
 /**
  * One line of text as TeX writes it. Two hyphens or commas typed stay two
  * (TeX would join them into a dash or a low quote), and a backquote stays
@@ -101,7 +96,8 @@ function printable(char: string): boolean {
  */
 export function escapeTex(text: string): string {
   // Composed first: a letter and its accent typed apart (as macOS writes them) are one character.
-  const chars = Array.from(text.normalize('NFC').replace(/[\t\n\r]/g, ' ')).filter(printable);
+  // A tab and a line's end are a space here; what no file of the letter holds is left out.
+  const chars = Array.from(text.normalize('NFC').replace(/[\t\n\r]/g, ' ')).filter(writable);
   let out = '';
   chars.forEach((char, at) => {
     const math = MATH[char];
@@ -116,15 +112,27 @@ export function escapeTex(text: string): string {
 /** A line that `\\` before it would read into (`*` its starred form, `[` its argument): `{}` first. */
 const lineStart = (tex: string): string => (/^[*[]/.test(tex) ? `{}${tex}` : tex);
 
-/** A paragraph: its lines escaped, apart by `\\`. */
+/**
+ * A paragraph: its lines escaped, apart by `\\`. A line that escapes to
+ * nothing (control characters alone) is left out: `\\` with no line before
+ * it is an error ("There's no line here to end").
+ */
 function paragraphTex(text: string): string {
   return text
     .split('\n')
-    .map((line) => lineStart(escapeTex(line)))
+    .map(escapeTex)
+    .filter((line) => line.trim() !== '')
+    .map(lineStart)
     .join('\\\\\n');
 }
 
-const paragraphs = (text: string): string => paragraphsOf(text).map(paragraphTex).join('\n\n');
+/** The paragraphs of a text as TeX writes them, those that escape to nothing left out. */
+const texParagraphs = (text: string): string[] =>
+  paragraphsOf(text)
+    .map(paragraphTex)
+    .filter((one) => one !== '');
+
+const paragraphs = (text: string): string => texParagraphs(text).join('\n\n');
 
 /** The preamble: the engines told apart, `kotex` where there is CJK, the letter's macros. */
 function preamble(cjk: boolean): string[] {
@@ -153,11 +161,9 @@ function preamble(cjk: boolean): string[] {
 
 function itemTex(letter: Letter, item: LetterItem): string[] {
   const { words } = letter;
-  const response = paragraphsOf(item.response);
+  const response = texParagraphs(item.response);
   const said =
-    response.length > 0
-      ? response.map(paragraphTex).join('\n\n')
-      : `\\textit{${escapeTex(words.noResponse)}}`;
+    response.length > 0 ? response.join('\n\n') : `\\textit{${escapeTex(words.noResponse)}}`;
   const out = [
     `\\rnritem{${escapeTex(itemHeading(item))}}`,
     '\\begin{rnrcomment}',
@@ -193,7 +199,7 @@ export function letterLatex(letter: Letter): string {
     `\\begin{center}{\\Large\\bfseries ${escapeTex(words.title)}\\par}\\end{center}`,
     details.join('\\\\\n'),
     '',
-    ...paragraphsOf(meta.opening).flatMap((one) => [paragraphTex(one), '']),
+    ...texParagraphs(meta.opening).flatMap((one) => [one, '']),
     ...letter.groups.flatMap((group) => [
       `\\rnrsource{${escapeTex(group.heading)}}`,
       '',

@@ -7,9 +7,11 @@
  */
 import type { DocNode } from '$lib/editor/schema.ts';
 import { getLocale } from '$lib/i18n/paraglide/runtime.js';
-import type { BoardStore } from '$lib/state/index.ts';
+import { referenceTitles, type BoardStore } from '$lib/state/index.ts';
 import { readRnrBodies } from '$lib/state/rnr-board.ts';
+import { mentionedIn } from '$lib/state/user-names.ts';
 
+import type { InlineNames } from './body.ts';
 import { NO_BODIES, type EntryFilter } from './coverage.ts';
 import type { LetterMeta } from './export/letter.ts';
 import { materialize, type Materialized } from './materialize.ts';
@@ -172,7 +174,11 @@ export class RnrStudio {
     try {
       await board.openCard?.settleBody();
       const bodies = await readRnrBodies(board, cardIds, stopped);
-      if (!stopped()) this.bodies = bodies;
+      if (stopped()) return;
+      this.bodies = bodies;
+      // Whom the bodies mention is named in the letter: their names are asked for.
+      const mentioned = [...bodies.values()].flatMap(mentionedIn);
+      if (mentioned.length > 0) void board.workspace.learnUsers(mentioned);
     } finally {
       if (!stopped()) this.readingBodies = false;
     }
@@ -183,6 +189,25 @@ export class RnrStudio {
     this.#bodyReadings += 1;
     this.readingBodies = false;
   }
+}
+
+/**
+ * How the bodies of `board`'s cards name people and what they lead to: a
+ * mentioned user by the name the workspace knows, a referenced card or page
+ * by its title (a card without one by its number). Read in a derivation, it
+ * runs again as the names arrive.
+ */
+export function namesOf(board: BoardStore): InlineNames {
+  const titles = referenceTitles(board.workspace);
+  return {
+    user: (userId) => board.workspace.userName(userId),
+    reference: (id) => {
+      const linked = titles.of(id);
+      if (!linked) return undefined;
+      if (linked.title.trim() !== '') return linked.title;
+      return linked.number === undefined ? undefined : `#${String(linked.number)}`;
+    },
+  };
 }
 
 const studios = new WeakMap<BoardStore, RnrStudio>();

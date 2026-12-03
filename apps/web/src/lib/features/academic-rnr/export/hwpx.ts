@@ -52,13 +52,14 @@ const paragraph = (ids: Ids, para: number, content: string): string =>
 const linesOf = (text: string, char: number = CHAR.text): Line[] =>
   paragraphsOf(text).flatMap((one) => one.split('\n').map((line) => ({ text: line, char })));
 
+/** What is an em wide: Hangul, CJK punctuation, Hanja and full-width forms. The rest is about half. */
+const FULL_WIDTH =
+  /[\u1100-\u11ff\u3000-\u303f\u3130-\u318f\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/u;
+
 /** How many lines `text` takes in a column `width` wide. */
 function linesNeeded(text: string, width: number): number {
   let ems = 0;
-  for (const char of text)
-    ems += /[\u1100-\u11ff\u3000-\u303f\u3130-\u318f\uac00-\ud7af\uff00-\uffef]/u.test(char)
-      ? 1
-      : 0.55;
+  for (const char of text) ems += FULL_WIDTH.test(char) ? 1 : 0.55;
   return Math.max(1, Math.ceil((ems * EM) / (width - CELL_MARGIN.left - CELL_MARGIN.right)));
 }
 
@@ -167,8 +168,9 @@ const CONTAINER = `${XML_DECLARATION}<ocf:container xmlns:ocf="urn:oasis:names:t
 const MANIFEST = `${XML_DECLARATION}<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>`;
 const SETTINGS = `${XML_DECLARATION}<ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"><ha:CaretPosition listIDRef="0" paraIDRef="0" pos="0"/></ha:HWPApplicationSetting>`;
 
-function contentHpf(title: string): string {
-  return `${XML_DECLARATION}<opf:package ${OWPML_NAMESPACES} version="" unique-identifier="" id=""><opf:metadata><opf:title>${escapeXml(title)}</opf:title><opf:language>ko</opf:language><opf:meta name="creator" content="text">fvoci</opf:meta></opf:metadata><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/><opf:item id="settings" href="settings.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="header" linear="yes"/><opf:itemref idref="section0" linear="yes"/></opf:spine></opf:package>`;
+/** The package's description: its title, and the letter's language (`ko`, `en`). */
+function contentHpf(title: string, language: string): string {
+  return `${XML_DECLARATION}<opf:package ${OWPML_NAMESPACES} version="" unique-identifier="" id=""><opf:metadata><opf:title>${escapeXml(title)}</opf:title><opf:language>${escapeXml(language)}</opf:language><opf:meta name="creator" content="text">fvoci</opf:meta></opf:metadata><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/><opf:item id="settings" href="settings.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="header" linear="yes"/><opf:itemref idref="section0" linear="yes"/></opf:spine></opf:package>`;
 }
 
 /** The `.hwpx` of the letter. */
@@ -179,7 +181,7 @@ export function letterHwpx(letter: Letter): Uint8Array<ArrayBuffer> {
     { name: 'version.xml', bytes: utf8(VERSION) },
     { name: 'META-INF/container.xml', bytes: utf8(CONTAINER) },
     { name: 'META-INF/manifest.xml', bytes: utf8(MANIFEST) },
-    { name: 'Contents/content.hpf', bytes: utf8(contentHpf(title)) },
+    { name: 'Contents/content.hpf', bytes: utf8(contentHpf(title, letter.meta.language)) },
     { name: 'Contents/header.xml', bytes: utf8(headerXml()) },
     { name: 'Contents/section0.xml', bytes: utf8(sectionXml(letter)) },
     { name: 'settings.xml', bytes: utf8(SETTINGS) },

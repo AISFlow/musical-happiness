@@ -117,12 +117,36 @@ export function sectionNamed(value: string): SectionKind | undefined {
   );
 }
 
-/** The text of inline nodes: a line break a new line, a formula its source, a mention or link its label. */
-function inlineText(nodes: readonly DocNode[] | undefined): string {
+/** How a body's names read: whom a mention names, what a reference leads to; undefined: not known. */
+export interface InlineNames {
+  user(userId: string): string | undefined;
+  reference(id: string): string | undefined;
+}
+
+/** No name known: a mention reads as `@` and the user's id, a reference as its target's id in brackets. */
+export const NO_NAMES: InlineNames = { user: () => undefined, reference: () => undefined };
+
+const idOf = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+/**
+ * The text of inline nodes: a line break a new line, a formula its source, a
+ * mention `@` and the user's name, a reference the title of what it leads
+ * to; a name not known is the id, so that no reference or mention leaves a
+ * gap in what was written.
+ */
+function inlineText(nodes: readonly DocNode[] | undefined, names: InlineNames): string {
   return (nodes ?? [])
     .map((node) => {
       if (node.type === 'text') return node.text ?? '';
       if (node.type === 'hardBreak') return '\n';
+      if (node.type === 'mention') {
+        const userId = idOf(node.attrs?.userId);
+        return `@${names.user(userId) ?? userId}`;
+      }
+      if (node.type === 'reference') {
+        const id = idOf(node.attrs?.id);
+        return names.reference(id) ?? `[${id}]`;
+      }
       const label = node.attrs?.label ?? node.attrs?.latex ?? node.attrs?.title;
       return typeof label === 'string' ? label : '';
     })
@@ -130,15 +154,17 @@ function inlineText(nodes: readonly DocNode[] | undefined): string {
 }
 
 /** The text of a block, its paragraphs apart by a blank line, a list's items as "- " lines. */
-export function blockText(node: DocNode): string {
+export function blockText(node: DocNode, names: InlineNames = NO_NAMES): string {
   if (node.type === 'paragraph' || node.type === 'heading' || node.type === 'codeBlock') {
-    return inlineText(node.content);
+    return inlineText(node.content, names);
   }
   if (node.type === 'blockMath') {
     const latex = node.attrs?.latex;
     return typeof latex === 'string' ? latex : '';
   }
-  const children = (node.content ?? []).map(blockText).filter((one) => one.trim() !== '');
+  const children = (node.content ?? [])
+    .map((child) => blockText(child, names))
+    .filter((one) => one.trim() !== '');
   if (node.type === 'listItem' || node.type === 'taskItem') {
     return children.length > 0 ? `- ${children.join('\n  ')}` : '';
   }
@@ -153,19 +179,22 @@ export function blockText(node: DocNode): string {
 export type ItemSections = Record<SectionKind, string>;
 
 /** The three sections of a body: the text under each heading, up to the next heading that names one. */
-export function sectionsOf(body: DocNode | null | undefined): ItemSections {
+export function sectionsOf(
+  body: DocNode | null | undefined,
+  names: InlineNames = NO_NAMES,
+): ItemSections {
   const parts: Record<SectionKind, string[]> = { comment: [], response: [], changes: [] };
   let current: SectionKind | undefined;
   for (const node of body?.content ?? []) {
     if (node.type === 'heading') {
-      const named = sectionNamed(inlineText(node.content));
+      const named = sectionNamed(inlineText(node.content, names));
       if (named) {
         current = named;
         continue;
       }
     }
     if (!current) continue;
-    const value = blockText(node).trim();
+    const value = blockText(node, names).trim();
     if (value !== '') parts[current].push(value);
   }
   return {

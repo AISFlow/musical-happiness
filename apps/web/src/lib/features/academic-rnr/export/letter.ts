@@ -167,6 +167,19 @@ export function itemHeading(item: LetterItem): string {
   return item.severity ? `${head} [${item.severity}]` : head;
 }
 
+/**
+ * Whether a file of the letter may hold `char` (a character of
+ * `Array.from`): no control character but a tab and a line feed, no half of
+ * a character (a surrogate alone, which no UTF-8 holds), no noncharacter
+ * (U+FFFE, U+FFFF).
+ */
+export function writable(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0;
+  if (code === 0x09 || code === 0x0a) return true;
+  if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return false;
+  return !(code >= 0xd800 && code <= 0xdfff) && code !== 0xfffe && code !== 0xffff;
+}
+
 /** The manuscript as the letter names it: its id and its title. */
 export function manuscriptLine(meta: LetterMeta): string {
   return [meta.manuscriptId.trim(), meta.manuscriptTitle.trim()]
