@@ -168,15 +168,14 @@ pub(crate) async fn place_last(
     if room.placed < room.count {
         return Ok(());
     }
-    let orders = match orders_after(room.last.as_deref(), cards.len()) {
-        Some(orders) => orders,
-        None => {
-            let places = board_places(scope, board_id).await?;
-            let placing = place_cards_at(&places, places.len(), cards.len());
-            write_orders(scope, board_id, &placing.renumbered).await?;
-            scope.note_renumbered(placing.renumbered.into_iter().map(|(card_id, _)| card_id));
-            placing.orders
-        }
+    let orders = if let Some(orders) = orders_after(room.last.as_deref(), cards.len()) {
+        orders
+    } else {
+        let places = board_places(scope, board_id).await?;
+        let placing = place_cards_at(&places, places.len(), cards.len());
+        write_orders(scope, board_id, &placing.renumbered).await?;
+        scope.note_renumbered(placing.renumbered.into_iter().map(|(card_id, _)| card_id));
+        placing.orders
     };
     for (card, order) in cards.iter_mut().zip(orders) {
         card.fields

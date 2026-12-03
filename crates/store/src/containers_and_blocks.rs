@@ -168,7 +168,7 @@ impl<'a, E> NewContainers<'a, E> {
     }
 
     /// Stores `cards` too, after the blocks: new ordinary cards at the top of one of the
-    /// boards, all at once ([`crate::blocks::insert_new_cards`]), each placed after the
+    /// boards, all at once (in a few statements for them all), each placed after the
     /// one before it in the order given (a place it came with is not kept), and left as
     /// it is stored.
     pub fn with_new_cards(mut self, cards: &'a mut [Block]) -> Self {

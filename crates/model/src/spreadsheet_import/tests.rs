@@ -349,7 +349,7 @@ fn wide_choices(rows: u32) -> SpreadsheetCards {
                     row: at + 2,
                     title: String::new(),
                     body: None,
-                    cells: vec![cell.join(";"); columns as usize],
+                    cells: vec![cell.join(";"); usize::try_from(columns).expect("a count")],
                 }
             })
             .collect(),

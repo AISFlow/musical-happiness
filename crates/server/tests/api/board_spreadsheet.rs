@@ -733,6 +733,7 @@ struct Beside {
 /// card: on SQLite, where every writer of the server waits for the write, to another
 /// board; on PostgreSQL, where only the writers of the board do, to the same. Every
 /// write beside it is stored, and the import adds `rows` cards.
+#[expect(clippy::print_stderr, reason = "the measurements are for the report")]
 async fn import_beside(
     ts: &TestServer,
     board: &Container,
@@ -758,7 +759,7 @@ async fn import_beside(
     let import_took = started.elapsed();
     imported.check_created();
     let imported: SpreadsheetCardsImported = imported.json();
-    assert_eq!(imported.imported_count, rows);
+    assert_eq!(imported.imported_count, rows, "every row made a card");
     assert!(
         failed.is_empty(),
         "every write beside the import is stored: {failed:?}"

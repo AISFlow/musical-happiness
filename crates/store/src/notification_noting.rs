@@ -441,13 +441,11 @@ pub(crate) async fn note_new_cards(
                     !assigned_users(values, &board.card_properties).is_empty()
                 })
         };
-        match telling {
-            Telling::Quiet => watched.push(&card.id),
-            Telling::Written | Telling::Typed { .. } if names_people() => {
-                note_named(scope, card, None, writer, telling).await?;
-            }
-            Telling::Written => watched.push(&card.id),
-            Telling::Typed { .. } | Telling::Nobody => {}
+        let named = matches!(telling, Telling::Written | Telling::Typed { .. }) && names_people();
+        if named {
+            note_named(scope, card, None, writer, telling).await?;
+        } else if matches!(telling, Telling::Quiet | Telling::Written) {
+            watched.push(&card.id);
         }
     }
     watch_all(scope, &watched, &[writer]).await
