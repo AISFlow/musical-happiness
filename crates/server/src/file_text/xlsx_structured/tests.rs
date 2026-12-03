@@ -145,6 +145,17 @@ fn a_sheet_is_chosen_by_name_or_as_the_first_with_cells() {
 }
 
 #[test]
+fn numbers_are_shown_to_fifteen_significant_digits() {
+    let data = r#"<row><c><v>0.30000000000000004</v></c><c><v>45000</v></c><c><v>1.5</v></c><c><v>1.2345678901234567E+25</v></c><c><v>-2.0000000000000004</v></c></row>"#;
+    let bytes = build_xlsx(&[XlsxSheet::new("S", data)], XlsxParts::default());
+    let read = read_workbook(&bytes, None).expect("the workbook is read");
+    assert_eq!(
+        texts(&read),
+        [vec!["0.3", "45000", "1.5", "1.2345678901234567E+25", "-2"]]
+    );
+}
+
+#[test]
 fn a_hidden_first_sheet_is_read_where_no_visible_sheet_has_cells() {
     let sheets = [
         XlsxSheet {
@@ -160,6 +171,34 @@ fn a_hidden_first_sheet_is_read_where_no_visible_sheet_has_cells() {
     let read = read_workbook(&bytes, None).expect("the workbook is read");
     assert_eq!(read.selected, "Data");
     assert_eq!(texts(&read), [vec!["kept"]]);
+}
+
+#[test]
+fn a_sheet_past_a_bound_of_its_own_is_passed_over_for_the_next_that_fits() {
+    let wide = r#"<row><c r="BM1" t="inlineStr"><is><t>x</t></is></c></row>"#;
+    let summary = r#"<row><c t="inlineStr"><is><t>sum</t></is></c></row>"#;
+    let sheets = [
+        XlsxSheet::new("Raw", wide),
+        XlsxSheet::new("Summary", summary),
+    ];
+    let bytes = build_xlsx(&sheets, XlsxParts::default());
+    let read = read_workbook(&bytes, None).expect("the sheet that fits is read");
+    assert_eq!(read.selected, "Summary");
+    assert_eq!(
+        read.passed_over,
+        [("Raw".to_owned(), ReadWorkbookError::TooManyColumns)]
+    );
+    assert_eq!(
+        read_workbook(&bytes, Some("Raw")),
+        Err(ReadWorkbookError::TooManyColumns),
+        "asked for by name, it is refused"
+    );
+    let alone = build_xlsx(&[XlsxSheet::new("Raw", wide)], XlsxParts::default());
+    assert_eq!(
+        read_workbook(&alone, None),
+        Err(ReadWorkbookError::TooManyColumns),
+        "where none fits, the first one's bound is the answer"
+    );
 }
 
 #[test]
@@ -248,6 +287,16 @@ fn other_files_are_no_workbooks() {
         Err(ReadWorkbookError::NotWorkbook)
     );
     let docx = build_zip(&[("word/document.xml", b"<w:document/>")]);
+    assert_eq!(
+        read_workbook(&docx, None),
+        Err(ReadWorkbookError::NotWorkbook)
+    );
+    // Its package names its main part, which is no workbook.
+    let rels = br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#;
+    let docx = build_zip(&[
+        ("_rels/.rels", rels.as_slice()),
+        ("word/document.xml", b"<w:document><w:body/></w:document>"),
+    ]);
     assert_eq!(
         read_workbook(&docx, None),
         Err(ReadWorkbookError::NotWorkbook)

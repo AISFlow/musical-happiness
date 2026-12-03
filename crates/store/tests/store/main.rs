@@ -25,6 +25,7 @@ mod blocks_and_deletion;
 mod board_kinds;
 mod board_operations;
 mod board_search;
+mod board_spreadsheet;
 mod boards;
 mod boards_and_blocks;
 mod body_docs;

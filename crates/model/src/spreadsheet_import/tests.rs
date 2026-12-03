@@ -267,6 +267,34 @@ fn choices_past_a_cell_s_limit_and_labels_past_an_option_s_are_told() {
 }
 
 #[test]
+fn wide_cells_of_choices_are_planned_in_linear_time() {
+    // 16,384 distinct choices (`aaa,baa,…`) in a cell of 64 KiB, eight times over: split
+    // as each choice was compared with those before it, this took seconds a cell.
+    let letters = |at: usize| char::from(b'a' + u8::try_from(at % 26).expect("a letter"));
+    let cell: String = (0..16_384)
+        .flat_map(|at| [letters(at), letters(at / 26), letters(at / 676), ','])
+        .collect();
+    assert_eq!(cell.len(), 64 * 1024);
+    assert_eq!(split_choices(&cell).len(), 16_384);
+    let cards = SpreadsheetCards {
+        columns: vec![new_column(1, "Tags", PropertyType::MultiSelect)],
+        rows: (2..10).map(|number| row(number, "t", &[&cell])).collect(),
+    };
+    let started = std::time::Instant::now();
+    let plan = plan_cards("board", &[], cards, NewOptions::Added).expect("the rows make cards");
+    let took = started.elapsed();
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "eight cells of 64 KiB took {took:?}"
+    );
+    assert_eq!(plan.cards.len(), 8);
+    assert_eq!(
+        plan.card_properties[0].options.len(),
+        SPREADSHEET_MAX_CHOICES_PER_CELL
+    );
+}
+
+#[test]
 fn warnings_past_the_limit_are_counted() {
     let mut warnings = SpreadsheetWarnings::new();
     for _ in 0..SPREADSHEET_MAX_WARNINGS + 3 {

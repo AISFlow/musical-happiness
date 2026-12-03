@@ -140,20 +140,26 @@ function sniffDelimiter(text: string): string {
   return [...counts].find(([, count]) => count === most)?.[0] ?? ',';
 }
 
+function tooWide(number: number): never {
+  refuse(
+    'spreadsheet_too_large',
+    `row ${number} has more than ${SPREADSHEET_BOUNDS.columns} columns`,
+  );
+}
+
 function checkRow(cells: readonly string[], number: number): void {
-  if (cells.length > SPREADSHEET_BOUNDS.columns) {
-    refuse(
-      'spreadsheet_too_large',
-      `row ${number} has more than ${SPREADSHEET_BOUNDS.columns} columns`,
-    );
-  }
+  if (cells.length > SPREADSHEET_BOUNDS.columns) tooWide(number);
   const encoder = new TextEncoder();
   if (cells.some((cell) => encoder.encode(cell).byteLength > SPREADSHEET_BOUNDS.cellBytes)) {
     refuse('spreadsheet_too_large', `a cell of row ${number} holds more than 64 KiB`);
   }
 }
 
-/** The records of the text as RFC 4180 reads them, numbered by the lines they start on. */
+/**
+ * The records of the text as RFC 4180 reads them, numbered by the lines they start on.
+ * Only the first 64 fields of a row are kept: one past them with something in it
+ * refuses the sheet, and a blank one is let go, as the server reads them.
+ */
 function readTextRows(text: string, delimiter: string): GridRow[] {
   const rows: GridRow[] = [];
   let [at, line, number, nextLine] = [0, 1, 0, 1];
@@ -171,7 +177,7 @@ function readTextRows(text: string, delimiter: string): GridRow[] {
   };
   while (!atEnd()) {
     if (newline()) continue;
-    const startLine = line;
+    number += line - nextLine + 1;
     const cells: string[] = [];
     for (;;) {
       let cell = '';
@@ -196,7 +202,8 @@ function readTextRows(text: string, delimiter: string): GridRow[] {
         cell += text.charAt(at);
         at += 1;
       }
-      cells.push(cell);
+      if (cells.length < SPREADSHEET_BOUNDS.columns) cells.push(cell);
+      else if (trimWhite(cell) !== '') tooWide(number);
       if (text[at] === delimiter) {
         at += 1;
         continue;
@@ -204,7 +211,6 @@ function readTextRows(text: string, delimiter: string): GridRow[] {
       newline();
       break;
     }
-    number += startLine - nextLine + 1;
     nextLine = line;
     while (cells.length > 0 && trimWhite(cells.at(-1) ?? '') === '') cells.pop();
     if (cells.length === 0) continue;
@@ -310,12 +316,14 @@ async function readSource(
       if (!(error instanceof WorkbookRefusal)) throw error;
       if (error.why === 'noSheet')
         refuse('spreadsheet_sheet_missing', `the workbook has no sheet named "${sheet ?? ''}"`);
-      if (error.why === 'tooLarge')
+      if (error.why === 'tooLarge' || error.why === 'unpacked')
         refuse('spreadsheet_too_large', 'the workbook is larger than an import reads');
       if (error.why === 'notWorkbook')
         refuse('spreadsheet_unsupported', 'the file is no .xlsx workbook');
       return refuse('spreadsheet_unreadable', 'the workbook is corrupt');
     }
+    for (const name of workbook.passedOver)
+      warn(warnings, 'other', `the sheet "${name}" was passed over: it is past a bound`);
     if (workbook.formulas > 0) {
       warn(
         warnings,

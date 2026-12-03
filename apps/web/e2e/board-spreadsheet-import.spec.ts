@@ -206,9 +206,11 @@ test('a sheet that cannot be read leaves the one read before, and its picker', a
   const inline = (reference: string, text: string): string =>
     cell(reference, 0, 'inlineStr', 0, `<is><t>${text}</t></is>`);
   // 65 columns are one past what a sheet may have.
-  const wide = Array.from({ length: 65 }, (_, at) =>
-    inline(`${at < 26 ? '' : 'A'}${String.fromCharCode(65 + (at % 26))}1`, `c${at}`),
-  ).join('');
+  const letter = (at: number): string => String.fromCharCode(65 + at);
+  const wide = Array.from({ length: 65 }, (_, at) => {
+    const name = at < 26 ? letter(at) : `${letter(Math.floor(at / 26) - 1)}${letter(at % 26)}`;
+    return inline(`${name}1`, `c${at}`);
+  }).join('');
   const file = workbook({
     sheets: [
       {

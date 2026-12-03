@@ -48,8 +48,8 @@ async function refusalOf(read: Promise<unknown>): Promise<string> {
 describe('readWorkbook', () => {
   it('tells a part past the budget from a stream that is no DEFLATE', async () => {
     const small = { ...SPREADSHEET_BOUNDS, unpacked: 64 };
-    expect(await refusalOf(readWorkbook(plainWorkbook(true), undefined, small))).toBe('tooLarge');
-    expect(await refusalOf(readWorkbook(plainWorkbook(false), undefined, small))).toBe('tooLarge');
+    expect(await refusalOf(readWorkbook(plainWorkbook(true), undefined, small))).toBe('unpacked');
+    expect(await refusalOf(readWorkbook(plainWorkbook(false), undefined, small))).toBe('unpacked');
     const broken = Uint8Array.from(plainWorkbook(false));
     // The first part's data starts after its 30-byte header and its name: 0xFF is a
     // block of the type DEFLATE reserves.
@@ -80,6 +80,16 @@ describe('readGrid of a workbook', () => {
       status: 422,
       reason: 'spreadsheet_unsupported',
     });
+    // Its package names its main part, which is no workbook.
+    const rels = `<Relationships><Relationship Id="rId1" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`;
+    const docx = zip([
+      { name: '_rels/.rels', data: Buffer.from(rels) },
+      { name: 'word/document.xml', data: Buffer.from('<w:document><w:body/></w:document>') },
+    ]);
+    await expect(readGrid('x.xlsx', new Uint8Array(docx), undefined)).rejects.toMatchObject({
+      status: 422,
+      reason: 'spreadsheet_unsupported',
+    });
   });
 
   it('lists worksheets alone, and falls back on a hidden first sheet', async () => {
@@ -106,6 +116,51 @@ describe('readGrid of a workbook', () => {
     expect([fallback.selectedSheet, fallback.rows.map((row) => row.cells)]).toEqual([
       'Data',
       [['kept']],
+    ]);
+  });
+
+  it('passes over a sheet past a bound of its own for the next that fits', async () => {
+    const wide = `<sheetData><row r="1">${inline('BM1', 'x')}</row></sheetData>`;
+    const file = workbook({
+      sheets: [
+        { name: 'Raw', xml: wide },
+        { name: 'Summary', xml: `<sheetData><row r="1">${inline('A1', 'Sum')}</row></sheetData>` },
+      ],
+    });
+    const grid = await readGrid('p.xlsx', new Uint8Array(file), undefined);
+    expect([grid.sheets, grid.selectedSheet]).toEqual([['Raw', 'Summary'], 'Summary']);
+    expect(grid.warnings.map((warning) => warning.code)).toEqual(['other']);
+    await expect(readGrid('p.xlsx', new Uint8Array(file), 'Raw')).rejects.toMatchObject({
+      reason: 'spreadsheet_too_large',
+    });
+    const alone = workbook({ sheets: [{ name: 'Raw', xml: wide }] });
+    await expect(readGrid('a.xlsx', new Uint8Array(alone), undefined)).rejects.toMatchObject({
+      reason: 'spreadsheet_too_large',
+    });
+  });
+
+  it('shows numbers to fifteen significant digits, as the server does', async () => {
+    const values = [
+      '0.30000000000000004',
+      '45000',
+      '1.5',
+      '1.2345678901234567E+25',
+      '-2.0000000000000004',
+    ];
+    const cells = values
+      .map((value, at) => cell(`${String.fromCharCode(65 + at)}2`, value))
+      .join('');
+    const file = workbook({
+      sheets: [
+        {
+          name: 'S',
+          xml: `<sheetData><row r="1">${inline('A1', 'N')}</row><row r="2">${cells}</row></sheetData>`,
+        },
+      ],
+    });
+    const grid = await readGrid('n.xlsx', new Uint8Array(file), undefined);
+    expect(grid.rows.map((row) => row.cells)).toEqual([
+      ['0.3', '45000', '1.5', '1.2345678901234567E+25', '-2'],
     ]);
   });
 

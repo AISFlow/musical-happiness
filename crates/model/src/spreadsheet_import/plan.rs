@@ -9,7 +9,7 @@ use serde_json::Value;
 use thiserror::Error;
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::cells::{is_email_address, parse_checkbox, parse_day, parse_number, split_choices};
+use super::cells::{choices_of, is_email_address, parse_checkbox, parse_day, parse_number};
 use super::{
     SPREADSHEET_MAX_CHOICES_PER_CELL, SPREADSHEET_MAX_NEW_OPTIONS, SpreadsheetWarningCode,
     SpreadsheetWarnings, is_importable_type,
@@ -288,10 +288,9 @@ fn labels_of(property_type: PropertyType, cell: &str) -> Vec<String> {
     let cell = cell.trim();
     match property_type {
         PropertyType::Select if !cell.is_empty() => vec![option_label(cell)],
-        PropertyType::MultiSelect => split_choices(cell)
-            .into_iter()
+        PropertyType::MultiSelect => choices_of(cell)
             .take(SPREADSHEET_MAX_CHOICES_PER_CELL)
-            .map(|label| option_label(&label))
+            .map(option_label)
             .collect(),
         _ => Vec::new(),
     }
@@ -313,12 +312,17 @@ fn choice_warnings(
     (row, column): (u32, Option<u32>),
     warnings: &mut SpreadsheetWarnings,
 ) {
-    let choices = match property_type {
-        PropertyType::Select => vec![cell.trim().to_owned()],
-        PropertyType::MultiSelect => split_choices(cell),
+    let (choices, total): (Vec<&str>, usize) = match property_type {
+        PropertyType::Select => (vec![cell.trim()], 1),
+        PropertyType::MultiSelect => (
+            choices_of(cell)
+                .take(SPREADSHEET_MAX_CHOICES_PER_CELL)
+                .collect(),
+            choices_of(cell).count(),
+        ),
         _ => return,
     };
-    if let Some(past) = choices.len().checked_sub(SPREADSHEET_MAX_CHOICES_PER_CELL)
+    if let Some(past) = total.checked_sub(SPREADSHEET_MAX_CHOICES_PER_CELL)
         && past > 0
     {
         warnings.push(

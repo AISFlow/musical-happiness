@@ -79,6 +79,56 @@ fn a_blank_line_first_is_passed_for_the_delimiter_and_a_row_cleaned_empty_goes()
 }
 
 #[test]
+fn a_row_of_delimiters_is_read_without_a_field_for_each() {
+    let commas = ",".repeat(1 << 20);
+    // What is past the 64th column, with something in it, refuses the sheet.
+    let text = format!("Title\nTask{commas}x\n");
+    let refused = read_grid("wide.csv", text.as_bytes(), None).expect_err("too wide");
+    assert_eq!(reason_of(&refused), Some(Reason::SpreadsheetTooLarge));
+    assert!(
+        refused
+            .to_string()
+            .contains("row 2 has more than 64 columns")
+    );
+    // Blank, it is let go: the rows keep their numbers and the cells before it.
+    let text = format!("Title\nTask{commas}\n{commas}\nNext\n");
+    let grid = read_grid("blank.csv", text.as_bytes(), None).expect("read");
+    let rows: Vec<(u32, Vec<String>)> = grid
+        .rows
+        .into_iter()
+        .map(|row| (row.number, row.cells))
+        .collect();
+    assert_eq!(
+        rows,
+        [(2, vec!["Task".to_owned()]), (4, vec!["Next".to_owned()])]
+    );
+    // 64 columns are read whole.
+    let row: Vec<String> = (1..=64).map(|at| format!("c{at}")).collect();
+    let text = format!("{}\n{}\n", row.join(","), row.join(","));
+    let grid = read_grid("full.csv", text.as_bytes(), None).expect("64 columns");
+    assert_eq!(grid.rows[0].cells, row);
+}
+
+#[test]
+fn quoted_fields_are_read_as_the_csv_crate_reads_them() {
+    let text = "Title,Note\r\n\"a\"\"b\"c,\"x,y\"\rq\"r,\"\"\n\"open\nend";
+    let grid = read_grid("quotes.csv", text.as_bytes(), None).expect("read");
+    let rows: Vec<(u32, Vec<String>)> = grid
+        .rows
+        .into_iter()
+        .map(|row| (row.number, row.cells))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (2, vec!["a\"bc".to_owned(), "x,y".to_owned()]),
+            (3, vec!["q\"r".to_owned()]),
+            (4, vec!["open\nend".to_owned()]),
+        ]
+    );
+}
+
+#[test]
 fn a_cell_that_nfc_makes_too_long_is_refused() {
     // U+0344 is two bytes, and NFC makes it U+0308 U+0301: four.
     let cell = "\u{344}".repeat(20_000);

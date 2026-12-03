@@ -91,6 +91,35 @@ describe('readGrid', () => {
     ]);
   });
 
+  it('keeps 64 fields of a row: one past them refuses, a blank one is let go', async () => {
+    const commas = ','.repeat(1 << 20);
+    await expect(
+      readGrid('w.csv', bytes(`Title\nTask${commas}x\n`), undefined),
+    ).rejects.toMatchObject({
+      reason: 'spreadsheet_too_large',
+      message: 'row 2 has more than 64 columns',
+    });
+    const blank = await readGrid(
+      'b.csv',
+      bytes(`Title\nTask${commas}\n${commas}\nNext\n`),
+      undefined,
+    );
+    expect(blank.rows.map((row) => [row.number, row.cells])).toEqual([
+      [2, ['Task']],
+      [4, ['Next']],
+    ]);
+    const quoted = await readGrid(
+      'q.csv',
+      bytes('Title,Note\r\n"a""b"c,"x,y"\rq"r,""\n"open\nend'),
+      undefined,
+    );
+    expect(quoted.rows.map((row) => [row.number, row.cells])).toEqual([
+      [2, ['a"bc', 'x,y']],
+      [3, ['q"r']],
+      [4, ['open\nend']],
+    ]);
+  });
+
   it('reads CP949 text, a TSV by its name, and semicolons by their count', async () => {
     const korean = await readGrid(
       '명단.csv',

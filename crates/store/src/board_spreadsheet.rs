@@ -1,11 +1,11 @@
-//! The cards of a spreadsheet's rows added to a board that is there: in one transaction
-//! the board is held, its properties as they are then decide what the rows make
-//! ([`fvoci_model::plan_cards`]), the properties and options the rows add are stored
-//! with it, and the cards after its last.
+//! The cards of a spreadsheet's rows added to a board that is there. The rows are
+//! planned first ([`fvoci_model::plan_cards`]) against the board's properties as read;
+//! then, in one transaction, the board is held, its properties are checked to be those
+//! still, and the properties and options the plan adds are stored with it, and the
+//! cards after its last.
 
 use fvoci_model::{
-    Block, Container, ContainerKind, NewOptions, SpreadsheetCards, SpreadsheetPlanError,
-    SpreadsheetWarnings, plan_cards,
+    Block, CardPropertyDefinition, CardsPlan, Container, ContainerKind, SpreadsheetWarnings,
 };
 
 use crate::Store;
@@ -34,36 +34,39 @@ pub struct SpreadsheetAppend {
 }
 
 impl Store {
-    /// Adds the cards of `cards` to the board `board_id`, as the module says: what the
-    /// rows name of properties and options the board lacks is added to it first, where
-    /// `new_options` says whether a property gets options, and each card goes after the board's
-    /// last. Nothing is stored when the rows make no cards.
+    /// Adds the cards of `plan` to the board `board_id`, as the module says. The plan was
+    /// made against the board's properties `planned_against`; where they are still the
+    /// board's, the properties and options it adds are stored with it and each card goes
+    /// after the board's last. Nothing is stored when the plan makes no cards.
+    ///
+    /// The transaction only checks and writes: the plan, which costs time in the rows,
+    /// was made before it, so no writer waits on it.
     ///
     /// # Errors
     ///
     /// Returns a not-found error for a board that is not there, deleted, or not a board
-    /// of cards, the errors of storing the board and its cards, and, as the inner error
-    /// with nothing stored, why the rows make no cards on the board as it is.
-    pub async fn append_spreadsheet_cards(
+    /// of cards, and the errors of storing the board and its cards. `None`, with nothing
+    /// stored, is a board whose properties are no longer those planned against: plan
+    /// again.
+    pub async fn append_planned_cards(
         &self,
         board_id: &str,
-        cards: SpreadsheetCards,
-        new_options: NewOptions,
+        planned_against: &[CardPropertyDefinition],
+        plan: CardsPlan,
         user_id: &str,
-    ) -> Result<Result<SpreadsheetAppend, SpreadsheetPlanError>, StoreError> {
+    ) -> Result<Option<SpreadsheetAppend>, StoreError> {
         self.transaction(async |scope| {
             containers::hold_container(scope, board_id).await?;
             let mut board = containers::get_container(scope, board_id).await?;
             if board.kind != ContainerKind::Board || board.deleted_at.is_some() {
                 return Err(StoreError::not_found("boards"));
             }
-            let plan = match plan_cards(board_id, &board.card_properties, cards, new_options) {
-                Ok(plan) => plan,
-                Err(refused) => return Ok(Err(refused)),
-            };
+            if board.card_properties != planned_against {
+                return Ok(None);
+            }
             if plan.cards.is_empty() {
                 // Rows that make no cards change nothing: not the properties they name either.
-                return Ok(Ok(SpreadsheetAppend {
+                return Ok(Some(SpreadsheetAppend {
                     board,
                     properties_changed: false,
                     added_property_ids: Vec::new(),
@@ -82,7 +85,7 @@ impl Store {
             insert_blocks(scope, &mut made, user_id, NewBodyFiles::Recorded, telling).await?;
             let renumbered =
                 card_room::take_renumbered(scope, made.iter().map(|card| card.id.as_str())).await?;
-            Ok(Ok(SpreadsheetAppend {
+            Ok(Some(SpreadsheetAppend {
                 board,
                 properties_changed,
                 added_property_ids: plan.added_property_ids,

@@ -337,8 +337,11 @@ fn column_of(reference: &str) -> Option<usize> {
 /// The text a number shows in a format of `kind`: itself, a day, a day and its time, a
 /// time of day, or a span of time in hours.
 fn number_text(raw: &str, kind: NumberKind, days: DateSystem) -> String {
-    if raw.is_empty() || kind == NumberKind::Number {
-        return raw.to_owned();
+    if raw.is_empty() {
+        return String::new();
+    }
+    if kind == NumberKind::Number {
+        return shown_number(raw);
     }
     let Ok(value) = raw.parse::<f64>() else {
         return raw.to_owned();
@@ -364,6 +367,24 @@ fn number_text(raw: &str, kind: NumberKind, days: DateSystem) -> String {
             }
         }
     }
+}
+
+/// A number as a spreadsheet shows it, to the 15 significant digits it keeps: a sum
+/// stored as `0.30000000000000004` is `0.3`. It is left as written where that changes
+/// nothing, and where its shortest form would take an exponent (below 1e-6, from 1e21),
+/// as the web app's reader writes no other.
+fn shown_number(raw: &str) -> String {
+    let Ok(value) = raw.parse::<f64>() else {
+        return raw.to_owned();
+    };
+    let Ok(rounded) = format!("{value:.14e}").parse::<f64>() else {
+        return raw.to_owned();
+    };
+    let plain = (1e-6..1e21).contains(&rounded.abs());
+    if !value.is_finite() || rounded.to_bits() == value.to_bits() || !plain {
+        return raw.to_owned();
+    }
+    rounded.to_string()
 }
 
 /// The seconds into its day of a serial time, rounded to the second.

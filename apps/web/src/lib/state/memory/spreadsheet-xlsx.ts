@@ -21,9 +21,11 @@ import { trimWhite } from './spreadsheet-cells.ts';
 
 /**
  * Why a workbook is not read; the caller answers each as the server does.
- * `notWorkbook` is a sound ZIP archive with no workbook in it (a `.docx`).
+ * `notWorkbook` is a sound ZIP archive with no workbook in it (a `.docx`);
+ * `tooLarge` a bound of one sheet, which another may keep; `unpacked` the
+ * budget of the whole workbook.
  */
-type Refused = 'unreadable' | 'tooLarge' | 'noSheet' | 'notWorkbook';
+type Refused = 'unreadable' | 'tooLarge' | 'unpacked' | 'noSheet' | 'notWorkbook';
 
 export class WorkbookRefusal extends Error {
   readonly why: Refused;
@@ -40,6 +42,8 @@ export interface WorkbookSheet {
   /** The rows with a cell, by the number the sheet gives them. */
   readonly rows: { number: number; cells: string[] }[];
   readonly formulas: number;
+  /** The visible sheets before it past a bound of their own, passed over for it. */
+  readonly passedOver: string[];
 }
 
 export interface WorkbookBounds {
@@ -79,8 +83,23 @@ function serialDay(value: number, date1904: boolean): string | undefined {
   return `${String(day.getUTCFullYear()).padStart(4, '0')}-${pad(day.getUTCMonth() + 1)}-${pad(day.getUTCDate())}`;
 }
 
+/**
+ * A number as a spreadsheet shows it, to the 15 significant digits it keeps
+ * (`0.30000000000000004` is `0.3`); as written where that changes nothing, and
+ * where its shortest form would take an exponent (below 1e-6, from 1e21).
+ */
+function shownNumber(raw: string): string {
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return raw;
+  const rounded = Number(value.toExponential(14));
+  const magnitude = Math.abs(rounded);
+  if (Object.is(rounded, value) || magnitude < 1e-6 || magnitude >= 1e21) return raw;
+  return String(rounded);
+}
+
 function numberText(raw: string, kind: Kind, date1904: boolean): string {
-  if (raw === '' || kind === 'number') return raw;
+  if (raw === '') return raw;
+  if (kind === 'number') return shownNumber(raw);
   const value = Number(raw);
   if (!Number.isFinite(value) || value < 0 || value > MAX_SERIAL_DAY) return raw;
   if (kind === 'elapsed') return clock(Math.round(value * 86_400));
@@ -154,7 +173,7 @@ class Package {
     const plain = entry.method === 0 ? packed : await inflateRawWithin(packed, this.#budget);
     if (plain === 'corrupt') throw new WorkbookRefusal('unreadable');
     if (plain === 'tooLarge' || plain.byteLength > this.#budget)
-      throw new WorkbookRefusal('tooLarge');
+      throw new WorkbookRefusal('unpacked');
     this.#budget -= plain.byteLength;
     return new TextDecoder().decode(plain);
   }
@@ -384,11 +403,15 @@ export async function readWorkbook(
   const links = await relationships(pkg, office);
   const sheets: { name: string; part: string; hidden: boolean }[] = [];
   let date1904 = false;
+  let rooted = false;
   readXml(workbookText, (tag, attributes) => {
+    // A part whose first element is no `<workbook>` (a `.docx`'s) is no workbook.
+    if (!rooted && tag !== 'workbook') throw new WorkbookRefusal('notWorkbook');
+    rooted = true;
     if (tag === 'workbookPr')
       date1904 = attributes.date1904 === '1' || attributes.date1904 === 'true';
     if (tag === 'sheet') {
-      if (sheets.length === bounds.sheets) throw new WorkbookRefusal('tooLarge');
+      if (sheets.length === bounds.sheets) throw new WorkbookRefusal('unpacked');
       // A chart sheet, or a link to no worksheet, is no sheet of cells.
       const link = links.byId.get(attributes.id ?? '');
       if (link?.type === 'worksheet')
@@ -410,16 +433,44 @@ export async function readWorkbook(
     const sheet = sheets.find((each) => each.name === asked.normalize('NFC'));
     if (!sheet) throw new WorkbookRefusal('noSheet');
     const rows = await read(sheet.part);
-    return { sheets: names, selected: sheet.name, rows, formulas: rows.formulas ?? 0 };
+    return {
+      sheets: names,
+      selected: sheet.name,
+      rows,
+      formulas: rows.formulas ?? 0,
+      passedOver: [],
+    };
   }
   const first = sheets[0];
   if (!first) throw new WorkbookRefusal('noSheet');
+  // A visible sheet past a bound of its own is passed over for the next that fits.
+  const passedOver: string[] = [];
+  let bound: WorkbookRefusal | undefined;
   for (const sheet of sheets.filter((each) => !each.hidden)) {
-    const rows = await read(sheet.part);
-    if (rows.length > 0)
-      return { sheets: names, selected: sheet.name, rows, formulas: rows.formulas ?? 0 };
+    try {
+      const rows = await read(sheet.part);
+      if (rows.length > 0)
+        return {
+          sheets: names,
+          selected: sheet.name,
+          rows,
+          formulas: rows.formulas ?? 0,
+          passedOver,
+        };
+    } catch (error) {
+      if (!(error instanceof WorkbookRefusal) || error.why !== 'tooLarge') throw error;
+      passedOver.push(sheet.name);
+      bound ??= error;
+    }
   }
+  if (bound) throw bound;
   // No visible sheet has cells: the first is read, hidden as it may be.
   const rows = first.hidden ? await read(first.part) : [];
-  return { sheets: names, selected: first.name, rows, formulas: rows.formulas ?? 0 };
+  return {
+    sheets: names,
+    selected: first.name,
+    rows,
+    formulas: rows.formulas ?? 0,
+    passedOver: [],
+  };
 }

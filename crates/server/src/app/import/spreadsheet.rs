@@ -3,10 +3,11 @@
 //! with a table and a kanban view, or added to a board that is there, each in one
 //! transaction.
 //!
-//! The file is read and its rows made into cards on a blocking thread
-//! ([`read::read_grid`], [`columns::map_rows`]); a board that is there is held while its
-//! properties as they are then decide what the rows make
-//! ([`fvoci_store::Store::append_spreadsheet_cards`]).
+//! The file is read, its rows made into cards and the cards planned against a board's
+//! properties on a blocking thread ([`read::read_grid`], [`columns::map_rows`],
+//! [`fvoci_model::plan_cards`]); a board that is there is held only to check its
+//! properties are still those planned against and to write
+//! ([`fvoci_store::Store::append_planned_cards`]).
 
 mod columns;
 mod read;
@@ -16,9 +17,10 @@ mod tests;
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, ContainerVisibility, ContainersAndBlocks,
     ImportColumn, JsonMap, NewOptions, PAGE_ORDER_FIELD, PropertyType, SpreadsheetBoardImported,
-    SpreadsheetCardsImported, SpreadsheetImportOptions, SpreadsheetPlanError, SpreadsheetPreview,
-    SpreadsheetWarnings, new_id, plan_cards, spread_view_orders,
+    SpreadsheetCards, SpreadsheetCardsImported, SpreadsheetImportOptions, SpreadsheetPlanError,
+    SpreadsheetPreview, SpreadsheetWarnings, new_id, plan_cards, spread_view_orders,
 };
+use fvoci_store::SpreadsheetAppend;
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization as _;
 
@@ -201,12 +203,10 @@ impl App {
             // What the caller may do now, read again just before the write: a grant taken
             // away while the sheet was read adds no cards, properties or options.
             let now = self.reach(on.user_id(), &board.id).await?;
-            require_spreadsheet_board(&now)?;
+            let held = require_spreadsheet_board(&now)?;
             let new_options = new_options_for(&now, &cards.columns)?;
-            self.store()
-                .append_spreadsheet_cards(&board.id, cards, new_options, on.user_id())
+            self.append_planned(held, &cards, new_options, on.user_id())
                 .await?
-                .map_err(plan_refusal)?
         };
         warnings.extend(appended.warnings);
         let mut changes = Changes::in_workspace(&board.workspace_id);
@@ -227,6 +227,47 @@ impl App {
             skipped_empty_rows,
             warnings: warnings.into_list(),
         })
+    }
+}
+
+/// How many times rows are planned against a board whose properties change meanwhile.
+const PLAN_ATTEMPTS: usize = 2;
+
+impl App {
+    /// Plans `cards` against the properties of `board` (as it is held) on a blocking
+    /// thread, then adds them where the properties are still those; plans again where
+    /// they changed in between, up to [`PLAN_ATTEMPTS`] times.
+    ///
+    /// # Errors
+    ///
+    /// Returns 409 for properties that kept changing, and what [`plan_refusal`] and
+    /// storing answer.
+    async fn append_planned(
+        &self,
+        board: &Container,
+        cards: &SpreadsheetCards,
+        new_options: NewOptions,
+        user_id: &str,
+    ) -> Result<SpreadsheetAppend, AppError> {
+        let mut against = board.card_properties.clone();
+        for _ in 0..PLAN_ATTEMPTS {
+            let (board_id, properties, rows) = (board.id.clone(), against.clone(), cards.clone());
+            let plan = off_thread(move || {
+                plan_cards(&board_id, &properties, rows, new_options).map_err(plan_refusal)
+            })
+            .await?;
+            let stored = self.store();
+            if let Some(appended) = stored
+                .append_planned_cards(&board.id, &against, plan, user_id)
+                .await?
+            {
+                return Ok(appended);
+            }
+            against = stored.get_container(&board.id).await?.card_properties;
+        }
+        Err(AppError::conflict(
+            "the board's properties changed while the rows were planned: import again",
+        ))
     }
 }
 

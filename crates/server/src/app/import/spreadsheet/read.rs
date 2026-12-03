@@ -156,6 +156,14 @@ pub(super) fn read_grid(
                     ),
                 );
             }
+            for (name, why) in &workbook.passed_over {
+                warnings.push(
+                    SpreadsheetWarningCode::Other,
+                    None,
+                    None,
+                    format!("the sheet {name:?} was passed over: {why}"),
+                );
+            }
             let rows = workbook
                 .rows
                 .into_iter()
@@ -296,96 +304,134 @@ fn sniff_delimiter(text: &str) -> u8 {
         .map_or(b',', |at| delimiters[at])
 }
 
-/// The rows of a CSV text with something in them, numbered as a spreadsheet numbers them:
-/// a blank line is a row, a line break in a quoted cell is none.
+/// The rows of a CSV or TSV text, read as the `csv` crate reads one of no header and of
+/// any width: a field in quotes holds delimiters and line breaks, `""` in it is one
+/// quote and what follows its closing quote is part of it; a line ends at `\r`, `\n` or
+/// `\r\n`, and a blank line is no row. A row is numbered as a spreadsheet shows it: one
+/// past the row before, and one more for each blank line between.
+///
+/// Only the first [`SPREADSHEET_MAX_COLUMNS`] fields of a row are kept. A field past them
+/// with something in it refuses the sheet; a blank one is let go, so a line of thousands
+/// of delimiters costs no more than one field.
 fn read_text_rows(text: &str, delimiter: u8) -> Result<Vec<GridRow>, AppError> {
-    let mut reader = csv::ReaderBuilder::new()
-        .has_headers(false)
-        .flexible(true)
-        .delimiter(delimiter)
-        .from_reader(text.as_bytes());
+    let mut reader = TextReader {
+        text,
+        at: 0,
+        line: 1,
+        delimiter,
+    };
     let mut rows = Vec::new();
-    let mut record = csv::StringRecord::new();
-    let mut number: u32 = 0;
-    // Where the content of the record read last ends: what is between it and the next
-    // record's first character are line breaks, its own and those of blank lines.
-    let mut content_end: Option<usize> = None;
-    loop {
-        let read = reader.read_record(&mut record).map_err(|error| {
-            unreadable(format_args!(
-                "the text could not be read as CSV after row {number}: {error}"
-            ))
-        })?;
-        if !read {
-            break;
-        }
-        let begun = record.position().map_or(0, byte_of);
-        let first = begun.saturating_add(newlines_at(text.as_bytes(), begun));
-        let breaks = line_breaks(text.as_bytes(), content_end.unwrap_or(0).min(first), first);
-        number = match content_end {
-            None => breaks.saturating_add(1),
-            Some(_) => number.saturating_add(breaks.max(1)),
-        };
-        let end = byte_of(reader.position()).min(text.len()).max(first);
-        content_end = Some(end - newlines_before(&text.as_bytes()[first..end]));
-        // The width up to its last field with something in it, known before a field is copied.
-        let width = (0..record.len())
-            .rev()
-            .find(|&at| record.get(at).is_some_and(|cell| !cell.trim().is_empty()))
-            .map_or(0, |last| last + 1);
-        if width == 0 {
+    let (mut number, mut next_line) = (0_usize, 1_usize);
+    while reader.at < text.len() {
+        if reader.newline() {
             continue;
         }
-        if width > SPREADSHEET_MAX_COLUMNS {
-            return Err(too_large(format_args!(
-                "row {number} has more than {SPREADSHEET_MAX_COLUMNS} columns"
-            )));
+        number = number.saturating_add(reader.line - next_line + 1);
+        let row = u32::try_from(number).unwrap_or(u32::MAX);
+        let mut cells = Vec::new();
+        loop {
+            let (cell, more) = reader.field();
+            if cells.len() < SPREADSHEET_MAX_COLUMNS {
+                cells.push(cell);
+            } else if !cell.trim().is_empty() {
+                return Err(too_large(format_args!(
+                    "row {row} has more than {SPREADSHEET_MAX_COLUMNS} columns"
+                )));
+            }
+            if !more {
+                break;
+            }
         }
-        let cells: Vec<String> = record.iter().take(width).map(str::to_owned).collect();
-        check_row(&cells, number)?;
+        next_line = reader.line;
+        while cells.last().is_some_and(|cell| cell.trim().is_empty()) {
+            cells.pop();
+        }
+        if cells.is_empty() {
+            continue;
+        }
+        check_row(&cells, row)?;
         if rows.len() > SPREADSHEET_MAX_ROWS {
             return Err(too_large(format_args!(
                 "the sheet has more than {SPREADSHEET_MAX_ROWS} rows below its header"
             )));
         }
-        rows.push(GridRow { number, cells });
+        rows.push(GridRow { number: row, cells });
     }
     Ok(rows)
 }
 
-fn byte_of(position: &csv::Position) -> usize {
-    usize::try_from(position.byte()).unwrap_or(usize::MAX)
+/// Where [`read_text_rows`] is in its text, and on which line.
+struct TextReader<'a> {
+    text: &'a str,
+    /// The byte read next: always at a character's start, as only ASCII is stepped over.
+    at: usize,
+    line: usize,
+    delimiter: u8,
 }
 
-/// How many line-break bytes (`\r`, `\n`) come at `from` in `bytes`.
-fn newlines_at(bytes: &[u8], from: usize) -> usize {
-    bytes.get(from..).map_or(0, |rest| {
-        rest.iter()
-            .take_while(|byte| matches!(byte, b'\r' | b'\n'))
-            .count()
-    })
-}
+impl TextReader<'_> {
+    /// Steps over one line break (`\r\n`, `\r` or `\n`), if one is next.
+    fn newline(&mut self) -> bool {
+        let bytes = self.text.as_bytes();
+        match bytes.get(self.at) {
+            Some(b'\r') => {
+                self.at += if bytes.get(self.at + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+            }
+            Some(b'\n') => self.at += 1,
+            _ => return false,
+        }
+        self.line += 1;
+        true
+    }
 
-/// How many line-break bytes end `bytes`: the terminator the reader has read past.
-fn newlines_before(bytes: &[u8]) -> usize {
-    bytes
-        .iter()
-        .rev()
-        .take_while(|byte| matches!(byte, b'\r' | b'\n'))
-        .count()
-}
+    /// The field next and whether another follows it in its row: after a delimiter. The
+    /// line break that ends the row, if any, is read with it.
+    fn field(&mut self) -> (String, bool) {
+        let bytes = self.text.as_bytes();
+        let mut cell = String::new();
+        if bytes.get(self.at) == Some(&b'"') {
+            self.at += 1;
+            loop {
+                let rest = &self.text[self.at..];
+                let Some(quote) = rest.find('"') else {
+                    self.take(&mut cell, rest.len());
+                    break;
+                };
+                self.take(&mut cell, quote);
+                self.at += 1;
+                if bytes.get(self.at) != Some(&b'"') {
+                    break;
+                }
+                cell.push('"');
+                self.at += 1;
+            }
+        }
+        let delimiter = self.delimiter;
+        let tail = bytes[self.at..]
+            .iter()
+            .position(|&byte| byte == delimiter || matches!(byte, b'\r' | b'\n'))
+            .unwrap_or(bytes.len() - self.at);
+        cell.push_str(&self.text[self.at..self.at + tail]);
+        self.at += tail;
+        if bytes.get(self.at) == Some(&delimiter) {
+            self.at += 1;
+            return (cell, true);
+        }
+        self.newline();
+        (cell, false)
+    }
 
-/// The line breaks of `bytes[from..to]`: `\r\n`, `\n` or `\r`, each one.
-fn line_breaks(bytes: &[u8], from: usize, to: usize) -> u32 {
-    let gap = bytes.get(from..to).unwrap_or_default();
-    let count = gap
-        .iter()
-        .enumerate()
-        .filter(|(at, byte)| {
-            **byte == b'\n' || (**byte == b'\r' && gap.get(at + 1) != Some(&b'\n'))
-        })
-        .count();
-    u32::try_from(count).unwrap_or(u32::MAX)
+    /// Adds the next `length` bytes, inside quotes, to `cell`, counting their lines.
+    fn take(&mut self, cell: &mut String, length: usize) {
+        let quoted = &self.text[self.at..self.at + length];
+        self.line += quoted.bytes().filter(|&byte| byte == b'\n').count();
+        cell.push_str(quoted);
+        self.at += length;
+    }
 }
 
 /// Refuses a row past the bounds of columns and of a cell.

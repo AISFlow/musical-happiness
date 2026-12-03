@@ -72,6 +72,17 @@ pub(crate) enum ReadWorkbookError {
     TooMuchText,
 }
 
+impl ReadWorkbookError {
+    /// Whether it is a bound of one sheet (its columns, rows, a cell, its text), which
+    /// another sheet of the workbook may keep.
+    fn is_of_the_sheet(&self) -> bool {
+        matches!(
+            self,
+            Self::TooManyColumns | Self::TooManyRows | Self::CellTooLarge(_) | Self::TooMuchText
+        )
+    }
+}
+
 impl From<XmlStrictError> for ReadWorkbookError {
     fn from(error: XmlStrictError) -> Self {
         match error {
@@ -118,6 +129,9 @@ pub(crate) struct WorkbookSheet {
     pub(crate) rows: Vec<SheetRow>,
     /// How many of its cells hold a formula, whose value as last saved was read.
     pub(crate) formula_cells: u32,
+    /// The visible sheets before it that were past a bound of their own, and why: with
+    /// no sheet asked for, they are passed over for the first that fits.
+    pub(crate) passed_over: Vec<(String, ReadWorkbookError)>,
 }
 
 /// One worksheet as the workbook lists it.
@@ -193,12 +207,13 @@ pub(crate) fn read_workbook(
         days: workbook.days,
     };
     let sheet_names: Vec<String> = sheets.iter().map(|entry| entry.name.clone()).collect();
-    let (selected, read) = select_sheet(&mut package, &sheets, sheet, &context)?;
+    let selected = select_sheet(&mut package, &sheets, sheet, &context)?;
     Ok(WorkbookSheet {
         sheet_names,
-        selected,
-        rows: read.rows,
-        formula_cells: read.formulas,
+        selected: selected.name,
+        rows: selected.read.rows,
+        formula_cells: selected.read.formulas,
+        passed_over: selected.passed_over,
     })
 }
 
@@ -210,29 +225,52 @@ fn settle(
     failure.map_or(parsed, Err)
 }
 
-/// The sheet asked for by name, or the first visible one with something in it.
+/// A sheet chosen and read, and the sheets passed over before it.
+struct Selected {
+    name: String,
+    read: ReadSheet,
+    passed_over: Vec<(String, ReadWorkbookError)>,
+}
+
+/// The sheet asked for by name, or the first visible one with something in it. A visible
+/// sheet past a bound of its own is passed over for the next; where none fits, the first
+/// one's bound is the answer.
 fn select_sheet(
     package: &mut Package<'_, '_>,
     sheets: &[SheetEntry],
     asked: Option<&str>,
     context: &CellContext<'_>,
-) -> Result<(String, ReadSheet), ReadWorkbookError> {
+) -> Result<Selected, ReadWorkbookError> {
+    let selected = |name: &str, read, passed_over| Selected {
+        name: name.to_owned(),
+        read,
+        passed_over,
+    };
     if let Some(asked) = asked {
         let asked: String = asked.nfc().collect();
         let entry = sheets
             .iter()
             .find(|entry| entry.name == asked)
             .ok_or_else(|| ReadWorkbookError::NoSuchSheet(asked.clone()))?;
-        return Ok((entry.name.clone(), package.sheet(&entry.part, context)?));
+        let read = package.sheet(&entry.part, context)?;
+        return Ok(selected(&entry.name, read, Vec::new()));
     }
     let first = sheets
         .first()
         .ok_or_else(|| ReadWorkbookError::NoSuchSheet(String::new()))?;
+    let mut passed_over = Vec::new();
     for entry in sheets.iter().filter(|entry| !entry.hidden) {
-        let read = package.sheet(&entry.part, context)?;
-        if !read.rows.is_empty() {
-            return Ok((entry.name.clone(), read));
+        match package.sheet(&entry.part, context) {
+            Ok(read) if !read.rows.is_empty() => {
+                return Ok(selected(&entry.name, read, passed_over));
+            }
+            Ok(_) => {}
+            Err(error) if error.is_of_the_sheet() => passed_over.push((entry.name.clone(), error)),
+            Err(error) => return Err(error),
         }
+    }
+    if let Some((_, error)) = passed_over.into_iter().next() {
+        return Err(error);
     }
     // No visible sheet has cells: the first is read, hidden as it may be (one visible
     // was read above, and has none).
@@ -241,7 +279,7 @@ fn select_sheet(
     } else {
         ReadSheet::default()
     };
-    Ok((first.name.clone(), read))
+    Ok(selected(&first.name, read, Vec::new()))
 }
 
 /// The archive of a workbook and what is left of its budget of unpacked bytes.
@@ -426,6 +464,9 @@ struct WorkbookHandler {
     sheets: Vec<ListedSheet>,
     days: DateSystem,
     failure: Option<ReadWorkbookError>,
+    /// Whether the part's first element was read: one that is no `<workbook>` (the main
+    /// part of a `.docx`) makes the file no workbook.
+    rooted: bool,
 }
 
 impl StructuredXmlHandler for WorkbookHandler {
@@ -435,6 +476,13 @@ impl StructuredXmlHandler for WorkbookHandler {
         attrs: &[XmlAttr],
         _kind: TagKind,
     ) -> Result<(), ExtractDocumentError> {
+        if !self.rooted {
+            self.rooted = true;
+            if local_name(name) != "workbook" {
+                self.failure = Some(ReadWorkbookError::NotWorkbook);
+                return Err(ExtractDocumentError::LimitsExceeded);
+            }
+        }
         match local_name(name) {
             "workbookPr" => {
                 if matches!(attr_value(attrs, "date1904"), Some("1" | "true")) {

@@ -4,6 +4,8 @@
 //! ([`super::plan_cards`]); `contracts/spreadsheet-vectors.json` holds them for the web
 //! app's in-memory backend as well.
 
+use std::collections::HashSet;
+
 use crate::card_property::is_email_entry;
 use crate::date_value::is_calendar_date;
 
@@ -283,11 +285,14 @@ pub fn is_email_address(text: &str) -> bool {
 /// semicolons, without white space around it, each once, in order.
 #[must_use]
 pub fn split_choices(text: &str) -> Vec<String> {
-    let mut choices: Vec<String> = Vec::new();
-    for choice in text.split([',', ';', '\n']).map(str::trim) {
-        if !choice.is_empty() && !choices.iter().any(|seen| seen == choice) {
-            choices.push(choice.to_owned());
-        }
-    }
-    choices
+    choices_of(text).map(str::to_owned).collect()
+}
+
+/// The choices of [`split_choices`] as they are found, so that who wants the first few
+/// reads no further: in time linear in the text, each choice remembered once.
+pub(super) fn choices_of(text: &str) -> impl Iterator<Item = &str> {
+    let mut seen = HashSet::new();
+    text.split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(move |choice| !choice.is_empty() && seen.insert(*choice))
 }

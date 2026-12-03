@@ -228,12 +228,13 @@ export function isEmailAddress(text: string): boolean {
 
 /** The labels of a multi-select cell: split at `,`, `;` and line breaks, without repeats. */
 export function splitChoices(text: string): string[] {
-  const choices: string[] = [];
+  // A set, so that a cell of thousands of choices is split in linear time.
+  const choices = new Set<string>();
   for (const piece of text.split(/[,;\n]/)) {
     const choice = trimWhite(piece);
-    if (choice !== '' && !choices.includes(choice)) choices.push(choice);
+    if (choice !== '') choices.add(choice);
   }
-  return choices;
+  return [...choices];
 }
 
 function headerKey(header: string): string {
