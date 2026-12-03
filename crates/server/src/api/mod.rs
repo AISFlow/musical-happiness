@@ -287,6 +287,7 @@ pub fn router(app: &App) -> Router<App> {
             guard_against_forgery,
         ))
         .route_layer(middleware::from_fn(mark_not_cacheable))
+        .route_layer(middleware::from_fn(session::mark_safe_reads))
 }
 
 /// The administration routes, with their full paths (`/api/v1/admin/...`).

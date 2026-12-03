@@ -604,6 +604,7 @@ mod tests {
             invalid_id: None,
             invalid_time: None,
             changes_no_access: false,
+            declared: crate::revisions::Declared::default(),
             may_lock: false,
         }
     }

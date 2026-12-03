@@ -480,7 +480,9 @@ export function joinWorkspace(baseURL: string, who: Person, workspaceId: string)
  * Makes every session of the live server one that was made `minutes` earlier than
  * it was, in its database: for what the server allows only a session made a moment
  * ago (an administrator connecting an identity at another provider), which no
- * request can make old.
+ * request can make old. Written past the server, it is seen at once by a request that
+ * changes something; a page's reads may be answered from the session the server read
+ * before, for up to five seconds.
  */
 export function ageSessions(baseURL: string, minutes: number): void {
   const database = serverDatabase(baseURL);

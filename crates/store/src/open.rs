@@ -158,6 +158,9 @@ impl Store {
                 visibility: visibility::Visibility::settling_for(visibility::settle_after(
                     longest_wait,
                 )),
+                revisions: crate::revisions::Revisions::settling_for(visibility::settle_after(
+                    longest_wait,
+                )),
                 other_spellings: tokio::sync::OnceCell::new(),
                 clock: clock::Clock::new(),
                 lock_file,

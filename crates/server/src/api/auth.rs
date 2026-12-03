@@ -144,7 +144,8 @@ pub(super) fn with_session_cookie(app: &App, token: &str, mut response: Response
     )),
 )]
 async fn handle_logout(State(app): State<App>, account: AccountSession) -> ApiResult {
-    app.logout(&account.session.id).await?;
+    app.logout(&account.session.id, &account.session.user_id)
+        .await?;
     let mut response = no_content();
     let headers = response.headers_mut();
     headers.insert(

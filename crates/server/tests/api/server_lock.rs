@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use fvoci_server::Server;
-use fvoci_server::app::ReadinessCheck;
+use fvoci_server::app::{ReadinessCheck, Reuse};
 use fvoci_server::auth::now_millis;
 use fvoci_store::DbType;
 
@@ -63,6 +63,11 @@ async fn a_server_that_loses_its_lock_stops() {
     })
     .await
     .expect("the loss is seen");
+    assert_eq!(
+        ts.app.reuse_where(Reuse::WhileCurrent),
+        Reuse::Never,
+        "a server that lost its lock answers nothing from what it read before"
+    );
     let refused = ts
         .app
         .housekeeping()
