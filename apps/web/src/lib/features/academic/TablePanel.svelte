@@ -104,6 +104,10 @@
           </Button>
         {/each}
       </div>
+    {:else if numbers?.kind === 'too-large'}
+      <p role="alert" class="text-sm text-destructive" data-testid="academic-reg-too-large">
+        {m.academic_reg_too_large()}
+      </p>
     {:else if studio.kind === 'regression'}
       <p class="text-sm text-muted-foreground">{m.academic_reg_none()}</p>
     {/if}
