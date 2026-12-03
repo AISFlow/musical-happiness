@@ -64,6 +64,16 @@
     }
   }
 
+  /** Adds the references pasted; once they are in, the files chosen before them have no say. */
+  function addPasted(): void {
+    if (studio.loadReferences(pasted) === 0) return;
+    pasted = '';
+    // A file still being read would otherwise add its references over these (or a refusal of it
+    // come after them), and a refusal of an earlier one would stand over references that did load.
+    reading += 1;
+    fileProblem = '';
+  }
+
   const SAID: Record<Inserted, () => string> = {
     inserted: m.academic_inserted,
     'too-large': m.academic_too_large_to_insert,
@@ -102,9 +112,7 @@
       variant="secondary"
       class="justify-self-start roomy:min-h-touch"
       disabled={pasted.trim() === ''}
-      onclick={() => {
-        if (studio.loadReferences(pasted) > 0) pasted = '';
-      }}
+      onclick={addPasted}
     >
       {m.academic_cite_load()}
     </Button>

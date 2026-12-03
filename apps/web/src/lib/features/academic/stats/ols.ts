@@ -81,8 +81,12 @@ export interface OlsFit {
   fixedEffects: string[];
 }
 
-/** Why a model was not fitted: no regressors, no degree of freedom left, or fixed effects that did not converge. */
-export type OlsProblem = 'no-regressors' | 'too-few-observations' | 'not-converged';
+/**
+ * Why a model was not fitted: no regressors; no degree of freedom left; every
+ * regressor spanned, by zeros or by the fixed effects that absorb it, while
+ * degrees remain (`collinear`); or fixed effects that did not converge.
+ */
+export type OlsProblem = 'no-regressors' | 'too-few-observations' | 'collinear' | 'not-converged';
 
 export type OlsResult = OlsFit | { ok: false; problem: OlsProblem; n: number };
 
@@ -278,9 +282,9 @@ export function ols(spec: OlsSpec): OlsResult {
   const factored = factor(built.columns, built.scales);
   const k = factored.kept.length + built.absorbed;
   const dfResidual = n - k;
-  if (dfResidual <= 0 || factored.kept.length === 0) {
-    return { ok: false, problem: 'too-few-observations', n };
-  }
+  if (dfResidual <= 0) return { ok: false, problem: 'too-few-observations', n };
+  // Nothing of any regressor is left of the effects (or of the zeros it is): not for want of rows.
+  if (factored.kept.length === 0) return { ok: false, problem: 'collinear', n };
   const { coordinates, residuals } = projected(factored.q, built.y);
   const inverse = invertUpper(factored.r);
   // b = R⁻¹ Qᵀy.

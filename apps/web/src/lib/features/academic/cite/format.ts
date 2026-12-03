@@ -30,7 +30,7 @@ import {
   type Person,
   type Reference,
 } from './reference.ts';
-import { referenceSegments, type CitationStyle, type Segment } from './styles.ts';
+import { referenceSegments, UNDATED, type CitationStyle, type Segment } from './styles.ts';
 
 export type { CitationStyle, Segment };
 
@@ -66,7 +66,11 @@ export function yearLetters(index: number): string {
   return letters;
 }
 
-/** The year each reference is printed with: letters added where one author list has two works of a year. */
+/**
+ * The year each reference is printed with: letters added where one author
+ * list has two works of a year, and where it has two with none (`n.d.-a`,
+ * `n.d.-b`). The citations in the text and the reference list both read it.
+ */
 export function yearLabels(references: readonly Reference[]): Map<string, string> {
   const groups = new Map<string, Reference[]>();
   for (const reference of sortReferences(references)) {
@@ -76,8 +80,11 @@ export function yearLabels(references: readonly Reference[]): Map<string, string
   const labels = new Map<string, string>();
   for (const group of groups.values()) {
     group.forEach((reference, index) => {
-      const suffix = group.length > 1 && reference.year ? yearLetters(index) : '';
-      labels.set(reference.key, `${reference.year}${suffix}`);
+      const when = reference.year || UNDATED;
+      const letters = group.length > 1 ? yearLetters(index) : '';
+      // 2025a, but n.d.-a: a hyphen keeps the letter from running into the abbreviation's stop.
+      const joined = reference.year ? `${when}${letters}` : `${when}-${letters}`;
+      labels.set(reference.key, letters ? joined : when);
     });
   }
   return labels;
@@ -104,7 +111,7 @@ export function inlineCitation(
   labels: Map<string, string>,
 ): string {
   if (references.length === 0) return '';
-  const year = (reference: Reference) => labels.get(reference.key) || reference.year || 'n.d.';
+  const year = (reference: Reference) => labels.get(reference.key) || reference.year || UNDATED;
   if (style === 'apa') {
     return `(${references.map((each) => `${citedAuthors(each, style)}, ${year(each)}`).join('; ')})`;
   }

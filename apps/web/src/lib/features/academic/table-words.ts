@@ -23,11 +23,37 @@ import {
   type Described,
 } from './table/summary-tables.ts';
 
+/**
+ * The most work the studio takes on to fit its models on the page, in the
+ * units of `regressionWork`. A fit of 100,000 rows and 25 variables is some
+ * 70 million of them and takes about a second; the limit is about three, so
+ * a normal study (a few models of a few thousand rows) is far inside it, and
+ * 100,000 rows with 99 variables in 8 models (some 8 billion, a minute or
+ * more with the tab held) is refused instead of fitted.
+ */
+export const REGRESSION_WORK_LIMIT = 300_000_000;
+
+/**
+ * The work of fitting `models` on `rows` rows: for each, the rows times the
+ * square of its width (its variables, its fixed effects and the constant),
+ * since the QR of its columns, and the errors from it, take that. At most the
+ * rows the dataset has: the rows a model leaves out for a missing value are
+ * not known before it is fitted.
+ */
+export function regressionWork(rows: number, models: readonly ModelSpec[]): number {
+  return models.reduce((total, model) => {
+    const width = model.regressors.length + model.fixedEffects.length + 1;
+    return total + rows * width * width;
+  }, 0);
+}
+
 /** The numbers of the studio's table, by its kind. */
 export type StudioNumbers =
   | { kind: 'descriptive'; described: Described[] }
   | { kind: 'correlation'; correlated: Correlated }
-  | { kind: 'regression'; models: ModelSpec[]; fits: OlsResult[] };
+  | { kind: 'regression'; models: ModelSpec[]; fits: OlsResult[] }
+  /** Models past `REGRESSION_WORK_LIMIT`: nothing was fitted. */
+  | { kind: 'too-large' };
 
 /** The numbers of the table the studio would build now; undefined while there is nothing to build it from. */
 export function studioNumbers(state: StudioState): StudioNumbers | undefined {
@@ -36,6 +62,7 @@ export function studioNumbers(state: StudioState): StudioNumbers | undefined {
   if (state.kind === 'regression') {
     const models = state.models.filter((model) => model.regressors.length > 0);
     if (models.length === 0) return undefined;
+    if (regressionWork(dataset.rows, models) > REGRESSION_WORK_LIMIT) return { kind: 'too-large' };
     const options = { vce: state.vce, intercept: state.intercept };
     return {
       kind: 'regression',
@@ -145,7 +172,7 @@ export function studioTable(
   state: StudioState,
   numbers: StudioNumbers | undefined,
 ): StudioTable | undefined {
-  if (!numbers) return undefined;
+  if (!numbers || numbers.kind === 'too-large') return undefined;
   if (numbers.kind === 'regression') return regression(state, numbers.models, numbers.fits);
   const table =
     numbers.kind === 'descriptive'

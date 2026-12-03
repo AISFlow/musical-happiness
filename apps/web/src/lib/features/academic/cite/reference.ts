@@ -181,19 +181,23 @@ export function fullName(person: Person): string {
   return `${person.given} ${person.family}${suffixOf(person)}`;
 }
 
-/** The initials of the given names: "Chul-Soo Ji" → "C.-S. J.". */
+/** Initials written close together ("J.P."): each its own, as "J. P.". */
+const COMPACT = /^(?:\p{L}\.){2,}$/u;
+
+/** The initial of one part of a given name: "Chul" → "C.", "J." as it is, "J.P." → "J. P.". */
+function initialOf(part: string): string {
+  if (COMPACT.test(part)) {
+    return Array.from(part.matchAll(/\p{L}/gu), ([letter]) => `${letter.toUpperCase()}.`).join(' ');
+  }
+  return part.endsWith('.') && part.length <= 3 ? part : `${part.charAt(0).toUpperCase()}.`;
+}
+
+/** The initials of the given names: "Chul-Soo Ji" → "C.-S. J.", "J.P." → "J. P.". */
 export function initials(given: string): string {
   return given
     .split(/\s+/)
     .filter(Boolean)
-    .map((word) =>
-      word
-        .split('-')
-        .map((part) =>
-          part.endsWith('.') && part.length <= 3 ? part : `${part.charAt(0).toUpperCase()}.`,
-        )
-        .join('-'),
-    )
+    .map((word) => word.split('-').map(initialOf).join('-'))
     .join(' ');
 }
 
@@ -222,7 +226,7 @@ function fingerprint(text: string): string {
  */
 export function madeKey(reference: Reference): string {
   const lead = (reference.authors[0]?.family ?? 'ref').replace(/\s+/g, '');
-  const what = [
+  const insensitive = [
     reference.authors.map(fullName).join(';'),
     reference.year,
     reference.title,
@@ -231,9 +235,21 @@ export function madeKey(reference: Reference): string {
     reference.issue,
     reference.pages,
     reference.doi.trim(),
-    reference.url.trim(),
-  ].join('\u0000');
-  return `${lead}${reference.year}-${fingerprint(what.normalize('NFC').toLowerCase())}`;
+  ].map((text) => text.normalize('NFC').toLowerCase());
+  const what = [...insensitive, addressKey(reference.url)].join('\u0000');
+  return `${lead}${reference.year}-${fingerprint(what)}`;
+}
+
+/**
+ * An address as it is told from another: its scheme and its host in lower
+ * case (those are the same in any case), its path, query and fragment as
+ * written (`/Report` and `/report` are two pages). Text that is no address
+ * is kept as written.
+ */
+function addressKey(url: string): string {
+  const text = url.trim().normalize('NFC');
+  const parts = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)(.*)$/i.exec(text);
+  return parts ? `${(parts[1] ?? '').toLowerCase()}${parts[2] ?? ''}` : text;
 }
 
 /** A DOI as an address. */
