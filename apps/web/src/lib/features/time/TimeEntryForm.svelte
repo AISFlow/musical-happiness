@@ -291,7 +291,7 @@
 </script>
 
 <form class="flex flex-col gap-4" onsubmit={(event) => void submit(event)} novalidate>
-  <fieldset class="flex flex-col gap-2">
+  <fieldset class="flex min-w-0 flex-col gap-2">
     <legend class="text-sm font-medium">{m.time_field_kind()}</legend>
     <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {#each TIME_ENTRY_KINDS as candidate (candidate)}
@@ -325,7 +325,7 @@
         bind:value={durationText}
         placeholder={m.time_field_duration_placeholder()}
         data-testid="time-form-duration"
-        class="text-base fine:md:text-sm roomy:h-touch"
+        class="text-base fine:md:text-sm roomy:min-h-touch"
         oninput={onDurationInput}
       />
       <div
@@ -362,8 +362,8 @@
     </div>
   {/if}
 
-  <div class="grid gap-3 sm:grid-cols-2">
-    <div class="flex flex-col gap-1.5">
+  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <div class="flex min-w-0 flex-col gap-1.5">
       <Label for="{uid}-start">{m.time_field_started_at()}</Label>
       <Input
         id="{uid}-start"
@@ -371,10 +371,10 @@
         bind:value={() => startedInput, editStart}
         required
         data-testid="time-form-started-at"
-        class="text-base fine:md:text-sm roomy:h-touch"
+        class="text-base fine:md:text-sm roomy:min-h-touch"
       />
     </div>
-    <div class="flex flex-col gap-1.5">
+    <div class="flex min-w-0 flex-col gap-1.5">
       <Label for="{uid}-end">{m.time_field_ended_at()}</Label>
       <Input
         id="{uid}-end"
@@ -382,7 +382,7 @@
         bind:value={() => endedInput, editEnd}
         required={!isRunningEdit}
         data-testid="time-form-ended-at"
-        class="text-base fine:md:text-sm roomy:h-touch"
+        class="text-base fine:md:text-sm roomy:min-h-touch"
       />
     </div>
   </div>
@@ -417,7 +417,7 @@
     {errorText}
   </p>
 
-  <div class="flex justify-end gap-2 pt-1">
+  <div class="flex flex-wrap justify-end gap-2 pt-1">
     <Button
       type="button"
       variant="outline"

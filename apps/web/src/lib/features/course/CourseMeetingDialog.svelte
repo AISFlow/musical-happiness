@@ -65,6 +65,8 @@
   let presenterId = $state('');
   let hostId = $state('');
   let selectedUnitIds = $state.raw<string[]>([]);
+  /** The checked units, looked up once per unit of the list instead of searched. */
+  const selectedUnits = $derived(new Set(selectedUnitIds));
   let notes = $state('');
   let errors = $state.raw<MeetingFormErrors>({});
   let snapshotKey = '';
@@ -270,7 +272,7 @@
         </div>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div class="flex flex-col gap-1">
+          <div class="flex min-w-0 flex-col gap-1">
             <Label for="{uid}-date">{m.course_meetings_field_date()}</Label>
             <Input
               id="{uid}-date"
@@ -282,7 +284,7 @@
               class="roomy:min-h-touch"
             />
           </div>
-          <div class="flex flex-col gap-1">
+          <div class="flex min-w-0 flex-col gap-1">
             <Label for="{uid}-time">{m.course_meetings_field_time()}</Label>
             <Input
               id="{uid}-time"
@@ -316,14 +318,14 @@
         </div>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div class="flex flex-col gap-1">
+          <div class="flex min-w-0 flex-col gap-1">
             <Label for="{uid}-presenter">{m.course_meetings_field_presenter()}</Label>
             <select
               id="{uid}-presenter"
               bind:value={presenterId}
               disabled={busy}
               data-testid="meeting-presenter-select"
-              class="h-9 rounded-md border border-input-border bg-background px-2.5 text-base text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
+              class="h-9 w-full max-w-full min-w-0 rounded-lg border border-input-border bg-transparent pr-8 pl-2.5 text-base text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
             >
               <option value="">{m.course_meetings_field_none()}</option>
               {#if preservedPresenter}
@@ -336,14 +338,14 @@
               {/each}
             </select>
           </div>
-          <div class="flex flex-col gap-1">
+          <div class="flex min-w-0 flex-col gap-1">
             <Label for="{uid}-host">{m.course_meetings_field_host()}</Label>
             <select
               id="{uid}-host"
               bind:value={hostId}
               disabled={busy}
               data-testid="meeting-host-select"
-              class="h-9 rounded-md border border-input-border bg-background px-2.5 text-base text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none fine:md:text-sm roomy:min-h-touch"
+              class="h-9 w-full max-w-full min-w-0 rounded-lg border border-input-border bg-transparent pr-8 pl-2.5 text-base text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
             >
               <option value="">{m.course_meetings_field_none()}</option>
               {#if preservedHost}
@@ -359,14 +361,14 @@
           <p class="-mt-2 text-xs text-destructive" role="alert">{errors.member}</p>
         {/if}
 
-        <fieldset class="flex flex-col gap-1.5">
+        <fieldset class="flex min-w-0 flex-col gap-1.5">
           <legend class="text-sm font-medium">{m.course_meetings_field_units()}</legend>
           {#if liveUnits.length === 0}
             <p class="text-xs text-muted-foreground">{m.course_meetings_field_units_empty()}</p>
           {:else}
             <div class="flex max-h-36 flex-col gap-1 overflow-y-auto rounded-md border p-2">
               {#each liveUnits as unit (unit.id)}
-                {@const checked = selectedUnitIds.includes(unit.id)}
+                {@const checked = selectedUnits.has(unit.id)}
                 <label
                   class="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-sm hover:bg-muted"
                 >
