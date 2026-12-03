@@ -37,11 +37,15 @@ impl App {
     /// Parses a bounded `.xlsx` workbook and atomically creates a `ContainerKind::Trip`
     /// container populated across all 4 tabs inside `workspace_id`.
     ///
+    /// The import takes one of the user's import places ([`Self::start_import`]), as an
+    /// archive's does, and holds it until the parse has ended and the trip is stored, even
+    /// when the request goes away meanwhile.
+    ///
     /// # Errors
     ///
-    /// Returns 413 if `bytes` exceeds [`MAX_XLSX_UPLOAD_BYTES`], 422 if the `.xlsx` file is
-    /// corrupt, empty, missing a workbook, or exceeds ZIP-bomb decompression bounds, or store
-    /// errors.
+    /// Returns 413 if `bytes` exceeds [`MAX_XLSX_UPLOAD_BYTES`], 429 if the user or the
+    /// server has as many imports running as it may, 422 if the `.xlsx` file is corrupt,
+    /// empty, missing a workbook, or exceeds ZIP-bomb decompression bounds, or store errors.
     pub async fn import_trip_xlsx(
         &self,
         workspace_id: &str,
@@ -54,16 +58,23 @@ impl App {
                 u64::try_from(MAX_XLSX_UPLOAD_BYTES).unwrap_or(u64::MAX),
             ));
         }
+        let slot = self.start_import(user_id)?;
         let external_geo = if self.store().is_own_space().await? {
             ExternalGeoDefault::Blocked
         } else {
             ExternalGeoDefault::Allowed
         };
-        let parsed = tokio::task::spawn_blocking(move || {
-            parse_xlsx_to_bundle(&bytes, &fallback_title, external_geo)
+        // The parse holds the place: a request dropped meanwhile does not free it while
+        // the parse still holds the workbook's memory.
+        let (parsed, _slot) = tokio::task::spawn_blocking(move || {
+            (
+                parse_xlsx_to_bundle(&bytes, &fallback_title, external_geo),
+                slot,
+            )
         })
         .await
-        .map_err(|err| AppError::internal(format_args!("xlsx parser task panicked: {err}")))??;
+        .map_err(|err| AppError::internal(format_args!("xlsx parser task panicked: {err}")))?;
+        let parsed = parsed?;
 
         let (container, counts) = self
             .store()

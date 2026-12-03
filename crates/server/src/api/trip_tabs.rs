@@ -195,6 +195,10 @@ async fn handle_create_trip_expense(
 }
 
 /// Update a trip expense
+///
+/// The shares are checked against the amount and the split mode when the patch names
+/// `amountMinor`, `splitMode` or `splits` (400 if they do not fit); a patch of the other
+/// fields leaves them as they are, so an expense whose sharer was deleted stays editable.
 #[utoipa::path(
     patch,
     path = "/w/{workspaceId}/trips/{tripId}/expenses/{expenseId}",

@@ -13134,7 +13134,7 @@
             "type": "integer"
           },
           "unmappedCurrencies": {
-            "description": "Distinct currency codes present in expenses with no configured exchange rate.",
+            "description": "Distinct currency codes of the expenses left out of every home-currency total: no\nusable exchange rate, or an amount that converts to more than 10^15 minor units.",
             "items": {
               "type": "string"
             },
@@ -33889,7 +33889,7 @@
     },
     "/api/v1/w/{workspaceId}/trips/import-xlsx": {
       "post": {
-        "description": "Parses a bounded `.xlsx` workbook (at most 32 MiB compressed and 32 MiB decompressed)\nacross itinerary, wishlist, bookings, travelers, expenses, tasks, packing, and contacts\nsheets, extracting coordinates from `=HYPERLINK(...)` and Google Maps links offline.\nMalformed files or ZIP bombs return 422. Guests are refused (403).",
+        "description": "Parses a bounded `.xlsx` workbook (at most 32 MiB compressed and 32 MiB decompressed)\nacross itinerary, wishlist, bookings, travelers, expenses, tasks, packing, and contacts\nsheets, extracting coordinates from `=HYPERLINK(...)` and Google Maps links offline.\nMalformed files or ZIP bombs return 422. Guests are refused (403).\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
         "operationId": "importTripXlsx",
         "parameters": [
           {
@@ -34700,6 +34700,7 @@
         ]
       },
       "patch": {
+        "description": "The shares are checked against the amount and the split mode when the patch names\n`amountMinor`, `splitMode` or `splits` (400 if they do not fit); a patch of the other\nfields leaves them as they are, so an expense whose sharer was deleted stays editable.",
         "operationId": "patchTripExpense",
         "parameters": [
           {

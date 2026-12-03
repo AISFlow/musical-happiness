@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::trip::{
-    TripExpense, TripExpenseCategory, TripExpenseSplitMode, TripSettings, TripTraveler,
+    TRIP_MAX_AMOUNT_MINOR, TripExpense, TripExpenseCategory, TripExpenseSplitMode, TripSettings,
+    TripTraveler,
 };
 
 /// Spending totals for one original currency.
@@ -97,7 +98,8 @@ pub struct TripSettlementSummary {
     pub traveler_balances: Vec<TripTravelerBalance>,
     /// Minimized directed settlement transfers (`<= travelers.len() - 1`).
     pub transfers: Vec<TripSettlementTransfer>,
-    /// Distinct currency codes present in expenses with no configured exchange rate.
+    /// Distinct currency codes of the expenses left out of every home-currency total: no
+    /// usable exchange rate, or an amount that converts to more than 10^15 minor units.
     pub unmapped_currencies: Vec<String>,
     /// Total of the expenses no traveler balance carries (`homeCurrency` minor units): no
     /// payer, or the payer or every sharer has been deleted from the trip.
@@ -118,6 +120,10 @@ pub fn currency_minor_exponent(code: &str) -> u32 {
 
 /// Converts `amount_minor` in `currency` to integer minor units of `home_currency`
 /// using `exchange_rates` (`1 major unit of currency = rate major units of home_currency`).
+///
+/// `None` when the currency has no usable rate, or when the converted amount is above
+/// [`TRIP_MAX_AMOUNT_MINOR`]: the settlement then reports the expense's currency as
+/// unmapped, so a trip's sums stay inside `i64` whatever its rates.
 #[must_use]
 pub fn convert_to_home_minor(
     amount_minor: i64,
@@ -152,13 +158,15 @@ fn i64_to_f64(value: i64) -> f64 {
     value as f64
 }
 
+/// `value` rounded to an amount in minor units, or `None` when it is not finite or its
+/// magnitude is above [`TRIP_MAX_AMOUNT_MINOR`], the most an expense may hold.
 #[expect(
     clippy::as_conversions,
     clippy::cast_possible_truncation,
-    reason = "result is finite and bounded within safe i64 range before rounding"
+    reason = "result is finite and within TRIP_MAX_AMOUNT_MINOR, far inside i64, before rounding"
 )]
 fn f64_to_rounded_i64(value: f64) -> Option<i64> {
-    if !value.is_finite() || value.abs() > 9.0e15 {
+    if !value.is_finite() || value.abs() > i64_to_f64(TRIP_MAX_AMOUNT_MINOR) {
         return None;
     }
     Some(value.round() as i64)
@@ -306,8 +314,15 @@ impl Totals {
         ordered_travelers: &[&TripTraveler],
     ) -> TripSettlementSummary {
         let totals_by_day = build_day_totals(self.by_day, ordered_travelers);
-        let traveler_balances = build_traveler_balances(ordered_travelers, &self.paid, &self.owed);
-        let transfers = minimize_transfers(&traveler_balances);
+        let nets: Vec<i128> = self
+            .paid
+            .iter()
+            .zip(&self.owed)
+            .map(|(paid, owed)| paid - owed)
+            .collect();
+        let traveler_balances =
+            build_traveler_balances(ordered_travelers, &self.paid, &self.owed, &nets);
+        let transfers = minimize_transfers(&traveler_balances, &nets);
         TripSettlementSummary {
             home_currency: settings.home_currency.to_ascii_uppercase(),
             total_home_minor: clamp_i64(self.total_home),
@@ -347,6 +362,7 @@ fn build_traveler_balances(
     ordered_travelers: &[&TripTraveler],
     paid: &[i128],
     owed: &[i128],
+    nets: &[i128],
 ) -> Vec<TripTravelerBalance> {
     ordered_travelers
         .iter()
@@ -356,7 +372,7 @@ fn build_traveler_balances(
             traveler_name: t.name.clone(),
             paid_home_minor: clamp_i64(paid[idx]),
             owed_home_minor: clamp_i64(owed[idx]),
-            net_home_minor: clamp_i64(paid[idx] - owed[idx]),
+            net_home_minor: clamp_i64(nets[idx]),
         })
         .collect()
 }
@@ -470,18 +486,25 @@ fn exact_shares(
         .collect()
 }
 
-fn minimize_transfers(balances: &[TripTravelerBalance]) -> Vec<TripSettlementTransfer> {
-    let mut debtors: Vec<(usize, i64)> = balances
+/// The fewest transfers that settle `nets` (by rank, as `balances`), largest debtor to
+/// largest creditor first. The nets are the unclamped `i128` ones and the amounts are held
+/// as magnitudes (`u128`), so no input negates or overflows; an amount is clamped into
+/// `i64` only where it is written out.
+fn minimize_transfers(
+    balances: &[TripTravelerBalance],
+    nets: &[i128],
+) -> Vec<TripSettlementTransfer> {
+    let mut debtors: Vec<(usize, u128)> = nets
         .iter()
         .enumerate()
-        .filter(|(_, b)| b.net_home_minor < 0)
-        .map(|(idx, b)| (idx, -b.net_home_minor))
+        .filter(|(_, net)| **net < 0)
+        .map(|(idx, net)| (idx, net.unsigned_abs()))
         .collect();
-    let mut creditors: Vec<(usize, i64)> = balances
+    let mut creditors: Vec<(usize, u128)> = nets
         .iter()
         .enumerate()
-        .filter(|(_, b)| b.net_home_minor > 0)
-        .map(|(idx, b)| (idx, b.net_home_minor))
+        .filter(|(_, net)| **net > 0)
+        .map(|(idx, net)| (idx, net.unsigned_abs()))
         .collect();
 
     let mut transfers = Vec::new();
@@ -491,7 +514,7 @@ fn minimize_transfers(balances: &[TripTravelerBalance]) -> Vec<TripSettlementTra
         let (d_idx, d_amt) = debtors[0];
         let (c_idx, c_amt) = creditors[0];
         let pay = d_amt.min(c_amt);
-        if pay <= 0 {
+        if pay == 0 {
             break;
         }
         transfers.push(TripSettlementTransfer {
@@ -499,7 +522,7 @@ fn minimize_transfers(balances: &[TripTravelerBalance]) -> Vec<TripSettlementTra
             from_traveler_name: balances[d_idx].traveler_name.clone(),
             to_traveler_id: balances[c_idx].traveler_id.clone(),
             to_traveler_name: balances[c_idx].traveler_name.clone(),
-            amount_home_minor: pay,
+            amount_home_minor: i64::try_from(pay).unwrap_or(i64::MAX),
         });
         if d_amt == pay {
             debtors.remove(0);

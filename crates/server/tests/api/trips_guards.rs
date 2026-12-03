@@ -7,8 +7,8 @@ use std::io::{Cursor, Write as _};
 
 use futures_util::future::join_all;
 use fvoci_model::{
-    Container, IssuedApiToken, TripComputeRouteResponse, TripImportResult, TripRouteSource,
-    TripSnapshot, TripStop, TripTraveler, WorkspaceToday,
+    Container, IssuedApiToken, TripComputeRouteResponse, TripExpense, TripImportResult,
+    TripRouteSource, TripSnapshot, TripStop, TripTraveler, WorkspaceToday,
 };
 use fvoci_store::testing::time_sql;
 use reqwest::StatusCode;
@@ -397,6 +397,80 @@ async fn trips_refuse_what_their_inputs_do_not_take() {
         .ok_json();
     assert_eq!(cleared.arrive_time, None, "null clears");
     assert_eq!(cleared.tips_note, "kept", "omitted is kept");
+    ts.teardown().await;
+}
+
+/// An expense whose sharer was deleted keeps the shares of who is left: a patch of its
+/// title or notes is taken as it is, and only a patch of the amount, the mode or the
+/// splits is checked against them.
+#[tokio::test]
+async fn trips_an_expense_whose_sharer_was_deleted_stays_editable() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let trip = create_trip(&ts.client, ROOT_WS, "Split Trip").await;
+    let base = format!("{ROOT_WS}/trips/{}", trip.id);
+    let mut travelers = Vec::new();
+    for name in ["Ana", "Ben"] {
+        let traveler: TripTraveler = ts
+            .client
+            .post(&format!("{base}/travelers"), &json!({ "name": name }))
+            .await
+            .created_json();
+        travelers.push(traveler.id);
+    }
+    let (ana, ben) = (&travelers[0], &travelers[1]);
+    let expense: TripExpense = ts
+        .client
+        .post(
+            &format!("{base}/expenses"),
+            &json!({
+                "expenseDate": "2026-08-01", "title": "Dinner", "amountMinor": 1_000,
+                "currency": "USD", "paidByTravelerId": ana, "splitMode": "exact_amounts",
+                "splits": [
+                    { "travelerId": ana, "shareMinor": 600 },
+                    { "travelerId": ben, "shareMinor": 400 },
+                ],
+            }),
+        )
+        .await
+        .created_json();
+    let expense_at = format!("{base}/expenses/{}", expense.id);
+    ts.client
+        .delete(&format!("{base}/travelers/{ben}"))
+        .await
+        .check_no_content();
+
+    let renamed: TripExpense = ts
+        .client
+        .patch(
+            &expense_at,
+            &json!({ "title": "Late dinner", "notes": "kept" }),
+        )
+        .await
+        .ok_json();
+    assert_eq!(renamed.title, "Late dinner", "the title is taken");
+    let shares: Vec<(&str, i64)> = renamed
+        .splits
+        .iter()
+        .map(|s| (s.traveler_id.as_str(), s.share_minor))
+        .collect();
+    assert_eq!(shares, [(ana.as_str(), 600)], "the shares of who is left");
+
+    check_refused(
+        "an amount the shares do not make",
+        &ts.client
+            .patch(&expense_at, &json!({ "amountMinor": 900 }))
+            .await,
+        None,
+    );
+    let mended: TripExpense = ts
+        .client
+        .patch(
+            &expense_at,
+            &json!({ "splits": [{ "travelerId": ana, "shareMinor": 1_000 }] }),
+        )
+        .await
+        .ok_json();
+    assert_eq!(mended.splits.len(), 1, "new shares are taken");
     ts.teardown().await;
 }
 

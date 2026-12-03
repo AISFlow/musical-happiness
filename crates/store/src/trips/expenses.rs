@@ -222,7 +222,9 @@ fn splits_to_input(splits: &[TripExpenseSplit]) -> Vec<TripExpenseSplitInput> {
 }
 
 impl Store {
-    /// Lists all expenses of a `Trip` with splits attached, ordered by `(expense_date, created_at, id)`.
+    /// Lists all expenses of a `Trip` with splits attached, ordered by
+    /// `(expense_date, created_at, id)`, read in one snapshot: each expense with the splits
+    /// it has at that moment.
     ///
     /// # Errors
     ///
@@ -231,7 +233,8 @@ impl Store {
         &self,
         container_id: &str,
     ) -> Result<Vec<TripExpense>, StoreError> {
-        self.with_conn(async |scope| {
+        self.read_snapshot(async |snapshot| {
+            let scope = snapshot.scope();
             require_trip_container(scope, container_id).await?;
             read_expenses(scope, container_id).await
         })
@@ -301,7 +304,9 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the trip or expense is missing, or
-    /// [`StoreError::Refused`] if the resulting split configuration is invalid.
+    /// [`StoreError::Refused`] if the patch names `amount_minor`, `split_mode` or `splits`
+    /// and the resulting split configuration is invalid, or names a payer or a sharer who
+    /// is not a traveler of the trip.
     pub async fn patch_trip_expense(
         &self,
         container_id: &str,
@@ -339,15 +344,22 @@ impl Store {
 
             apply_expense_patch(&mut current, patch);
 
-            let mut refused = Refusals::new();
-            let inputs = splits_to_input(&current.splits);
-            validate_expense_splits(
-                &mut refused,
-                current.split_mode,
-                current.amount_minor,
-                &inputs,
-            );
-            refused.into_result()?;
+            // The shares are checked when the patch changes what they divide: a title or a
+            // note is still editable once a traveler the splits named has been deleted.
+            let splits_changed = patch.amount_minor.is_some()
+                || patch.split_mode.is_some()
+                || patch.splits.is_some();
+            if splits_changed {
+                let mut refused = Refusals::new();
+                let inputs = splits_to_input(&current.splits);
+                validate_expense_splits(
+                    &mut refused,
+                    current.split_mode,
+                    current.amount_minor,
+                    &inputs,
+                );
+                refused.into_result()?;
+            }
             verify_expense_travelers(
                 scope,
                 container_id,

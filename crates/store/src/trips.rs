@@ -367,19 +367,12 @@ pub(crate) async fn restore_from_trash(
     import::write_raw_data(scope, container_id, data).await
 }
 
-/// Copies all trip tables from `source_id` into `target_id` with newly minted record IDs.
-pub(crate) async fn copy_trip_rows(
-    scope: &mut Scope<'_>,
-    source_id: &str,
-    target_id: &str,
-) -> Result<(), StoreError> {
-    let raw = read_raw_data(scope, source_id).await?;
-    import::clone_raw_data(scope, target_id, &raw).await
-}
-
 impl Store {
     /// Copies a `Trip` container and all of its 4-tab data into `to_workspace` (or the
     /// same workspace when `None`), returning the new container and its admin membership.
+    ///
+    /// The source is read in one snapshot first, so the copy is of one moment of it, an
+    /// expense with the splits it had then; the copy is then written in a transaction.
     ///
     /// # Errors
     ///
@@ -392,11 +385,18 @@ impl Store {
         to_workspace: Option<&str>,
         title: String,
     ) -> Result<(fvoci_model::Container, Vec<fvoci_model::ContainerMember>), StoreError> {
+        let (source, raw) = self
+            .read_snapshot(async |snapshot| {
+                let scope = snapshot.scope();
+                let source = crate::containers::get_container(scope, trip_id).await?;
+                if source.kind != ContainerKind::Trip {
+                    return Err(StoreError::not_found("trip"));
+                }
+                let raw = read_raw_data(scope, trip_id).await?;
+                Ok((source, raw))
+            })
+            .await?;
         self.transaction(async |scope| {
-            let source = crate::containers::get_container(scope, trip_id).await?;
-            if source.kind != ContainerKind::Trip {
-                return Err(StoreError::not_found("trip"));
-            }
             let workspace_id = to_workspace.unwrap_or(&source.workspace_id);
             let now = scope.now_millis();
             let new_container_id = new_id();
@@ -408,8 +408,8 @@ impl Store {
                 created_by: user_id.to_owned(),
                 modified_by: user_id.to_owned(),
                 title,
-                description: source.description,
-                icon: source.icon,
+                description: source.description.clone(),
+                icon: source.icon.clone(),
                 show_description: source.show_description,
                 created_at: now,
                 updated_at: now,
@@ -423,7 +423,7 @@ impl Store {
                 fvoci_model::ContainerRole::Admin,
             );
             crate::containers::save_member(scope, &admin).await?;
-            copy_trip_rows(scope, trip_id, &new_container_id).await?;
+            import::clone_raw_data(scope, &new_container_id, &raw).await?;
             Ok((copy, vec![admin]))
         })
         .await
@@ -466,14 +466,16 @@ impl Store {
         .await
     }
 
-    /// Reads all persisted data for a `Trip` container in one consistent transaction.
+    /// Reads all persisted data for a `Trip` container in one consistent snapshot: every
+    /// expense with the splits it has at that moment.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if `container_id` is missing or not a `Trip`, or
     /// [`StoreError::Database`] on failure.
     pub async fn get_trip_raw_data(&self, container_id: &str) -> Result<TripRawData, StoreError> {
-        self.with_conn(async |scope| {
+        self.read_snapshot(async |snapshot| {
+            let scope = snapshot.scope();
             require_trip_container(scope, container_id).await?;
             read_raw_data(scope, container_id).await
         })

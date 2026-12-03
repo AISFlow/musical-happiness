@@ -7331,6 +7331,10 @@ export interface paths {
          *     across itinerary, wishlist, bookings, travelers, expenses, tasks, packing, and contacts
          *     sheets, extracting coordinates from `=HYPERLINK(...)` and Google Maps links offline.
          *     Malformed files or ZIP bombs return 422. Guests are refused (403).
+         *
+         *     It is an import as `importArchive` is: a user runs one import at a time, and the
+         *     server as many as its setting `max_concurrent_imports` (2 unless set). Over either it
+         *     is 429 with the reason `import_running` or `server_imports_busy`.
          */
         post: operations["importTripXlsx"];
         delete?: never;
@@ -7499,7 +7503,12 @@ export interface paths {
         delete: operations["deleteTripExpense"];
         options?: never;
         head?: never;
-        /** Update a trip expense */
+        /**
+         * Update a trip expense
+         * @description The shares are checked against the amount and the split mode when the patch names
+         *     `amountMinor`, `splitMode` or `splits` (400 if they do not fit); a patch of the other
+         *     fields leaves them as they are, so an expense whose sharer was deleted stays editable.
+         */
         patch: operations["patchTripExpense"];
         trace?: never;
     };
@@ -14897,7 +14906,10 @@ export interface components {
              *     payer, or the payer or every sharer has been deleted from the trip.
              */
             unassignedHomeMinor: number;
-            /** @description Distinct currency codes present in expenses with no configured exchange rate. */
+            /**
+             * @description Distinct currency codes of the expenses left out of every home-currency total: no
+             *     usable exchange rate, or an amount that converts to more than 10^15 minor units.
+             */
             unmappedCurrencies: string[];
         };
         /** @description One directed transfer in the minimized settlement plan. */

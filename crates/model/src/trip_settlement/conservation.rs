@@ -237,3 +237,130 @@ fn an_expense_of_a_deleted_payer_or_sharers_is_unassigned_not_lost() {
         "named in order"
     );
 }
+
+/// Two travelers, `a` and `b`, in that order.
+fn a_and_b() -> Vec<TripTraveler> {
+    ["a", "b"]
+        .into_iter()
+        .zip(0..)
+        .map(|(id, sort_order)| TripTraveler {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            sort_order,
+            ..TripTraveler::default()
+        })
+        .collect()
+}
+
+/// `count` expenses of `amount_minor` in `currency`, each paid by `a` and owed by `b` alone.
+fn paid_by_a_for_b(count: usize, amount_minor: i64, currency: &str) -> Vec<TripExpense> {
+    (0..count)
+        .map(|i| TripExpense {
+            id: format!("e{i}"),
+            expense_date: DAYS[0].to_owned(),
+            paid_by_traveler_id: Some("a".to_owned()),
+            amount_minor,
+            currency: currency.to_owned(),
+            split_mode: TripExpenseSplitMode::EqualSelected,
+            splits: vec![TripExpenseSplit {
+                traveler_id: "b".to_owned(),
+                share_minor: 0,
+                weight: 1,
+            }],
+            ..TripExpense::default()
+        })
+        .collect()
+}
+
+/// Settings in US dollars with one rate for the euro.
+fn usd_with_eur_at(rate: f64) -> TripSettings {
+    TripSettings {
+        home_currency: "USD".to_owned(),
+        exchange_rates: BTreeMap::from([("EUR".to_owned(), rate)]),
+        ..TripSettings::default()
+    }
+}
+
+fn sum_of_nets(summary: &super::TripSettlementSummary) -> i128 {
+    summary
+        .traveler_balances
+        .iter()
+        .map(|b| i128::from(b.net_home_minor))
+        .sum()
+}
+
+#[test]
+fn expenses_that_convert_above_the_limit_are_unmapped_and_the_trip_still_settles() {
+    let cap = crate::trip::TRIP_MAX_AMOUNT_MINOR;
+    // 1,025 of them at 9 × 10^15 each would pass `i64::MAX` together.
+    let cases = [
+        ("1,025 × 10^15 at 9", 1_025, cap, usd_with_eur_at(9.0)),
+        (
+            "1,025 × 90,000.00 at 10^9",
+            1_025,
+            9_000_000,
+            usd_with_eur_at(1e9),
+        ),
+    ];
+    for (case, count, amount, settings) in cases {
+        let expenses = paid_by_a_for_b(count, amount, "EUR");
+        let summary = compute_trip_settlement(&settings, &a_and_b(), &expenses);
+        assert_eq!(sum_of_nets(&summary), 0, "{case}: nets sum to zero");
+        assert!(summary.transfers.is_empty(), "{case}: nothing to settle");
+        assert_eq!(summary.unmapped_currencies, ["EUR"], "{case}: unmapped");
+        assert_eq!(summary.total_home_minor, 0, "{case}: in no home total");
+        assert_eq!(
+            summary.totals_by_currency[0].amount_minor,
+            amount * 1_025,
+            "{case}: still counted in its own currency"
+        );
+    }
+}
+
+#[test]
+fn the_most_a_trip_holds_at_the_limit_settles_exactly() {
+    // 5,000 expenses (a trip's most) that each convert to exactly 10^15.
+    let cap = crate::trip::TRIP_MAX_AMOUNT_MINOR;
+    let expenses = paid_by_a_for_b(5_000, cap, "EUR");
+    let summary = compute_trip_settlement(&usd_with_eur_at(1.0), &a_and_b(), &expenses);
+    let total = cap * 5_000;
+    assert!(summary.unmapped_currencies.is_empty(), "every one converts");
+    assert_eq!(summary.total_home_minor, total, "inside i64");
+    let nets: Vec<i64> = summary
+        .traveler_balances
+        .iter()
+        .map(|b| b.net_home_minor)
+        .collect();
+    assert_eq!(nets, [total, -total], "a is owed what b owes");
+    let transfers: Vec<(&str, &str, i64)> = summary
+        .transfers
+        .iter()
+        .map(|t| {
+            (
+                t.from_traveler_id.as_str(),
+                t.to_traveler_id.as_str(),
+                t.amount_home_minor,
+            )
+        })
+        .collect();
+    assert_eq!(transfers, [("b", "a", total)], "one transfer settles it");
+}
+
+#[test]
+fn nets_beyond_i64_neither_panic_nor_lose_the_transfer() {
+    // No store holds these amounts; the settlement still answers without a panic.
+    let expenses = paid_by_a_for_b(2, i64::MAX, "USD");
+    let summary = compute_trip_settlement(&usd_with_eur_at(1.0), &a_and_b(), &expenses);
+    let nets: Vec<i64> = summary
+        .traveler_balances
+        .iter()
+        .map(|b| b.net_home_minor)
+        .collect();
+    assert_eq!(nets, [i64::MAX, i64::MIN], "clamped where written out");
+    assert_eq!(summary.transfers.len(), 1, "b still pays a");
+    assert_eq!(
+        summary.transfers[0].amount_home_minor,
+        i64::MAX,
+        "clamped where written out"
+    );
+}

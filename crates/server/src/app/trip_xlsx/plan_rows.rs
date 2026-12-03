@@ -7,7 +7,7 @@ use fvoci_model::{
     TripWishlistItem, new_id, parse_location_text,
 };
 
-use super::ooxml::{ParsedSheet, XlsxCell, parse_cell_date, parse_cell_time};
+use super::ooxml::{ParsedSheet, XlsxCell, parse_cell_date, parse_cell_date_time, parse_cell_time};
 use super::{Warnings, cell_at, find_col, header_map, matches_any, row_order, text_at};
 
 pub(super) fn import_travelers(sheet: &ParsedSheet, out: &mut Vec<TripTraveler>, w: &mut Warnings) {
@@ -269,10 +269,10 @@ pub(super) fn import_bookings(sheet: &ParsedSheet, out: &mut Vec<TripBooking>, w
             code_or_flight_no: text_at(row, c_code),
             confirmation_no: text_at(row, c_conf),
             start_at: cell_at(row, c_start)
-                .and_then(parse_cell_date)
+                .and_then(parse_cell_date_time)
                 .unwrap_or_default(),
             end_at: cell_at(row, c_end)
-                .and_then(parse_cell_date)
+                .and_then(parse_cell_date_time)
                 .unwrap_or_default(),
             destination_or_address: text_at(row, c_addr),
             free_cancel_until: cell_at(row, c_cancel).and_then(parse_cell_date),

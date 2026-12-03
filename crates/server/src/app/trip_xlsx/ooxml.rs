@@ -6,10 +6,11 @@
 //! `inlineStr`, Excel serial dates/times, `<hyperlinks>`, and `=HYPERLINK("url", "label")`.
 //!
 //! A cell that shows a shared string holds the table's own text (`Arc<str>`), and every
-//! cell is charged what it holds against the same budget as the archive: a short sheet
-//! that names one long shared string many times is refused, not copied. Only the sheets
-//! the importer reads are parsed; links other than `http`/`https` are dropped, and so are
-//! NUL and the other control characters but tab and line ends.
+//! shared-string entry and every cell is charged what it holds against the same budget as
+//! the archive: a short sheet that names one long shared string many times, or a table of
+//! millions of empty entries, is refused, not copied. Only the sheets the importer reads
+//! are parsed; links other than `http`/`https` are dropped, and so are NUL and the other
+//! control characters but tab and line ends.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read as _};
@@ -33,6 +34,10 @@ const MAX_ZIP_ENTRIES: usize = 128;
 const MAX_SHEET_ROWS: usize = 5_000;
 /// Maximum columns parsed per row.
 const MAX_ROW_COLS: usize = 64;
+/// What one shared-string entry is charged beyond its text: its slot in the table and the
+/// allocation behind it (bytes). An empty entry is charged it too, so a table of millions
+/// of `<si/>` is refused rather than held.
+const SHARED_STRING_OVERHEAD: usize = 48;
 
 /// A single parsed worksheet cell holding display text and an optional `http`/`https` link.
 #[derive(Debug, Clone, Default)]
@@ -104,7 +109,7 @@ pub(super) fn read_workbook_sheets(
     let shared_xml =
         read_zip_text(&mut archive, "xl/sharedStrings.xml", &mut budget)?.unwrap_or_default();
 
-    let shared_strings = parse_shared_strings(&shared_xml)?;
+    let shared_strings = parse_shared_strings(&shared_xml, &mut budget)?;
     drop(shared_xml);
     let rel_targets = parse_relationships(&rels_xml);
     let sheet_refs = parse_workbook_sheets(&workbook_xml);
@@ -179,6 +184,68 @@ pub(super) fn parse_cell_date(cell: &XlsxCell) -> Option<String> {
         return add_days("1899-12-30", days);
     }
     None
+}
+
+/// Converts a booking's start or end cell into `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`: text
+/// `YYYY-MM-DD` followed by nothing, by `THH:MM` or by a space and `HH:MM` (seconds
+/// dropped), or an Excel serial whose fraction is the time of day. A serial on the minute
+/// of midnight is the day alone, as Excel writes a date; a time that is not one is
+/// dropped and the day kept.
+pub(super) fn parse_cell_date_time(cell: &XlsxCell) -> Option<String> {
+    let s = cell.text.trim();
+    if cell.is_numeric
+        && let Ok(serial) = s.parse::<f64>()
+    {
+        return serial_date_time(serial);
+    }
+    let day = parse_cell_date(cell)?;
+    let clock = s
+        .get(10..)
+        .and_then(|rest| {
+            rest.strip_prefix(['T', 't'])
+                .or_else(|| rest.starts_with(char::is_whitespace).then_some(rest))
+        })
+        .and_then(|time| clock_of(time.trim()));
+    Some(match clock {
+        Some(hhmm) => format!("{day}T{hhmm}"),
+        None => day,
+    })
+}
+
+/// An Excel 1900 serial as `YYYY-MM-DD`, with `THH:MM` unless it falls on midnight: the
+/// whole serial is rounded to the minute first, so `23:59:59.9` is the next day.
+fn serial_date_time(serial: f64) -> Option<String> {
+    if !(1.0..=100_000.0).contains(&serial) {
+        return None;
+    }
+    let minutes: i64 = format!("{:.0}", (serial * 1440.0).round()).parse().ok()?;
+    let day = add_days("1899-12-30", minutes.div_euclid(1440))?;
+    let of_day = minutes.rem_euclid(1440);
+    if of_day == 0 {
+        return Some(day);
+    }
+    let hhmm = format_hhmm(i32::try_from(of_day).ok()?)?;
+    Some(format!("{day}T{hhmm}"))
+}
+
+/// `H:MM` or `HH:MM`, with or without `:SS` (and a fraction of a second), as `HH:MM`.
+fn clock_of(text: &str) -> Option<String> {
+    let digits = |part: &str, len: std::ops::RangeInclusive<usize>| {
+        len.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    let mut parts = text.split(':');
+    let (hour, minute) = (parts.next()?, parts.next()?);
+    if let Some(second) = parts.next() {
+        let whole = second.split_once('.').map_or(second, |(whole, _)| whole);
+        if !digits(whole, 2..=2) {
+            return None;
+        }
+    }
+    if parts.next().is_some() || !digits(hour, 1..=2) || !digits(minute, 2..=2) {
+        return None;
+    }
+    let (hh, mm): (u32, u32) = (hour.parse().ok()?, minute.parse().ok()?);
+    (hh < 24 && mm < 60).then(|| format!("{hh:02}:{mm:02}"))
 }
 
 /// Converts `HH:MM`, `H:MM`, or Excel fractional-day float (`0.375` -> `"09:00"`) into `HH:MM`.
@@ -257,7 +324,10 @@ fn sheet_rels_for(sheet_path: &str) -> String {
     }
 }
 
-fn parse_shared_strings(xml: &str) -> Result<Vec<Arc<str>>, AppError> {
+/// The entries of `sharedStrings.xml`, each charged against `budget` before it is held
+/// ([`SHARED_STRING_OVERHEAD`] and its text); the empty ones share one allocation.
+fn parse_shared_strings(xml: &str, budget: &mut usize) -> Result<Vec<Arc<str>>, AppError> {
+    let empty: Arc<str> = Arc::from("");
     let mut out = Vec::new();
     let mut rest = xml;
     while let Some(start) = find_tag_start(rest, "si") {
@@ -266,7 +336,8 @@ fn parse_shared_strings(xml: &str) -> Result<Vec<Arc<str>>, AppError> {
             break;
         };
         if rest[..tag_end].ends_with('/') {
-            out.push(Arc::from(""));
+            charge(budget, SHARED_STRING_OVERHEAD)?;
+            out.push(Arc::clone(&empty));
             rest = &rest[tag_end + 1..];
             continue;
         }
@@ -276,7 +347,13 @@ fn parse_shared_strings(xml: &str) -> Result<Vec<Arc<str>>, AppError> {
         };
         let text = collect_text_elements(&rest[body_start..body_start + close]);
         check_cell_chars(&text)?;
-        out.push(Arc::from(text.trim()));
+        let trimmed = text.trim();
+        charge(budget, SHARED_STRING_OVERHEAD + trimmed.len())?;
+        out.push(if trimmed.is_empty() {
+            Arc::clone(&empty)
+        } else {
+            Arc::from(trimmed)
+        });
         rest = &rest[body_start + close + 5..];
     }
     Ok(out)

@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
+use std::sync::Arc;
 
 use zip::write::{SimpleFileOptions, ZipWriter};
 
@@ -197,6 +198,52 @@ fn one_long_shared_string_shown_by_many_cells_is_refused_not_copied() {
 }
 
 #[test]
+fn a_shared_string_table_of_millions_of_empty_entries_is_refused() {
+    // 6.6 million `<si/>`: 33 MB of XML, under the 32 MiB the archive may decompress to,
+    // which held one slot each would cost hundreds of MiB.
+    let mut shared = String::with_capacity(6_600_000 * 5 + 16);
+    shared.push_str("<sst>");
+    for _ in 0..6_600_000 {
+        shared.push_str("<si/>");
+    }
+    shared.push_str("</sst>");
+    let book =
+        r#"<workbook><sheets><sheet name="일정" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+    let rels = r#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#;
+    let sheet = inline_sheet(&[&["날짜", "제목"]]);
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut cursor);
+        let opts =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, body) in [
+            ("xl/workbook.xml", book.as_bytes()),
+            ("xl/_rels/workbook.xml.rels", rels.as_bytes()),
+            ("xl/sharedStrings.xml", shared.as_bytes()),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ] {
+            zw.start_file(name, opts).expect("start entry");
+            zw.write_all(body).expect("write entry");
+        }
+        zw.finish().expect("finish zip");
+    }
+    drop(shared);
+    let bytes = cursor.into_inner();
+    assert!(
+        bytes.len() < 64 * 1024,
+        "a small upload: {} bytes",
+        bytes.len()
+    );
+    let refused = parse(&bytes).err().expect("refused");
+    assert_eq!(refused.status(), 422, "unprocessable");
+    assert_eq!(
+        refused.body().detail,
+        "xlsx cells exceed the safe size limit",
+        "refused by the budget, not by the decompression cap"
+    );
+}
+
+#[test]
 fn a_cell_longer_than_excel_allows_is_refused() {
     let shared = format!("<sst><si><t>{}</t></si></sst>", "x".repeat(32_768));
     let bytes = workbook(&[("일정", shared_bomb_sheet(1))], &shared);
@@ -353,5 +400,94 @@ fn more_than_64_sheets_are_refused() {
         parse(&bytes).err().map(|e| e.status()),
         Some(422),
         "65 sheets"
+    );
+}
+
+/// A cell of text, as a string cell holds it.
+fn text_cell(text: &str) -> XlsxCell {
+    XlsxCell {
+        text: Arc::from(text),
+        ..XlsxCell::default()
+    }
+}
+
+/// A numeric cell (a `<v>` with no type) that holds `value`.
+fn number_cell(value: &str) -> XlsxCell {
+    XlsxCell {
+        is_numeric: true,
+        ..text_cell(value)
+    }
+}
+
+#[test]
+fn a_booking_cell_keeps_its_time_of_day() {
+    let cases = [
+        (text_cell("2026-07-10"), Some("2026-07-10")),
+        (text_cell("2026-07-10 14:30"), Some("2026-07-10T14:30")),
+        (text_cell("2026-07-10T14:30"), Some("2026-07-10T14:30")),
+        (text_cell("2026/07/10 9:05:59"), Some("2026-07-10T09:05")),
+        (
+            text_cell("2026.07.10T14:30:00.000"),
+            Some("2026-07-10T14:30"),
+        ),
+        (text_cell("2026-07-10 noon"), Some("2026-07-10")),
+        (text_cell("2026-07-10 25:00"), Some("2026-07-10")),
+        (text_cell("2026-07-10 14:30 PM"), Some("2026-07-10")),
+        (text_cell("2026-07-1014:30"), Some("2026-07-10")),
+        (number_cell("46213"), Some("2026-07-10")),
+        (number_cell("46213.604166666664"), Some("2026-07-10T14:30")),
+        (number_cell("46213.25"), Some("2026-07-10T06:00")),
+        (number_cell("46213.99999"), Some("2026-07-11")),
+        (number_cell("0.5"), None),
+        (text_cell("not a date"), None),
+        (text_cell(""), None),
+    ];
+    for (cell, want) in cases {
+        assert_eq!(
+            ooxml::parse_cell_date_time(&cell).as_deref(),
+            want,
+            "{:?} (numeric: {})",
+            cell.text,
+            cell.is_numeric
+        );
+    }
+}
+
+#[test]
+fn an_imported_booking_keeps_its_start_and_end_times() {
+    let sheet = inline_sheet(&[
+        &["종류", "업체", "시작", "종료"],
+        &["숙소", "Text", "2026-07-10 14:30", "2026-07-12T11:00"],
+        &["숙소", "Serial", "S1", "S2"],
+        &["숙소", "Days", "2026-07-10", "S3"],
+    ])
+    .replace(
+        "<c t=\"inlineStr\"><is><t>S1</t></is></c>",
+        "<c><v>46213.604166666664</v></c>",
+    )
+    .replace(
+        "<c t=\"inlineStr\"><is><t>S2</t></is></c>",
+        "<c><v>46213.75</v></c>",
+    )
+    .replace(
+        "<c t=\"inlineStr\"><is><t>S3</t></is></c>",
+        "<c><v>46214</v></c>",
+    );
+    let parsed = parse(&workbook(&[("예약", sheet)], "<sst/>")).expect("valid workbook");
+    let times: Vec<(&str, &str, &str)> = parsed
+        .bundle
+        .bookings
+        .iter()
+        .map(|b| (b.provider.as_str(), b.start_at.as_str(), b.end_at.as_str()))
+        .collect();
+    assert_eq!(
+        times,
+        [
+            ("Text", "2026-07-10T14:30", "2026-07-12T11:00"),
+            ("Serial", "2026-07-10T14:30", "2026-07-10T18:00"),
+            ("Days", "2026-07-10", "2026-07-11"),
+        ],
+        "warnings: {:?}",
+        parsed.warnings
     );
 }

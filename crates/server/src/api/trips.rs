@@ -568,6 +568,10 @@ async fn handle_promote_trip_wishlist_item(
 /// across itinerary, wishlist, bookings, travelers, expenses, tasks, packing, and contacts
 /// sheets, extracting coordinates from `=HYPERLINK(...)` and Google Maps links offline.
 /// Malformed files or ZIP bombs return 422. Guests are refused (403).
+///
+/// It is an import as `importArchive` is: a user runs one import at a time, and the
+/// server as many as its setting `max_concurrent_imports` (2 unless set). Over either it
+/// is 429 with the reason `import_running` or `server_imports_busy`.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/trips/import-xlsx",

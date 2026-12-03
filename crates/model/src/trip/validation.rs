@@ -23,7 +23,9 @@ pub const TRIP_MAX_FILE_IDS: usize = 20;
 pub const TRIP_MAX_SPLITS_PER_EXPENSE: usize = 100;
 /// Largest amount in minor units an expense, a share or a booking's cost may hold
 /// (10^15): far above any trip's spending, and low enough that the settlement sums every
-/// expense of a trip without leaving `i64`.
+/// expense of a trip without leaving `i64` (5,000 × 10^15 < `i64::MAX`). The settlement
+/// holds an expense converted at its rate to the same limit, and reports one above it as
+/// unmapped.
 pub const TRIP_MAX_AMOUNT_MINOR: i64 = 1_000_000_000_000_000;
 /// Largest `sortOrder` (by magnitude) a row may be given: appending adds 10 to the
 /// largest of a list, which then stays far inside `i32`.
