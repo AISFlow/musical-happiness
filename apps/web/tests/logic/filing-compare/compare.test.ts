@@ -430,4 +430,21 @@ describe('what the first round of review found', () => {
       ['unchanged', '5', undefined],
     ]);
   });
+
+  it('says no heading changed of text cut into paragraphs, which has none, nor in the samples but a real one', () => {
+    const comparison = both(
+      'We sell parts and service to airlines around the world.\n\nWe expect growth in the coming year, as orders rose.',
+      'We now sell parts and service to airlines around the world.\n\nWe expect growth in the coming year, as orders rose.',
+    );
+    expect(comparison.prior.segmented.by).toBe('paragraphs');
+    expect(comparison.pairs.some((pair) => pair.status === 'modified')).toBe(true);
+    expect(comparison.pairs.map((pair) => pair.renamed)).toEqual([undefined, undefined]);
+    const renamed = (['dart', 'sec'] as const).flatMap((kind) =>
+      compared(kind).pairs.flatMap((pair) => (pair.renamed ? [pair.renamed] : [])),
+    );
+    // The samples' one heading written anew is a note's, its words widened.
+    expect(renamed).toEqual([
+      { from: 'Note 11 — Contingencies', to: 'Note 12 — Commitments and Contingencies' },
+    ]);
+  });
 });

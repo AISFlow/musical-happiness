@@ -18,7 +18,7 @@ export const MAX_TEXT_CHARS = 8 * 1024 * 1024;
 /** The most sections one filing is cut into. */
 export const MAX_SECTIONS = 800;
 
-/** The most parts of a `.hwpx` read: its sections, in order. */
+/** The most sections a `.hwpx` may have, read in order; one with more is refused as too large. */
 export const MAX_PACKAGE_PARTS = 64;
 
 /** The extensions of the files a period takes. */

@@ -61,11 +61,15 @@ function changesOf(pair: Pair): SentenceChanges {
   return sentenceChanges(pair.prior?.body ?? '', pair.current?.body ?? '');
 }
 
-/** A pair's heading written anew: its words, not its number alone, or its text unchanged. */
+/**
+ * A pair's heading written anew: its words, not its number alone, or its text unchanged. A
+ * block (a paragraph, or the text before the first heading) has no heading: its label is its
+ * first words, which changed with its text.
+ */
 function renamedOf(pair: Pair): Renamed | undefined {
   const { prior, current } = pair;
-  if (!prior || !current || normalLabel(prior.label) === normalLabel(current.label))
-    return undefined;
+  if (!prior || !current || prior.kind === 'block' || current.kind === 'block') return undefined;
+  if (normalLabel(prior.label) === normalLabel(current.label)) return undefined;
   return { from: prior.title, to: current.title };
 }
 

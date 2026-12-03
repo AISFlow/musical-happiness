@@ -14,6 +14,7 @@ import { referenced } from '../../../src/lib/features/filing-compare/parse/entit
 import { headingOf } from '../../../src/lib/features/filing-compare/parse/headings.ts';
 import {
   MAX_FILE_BYTES,
+  MAX_PACKAGE_PARTS,
   MAX_SECTIONS,
   MAX_TEXT_CHARS,
 } from '../../../src/lib/features/filing-compare/parse/limits.ts';
@@ -393,6 +394,20 @@ describe('what the first round of review found', () => {
       xmlPart('word/document.xml', '<w:document><w:t>smuggled</w:t></w:document>'),
     ]);
     expect(await readFiling(file('a.docx', docx))).toEqual({ ok: false, problem: 'unreadable' });
+  });
+
+  it(`refuses a package of more than ${String(MAX_PACKAGE_PARTS)} sections, never reading only the first`, async () => {
+    const mimetype = xmlPart('mimetype', 'application/hwp+zip', { stored: true });
+    const sections = (count: number) =>
+      Array.from({ length: count }, (_, at) =>
+        xmlPart(`Contents/section${String(at)}.xml`, sectionXml(`Section ${String(at)} text`)),
+      );
+    const most = await readFiling(file('a.hwpx', zip([mimetype, ...sections(MAX_PACKAGE_PARTS)])));
+    if (!most.ok) throw new Error(most.problem);
+    expect(most.text).toContain(`Section ${String(MAX_PACKAGE_PARTS - 1)} text`);
+    expect(
+      await readFiling(file('a.hwpx', zip([mimetype, ...sections(MAX_PACKAGE_PARTS + 1)]))),
+    ).toEqual({ ok: false, problem: 'too-large' });
   });
 
   it("reads a package's part written in UTF-16, as a file of its own is", async () => {

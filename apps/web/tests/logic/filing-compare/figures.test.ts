@@ -16,7 +16,7 @@ import {
   amountText,
   changeText,
   figureChanges,
-  unitsOf,
+  unitsText,
   type FigureChange,
 } from '../../../src/lib/features/filing-compare/compare/figures.ts';
 
@@ -98,12 +98,43 @@ describe('the figures of a section', () => {
     expect(changeText(sales, 'pp')).toBe('+10,000백만원');
     const prior = '(단위: 천원)\n매출액\t120,000';
     const current = '(단위: 백만원)\n매출액\t150';
-    expect(only(prior, current)).toMatchObject({ change: 30, percent: 25 });
-    expect(unitsOf(prior, current)).toEqual({ prior: '천원', current: '백만원' });
+    expect(only(prior, current)).toMatchObject({
+      change: 30,
+      percent: 25,
+      units: { prior: '천원', current: '백만원' },
+    });
     const revenue = only('(in thousands)\nRevenue\t1,500', '(in millions)\nRevenue\t2.1');
     expect(revenue.change).toBe(0.6);
     expect(revenue.percent).toBeCloseTo(40, 6);
-    expect(changeText(revenue, 'pp')).toBe('+0.600');
+    expect(changeText(revenue, 'pp')).toBe('+0.6');
+  });
+
+  it("leave a year's amount out when its column's cell holds none, never reading the other year's", () => {
+    const head = '구분\t당기\t전기';
+    expect(only(`${head}\n현금\t900\t800`, `${head}\n현금\t\t900`)).toMatchObject({
+      prior: { value: 900 },
+      current: undefined,
+      change: undefined,
+    });
+    const later = '구분\t전기\t당기';
+    expect(only(`${later}\n현금\t800\t900`, `${later}\n현금\t900\t`)).toMatchObject({
+      prior: { value: 900 },
+      current: undefined,
+      change: undefined,
+    });
+    expect(only(`${head}\n현금\t900\t800`, `${head}\n현금\tn/a\t900`).current).toBeUndefined();
+  });
+
+  it('read each table in the unit declared above it, not the first the section names', () => {
+    const figures = figureChanges(
+      '(단위: 천원)\n매출액\t120,000\n(단위: 원)\n주당배당금\t500',
+      '(단위: 백만원)\n매출액\t150\n(단위: 원)\n주당배당금\t600',
+    );
+    expect(figures.map((figure) => [figure.label, figure.change, figure.percent])).toEqual([
+      ['매출액', 30, 25],
+      ['주당배당금', 100, 20],
+    ]);
+    expect(figures.map((figure) => unitsText(figure.units))).toEqual(['천원 → 백만원', '원']);
   });
 
   it('give no change between a percentage and an amount, nor between units that do not convert', () => {

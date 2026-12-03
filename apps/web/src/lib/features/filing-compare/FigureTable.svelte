@@ -2,9 +2,10 @@
   The figures of a section in the two years: each item's prior and current
   amount as written (a percentage with its sign, an amount with its unit),
   the change (Δ) in the current year's unit (a percentage's in points) and
-  the change in percent, under the unit the section names, or the two units
-  when the years name two. Only items whose amounts were read in both years,
-  in units that convert, show a change.
+  the change in percent, under the unit their tables name (the two units when
+  the years name two), or each item beside its own when the section's tables
+  name several. Only items whose amounts were read in both years, in units
+  that convert, show a change.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -14,21 +15,28 @@
     changeText,
     percentText,
     type FigureChange,
-    type Units,
+    unitsText,
   } from './compare/figures.ts';
   import { sameUnit } from './compare/units.ts';
 
   interface Props {
     figures: readonly FigureChange[];
-    units: Units;
     prior: string;
     current: string;
   }
 
-  let { figures, units, prior, current }: Props = $props();
+  let { figures, prior, current }: Props = $props();
 
-  /** The units the reader is told: the section's, or both years' when they differ. */
+  /** Whether every item is in the same units: one line tells them, else each item its own. */
+  const shared = $derived.by(() => {
+    const first = figures[0];
+    return !first || figures.every((figure) => unitsText(figure.units) === unitsText(first.units));
+  });
+
+  /** The units the reader is told once: the tables', or both years' when they differ. */
   const unitLine = $derived.by(() => {
+    const units = figures[0]?.units;
+    if (!shared || !units) return undefined;
     const { prior: was, current: is } = units;
     if (was !== undefined && is !== undefined && !sameUnit(was, is)) {
       return m.filing_figures_units({ prior: was, current: is });
@@ -61,8 +69,14 @@
       </thead>
       <tbody>
         {#each figures as figure, index (index)}
+          {@const unit = shared ? undefined : unitsText(figure.units)}
           <tr>
-            <th scope="row">{figure.label}</th>
+            <th scope="row">
+              {figure.label}
+              {#if unit}
+                <span class="unit">{unit}</span>
+              {/if}
+            </th>
             <td>{amount(figure, 'prior')}</td>
             <td>{amount(figure, 'current')}</td>
             <td>{changeText(figure, m.filing_points())}</td>
@@ -106,5 +120,11 @@
     font-weight: 400;
     white-space: normal;
     min-width: 8rem;
+  }
+
+  .unit {
+    margin-inline-start: 0.25rem;
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
   }
 </style>

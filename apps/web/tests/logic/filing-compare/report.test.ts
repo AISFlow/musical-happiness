@@ -329,6 +329,25 @@ describe('what the first round of review found', () => {
     }
   });
 
+  it("labels each figure with its own table's unit", () => {
+    const comparison = compareFilings(
+      {
+        period: 'FY 2025',
+        source: 'a',
+        text: 'Note 5 — Sales\n(단위: 천원)\n매출액\t120,000\n(단위: 원)\n주당배당금\t500\nNote 6 — Leases\nOffices.',
+      },
+      {
+        period: 'FY 2026',
+        source: 'b',
+        text: 'Note 5 — Sales\n(단위: 백만원)\n매출액\t150\n(단위: 원)\n주당배당금\t600\nNote 6 — Leases\nOffices.',
+      },
+    );
+    expect(buildReport(comparison, reportWords(), FILE_SCOPE).figures?.rows).toEqual([
+      ['Note 5 — Sales (천원 → 백만원)', '매출액', '120,000', '150', '+30', '+25.0%'],
+      ['Note 5 — Sales (원)', '주당배당금', '500', '600', '+100', '+20.0%'],
+    ]);
+  });
+
   it('writes a percentage with its sign in the figures, and its change in points', () => {
     const rows = fileReport('sec').figures?.rows ?? [];
     const margin = rows.find((row) => row[1] === 'Operating margin');

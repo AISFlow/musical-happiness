@@ -12,7 +12,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import type { ComparedPair } from './compare/compare.ts';
-  import { figureChanges, unitsOf } from './compare/figures.ts';
+  import { figureChanges } from './compare/figures.ts';
   import { foldPieces, sideOf } from './compare/fold.ts';
   import { redline, type RedlineLevel } from './compare/redline.ts';
   import FigureTable from './FigureTable.svelte';
@@ -115,12 +115,7 @@
     <RedlineText pieces={foldPieces(lined.pieces)} testId="filing-redline-unified" />
   {/if}
   {#if figures.length > 0}
-    <FigureTable
-      {figures}
-      units={unitsOf(pair.prior?.body ?? '', pair.current?.body ?? '')}
-      prior={periods.prior}
-      current={periods.current}
-    />
+    <FigureTable {figures} prior={periods.prior} current={periods.current} />
   {/if}
 </div>
 

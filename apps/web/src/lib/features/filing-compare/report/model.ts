@@ -16,7 +16,6 @@ import {
   changeText,
   figureChanges,
   percentText,
-  unitsOf,
   unitsText,
 } from '../compare/figures.ts';
 import { RISK_KINDS, type RiskKind } from '../compare/risk.ts';
@@ -169,10 +168,11 @@ function figuresOf(comparison: Comparison, words: ReportWords, scope: ReportScop
   const rows: string[][] = [];
   for (const pair of comparison.pairs) {
     if (pair.status !== 'modified' || !pair.prior || !pair.current) continue;
-    const unit = unitsText(unitsOf(pair.prior.body, pair.current.body));
     const name = sectionName(pair, words.preamble);
     for (const figure of figureChanges(pair.prior.body, pair.current.body)) {
       if (!figure.prior || !figure.current || figure.change === 0) continue;
+      // Each figure under its own table's unit: a section may hold tables in several.
+      const unit = unitsText(figure.units);
       rows.push([
         unit ? `${name} (${unit})` : name,
         figure.label,

@@ -21,6 +21,8 @@ import { bodyExtensions } from '$lib/editor/extensions.ts';
 import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
 import { matching } from '$lib/editor/slash-menu.ts';
 import { compareFilings, type Comparison } from '$lib/features/filing-compare/compare/compare.ts';
+import { figureChanges } from '$lib/features/filing-compare/compare/figures.ts';
+import FigureTable from '$lib/features/filing-compare/FigureTable.svelte';
 import FilingCompareStudio from '$lib/features/filing-compare/FilingCompareStudio.svelte';
 import { FilingCompareOpener } from '$lib/features/filing-compare/opener.svelte.ts';
 import { MAX_FILE_BYTES } from '$lib/features/filing-compare/parse/limits.ts';
@@ -382,6 +384,28 @@ describe('what the first round of review found', () => {
       'Note 3 — Revenue from contracts with customers',
     );
     expect(renamed.textContent).toContain('Heading changed');
+  });
+
+  it("shows each figure's unit beside it when a section's tables differ, and one line when they share it", () => {
+    const mixed = figureChanges(
+      '(단위: 천원)\n매출액\t120,000\n(단위: 원)\n주당배당금\t500',
+      '(단위: 백만원)\n매출액\t150\n(단위: 원)\n주당배당금\t600',
+    );
+    const { unmount } = render(FigureTable, {
+      props: { figures: mixed, prior: 'FY 2025', current: 'FY 2026' },
+    });
+    expect(screen.queryByTestId('filing-figures-unit')).toBeNull();
+    const rows = within(screen.getByTestId('filing-figures')).getAllByRole('rowheader');
+    expect(rows.map((row) => row.textContent.replace(/\s+/g, ' ').trim())).toEqual([
+      '매출액 천원 → 백만원',
+      '주당배당금 원',
+    ]);
+    unmount();
+    const shared = figureChanges('(단위: 천원)\n매출액\t120,000', '(단위: 백만원)\n매출액\t150');
+    render(FigureTable, { props: { figures: shared, prior: 'FY 2025', current: 'FY 2026' } });
+    expect(screen.getByTestId('filing-figures-unit').textContent).toBe(
+      "Amounts: prior year 천원, current year 백만원. A change, where the units convert, is in the current year's.",
+    );
   });
 
   it('puts an address a filing writes into the body as text, never as a link', () => {

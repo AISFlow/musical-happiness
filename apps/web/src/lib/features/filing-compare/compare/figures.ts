@@ -5,14 +5,16 @@
  * (amounts.ts) is a figure. A table's header names its columns: a column of
  * notes (`주석`) or of years (`만기`) holds no amount and is skipped, and the
  * current year's (`당기`, the latest `FY 2026`, `제57기`) is read before the
- * others; with no header, a line's first amount is the year's own (a filing
- * puts its current year first). The figures of the two years are paired by
+ * others, alone: a current year's cell left empty is no amount, never the
+ * year before's. With no header, a line's first amount is the year's own (a
+ * filing puts its current year first). The figures of the two years are paired by
  * their labels, in order where a label repeats, and each pair gives the
  * prior year's amount (`전기`), the current year's (`당기`), the change
  * (`증감`) and the change in percent (`증감률`), none from nothing.
  *
- * The unit is what the section says (`(단위: 백만원)`, `(in millions)`) or
- * what a cell does (`500억원`), and the prior year's amount is read in the
+ * The unit is what the text says above the table (`(단위: 백만원)`,
+ * `(in millions)`), each table its own, or what a cell does (`500억원`),
+ * and the prior year's amount is read in the
  * current year's unit (units.ts); a change is given in that unit, or none
  * when the units do not convert. A percentage is compared only with one, its
  * change in points.
@@ -24,6 +26,8 @@ import { sameUnit, unitRatio } from './units.ts';
 export interface Figure {
   label: string;
   amount: Amount;
+  /** The unit the text names above it, for its table; undefined when none. */
+  unit: string | undefined;
 }
 
 /** A figure of the two years. */
@@ -38,9 +42,11 @@ export interface FigureChange {
   decimals: number;
   /** The digits after the point of the change: more when the prior year's unit was the smaller. */
   changeDecimals: number;
+  /** The units of the tables it was read from, in each year. */
+  units: Units;
 }
 
-/** The units two years' texts name for their amounts. */
+/** The units the two years name for a figure's amounts. */
 export interface Units {
   prior: string | undefined;
   current: string | undefined;
@@ -114,23 +120,30 @@ function headerOf(cells: readonly string[]): Column[] | undefined {
   return [undefined, ...named];
 }
 
-/** The amount of a line's cells in a table's columns: the highest ranked, the first of those. */
+/**
+ * The amount of a line's cells in a table's columns: the cell of the column the header ranks
+ * highest (the first of those), and none when that cell holds none, never another year's.
+ * With no column ranked, the first amount of a column not skipped.
+ */
 function rankedAmount(cells: readonly string[], columns: readonly Column[]): Amount | undefined {
-  let best: { amount: Amount; rank: number } | undefined;
-  cells.forEach((cell, at) => {
-    const column = columns[at];
-    if (at === 0 || column === 'skipped') return;
-    const amount = amountOf(cell, column !== undefined);
-    const rank = column?.rank ?? Number.MIN_SAFE_INTEGER;
-    if (amount && (!best || rank > best.rank)) best = { amount, rank };
+  let chosen: { at: number; rank: number } | undefined;
+  columns.forEach((column, at) => {
+    if (at === 0 || column === undefined || column === 'skipped') return;
+    if (!chosen || column.rank > chosen.rank) chosen = { at, rank: column.rank };
   });
-  return best?.amount;
+  if (chosen) return amountOf(cells[chosen.at] ?? '', true);
+  for (let at = 1; at < cells.length; at += 1) {
+    const amount = columns[at] === 'skipped' ? undefined : amountOf(cells[at] ?? '');
+    if (amount) return amount;
+  }
+  return undefined;
 }
 
-/** The figure a line's cells are; undefined for any other, a header among them. */
+/** The figure a line's cells are, in `unit`; undefined for any other, a header among them. */
 function figureOf(
   cells: readonly string[],
   columns: readonly Column[] | undefined,
+  unit: string | undefined,
 ): Figure | undefined {
   const label = cells[0] ?? '';
   if (!/\p{L}/u.test(label) || label.length > 60 || HEADER_WORDS.test(label)) return undefined;
@@ -141,15 +154,21 @@ function figureOf(
         .filter((cell) => cell !== '')
         .map((cell) => amountOf(cell))
         .find((found) => found !== undefined);
-  return amount && { label: label.replace(/\s+/g, ' ').trim(), amount };
+  return amount && { label: label.replace(/\s+/g, ' ').trim(), amount, unit };
 }
 
-/** The figures of a section's text, at most `MAX_FIGURES`: a table's header read for its columns. */
+/**
+ * The figures of a section's text, at most `MAX_FIGURES`: a table's header read for its
+ * columns, and each figure in the unit last named above it.
+ */
 export function figuresOf(text: string): Figure[] {
   const figures: Figure[] = [];
   /** The columns of the table the line is in, while its header holds. */
   let columns: Column[] | undefined;
+  /** The unit named last, which the tables under it are written in. */
+  let unit: string | undefined;
   for (const line of text.split('\n')) {
+    unit = unitOf(line) ?? unit;
     const read = cellsOf(line);
     if (!read?.table) columns = undefined;
     if (!read || read.cells.length < 2) continue;
@@ -158,24 +177,21 @@ export function figuresOf(text: string): Figure[] {
       columns = header;
       continue;
     }
-    const figure = figureOf(read.cells, columns);
+    const figure = figureOf(read.cells, columns, unit);
     if (figure) figures.push(figure);
     if (figures.length >= MAX_FIGURES) break;
   }
   return figures;
 }
 
-/** The unit a section names for its amounts. */
+/** The first unit a text names for its amounts. */
 export function unitOf(text: string): string | undefined {
   const found = UNIT.exec(text);
   return (found?.[1] ?? found?.[2])?.trim();
 }
 
-/** The units two years' texts name. */
-export const unitsOf = (prior: string, current: string): Units => ({
-  prior: unitOf(prior),
-  current: unitOf(current),
-});
+/** The digits after the point a number needs, as JavaScript writes it (at most six here). */
+const fractionDigits = (value: number): number => String(value).split('.')[1]?.length ?? 0;
 
 /** What figures are paired by: the label's letters and numbers, without a mark it starts with. */
 const figureKey = (label: string): string =>
@@ -198,30 +214,35 @@ function keyed(figures: readonly Figure[]): Map<string, Figure> {
   return by;
 }
 
-/** The prior year's amount in the current year's unit, the change, and its digits; undefined when they do not compare. */
+/**
+ * The change from the prior year's amount, read in the current year's unit, and the digits it
+ * is written with; undefined when they do not compare.
+ */
 function compared(was: Amount, is: Amount, units: Units) {
   if (was.percent !== is.percent) return undefined;
   const ratio = was.percent ? 1 : unitRatio(was.suffix ?? units.prior, is.suffix ?? units.current);
   if (ratio === undefined) return undefined;
   const prior = was.value * ratio;
-  // From thousands into millions, 1,500 is 1.500: three more digits after the point.
+  // From thousands into millions, 1,500 is 1.500: up to three more digits after the point.
   const converted = Math.max(0, was.decimals - Math.round(Math.log10(ratio)));
   const decimals = Math.min(6, Math.max(is.decimals, converted));
+  // Rounded to the digits the amounts have: 1,231.5 less 1,190.2 is 41.3, not 41.29999.
+  const change = Number((is.value - prior).toFixed(decimals));
   return {
-    // Rounded to the digits the amounts have: 1,231.5 less 1,190.2 is 41.3, not 41.29999.
-    change: Number((is.value - prior).toFixed(decimals)),
+    change,
     percent: percentChange(prior, is.value),
-    decimals,
+    // As many as the amounts are written with, and more only where the change needs them.
+    decimals: Math.max(was.decimals, is.decimals, fractionDigits(change)),
   };
 }
 
 /** How the figures of a section changed from the prior year's text to the current year's. */
 export function figureChanges(prior: string, current: string): FigureChange[] {
-  const units = unitsOf(prior, current);
   const before = keyed(figuresOf(prior));
   const after = keyed(figuresOf(current));
   const keys = [...after.keys(), ...[...before.keys()].filter((key) => !after.has(key))];
   return keys.slice(0, MAX_FIGURES).map((key) => {
+    const units = { prior: before.get(key)?.unit, current: after.get(key)?.unit };
     const was = before.get(key)?.amount;
     const is = after.get(key)?.amount;
     const decimals = Math.max(was?.decimals ?? 0, is?.decimals ?? 0);
@@ -234,6 +255,7 @@ export function figureChanges(prior: string, current: string): FigureChange[] {
       percent: both?.percent,
       decimals,
       changeDecimals: both?.decimals ?? decimals,
+      units,
     };
   });
 }

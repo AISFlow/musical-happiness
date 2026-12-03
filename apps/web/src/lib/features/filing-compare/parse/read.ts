@@ -54,7 +54,6 @@ function hwpxSections(names: readonly string[]): string[] {
       return found ? [{ name, at: Number(found[1]) }] : [];
     })
     .sort((a, b) => a.at - b.at)
-    .slice(0, MAX_PACKAGE_PARTS)
     .map((part) => part.name);
 }
 
@@ -63,6 +62,9 @@ async function packageText(bytes: Uint8Array, extension: string): Promise<ReadRe
   const names =
     extension === '.docx' ? ['word/document.xml'] : hwpxSections(partNames(bytes) ?? []);
   if (names.length === 0) return refused('unreadable');
+  // More sections than are read is refused whole: reading the first alone would leave the rest
+  // of the filing out without a word.
+  if (names.length > MAX_PACKAGE_PARTS) return refused('too-large');
   const unpacked = await unpackParts(bytes, names, MAX_UNPACKED_BYTES);
   if (!unpacked.ok) return refused(unpacked.problem);
   // A part is read as a file of its own is: UTF-16 by its mark, else UTF-8 or what it declares.
