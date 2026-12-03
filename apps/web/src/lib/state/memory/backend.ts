@@ -7,6 +7,7 @@ import type { FileDetails } from '../../editor/files.ts';
 import type { NameChange } from '../../logic/person-names.ts';
 import type { BoardView, Container, ContainerMember, ContainerPatch } from '../../logic/wire.ts';
 import type { Assistant } from '../assistant.ts';
+import type { WorkspaceGraphs } from '../graph-types.ts';
 import type {
   AccountSettings,
   AccountSettingsPatch,
@@ -97,6 +98,14 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     (this.#trips ??= import('./trips.ts').then(
       ({ MemoryTrips }) => new MemoryTrips(this.world, this.userId, () => this.gate('trips')),
     ));
+  /** Built on demand (`graph.ts`): the screen of a graph is seldom opened. */
+  readonly graph: WorkspaceGraphs = {
+    read: async (workspaceId, query) => {
+      await this.gate('graph');
+      const { memoryGraph } = await import('./graph.ts');
+      return memoryGraph(this.world, this.userId, workspaceId, query);
+    },
+  };
   readonly markdown = new MemoryMarkdowns(this, (signal) => this.gate('markdown', signal));
   readonly reactions = new MemoryReactions(this, () => this.gate('reactions'));
   readonly time = new MemoryTime(this, () => this.gate('time'));

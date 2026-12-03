@@ -64,7 +64,8 @@ export type Route =
     }
   | TripRoute
   | { readonly kind: 'learningToday'; readonly workspaceId: string }
-  | { readonly kind: 'reviewsToday'; readonly workspaceId: string };
+  | { readonly kind: 'reviewsToday'; readonly workspaceId: string }
+  | { readonly kind: 'graph'; readonly workspaceId: string };
 
 /**
  * Shorthand accepted by `settled`, `routePath`, and `Router` navigation methods
@@ -130,6 +131,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'trip':
     case 'learningToday':
     case 'reviewsToday':
+    case 'graph':
       return route.workspaceId;
     default:
       return undefined;
@@ -265,6 +267,7 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (section === 'learning' && boardId === 'today' && viewId === undefined) {
     return { kind: 'learningToday', workspaceId };
   }
+  if (section === 'graph' && boardId === undefined) return { kind: 'graph', workspaceId };
   if (
     section === 'learning' &&
     boardId === 'reviews' &&
@@ -356,6 +359,7 @@ export function settled(target: RouteTarget): Route {
   if (route.kind === 'learningToday' || route.learningToday) {
     return { kind: 'learningToday', workspaceId };
   }
+  if (route.kind === 'graph') return { kind: 'graph', workspaceId };
   if (route.boardId) {
     const viewId = route.viewId || undefined;
     const cardId = viewId ? route.cardId || undefined : undefined;
@@ -438,6 +442,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/learning/today`, basePath);
     case 'trip':
       return tripPath(next, basePath);
+    case 'graph':
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/graph`, basePath);
     case 'board': {
       const rest = encodeParts([next.boardId, next.viewId, next.cardId]);
       return buildUrl(
