@@ -2,7 +2,7 @@
   The people of the workspace, in a dialog the sidebar opens for who administers
   it. What it shows is `PeoplePanel.svelte`, made anew each time it opens.
   While the link of an invitation made here is shown and was neither copied nor
-  mailed, `Esc`, a press outside and its close button ask first
+  mailed, `Esc`, a press outside, its close button and "back" ask first
   (`close-guard.svelte.ts`): the link is not shown again.
 -->
 <script lang="ts">
@@ -13,7 +13,6 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import type { People, Workspace } from '$lib/state/index.ts';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
@@ -32,18 +31,11 @@
   let { open = $bindable(), workspace, people, inviteLink }: Props = $props();
 
   const workspaceName = $derived(nameOfWorkspace(workspace.info, m.shell_workspace_unnamed));
-  const guard = provideCloseGuard();
   const close = (): void => {
     open = false;
   };
-
   // The back button closes it, as the other dialogs: the page under it stays.
-  closeOnBack(
-    () => open,
-    () => {
-      open = false;
-    },
-  );
+  const guard = provideCloseGuard(() => open, close);
 </script>
 
 <Dialog.Root bind:open>

@@ -2,15 +2,22 @@
  * What keeps a dialog from closing at a touch: edits that are not saved yet, or
  * a secret shown this once (an API token, a calendar feed's address, the link
  * of an invitation) that was not copied. Closed by `Esc`, by a press outside,
- * or by its close button, a dialog that holds one asks first
+ * by its close button or by "back", a dialog that holds one asks first
  * (`CloseGuardDialog.svelte`); what closes it on purpose (a save, a choice that
  * leads elsewhere) does not ask.
+ *
+ * On "back" the dialog stays and its entry in the history is put back; the
+ * question has an entry of its own over it, so the next "back" answers the
+ * question as "Cancel" does and the dialog keeps what it holds. Closed by
+ * whatever way, the dialog takes the question with it.
  *
  * The dialog provides the guard (`provideCloseGuard`); what is inside it, at
  * any depth, says what it holds (`holdClose`) for as long as it is there.
  * Outside a guarded dialog, holding does nothing.
  */
 import { createContext, onDestroy } from 'svelte';
+
+import { closeOnBack } from '$lib/layout/back.svelte.ts';
 
 /** Why a dialog asks before it closes. */
 export type Held = 'unsaved' | 'secret';
@@ -59,6 +66,20 @@ export class CloseGuard {
     else this.#ask(held, close);
   }
 
+  /** "Back" came to the dialog: it stays and asks (`true`) while something holds it; `close` once the reader says to. */
+  stays(close: () => void): boolean {
+    const held = this.held();
+    if (held === undefined) return false;
+    this.#ask(held, close);
+    return true;
+  }
+
+  /** The dialog has closed: the question goes with it, and the closing it waited to do. */
+  dismiss(): void {
+    this.#proceed = undefined;
+    this.asking = false;
+  }
+
   /** The reader closes anyway. */
   leave(): void {
     const proceed = this.#proceed;
@@ -75,9 +96,22 @@ export class CloseGuard {
 
 const [getGuard, setGuard, hasGuard] = createContext<CloseGuard>();
 
-/** The guard of the dialog being made, for what is inside it. */
-export function provideCloseGuard(): CloseGuard {
-  return setGuard(new CloseGuard());
+/**
+ * The guard of the dialog being made, for what is inside it, open while
+ * `isOpen` and closed by `close`. It also gives the dialog its entry in the
+ * history (`closeOnBack`): "back" closes it, or asks while something holds it.
+ */
+export function provideCloseGuard(isOpen: () => boolean, close: () => void): CloseGuard {
+  const guard = setGuard(new CloseGuard());
+  closeOnBack(isOpen, close, () => guard.stays(close));
+  // Closed or gone by whatever way, the dialog leaves no question over nothing.
+  $effect.pre(() => {
+    if (!isOpen()) return;
+    return () => {
+      guard.dismiss();
+    };
+  });
+  return guard;
 }
 
 /**

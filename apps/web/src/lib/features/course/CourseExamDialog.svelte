@@ -1,8 +1,8 @@
 <!--
   Modal dialog for creating or editing a course exam (editors/admins and
   personal-space owners). Supports tri-state optional `examDate` (`null` clears).
-  With fields changed since it opened, `Esc`, a press outside and its close
-  button ask before what was typed is dropped (`close-guard.svelte.ts`);
+  With fields changed since it opened, `Esc`, a press outside, its close
+  button and "back" ask before what was typed is dropped (`close-guard.svelte.ts`);
   "Cancel" drops it without asking.
 -->
 <script lang="ts">
@@ -15,7 +15,6 @@
   import { provideCloseGuard } from '$lib/components/close-guard/close-guard.svelte.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
   import { parseCalendarDate } from '$lib/logic/dates.ts';
   import {
@@ -60,7 +59,7 @@
   const close = (): void => {
     open = false;
   };
-  const guard = provideCloseGuard();
+  const guard = provideCloseGuard(() => open, close);
   guard.hold(() => (open && !busy && formNow() !== opened ? 'unsaved' : undefined));
 
   $effect(() => {
@@ -77,13 +76,6 @@
       opened = formNow();
     });
   });
-
-  closeOnBack(
-    () => open,
-    () => {
-      open = false;
-    },
-  );
 
   function validate():
     { trimmedTitle: string; parsedDate: string | null; maxScore: number } | undefined {

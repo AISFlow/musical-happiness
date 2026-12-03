@@ -4,10 +4,9 @@
   line telling so, if the server refuses it. The name is the exception: it is
   saved with its own button, and the description at the head says which is which.
 
-  Closed by `Esc`, a press outside or its button while the name has edits not
-  saved, or while a token or a calendar feed's address made here is shown and
-  not copied, it asks first (`close-guard.svelte.ts`). The back button closes
-  it without asking: the step back has been taken by then.
+  Closed by `Esc`, a press outside, its button or "back" while the name has
+  edits not saved, or while a token or a calendar feed's address made here is
+  shown and not copied, it asks first (`close-guard.svelte.ts`).
 
   In groups: the screen, dates and language, notifications, data, and the
   account and its security.
@@ -45,7 +44,7 @@
   import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
   import { codeLines } from '$lib/editor/code-lines.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { closeOnBack, isOverlayEntry } from '$lib/layout/back.svelte.ts';
+  import { isOverlayEntry } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
   import {
@@ -142,21 +141,13 @@
     lastImport = undefined;
   }
 
-  closeOnBack(
-    () => open,
-    () => {
-      open = false;
-      resetImportSession();
-    },
-  );
-
   const workspaceName = $derived(nameOfWorkspace(workspace.info, m.shell_workspace_unnamed));
-  const guard = provideCloseGuard();
 
   function close(): void {
     open = false;
     resetImportSession();
   }
+  const guard = provideCloseGuard(() => open, close);
 
   const uid = $props.id();
   /**

@@ -2,9 +2,9 @@
   Modal dialog for creating or editing a course study meeting (editors/admins
   and personal-space owners). Uses reader's IANA time zone for date+time inputs
   via `@internationalized/date` helpers (`course-meeting-labels.ts`). With
-  fields changed since it opened, `Esc`, a press outside and its close button
-  ask before what was typed is dropped (`close-guard.svelte.ts`); "Cancel"
-  drops it without asking.
+  fields changed since it opened, `Esc`, a press outside, its close button and
+  "back" ask before what was typed is dropped (`close-guard.svelte.ts`);
+  "Cancel" drops it without asking.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -16,7 +16,6 @@
   import { provideCloseGuard } from '$lib/components/close-guard/close-guard.svelte.ts';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
   import { outlineUnits } from '$lib/logic/course-schedule.ts';
   import {
@@ -85,7 +84,7 @@
   const close = (): void => {
     open = false;
   };
-  const guard = provideCloseGuard();
+  const guard = provideCloseGuard(() => open, close);
   guard.hold(() => (open && !busy && formNow() !== opened ? 'unsaved' : undefined));
 
   const activeMemberIds = $derived(new Set(course.orderedMembers.map((member) => member.userId)));
@@ -131,13 +130,6 @@
       opened = formNow();
     });
   });
-
-  closeOnBack(
-    () => open,
-    () => {
-      open = false;
-    },
-  );
 
   function toggleUnit(unitId: string): void {
     if (selectedUnitIds.includes(unitId)) {
