@@ -68,7 +68,7 @@
       id="{uid}-paste"
       bind:value={pasted}
       rows={4}
-      class="max-h-48 font-mono"
+      class="max-h-40 font-mono"
       placeholder={m.academic_cite_paste_placeholder()}
       data-testid="academic-cite-paste"
     />
