@@ -59,8 +59,8 @@ pub enum TextFound {
 }
 
 /// A word as it is looked for: its ASCII letters in lower case, and nothing else
-/// changed. It is looked for as text, by position (`instr`, `strpos`), never as a
-/// pattern: no character of it means anything but itself.
+/// changed. It is looked for as text, by position (`strpos`), never as a pattern: no
+/// character of it means anything but itself.
 fn needle(word: &str) -> String {
     word.to_ascii_lowercase()
 }
