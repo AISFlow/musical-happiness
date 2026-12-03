@@ -141,7 +141,7 @@ function sniffDelimiter(text: string): string {
 }
 
 function tooWide(number: number): never {
-  refuse(
+  return refuse(
     'spreadsheet_too_large',
     `row ${number} has more than ${SPREADSHEET_BOUNDS.columns} columns`,
   );
