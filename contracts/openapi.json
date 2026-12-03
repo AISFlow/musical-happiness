@@ -2021,7 +2021,7 @@
         "description": "A request to change a user's password.",
         "properties": {
           "newPassword": {
-            "description": "The password to change to.",
+            "description": "The password to change to: checked against the Korean PIPA password creation\nrules (8+ characters with 3+ character types or 10+ characters with 2+ types, at\nmost 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive\ncharacters, and distinct from the account's user name and email).",
             "type": "string"
           },
           "oldPassword": {
@@ -4159,7 +4159,7 @@
       "FinishPasswordReset": {
         "properties": {
           "password": {
-            "description": "The new password: at least eight characters, at most 1024 bytes.",
+            "description": "The new password: at least 8 characters with 3+ character types or 10+ characters\nwith 2+ types, at most 1024 UTF-8 bytes, without control characters or 4+ identical\nconsecutive characters, and distinct from the account's user name and email.",
             "type": "string"
           },
           "token": {
@@ -5403,7 +5403,7 @@
             "type": "string"
           },
           "password": {
-            "description": "The password the account is to have: at least 8 characters, and at most 1024\nbytes in UTF-8.",
+            "description": "The password the account is to have: at least 8 characters and at most 1024\nUTF-8 bytes without control characters, combining at least 3 character types with\n8+ characters or 2+ types with 10+ characters, with fewer than 4 identical\nconsecutive characters and distinct from the account's user name and email.",
             "type": "string"
           },
           "username": {
@@ -10049,7 +10049,7 @@
             "type": "string"
           },
           "password": {
-            "description": "The password the account is to have: at least 8 characters, and at most 1024\nbytes in UTF-8.",
+            "description": "The password the account is to have: at least 8 characters and at most 1024\nUTF-8 bytes without control characters, combining at least 3 character types with\n8+ characters or 2+ types with 10+ characters, with fewer than 4 identical\nconsecutive characters and distinct from the account's user name and email.",
             "type": "string"
           },
           "username": {
@@ -10393,7 +10393,7 @@
         "description": "A request to give an account that has no password its first one.",
         "properties": {
           "password": {
-            "description": "The password to sign in with from now on.",
+            "description": "The password to sign in with from now on: checked against the Korean PIPA password\ncreation rules (8+ characters with 3+ character types or 10+ characters with 2+\ntypes, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical\nconsecutive characters, and distinct from the account's user name and email).",
             "type": "string"
           }
         },
@@ -19017,7 +19017,7 @@
     },
     "/api/v1/password-reset/complete": {
       "post": {
-        "description": "Consumes a reset token before its one-hour expiry and sets the new password.\nAll of the account's sessions and WebSocket connections end, and so do its other\nreset links, as they do when the password is changed or set by an operator. The sign-in\nlock of the account, at its user name and its email, ends, and so does the wait of the\naddress that finished the reset. An account that waits to be deleted waits still:\nsigning in with the new password shows the way back (`getAccountDeletion`), and\ntaking the deletion back is the person's own act there. A missing, expired or already\nused token answers the same 400, naming `token` in `errors`, and so does the token of\nan account whose erasing began.",
+        "description": "Consumes a reset token before its one-hour expiry and sets the new password.\nAll of the account's sessions and WebSocket connections end, and so do its other\nreset links, as they do when the password is changed or set by an operator. The sign-in\nlock of the account, at its user name and its email, ends, and so does the wait of the\naddress that finished the reset. An account that waits to be deleted waits still:\nsigning in with the new password shows the way back (`getAccountDeletion`), and\ntaking the deletion back is the person's own act there. A password that violates the\nKorean PIPA password creation rules answers 400 naming `password` without consuming the\ntoken. A missing, expired or already used token answers the same 400, naming `token` in\n`errors`, and so does the token of an account whose erasing began.",
         "operationId": "completePasswordReset",
         "requestBody": {
           "content": {
@@ -19173,7 +19173,7 @@
     },
     "/api/v1/register": {
       "post": {
-        "description": "Makes an account, with its own space (see \"The user's own space\"), and the\norganization it starts if it names one: `organizationName` names the organization\nand its first workspace, and the account administers both. Without\n`organizationName` (left out, or blank) the account starts with its own space\nalone, in no organization, and may start one later (`createOrganization`).\n\nThe first user of a server starts the server's own organization and administers\nthe server too: until there is one (`organizationRequired` of `getLoginOptions`), a\nregistration without `organizationName` is 400, and `errors` names it with the\nreason `required`. On a server that takes one organization (`org_creation` is\n`first_user_only`) only the first user registers; everybody after is\nrefused with 403 and the reason `invitation_required`, whatever else the request\nsays, and gets in by the link of an invitation (`acceptInvitation`). A name or an\nemail address that is taken is 409 with the reason `username_taken` or\n`email_taken`. Registering does not sign in.\n\nOn a server that asks for the email address to be confirmed (`emailVerification` of\n`getLoginOptions`), registering makes no account: it answers 202 with no body, and\nmails a link to the address, in the language of `language` (English or Korean), that\nmakes the account, and the organization if it names one, and signs in\n(`completeEmailVerification`).\nUntil then there is nothing of it but its name and address, which are taken as an\naccount's are, for seven days; a registration that is not confirmed by then is\nremoved, and its name and address are free again. The 202 sets a cookie that tells\nthe browser the registration was made from (`fvoci_signup`, `__Host-fvoci_signup`\nover HTTPS; `HttpOnly`, for the seven days): no session, it reaches nothing, and\nshows `completeEmailVerification` that the browser is the registrant's. A\nregistration from a browser that has the cookie of one that waits still replaces\nthat one: whoever mistyped an address registers again at once, under the same user\nname, and the link mailed for the first confirms nothing any more. Without the\ncookie the name and the address of a registration that waits are taken.\n\nThe name and the email address must not be blank, the email address must look like\none, the display name (`displayName`, may be left out) is checked as `patchMe` checks it,\nthe password must have at least 8 characters and at most 1024 bytes, and the organization\nname, where there is one, is read as a display name is; otherwise the\nrequest is 400, and `errors` names every member that is refused, each with\nits `reason`: `required`, `invalid_format`, `too_short`, `too_long` or\n`invalid_characters`.",
+        "description": "Makes an account, with its own space (see \"The user's own space\"), and the\norganization it starts if it names one: `organizationName` names the organization\nand its first workspace, and the account administers both. Without\n`organizationName` (left out, or blank) the account starts with its own space\nalone, in no organization, and may start one later (`createOrganization`).\n\nThe first user of a server starts the server's own organization and administers\nthe server too: until there is one (`organizationRequired` of `getLoginOptions`), a\nregistration without `organizationName` is 400, and `errors` names it with the\nreason `required`. On a server that takes one organization (`org_creation` is\n`first_user_only`) only the first user registers; everybody after is\nrefused with 403 and the reason `invitation_required`, whatever else the request\nsays, and gets in by the link of an invitation (`acceptInvitation`). A name or an\nemail address that is taken is 409 with the reason `username_taken` or\n`email_taken`. Registering does not sign in.\n\nOn a server that asks for the email address to be confirmed (`emailVerification` of\n`getLoginOptions`), registering makes no account: it answers 202 with no body, and\nmails a link to the address, in the language of `language` (English or Korean), that\nmakes the account, and the organization if it names one, and signs in\n(`completeEmailVerification`).\nUntil then there is nothing of it but its name and address, which are taken as an\naccount's are, for seven days; a registration that is not confirmed by then is\nremoved, and its name and address are free again. The 202 sets a cookie that tells\nthe browser the registration was made from (`fvoci_signup`, `__Host-fvoci_signup`\nover HTTPS; `HttpOnly`, for the seven days): no session, it reaches nothing, and\nshows `completeEmailVerification` that the browser is the registrant's. A\nregistration from a browser that has the cookie of one that waits still replaces\nthat one: whoever mistyped an address registers again at once, under the same user\nname, and the link mailed for the first confirms nothing any more. Without the\ncookie the name and the address of a registration that waits are taken.\n\nThe name and the email address must not be blank, the email address must look like\none, the display name (`displayName`, may be left out) is checked as `patchMe` checks it,\nthe password must satisfy the Korean PIPA password creation rules (at least 8 characters\nwith 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no\ncontrol characters, fewer than 4 identical consecutive characters, and distinct from the\nuser name and email), and the organization\nname, where there is one, is read as a display name is; otherwise the\nrequest is 400, and `errors` names every member that is refused, each with\nits `reason`: `required`, `invalid_format`, `too_short`, `too_long` or\n`invalid_characters`.",
         "operationId": "register",
         "parameters": [
           {
@@ -20809,7 +20809,7 @@
     },
     "/api/v1/users/me/password": {
       "post": {
-        "description": "Changes the password of the user of the session, who proves to know the old one.\nThe user's other sessions end, and this one goes on under a new cookie.\n\nA wrong old password is 400 (not 401: the session is good) with the reason\n`invalid_credentials`, and `errors` names `oldPassword`. Wrong ones are counted with the\nfailed logins to the account by its name, and too many are 429, also for a login.\nThe new password must have at least 8 characters and at most 1024 bytes; `errors`\nnames every member that is refused. A password\nthat was changed by somebody else while this request was under way is 409.",
+        "description": "Changes the password of the user of the session, who proves to know the old one.\nThe user's other sessions end, and this one goes on under a new cookie.\n\nA wrong old password is 400 (not 401: the session is good) with the reason\n`invalid_credentials`, and `errors` names `oldPassword`. Wrong ones are counted with the\nfailed logins to the account by its name, and too many are 429, also for a login.\nThe new password must satisfy the Korean PIPA password creation rules (8+ characters with\n3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no control\ncharacters, fewer than 4 identical consecutive characters, and distinct from the account's\nuser name and email); `errors` names every member that is refused. A password\nthat was changed by somebody else while this request was under way is 409.",
         "operationId": "changePassword",
         "requestBody": {
           "content": {
@@ -20870,7 +20870,7 @@
         ]
       },
       "put": {
-        "description": "Gives the account of the session its first password: for an account that has none\n(`hasPassword` of `getMe`), which was made by a sign-in through an organization's\nprovider. No password is asked for, as there is none: what vouches is a session\nmade through a provider in the last five minutes. Any other session is 403 with\nthe reason `sign_in_again`: the account signs in through the provider again\n(`startOidcLogin`) and sends the request from the session that comes of it.\nFrom then on the account signs in with it (`login`) by its user name, and reaches\nits own space so, also once it is no longer in the organization whose provider made\nit; an organization that takes only sessions made through its provider goes on\nasking for those (`sso_required`). The account's other sessions end, and this one\ngoes on under a new cookie, as after `changePassword`.\n\nFrom then on the account's own space takes only sessions that have shown the\npassword (`password_sign_in_required`, see \"The user's own space\"): this session,\nwhich was made through a provider and set the password without being asked for\none, opens it no more until it gives the password (`confirmPassword`). Its\nwebsocket connections stay open and hear no more of the space; those of the\naccount's other sessions are closed.\n\nOnce only: an account that has a password is 409, and changes it with\n`changePassword`. The password must have at least 8 characters and at most 1024\nbytes; otherwise the request is 400 and `errors` names `password`.",
+        "description": "Gives the account of the session its first password: for an account that has none\n(`hasPassword` of `getMe`), which was made by a sign-in through an organization's\nprovider. No password is asked for, as there is none: what vouches is a session\nmade through a provider in the last five minutes. Any other session is 403 with\nthe reason `sign_in_again`: the account signs in through the provider again\n(`startOidcLogin`) and sends the request from the session that comes of it.\nFrom then on the account signs in with it (`login`) by its user name, and reaches\nits own space so, also once it is no longer in the organization whose provider made\nit; an organization that takes only sessions made through its provider goes on\nasking for those (`sso_required`). The account's other sessions end, and this one\ngoes on under a new cookie, as after `changePassword`.\n\nFrom then on the account's own space takes only sessions that have shown the\npassword (`password_sign_in_required`, see \"The user's own space\"): this session,\nwhich was made through a provider and set the password without being asked for\none, opens it no more until it gives the password (`confirmPassword`). Its\nwebsocket connections stay open and hear no more of the space; those of the\naccount's other sessions are closed.\n\nOnce only: an account that has a password is 409, and changes it with\n`changePassword`. The password must satisfy the Korean PIPA password creation rules (8+\ncharacters with 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8\nbytes, no control characters, fewer than 4 identical consecutive characters, and distinct\nfrom the account's user name and email); otherwise the request is 400 and `errors` names\n`password`.",
         "operationId": "setPassword",
         "requestBody": {
           "content": {

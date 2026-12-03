@@ -127,6 +127,7 @@ test('an account made on its own starts in its own space and starts organization
   await form.getByLabel(/^user name$/i).fill(owner.username);
   await form.getByLabel(/email/i).fill(owner.email);
   await form.getByLabel(/^password$/i).fill(owner.password);
+  await form.getByLabel(/^confirm password$/i).fill(owner.password);
   await form.getByRole('button', { name: 'Create account' }).click();
   await expect(page.getByTestId('app-shell')).toBeVisible();
   // It starts in its own space, on its own copy of the welcome board of an own space.
@@ -177,6 +178,7 @@ test('an organization started on a Korean screen begins on the welcome board in 
   await form.getByLabel('사용자 이름', { exact: true }).fill(owner.username);
   await form.getByLabel('이메일 주소', { exact: true }).fill(owner.email);
   await form.getByLabel('비밀번호', { exact: true }).fill(owner.password);
+  await form.getByLabel('비밀번호 확인').fill(owner.password);
   await form.getByRole('button', { name: '계정 만들기' }).click();
   await expect(page.getByTestId('app-shell')).toBeVisible();
   // The account's settings leave the language to the device: the browser's is taken.

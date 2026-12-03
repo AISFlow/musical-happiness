@@ -205,6 +205,32 @@ export async function pressInBar(page: Page, command: BarCommand): Promise<void>
   else await wideTarget.click();
 }
 
+/**
+ * The lines of a container's menu in the top bar (`menu`, such as `wiki-menu`), opened
+ * where the pane has room, else "…" (`bar-menu`), which holds the same lines among the
+ * bar's own; closed again. `narrow` tells which was opened.
+ */
+export async function barMenuLines(
+  page: Page,
+  menu: string,
+): Promise<{ actions: string[]; narrow: boolean }> {
+  const bar = topBar(page);
+  const wide = bar.getByTestId(menu);
+  const barMenu = bar.getByTestId('bar-menu');
+  await expect(wide).toBeAttached();
+  await expect(barMenu.or(wide).filter({ visible: true })).toBeVisible();
+  const narrow = await barMenu.isVisible();
+  await (narrow ? barMenu : wide).click();
+  const lines = page.locator('[role="menuitem"][data-action]');
+  await expect(lines.first()).toBeVisible();
+  const actions = await lines.evaluateAll((all) =>
+    all.map((line) => line.getAttribute('data-action') ?? ''),
+  );
+  await page.keyboard.press('Escape');
+  await expect(lines).toHaveCount(0);
+  return { actions, narrow };
+}
+
 export async function nextFrame(page: Page): Promise<void> {
   await page.evaluate(
     () =>

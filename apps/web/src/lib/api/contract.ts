@@ -1763,9 +1763,10 @@ export interface paths {
          *     lock of the account, at its user name and its email, ends, and so does the wait of the
          *     address that finished the reset. An account that waits to be deleted waits still:
          *     signing in with the new password shows the way back (`getAccountDeletion`), and
-         *     taking the deletion back is the person's own act there. A missing, expired or already
-         *     used token answers the same 400, naming `token` in `errors`, and so does the token of
-         *     an account whose erasing began.
+         *     taking the deletion back is the person's own act there. A password that violates the
+         *     Korean PIPA password creation rules answers 400 naming `password` without consuming the
+         *     token. A missing, expired or already used token answers the same 400, naming `token` in
+         *     `errors`, and so does the token of an account whose erasing began.
          */
         post: operations["completePasswordReset"];
         delete?: never;
@@ -1895,7 +1896,10 @@ export interface paths {
          *
          *     The name and the email address must not be blank, the email address must look like
          *     one, the display name (`displayName`, may be left out) is checked as `patchMe` checks it,
-         *     the password must have at least 8 characters and at most 1024 bytes, and the organization
+         *     the password must satisfy the Korean PIPA password creation rules (at least 8 characters
+         *     with 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no
+         *     control characters, fewer than 4 identical consecutive characters, and distinct from the
+         *     user name and email), and the organization
          *     name, where there is one, is read as a display name is; otherwise the
          *     request is 400, and `errors` names every member that is refused, each with
          *     its `reason`: `required`, `invalid_format`, `too_short`, `too_long` or
@@ -2648,8 +2652,11 @@ export interface paths {
          *     account's other sessions are closed.
          *
          *     Once only: an account that has a password is 409, and changes it with
-         *     `changePassword`. The password must have at least 8 characters and at most 1024
-         *     bytes; otherwise the request is 400 and `errors` names `password`.
+         *     `changePassword`. The password must satisfy the Korean PIPA password creation rules (8+
+         *     characters with 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8
+         *     bytes, no control characters, fewer than 4 identical consecutive characters, and distinct
+         *     from the account's user name and email); otherwise the request is 400 and `errors` names
+         *     `password`.
          */
         put: operations["setPassword"];
         /**
@@ -2660,8 +2667,10 @@ export interface paths {
          *     A wrong old password is 400 (not 401: the session is good) with the reason
          *     `invalid_credentials`, and `errors` names `oldPassword`. Wrong ones are counted with the
          *     failed logins to the account by its name, and too many are 429, also for a login.
-         *     The new password must have at least 8 characters and at most 1024 bytes; `errors`
-         *     names every member that is refused. A password
+         *     The new password must satisfy the Korean PIPA password creation rules (8+ characters with
+         *     3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no control
+         *     characters, fewer than 4 identical consecutive characters, and distinct from the account's
+         *     user name and email); `errors` names every member that is refused. A password
          *     that was changed by somebody else while this request was under way is 409.
          */
         post: operations["changePassword"];
@@ -9646,7 +9655,12 @@ export interface components {
         };
         /** @description A request to change a user's password. */
         ChangePasswordRequest: {
-            /** @description The password to change to. */
+            /**
+             * @description The password to change to: checked against the Korean PIPA password creation
+             *     rules (8+ characters with 3+ character types or 10+ characters with 2+ types, at
+             *     most 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive
+             *     characters, and distinct from the account's user name and email).
+             */
             newPassword: string;
             /** @description The current password. */
             oldPassword: string;
@@ -10734,7 +10748,11 @@ export interface components {
          */
         FileVersionDiffLineKind: "equal" | "added" | "removed";
         FinishPasswordReset: {
-            /** @description The new password: at least eight characters, at most 1024 bytes. */
+            /**
+             * @description The new password: at least 8 characters with 3+ character types or 10+ characters
+             *     with 2+ types, at most 1024 UTF-8 bytes, without control characters or 4+ identical
+             *     consecutive characters, and distinct from the account's user name and email.
+             */
             password: string;
             /** @description The secret from the reset link's fragment. */
             token: string;
@@ -11429,8 +11447,10 @@ export interface components {
             /** @description The email address. */
             email: string;
             /**
-             * @description The password the account is to have: at least 8 characters, and at most 1024
-             *     bytes in UTF-8.
+             * @description The password the account is to have: at least 8 characters and at most 1024
+             *     UTF-8 bytes without control characters, combining at least 3 character types with
+             *     8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
+             *     consecutive characters and distinct from the account's user name and email.
              */
             password: string;
             /** @description The login name. */
@@ -13516,8 +13536,10 @@ export interface components {
              */
             organizationName?: string;
             /**
-             * @description The password the account is to have: at least 8 characters, and at most 1024
-             *     bytes in UTF-8.
+             * @description The password the account is to have: at least 8 characters and at most 1024
+             *     UTF-8 bytes without control characters, combining at least 3 character types with
+             *     8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
+             *     consecutive characters and distinct from the account's user name and email.
              */
             password: string;
             /** @description The login name. */
@@ -13688,7 +13710,12 @@ export interface components {
         };
         /** @description A request to give an account that has no password its first one. */
         SetPasswordRequest: {
-            /** @description The password to sign in with from now on. */
+            /**
+             * @description The password to sign in with from now on: checked against the Korean PIPA password
+             *     creation rules (8+ characters with 3+ character types or 10+ characters with 2+
+             *     types, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical
+             *     consecutive characters, and distinct from the account's user name and email).
+             */
             password: string;
         };
         /**

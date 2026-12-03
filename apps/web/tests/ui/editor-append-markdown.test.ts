@@ -253,5 +253,90 @@ describe('a suggestion put at the end of a body', () => {
     const stored5 = toStoredDoc(e5.getJSON() as DocNode);
     const codeText = stored5.content?.[1]?.content?.[1]?.content?.[0]?.content?.[0]?.text;
     expect(codeText).toBe('text = """first\n\n\nlast"""');
+
+    // 6. CommonMark 4-space (and tab) indented code blocks containing `<details>` / `<summary>`
+    //    stay verbatim code blocks rather than splitting or prematurely closing quiz `<details>`.
+    const indentedInQuiz = normalizeQuizMarkdown(
+      [
+        '<details>',
+        '<summary>Q4. HTML 접기 태그 문법</summary>',
+        '    <details><summary>안쪽 예시</summary>코드 본문</details>',
+        '',
+        '',
+        '\t<details>',
+        '\t<summary>탭 들여쓰기</summary>',
+        '\t</details>',
+        '</details>',
+      ].join('\n'),
+    );
+    const e6 = create();
+    expect(appendMarkdown(e6, indentedInQuiz)).toBe(true);
+    expect(blocks(e6)).toEqual(['paragraph', 'details']);
+    const stored6 = toStoredDoc(e6.getJSON() as DocNode);
+    const q4Content = stored6.content?.[1]?.content?.[1]?.content;
+    expect(q4Content?.[0]?.type).toBe('codeBlock');
+    expect(q4Content?.[0]?.content?.[0]?.text).toBe(
+      [
+        '<details><summary>안쪽 예시</summary>코드 본문</details>',
+        '',
+        '',
+        '<details>',
+        '<summary>탭 들여쓰기</summary>',
+        '</details>',
+      ].join('\n'),
+    );
+
+    // Top-level 4-space indented code block on line 0 is also preserved as a code block.
+    const topLevelIndented = '    <details><summary>코드만</summary>예시</details>';
+    expect(normalizeQuizMarkdown(topLevelIndented)).toBe(topLevelIndented);
+    const e7 = create();
+    expect(appendMarkdown(e7, normalizeQuizMarkdown(topLevelIndented))).toBe(true);
+    expect(blocks(e7)).toEqual(['paragraph', 'codeBlock']);
+
+    // 7. CommonMark lazy paragraph continuation (4+ spaces immediately after a paragraph line,
+    //    both inside an outer fence and bare) unwraps and normalizes `<details>` instead of skipping,
+    //    while inline backtick/escaped `<details>` on a lazy line keeps the outer fence intact.
+    const lazyBare = normalizeQuizMarkdown(
+      ['퀴즈 안내:', '    <details><summary>Q5. 지연 줄</summary>정답</details>'].join('\n'),
+    );
+    const e8 = create();
+    expect(appendMarkdown(e8, lazyBare)).toBe(true);
+    expect(blocks(e8)).toEqual(['paragraph', 'paragraph', 'details']);
+
+    const lazyFenced = normalizeQuizMarkdown(
+      [
+        '```markdown',
+        '퀴즈 안내:',
+        '    <details><summary>Q6. 펜스 안 지연 줄</summary>정답</details>',
+        '```',
+      ].join('\n'),
+    );
+    const e9 = create();
+    expect(appendMarkdown(e9, lazyFenced)).toBe(true);
+    expect(blocks(e9)).toEqual(['paragraph', 'paragraph', 'details']);
+
+    const lazyInlineCodeFence = [
+      '```markdown',
+      '설명:',
+      '    `<details>` 및 \\<details> 리터럴',
+      '```',
+    ].join('\n');
+    expect(normalizeQuizMarkdown(lazyInlineCodeFence)).toBe(lazyInlineCodeFence);
+
+    // 8. 10,000 consecutive blank lines inside an indented code block normalize in linear time (< 50ms).
+    const hugeIndented = [
+      '<details><summary>Q7. 대용량 빈 줄</summary>본문</details>',
+      '',
+      '    const start = 1;',
+      ...Array.from({ length: 10_000 }, () => ''),
+      '    const end = 2;',
+    ].join('\n');
+    const t0 = performance.now();
+    const hugeOut = normalizeQuizMarkdown(hugeIndented);
+    const elapsedMs = performance.now() - t0;
+    expect(elapsedMs).toBeLessThan(50);
+    expect(hugeOut).toContain(
+      '    const start = 1;\n' + '\n'.repeat(10_000) + '    const end = 2;',
+    );
   });
 });
