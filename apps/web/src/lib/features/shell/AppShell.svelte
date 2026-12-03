@@ -59,6 +59,7 @@
     timeHref?: string | undefined;
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
+    graph?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
     containerHref: (container: ContainerPlace) => string;
@@ -94,6 +95,7 @@
     timeHref,
     onOpenTime,
     todayHub,
+    graph,
     reviewsToday = false,
     learningToday = false,
     containerHref,
@@ -208,6 +210,7 @@
       onOpen: () => void (entry.onOpen(), (sidebar.drawerOpen = false)),
     };
   const todayHubEntry = $derived(drawerEntry(todayHub));
+  const graphEntry = $derived(drawerEntry(graph));
 
   function openSettings(): void {
     if (!drawerOut) {
@@ -372,6 +375,7 @@
       {timeHref}
       onOpenTime={closeDrawerThen(onOpenTime)}
       todayHub={todayHubEntry}
+      graph={graphEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,

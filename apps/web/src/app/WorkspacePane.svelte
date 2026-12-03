@@ -13,6 +13,7 @@
   const myTimePageChunk = new LazyChunk(() => import('./MyTimePage.svelte'));
   const todayHubChunk = new LazyChunk(() => import('./TodayHubPage.svelte'));
   const studioPageChunk = new LazyChunk(() => import('./DocumentStudioPage.svelte'));
+  const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
 </script>
 
 <script lang="ts">
@@ -265,6 +266,17 @@
   </LazyView>
 {:else if router.route.kind === 'reviewsToday' || router.route.kind === 'learningToday'}
   <NotFound {router} />
+{:else if router.route.kind === 'graph'}
+  {#if workspace.backend.graph && !isOwnSpace(shown)}
+    {@const workspaceId = router.route.workspaceId}
+    <LazyView chunk={graphPageChunk}>
+      {#snippet children(GraphPage)}
+        <GraphPage {workspace} {router} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
 {:else if router.route.kind === 'diary'}
   {#key router.route.diaryId}
     <LazyView chunk={diaryPageChunk}>

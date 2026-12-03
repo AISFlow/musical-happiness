@@ -16,6 +16,7 @@
   import SearchIcon from '@lucide/svelte/icons/search';
   import ShieldCheckIcon from '@lucide/svelte/icons/shield-check';
   import SunIcon from '@lucide/svelte/icons/sun';
+  import WaypointsIcon from '@lucide/svelte/icons/waypoints';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
   import UsersIcon from '@lucide/svelte/icons/users';
   import XIcon from '@lucide/svelte/icons/x';
@@ -58,6 +59,8 @@
     timeHref?: string | undefined;
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
+    /** The knowledge graph of the workspace; none of an own space. */
+    graph?: { active: boolean; onOpen: () => void } | undefined;
     containerHref: (container: ContainerPlace) => string;
     /** Where the reader's stars lead; none, no stars. */
     favoritePlaces?: FavoritePlaces | undefined;
@@ -79,6 +82,7 @@
     timeHref,
     onOpenTime,
     todayHub,
+    graph,
     containerHref,
     favoritePlaces,
     beside,
@@ -290,6 +294,17 @@
       label={m.today_hub_title()}
       onclick={todayHub.onOpen}
       icon={SunIcon}
+    />
+  </div>
+{/if}
+{#if graph && !ownSpace && workspace.me?.id}
+  <div class="shrink-0 px-2 pb-1">
+    <SidebarNavButton
+      testId="open-graph"
+      active={graph.active}
+      label={m.shell_graph()}
+      onclick={graph.onOpen}
+      icon={WaypointsIcon}
     />
   </div>
 {/if}
