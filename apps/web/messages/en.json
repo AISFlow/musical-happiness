@@ -3532,5 +3532,6 @@
   "filing_report_callouts": "Key changes in wording",
   "filing_report_figures": "Figures that changed",
   "filing_report_unchanged_left_out": "{count} unchanged sections are left out.",
-  "filing_report_more": "{count} more rows are in the downloaded report."
+  "filing_report_more": "{count} more rows are in the downloaded report.",
+  "filing_stale": "The filings changed after this comparison: compare them again."
 }

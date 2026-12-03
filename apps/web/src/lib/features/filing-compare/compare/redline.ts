@@ -9,10 +9,12 @@
  * is shown as its paragraphs taken out and written anew (`fellBack`), never
  * by holding the page.
  *
- * A space alone between two changes goes with them (a tab, which parts
- * the cells of a table, stays), so that a sentence
- * rewritten reads as one taken out and one written, not as words cut by
- * unchanged spaces.
+ * Paragraphs that differ in their spaces alone are shared, each year's
+ * text kept with them (`was`), so that each side of the redline is that
+ * year's text, character for character. A space alone between two changes
+ * goes with them (a tab, which parts the cells of a table, stays), so that
+ * a sentence rewritten reads as one taken out and one written, not as words
+ * cut by unchanged spaces.
  */
 import { DiffBudget, diffSequence, type DiffRun } from '$lib/logic/sequence-diff.ts';
 
@@ -23,7 +25,10 @@ export type PieceStep = 'same' | 'removed' | 'added';
 
 export interface Piece {
   step: PieceStep;
+  /** The text; of shared text, as the current year writes it. */
   text: string;
+  /** Of shared text, as the prior year writes it, where its spaces differ. */
+  was?: string;
 }
 
 export interface Redline {
@@ -51,11 +56,17 @@ function tokensOf(text: string, level: RedlineLevel): string[] {
 class Pieces {
   readonly list: Piece[] = [];
 
-  push(step: PieceStep, text: string): void {
-    if (text === '') return;
+  /** Adds text; of shared text, `was` is the prior year's where it differs. */
+  push(step: PieceStep, text: string, was = text): void {
+    if (text === '' && was === '') return;
     const last = this.list.at(-1);
-    if (last?.step === step) last.text += text;
-    else this.list.push({ step, text });
+    if (last?.step === step) {
+      const before = last.was ?? last.text;
+      last.text += text;
+      if (last.was !== undefined || was !== text) last.was = before + was;
+    } else {
+      this.list.push(was === text ? { step, text } : { step, text, was });
+    }
   }
 }
 
@@ -118,12 +129,12 @@ function spacesWithChanges(pieces: readonly Piece[]): Piece[] {
       after.step !== 'same';
     if (piece.step === 'removed') gone += piece.text;
     else if (piece.step === 'added') come += piece.text;
-    else if (between && /^ +$/.test(piece.text)) {
-      gone += piece.text;
+    else if (between && /^ +$/.test(piece.text) && /^ +$/.test(piece.was ?? ' ')) {
+      gone += piece.was ?? piece.text;
       come += piece.text;
     } else {
       flush();
-      out.push('same', piece.text);
+      out.push('same', piece.text, piece.was);
     }
   });
   flush();
@@ -154,7 +165,9 @@ export function redline(
     if (!run) continue;
     const next = runs[at + 1];
     if (run.step === 'same') {
-      out.push('same', b.slice(run.to, run.to + run.length).join(''));
+      // Paragraphs alike but for their spaces: each year's own text is kept.
+      const was = a.slice(run.from, run.from + run.length).join('');
+      out.push('same', b.slice(run.to, run.to + run.length).join(''), was);
     } else if (run.step === 'removed' && next?.step === 'added') {
       const gone = a.slice(run.from, run.from + run.length).join('');
       const come = b.slice(next.to, next.to + next.length).join('');

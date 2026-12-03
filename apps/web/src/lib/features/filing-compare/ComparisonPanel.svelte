@@ -75,7 +75,9 @@
       })}
     </p>
     {#if studio.stale}
-      <p role="alert" class="text-sm text-destructive">{m.filing_compare_needs()}</p>
+      <p role="alert" class="text-sm text-destructive" data-testid="filing-stale">
+        {m.filing_stale()}
+      </p>
     {/if}
     {#each cutNotes as note, index (index)}
       <p class="text-sm text-muted-foreground">{note}</p>

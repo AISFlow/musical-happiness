@@ -20,10 +20,13 @@ const AMOUNT =
 /** A cell that is the numbers of notes it refers to: `14`, `5,6`, `3, 12`. */
 const NOTE_NUMBERS = /^\d{1,2}(?:\s*,\s*\d{1,2})*$/;
 const YEAR = /^(?:19|20)\d{2}$/;
+/** No cell longer holds an amount: and `AMOUNT` is never tried on a long run of spaces. */
+const LONGEST_AMOUNT = 40;
 
 /** The amount a cell holds; undefined for a cell that holds none, a year, or notes' numbers. */
 export function amountOf(cell: string): Amount | undefined {
   const text = cell.trim();
+  if (text.length > LONGEST_AMOUNT) return undefined;
   if (DASHES.test(text)) return { value: 0, decimals: 0, percent: false };
   if (NOTE_NUMBERS.test(text) || YEAR.test(text)) return undefined;
   const found = AMOUNT.exec(text);

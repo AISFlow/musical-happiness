@@ -14,7 +14,7 @@ import type { Callout, Report, ReportTable } from './model.ts';
 /** `text` with Markdown's markup characters escaped, on one line. */
 export function escapeMarkdown(text: string): string {
   return plainText(text)
-    .replace(/[\\`*_[\]|<>~#!]/g, (char) => `\\${char}`)
+    .replace(/[\\`*_[\]|<>~#!&]/g, (char) => `\\${char}`)
     .replace(/\s*\n\s*/g, ' ')
     .trim();
 }

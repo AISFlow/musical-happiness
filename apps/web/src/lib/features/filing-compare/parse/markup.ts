@@ -2,10 +2,12 @@
  * The text of HTML or XML (a page saved from DART or EDGAR, a filing's XML,
  * the parts of a `.docx` or a `.hwpx`), read in one pass without a DOM and
  * without a regular expression over the markup: nothing is drawn, nothing
- * runs, nothing is fetched. A block (a paragraph, a heading, a row, a line
- * break) ends a line; a cell ends with a tab, so a table's rows read as
- * lines of cells. What a script, a style or a comment holds is dropped, as
- * is a tag left open at the end. Text is taken as written, its character
+ * runs, nothing is fetched. A block (a paragraph, a heading) starts and ends
+ * a line, so that two blocks have an empty line between them, as two
+ * paragraphs of text have; a line break ends a line. A cell ends with a
+ * tab, and a row its line, so a table reads as lines of cells, one under
+ * the other. What a script, a style or a comment holds is dropped, as is a
+ * tag left open at the end. Text is taken as written, its character
  * references read (entities.ts), its runs of white space one space.
  */
 import { decodeEntities } from './entities.ts';
@@ -45,6 +47,7 @@ const BLOCKS = new Set([
   'pre',
   'section',
   'table',
+  'tbl',
   'tbody',
   'tfoot',
   'thead',
@@ -127,9 +130,15 @@ class Collected {
     this.#parts.push(separator);
   }
 
+  /** Ends a row's line: once, where the row before ended its own. */
+  row(): void {
+    if (this.#parts.at(-1) !== '\n') this.#parts.push('\n');
+  }
+
   joined(): string {
     return this.#parts
       .join('')
+      .replace(/ {2,}/g, ' ')
       .replace(/ *\t */g, '\t')
       .replace(/ *\n */g, '\n')
       .replace(/\t+\n/g, '\n')
@@ -218,10 +227,15 @@ export function markupText(markup: string): string {
     } else if (effect === 'tab') {
       into.mark('\t');
     } else if (effect === 'block') {
-      const row = tag.name === 'tr' || tag.name === 'table';
-      if (row) inCell = false;
-      if (inCell) into.text(' ');
-      else into.mark('\n');
+      if (tag.name === 'tr') {
+        // Rows of a table are lines one under the other, with no empty line between.
+        inCell = false;
+        into.row();
+      } else {
+        if (tag.name === 'table' || tag.name === 'tbl') inCell = false;
+        if (inCell) into.text(' ');
+        else into.mark('\n');
+      }
     }
   }
   return into.joined();

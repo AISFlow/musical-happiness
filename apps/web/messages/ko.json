@@ -3532,5 +3532,6 @@
   "filing_report_callouts": "주요 문구 변경",
   "filing_report_figures": "수치 증감",
   "filing_report_unchanged_left_out": "동일한 구역 {count}개는 표에서 뺐습니다.",
-  "filing_report_more": "나머지 {count}행은 내려받은 보고서에 있습니다."
+  "filing_report_more": "나머지 {count}행은 내려받은 보고서에 있습니다.",
+  "filing_stale": "비교한 뒤 자료가 바뀌었습니다. 다시 비교해 주세요."
 }

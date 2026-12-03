@@ -51,6 +51,18 @@ function cutAt(text: string, at: number, way: 1 | -1): number {
   return at;
 }
 
-/** One side of a redline: the prior year's (what was taken out) or the current year's (what was written). */
-export const sideOf = (pieces: readonly Piece[], side: 'prior' | 'current'): Piece[] =>
-  pieces.filter((piece) => piece.step !== (side === 'prior' ? 'added' : 'removed'));
+/**
+ * One side of a redline: the prior year's text (what was taken out among
+ * it) or the current year's (what was written), shared text as that year
+ * writes it.
+ */
+export function sideOf(pieces: readonly Piece[], side: 'prior' | 'current'): Piece[] {
+  const other = side === 'prior' ? 'added' : 'removed';
+  return pieces.flatMap((piece): Piece[] => {
+    if (piece.step === other) return [];
+    if (piece.step === 'same' && side === 'prior' && piece.was !== undefined) {
+      return [{ step: 'same', text: piece.was }];
+    }
+    return [{ step: piece.step, text: piece.text }];
+  });
+}

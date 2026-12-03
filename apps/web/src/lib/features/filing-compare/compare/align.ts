@@ -1,7 +1,8 @@
 /**
  * The sections of two years' filings paired, the prior year's (`FY t-1`)
  * with the current year's (`FY t`): first those whose titles are the same
- * and found once on each side, then the rest by a score, the best first.
+ * and found once on each side, then those whose texts are (a note renamed),
+ * then the rest by a score, the best first.
  * The score weighs how alike the titles are (similar.ts) most, the note's
  * number as a hint (the same number, or one within three: notes move when
  * one is put in before them), and how alike the texts are. A title shared
@@ -74,29 +75,40 @@ function prepare(section: Section): Prepared {
 }
 
 /** What two sections are paired by when their titles are the same: their group, and an item's number. */
-function exactKey(side: Prepared): string {
+function titleKey(side: Prepared): string {
   const { group, section, label } = side;
   return group === 'item' ? `item|${section.number ?? ''}` : `${group}|${label}`;
 }
 
-/** Pairs the sections whose key is found once on each side. */
+/** Under this many characters, two texts the same say too little to pair their sections. */
+const TELLING_TEXT = 40;
+
+/** What two sections are paired by when their texts are the same: their group, and a text that tells. */
+function textKey(side: Prepared): string | undefined {
+  const text = squash(side.section.body);
+  return text.length < TELLING_TEXT ? undefined : `${side.group}|${text}`;
+}
+
+/** Pairs the sections not yet paired whose `key` is found once on each side. */
 function pairExact(
   a: readonly Prepared[],
   b: readonly Prepared[],
   matched: Map<number, number>,
+  key: (side: Prepared) => string | undefined,
 ): void {
-  const count = (sides: readonly Prepared[]): Map<string, number[]> => {
+  const taken = new Set(matched.values());
+  const count = (sides: readonly Prepared[], skip: (at: number) => boolean) => {
     const by = new Map<string, number[]>();
     sides.forEach((side, at) => {
-      const key = exactKey(side);
-      by.set(key, [...(by.get(key) ?? []), at]);
+      const found = skip(at) ? undefined : key(side);
+      if (found !== undefined) by.set(found, [...(by.get(found) ?? []), at]);
     });
     return by;
   };
-  const before = count(a);
-  const after = count(b);
-  for (const [key, priors] of before) {
-    const currents = after.get(key);
+  const before = count(a, (at) => matched.has(at));
+  const after = count(b, (at) => taken.has(at));
+  for (const [found, priors] of before) {
+    const currents = after.get(found);
     if (priors.length === 1 && currents?.length === 1)
       matched.set(priors[0] ?? 0, currents[0] ?? 0);
   }
@@ -124,12 +136,12 @@ class Scorer {
     ) {
       hint = 0.05;
     }
-    const head = 0.6 * title + hint;
+    const head = 0.5 * title + hint;
     if (head < 0.15 || this.#texts <= 0) return head;
     this.#texts -= 1;
     p.words ??= wordSet(p.section.body, TEXT_WORDS);
     c.words ??= wordSet(c.section.body, TEXT_WORDS);
-    return head + 0.25 * dice(p.words, c.words);
+    return head + 0.35 * dice(p.words, c.words);
   }
 }
 
@@ -212,7 +224,8 @@ export function alignSections(prior: readonly Section[], current: readonly Secti
   const a = prior.map(prepare);
   const b = current.map(prepare);
   const matched = new Map<number, number>();
-  pairExact(a, b, matched);
+  pairExact(a, b, matched, titleKey);
+  pairExact(a, b, matched, textKey);
   pairScored(a, b, matched);
   return inOrder(prior, current, matched);
 }
