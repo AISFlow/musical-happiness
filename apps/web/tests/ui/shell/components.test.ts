@@ -308,7 +308,7 @@ describe('the sidebar over a workspace', () => {
 
   it('the search narrows the boards and leaves out the categories without a match', async () => {
     await mount();
-    const search = screen.getByRole('textbox', { name: 'Find a board, wiki, or course' });
+    const search = screen.getByRole('textbox', { name: 'Find a board, wiki, course, or trip' });
     await fireEvent.input(search, { target: { value: 'notes' } });
     expect(titles()).toEqual(['Meeting notes', 'Study notes']);
 
@@ -331,9 +331,12 @@ describe('the sidebar over a workspace', () => {
     await mount();
     expect(document.querySelectorAll('[data-drag-item]')).toHaveLength(8);
     expect(document.querySelectorAll('[data-drag-list]')).toHaveLength(4);
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Find a board, wiki, or course' }), {
-      target: { value: 'notes' },
-    });
+    await fireEvent.input(
+      screen.getByRole('textbox', { name: 'Find a board, wiki, course, or trip' }),
+      {
+        target: { value: 'notes' },
+      },
+    );
     expect(document.querySelectorAll('[data-drag-item]')).toHaveLength(0);
     expect(document.querySelectorAll('[data-drag-list]')).toHaveLength(0);
   });
@@ -362,9 +365,9 @@ describe('the sidebar over a workspace', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it('the foot has "Add board, wiki, or course" and the reader’s account, named by the reader', async () => {
+  it('the foot has "Add board, wiki, course, or trip" and the reader’s account, named by the reader', async () => {
     const { onAddBoard, onOpenSettings } = await mount();
-    await fireEvent.click(screen.getByRole('button', { name: 'Add board, wiki, or course' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Add board, wiki, course, or trip' }));
     expect(onAddBoard).toHaveBeenCalledOnce();
     await fireEvent.click(
       screen.getByRole('button', { name: '김하나 (@hana): account and settings' }),

@@ -104,9 +104,14 @@
     const active = workspace.activeContainer;
     return active?.kind === 'diary' && active.diaryId === containerId ? active : undefined;
   });
+  /** The open trip, where the page is one. */
+  const trip = $derived.by(() => {
+    const active = workspace.activeContainer;
+    return active?.kind === 'trip' && active.tripId === containerId ? active : undefined;
+  });
   /** The container as it is read where it is open, else as the list has it. */
   const container = $derived(
-    store?.board ?? wiki?.wiki ?? course?.course ?? diary?.diary ?? listed,
+    store?.board ?? wiki?.wiki ?? course?.course ?? diary?.diary ?? trip?.trip ?? listed,
   );
   /** Whether an open wiki already renders its own `<h1>` (an open page or its not-found screen). */
   const wikiHasHeading = $derived(

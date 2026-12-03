@@ -40,12 +40,17 @@
     tripId ? tripFiles(workspace.backend, tripId, m.trip_voucher()) : undefined,
   );
 
+  // Read while it is shown, and the shell's container on the page: the board shown before lets go.
   $effect(() => {
     const opened = store;
     if (!opened) return;
-    opened.open();
+    const deactivate = untrack(() => {
+      opened.open();
+      return workspace.activateContainer(opened);
+    });
     return () => {
       opened.close();
+      deactivate();
     };
   });
 

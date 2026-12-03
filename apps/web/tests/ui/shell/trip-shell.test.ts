@@ -1,0 +1,162 @@
+/**
+ * A trip in the shell as a board, wiki or course is: its mark in the sidebar,
+ * its words when it has no title, its kind in the trash, its place among the
+ * recently opened, and the search of the sidebar finding the open ones the
+ * reader has not joined.
+ * And the sidebar as a phone's drawer: the knowledge graph beside Today, the
+ * tools of the workspace at the foot of the list that scrolls, so that the
+ * list keeps its room; beside the board, all at the foot as before.
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { recentOfRoute } from '../../../src/app/recent-places.ts';
+import { routePath } from '../../../src/app/router.svelte.ts';
+import ContainerIcon from '$lib/features/shell/ContainerIcon.svelte';
+import Sidebar from '$lib/features/shell/Sidebar.svelte';
+import type { ContainerPlace } from '$lib/logic/urls.ts';
+import type { Workspace } from '$lib/state/index.ts';
+import { createTrip } from '$lib/state/trip.svelte.ts';
+
+import { loadTemplates, settle, setup } from '../../state/support.ts';
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+const hrefOf = (container: ContainerPlace): string =>
+  routePath({ workspaceId: container.workspaceId, boardId: container.id }, '');
+
+function show(workspace: Workspace, beside: boolean, containerId?: string): void {
+  render(Sidebar, {
+    props: {
+      workspace,
+      containerId,
+      containerHref: hrefOf,
+      beside,
+      todayHub: { active: false, onOpen: vi.fn() },
+      graph: { active: false, onOpen: vi.fn() },
+      timeHref: '/me/time',
+      orgHref: '/org/o1',
+      onOpenOperatorAdmin: vi.fn(),
+      onSwitchWorkspace: vi.fn(),
+      onOpenContainer: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onAddBoard: vi.fn(),
+      onClose: vi.fn(),
+    },
+  });
+}
+
+describe('the mark of a trip', () => {
+  it('is a plane, in a frame without an icon and at the corner of one', () => {
+    render(ContainerIcon, {
+      props: { icon: undefined, title: 'Coast', locale: 'en', kind: 'trip' },
+    });
+    const framed = document.querySelector('[data-board-icon="trip"]');
+    expect(framed).toHaveAttribute('data-kind', 'trip');
+    expect(framed?.querySelector('svg')).not.toBeNull();
+    cleanup();
+    render(ContainerIcon, { props: { icon: '🏝', title: 'Coast', locale: 'en', kind: 'trip' } });
+    const marked = document.querySelector('[data-board-icon="icon"]');
+    expect(marked).toHaveAttribute('data-kind', 'trip');
+    expect(marked?.querySelector('svg')).not.toBeNull();
+  });
+});
+
+describe('a trip among the recently opened', () => {
+  it('is kept by its identifier, as a board, wiki or course is', () => {
+    expect(recentOfRoute({ kind: 'trip', workspaceId: 'w1', tripId: 't1' })).toEqual({
+      id: 't1',
+      kind: 'container',
+    });
+  });
+});
+
+describe('a trip in the trash', () => {
+  it('says it is a trip, and the words for one without a title', async () => {
+    const { workspace, backend, world } = setup(await loadTemplates());
+    const shared = world.workspace.id;
+    const named = await createTrip(backend, shared, { title: 'Coast', visibility: 'open' });
+    const untitled = await createTrip(backend, shared, { title: '', visibility: 'open' });
+    await backend.deleteContainer(named.id);
+    await backend.deleteContainer(untitled.id);
+    await workspace.load();
+    show(workspace, true);
+    await fireEvent.click(screen.getByTestId('open-trash'));
+    await waitFor(() => {
+      expect(document.querySelectorAll('[data-trash-item][data-kind="trip"]')).toHaveLength(2);
+    });
+    const items = [...document.querySelectorAll('[data-trash-item][data-kind="trip"]')];
+    expect(items.map((item) => item.getAttribute('data-trash-item')).sort()).toEqual([
+      '(Untitled trip)',
+      'Coast',
+    ]);
+    for (const item of items) {
+      expect(item.querySelector('[data-testid="trash-kind"]')).toHaveTextContent('trip');
+    }
+  });
+});
+
+describe('the search of the sidebar', () => {
+  it('finds the open wikis, courses and trips the reader has not joined, each once', async () => {
+    const { workspace, other, world } = setup(await loadTemplates());
+    const shared = world.workspace.id;
+    await other.wiki.createWiki(shared, { title: 'Harbor wiki', visibility: 'open' });
+    await other.course.createCourse(shared, { title: 'Harbor course', visibility: 'open' });
+    await createTrip(other, shared, { title: 'Harbor trip', visibility: 'open' });
+    await workspace.load();
+    show(workspace, true);
+    await fireEvent.input(screen.getByTestId('sidebar-search'), { target: { value: 'harbor' } });
+    await settle();
+    const more = screen.getByTestId('search-more');
+    const names = [...more.querySelectorAll('a')].map((link) => link.getAttribute('aria-label'));
+    expect(names.sort()).toEqual([
+      'Harbor course, course',
+      'Harbor trip, trip',
+      'Harbor wiki, wiki',
+    ]);
+  });
+});
+
+describe('the sidebar as a drawer', () => {
+  const TOOLS = ['open-trash', 'open-my-time', 'open-organization', 'open-operator-admin'];
+  const PINNED = ['add-board', 'workspace-switcher', 'open-settings'];
+
+  async function loaded(): Promise<Workspace> {
+    const { workspace } = setup(await loadTemplates());
+    await workspace.load();
+    return workspace;
+  }
+
+  it('puts Today and the graph side by side, and the tools at the foot of the list', async () => {
+    show(await loaded(), false);
+    const today = screen.getByTestId('open-today-hub');
+    const graph = screen.getByTestId('open-graph');
+    const row = today.parentElement;
+    expect(row).toBe(graph.parentElement);
+    expect(row).toHaveClass('grid', 'grid-cols-2');
+
+    const list = screen.getByTestId('sidebar-list');
+    const tools = screen.getByTestId('sidebar-drawer-tools');
+    expect(list).toContainElement(tools);
+    for (const testId of TOOLS) expect(tools).toContainElement(screen.getByTestId(testId));
+    // After the button that makes a category, the last of the list's own.
+    const made = screen.getByTestId('new-category');
+    expect(made.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const testId of PINNED) expect(list).not.toContainElement(screen.getByTestId(testId));
+  });
+
+  it('beside the board keeps every tool at its foot, under the list, and Today over the graph', async () => {
+    show(await loaded(), true);
+    expect(screen.getByTestId('open-today-hub').parentElement).not.toBe(
+      screen.getByTestId('open-graph').parentElement,
+    );
+    expect(screen.queryByTestId('sidebar-drawer-tools')).toBeNull();
+    const list = screen.getByTestId('sidebar-list');
+    for (const testId of [...TOOLS, ...PINNED]) {
+      expect(list).not.toContainElement(screen.getByTestId(testId));
+    }
+  });
+});

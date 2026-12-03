@@ -17,9 +17,13 @@
 
   At the foot, folded (`SidebarFold`): the boards hidden from it, and the open
   ones of the workspace the reader has neither made nor joined, which come up
-  into the list once they are joined (by the first write on them).
+  into the list once they are joined (by the first write on them). A search
+  finds those too. Under them what the sidebar puts there (`footer`): in a
+  phone's drawer, the tools of the workspace.
 -->
 <script lang="ts">
+  import type { Snippet } from 'svelte';
+
   import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
   import EyeIcon from '@lucide/svelte/icons/eye';
@@ -54,7 +58,7 @@
     dragOrder,
     dragZones,
     filterSidebar,
-    titleHas,
+    searchMoreOf,
   } from './sidebar-logic.ts';
   import SidebarContainer from './SidebarContainer.svelte';
   import type { FavoritePlaces } from './favorite-places.ts';
@@ -87,6 +91,8 @@
     /** Copies the board or wiki whole, to be opened. */
     onDuplicateContainer: (containerId: string) => void;
     onCopyToWorkspace?: ((container: Container) => void) | undefined;
+    /** What ends the list, under the button that makes a category. */
+    footer?: Snippet | undefined;
   }
 
   let {
@@ -107,6 +113,7 @@
     onTemplateFromBoard,
     onDuplicateContainer,
     onCopyToWorkspace,
+    footer,
   }: Props = $props();
 
   const uid = $props.id();
@@ -114,37 +121,16 @@
 
   const filtering = $derived(query.trim() !== '');
   const shown = $derived(filterSidebar(workspace.sidebar, query));
-  /**
-   * Found by the backend and not in the list as it is narrowed: hidden, the words in another
-   * order, or of another workspace (the server searches them all), linked at its own. One of
-   * this workspace is as the workspace has it: deleted or renamed since the server answered.
-   */
-  const more = $derived(
-    filtering
-      ? [
-          ...found.flatMap((board) => {
-            if (board.workspaceId !== workspace.info?.id) return [board];
-            const known = workspace.containers.find((one) => one.id === board.id);
-            const listed = shown.some((entry) =>
-              entry.containers.some((one) => one.id === board.id),
-            );
-            return known && !listed ? [known] : [];
-          }),
-          // The backend searches boards only: a hidden wiki or diary is found here.
-          ...workspace.hiddenContainers.filter(
-            (container) => container.kind !== 'board' && titleHas(container.title, query),
-          ),
-        ]
-      : [],
-  );
-  const isHidden = (containerId: string): boolean =>
-    workspace.categories.some((category) => category.hiddenContainerIds.includes(containerId));
-
-  const titleOf = shownTitle;
   /** The open ones the reader has neither made nor joined: at the foot, folded. None to a guest. */
   const openToJoin = $derived(
     openToJoinOf(workspace.categories, workspace.containers, workspace.locale, readerOf(workspace)),
   );
+  /** Found and not in the list as it is narrowed (`searchMoreOf`), each once. */
+  const more = $derived(filtering ? searchMoreOf(found, shown, query, workspace, openToJoin) : []);
+  const isHidden = (containerId: string): boolean =>
+    workspace.categories.some((category) => category.hiddenContainerIds.includes(containerId));
+
+  const titleOf = shownTitle;
   const listedContainer = (id: string): Container | undefined =>
     workspace.containers.find((container) => container.id === id);
   const categoryName = (id: string): string => {
@@ -435,6 +421,8 @@
       <span class="min-w-0 flex-1 truncate">{m['SidebarCategories.CategoryMenu.CreateNew']()}</span>
     </button>
   {/if}
+
+  {@render footer?.()}
 
   {#if sortable.notice}
     <p class="sticky bottom-0 mt-2 rounded-md bg-popover px-2 py-1.5 text-xs shadow-md">

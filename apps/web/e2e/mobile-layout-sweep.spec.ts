@@ -3,11 +3,13 @@
  * screens: Today, Board, Wiki, Course, Diary, Org, and `/admin` (PIPA operator
  * console). Verifies zero horizontal overflow (`scrollWidth <= innerWidth`) and
  * that key interactive controls remain visible, within the viewport width, and
- * unobstructed.
+ * unobstructed. And the sidebar drawer at a phone's height with Safari's bars
+ * (`390x660`) and without them, crowded: its list keeps its room, and what
+ * waits to be joined, the trips and the tools of the workspace scroll in it.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { openDiary } from './diary.support.ts';
+import { openDiary, switchTo } from './diary.support.ts';
 import { openApp, showSidebar, sidebar, topBar } from './shell.support.ts';
 import { goInside, newWiki, pageBody, wikiScreen } from './wiki.support.ts';
 
@@ -381,3 +383,118 @@ test('PIPA operator console (/admin) fits 390x844 across all 4 tabs with zero ho
     { name: 'destructions-tab', locator: page.getByTestId('operator-destructions-tab') },
   ]);
 });
+
+interface CrowdDev {
+  backend: TripMaker;
+  someoneElse(): {
+    wiki: { createWiki(workspaceId: string, draft: object): Promise<{ id: string }> };
+    course: { createCourse(workspaceId: string, draft: object): Promise<{ id: string }> };
+  } & TripMaker;
+}
+interface TripMaker {
+  trips(): Promise<{ createTrip(workspaceId: string, draft: object): Promise<{ id: string }> }>;
+}
+
+/** How many wait to be joined, as the fold at the foot of the list says; none without it. */
+async function waitingCount(page: Page): Promise<number> {
+  const fold = sidebar(page).getByTestId('open-to-join');
+  if ((await fold.count()) === 0) return 0;
+  const said = (await fold.getByRole('button').first().textContent()) ?? '';
+  return Number(/\((\d+)\)/u.exec(said)?.[1] ?? Number.NaN);
+}
+
+/**
+ * The reader's own private trip, and ten open containers of somebody else's (four wikis,
+ * three courses, three trips) that the reader has not joined; then the workspace is left
+ * and entered again, as a reload reads it, for what is not told live (`modulesOf`).
+ */
+async function crowdedWorkspace(page: Page): Promise<number> {
+  await openApp(page, '/?org=1');
+  await showSidebar(page);
+  const before = await waitingCount(page);
+  await page.evaluate(async () => {
+    const dev = (window as unknown as { fvociDev: CrowdDev }).fvociDev;
+    const workspaceId = location.pathname.split('/')[2] ?? '';
+    const other = dev.someoneElse();
+    const open = { visibility: 'open' };
+    const mine = await dev.backend.trips();
+    await mine.createTrip(workspaceId, { title: 'Spring Coast Trip', visibility: 'private' });
+    const theirs = await other.trips();
+    for (const n of [1, 2, 3, 4])
+      await other.wiki.createWiki(workspaceId, { title: `Open wiki ${n}`, ...open });
+    for (const n of [1, 2, 3]) {
+      await other.course.createCourse(workspaceId, { title: `Open course ${n}`, ...open });
+      await theirs.createTrip(workspaceId, { title: `Open trip ${n}`, ...open });
+    }
+  });
+  await switchTo(page, 'My space');
+  await switchTo(page, 'fvoci');
+  await showSidebar(page);
+  return before;
+}
+
+/** The drawer's list, its room and what scrolls in it, at a phone's width and `height`. */
+async function sweepCrowdedDrawer(page: Page, height: number): Promise<void> {
+  const before = await crowdedWorkspace(page);
+  const list = sidebar(page).getByTestId('sidebar-list');
+  await expect(list.getByRole('link', { name: 'Spring Coast Trip, trip' })).toBeVisible();
+  await expect.poll(() => waitingCount(page)).toBe(before + 10);
+
+  const fold = sidebar(page).getByTestId('open-to-join');
+  const toggle = fold.getByRole('button').first();
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  const waiting = fold.getByRole('link');
+  await expect(waiting).toHaveCount(before + 10);
+  await expect(fold.getByRole('link', { name: 'Open trip 2, trip' })).toBeAttached();
+
+  const room = await list.evaluate((el) => el.clientHeight);
+  expect(room, `the list keeps its room at 390x${height}`).toBeGreaterThanOrEqual(300);
+  expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+  // Today and the graph side by side, each a target a finger finds.
+  for (const testId of ['open-today-hub', 'open-graph']) {
+    const box = await sidebar(page).getByTestId(testId).boundingBox();
+    expect(box?.width ?? 0, `${testId} width`).toBeGreaterThanOrEqual(130);
+    expect(box?.height ?? 0, `${testId} height`).toBeGreaterThanOrEqual(44);
+  }
+
+  const controls = [
+    ...(await waiting.all()).map((locator, n) => ({ name: `open-to-join #${n + 1}`, locator })),
+    ...['new-category', 'open-organization', 'open-operator-admin'].map((testId) => ({
+      name: testId,
+      locator: list.getByTestId(testId),
+    })),
+    ...['add-board', 'workspace-switcher', 'open-settings'].map((testId) => ({
+      name: testId,
+      locator: sidebar(page).getByTestId(testId),
+    })),
+  ];
+  await assertScreenFits(page, `Drawer 390x${height}`, controls);
+  const listBox = await list.boundingBox();
+  for (const { name, locator } of controls) {
+    await locator.scrollIntoViewIfNeeded();
+    const box = await locator.boundingBox();
+    expect(box?.height ?? 0, `${name} height`).toBeGreaterThanOrEqual(44);
+    if (name === 'add-board' || name === 'workspace-switcher' || name === 'open-settings') {
+      expect(await list.locator(`[data-testid="${name}"]`).count(), `${name} pinned`).toBe(0);
+    } else if (box && listBox) {
+      // Reached by scrolling the list, inside it.
+      expect(box.y, `${name} top in the list`).toBeGreaterThanOrEqual(listBox.y - 0.5);
+      expect(box.y + box.height, `${name} bottom in the list`).toBeLessThanOrEqual(
+        listBox.y + listBox.height + 0.5,
+      );
+    }
+  }
+}
+
+for (const height of [660, 844]) {
+  test.describe(`a crowded drawer at 390x${height}`, () => {
+    test.use({ viewport: { width: 390, height } });
+
+    test(`keeps the list's room, lists the trips, and scrolls all that waits and the tools`, async ({
+      page,
+    }) => {
+      await sweepCrowdedDrawer(page, height);
+    });
+  });
+}

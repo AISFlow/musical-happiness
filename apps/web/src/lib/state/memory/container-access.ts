@@ -38,8 +38,8 @@ export function memberRole(
 }
 
 /**
- * Whether the user reads the board, wiki, or course: has a role on it, or works in the
- * workspace of an open non-diary container.
+ * Whether the user reads the board, wiki, course, or trip: has a role on it, or works in
+ * the workspace of an open non-diary container.
  */
 export function reads(world: World, userId: string, containerId: string): boolean {
   const container = world.containers.get(containerId);
@@ -73,7 +73,7 @@ export function memoryPermissionsOf(
   });
 }
 
-/** An open board, wiki, or course: read by whoever works in its workspace (`OpenToRead`). */
+/** An open board, wiki, course, or trip: read by whoever works in its workspace (`OpenToRead`). */
 export function isOpenToRead(container: {
   visibility: string;
   kind?: string;
@@ -81,7 +81,7 @@ export function isOpenToRead(container: {
 }): boolean {
   if (container.visibility !== 'open' || container.isTemplate) return false;
   const kind = container.kind ?? 'board';
-  return kind === 'board' || kind === 'wiki' || kind === 'course';
+  return kind === 'board' || kind === 'wiki' || kind === 'course' || kind === 'trip';
 }
 
 /** Alias kept for existing callers: open wikis and courses are read without joining. */

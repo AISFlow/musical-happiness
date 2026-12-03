@@ -1,6 +1,7 @@
 /**
  * The workspace-scoped HTTP requests of the server backend: boards, wikis,
- * diaries, courses, files, trash, references, versions, and notifications.
+ * diaries, courses, the list of trips, files, trash, references, versions, and
+ * notifications.
  * Pure account/auth calls live in `account-requests.ts`, and `ServerBackend`
  * (`backend.ts`) adds live changes and the remaining board writes.
  */
@@ -278,6 +279,15 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     });
     this.learnPlaces(boards);
     return boards.map(containerOf);
+  }
+
+  /** The trips of the workspace (`listTrips`), without the code of a trip (`trips.ts`). */
+  async tripList(workspaceId: string): Promise<Container[]> {
+    const trips = await this.#http.request<Schemas['Container'][]>(underWorkspace('/trips'), {
+      workspaceId,
+    });
+    this.learnPlaces(trips);
+    return trips.map(containerOf);
   }
 
   async container(containerId: string): Promise<Container> {
