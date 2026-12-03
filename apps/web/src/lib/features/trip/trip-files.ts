@@ -14,7 +14,10 @@ export interface TripFileSource {
 export interface TripFiles {
   /** The file's name and size; a stand-in name where they cannot be read. */
   details(fileId: string): Promise<{ name: string; size: number }>;
-  /** Opens the file in the viewer; closed, the focus goes to `back`. */
+  /**
+   * Opens the file in the viewer once its name is read, if `back` (the voucher it was opened
+   * from) is still on the page then; closed, the focus goes to `back`.
+   */
   open(fileId: string, back: () => HTMLElement | null | undefined): void;
   /** Uploads a file and gives its id, for one who may change the trip. */
   attach?: ((file: File) => Promise<string>) | undefined;
@@ -39,16 +42,21 @@ export function tripFiles(source: TripFileSource, tripId: string, fallbackName: 
   return {
     details,
     open(fileId, back) {
-      void details(fileId).then(({ name, size }) =>
-        viewing.open(
+      void details(fileId).then(({ name, size }) => {
+        // The viewer takes the scope of the screen it is opened on, so a voucher is opened only
+        // while the screen it was asked from is there: the reader may have left this trip for
+        // another (or its tab, or the page) while its name was being read, and the old trip's
+        // file would otherwise be shown over the new screen.
+        if (!back()?.isConnected) return undefined;
+        return viewing.open(
           {
             name,
             size,
             read: (signal) => source.fileBytes(tripId, fileId, signal).catch(() => undefined),
           },
           () => back() ?? null,
-        ),
-      );
+        );
+      });
     },
     attach: upload
       ? async (file) => {

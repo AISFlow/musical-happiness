@@ -10,7 +10,7 @@
   instead; without one, or offline, the vectors are the map.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Room } from '$lib/layout/room.svelte.ts';
@@ -82,6 +82,11 @@
   /** Pictures asked; an answer to an older ask than the last is dropped. */
   let pictureTurn = 0;
   let asking: string | undefined;
+  // An answer that comes once the map is gone is of an ask older than any: dropped, so that no
+  // object URL is made after the cleanup below has run, which nothing would revoke.
+  onDestroy(() => {
+    pictureTurn += 1;
+  });
 
   const at = (point: GeoPoint): { x: number; y: number } =>
     toScreen(point, view, box.width, box.height);
