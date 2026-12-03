@@ -258,6 +258,7 @@ export function compareCodes(first: string, second: string): number {
 
 /** The number a code of `prefix` ends in (`R1.7` of `R1`: 7), if it is one. */
 export function codeNumber(code: string, prefix: string): number | undefined {
+  // Nine digits at most: a code near the safe integers' end would be followed by itself.
   const match = /^([A-Z]+\d*)\.(\d+)$/.exec(folded(code).toUpperCase());
-  return match?.[1] === prefix ? Number(match[2]) : undefined;
+  return match?.[1] === prefix && (match[2] ?? '').length <= 9 ? Number(match[2]) : undefined;
 }

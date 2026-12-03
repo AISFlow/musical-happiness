@@ -255,3 +255,48 @@ describe('a package made to be read slowly, or many times (R1 review)', () => {
     expect(levels?.split('\n\n')).toEqual(['Sub', '1. Top']);
   });
 });
+
+describe('a Word list numbered by its paragraph style (CodeRabbit)', () => {
+  const STYLES = `${XML}<w:styles xmlns:w="${W}">
+<w:style w:type="paragraph" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+<w:style w:type="paragraph" w:styleId="ListNumber"><w:basedOn w:val="Normal"/><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="Comment"><w:basedOn w:val="ListNumber"/></w:style>
+<w:style w:type="paragraph" w:styleId="Loop"><w:basedOn w:val="Loop"/></w:style>
+</w:styles>`;
+  const styled = (style: string, text: string, more = ''): string =>
+    `<w:p><w:pPr><w:pStyle w:val="${style}"/>${more}</w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
+
+  it('numbers a paragraph whose style, or a style it is based on, is a list', async () => {
+    const read = await packageText(
+      docx(
+        `${styled('ListNumber', 'First')}${styled('Comment', 'Second')}${styled('Normal', 'Plain')}${styled('Loop', 'Looped')}`,
+        { extra: [{ name: 'word/styles.xml', data: Buffer.from(STYLES) }] },
+      ),
+      'docx',
+    );
+    expect(read?.split('\n\n')).toEqual(['1. First', '1. Second', 'Plain', 'Looped']);
+  });
+
+  it('reads a paragraph’s properties as they are now, not as a tracked change had them', async () => {
+    const changed =
+      '<w:numPr><w:numId w:val="0"/></w:numPr><w:pPrChange w:id="1"><w:pPr><w:pStyle w:val="Normal"/><w:numPr><w:numId w:val="3"/></w:numPr></w:pPr></w:pPrChange>';
+    const read = await packageText(
+      docx(styled('ListNumber', 'No longer listed', changed), {
+        extra: [{ name: 'word/styles.xml', data: Buffer.from(STYLES) }],
+      }),
+      'docx',
+    );
+    expect(read).toBe('No longer listed');
+  });
+
+  it('takes the paragraph’s own list over its style’s', async () => {
+    const read = await packageText(
+      docx(
+        `${styled('ListNumber', 'Bulleted', '<w:numPr><w:numId w:val="4"/></w:numPr>')}${styled('ListNumber', 'Not listed', '<w:numPr><w:numId w:val="0"/></w:numPr>')}`,
+        { extra: [{ name: 'word/styles.xml', data: Buffer.from(STYLES) }] },
+      ),
+      'docx',
+    );
+    expect(read?.split('\n\n')).toEqual(['- Bulleted', 'Not listed']);
+  });
+});

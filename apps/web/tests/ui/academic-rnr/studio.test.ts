@@ -306,6 +306,19 @@ describe('the bodies of a board of many items (Codex)', () => {
   });
 });
 
+describe('a letter typed while a file is read (CodeRabbit)', () => {
+  it('keeps what was typed: the file read after it is let go', async () => {
+    const { board } = await openFirstBoard();
+    const studio = studioFor(board);
+    const file = new File(['Reviewer 1\n1. From the file.'], 'letter.txt', { type: 'text/plain' });
+    const reading = studio.readFile(file);
+    studio.text = 'Reviewer 2\n1. Typed meanwhile.';
+    await reading;
+    expect(studio.text).toBe('Reviewer 2\n1. Typed meanwhile.');
+    expect(studio.items).toEqual([]);
+  });
+});
+
 describe('the studio of a board', () => {
   it('keeps its items and its tab when closed and opened again', async () => {
     const { shown, board } = await sampleRead();

@@ -104,7 +104,7 @@ function itemXml(letter: Letter, item: LetterItem): string[] {
           paragraph(`${label}${run(response[0] ?? '')}`),
           ...response.slice(1).map((one) => paragraph(run(one))),
         ]
-      : [paragraph(`${label}${run(words.noResponse, { italic: true })}`)];
+      : [paragraph(`${label}${run(item.unanswered, { italic: true })}`)];
   const out = [
     paragraph(run(itemHeading(item)), 'Heading2'),
     ...paragraphs(item.comment, 'RefereeComment'),

@@ -119,6 +119,8 @@ interface Reading {
   start?: (attributes: string) => string | undefined;
   /** What a paragraph starts with, from a tag inside it (and its attributes); undefined: nothing. */
   mark?: (local: string, attributes: string) => string | undefined;
+  /** What a paragraph starts with, known only at its end (asked of each that `start` began); undefined: nothing. */
+  end?: () => string | undefined;
 }
 
 /** The paragraphs of `xml`, a line each. */
@@ -137,7 +139,10 @@ export function paragraphsOf(xml: string, reading: Reading): string[] {
     if (local === reading.paragraph) {
       if (closing) {
         const done = open.pop();
-        if (done) out.push(`${done.mark}${done.text}`.replace(/[ \t]+/g, ' ').trim());
+        if (!done) continue;
+        // Asked of every paragraph that ends, as `start` of every one that begins.
+        const late = reading.end?.() ?? '';
+        out.push(`${done.mark || late}${done.text}`.replace(/[ \t]+/g, ' ').trim());
       } else if (!selfClosing) open.push({ text: '', mark: reading.start?.(attributes) ?? '' });
       continue;
     }
@@ -180,30 +185,86 @@ function wordBullets(numbering: string | undefined): (numId: string) => boolean 
   return (id) => bulletAbstract.has(abstractOf.get(id) ?? '');
 }
 
+/** A list a paragraph has, or its style gives: its `numId`, and the level in it. */
+interface WordList {
+  numId?: string;
+  level?: string;
+}
+
+/** The most styles followed along `basedOn` for a style's list. */
+const STYLE_DEPTH = 10;
+
+/**
+ * Word's paragraph styles that number their paragraphs, by style id: the
+ * list of the style or of the nearest style it is based on (`w:basedOn`,
+ * followed to `STYLE_DEPTH`, a loop stopped).
+ */
+function wordStyleLists(styles: string | undefined): Map<string, WordList> {
+  const own = new Map<string, WordList & { basedOn?: string }>();
+  let style: (WordList & { basedOn?: string }) | undefined;
+  for (const tag of tagsOf(styles ?? '')) {
+    if (tag.local === 'style') {
+      const id = tag.closing || tag.selfClosing ? undefined : attribute(tag.attributes, 'styleId');
+      style = id === undefined ? undefined : {};
+      if (id !== undefined && style) own.set(id, style);
+    } else if (style && !tag.closing) {
+      const value = attribute(tag.attributes, 'val');
+      if (tag.local === 'basedOn') style.basedOn ??= value;
+      else if (tag.local === 'numId') style.numId ??= value;
+      else if (tag.local === 'ilvl') style.level ??= value;
+    }
+  }
+  const lists = new Map<string, WordList>();
+  for (const id of own.keys()) {
+    const list: WordList = {};
+    const seen = new Set<string>();
+    for (let at: string | undefined = id; at !== undefined && !seen.has(at);) {
+      seen.add(at);
+      const step = own.get(at);
+      list.numId ??= step?.numId;
+      list.level ??= step?.level;
+      at = seen.size < STYLE_DEPTH ? step?.basedOn : undefined;
+    }
+    if (list.numId !== undefined) lists.set(id, list);
+  }
+  return lists;
+}
+
 async function docxText(pkg: Package): Promise<string | undefined> {
   const document = await partText(pkg, 'word/document.xml');
   if (document === undefined) return undefined;
   const bullet = wordBullets(await partText(pkg, 'word/numbering.xml'));
-  /** The level of the list of the paragraph read now (`w:ilvl` comes before `w:numId`). */
-  let level = '0';
+  const styleLists = wordStyleLists(await partText(pkg, 'word/styles.xml'));
+  /** The paragraphs open now (one in a text box is in another): each one's style and own list. */
+  const open: (WordList & { style?: string })[] = [];
   const paragraphs = paragraphsOf(document, {
     paragraph: 'p',
     text: 't',
     tab: ['tab'],
     lineBreak: ['br', 'cr'],
-    // A paragraph's level is its own: none carries over from the one before.
     start: () => {
-      level = '0';
+      open.push({});
       return undefined;
     },
     mark: (local, attributes) => {
-      if (local === 'ilvl') level = attribute(attributes, 'val') ?? '0';
-      if (local !== 'numId') return undefined;
-      const [id, at] = [attribute(attributes, 'val') ?? '0', level];
-      level = '0';
-      if (id === '0') return undefined;
+      const paragraph = open.at(-1);
+      const value = attribute(attributes, 'val');
+      if (!paragraph) return undefined;
+      // The first wins: a tracked change (`w:pPrChange`) keeps the old properties after the new.
+      if (local === 'pStyle') paragraph.style ??= value;
+      else if (local === 'ilvl') paragraph.level ??= value;
+      else if (local === 'numId') paragraph.numId ??= value;
+      return undefined;
+    },
+    // The paragraph's own list wins over its style's; numId 0 is no list.
+    end: () => {
+      const paragraph = open.pop() ?? {};
+      const style = paragraph.style === undefined ? undefined : styleLists.get(paragraph.style);
+      const numId = paragraph.numId ?? style?.numId;
+      if (numId === undefined || numId === '0') return undefined;
+      const level = paragraph.level ?? style?.level ?? '0';
       // A level under the first is a point of the item above it.
-      return at !== '0' || bullet(id) ? '- ' : '1. ';
+      return level !== '0' || bullet(numId) ? '- ' : '1. ';
     },
   });
   return paragraphs.join('\n\n');

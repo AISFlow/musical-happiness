@@ -116,17 +116,40 @@ function markedComments(block: Block, start: 'numbered' | 'bullet'): [string[], 
   ];
 }
 
-/** A sign-off: `\b` ends only the Latin words (it sees no word in Hangul), the Korean ones a mark or the end. */
-const SIGN_OFF =
-  /^(?:(?:sincerely|best(?:\s+(?:regards|wishes))?|kind(?:est)?\s+regards|regards|yours(?:\s+(?:sincerely|truly))?|thank\s+you)\b|(?:감사합니다|이상입니다)(?=$|[\s.,!]))/iu;
-const isSignOff = (paragraph: string): boolean =>
-  paragraph.length <= 80 && SIGN_OFF.test(paragraph);
+/** The words that close a letter: "Best regards", "Sincerely", "Thank you", 감사합니다 (`\b` sees no word in Hangul). */
+const CLOSING =
+  /^(?:(?:sincerely(?:\s+yours)?|best(?:\s+(?:regards|wishes))?|kind(?:est)?\s+regards|regards|yours(?:\s+(?:sincerely|truly))?|thank\s+you(?:\s+(?:very|so)\s+much)?)\b|감사합니다|이상입니다)/iu;
+/**
+ * What may follow the closing words on their line: a mark, then nothing or
+ * a name of up to four words ("Dr. Kim", 홍길동 드림); the lines under it
+ * are the signature. A sentence after them is no closing.
+ */
+const AFTER_CLOSING = /^[,.!;:\-–—]?(?:\s+(?:\p{Lu}[\p{L}\p{N}.'’-]*|\p{Lo}+)){0,4}[ \t]*(?:\n|$)/u;
+/** A thanks with more said: "Thank you for your consideration." It is no comment, but no closing either. */
+const THANKS = /^(?:thank\s+you\b|(?:감사합니다|이상입니다)(?=$|[\s.,!]))/iu;
 
-/** A comment without the sign-off that may close the letter after it, and what follows that. */
+/**
+ * Whether a paragraph closes the letter: its closing words with nothing but
+ * a name after them. "Best linear unbiased estimates ..." is a comment.
+ */
+function isClosing(paragraph: string): boolean {
+  const closing = paragraph.length <= 80 ? CLOSING.exec(paragraph) : null;
+  return closing !== null && AFTER_CLOSING.test(paragraph.slice(closing[0].length));
+}
+
+const isThanks = (paragraph: string): boolean => paragraph.length <= 80 && THANKS.test(paragraph);
+
+/**
+ * A comment without the closing that may end the letter after it, and what
+ * follows that; thanks just before it (or at the comment's end) go with it.
+ * A thanks with a comment after it stays: the comment is no sign-off.
+ */
 function withoutSignOff(comment: string): string {
   const paragraphs = comment.split('\n\n');
-  const end = paragraphs.findIndex((paragraph, at) => at > 0 && isSignOff(paragraph));
-  return (end < 0 ? paragraphs : paragraphs.slice(0, end)).join('\n\n');
+  const closing = paragraphs.findIndex((paragraph, at) => at > 0 && isClosing(paragraph));
+  let end = closing < 0 ? paragraphs.length : closing;
+  while (end > 1 && isThanks(paragraphs[end - 1] ?? '')) end -= 1;
+  return paragraphs.slice(0, end).join('\n\n');
 }
 
 /** A paragraph of each item, where the block numbers nothing; sign-offs aside. */
@@ -135,7 +158,7 @@ function paragraphComments(block: Block): [string[], number] {
     block.lines.map((line) => (line.kind === 'blank' ? undefined : textOf(line))),
   );
   const paragraphs = text === '' ? [] : text.split('\n\n');
-  const comments = paragraphs.filter((one) => !isSignOff(one));
+  const comments = paragraphs.filter((one) => !isClosing(one) && !isThanks(one));
   return [comments, paragraphs.length - comments.length];
 }
 

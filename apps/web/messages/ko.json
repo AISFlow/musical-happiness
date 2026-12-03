@@ -3494,7 +3494,7 @@
   "rnr_materialized": "추가한 카드: {count}개",
   "rnr_materialized_partly": "추가한 카드: {count}개. 추가하지 못한 {rest}개는 목록에 남겨 두었으니 다시 시도해 주세요.",
   "rnr_materialize_read_only": "이 보드는 볼 수만 있어 카드를 추가할 수 없습니다.",
-  "rnr_materialize_no_schema": "이 보드에 R&R 속성이 없고, 속성을 추가할 권한도 없습니다.",
+  "rnr_materialize_no_schema": "이 항목들에 필요한 R&R 속성이나 그 선택지가 보드에 없고, 추가할 권한도 없습니다.",
   "rnr_materialize_limit": "한 번에 {limit}개까지 추가할 수 있습니다.",
   "rnr_materialize_failed": "카드를 추가하지 못했습니다.",
   "rnr_other": "기타",

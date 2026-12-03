@@ -24,8 +24,16 @@ export type StudioTab = 'import' | 'matrix' | 'letter';
 
 export class RnrStudio {
   tab = $state<StudioTab>('import');
+  #text = $state('');
   /** The letter as pasted, or as read from a file or the sample: the paste field shows it. */
-  text = $state('');
+  get text(): string {
+    return this.#text;
+  }
+  /** Typed (or read): a file still being read is let go, so that it does not replace what was typed. */
+  set text(value: string) {
+    this.#text = value;
+    this.#fileReadings += 1;
+  }
   items = $state.raw<RnrItem[]>([]);
   /** The items are being added to the board: the import is not changed meanwhile. */
   adding = $state(false);
@@ -49,7 +57,7 @@ export class RnrStudio {
   bodies = $state.raw<ReadonlyMap<string, DocNode | null>>(NO_BODIES);
   readingBodies = $state(false);
 
-  /** Readings of files begun: only the latest one's letter is taken. */
+  /** Readings of files begun, and changes of the text: a file's letter is taken only if neither came after. */
   #fileReadings = 0;
   /** Readings of bodies begun: only the latest one's bodies are kept. */
   #bodyReadings = 0;

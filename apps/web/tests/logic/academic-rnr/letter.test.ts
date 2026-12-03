@@ -141,7 +141,8 @@ describe('LaTeX', () => {
     expect(escapeTex('Cafe\u0301 M\u00fcller')).toBe('Caf\u00e9 M\u00fcller');
     expect(escapeTex('\u1112\u1161\u11ab')).toBe('\ud55c');
     expect(tex).toContain('  \\DeclareRobustCommand{\\rnrchar}[2]{#2}\n\\else');
-    expect(tex).toContain('  \\DeclareRobustCommand{\\rnrchar}[2]{#1}\n\\fi');
+    expect(tex).toContain('  \\ifXeTeX\n    \\DeclareRobustCommand{\\rnrchar}[2]{\\ifnum');
+    expect(tex).toContain('  \\else\n    \\DeclareRobustCommand{\\rnrchar}[2]{#1}\n  \\fi\n\\fi');
   });
 
   it('brings kotex for any CJK: Hanja alone, a circled number, corner brackets', () => {
@@ -343,5 +344,34 @@ describe('what a letter may hold that its files may not (R1 review)', () => {
       readZipMember(Buffer.from(letterHwpx(letter)), 'Contents/content.hpf').toString('utf8');
     expect(language(one({}))).toContain('<opf:language>en</opf:language>');
     expect(language(one({}, { language: 'ko' }))).toContain('<opf:language>ko</opf:language>');
+  });
+});
+
+describe('what the letter says it does not know, and a heading’s last # (CodeRabbit)', () => {
+  it('says a response it did not read is not read, not to be written', () => {
+    const letter = letterOf(
+      [entry('R1.1', { read: false, sections: { comment: '', response: '', changes: '' } })],
+      META,
+    );
+    for (const text of [letterMarkdown(letter), letterLatex(letter)]) {
+      expect(text).toContain('(Response not read.)');
+      expect(text).not.toContain('(Response to be written.)');
+    }
+    const ko = letterOf([entry('R1.1', { read: false })], { ...META, language: 'ko' });
+    expect(letterMarkdown(ko)).toContain('(답변을 읽지 못함)');
+  });
+
+  it('keeps a heading’s last # as text', () => {
+    const markdown = letterMarkdown(
+      letterOf([entry('R1.1', { title: 'Check #', severity: undefined })], META),
+    );
+    expect(markdown).toContain('### R1.1 — Check \\#\n');
+    expect(JSON.stringify(readMarkdown(markdown).content)).toContain('R1.1 — Check #');
+  });
+
+  it('prints in xelatex the character its font has, and the fallback where it has none', () => {
+    expect(letterLatex(english)).toContain(
+      '\\DeclareRobustCommand{\\rnrchar}[2]{\\ifnum\\XeTeXcharclass`#1=0 \\begingroup\\selectfont\\iffontchar\\font`#1 \\endgroup#1\\else\\endgroup#2\\fi\\else#1\\fi}',
+    );
   });
 });

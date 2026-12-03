@@ -59,6 +59,8 @@ export interface LetterWords {
   location: string;
   /** What stands where no response is written yet. */
   noResponse: string;
+  /** In place of the response of a card whose body was not read: unknown, not unwritten. */
+  notRead: string;
   sources: Record<RnrSource | 'other', string>;
   severities: Record<RnrSeverity, string>;
   /** The three columns of the Hangul summary table. */
@@ -77,6 +79,7 @@ export const LETTER_WORDS: Record<LetterLanguage, LetterWords> = {
     changes: 'Changes in the manuscript',
     location: 'Location in the manuscript',
     noResponse: '(Response to be written.)',
+    notRead: '(Response not read.)',
     sources: sourceNames('Editor', 'Associate Editor', 'Reviewer', 'Other Comments'),
     severities: { major: 'Major', minor: 'Minor', editorial: 'Editorial' },
     columns: ['Item · Reviewer comment', 'Revision and response', 'Location in the manuscript'],
@@ -92,6 +95,7 @@ export const LETTER_WORDS: Record<LetterLanguage, LetterWords> = {
     changes: '원고 수정 내용',
     location: '원고 반영 위치',
     noResponse: '(답변 작성 예정)',
+    notRead: '(답변을 읽지 못함)',
     sources: sourceNames('편집위원장', '담당 편집위원', '심사위원', '기타 의견'),
     severities: { major: '주요', minor: '경미', editorial: '편집' },
     columns: ['항목·심사자 의견', '수정 및 답변 내용', '원고 반영 위치'],
@@ -105,6 +109,8 @@ export interface LetterItem {
   severity: string;
   comment: string;
   response: string;
+  /** What the letter says where `response` is empty: not written, or not read. */
+  unanswered: string;
   changes: string;
   location: string;
 }
@@ -137,6 +143,7 @@ export function letterOf(entries: readonly RnrEntry[], meta: LetterMeta): Letter
       severity: entry.severity ? words.severities[entry.severity] : '',
       comment: entry.sections.comment || entry.title,
       response: entry.sections.response,
+      unanswered: entry.read ? words.noResponse : words.notRead,
       changes: entry.sections.changes,
       location: entry.location,
     });

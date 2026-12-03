@@ -31,6 +31,14 @@ export function escapeMarkdown(text: string): string {
 const oneLine = (text: string): string =>
   escapeMarkdown(text.replace(/\s+/g, (run) => (/[\r\n\t]/.test(run) ? ' ' : run)));
 
+/** A heading's text: one line, a # at its end escaped (CommonMark reads it as the heading's close). */
+function headingText(text: string): string {
+  const line = oneLine(text).trimEnd();
+  let at = line.length;
+  while (at > 0 && line[at - 1] === '#') at -= 1;
+  return `${line.slice(0, at)}${'\\#'.repeat(line.length - at)}`;
+}
+
 /** A paragraph with its lines kept: a line's end a hard break. */
 const paragraph = (text: string): string => escapeMarkdown(text).split('\n').join('  \n');
 
@@ -42,9 +50,9 @@ const quoted = (text: string): string =>
 function itemMarkdown(letter: Letter, item: LetterItem): string {
   const { words } = letter;
   const response = paragraphsOf(item.response);
-  const out = [`### ${oneLine(itemHeading(item))}`, '', quoted(item.comment), ''];
+  const out = [`### ${headingText(itemHeading(item))}`, '', quoted(item.comment), ''];
   const said =
-    response.length > 0 ? response.map(paragraph) : [`*${escapeMarkdown(words.noResponse)}*`];
+    response.length > 0 ? response.map(paragraph) : [`*${escapeMarkdown(item.unanswered)}*`];
   out.push(
     `**${escapeMarkdown(words.response)}.** ${said[0] ?? ''}`,
     '',
@@ -74,7 +82,7 @@ export function letterMarkdown(letter: Letter): string {
   const out = [`# ${escapeMarkdown(words.title)}`, '', details.join('  \n'), ''];
   for (const one of paragraphsOf(meta.opening)) out.push(paragraph(one), '');
   for (const group of letter.groups) {
-    out.push(`## ${oneLine(group.heading)}`, '');
+    out.push(`## ${headingText(group.heading)}`, '');
     for (const item of group.items) out.push(itemMarkdown(letter, item));
   }
   return `${out

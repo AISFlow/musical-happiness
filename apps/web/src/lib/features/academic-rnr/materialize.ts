@@ -62,7 +62,11 @@ export async function materialize(
     items.map((item) => item.source),
   );
   const found = rnrProperties(properties);
-  if (!found.code || !found.source) return { ok: false, problem: 'no-schema' };
+  // Each item's source and severity has to be an option to set: a card without them is no item.
+  const storable = (item: RnrItem): boolean =>
+    optionFor(found.source, item.source, sourceOfLabel) !== undefined &&
+    optionFor(found.severity, item.severity, severityOfLabel) !== undefined;
+  if (!found.code || !items.every(storable)) return { ok: false, problem: 'no-schema' };
   const headings = bodyHeadings();
   const drafts = items.map((item) => cardDraftOf(item, properties, headings));
   const count = await materializeRnrCards(board, drafts);

@@ -288,3 +288,62 @@ describe('a letter cut at its length (Codex)', () => {
     expect(comment.endsWith('a')).toBe(true);
   });
 });
+
+describe('a sign-off, and a comment that starts as one (CodeRabbit)', () => {
+  const comments = (text: string) => readDecisionLetter(text).items.map((item) => item.comment);
+
+  it('keeps a paragraph that only starts with “Best”', () => {
+    expect(
+      comments(
+        'Reviewer 1\n1. Compare the estimators.\n\nBest linear unbiased estimates should be reported.\n\nInclude standard errors.',
+      ),
+    ).toEqual([
+      'Compare the estimators.\n\nBest linear unbiased estimates should be reported.\n\nInclude standard errors.',
+    ]);
+  });
+
+  it('keeps a comment after a thanks, and a sentence after closing words', () => {
+    expect(
+      comments(
+        'Reviewer 1\n1. The IV is weak.\n\nThank you for adding Table 4.\n\nPlease also report N.\n\n2. Best, the authors should cluster by firm.',
+      ),
+    ).toEqual([
+      'The IV is weak.\n\nThank you for adding Table 4.\n\nPlease also report N.',
+      'Best, the authors should cluster by firm.',
+    ]);
+  });
+
+  it('keeps a Korean comment that only starts as a thanks', () => {
+    expect(
+      comments('심사위원 1\n1. 표본을 밝히십시오.\n\n감사합니다만, 3장의 가정은 불명확합니다.'),
+    ).toEqual(['표본을 밝히십시오.\n\n감사합니다만, 3장의 가정은 불명확합니다.']);
+    expect(comments('심사위원 1\n\n감사합니다만, 3장의 가정은 불명확합니다.')).toEqual([
+      '감사합니다만, 3장의 가정은 불명확합니다.',
+    ]);
+  });
+
+  it('drops the thanks that come just before the closing', () => {
+    expect(
+      comments(
+        'Reviewer 1\n1. Report the errors.\n\nThank you for your consideration.\n\nSincerely yours,\nThe Editor',
+      ),
+    ).toEqual(['Report the errors.']);
+    expect(comments('심사위원 1\n1. 표준오차를 보고하십시오.\n\n감사합니다.\n홍길동 드림')).toEqual(
+      ['표준오차를 보고하십시오.'],
+    );
+  });
+
+  it('still closes the letter at a sign-off and the name under it', () => {
+    for (const close of [
+      'Best regards,\nJohn Smith',
+      'Best,\n\nJane',
+      'Sincerely',
+      'Best regards\nJohn Smith',
+      'Kind regards, Dr. Kim',
+    ]) {
+      expect(comments(`Reviewer 1\n1. Report the errors.\n\n${close}`)).toEqual([
+        'Report the errors.',
+      ]);
+    }
+  });
+});

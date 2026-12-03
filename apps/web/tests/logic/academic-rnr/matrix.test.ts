@@ -357,3 +357,13 @@ describe('a response with a toggle, and a title cut at an emoji (Codex)', () => 
     expect(titleOf(`${'가'.repeat(79)}\u{1f600}`)).toBe(`${'가'.repeat(79)}\u{1f600}`);
   });
 });
+
+describe('a code past the safe integers (CodeRabbit)', () => {
+  it('is no highest code: the items after it are numbered apart', () => {
+    const codes = numbered(
+      [item('reviewer1', 'One.'), item('reviewer1', 'Two.')],
+      ['R1.9007199254740993', 'R1.9007199254740991', 'R1.4'],
+    ).map((one) => one.code);
+    expect(codes).toEqual(['R1.5', 'R1.6']);
+  });
+});

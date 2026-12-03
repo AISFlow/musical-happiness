@@ -3494,7 +3494,7 @@
   "rnr_materialized": "Cards added: {count}",
   "rnr_materialized_partly": "Cards added: {count}. Not added: {rest}; they are still listed to try again.",
   "rnr_materialize_read_only": "You can view this board but not add cards to it.",
-  "rnr_materialize_no_schema": "This board lacks the R&R properties, and you cannot add properties to it.",
+  "rnr_materialize_no_schema": "This board lacks an R&R property or one of its options that these items need, and you cannot add them to it.",
   "rnr_materialize_limit": "At most {limit} comments can be added at once.",
   "rnr_materialize_failed": "The cards could not be added.",
   "rnr_other": "Other",

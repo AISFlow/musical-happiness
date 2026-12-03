@@ -146,7 +146,14 @@ function preamble(cjk: boolean): string[] {
     '  \\DeclareRobustCommand{\\rnrchar}[2]{#2}',
     '\\else',
     '  \\usepackage{fontspec}',
-    '  \\DeclareRobustCommand{\\rnrchar}[2]{#1}',
+    // xelatex prints a character of the text font's (class 0) where that font has it, else
+    // what pdflatex prints. The font is asked after \selectfont, in a group: after Hangul,
+    // kotex's font is the current one. A character kotex sets (★, jamo) is printed as it is.
+    '  \\ifXeTeX',
+    '    \\DeclareRobustCommand{\\rnrchar}[2]{\\ifnum\\XeTeXcharclass`#1=0 \\begingroup\\selectfont\\iffontchar\\font`#1 \\endgroup#1\\else\\endgroup#2\\fi\\else#1\\fi}',
+    '  \\else',
+    '    \\DeclareRobustCommand{\\rnrchar}[2]{#1}',
+    '  \\fi',
     '\\fi',
     ...(cjk ? ['\\usepackage{kotex}'] : []),
     '\\usepackage[margin=25mm]{geometry}',
@@ -163,7 +170,7 @@ function itemTex(letter: Letter, item: LetterItem): string[] {
   const { words } = letter;
   const response = texParagraphs(item.response);
   const said =
-    response.length > 0 ? response.join('\n\n') : `\\textit{${escapeTex(words.noResponse)}}`;
+    response.length > 0 ? response.join('\n\n') : `\\textit{${escapeTex(item.unanswered)}}`;
   const out = [
     `\\rnritem{${escapeTex(itemHeading(item))}}`,
     '\\begin{rnrcomment}',

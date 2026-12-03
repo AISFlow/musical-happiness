@@ -13,7 +13,7 @@ import type { DocNode } from '$lib/editor/schema.ts';
 import { HEADINGS_EN, sectionsOf } from '$lib/features/academic-rnr/body.ts';
 import { cardDraftOf, materialize } from '$lib/features/academic-rnr/materialize.ts';
 import { numbered, type RnrItem } from '$lib/features/academic-rnr/model.ts';
-import { isRnrBoard, rnrProperties, stageOfLabel } from '$lib/logic/rnr-schema.ts';
+import { isRnrBoard, rnrProperties, severityOfLabel, stageOfLabel } from '$lib/logic/rnr-schema.ts';
 import { BackendError } from '$lib/state/index.ts';
 import {
   newRnrBoard,
@@ -282,5 +282,47 @@ describe('a reading of bodies page after page (Codex)', () => {
       ['a', body],
       ['b', body],
     ]);
+  });
+});
+
+describe('an item whose option the board lacks (CodeRabbit)', () => {
+  it('is not added without its source where the reader may not add the option', async () => {
+    const { board } = await openFirstBoard();
+    expect(await materialize(board, numbered([itemOf('a')]))).toEqual({ ok: true, count: 1 });
+    const before = board.realCards.length;
+    vi.spyOn(board, 'canManageProperties', 'get').mockReturnValue(false);
+    const fourth = numbered([{ ...itemOf('b'), key: 'd', source: 'reviewer4' }]);
+    expect(await materialize(board, fourth)).toEqual({ ok: false, problem: 'no-schema' });
+    expect(board.realCards.length).toBe(before);
+  });
+
+  it('is not added without its severity where the reader may not add it, and is where they may', async () => {
+    const { board } = await openFirstBoard();
+    expect(await materialize(board, numbered([itemOf('a')]))).toEqual({ ok: true, count: 1 });
+    const severity = rnrProperties(board.board?.cardProperties ?? []).severity;
+    if (!severity) throw new Error('no severity');
+    await board.changeBoard(
+      (container) => ({
+        ...container,
+        cardProperties: container.cardProperties.map((property) =>
+          property.id === severity.id
+            ? {
+                ...property,
+                options: property.options.filter(
+                  (one) => severityOfLabel(one.label) !== 'editorial',
+                ),
+              }
+            : property,
+        ),
+      }),
+      'rnrProperties',
+    );
+    const editorial = numbered([{ ...itemOf('b'), key: 'e', severity: 'editorial' }]);
+    const reader = vi.spyOn(board, 'canManageProperties', 'get').mockReturnValue(false);
+    expect(await materialize(board, editorial)).toEqual({ ok: false, problem: 'no-schema' });
+    reader.mockRestore();
+    expect(await materialize(board, editorial)).toEqual({ ok: true, count: 1 });
+    const options = rnrProperties(board.board?.cardProperties ?? []).severity?.options ?? [];
+    expect(options.some((one) => severityOfLabel(one.label) === 'editorial')).toBe(true);
   });
 });

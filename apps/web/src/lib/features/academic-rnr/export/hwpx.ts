@@ -95,7 +95,7 @@ function itemCells(letter: Letter, heading: string, item: LetterItem): [Line[], 
   ];
   const response = linesOf(item.response);
   const answered: Line[] = [
-    ...(response.length > 0 ? response : [{ text: words.noResponse, char: CHAR.italic }]),
+    ...(response.length > 0 ? response : [{ text: item.unanswered, char: CHAR.italic }]),
     ...(item.changes.trim() !== ''
       ? [{ text: `${words.changes}:`, char: CHAR.bold }, ...linesOf(item.changes, CHAR.small)]
       : []),
