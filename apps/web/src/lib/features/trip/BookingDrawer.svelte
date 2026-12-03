@@ -236,7 +236,7 @@
         <span>{m.trip_time()}</span><Input type="time" bind:value={cancelClock} />
       </label>
     </div>
-    <div class="pair">
+    <div class="pair pair-amount">
       <label class="field">
         <span>{m.trip_cost()}</span><Input
           inputmode="decimal"
@@ -247,7 +247,11 @@
         />
       </label>
       <label class="field">
-        <span>{m.trip_currency()}</span><Input bind:value={costCurrency} maxlength={3} />
+        <span>{m.trip_currency()}</span><Input
+          bind:value={costCurrency}
+          maxlength={3}
+          data-testid="trip-booking-currency"
+        />
       </label>
     </div>
     {#if costInvalid}
@@ -274,18 +278,29 @@
   {#snippet footer()}
     {#if booking}
       <Button
-        variant="ghost"
-        class="roomy:min-h-touch"
+        variant="destructive"
+        class="drawer-foot-start roomy:min-h-touch"
         disabled={saving}
+        data-testid="trip-booking-delete"
         onclick={() => void run(() => edit.remove('bookings', booking.id))}
       >
         {m.trip_delete()}
+      </Button>
+    {:else}
+      <Button
+        variant="outline"
+        class="roomy:min-h-touch"
+        disabled={saving}
+        data-testid="trip-booking-cancel"
+        onclick={() => (open = false)}
+      >
+        {m.shared_cancel()}
       </Button>
     {/if}
     <Button
       type="submit"
       form={`${uid}-form`}
-      class="roomy:min-h-touch"
+      class="min-w-20 roomy:min-h-touch"
       disabled={saving}
       data-testid="trip-booking-save"
     >
@@ -298,6 +313,7 @@
   .form {
     display: grid;
     gap: 0.875rem;
+    min-width: 0;
   }
   .field {
     display: grid;
@@ -309,17 +325,16 @@
   .field > label {
     color: var(--muted-foreground);
   }
+  /* Two fields of a row share it, however wide the value of either (iOS's dates and times). */
   .pair {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 0.75rem;
+    min-width: 0;
   }
-  .select {
-    min-height: 2.25rem;
-    padding: 0 0.5rem;
-    border: 1px solid var(--input-border);
-    border-radius: var(--radius-md);
-    background: var(--background);
+  /* A sum has the room; its currency is three letters. */
+  .pair-amount {
+    grid-template-columns: minmax(0, 2fr) minmax(5.5rem, 1fr);
   }
   .failed {
     color: var(--destructive);

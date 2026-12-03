@@ -545,6 +545,157 @@ test.describe('on a phone', () => {
     }
     expect(await overflowOf(page)).toBeLessThanOrEqual(0);
   });
+
+  for (const size of [
+    { width: 390, height: 844 },
+    { width: 360, height: 660 },
+  ]) {
+    test(`${String(size.width)} px wide, a new stop’s day, times and way there fit side by side, a finger tall`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      await openSeededTrip(page);
+      await page.getByTestId('trip-add-stop').first().click();
+      const drawer = page.getByTestId('trip-stop-drawer');
+      await expect(drawer).toBeVisible();
+      await drawer.getByTestId('trip-stop-day').fill('2026-12-18');
+      await drawer.getByTestId('trip-stop-depart').fill('23:14');
+      // The more fields are a section that opens, its marker turned with it.
+      const more = drawer.locator('details');
+      await drawer.locator('summary').click();
+      await expect(more).toHaveAttribute('open', '');
+      await expect(more.locator('summary svg')).toBeVisible();
+      expect(
+        await drawerProblems(drawer, {
+          tall: ['trip-stop-day', 'trip-stop-arrive', 'trip-stop-depart', 'trip-stop-mode'],
+          apart: [['trip-stop-arrive', 'trip-stop-depart']],
+        }),
+      ).toEqual([]);
+      // An empty time is as tall as one filled in.
+      const arrive = await boxOf(drawer.getByTestId('trip-stop-arrive'));
+      const depart = await boxOf(drawer.getByTestId('trip-stop-depart'));
+      expect(Math.abs(arrive.height - depart.height)).toBeLessThanOrEqual(1);
+      // The title sits level with the button that closes the drawer.
+      const title = await boxOf(drawer.locator('[data-slot="sheet-title"]'));
+      const close = await boxOf(drawer.getByTestId('trip-drawer-close'));
+      expect(Math.abs(title.y + title.height / 2 - (close.y + close.height / 2))).toBeLessThan(1.5);
+      // A new stop can be given up, and nothing was added.
+      await drawer.getByTestId('trip-stop-cancel').click();
+      await expect(drawer).toBeHidden();
+      await expect(page.getByTestId('trip-stop')).toHaveCount(5);
+    });
+  }
+
+  test('a stop’s delete stands apart from its save, at the far side of the footer', async ({
+    page,
+  }) => {
+    await openSeededTrip(page);
+    await stopCard(page, 'Sample Lookout').locator('button.stop-main').click();
+    const drawer = page.getByTestId('trip-stop-drawer');
+    await expect(drawer).toBeVisible();
+    const foot = await boxOf(drawer.locator('.drawer-foot'));
+    const remove = await boxOf(drawer.getByTestId('trip-stop-delete'));
+    const demote = await boxOf(drawer.getByTestId('trip-stop-demote'));
+    const save = await boxOf(drawer.getByTestId('trip-stop-save'));
+    expect(remove.x - foot.x).toBeLessThanOrEqual(17);
+    expect(foot.x + foot.width - (save.x + save.width)).toBeLessThanOrEqual(17);
+    expect(demote.x - (remove.x + remove.width)).toBeGreaterThanOrEqual(24);
+  });
+
+  test('a booking’s and an expense’s forms fit the phone, their amount wider than its currency', async ({
+    page,
+  }) => {
+    await openSeededTrip(page, 'bookings');
+    await page.getByTestId('trip-add-booking').click();
+    const booking = page.getByTestId('trip-booking-drawer');
+    await expect(booking).toBeVisible();
+    expect(
+      await drawerProblems(booking, {
+        tall: ['trip-booking-kind', 'trip-booking-start-day', 'trip-booking-start-time'],
+        apart: [
+          ['trip-booking-start-day', 'trip-booking-start-time'],
+          ['trip-booking-cost', 'trip-booking-currency'],
+        ],
+      }),
+    ).toEqual([]);
+    const cost = await boxOf(booking.getByTestId('trip-booking-cost'));
+    const costCurrency = await boxOf(booking.getByTestId('trip-booking-currency'));
+    expect(cost.width).toBeGreaterThanOrEqual(1.5 * costCurrency.width);
+    await booking.getByTestId('trip-booking-cancel').click();
+    await expect(booking).toBeHidden();
+
+    await page.getByTestId('trip-tab-expenses').click();
+    await page.getByTestId('trip-add-expense').click();
+    const expense = page.getByTestId('trip-expense-drawer');
+    await expect(expense).toBeVisible();
+    expect(
+      await drawerProblems(expense, {
+        tall: ['trip-expense-day', 'trip-expense-payer'],
+        apart: [['trip-expense-amount', 'trip-expense-currency']],
+      }),
+    ).toEqual([]);
+    const amount = await boxOf(expense.getByTestId('trip-expense-amount'));
+    const currency = await boxOf(expense.getByTestId('trip-expense-currency'));
+    expect(amount.width).toBeGreaterThanOrEqual(1.5 * currency.width);
+  });
+
+  test('packing’s new item keeps a category wide enough to read', async ({ page }) => {
+    await openSeededTrip(page, 'prep');
+    const adding = page.locator('form', { has: page.getByTestId('trip-new-item') });
+    await expect(adding.locator('input')).toHaveCount(2);
+    for (const field of await adding.locator('input').all()) {
+      expect((await boxOf(field)).width).toBeGreaterThanOrEqual(128);
+    }
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
+  });
+
+  test('a balance of ten digits stays on one line, inside the settlement', async ({ page }) => {
+    const trip = await openSeededTrip(page);
+    // A sum of ten digits paid by one of them, so that each balance is as wide as a trip's can be.
+    const { travelers } = await snapshotOf<{ travelers: { id: string }[] }>(page, trip);
+    const payer = travelers[0]?.id ?? '';
+    await page.evaluate(
+      async ({ workspaceId, tripId, today, payer }) => {
+        const dev = (
+          window as unknown as {
+            fvociDev: {
+              backend: { trips(): Promise<{ add(...args: unknown[]): Promise<unknown> }> };
+            };
+          }
+        ).fvociDev;
+        const trips = await dev.backend.trips();
+        await trips.add(workspaceId, tripId, 'expenses', {
+          title: 'Synthetic deposit',
+          amountMinor: 1_234_567_890,
+          currency: 'KRW',
+          expenseDate: today,
+          paidByTravelerId: payer,
+          category: 'other',
+        });
+      },
+      { ...trip, payer },
+    );
+    await goInside(page, '/');
+    await goInside(page, `/w/${trip.workspaceId}/trips/${trip.tripId}?tab=expenses`);
+    const balances = page.getByTestId('trip-balances');
+    await expect(balances).toContainText(/\d{1,3}(?:,\d{3}){3}/);
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
+    expect(
+      await page
+        .getByTestId('trip-settlement')
+        .evaluate((panel) => panel.scrollWidth - panel.clientWidth),
+    ).toBeLessThanOrEqual(0);
+    // Each sum is one line: a figure broken over two is misread.
+    const broken = await balances.locator('td').evaluateAll((cells) =>
+      cells.flatMap((cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        const lines = new Set([...range.getClientRects()].map((one) => Math.round(one.top)));
+        return lines.size > 1 ? [cell.textContent.trim()] : [];
+      }),
+    );
+    expect(broken).toEqual([]);
+  });
 });
 
 test('an organization’s map key lets a trip show the service’s picture of the days shown', async ({
@@ -778,6 +929,62 @@ function smallFonts(
       }),
     };
   }, within);
+}
+
+/** Where `locator` is on the page; it fails when it is not laid out. */
+async function boxOf(
+  locator: Locator,
+): Promise<{ x: number; y: number; width: number; height: number }> {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error(`${locator.toString()} is not laid out`);
+  return box;
+}
+
+/**
+ * What of a drawer's form is out of place on a phone: its body scrolls sideways, a field
+ * reaches past the drawer's edges, two fields of a row (`apart`) touch, or a list to pick from
+ * or a field of `tall` is shorter than a finger (44 px, less a rounding).
+ */
+function drawerProblems(
+  drawer: Locator,
+  { tall, apart }: { tall: string[]; apart: [string, string][] },
+): Promise<string[]> {
+  return drawer.evaluate(
+    (sheet, { tall, apart }) => {
+      const problems: string[] = [];
+      const body = sheet.querySelector('.drawer-body');
+      if (!body) return ['no body'];
+      if (body.scrollWidth > body.clientWidth)
+        problems.push(`body ${String(body.scrollWidth - body.clientWidth)} px wider`);
+      const edge = sheet.getBoundingClientRect();
+      const named = (id: string) => sheet.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+      const fields = [...body.querySelectorAll<HTMLElement>('input, select, textarea')].filter(
+        (field) => field.getBoundingClientRect().width > 0 && !field.closest('[inert]'),
+      );
+      for (const field of fields) {
+        const box = field.getBoundingClientRect();
+        const name = field.dataset.testid ?? field.getAttribute('aria-label') ?? field.tagName;
+        if (box.left < edge.left - 0.5 || box.right > edge.right + 0.5)
+          problems.push(`${name} ${box.left.toFixed(1)}–${box.right.toFixed(1)} outside`);
+      }
+      const short = [...tall.map(named), ...fields.filter((field) => field.tagName === 'SELECT')];
+      for (const field of new Set(short)) {
+        if (!field) problems.push('a field of `tall` is missing');
+        else if (field.getBoundingClientRect().height < 43.5)
+          problems.push(
+            `${field.dataset.testid ?? field.tagName} ${field.getBoundingClientRect().height.toFixed(1)} px tall`,
+          );
+      }
+      for (const [left, right] of apart) {
+        const one = named(left)?.getBoundingClientRect();
+        const other = named(right)?.getBoundingClientRect();
+        if (!one || !other) problems.push(`${left} or ${right} is missing`);
+        else if (one.right + 4 > other.left) problems.push(`${left} touches ${right}`);
+      }
+      return problems;
+    },
+    { tall, apart },
+  );
 }
 
 /** The controls of the trip shorter or narrower than a finger, named by test id or text. */
