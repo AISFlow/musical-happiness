@@ -32,7 +32,7 @@ fn default_category(user_id: &str, workspace_id: &str, existing: usize) -> Categ
 }
 
 /// Leaves in the categories the containers of `on` alone.
-fn keep_only_on(category_containers: &mut [CategoryContainers], on: &[Container]) {
+pub(super) fn keep_only_on(category_containers: &mut [CategoryContainers], on: &[Container]) {
     let on: HashSet<&str> = on.iter().map(|container| container.id.as_str()).collect();
     for category in category_containers {
         category
@@ -41,7 +41,8 @@ fn keep_only_on(category_containers: &mut [CategoryContainers], on: &[Container]
     }
 }
 
-fn has_default_category(category_containers: &[CategoryContainers]) -> bool {
+/// Whether the user's categories hold their default one, the system's.
+pub(super) fn has_default_category(category_containers: &[CategoryContainers]) -> bool {
     category_containers
         .iter()
         .any(|entry| entry.category.category_type == CategoryType::System)
@@ -82,7 +83,7 @@ impl App {
     /// Makes the default category of a user in a workspace if they have none, and
     /// returns their categories with it. One request makes it at a time, so that two at
     /// once from a new user do not make two.
-    async fn ensure_default_category(
+    pub(super) async fn ensure_default_category(
         &self,
         user_id: &str,
         workspace_id: &str,
@@ -117,30 +118,6 @@ impl App {
             .readable_workspace_containers(user_id, workspace_id, WorkspaceRole::Guest)
             .await?;
         keep_only_on(&mut category_containers, &on);
-        Ok(category_containers)
-    }
-
-    /// The sidebar of a member entering a workspace, from the categories `read` with the
-    /// rest of what they enter it with ([`App::workspace_entry`]), as `getCategories`
-    /// answers it: the default category made first if they have none
-    /// ([`App::user_category_containers`]), and for a guest no container but those they
-    /// are on, `readable` ([`App::category_containers_of_guest`]).
-    pub(super) async fn entered_categories(
-        &self,
-        user_id: &str,
-        workspace_id: &str,
-        role: WorkspaceRole,
-        read: Vec<CategoryContainers>,
-        readable: &[Container],
-    ) -> Result<Vec<CategoryContainers>, AppError> {
-        let mut category_containers = if has_default_category(&read) {
-            read
-        } else {
-            self.ensure_default_category(user_id, workspace_id).await?
-        };
-        if role == WorkspaceRole::Guest {
-            keep_only_on(&mut category_containers, readable);
-        }
         Ok(category_containers)
     }
 

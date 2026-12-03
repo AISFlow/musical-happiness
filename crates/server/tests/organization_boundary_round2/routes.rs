@@ -180,6 +180,21 @@ async fn compare_workspaces_in_a_body(
     violations
 }
 
+/// Whether what a guest enters a workspace with that has nothing for them is theirs
+/// alone: the one person is the guest, every category of their sidebar (the default one
+/// at least) lists no container there, and no container is listed.
+fn is_a_guests_own_entry(entry: &Value, user_id: &str) -> bool {
+    entry["users"].as_array().map(Vec::len) == Some(1)
+        && entry["users"][0]["id"] == user_id
+        && entry["categories"].as_array().is_some_and(|categories| {
+            !categories.is_empty()
+                && categories
+                    .iter()
+                    .all(|category| category["containerMetadata"] == json!([]))
+        })
+        && entry["containers"] == json!([])
+}
+
 /// Asks every route of the inventory, as `user_id`, about the workspace `hidden_id`
 /// and about one that is not there, and answers where the two differ or the hidden
 /// one is no 404 (but what a guest of it is let see).
@@ -231,11 +246,8 @@ pub(super) async fn compare_workspace_routes(
                 && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "getWorkspaceEntry" && asker == Asker::Guest {
             // What the guest enters it with: itself, its own sidebar, no container here.
-            let entry = answer(&hidden).1;
             hidden.status == StatusCode::OK
-                && entry["users"].as_array().map(Vec::len) == Some(1)
-                && entry["categories"][0]["containerMetadata"] == json!([])
-                && entry["containers"] == json!([])
+                && is_a_guests_own_entry(&answer(&hidden).1, user_id)
                 && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "getWorkspaceLearningToday" && asker == Asker::Guest {
             // A guest not enrolled in any course sees empty today/overdue lists.
