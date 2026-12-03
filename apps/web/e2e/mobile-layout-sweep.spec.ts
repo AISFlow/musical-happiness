@@ -265,6 +265,11 @@ test('Wiki screen fits 390x844 with zero horizontal overflow', async ({ page }) 
 test('Course screen fits 390x844 with zero horizontal overflow', async ({ page }) => {
   await openApp(page);
   await showSidebar(page);
+  // The drawer names the space the reader is in, which the phone's top bar leaves out.
+  await expect(sidebar(page).getByTestId('sidebar-space')).not.toBeEmpty();
+  await assertScreenFits(page, 'Sidebar drawer', [
+    { name: 'sidebar-space', locator: sidebar(page).getByTestId('sidebar-space') },
+  ]);
   await sidebar(page).getByTestId('add-board').click();
   const picker = page.getByTestId('template-picker');
   await expect(picker).toBeVisible();

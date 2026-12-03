@@ -16,7 +16,7 @@
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
   import type { Container, ContainerVisibility } from '$lib/logic/wire.ts';
-  import type { ContainerDraft, NewKind, Workspace } from '$lib/state/index.ts';
+  import { newKinds, type ContainerDraft, type NewKind, type Workspace } from '$lib/state/index.ts';
   import * as Dialog from '$lib/ui/dialog/index.js';
   import { Input } from '$lib/ui/input/index.js';
 
@@ -54,12 +54,7 @@
   /** Readings of the templates begun: only the latest is shown. */
   let readings = 0;
 
-  const kinds = $derived<NewKind[]>([
-    'board',
-    ...(workspace.backend.wiki ? (['wiki'] as const) : []),
-    ...(workspace.backend.course ? (['course'] as const) : []),
-    ...(alone && workspace.backend.diary ? (['diary'] as const) : []),
-  ]);
+  const kinds = $derived(newKinds(workspace, alone));
 
   closeOnBack(
     () => open,

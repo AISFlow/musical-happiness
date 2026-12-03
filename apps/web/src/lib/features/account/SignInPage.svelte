@@ -36,6 +36,7 @@
   import { tick } from 'svelte';
 
   import PasswordInput from '$lib/components/password/PasswordInput.svelte';
+  import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import {
@@ -47,6 +48,7 @@
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import type { LegalLinks as Links } from '$lib/logic/legal-links.ts';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
+  import { withRecoveryEmail } from '$lib/logic/recovery-links.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
@@ -90,7 +92,10 @@
     onCarryOver?: (orgId: string) => Promise<void>;
     /** Ends the held sign-in in a new account, signed in (`Account.finishHeldSignIn`). */
     onStartAnew?: (orgId: string) => Promise<void>;
-    /** Where "Forgot your password?" leads; the link shows only while the server sends mail. */
+    /**
+     * Where "Forgot your password?" leads, filled in with the address typed to sign in
+     * if one was; the link shows only while the server sends mail.
+     */
     forgotHref?: string;
     /**
      * The page was started by asking for the account's deletion: the days the
@@ -273,15 +278,22 @@
     fieldProblems = {};
   }
 
+  /** The form turned into the other: the focus goes to its first field to type in. */
+  async function turnTo(next: 'signIn' | 'register'): Promise<void> {
+    switchTo(next);
+    await tick();
+    const first =
+      next === 'signIn'
+        ? document.getElementById('account-login')
+        : (document.getElementById('account-organizationName') ??
+          document.getElementById('account-username'));
+    first?.focus();
+  }
+
   /** Back from waiting to the form, to register with another address: its first field. */
   async function signUpAgain(): Promise<void> {
     waitingFor = undefined;
-    switchTo('register');
-    await tick();
-    (
-      document.getElementById('account-organizationName') ??
-      document.getElementById('account-username')
-    )?.focus();
+    await turnTo('register');
   }
 </script>
 
@@ -357,6 +369,9 @@
             name="login"
             bind:value={login}
             autocomplete="username"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck={false}
             required
             aria-invalid={fieldProblems.login ? 'true' : undefined}
             aria-describedby={fieldProblems.login ? 'account-login-problem' : undefined}
@@ -417,18 +432,22 @@
         <ResendLink onResend={() => onResend({ username: named, email: named })} />
       {/if}
 
-      <Button type="submit" class="roomy:min-h-touch" disabled={working}>
+      <SubmitButton {working} testId="account-submit">
         {#if working}
           {m.account_working()}
         {:else}
           {mode === 'signIn' ? m.account_sign_in() : m.account_register()}
         {/if}
-      </Button>
+      </SubmitButton>
 
       {#if mode === 'signIn' && forgotHref}
         {#await options then read}
           {#if read?.mailEnabled}
-            <a href={forgotHref} class="text-center text-sm underline underline-offset-4">
+            <a
+              href={withRecoveryEmail(forgotHref, login)}
+              class="text-center text-sm underline underline-offset-4"
+              data-testid="forgot-password"
+            >
               {m.reset_forgot()}
             </a>
           {/if}
@@ -442,9 +461,7 @@
             variant="link"
             class="roomy:min-h-touch"
             disabled={working}
-            onclick={() => {
-              switchTo(mode === 'signIn' ? 'register' : 'signIn');
-            }}
+            onclick={() => void turnTo(mode === 'signIn' ? 'register' : 'signIn')}
           >
             {mode === 'signIn' ? m.account_to_register() : m.account_to_sign_in()}
           </Button>

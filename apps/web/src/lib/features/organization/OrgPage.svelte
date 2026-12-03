@@ -188,6 +188,7 @@
             </span>
             <Button
               size="sm"
+              class="roomy:min-h-touch"
               variant="outline"
               disabled={admin.busy}
               aria-label={member.role === 'admin'
@@ -210,6 +211,7 @@
             {#if meId !== undefined && member.userId !== meId}
               <Button
                 size="sm"
+                class="roomy:min-h-touch"
                 variant="outline"
                 disabled={admin.busy}
                 aria-label={m.org_remove_member_named({ name: named(member) })}

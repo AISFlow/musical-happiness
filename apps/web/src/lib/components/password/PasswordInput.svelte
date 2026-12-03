@@ -2,10 +2,16 @@
   Password input paired with an accessible show/hide toggle button.
   Grows to the 44px touch target (`--spacing-touch`) in roomy density while
   keeping zero horizontal overflow on 390px viewports.
+
+  While Caps Lock is on, a line under the field says so: read from the keys
+  pressed in it (`getModifierState`), for a browser tells it no other way, and
+  forgotten when the field loses the focus. The line is in the page from the
+  start, empty, so that what it says is announced.
 -->
 <script lang="ts">
   import EyeIcon from '@lucide/svelte/icons/eye';
   import EyeOffIcon from '@lucide/svelte/icons/eye-off';
+  import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
   import type { HTMLInputAttributes } from 'svelte/elements';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -51,6 +57,22 @@
   let revealed = $state(false);
   const toggleLabel = $derived(revealed ? m.account_password_hide() : m.account_password_show());
 
+  /** Caps Lock was on at the last key pressed in the field. */
+  let capsLock = $state(false);
+  const capsId = $derived(`${id}-caps-lock`);
+  const describedBy = $derived(
+    [ariaDescribedby, capsLock ? capsId : undefined].filter(Boolean).join(' ') || undefined,
+  );
+
+  /**
+   * Read at every key: it may be turned off or on while the field has the
+   * focus. A browser's autofill sends a bare `keydown` with no modifiers to
+   * read: that says nothing, and the warning goes.
+   */
+  function readCapsLock(event: Event): void {
+    capsLock = event instanceof KeyboardEvent && event.getModifierState('CapsLock');
+  }
+
   export function hide(): void {
     revealed = false;
   }
@@ -71,10 +93,15 @@
     autocapitalize="none"
     autocorrect="off"
     aria-invalid={ariaInvalid}
-    aria-describedby={ariaDescribedby}
+    aria-describedby={describedBy}
     data-testid={dataTestid}
     {oninput}
-    {onblur}
+    onkeydown={readCapsLock}
+    onkeyup={readCapsLock}
+    onblur={(event: FocusEvent) => {
+      capsLock = false;
+      onblur?.(event);
+    }}
     class={['pr-9 roomy:h-touch roomy:pr-11 roomy:text-base', className]}
   />
   <Button
@@ -98,3 +125,14 @@
     {/if}
   </Button>
 </div>
+<p
+  id={capsId}
+  class="flex items-center gap-1 text-xs font-medium text-foreground empty:hidden"
+  role="status"
+  data-testid="{id}-caps-lock"
+>
+  {#if capsLock}
+    <TriangleAlertIcon class="size-3.5 shrink-0" aria-hidden="true" />
+    {m.account_caps_lock_on()}
+  {/if}
+</p>
