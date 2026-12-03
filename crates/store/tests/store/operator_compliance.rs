@@ -969,7 +969,7 @@ async fn suspended_user_excluded_from_background_notification_queries() {
     // Before suspension: due card and due review both include learner.
     let due_cards_before = test
         .system()
-        .due_soon_card_candidates("2026-11-24", None, 50)
+        .due_soon_card_candidates(None, "2026-11-24", None, 50)
         .await
         .expect("due cards before");
     assert!(due_cards_before.iter().any(|c| c.user_id == learner));
@@ -996,7 +996,7 @@ async fn suspended_user_excluded_from_background_notification_queries() {
 
     let due_cards_after = test
         .system()
-        .due_soon_card_candidates("2026-11-24", None, 50)
+        .due_soon_card_candidates(None, "2026-11-24", None, 50)
         .await
         .expect("due cards after");
     assert!(

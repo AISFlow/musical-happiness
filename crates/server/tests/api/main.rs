@@ -78,6 +78,7 @@ mod deleted_cards;
 mod deleted_containers_listed;
 mod diaries;
 mod document_visibility;
+mod due_reminders;
 mod email_change;
 mod email_revert;
 mod email_verification;

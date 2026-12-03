@@ -298,18 +298,7 @@ impl Container {
     /// first `date` property in `card_properties`.
     #[must_use]
     pub fn effective_due_date_property_id(&self) -> Option<&str> {
-        if let Some(explicit) = self.due_date_property_id.as_deref()
-            && self
-                .card_properties
-                .iter()
-                .any(|p| p.id == explicit && p.property_type == PropertyType::Date)
-        {
-            return Some(explicit);
-        }
-        self.card_properties
-            .iter()
-            .find(|p| !p.id.is_empty() && p.property_type == PropertyType::Date)
-            .map(|p| p.id.as_str())
+        due_date_property_of(&self.card_properties, self.due_date_property_id.as_deref())
     }
 
     /// Checks that the board may be stored.
@@ -478,4 +467,25 @@ impl FromStr for ContainerSearchField {
             _ => Err(ParseContainerSearchFieldError),
         }
     }
+}
+
+/// The `date` property a board of the card properties `card_properties` takes as its
+/// due date ([`Container::effective_due_date_property_id`]): `named` when it names a
+/// `date` property of them, or else their first `date` property.
+#[must_use]
+pub fn due_date_property_of<'a>(
+    card_properties: &'a [CardPropertyDefinition],
+    named: Option<&'a str>,
+) -> Option<&'a str> {
+    if let Some(explicit) = named
+        && card_properties
+            .iter()
+            .any(|p| p.id == explicit && p.property_type == PropertyType::Date)
+    {
+        return Some(explicit);
+    }
+    card_properties
+        .iter()
+        .find(|p| !p.id.is_empty() && p.property_type == PropertyType::Date)
+        .map(|p| p.id.as_str())
 }
