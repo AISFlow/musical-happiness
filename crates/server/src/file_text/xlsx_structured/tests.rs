@@ -146,12 +146,40 @@ fn a_sheet_is_chosen_by_name_or_as_the_first_with_cells() {
 
 #[test]
 fn numbers_are_shown_to_fifteen_significant_digits() {
-    let data = r#"<row><c><v>0.30000000000000004</v></c><c><v>45000</v></c><c><v>1.5</v></c><c><v>1.2345678901234567E+25</v></c><c><v>-2.0000000000000004</v></c></row>"#;
-    let bytes = build_xlsx(&[XlsxSheet::new("S", data)], XlsxParts::default());
+    // As the web app's reader shows them (`spreadsheet-xlsx.test.ts`): a tie rounds up,
+    // a whole number of 16 digits is kept.
+    let values = [
+        "0.30000000000000004",
+        "45000",
+        "1.5",
+        "1.2345678901234567E+25",
+        "-2.0000000000000004",
+        "10000000000000.25",
+        "-10000000000000.25",
+        "1234567890123456",
+        "1.0000000000000001E-7",
+    ];
+    let data = values
+        .map(|value| ["<c><v>", value, "</v></c>"].concat())
+        .concat();
+    let bytes = build_xlsx(
+        &[XlsxSheet::new("S", &format!("<row>{data}</row>"))],
+        XlsxParts::default(),
+    );
     let read = read_workbook(&bytes, None).expect("the workbook is read");
     assert_eq!(
         texts(&read),
-        [vec!["0.3", "45000", "1.5", "1.2345678901234567E+25", "-2"]]
+        [vec![
+            "0.3",
+            "45000",
+            "1.5",
+            "1.2345678901234567E+25",
+            "-2",
+            "10000000000000.3",
+            "-10000000000000.3",
+            "1234567890123456",
+            "1.0000000000000001E-7",
+        ]]
     );
 }
 

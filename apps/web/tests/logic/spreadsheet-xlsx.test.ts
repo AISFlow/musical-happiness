@@ -140,12 +140,18 @@ describe('readGrid of a workbook', () => {
   });
 
   it('shows numbers to fifteen significant digits, as the server does', async () => {
+    // As the server shows them (`xlsx_structured/tests.rs`): a tie rounds up, a whole
+    // number of 16 digits is kept.
     const values = [
       '0.30000000000000004',
       '45000',
       '1.5',
       '1.2345678901234567E+25',
       '-2.0000000000000004',
+      '10000000000000.25',
+      '-10000000000000.25',
+      '1234567890123456',
+      '1.0000000000000001E-7',
     ];
     const cells = values
       .map((value, at) => cell(`${String.fromCharCode(65 + at)}2`, value))
@@ -160,7 +166,17 @@ describe('readGrid of a workbook', () => {
     });
     const grid = await readGrid('n.xlsx', new Uint8Array(file), undefined);
     expect(grid.rows.map((row) => row.cells)).toEqual([
-      ['0.3', '45000', '1.5', '1.2345678901234567E+25', '-2'],
+      [
+        '0.3',
+        '45000',
+        '1.5',
+        '1.2345678901234567E+25',
+        '-2',
+        '10000000000000.3',
+        '-10000000000000.3',
+        '1234567890123456',
+        '1.0000000000000001E-7',
+      ],
     ]);
   });
 

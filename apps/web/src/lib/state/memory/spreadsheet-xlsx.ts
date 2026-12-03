@@ -85,15 +85,21 @@ function serialDay(value: number, date1904: boolean): string | undefined {
 
 /**
  * A number as a spreadsheet shows it, to the 15 significant digits it keeps
- * (`0.30000000000000004` is `0.3`); as written where that changes nothing, and
- * where its shortest form would take an exponent (below 1e-6, from 1e21).
+ * (`0.30000000000000004` is `0.3`): the digits of its shortest form rounded half
+ * up, as the server rounds them. As written where that changes nothing, for a
+ * whole number (an ID of 16 digits keeps its last), and where the rounded form
+ * would take an exponent (below 1e-6, from 1e21).
  */
 function shownNumber(raw: string): string {
   const value = Number(raw);
-  if (!Number.isFinite(value)) return raw;
-  const rounded = Number(value.toExponential(14));
+  if (!Number.isFinite(value) || Number.isInteger(value)) return raw;
+  const [mantissa = '', exponent = ''] = Math.abs(value).toExponential().split('e');
+  const digits = mantissa.replace('.', '');
+  if (digits.length <= 15) return raw;
+  const kept = Number(digits.slice(0, 15)) + (Number(digits[15]) >= 5 ? 1 : 0);
+  const rounded = Number(`${value < 0 ? '-' : ''}${kept}e${Number(exponent) - 14}`);
   const magnitude = Math.abs(rounded);
-  if (Object.is(rounded, value) || magnitude < 1e-6 || magnitude >= 1e21) return raw;
+  if (magnitude < 1e-6 || magnitude >= 1e21) return raw;
   return String(rounded);
 }
 
