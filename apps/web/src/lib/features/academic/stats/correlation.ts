@@ -39,8 +39,20 @@ const prepare = (values: readonly Cell[], method: CorrelationMethod): Prepared =
   ascending: method === 'spearman' ? ascendingRows(values) : [],
 });
 
-/** Pearson's r of two lists of the same length, centred first; NaN when either is constant. */
+/** Whether every value of `values` is the same one. */
+function isConstant(values: readonly number[]): boolean {
+  const first = values[0];
+  return values.every((value) => value === first);
+}
+
+/**
+ * Pearson's r of two lists of the same length, centred first; NaN when
+ * either is constant. Whether one is constant is read from the values
+ * themselves: a constant such as 0.05, which no binary fraction is, leaves
+ * a residue of rounding in its centred sum of squares that is no variation.
+ */
 function pearsonOf(xs: readonly number[], ys: readonly number[]): number {
+  if (isConstant(xs) || isConstant(ys)) return Number.NaN;
   const mx = mean(xs);
   const my = mean(ys);
   let sxy = 0;
@@ -53,6 +65,7 @@ function pearsonOf(xs: readonly number[], ys: readonly number[]): number {
     sxx += dx * dx;
     syy += dy * dy;
   }
+  // Values apart by less than rounding keeps (1e-300 from 2e-300) square to nothing.
   if (sxx === 0 || syy === 0) return Number.NaN;
   // Rounding can carry a perfect correlation a hair past ±1.
   return Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));

@@ -151,6 +151,30 @@ describe('correlations', () => {
     expect(matrix[0]?.[0]?.r).toBe(1);
     expect(matrix[1]?.[1]?.r).toBeNaN();
   });
+
+  it('knows a constant that no binary fraction is for a constant: 0.05, 0.36, 0.78 and 7', () => {
+    const roa = [0.03, 0.05, -0.01, 0.08, 0.02, 0.04, 0.07, -0.02, 0.06, 0.01, 0.09, 0.0];
+    const constants = [0.05, 0.36, 0.78, 7].map((value) => roa.map(() => value));
+    for (const method of ['pearson', 'spearman'] as const) {
+      const matrix = correlationMatrix([roa, ...constants], method);
+      expect(matrix[0]?.[0]?.r).toBe(1);
+      for (let i = 1; i <= constants.length; i += 1) {
+        // Blank against the varying column, against each other and on the diagonal.
+        for (let j = 0; j <= constants.length; j += 1) {
+          expect(matrix[i]?.[j]?.r, `${method} ${i},${j}`).toBeNaN();
+          expect(matrix[i]?.[j]?.p, `${method} ${i},${j}`).toBeNaN();
+        }
+      }
+    }
+    // Every constant from 0.01 to 0.99 at every length from 3 to 60, as the review swept it.
+    for (let hundredths = 1; hundredths < 100; hundredths += 1) {
+      for (let length = 3; length <= 60; length += 1) {
+        const flat = Array.from({ length }, () => hundredths / 100);
+        const varying = Array.from({ length }, (_, at) => at);
+        expect(correlate(flat, varying).r).toBeNaN();
+      }
+    }
+  });
 });
 
 describe('stars', () => {

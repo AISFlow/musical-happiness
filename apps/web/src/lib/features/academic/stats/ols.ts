@@ -9,12 +9,21 @@
  *
  * Rows missing any variable of the model are left out (listwise deletion).
  * Fixed effects are absorbed (absorb.ts) and their constant with them, so a
- * model with fixed effects reports no constant. A regressor the others span
- * is reported as omitted (linalg.ts).
+ * model with fixed effects reports no constant; one whose effects do not
+ * converge is not fitted. A regressor the others span is reported as
+ * omitted (linalg.ts). The constant is told from the regressors by a flag,
+ * never by its name: a column of the data may be called `_cons` too.
  */
 import { absorb, absorbedDegrees, levelsOf, type Levels } from './absorb.ts';
 import { twoTailedT, upperF } from './distributions.ts';
-import { dot, factor, invertSymmetric, invertUpper, type Column, type Factored } from './linalg.ts';
+import {
+  dot,
+  factor,
+  inverseQuadratic,
+  invertUpper,
+  type Column,
+  type Factored,
+} from './linalg.ts';
 import { isPresent, mean, type Cell } from './numeric.ts';
 
 export type Vce = 'classical' | 'hc1';
@@ -37,13 +46,17 @@ export interface OlsSpec {
   /** True unless given; ignored with fixed effects, which hold the constant. */
   intercept?: boolean;
   vce: Vce;
+  /** The most sweeps absorbing the fixed effects may take for one variable (absorb.ts). */
+  maxSweeps?: number;
 }
 
-/** The name the constant is reported under. */
+/** The name the constant is reported under; a regressor may have it too, so `intercept` tells them apart. */
 export const CONSTANT = '_cons';
 
 export interface Coefficient {
   name: string;
+  /** Whether this is the model's constant rather than a regressor (whatever either is called). */
+  intercept: boolean;
   estimate: number;
   se: number;
   t: number;
@@ -68,7 +81,8 @@ export interface OlsFit {
   fixedEffects: string[];
 }
 
-export type OlsProblem = 'no-regressors' | 'too-few-observations';
+/** Why a model was not fitted: no regressors, no degree of freedom left, or fixed effects that did not converge. */
+export type OlsProblem = 'no-regressors' | 'too-few-observations' | 'not-converged';
 
 export type OlsResult = OlsFit | { ok: false; problem: OlsProblem; n: number };
 
@@ -90,44 +104,98 @@ interface Design {
   names: string[];
   columns: Column[];
   scales: number[];
+  /** Whether the first column is the constant. */
+  constant: boolean;
   y: Column;
   absorbed: number;
   hasConstant: boolean;
 }
 
-function design(spec: OlsSpec, rows: readonly number[]): Design {
+/** Below this share of its length, what a column has about its mean is rounding: it does not vary. */
+const ROUNDING = 1e-13;
+
+/**
+ * The length a regressor is measured against where the model has a constant
+ * (its own or its fixed effects'): its length about its mean, since the
+ * constant spans the rest, so 1e12 ± 1,000 varies as much as ±1,000 does.
+ * None when it does not vary: read from its values, since a constant such
+ * as 0.05 keeps a residue of rounding about its mean.
+ */
+function spreadOf(column: Column): number {
+  let lowest = Number.POSITIVE_INFINITY;
+  let highest = Number.NEGATIVE_INFINITY;
+  for (const value of column) {
+    lowest = Math.min(lowest, value);
+    highest = Math.max(highest, value);
+  }
+  if (!(highest > lowest)) return 0;
+  const centre = mean(Array.from(column));
+  let about = 0;
+  for (const value of column) about += (value - centre) ** 2;
+  const spread = Math.sqrt(about);
+  return spread > ROUNDING * Math.sqrt(dot(column, column)) ? spread : 0;
+}
+
+/** The design of the model; undefined when its fixed effects did not converge. */
+function design(spec: OlsSpec, rows: readonly number[]): Design | undefined {
   const pick = (values: readonly Cell[]): Column =>
     Float64Array.from(rows, (row) => values[row] ?? 0);
   const effects: Levels[] = (spec.fixedEffects ?? []).map((fe) =>
     levelsOf(rows.map((row) => fe.values[row] ?? '')),
   );
   const raw = spec.regressors.map((x) => pick(x.values));
-  const scales = raw.map((column) => Math.sqrt(dot(column, column)));
+  const names = spec.regressors.map((x) => x.name);
   if (effects.length > 0) {
+    const columns: Column[] = [];
+    // The outcome last; the first that does not converge ends the model.
+    for (const column of [...raw, pick(spec.y)]) {
+      const absorbed = absorb(column, effects, spec.maxSweeps);
+      if (!absorbed.converged) return undefined;
+      columns.push(absorbed.column);
+    }
+    const y = columns.pop() ?? new Float64Array(rows.length);
     return {
-      names: spec.regressors.map((x) => x.name),
-      columns: raw.map((column) => absorb(column, effects)),
-      scales,
-      y: absorb(pick(spec.y), effects),
+      names,
+      columns,
+      scales: raw.map(spreadOf),
+      constant: false,
+      y,
       absorbed: absorbedDegrees(effects),
       hasConstant: true,
     };
   }
   const constant = spec.intercept !== false;
   const ones = constant ? [new Float64Array(rows.length).fill(1)] : [];
+  const lengthOf = (column: Column) =>
+    constant ? spreadOf(column) : Math.sqrt(dot(column, column));
   return {
-    names: [...(constant ? [CONSTANT] : []), ...spec.regressors.map((x) => x.name)],
+    names: [...(constant ? [CONSTANT] : []), ...names],
     columns: [...ones, ...raw],
-    scales: [...ones.map(() => Math.sqrt(rows.length)), ...scales],
+    scales: [...ones.map(() => Math.sqrt(rows.length)), ...raw.map(lengthOf)],
+    constant,
     y: pick(spec.y),
     absorbed: 0,
     hasConstant: constant,
   };
 }
 
-/** The rows of (XᵀX)⁻¹Xᵀ, one per kept column: each estimate is the dot product of its row with y. */
-function projections(factored: Factored): Column[] {
-  const inverse = invertUpper(factored.r);
+/** y's coordinates on the orthonormal columns (Qᵀy), and what is left of it (y − QQᵀy): both taken twice. */
+function projected(q: readonly Column[], y: Column): { coordinates: number[]; residuals: Column } {
+  const residuals = Float64Array.from(y);
+  const coordinates = q.map(() => 0);
+  for (let pass = 0; pass < 2; pass += 1) {
+    q.forEach((column, at) => {
+      const coordinate = dot(column, residuals);
+      coordinates[at] = (coordinates[at] ?? 0) + coordinate;
+      for (let row = 0; row < residuals.length; row += 1)
+        residuals[row] = (residuals[row] ?? 0) - coordinate * (column[row] ?? 0);
+    });
+  }
+  return { coordinates, residuals };
+}
+
+/** The rows of (XᵀX)⁻¹Xᵀ = R⁻¹Qᵀ, one per kept column. */
+function projections(factored: Factored, inverse: readonly (readonly number[])[]): Column[] {
   const rows = factored.q[0]?.length ?? 0;
   return inverse.map((row) => {
     const out = new Float64Array(rows);
@@ -153,60 +221,77 @@ function varianceOf(
     // (XᵀX)⁻¹ = A Aᵀ for A = (XᵀX)⁻¹Xᵀ.
     return rows.map((a) => rows.map((b) => s2 * dot(a, b)));
   }
+  return weightedProducts(rows, residuals, n / dfResidual);
+}
+
+/** scale · AᵀΩA for the columns `a` and Ω the squared residuals on the diagonal. */
+function weightedProducts(a: readonly Column[], residuals: Column, scale: number): number[][] {
   const squared = residuals.map((e) => e * e);
-  const scale = n / dfResidual;
-  return rows.map((a) =>
-    rows.map((b) => {
+  return a.map((left) =>
+    a.map((right) => {
       let total = 0;
-      for (let at = 0; at < n; at += 1) total += (a[at] ?? 0) * (b[at] ?? 0) * (squared[at] ?? 0);
+      for (let at = 0; at < squared.length; at += 1)
+        total += (left[at] ?? 0) * (right[at] ?? 0) * (squared[at] ?? 0);
       return scale * total;
     }),
   );
 }
 
-/** The Wald F that every slope (each kept estimate but the constant) is zero. */
-function waldF(estimates: readonly number[], variance: number[][], slopes: number[], df: number) {
-  const q = slopes.length;
-  const sub = slopes.map((i) => slopes.map((j) => variance[i]?.[j] ?? 0));
-  const inverse = q > 0 ? invertSymmetric(sub) : undefined;
-  if (!inverse) return { f: Number.NaN, fDf: [q, df] as [number, number], fP: Number.NaN };
-  const b = slopes.map((i) => estimates[i] ?? 0);
-  let quad = 0;
-  b.forEach((bi, i) => {
-    b.forEach((bj, j) => {
-      quad += bi * (inverse[i]?.[j] ?? 0) * bj;
-    });
-  });
-  const f = quad / q;
-  return { f, fDf: [q, df] as [number, number], fP: upperF(f, q, df) };
+/**
+ * The Wald F that every slope is zero, from y's coordinates `c` on the
+ * orthonormal columns. The slopes come after the constant, so their
+ * estimates are R_SS⁻¹ c_S and their variance R_SS⁻¹ M R_SS⁻ᵀ, and the Wald
+ * statistic is c_Sᵀ M⁻¹ c_S with M = s²I (classical) or (n / df) Q_Sᵀ Ω Q_S
+ * (HC1). Nothing as ill-conditioned as the slopes' variance is inverted, so
+ * two near-collinear regressors keep the F's digits.
+ */
+function waldF(
+  coordinates: readonly number[],
+  factored: Factored,
+  residuals: Column,
+  slopes: readonly number[],
+  df: number,
+  vce: Vce,
+) {
+  const count = slopes.length;
+  const fDf: [number, number] = [count, df];
+  const c = slopes.map((at) => coordinates[at] ?? 0);
+  const q = slopes.map((at) => factored.q[at] ?? new Float64Array(residuals.length));
+  const s2 = dot(residuals, residuals) / df;
+  const meat =
+    vce === 'classical'
+      ? slopes.map((_, i) => slopes.map((__, j) => (i === j ? s2 : 0)))
+      : weightedProducts(q, residuals, residuals.length / df);
+  const quad = count > 0 ? inverseQuadratic(meat, c) : undefined;
+  if (quad === undefined) return { f: Number.NaN, fDf, fP: Number.NaN };
+  const f = quad / count;
+  return { f, fDf, fP: upperF(f, count, df) };
 }
 
 /** Fits the model. */
 export function ols(spec: OlsSpec): OlsResult {
   if (spec.regressors.length === 0) return { ok: false, problem: 'no-regressors', n: 0 };
   const rows = usableRows(spec);
-  const built = design(spec, rows);
-  const factored = factor(built.columns, built.scales);
   const n = rows.length;
+  const built = design(spec, rows);
+  if (!built) return { ok: false, problem: 'not-converged', n };
+  const factored = factor(built.columns, built.scales);
   const k = factored.kept.length + built.absorbed;
   const dfResidual = n - k;
   if (dfResidual <= 0 || factored.kept.length === 0) {
     return { ok: false, problem: 'too-few-observations', n };
   }
-  const projection = projections(factored);
-  const estimates = projection.map((row) => dot(row, built.y));
-  const residuals = Float64Array.from(built.y);
-  factored.kept.forEach((column, at) => {
-    const x = built.columns[column];
-    const b = estimates[at] ?? 0;
-    if (x)
-      for (let row = 0; row < n; row += 1)
-        residuals[row] = (residuals[row] ?? 0) - b * (x[row] ?? 0);
-  });
-  const variance = varianceOf(projection, residuals, dfResidual, spec.vce);
-  const coefficients = coefficientsOf(built.names, factored, estimates, variance, dfResidual);
+  const { coordinates, residuals } = projected(factored.q, built.y);
+  const inverse = invertUpper(factored.r);
+  // b = R⁻¹ Qᵀy.
+  const estimates = inverse.map((row) =>
+    row.reduce((total, weight, l) => total + weight * (coordinates[l] ?? 0), 0),
+  );
+  const variance = varianceOf(projections(factored, inverse), residuals, dfResidual, spec.vce);
+  const coefficients = coefficientsOf(built, factored, estimates, variance, dfResidual);
+  // The constant, where there is one, is the first column, and always kept.
   const slopes = factored.kept.flatMap((column, at) =>
-    built.names[column] === CONSTANT ? [] : [at],
+    built.constant && column === 0 ? [] : [at],
   );
   const fit = goodness(spec, rows, residuals, built.hasConstant, n, k);
   return {
@@ -216,24 +301,26 @@ export function ols(spec: OlsSpec): OlsResult {
     k,
     dfResidual,
     ...fit,
-    ...waldF(estimates, variance, slopes, dfResidual),
+    ...waldF(coordinates, factored, residuals, slopes, dfResidual, spec.vce),
     vce: spec.vce,
     fixedEffects: (spec.fixedEffects ?? []).map((fe) => fe.name),
   };
 }
 
 function coefficientsOf(
-  names: readonly string[],
+  built: Design,
   factored: Factored,
   estimates: readonly number[],
   variance: number[][],
   df: number,
 ): Coefficient[] {
-  const all = names.map((name, column): Coefficient => {
+  const all = built.names.map((name, column): Coefficient => {
+    const intercept = built.constant && column === 0;
     const at = factored.kept.indexOf(column);
     if (at === -1)
       return {
         name,
+        intercept,
         estimate: Number.NaN,
         se: Number.NaN,
         t: Number.NaN,
@@ -243,10 +330,10 @@ function coefficientsOf(
     const estimate = estimates[at] ?? Number.NaN;
     const se = Math.sqrt(variance[at]?.[at] ?? Number.NaN);
     const t = estimate / se;
-    return { name, estimate, se, t, p: twoTailedT(t, df), omitted: false };
+    return { name, intercept, estimate, se, t, p: twoTailedT(t, df), omitted: false };
   });
   // The constant is reported last, as Stata and every journal table have it.
-  return [...all.filter((c) => c.name !== CONSTANT), ...all.filter((c) => c.name === CONSTANT)];
+  return [...all.filter((c) => !c.intercept), ...all.filter((c) => c.intercept)];
 }
 
 /** R² (centred where the model has a constant) and adjusted R². */

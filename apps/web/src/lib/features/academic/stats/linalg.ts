@@ -2,12 +2,14 @@
  * The linear algebra of least squares, on column-major matrices (one
  * `Float64Array` per column), small enough to need nothing more than a
  * Gram–Schmidt QR factorization done twice per column ("twice is enough",
- * Giraud et al. 2005) and triangular inverses.
+ * Giraud et al. 2005), triangular inverses, and a quadratic form solved
+ * through a Cholesky factor.
  *
  * The collinearity guard: a column that the columns before it already span,
- * to within `COLLINEAR` of its own length, is left out (Stata's "omitted
- * because of collinearity", R's NA coefficient) instead of making the cross
- * product singular and every standard error meaningless.
+ * to within `COLLINEAR` of the length it is measured against (its own, or
+ * its length about its mean where a constant is in the model), is left out
+ * (Stata's "omitted because of collinearity", R's NA coefficient) instead of
+ * making the cross product singular and every standard error meaningless.
  */
 
 /** A column whose part outside the span of the columns before it is this small, relative to it, is collinear. */
@@ -97,39 +99,36 @@ export function invertUpper(r: readonly (readonly number[])[]): number[][] {
   return inverse;
 }
 
-/** A · Bᵀ for two square matrices of one size. */
-export function timesTransposed(
-  a: readonly (readonly number[])[],
-  b: readonly (readonly number[])[],
-): number[][] {
-  return a.map((rowA) =>
-    b.map((rowB) => rowA.reduce((total, value, k) => total + value * (rowB[k] ?? 0), 0)),
-  );
-}
-
 /**
- * The inverse of a symmetric positive definite matrix by its Cholesky
- * factor; undefined when it is not positive definite.
+ * vᵀ M⁻¹ v for a symmetric positive definite M, as ‖L⁻¹ v‖² by M's Cholesky
+ * factor L (no inverse is formed); undefined when M is not positive definite.
  */
-export function invertSymmetric(matrix: readonly (readonly number[])[]): number[][] | undefined {
+export function inverseQuadratic(
+  matrix: readonly (readonly number[])[],
+  vector: readonly number[],
+): number | undefined {
   const size = matrix.length;
   const lower = Array.from({ length: size }, () => new Array<number>(size).fill(0));
   for (let i = 0; i < size; i += 1) {
+    const row = lower[i];
+    if (!row) return undefined;
     for (let j = 0; j <= i; j += 1) {
       let value = matrix[i]?.[j] ?? 0;
-      for (let k = 0; k < j; k += 1) value -= (lower[i]?.[k] ?? 0) * (lower[j]?.[k] ?? 0);
-      const row = lower[i];
-      if (!row) continue;
-      if (i === j) {
-        if (!(value > 0)) return undefined;
-        row[j] = Math.sqrt(value);
-      } else {
-        row[j] = value / (lower[j]?.[j] ?? Number.NaN);
-      }
+      for (let k = 0; k < j; k += 1) value -= (row[k] ?? 0) * (lower[j]?.[k] ?? 0);
+      if (i !== j) row[j] = value / (lower[j]?.[j] ?? Number.NaN);
+      else if (value > 0) row[j] = Math.sqrt(value);
+      else return undefined;
     }
   }
-  // (L Lᵀ)⁻¹ = L⁻ᵀ L⁻¹, and L⁻ᵀ is the inverse of the upper triangular Lᵀ.
-  const upper = lower.map((_, i) => lower.map((row) => row[i] ?? 0));
-  const inverseUpper = invertUpper(upper);
-  return timesTransposed(inverseUpper, inverseUpper);
+  // Forward substitution: w = L⁻¹ v, and vᵀ M⁻¹ v = wᵀ w.
+  const solved: number[] = [];
+  let total = 0;
+  for (let i = 0; i < size; i += 1) {
+    let value = vector[i] ?? 0;
+    for (let k = 0; k < i; k += 1) value -= (lower[i]?.[k] ?? 0) * (solved[k] ?? 0);
+    const w = value / (lower[i]?.[i] ?? Number.NaN);
+    solved.push(w);
+    total += w * w;
+  }
+  return total;
 }

@@ -7,7 +7,7 @@
  */
 import { labelOf, type Codebook } from '../data/codebook.ts';
 import { columnNamed, isMissingText, type Dataset } from '../data/dataset.ts';
-import { CONSTANT, ols, type OlsResult, type Vce } from '../stats/ols.ts';
+import { ols, type Coefficient, type OlsResult, type Vce } from '../stats/ols.ts';
 import { starsOf } from '../stats/stars.ts';
 
 import { count, fixed, parenthesized, type Decimals } from './format.ts';
@@ -72,9 +72,21 @@ export function fitModel(dataset: Dataset, model: ModelSpec, options: FitOptions
 /** Every name of `lists`, once each, in the order first met. */
 const union = (lists: readonly (readonly string[])[]): string[] => [...new Set(lists.flat())];
 
+/** Which coefficient of a model a row shows. */
+type Pick = (coefficient: Coefficient) => boolean;
+
+/** A regressor's row: the coefficient of that name that is not the constant (a column may be named `_cons`). */
+const regressorNamed =
+  (name: string): Pick =>
+  (coefficient) =>
+    !coefficient.intercept && coefficient.name === name;
+
+/** The constant's row. */
+const isConstant: Pick = (coefficient) => coefficient.intercept;
+
 /** The two rows of one coefficient across the models: the estimates, then the parentheses. */
 function coefficientRows(
-  name: string,
+  pick: Pick,
   label: string,
   fits: readonly OlsResult[],
   options: RegressionOptions,
@@ -83,7 +95,7 @@ function coefficientRows(
   const top: TableCell[] = [cell(label)];
   const under: TableCell[] = [cell('')];
   for (const fit of fits) {
-    const found = fit.ok ? fit.coefficients.find((each) => each.name === name) : undefined;
+    const found = fit.ok ? fit.coefficients.find(pick) : undefined;
     if (!found) {
       top.push(cell(''));
       under.push(cell(''));
@@ -123,14 +135,12 @@ export function regressionTable(
 ): AcademicTable {
   const regressors = union(models.map((model) => model.regressors));
   const effects = union(models.map((model) => model.fixedEffects));
-  const hasConstant = fits.some(
-    (fit) => fit.ok && fit.coefficients.some((c) => c.name === CONSTANT),
-  );
+  const hasConstant = fits.some((fit) => fit.ok && fit.coefficients.some(isConstant));
   const body: TableCell[][] = [
     ...regressors.flatMap((name) =>
-      coefficientRows(name, labelOf(codebook, name), fits, options, words),
+      coefficientRows(regressorNamed(name), labelOf(codebook, name), fits, options, words),
     ),
-    ...(hasConstant ? coefficientRows(CONSTANT, words.constant, fits, options, words) : []),
+    ...(hasConstant ? coefficientRows(isConstant, words.constant, fits, options, words) : []),
     ...effects.map((name) => [
       cell(words.fixedEffect(labelOf(codebook, name))),
       ...models.map((model) => cell(model.fixedEffects.includes(name) ? words.yes : words.no)),

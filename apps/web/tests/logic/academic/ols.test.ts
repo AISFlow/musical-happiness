@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ols, type OlsFit, type OlsSpec } from '../../../src/lib/features/academic/stats/ols.ts';
+import { regressionTable } from '../../../src/lib/features/academic/table/regression-table.ts';
 
 /** NIST StRD Longley: y, then x1 … x6. */
 const LONGLEY = [
@@ -186,6 +187,18 @@ describe('OLS', () => {
       ['flat', true],
       ['_cons', false],
     ]);
+    // A constant no binary fraction is leaves a residue of rounding about its mean: still constant.
+    for (const value of [0.05, 0.36, 0.78]) {
+      const constant = fitted({
+        y: [2, 4.1, 5.9, 8.2, 9.9, 12.1],
+        regressors: [
+          { name: 'x', values: x },
+          { name: 'rate', values: x.map(() => value) },
+        ],
+        vce: 'hc1',
+      });
+      expect(constant.coefficients.find((c) => c.name === 'rate')?.omitted).toBe(true);
+    }
     expect(fit.coefficients[1]?.estimate).toBeNaN();
     expect(fit.k).toBe(2);
     expect(Number.isFinite(fit.coefficients[0]?.se)).toBe(true);
@@ -219,5 +232,122 @@ describe('OLS', () => {
     });
     expect(fit.coefficients.map((c) => c.name)).toEqual(['x']);
     expect(fit.r2).toBeGreaterThan(0.99);
+  });
+
+  it('tells a column named _cons from the constant, with a constant and without', () => {
+    const x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    const w = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8];
+    const y = x.map((value, at) => 1 + 2 * value - 0.1 * (w[at] ?? 0) + (at % 3) * 0.2);
+    for (const intercept of [true, false]) {
+      const spec = (name: string): OlsSpec => ({
+        y,
+        regressors: [
+          { name: 'x', values: x },
+          { name, values: w },
+        ],
+        intercept,
+        vce: 'classical',
+      });
+      const named = fitted(spec('_cons'));
+      const other = fitted(spec('w'));
+      expect(named.coefficients.map((c) => [c.name, c.intercept])).toEqual([
+        ['x', false],
+        ['_cons', false],
+        ...(intercept ? [['_cons', true]] : []),
+      ]);
+      // The name changes nothing: the column keeps its own estimate, and the F counts both slopes.
+      expect(named.coefficients[1]?.estimate).toBeCloseTo(other.coefficients[1]?.estimate ?? 0, 12);
+      expect(named.fDf).toEqual([2, intercept ? 9 : 10]);
+      expect(named.f).toBeCloseTo(other.f, 9);
+      const table = regressionTable(
+        [{ id: 'm', dependent: 'y', regressors: ['x', '_cons'], fixedEffects: [] }],
+        [named],
+        [],
+        { show: 'se', decimals: 3, stars: false },
+        {
+          caption: 'Table 3. Regression results',
+          dependent: 'Dependent variable',
+          constant: 'Constant',
+          fixedEffect: (label) => `${label} FE`,
+          yes: 'Yes',
+          no: 'No',
+          observations: 'N',
+          r2: 'R²',
+          adjR2: 'Adj. R²',
+          f: 'F',
+          omitted: '(omitted)',
+          parenthesesNote: '',
+          vceNote: '',
+          starsNote: '',
+        },
+      );
+      const rows = table.body.map((row) => [row[0]?.text, row[1]?.text]);
+      expect(rows[2]).toEqual(['_cons', (other.coefficients[1]?.estimate ?? 0).toFixed(3)]);
+      expect(rows.some(([label]) => label === 'Constant')).toBe(intercept);
+    }
+  });
+});
+
+/** The review's degenerate data: 40 rows of y, x1, a regressor collinear with x1 to 1e-7, and one of 1e12 ± 1,000. */
+function degenerate(): { y: number[]; x1: number[]; near: number[]; big: number[] } {
+  let state = 99;
+  const uniform = (): number => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const normal = (): number => {
+    let a = 0;
+    while (a === 0) a = uniform();
+    return Math.sqrt(-2 * Math.log(a)) * Math.cos(2 * Math.PI * uniform());
+  };
+  const data = { y: [] as number[], x1: [] as number[], near: [] as number[], big: [] as number[] };
+  for (let row = 0; row < 40; row += 1) {
+    const x1 = Number(normal().toFixed(4));
+    const x2 = Number((normal() * 2 + 1).toFixed(4));
+    data.y.push(Number((1 + 2 * x1 - x2 + normal() * 0.5).toFixed(5)));
+    data.big.push(1e12 + Math.round(normal() * 1000));
+    normal();
+    data.near.push(Number((x1 + 1e-7 * normal()).toFixed(10)));
+    data.x1.push(x1);
+  }
+  return data;
+}
+
+describe('OLS on ill-conditioned designs, against exact rational arithmetic', () => {
+  const data = degenerate();
+
+  it('keeps the F of two near-collinear regressors to its digits', () => {
+    for (const [vce, exact] of [
+      ['classical', 13.493283339259],
+      ['hc1', 18.097903496583392],
+    ] as const) {
+      const fit = fitted({
+        y: data.y,
+        regressors: [
+          { name: 'x1', values: data.x1 },
+          { name: 'near', values: data.near },
+        ],
+        vce,
+      });
+      expect(relative(fit.f, exact)).toBeLessThan(1e-8);
+    }
+  });
+
+  it('keeps a regressor of large level and small spread', () => {
+    const fit = fitted({
+      y: data.y,
+      regressors: [
+        { name: 'x1', values: data.x1 },
+        { name: 'big', values: data.big },
+      ],
+      vce: 'classical',
+    });
+    const big = fit.coefficients.find((c) => c.name === 'big');
+    expect(big?.omitted).toBe(false);
+    expect(relative(big?.estimate ?? 0, -0.00030080663)).toBeLessThan(1e-7);
+    expect(relative(big?.se ?? 0, 0.00041222544)).toBeLessThan(1e-7);
+    expect(relative(fit.f, 13.895519902224796)).toBeLessThan(1e-8);
   });
 });
