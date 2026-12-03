@@ -8,14 +8,14 @@
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
 
-  import AcademicStudioHost from '$lib/features/academic/AcademicStudioHost.svelte';
-  import { AcademicStudioOpener } from '$lib/features/academic/opener.svelte.ts';
   import AiAssist from '$lib/features/ai/AiAssist.svelte';
   import CardDialog from '$lib/features/card/CardDialog.svelte';
   import type { BoardView } from '$lib/logic/wire.ts';
   import { offersAssistant } from '$lib/state/assistant.ts';
   import type { BoardStore, CardStore, Workspace } from '$lib/state/index.ts';
 
+  import { BodyStudios } from './body-studios.ts';
+  import BodyStudiosHost from './BodyStudiosHost.svelte';
   import { isSharedRoute, type Router } from './router.svelte.ts';
   import TimeTargetControl from './TimeTargetControl.svelte';
 
@@ -34,8 +34,8 @@
   /** The editor of the open card's body, once its room's editor is made: not reactive on purpose. */
   let bodyEditor: { cardId: string; editor: TiptapEditor } | undefined;
 
-  /** Where the card body's `/` opens the academic studio. */
-  const academicStudio = new AcademicStudioOpener();
+  /** The studios the card body's `/` opens. */
+  const studios = new BodyStudios();
 
   async function insertInto(cardId: string, markdown: string): Promise<boolean> {
     const held = bodyEditor;
@@ -57,9 +57,9 @@
   }}
   onBodyEditor={(id: string, editor: TiptapEditor) => {
     bodyEditor = { cardId: id, editor };
-    academicStudio.adopt(id, editor);
+    studios.adopt(id, editor);
   }}
-  academic={academicStudio.show}
+  {...studios.slash}
 >
   {#snippet headerActions(card: CardStore)}
     {#if !isSharedRoute(router.route) && workspace.backend.time && workspace.me?.id && !board.board?.isTemplate && card.summary && !card.summary.fields.isTemplate && !card.missing}
@@ -87,4 +87,4 @@
   {/snippet}
 </CardDialog>
 
-<AcademicStudioHost opener={academicStudio} />
+<BodyStudiosHost {studios} />

@@ -87,6 +87,7 @@
     onDraftDropped,
     onSave,
     academic,
+    filing,
   }: BodyEditorProps = $props();
 
   let host: HTMLDivElement;
@@ -215,12 +216,14 @@
       }
     : { allowed: false };
   const viewEntries = viewHost ? boardViewEntry(viewHost.choose) : undefined;
-  /** The academic studio, where the body's page offers it; read when the editor is made. */
+  /** The studios, where the body's page offers them; read when the editor is made. */
   const studio = untrack(() => academic);
+  const filingStudio = untrack(() => filing);
 
   /** The slash menu: the kinds of block, tables, board views, and a file where files can be added (block-menu.ts). */
   const slashMenu = SlashMenu.configure({
-    entries: (current) => slashEntries(current, uploadFile !== undefined, viewEntries, studio),
+    entries: (current) =>
+      slashEntries(current, uploadFile !== undefined, viewEntries, studio, filingStudio),
     render: suggestionList({ kind: 'slash', label: m.editor_slash_label }),
   });
 
