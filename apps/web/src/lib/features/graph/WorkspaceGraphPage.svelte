@@ -139,15 +139,15 @@
 
 <div class="flex h-full min-h-0 flex-col" data-testid="graph-page">
   <header class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
-    <h1 class="mr-auto text-base font-semibold">{m.graph_title()}</h1>
-    <div role="radiogroup" aria-label={m.graph_filters()} class="flex flex-wrap gap-1">
+    <h1 class="grow text-base font-semibold">{m.graph_title()}</h1>
+    <div role="radiogroup" aria-label={m.graph_filters()} class="chips flex flex-wrap gap-1">
       {#each GRAPH_FILTERS as each (each)}
         <Button
           variant="outline"
           role="radio"
           aria-checked={filter === each}
           data-testid="graph-filter-{each}"
-          class="h-8 rounded-full px-3 aria-checked:border-primary aria-checked:bg-primary/10 aria-checked:text-primary roomy:h-touch"
+          class="h-8 rounded-full px-3 aria-checked:border-primary roomy:h-touch"
           onclick={() => {
             filter = each;
             center = undefined;
@@ -175,9 +175,9 @@
         <option value={container.id}>{container.title || m['KanbanCard.untitled']()}</option>
       {/each}
     </select>
-    <form class="relative min-w-0 basis-full sm:basis-56" role="search" onsubmit={find}>
+    <form class="search relative min-w-0 basis-full" role="search" onsubmit={find}>
       <SearchIcon
-        class="pointer-events-none absolute top-2 left-2 size-4 text-muted-foreground"
+        class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
         aria-hidden="true"
       />
       <input
@@ -205,7 +205,7 @@
     <p
       role="status"
       data-testid="graph-truncated"
-      class="mx-3 mt-2 shrink-0 rounded-md border border-option-yellow bg-option-yellow/40 px-3 py-1.5 text-sm"
+      class="mx-2 mt-2 shrink-0 rounded-md border bg-muted px-3 py-1.5 text-sm"
     >
       {m.graph_truncated({ count: graph.nodes.length })}
     </p>
@@ -254,19 +254,19 @@
         {onOpen}
       />
       <div
-        class="pointer-events-none absolute bottom-2 left-2 flex gap-3 rounded-md bg-background/90 px-2 py-1 text-xs text-muted-foreground"
+        class="pointer-events-none absolute bottom-3 left-2.5 flex gap-3 rounded-md bg-background/95 px-2 py-1 text-xs text-muted-foreground"
         aria-hidden="true"
       >
         <span class="flex items-center gap-1">
           <span class="h-px w-4 bg-muted-foreground"></span>{m.graph_legend_link()}
         </span>
         <span class="flex items-center gap-1">
-          <span class="w-4 border-t border-dashed border-muted-foreground"
+          <span class="w-4 border-t border-dashed" style:border-color="var(--muted-foreground)"
           ></span>{m.graph_legend_relation()}
         </span>
       </div>
       <div
-        class="absolute top-2 left-2 flex flex-col gap-1 rounded-lg border bg-background/95 p-1 shadow-sm"
+        class="absolute top-2 left-2.5 flex flex-col gap-1 rounded-lg border bg-background/95 p-1 shadow-sm"
       >
         <IconButton
           label={m.graph_zoom_in()}
@@ -291,16 +291,14 @@
         </IconButton>
       </div>
       {#if selected}
-        <div
-          class="absolute inset-x-2 bottom-2 max-h-[55%] sm:inset-x-auto sm:top-2 sm:right-2 sm:bottom-2 sm:max-h-none sm:w-72"
-        >
+        <div class="summary">
           <GraphSummary {graph} node={selected} href={hrefOf(selected)} {onOpen} onSelect={show} />
         </div>
       {/if}
     {/if}
     {#if status === 'loading' && graph}
       <p
-        class="absolute top-2 right-2 rounded-md bg-background/90 px-2 py-1 text-xs text-muted-foreground"
+        class="absolute top-2 right-2 rounded-md bg-background/95 px-2 py-1 text-xs text-muted-foreground"
         role="status"
       >
         {m.app_loading()}
@@ -308,3 +306,33 @@
     {/if}
   </div>
 </div>
+
+<style>
+  /*
+   * What only this page draws is written here and not in utilities: the app's stylesheet loads
+   * with every page, this with the graph.
+   */
+  .chips :global([aria-checked='true']) {
+    color: var(--primary);
+  }
+
+  .summary {
+    position: absolute;
+    inset-inline: 0.5rem;
+    bottom: 0.5rem;
+    max-height: 55%;
+  }
+
+  @media (min-width: 40rem) {
+    .search {
+      flex-basis: 14rem;
+    }
+
+    .summary {
+      top: 0.5rem;
+      left: auto;
+      width: 18rem;
+      max-height: none;
+    }
+  }
+</style>

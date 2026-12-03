@@ -45,28 +45,25 @@ async function openCanvas(page: Page, info: Parameters<typeof openView>[1]): Pro
   await expect(cards(page).first()).toBeVisible();
 }
 
-/** Where a card is drawn on the plane, as its transform says. */
+/** Where a card is drawn on the plane: the offset of its transform, as the browser computes it. */
 async function placeOf(page: Page, cardId: string): Promise<string> {
-  return page
-    .locator(`[data-canvas-card="${cardId}"]`)
-    .evaluate((element) => (element as HTMLElement).style.transform);
+  return page.locator(`[data-canvas-card="${cardId}"]`).evaluate((element) => {
+    const matrix = new DOMMatrixReadOnly(getComputedStyle(element).transform);
+    return `${String(matrix.e)},${String(matrix.f)}`;
+  });
 }
 
-/** A point of the canvas with nothing over the plane: no card, no tool. */
+/** A point of the canvas below every card, clear of the tools at its top. */
 async function emptySpot(page: Page): Promise<{ x: number; y: number }> {
-  const spot = await page.getByTestId('canvas-surface').evaluate((surface) => {
-    const box = surface.getBoundingClientRect();
-    for (let down = 0.95; down > 0.05; down -= 0.05) {
-      for (let across = 0.05; across < 0.96; across += 0.05) {
-        const x = box.left + box.width * across;
-        const y = box.top + box.height * down;
-        if (document.elementFromPoint(x, y)?.hasAttribute('data-canvas-plane')) return { x, y };
-      }
-    }
-    return undefined;
-  });
-  if (!spot) throw new Error('the canvas has no empty space in sight');
-  return spot;
+  const surface = await page.getByTestId('canvas-surface').boundingBox();
+  if (!surface) throw new Error('the canvas is not drawn');
+  const bottoms = await cards(page).evaluateAll((all) =>
+    all.map((element) => element.getBoundingClientRect().bottom),
+  );
+  const lowest = Math.max(...bottoms);
+  const bottom = surface.y + surface.height;
+  if (bottom - lowest < 40) throw new Error('the canvas has no empty space below its cards');
+  return { x: surface.x + surface.width / 2, y: (lowest + bottom) / 2 };
 }
 
 test('the sidebar opens the graph, whose chips narrow it and whose search opens a card', async ({

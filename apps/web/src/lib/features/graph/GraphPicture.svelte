@@ -58,14 +58,18 @@
   let spread = 0;
   let moved = 0;
 
-  /** A hue for each kind of container, the theme's own; a container is drawn larger than what is in it. */
-  const COLORS: Record<GraphNode['kind'], string> = {
-    board: 'fill-option-blue',
-    card: 'fill-option-blue',
-    wiki: 'fill-option-green',
-    page: 'fill-option-green',
-    course: 'fill-option-orange',
-    unit: 'fill-option-orange',
+  /**
+   * A hue for each kind of container, the theme's own; a container is drawn larger than what
+   * is in it. Painted by the style of each shape, so that the app's stylesheet, which every
+   * page loads, has nothing of the graph.
+   */
+  const FILLS: Record<GraphNode['kind'], string> = {
+    board: 'var(--option-blue)',
+    card: 'var(--option-blue)',
+    wiki: 'var(--option-green)',
+    page: 'var(--option-green)',
+    course: 'var(--option-orange)',
+    unit: 'var(--option-orange)',
   };
 
   function at(event: PointerEvent | WheelEvent, surface: Element): Point {
@@ -81,8 +85,10 @@
     return id === undefined ? undefined : byId.get(id);
   }
 
-  /** The node under the pointer, whatever took the pointer before. */
+  /** The node under the pointer: of the target, unless the picture took the pointer before. */
   function nodeUnder(event: MouseEvent): GraphNode | undefined {
+    const target = event.target;
+    if (target instanceof Element && target !== event.currentTarget) return nodeOf(target);
     return nodeOf(document.elementFromPoint(event.clientX, event.clientY));
   }
 
@@ -197,10 +203,9 @@
           y2={to.y}
           data-edge={`${edge.sourceId}>${edge.targetId}`}
           data-lit={lit ? '' : undefined}
-          class={[
-            'stroke-muted-foreground transition-opacity',
-            lit ? 'stroke-primary opacity-100' : near ? 'opacity-10' : 'opacity-40',
-          ]}
+          class="transition-opacity"
+          style:stroke={lit ? 'var(--primary)' : 'var(--muted-foreground)'}
+          style:opacity={lit ? 1 : near ? 0.1 : 0.4}
           stroke-width={(lit ? 2 : 1) / viewport.zoom}
           stroke-dasharray={edge.kind === 'card_relation'
             ? `${4 / viewport.zoom} ${3 / viewport.zoom}`
@@ -219,21 +224,23 @@
           data-kind={node.kind}
           data-dim={near && !near.has(node.id) ? '' : undefined}
           data-selected={node.id === selected ? '' : undefined}
-          class={['cursor-pointer transition-opacity', near && !near.has(node.id) && 'opacity-20']}
+          class="cursor-pointer transition-opacity"
+          style:opacity={near && !near.has(node.id) ? 0.2 : undefined}
         >
           <circle
             r={radius}
-            class={[
-              COLORS[node.kind],
-              node.id === selected ? 'stroke-foreground' : 'stroke-foreground/50',
-            ]}
+            style:fill={FILLS[node.kind]}
+            style:stroke="var(--foreground)"
+            stroke-opacity={node.id === selected ? 1 : 0.5}
             stroke-width={(node.id === selected ? 3 : 1) / viewport.zoom}
           />
           {#if named(node)}
             <text
               y={radius + 12 / viewport.zoom}
               text-anchor="middle"
-              class="fill-foreground stroke-background [paint-order:stroke]"
+              style:fill="var(--foreground)"
+              style:stroke="var(--background)"
+              paint-order="stroke"
               font-size={12 / viewport.zoom}
               stroke-width={3 / viewport.zoom}
             >

@@ -117,7 +117,7 @@ mod tests {
             json!({ card.clone(): { "x": "0", "y": 0 } }),
             json!({ card.clone(): { "x": 1_000_001, "y": 0 } }),
             json!({ card.clone(): { "x": 0, "y": -1e300 } }),
-            json!({ card.clone(): [0, 0] }),
+            json!({ card: [0, 0] }),
         ] {
             assert!(!is_canvas_positions(&refused), "{refused}");
         }

@@ -9,6 +9,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { GraphNode, WorkspaceGraph } from '$lib/state/graph-types.ts';
+  import { Button } from '$lib/ui/button/index.js';
 
   import { KIND_NAMES } from './texts.ts';
   import { linksOf } from './graph.ts';
@@ -79,10 +80,10 @@
       <XIcon />
     </IconButton>
   </div>
-  <a
+  <Button
     {href}
     data-testid="graph-open"
-    class="inline-flex h-8 items-center justify-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 roomy:h-touch"
+    class="roomy:h-touch"
     onclick={(event: MouseEvent) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
@@ -92,7 +93,7 @@
     }}
   >
     {m.graph_open()}
-  </a>
+  </Button>
   {@render list(m.graph_incoming({ count: links.incoming.length }), links.incoming)}
   {@render list(m.graph_outgoing({ count: links.outgoing.length }), links.outgoing)}
 </aside>

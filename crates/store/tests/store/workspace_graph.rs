@@ -66,6 +66,37 @@ fn template() -> JsonMap {
     serde_json::from_value(json!({"isTemplate": true})).expect("fields")
 }
 
+/// The links read, as `(source, target, target type)`: the card's to the page, a link to
+/// the view a page shows, the comment's folded into its card's, and none to what is `left_out`.
+fn check_folded(
+    pairs: &[(&str, &str, BlockType)],
+    card: &str,
+    page: &str,
+    view: &str,
+    left_out: &[&str],
+) {
+    assert!(pairs.contains(&(card, page, BlockType::Page)), "{pairs:?}");
+    assert!(
+        pairs
+            .iter()
+            .any(|(_, target, kind)| *target == view && *kind == BlockType::View),
+        "a view shown: {pairs:?}"
+    );
+    for absent in left_out {
+        assert!(
+            !pairs.iter().any(|(_, target, _)| target == absent),
+            "{absent}: {pairs:?}"
+        );
+    }
+    // The comment's link is its card's; the template's is none.
+    assert_eq!(
+        pairs.iter().filter(|(source, ..)| *source == card).count(),
+        2,
+        "{pairs:?}"
+    );
+    assert_eq!(pairs.len(), 3, "{pairs:?}");
+}
+
 #[tokio::test]
 async fn links_are_folded_held_to_their_containers_and_cut_at_the_limit() {
     let test = common::setup().await;
@@ -135,31 +166,7 @@ async fn links_are_folded_held_to_their_containers_and_cut_at_the_limit() {
             )
         })
         .collect();
-    assert!(
-        pairs.contains(&(card.as_str(), page.as_str(), BlockType::Page)),
-        "{pairs:?}"
-    );
-    assert!(
-        pairs
-            .iter()
-            .any(|(_, target, kind)| *target == view && *kind == BlockType::View),
-        "a view shown: {pairs:?}"
-    );
-    assert!(
-        !pairs.iter().any(|(_, target, _)| *target == hidden),
-        "{pairs:?}"
-    );
-    assert!(
-        !pairs.iter().any(|(_, target, _)| *target == model),
-        "{pairs:?}"
-    );
-    // The comment's link is its card's; the template's is none.
-    assert_eq!(
-        pairs.iter().filter(|(source, ..)| *source == card).count(),
-        2,
-        "{pairs:?}"
-    );
-    assert_eq!(pairs.len(), 3, "{pairs:?}");
+    check_folded(&pairs, &card, &page, &view, &[&hidden, &model]);
 
     let cut = store.graph_links(&shown, None, 2).await.expect("read");
     assert_eq!(cut.links.len(), 2);
@@ -247,7 +254,10 @@ async fn a_diary_a_template_and_another_workspace_are_no_container_of_a_graph() 
         .graph_containers(&own_workspace, &asked)
         .await
         .expect("read");
-    assert_eq!(shown.into_iter().collect::<Vec<_>>(), [board.clone()]);
+    assert_eq!(
+        shown.into_iter().collect::<Vec<_>>(),
+        std::slice::from_ref(&board)
+    );
     let elsewhere = own.graph_containers(&new_id(), &asked).await.expect("read");
     assert!(elsewhere.is_empty(), "{elsewhere:?}");
     test.teardown().await;

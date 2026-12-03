@@ -94,6 +94,13 @@
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
+  /** What is under the pointer: the target, unless the surface took the pointer before. */
+  function underPointer(event: MouseEvent): Element | null {
+    const target = event.target;
+    if (target instanceof Element && target !== event.currentTarget) return target;
+    return document.elementFromPoint(event.clientX, event.clientY);
+  }
+
   function cardOf(target: EventTarget | null): string | undefined {
     return target instanceof Element
       ? (target.closest<HTMLElement>('[data-canvas-card]')?.dataset.canvasCard ?? undefined)
@@ -208,8 +215,7 @@
   }
 
   function ondblclick(event: MouseEvent): void {
-    // What is under the pointer, whatever took the pointer before.
-    const under = document.elementFromPoint(event.clientX, event.clientY);
+    const under = underPointer(event);
     if (cardOf(under) || !under?.closest('[data-canvas-plane]')) return;
     const point = toPlane(shown, at(event, event.currentTarget as HTMLElement));
     void addCard({ x: point.x - CARD_WIDTH / 2, y: point.y - CARD_HEIGHT / 2 });
@@ -239,7 +245,7 @@
   }
 
   const planeStyle = $derived(
-    `transform: translate(${String(shown.x)}px, ${String(shown.y)}px) scale(${String(shown.zoom)})`,
+    `transform-origin: 0 0; transform: translate(${String(shown.x)}px, ${String(shown.y)}px) scale(${String(shown.zoom)})`,
   );
   const percent = $derived(Math.round(shown.zoom * 100));
 </script>
@@ -251,7 +257,8 @@
     aria-describedby="{uid}-hint"
     data-testid="canvas-surface"
     data-zoom={shown.zoom}
-    class="absolute inset-0 cursor-grab touch-none overflow-hidden bg-[radial-gradient(var(--color-border)_1px,transparent_1px)] select-none active:cursor-grabbing"
+    class="absolute inset-0 cursor-grab touch-none overflow-hidden select-none active:cursor-grabbing"
+    style:background-image="radial-gradient(var(--border) 1px, transparent 1px)"
     style:background-size="{24 * shown.zoom}px {24 * shown.zoom}px"
     style:background-position="{shown.x}px {shown.y}px"
     bind:clientWidth={width}
@@ -264,9 +271,10 @@
     {ondblclick}
   >
     <div data-canvas-plane class="absolute inset-0"></div>
-    <div class="absolute top-0 left-0 origin-top-left" style={planeStyle}>
+    <div class="absolute top-0 left-0" style={planeStyle}>
       <svg
-        class="pointer-events-none absolute top-0 left-0 overflow-visible"
+        class="pointer-events-none absolute top-0 left-0"
+        overflow="visible"
         width="1"
         height="1"
         aria-hidden="true"
@@ -281,14 +289,15 @@
             markerHeight="7"
             orient="auto-start-reverse"
           >
-            <path d="M0 0 L10 5 L0 10 z" class="fill-muted-foreground" />
+            <path d="M0 0 L10 5 L0 10 z" style:fill="var(--muted-foreground)" />
           </marker>
         </defs>
         {#each canvas.arrows as arrow (arrow.key)}
           <path
             d={arrow.path}
             data-canvas-arrow={arrow.key}
-            class="fill-none stroke-muted-foreground"
+            fill="none"
+            style:stroke="var(--muted-foreground)"
             stroke-width={1.5 / shown.zoom}
             marker-end="url(#{uid}-head)"
           />
@@ -302,7 +311,7 @@
             data-canvas-card={card.id}
             data-testid="canvas-card"
             aria-describedby={board.canEdit ? `${uid}-card-hint` : undefined}
-            class="absolute flex items-start gap-2 overflow-hidden rounded-lg border bg-card p-3 text-left text-sm shadow-sm hover:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            class="absolute flex items-start gap-2 overflow-hidden rounded-lg border bg-card p-3 text-left text-sm shadow-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             style:width="{CARD_WIDTH}px"
             style:height="{CARD_HEIGHT}px"
             style:transform="translate({place.x}px, {place.y}px)"
@@ -333,7 +342,8 @@
   <p id="{uid}-card-hint" class="sr-only">{m.canvas_card_hint()}</p>
   <div
     data-testid="canvas-toolbar"
-    class="absolute top-2 right-2 flex max-w-[calc(100%-1rem)] flex-wrap items-center justify-end gap-1 rounded-lg border bg-background/95 p-1 shadow-sm"
+    style:max-width="calc(100% - 1rem)"
+    class="absolute top-2 right-2 flex flex-wrap items-center justify-end gap-1 rounded-lg border bg-background/95 p-1 shadow-sm"
   >
     {#if board.canEdit}
       <IconButton label={m.canvas_add_card()} data-testid="canvas-add-card" onclick={addInSight}>

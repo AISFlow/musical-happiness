@@ -119,8 +119,16 @@ impl GraphNodeKind {
         }
     }
 
+    /// The bit of this kind in a [`GraphKinds`]: one of its own for each kind.
     const fn bit(self) -> u8 {
-        1 << self as u8
+        match self {
+            Self::Board => 1,
+            Self::Card => 1 << 1,
+            Self::Wiki => 1 << 2,
+            Self::Page => 1 << 3,
+            Self::Course => 1 << 4,
+            Self::Unit => 1 << 5,
+        }
     }
 }
 
