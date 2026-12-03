@@ -1,9 +1,11 @@
 /**
  * What the page asks the real server once and no more: the reader's
  * workspaces as the app starts (the organization they administer is found
- * among those, not by reading them again), and the visit of a wiki that the
- * reader goes to without a page in the address, told with the page it opens
- * on rather than first without it.
+ * among those, not by reading them again), the workspace it enters, read in
+ * one request with its people, sidebar and lists (`getWorkspaceEntry`) and
+ * not list by list, and the visit of a wiki that the reader goes to without a
+ * page in the address, told with the page it opens on rather than first
+ * without it.
  */
 import { expect, test } from '@playwright/test';
 
@@ -45,9 +47,17 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   const page = await context.newPage();
   const errors = watchErrors(page);
   const lists: string[] = [];
+  const entered: string[] = [];
+  /** What the workspace was read with before its entry, a list each. */
+  const listByList = ['users', 'categories', 'boards', 'wikis', 'diaries', 'courses', 'trips'].map(
+    (list) => `${inWorkspace}/${list}`,
+  );
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname === '/api/v1/users/me/workspaces')
-      lists.push(request.url());
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/v1/users/me/workspaces') lists.push(request.url());
+    const read = request.method() === 'GET';
+    if (read && (pathname === `${inWorkspace}/entry` || listByList.includes(pathname)))
+      entered.push(pathname);
   });
   const visits: Visit[] = [];
   /** Settles once the server has told the reader as being on `pageId`. */
@@ -84,6 +94,9 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   await expect(page.getByText('Kick-off')).toBeVisible();
   await administered;
   expect(lists).toHaveLength(1);
+  // Read again, at most, as the live connection opens (a resync): by its entry still.
+  expect(entered).toContain(`${inWorkspace}/entry`);
+  expect(entered.filter((path) => path !== `${inWorkspace}/entry`)).toEqual([]);
 
   // To the wiki by its address alone: it opens on its first page.
   const onPage = toldOn(firstPage.id);
