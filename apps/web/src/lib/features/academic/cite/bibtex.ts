@@ -3,7 +3,9 @@
  * values in braces (nested), in quotes, bare numbers or `@string` macros,
  * joined with `#`; `@comment`, `@preamble` and text between entries are
  * passed over. Braces that only protect case are dropped, the common TeX
- * accents and escapes become their characters, and `--` in pages an en dash.
+ * accents (on a dotless ı and ȷ too: `{\'\i}` as Google Scholar writes í),
+ * letters (`\ss`, `\O`, `\ae`) and escapes become their characters, and
+ * `--` in pages an en dash.
  */
 import {
   emptyReference,
@@ -48,9 +50,35 @@ const ACCENTS: Record<string, string> = {
   H: '\u030b',
 };
 
+/** TeX's letters that are commands: `\ss` ß, `\O` Ø, `\ae` æ … (the longer first). */
+const LETTERS: Record<string, string> = {
+  ss: 'ß',
+  ae: 'æ',
+  AE: 'Æ',
+  oe: 'œ',
+  OE: 'Œ',
+  aa: 'å',
+  AA: 'Å',
+  o: 'ø',
+  O: 'Ø',
+  l: 'ł',
+  L: 'Ł',
+  i: 'ı',
+  j: 'ȷ',
+};
+
 /** TeX's accents, escapes and dashes as characters, and the braces that protect case gone. */
 export function untex(value: string): string {
   return value
+    .replace(
+      // An accent on a dotless i or j is an accent on i or j: `\'\i` is í.
+      /\\([`'^"~=.uvH])\s*\{?\\([ij])(?![A-Za-z])\s*\}?/g,
+      (_, accent: string, letter: string) => `${letter}${ACCENTS[accent] ?? ''}`,
+    )
+    .replace(
+      /\\(ss|ae|AE|oe|OE|aa|AA|o|O|l|L|i|j)(?![A-Za-z])\s*/g,
+      (_, name: string) => LETTERS[name] ?? name,
+    )
     .replace(
       /\\([`'^"~=.])\s*\{?([A-Za-z])\}?/g,
       (_, accent: string, letter: string) => `${letter}${ACCENTS[accent] ?? ''}`,

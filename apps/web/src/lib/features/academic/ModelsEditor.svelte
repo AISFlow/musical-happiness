@@ -14,12 +14,13 @@
 
   import { labelOf } from './data/codebook.ts';
   import { MAX_MODELS, type StudioState } from './studio.svelte.ts';
+  import type { FailedModel } from './table-words.ts';
   import type { ModelSpec } from './table/regression-table.ts';
 
   interface Props {
     studio: StudioState;
-    /** The number of each model that could not be fitted. */
-    failed: readonly number[];
+    /** The models that could not be fitted, and why. */
+    failed: readonly FailedModel[];
   }
 
   let { studio, failed }: Props = $props();
@@ -32,6 +33,15 @@
     return on
       ? [...list.filter((each) => each !== name), name]
       : list.filter((each) => each !== name);
+  }
+
+  /** Why model `number` could not be fitted, in words; empty when it was. */
+  function failure(number: number): string {
+    const found = failed.find((each) => each.number === number);
+    if (!found) return '';
+    return found.problem === 'not-converged'
+      ? m.academic_reg_not_converged({ number })
+      : m.academic_reg_failed({ number });
   }
 
   /** A dependent variable is neither a regressor of its model nor a fixed effect it absorbs. */
@@ -64,12 +74,17 @@
 
 <div class="grid min-w-0 gap-3" data-testid="academic-models">
   {#each studio.models as model, index (model.id)}
+    {@const why = failure(index + 1)}
     <fieldset
       class="grid min-w-0 gap-2 rounded-lg border border-border p-3"
       data-testid="academic-model"
     >
+      <!-- The legend names the group, so it comes first; drawn, it would sit in the border, so the title is drawn apart. -->
+      <legend class="sr-only">{m.academic_reg_model({ number: index + 1 })}</legend>
       <div class="flex items-center justify-between gap-2">
-        <legend class="text-sm font-medium">{m.academic_reg_model({ number: index + 1 })}</legend>
+        <p class="text-sm font-medium" aria-hidden="true">
+          {m.academic_reg_model({ number: index + 1 })}
+        </p>
         {#if studio.models.length > 1}
           <Button
             variant="ghost"
@@ -115,10 +130,8 @@
         ),
         'fixedEffects',
       )}
-      {#if failed.includes(index + 1)}
-        <p role="status" class="text-sm text-destructive">
-          {m.academic_reg_failed({ number: index + 1 })}
-        </p>
+      {#if why}
+        <p role="status" class="text-sm text-destructive">{why}</p>
       {/if}
     </fieldset>
   {/each}

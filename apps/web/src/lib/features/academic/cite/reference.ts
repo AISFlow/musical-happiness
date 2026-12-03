@@ -3,7 +3,9 @@
  * file it came from (`.bib`: bibtex.ts, `.ris`: ris.ts), and the reading of
  * personal names in both scripts: "Kim, Chulsoo", "Chulsoo Kim", "김철수"
  * (the family name its first syllable, or the first two of a two-syllable
- * family name such as 남궁), "김, 철수", and "{World Bank}" kept whole.
+ * family name such as 남궁), "김, 철수", and "{World Bank}" kept whole; a
+ * suffix in BibTeX's place ("King, Jr., Martin L.") or RIS's ("Smith, John,
+ * III"), and a particle with the family name ("Ludwig van Beethoven").
  */
 
 export type ReferenceType =
@@ -12,6 +14,8 @@ export type ReferenceType =
 export interface Person {
   family: string;
   given: string;
+  /** "Jr.", "III": written after the name. */
+  suffix?: string;
   /** A name kept as written: an organization. */
   literal?: boolean;
 }
@@ -57,9 +61,20 @@ const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/;
 /** Whether `text` has Hangul in it. */
 export const hasHangul = (text: string): boolean => HANGUL.test(text);
 
+/** The types whose editors stand in for authors they lack: not a chapter's, which are its book's. */
+const EDITED: ReadonlySet<ReferenceType> = new Set(['book', 'report', 'thesis', 'web', 'other']);
+
+/** Whether a reference is named by its editors: an edited book, with no author of its own. */
+export const byEditors = (reference: Reference): boolean =>
+  reference.authors.length === 0 && reference.editors.length > 0 && EDITED.has(reference.type);
+
+/** Who a reference is by, as it is cited, sorted and lettered: its authors, or an edited book's editors. */
+export const creatorsOf = (reference: Reference): Person[] =>
+  byEditors(reference) ? reference.editors : reference.authors;
+
 /** Whether a reference is a Korean-language one: its title or its first author in Hangul. */
 export const isKorean = (reference: Reference): boolean =>
-  hasHangul(reference.title) || hasHangul(reference.authors[0]?.family ?? '');
+  hasHangul(reference.title) || hasHangul(creatorsOf(reference)[0]?.family ?? '');
 
 /** Family names of two syllables; any other Korean family name is one. */
 const TWO_SYLLABLE_FAMILIES = new Set([
@@ -76,14 +91,56 @@ const TWO_SYLLABLE_FAMILIES = new Set([
   '소봉',
 ]);
 
+/** "Jr.", "Sr.", "II" … "X", "3rd": what is written after a name, not a given name. */
+const SUFFIX = /^(?:jr|sr|jnr|snr)\.?$|^(?:ii|iii|iv|vi{0,3}|ix|x)$|^\d+(?:st|nd|rd|th)$/i;
+
+/** The parts of a name between commas outside braces. */
+function commaParts(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const char of text) {
+    if (char === '{') depth += 1;
+    if (char === '}') depth -= 1;
+    if (char === ',' && depth === 0) {
+      parts.push(current.trim());
+      current = '';
+    } else current += char;
+  }
+  parts.push(current.trim());
+  return parts;
+}
+
+/** A name with commas: "Last, First", BibTeX's "Last, Jr, First", or RIS's "Last, First, Jr". */
+function withCommas(parts: readonly string[]): Person {
+  const [family = '', second = '', ...rest] = parts;
+  if (rest.length === 0) return { family, given: second };
+  const third = rest.join(' ');
+  // Whichever of the two is a suffix; BibTeX's order where neither says.
+  const [given, suffix] =
+    SUFFIX.test(third) && !SUFFIX.test(second) ? [second, third] : [third, second];
+  return suffix ? { family, given, suffix } : { family, given };
+}
+
+/** "First von Last Jr.": a particle (a word in lower case, as BibTeX reads it) goes with the family name. */
+function withoutCommas(text: string): Person {
+  const words = text.split(' ');
+  const last = words.at(-1) ?? '';
+  const suffix = words.length > 2 && SUFFIX.test(last) ? words.pop() : undefined;
+  const particle = words.findIndex(
+    (word, at) => at > 0 && at < words.length - 1 && /^\p{Ll}/u.test(word),
+  );
+  const split = particle === -1 ? words.length - 1 : particle;
+  const person = { family: words.slice(split).join(' '), given: words.slice(0, split).join(' ') };
+  return suffix ? { ...person, suffix } : person;
+}
+
 /** One personal name as written. */
 export function parsePerson(raw: string): Person {
   const text = raw.trim().replace(/\s+/g, ' ');
   if (/^\{.*\}$/.test(text)) return { family: text.slice(1, -1).trim(), given: '', literal: true };
-  const comma = text.indexOf(',');
-  if (comma !== -1) {
-    return { family: text.slice(0, comma).trim(), given: text.slice(comma + 1).trim() };
-  }
+  const parts = commaParts(text);
+  if (parts.length > 1) return withCommas(parts);
   if (hasHangul(text) && !text.includes(' ')) {
     const size = text.length >= 3 && TWO_SYLLABLE_FAMILIES.has(text.slice(0, 2)) ? 2 : 1;
     return { family: text.slice(0, size), given: text.slice(size) };
@@ -93,9 +150,7 @@ export function parsePerson(raw: string): Person {
     const [family = '', ...given] = text.split(' ');
     return { family, given: given.join('') };
   }
-  const words = text.split(' ');
-  const family = words.pop() ?? '';
-  return { family, given: words.join(' ') };
+  return withoutCommas(text);
 }
 
 /** A list of names joined by " and " (BibTeX), outside braces. */
@@ -116,11 +171,14 @@ export function parsePeople(raw: string): Person[] {
   return names.filter((name) => name.trim() !== '').map(parsePerson);
 }
 
+/** ", Jr.": a name's suffix as it follows the name, or nothing. */
+export const suffixOf = (person: Person): string => (person.suffix ? `, ${person.suffix}` : '');
+
 /** The full name, as Korean writes it ("김철수") or as English does, family last ("Chulsoo Kim"). */
 export function fullName(person: Person): string {
-  if (person.literal || !person.given) return person.family;
+  if (person.literal || !person.given) return `${person.family}${suffixOf(person)}`;
   if (hasHangul(person.family)) return `${person.family}${person.given}`;
-  return `${person.given} ${person.family}`;
+  return `${person.given} ${person.family}${suffixOf(person)}`;
 }
 
 /** The initials of the given names: "Chul-Soo Ji" → "C.-S. J.". */

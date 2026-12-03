@@ -25,6 +25,6 @@
 
 <LazyDialog chunk={studioChunk} bind:open={opener.open}>
   {#snippet children(Studio)}
-    <Studio bind:open={opener.open} editor={opener.editor} />
+    <Studio bind:open={opener.open} {opener} />
   {/snippet}
 </LazyDialog>

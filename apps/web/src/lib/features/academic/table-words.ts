@@ -10,7 +10,7 @@
 import { m } from '$lib/i18n/paraglide/messages.js';
 
 import { codebookTable } from './data/codebook.ts';
-import type { OlsResult } from './stats/ols.ts';
+import type { OlsProblem, OlsResult } from './stats/ols.ts';
 import { MAX_CORRELATED, type StudioState } from './studio.svelte.ts';
 import type { AcademicTable } from './table/model.ts';
 import { fitModel, regressionTable, type ModelSpec } from './table/regression-table.ts';
@@ -97,9 +97,9 @@ function regression(
   models: readonly ModelSpec[],
   fits: readonly OlsResult[],
 ): StudioTable {
-  const failed = state.models.flatMap((model, index) => {
-    const at = models.indexOf(model);
-    return at !== -1 && fits[at]?.ok === false ? [index + 1] : [];
+  const failed = state.models.flatMap((model, index): FailedModel[] => {
+    const fit = fits[models.indexOf(model)];
+    return fit && !fit.ok ? [{ number: index + 1, problem: fit.problem }] : [];
   });
   const table = regressionTable(
     models,
@@ -126,10 +126,16 @@ function regression(
   return { table: withWinsorNote(state, table), failed };
 }
 
-/** The table of the studio, and the models (numbered from 1) that could not be fitted. */
+/** A model that could not be fitted: its number (from 1), and why. */
+export interface FailedModel {
+  number: number;
+  problem: OlsProblem;
+}
+
+/** The table of the studio, and the models that could not be fitted. */
 export interface StudioTable {
   table: AcademicTable;
-  failed: number[];
+  failed: FailedModel[];
 }
 
 /** The table of the studio written from `numbers` (`studioNumbers`). */

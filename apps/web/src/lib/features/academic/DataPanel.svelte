@@ -2,7 +2,9 @@
   The studio's data tab: a `.csv` or `.tsv` file, cells pasted from a
   spreadsheet, or the example dataset; what was read (rows, columns, the
   numeric ones); the 1%/99% winsorizing switch; and the codebook of the
-  numeric variables. Files are read here, in the browser, and go nowhere.
+  numeric variables. Files are read here, in the browser, and go nowhere:
+  one over the limit is refused before it is read, and one read after
+  another was chosen is let go.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -13,7 +15,7 @@
 
   import CodebookEditor from './CodebookEditor.svelte';
   import { exampleCsv } from './data/example.ts';
-  import type { DelimitedProblem } from './data/delimited.ts';
+  import { LIMITS, type DelimitedProblem } from './data/delimited.ts';
   import type { StudioState } from './studio.svelte.ts';
 
   interface Props {
@@ -25,6 +27,8 @@
   const uid = $props.id();
   let pasted = $state('');
   let unreadable = $state(false);
+  /** The file chosen last: what an earlier choice reads after it is not loaded. */
+  let reading = 0;
 
   const PROBLEMS: Record<DelimitedProblem, () => string> = {
     empty: m.academic_data_problem_empty,
@@ -44,14 +48,23 @@
   async function chooseFile(event: Event & { currentTarget: HTMLInputElement }): Promise<void> {
     const input = event.currentTarget;
     const file = input.files?.[0];
-    if (!file) return;
-    try {
-      unreadable = false;
-      studio.load(await file.text(), file.name);
-    } catch {
-      unreadable = true;
-    }
     input.value = '';
+    if (!file) return;
+    // The body it was chosen for, whichever the studio shows when it is read.
+    const target = studio;
+    reading += 1;
+    const ticket = reading;
+    unreadable = false;
+    if (file.size > LIMITS.bytes) {
+      target.loadProblem = 'too-large';
+      return;
+    }
+    try {
+      const text = await file.text();
+      if (ticket === reading) target.load(text, file.name);
+    } catch {
+      if (ticket === reading) unreadable = true;
+    }
   }
 
   function loadPasted(): void {

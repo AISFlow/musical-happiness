@@ -1,17 +1,17 @@
 /**
- * What the academic studio holds while it is open: the dataset and its
- * codebook, the table being built and its options, and the references
- * loaded for citing. One for each body the studio is opened from
- * (`studioFor`), kept while that body's editor lives: opened again on the
- * same page or card it has what was loaded, and nothing loaded for one body
- * shows in another. Nothing here is stored or sent anywhere.
+ * What the academic studio holds while it is open: the tab it shows, the
+ * dataset and its codebook, the table being built and its options, and the
+ * references loaded for citing. One for the body the studio was last opened
+ * from (`studioFor`), known by its card's or page's id: opened again on the
+ * same page or card, even after the body's editor was made anew (its room
+ * joined again), it has what was loaded; opened on another body, it starts
+ * empty, and what the first held is let go. Nothing here is stored or sent
+ * anywhere.
  */
-import type { Editor } from '@tiptap/core';
-
 import { parseBibtex } from './cite/bibtex.ts';
 import type { CitationStyle } from './cite/format.ts';
 import type { Reference } from './cite/reference.ts';
-import { parseRis } from './cite/ris.ts';
+import { looksLikeRis, parseRis } from './cite/ris.ts';
 import { mergeCodebook, type Codebook } from './data/codebook.ts';
 import { datasetOf, numericNames, winsorized, type Dataset } from './data/dataset.ts';
 import { parseDelimited, type DelimitedProblem } from './data/delimited.ts';
@@ -20,6 +20,9 @@ import type { Decimals } from './table/format.ts';
 import type { ModelSpec } from './table/regression-table.ts';
 
 export type TableKind = 'descriptive' | 'correlation' | 'regression';
+
+/** The studio's tabs. */
+export type StudioTab = 'data' | 'table' | 'cite';
 
 /** At most this many variables in a correlation matrix: the editor's tables stop at 20 columns. */
 export const MAX_CORRELATED = 15;
@@ -37,6 +40,7 @@ const modelId = (): string => {
 };
 
 export class StudioState {
+  tab = $state<StudioTab>('data');
   raw = $state.raw<Dataset | undefined>();
   source = $state('');
   loadProblem = $state<DelimitedProblem | undefined>();
@@ -119,10 +123,9 @@ export class StudioState {
     this.models = this.models.filter((model) => model.id !== id);
   }
 
-  /** Reads `.bib` or `.ris` text (RIS when its first tag is `TY`); adds what it finds, by key. */
+  /** Reads `.bib` or `.ris` text (RIS when a record begins before any BibTeX entry); adds what it finds, by key. */
   loadReferences(text: string): number {
-    const read =
-      /^\s*TY {2}-/m.test(text) && !/@\w+\s*[{(]/.test(text) ? parseRis(text) : parseBibtex(text);
+    const read = looksLikeRis(text) ? parseRis(text) : parseBibtex(text);
     this.citeProblem = read.length === 0;
     // A key read again replaces the reference it named; the last of one key read wins.
     const fresh = read.filter(
@@ -149,15 +152,22 @@ export class StudioState {
   }
 }
 
-/** The state of each body's studio, gone with the body's editor. */
-const kept = new WeakMap<Editor, StudioState>();
+/** What keeps the studio's state between openings: the opener of the page that draws the bodies. */
+export interface StudioHolder {
+  readonly body: string | undefined;
+  kept: { body: string; state: StudioState } | undefined;
+}
 
-/** The studio's state for the body of `editor`; a state of its own when there is no editor. */
-export function studioFor(editor: Editor | undefined): StudioState {
-  if (!editor) return new StudioState();
-  const found = kept.get(editor);
-  if (found) return found;
-  const made = new StudioState();
-  kept.set(editor, made);
-  return made;
+/**
+ * The studio's state for the body `holder` is open for: the one kept for it,
+ * or a new one that takes the place of another body's. One of its own when
+ * there is no body.
+ */
+export function studioFor(holder: StudioHolder): StudioState {
+  const { body } = holder;
+  if (body === undefined) return new StudioState();
+  if (holder.kept?.body === body) return holder.kept.state;
+  const state = new StudioState();
+  holder.kept = { body, state };
+  return state;
 }

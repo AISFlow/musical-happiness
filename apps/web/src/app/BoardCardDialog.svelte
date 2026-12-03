@@ -57,6 +57,7 @@
   }}
   onBodyEditor={(id: string, editor: TiptapEditor) => {
     bodyEditor = { cardId: id, editor };
+    academicStudio.adopt(id, editor);
   }}
   academic={academicStudio.show}
 >

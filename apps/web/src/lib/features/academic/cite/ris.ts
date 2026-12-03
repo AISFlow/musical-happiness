@@ -3,7 +3,8 @@
  * tag per line (two letters or a letter and a digit, two spaces, a hyphen,
  * a space, the value). Authors come one per `AU` line in either order of
  * names; the year is the first four digits of `PY`, `Y1` or `DA`. A record
- * without `ID` is keyed by what it is (`madeKey`).
+ * without `ID` is keyed by what it is (`madeKey`). A record a file ends
+ * without its `ER`, or that the next `TY` begins, is read as ended there.
  */
 import {
   emptyReference,
@@ -66,32 +67,54 @@ function referenceOf(tags: Tags): Reference {
   return reference.key ? reference : { ...reference, key: madeKey(reference) };
 }
 
+/** The first line of a record. */
+const RECORD = /^\s*TY {1,2}-/m;
+/** The first line of a BibTeX entry. */
+const ENTRY = /@\s*[A-Za-z]+\s*[{(]/;
+
+/** Whether `text` is RIS: a record begins in it before any BibTeX entry does (one in a note is a note). */
+export function looksLikeRis(text: string): boolean {
+  const record = RECORD.exec(text)?.index;
+  if (record === undefined) return false;
+  const entry = ENTRY.exec(text)?.index;
+  return entry === undefined || record < entry;
+}
+
 /** The references of a `.ris` text, in their order. */
 export function parseRis(text: string): Reference[] {
   if (text.length > RIS_LIMITS.bytes) return [];
   const references: Reference[] = [];
   let tags: Tags | undefined;
   let last = '';
+  const end = (): void => {
+    if (tags && references.length < RIS_LIMITS.entries) references.push(referenceOf(tags));
+    tags = undefined;
+  };
   for (const raw of text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
     const match = LINE.exec(raw);
     if (!match) {
       // A line without a tag goes on the value before it.
       const values = tags?.get(last);
-      const end = (values?.length ?? 0) - 1;
-      if (values && raw.trim() && end >= 0) values[end] = `${values[end] ?? ''} ${raw.trim()}`;
+      const at = (values?.length ?? 0) - 1;
+      if (values && raw.trim() && at >= 0) values[at] = `${values[at] ?? ''} ${raw.trim()}`;
       continue;
     }
     const [, tag = '', value = ''] = match;
-    if (tag === 'TY') tags = new Map();
+    // A record the next begins without its ER is ended where the next begins.
+    if (tag === 'TY') {
+      end();
+      tags = new Map();
+    }
     if (!tags) continue;
     if (tag === 'ER') {
-      references.push(referenceOf(tags));
-      tags = undefined;
+      end();
       if (references.length >= RIS_LIMITS.entries) break;
       continue;
     }
     tags.set(tag, [...(tags.get(tag) ?? []), value.trim()]);
     last = tag;
   }
+  // The last record, where the file ends before its ER.
+  end();
   return references;
 }

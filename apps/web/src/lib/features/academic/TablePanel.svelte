@@ -15,13 +15,20 @@
   import TablePreview from './TablePreview.svelte';
   import VariablePicker from './VariablePicker.svelte';
   import { tableMarkdown } from './export/markdown.ts';
-  import { BODY_TABLE_LIMITS, canWrite, fitsInBody, insertMarkdown } from './insert.ts';
+  import {
+    BODY_TABLE_LIMITS,
+    canWriteNow,
+    fitsInBody,
+    insertMarkdown,
+    type Inserted,
+  } from './insert.ts';
   import { copyText, saveTables, tablesLatex, type FileKind } from './output.ts';
   import type { StudioState } from './studio.svelte.ts';
   import { exportedTables, studioNumbers, studioTable } from './table-words.ts';
 
   interface Props {
     studio: StudioState;
+    /** The editor of the body now: made anew when its room is joined again. */
     editor: Editor | undefined;
     /** Says what came of an action, in the studio's status line. */
     onSaid: (text: string) => void;
@@ -40,13 +47,18 @@
     { kind: 'tex', label: m.academic_download_tex },
   ];
 
+  const SAID: Record<Inserted, () => string> = {
+    inserted: m.academic_inserted,
+    'too-large': m.academic_too_large_to_insert_table,
+    'not-writable': m.academic_not_inserted,
+  };
+
   function insert(): void {
     if (!tables.every(fitsInBody)) {
       onSaid(m.academic_too_large_for_body(BODY_TABLE_LIMITS));
       return;
     }
-    const markdown = tables.map(tableMarkdown).join('\n\n');
-    onSaid(insertMarkdown(editor, markdown) ? m.academic_inserted() : m.academic_not_inserted());
+    onSaid(SAID[insertMarkdown(editor, tables.map(tableMarkdown).join('\n\n'))]());
   }
 
   async function copyLatex(): Promise<void> {
@@ -74,7 +86,7 @@
         {m.academic_with_codebook()}
       </label>
       <div class="flex flex-wrap gap-2" data-testid="academic-table-actions">
-        <Button class="roomy:min-h-touch" disabled={!canWrite(editor)} onclick={insert}>
+        <Button class="roomy:min-h-touch" disabled={!canWriteNow(editor)} onclick={insert}>
           {m.academic_insert_table()}
         </Button>
         <Button variant="secondary" class="roomy:min-h-touch" onclick={() => void copyLatex()}>

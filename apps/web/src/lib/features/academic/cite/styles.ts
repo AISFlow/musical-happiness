@@ -3,11 +3,14 @@
  * what each looks like), as runs of plain and italic text.
  */
 import {
+  byEditors,
+  creatorsOf,
   doiAddress,
   fullName,
   hasHangul,
   initials,
   isKorean,
+  suffixOf,
   type Person,
   type Reference,
 } from './reference.ts';
@@ -17,6 +20,8 @@ export type CitationStyle = 'apa' | 'kci';
 export interface Segment {
   text: string;
   italic?: boolean;
+  /** The address the text is, where it is one: a link to it. */
+  href?: string;
 }
 
 const plain = (text: string): Segment => ({ text });
@@ -28,10 +33,10 @@ const sentence = (text: string): string =>
 
 const hangulName = (person: Person): boolean => hasHangul(person.family);
 
-/** "Kim, C.-S." (APA), or the full name of a Korean or a literal name. */
+/** "Kim, C.-S." (APA), "King, M. L., Jr.", or the full name of a Korean or a literal name. */
 function apaPerson(person: Person): string {
   if (person.literal || hangulName(person) || !person.given) return fullName(person);
-  return `${person.family}, ${initials(person.given)}`;
+  return `${person.family}, ${initials(person.given)}${suffixOf(person)}`;
 }
 
 /** APA's list of authors: "A", "A, & B", "A, B, & C", the first 19 … the last past 20. */
@@ -48,7 +53,7 @@ function apaEditors(people: readonly Person[]): string {
   const names = people.map((person) =>
     person.literal || hangulName(person) || !person.given
       ? fullName(person)
-      : `${initials(person.given)} ${person.family}`,
+      : `${initials(person.given)} ${person.family}${suffixOf(person)}`,
   );
   const joined =
     names.length <= 2
@@ -63,22 +68,29 @@ export function kciAuthors(people: readonly Person[]): string {
   const names = people.map((person, index) => {
     if (person.literal || !person.given) return fullName(person);
     return index === 0
-      ? `${person.family}, ${initials(person.given)}`
-      : `${initials(person.given)} ${person.family}`;
+      ? `${person.family}, ${initials(person.given)}${suffixOf(person)}`
+      : `${initials(person.given)} ${person.family}${suffixOf(person)}`;
   });
   if (names.length <= 1) return names[0] ?? '';
   if (names.length === 2) return `${names[0] ?? ''} and ${names[1] ?? ''}`;
   return `${names.slice(0, -1).join(', ')}, and ${names.at(-1) ?? ''}`;
 }
 
-/** The address a reference ends with: its DOI, or else its URL. */
+/** The address a reference ends with, its DOI or else its URL: the text itself, and a link to it. */
 const address = (reference: Reference): Segment[] => {
   const link = doiAddress(reference.doi) || reference.url.trim();
-  return link ? [plain(` ${link}`)] : [];
+  return link ? [plain(' '), { text: link, href: link }] : [];
 };
 
+/** " (Ed.)", " (Eds.)": what follows the editors of an edited book in an author's place. */
+const editedBy = (reference: Reference, one: string, more: string): string =>
+  byEditors(reference) ? ` (${reference.editors.length > 1 ? more : one})` : '';
+
 function apaSegments(reference: Reference, year: string): Segment[] {
-  const authors = apaAuthors(reference.authors);
+  const people = apaAuthors(creatorsOf(reference));
+  // "Kim, C. (Ed.)." for an edited book, its editors in the authors' place (APA 7th, 10.2).
+  const authors =
+    people && byEditors(reference) ? `${people}${editedBy(reference, 'Ed.', 'Eds.')}.` : people;
   const when = `(${year || 'n.d.'}).`;
   // With no author the title takes the author's place, the date after it (APA 7th, 9.12).
   const lead = authors ? [plain(`${authors} ${when} `)] : [];
@@ -121,7 +133,8 @@ function apaSegments(reference: Reference, year: string): Segment[] {
 
 function kciSegments(reference: Reference, year: string): Segment[] {
   const korean = isKorean(reference);
-  const lead = `${kciAuthors(reference.authors)}(${year || 'n.d.'}), `;
+  const edited = korean ? (byEditors(reference) ? '(편)' : '') : editedBy(reference, 'ed.', 'eds.');
+  const lead = `${kciAuthors(creatorsOf(reference))}${edited}(${year || 'n.d.'}), `;
   const pages = reference.pages.replace(/–/g, '-');
   const source = (text: string): Segment => (korean ? plain(text) : italic(text));
   const published = [reference.place, reference.publisher].filter(Boolean).join(': ');

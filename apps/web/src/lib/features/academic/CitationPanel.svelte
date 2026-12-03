@@ -1,8 +1,10 @@
 <!--
-  The studio's citation tab: references read from a `.bib` or `.ris` file or
-  pasted entries, the style (APA 7th or KCI), the references chosen for a
-  citation, which goes into the body at the caret, and the reference list
-  of everything loaded, which goes in as paragraphs under a heading.
+  The studio's citation tab: references read from `.bib` or `.ris` files (at
+  most 2 MB each, read in the order chosen, into the body they were chosen
+  for) or pasted entries, the style (APA 7th or KCI), the references chosen
+  for a citation, which goes into the body at the caret, and the reference
+  list of everything loaded, which goes in as paragraphs under a heading,
+  each address a link to itself.
 -->
 <script lang="ts">
   import type { Editor } from '@tiptap/core';
@@ -13,9 +15,10 @@
   import { Label } from '$lib/ui/label/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
-  import { bibliography, inlineCitation, segmentsMarkdown, yearLabels } from './cite/format.ts';
+  import { BIB_LIMITS } from './cite/bibtex.ts';
+  import { bibliography, bibliographyBlocks, inlineCitation, yearLabels } from './cite/format.ts';
   import { fullName } from './cite/reference.ts';
-  import { canWrite, insertMarkdown, insertText } from './insert.ts';
+  import { canWriteNow, insertBlocks, insertText, type Inserted } from './insert.ts';
   import type { StudioState } from './studio.svelte.ts';
 
   interface Props {
@@ -28,6 +31,10 @@
 
   const uid = $props.id();
   let pasted = $state('');
+  /** What went wrong reading the files chosen last; empty when nothing did. */
+  let fileProblem = $state('');
+  /** The files chosen last: what an earlier choice reads after it is not loaded. */
+  let reading = 0;
   const field =
     'h-9 w-full rounded-md border border-input-border bg-background px-3 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 fine:md:text-sm roomy:min-h-touch';
 
@@ -37,15 +44,34 @@
 
   async function chooseFile(event: Event & { currentTarget: HTMLInputElement }): Promise<void> {
     const input = event.currentTarget;
-    for (const file of input.files ?? []) studio.loadReferences(await file.text());
+    const files = [...(input.files ?? [])];
     input.value = '';
+    // The body they were chosen for, whichever the studio shows when they are read.
+    const target = studio;
+    reading += 1;
+    const ticket = reading;
+    fileProblem = '';
+    if (files.some((file) => file.size > BIB_LIMITS.bytes)) {
+      fileProblem = m.academic_cite_too_large();
+      return;
+    }
+    try {
+      const texts = await Promise.all(files.map((file) => file.text()));
+      if (ticket !== reading) return;
+      for (const text of texts) target.loadReferences(text);
+    } catch {
+      if (ticket === reading) fileProblem = m.academic_data_unreadable();
+    }
   }
 
+  const SAID: Record<Inserted, () => string> = {
+    inserted: m.academic_inserted,
+    'too-large': m.academic_too_large_to_insert,
+    'not-writable': m.academic_not_inserted,
+  };
+
   function insertList(): void {
-    const markdown = [`## ${m.academic_cite_heading()}`, ...list.map(segmentsMarkdown)].join(
-      '\n\n',
-    );
-    onSaid(insertMarkdown(editor, markdown) ? m.academic_inserted() : m.academic_not_inserted());
+    onSaid(SAID[insertBlocks(editor, bibliographyBlocks(m.academic_cite_heading(), list))]());
   }
 </script>
 
@@ -83,7 +109,9 @@
       {m.academic_cite_load()}
     </Button>
   </div>
-  {#if studio.citeProblem}
+  {#if fileProblem}
+    <p role="alert" class="text-sm text-destructive">{fileProblem}</p>
+  {:else if studio.citeProblem}
     <p role="alert" class="text-sm text-destructive">{m.academic_cite_none()}</p>
   {/if}
 
@@ -133,9 +161,9 @@
       </p>
       <Button
         class="justify-self-start roomy:min-h-touch"
-        disabled={citation === '' || !canWrite(editor)}
+        disabled={citation === '' || !canWriteNow(editor)}
         onclick={() => {
-          onSaid(insertText(editor, citation) ? m.academic_inserted() : m.academic_not_inserted());
+          onSaid(SAID[insertText(editor, citation)]());
         }}
       >
         {m.academic_cite_insert()}
@@ -155,7 +183,7 @@
       <Button
         variant="secondary"
         class="justify-self-start roomy:min-h-touch"
-        disabled={!canWrite(editor)}
+        disabled={!canWriteNow(editor)}
         onclick={insertList}
       >
         {m.academic_cite_insert_list()}

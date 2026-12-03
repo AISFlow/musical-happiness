@@ -2,9 +2,10 @@
  * The academic studio in a simulated page: the slash menu offers it where
  * the page does and outside tables only; what it puts into a body is a
  * document the app stores (a table in place of the empty line, a citation
- * at the caret); its Word file draws as a table in docx-preview; and the
- * dialog builds a table from the example data and a citation from pasted
- * BibTeX.
+ * at the caret); its Word file draws as a table in docx-preview; the dialog
+ * builds a table from the example data and a citation from pasted BibTeX;
+ * and what it holds, its tab too, is kept for the body it was opened from,
+ * across that body's editor made anew.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { Editor } from '@tiptap/core';
@@ -16,6 +17,7 @@ import { slashEntries } from '$lib/editor/block-menu.ts';
 import { bodyExtensions } from '$lib/editor/extensions.ts';
 import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
 import AcademicStudio from '$lib/features/academic/AcademicStudio.svelte';
+import { AcademicStudioOpener } from '$lib/features/academic/opener.svelte.ts';
 import { tablesDocx } from '$lib/features/academic/export/docx.ts';
 import { tableMarkdown } from '$lib/features/academic/export/markdown.ts';
 import { fitsInBody, insertMarkdown, insertText } from '$lib/features/academic/insert.ts';
@@ -78,7 +80,7 @@ describe('the slash menu', () => {
 describe('what the studio puts into a body', () => {
   it('puts a table and its notes in place of the empty line, as one step to undo', () => {
     const editor = create(doc(paragraph(text('Before')), paragraph(), paragraph(text('After'))), 9);
-    expect(insertMarkdown(editor, tableMarkdown(TABLE))).toBe(true);
+    expect(insertMarkdown(editor, tableMarkdown(TABLE))).toBe('inserted');
     const body = stored(editor);
     expect(validateDoc(body)).toEqual([]);
     expect(body.content?.map((node) => node.type)).toEqual([
@@ -109,11 +111,11 @@ describe('what the studio puts into a body', () => {
 
   it('puts a citation at the caret, and nothing into a body that cannot be written in', () => {
     const editor = create(doc(paragraph(text('As shown .'))), 10);
-    expect(insertText(editor, '(Kim & Lee, 2025)')).toBe(true);
+    expect(insertText(editor, '(Kim & Lee, 2025)')).toBe('inserted');
     expect(editor.getText()).toBe('As shown (Kim & Lee, 2025).');
     editor.setEditable(false);
-    expect(insertText(editor, 'x')).toBe(false);
-    expect(insertMarkdown(undefined, '# x')).toBe(false);
+    expect(insertText(editor, 'x')).toBe('not-writable');
+    expect(insertMarkdown(undefined, '# x')).toBe('not-writable');
   });
 });
 
@@ -134,7 +136,7 @@ describe('the Word file', () => {
 
 describe('the studio', () => {
   it('builds a descriptive table and a regression table from the example data', async () => {
-    render(AcademicStudio, { props: { open: true, editor: undefined } });
+    render(AcademicStudio, { props: { open: true, opener: new AcademicStudioOpener() } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Use example data' }));
     expect(screen.getByTestId('academic-data-summary').textContent).toContain(
       '48 rows, 8 columns (6 numeric)',
@@ -159,24 +161,110 @@ describe('the studio', () => {
     );
     expect(rows.slice(-4)).toEqual(['N', 'R²', 'Adj. R²', 'F-stat']);
     expect(screen.getByRole('button', { name: 'Insert into body' })).toBeDisabled();
+    // Each model is a group named by its legend.
+    expect(screen.getByRole('group', { name: 'Model (1)' })).toBeTruthy();
+    for (const model of screen.getAllByTestId('academic-model')) {
+      expect(model.firstElementChild?.tagName).toBe('LEGEND');
+    }
   });
 
-  it('keeps what was loaded for the body it was opened from, and only for it', async () => {
+  it('keeps what was loaded, and the tab, for the body it was opened from, and only for it', async () => {
     const first = create(doc(paragraph()), 1);
     const second = create(doc(paragraph()), 1);
-    const shown = render(AcademicStudio, { props: { open: true, editor: first } });
+    const opener = new AcademicStudioOpener();
+    opener.adopt('page-a', first);
+    opener.adopt('page-b', second);
+    opener.show(first);
+    const shown = render(AcademicStudio, { props: { open: true, opener } });
     await fireEvent.click(await screen.findByRole('button', { name: 'Use example data' }));
-    await shown.rerender({ open: false, editor: first });
-    await shown.rerender({ open: true, editor: first });
+    await fireEvent.click(screen.getByRole('tab', { name: 'Citations' }));
+    await shown.rerender({ open: false, opener });
+    opener.show(first);
+    await shown.rerender({ open: true, opener });
+    expect(screen.getByRole('tab', { name: 'Citations' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    await fireEvent.click(screen.getByRole('tab', { name: 'Data' }));
     expect((await screen.findByTestId('academic-data-summary')).textContent).toContain('48 rows');
-    await shown.rerender({ open: false, editor: first });
-    await shown.rerender({ open: true, editor: second });
+    await fireEvent.click(screen.getByRole('tab', { name: 'Citations' }));
+    await shown.rerender({ open: false, opener });
+    // Another body starts empty, on the first tab.
+    opener.show(second);
+    await shown.rerender({ open: true, opener });
+    expect(screen.getByRole('tab', { name: 'Data' }).getAttribute('aria-selected')).toBe('true');
     await screen.findByRole('button', { name: 'Use example data' });
     expect(screen.queryByTestId('academic-data-summary')).toBeNull();
   });
 
+  it("follows its body to the editor made anew when the body's room is joined again", async () => {
+    const before = create(doc(paragraph()), 1);
+    const opener = new AcademicStudioOpener();
+    opener.adopt('card-a', before);
+    opener.show(before);
+    render(AcademicStudio, { props: { open: true, opener } });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Use example data' }));
+    await fireEvent.click(screen.getByRole('tab', { name: 'Table' }));
+    const insert = await screen.findByRole('button', { name: 'Insert into body' });
+    expect(insert).toBeEnabled();
+    // The room takes the editor away: the button says so at once.
+    before.destroy();
+    await waitFor(() => {
+      expect(insert).toBeDisabled();
+    });
+    // The page makes the body's editor anew; another body's editor changes nothing here.
+    const after = create(doc(paragraph()), 1);
+    opener.adopt('card-b', create(doc(paragraph()), 1));
+    opener.adopt('card-a', after);
+    await waitFor(() => {
+      expect(insert).toBeEnabled();
+    });
+    expect(screen.getByTestId('academic-preview').querySelector('figcaption')?.textContent).toBe(
+      'Table 1. Descriptive statistics',
+    );
+    await fireEvent.click(insert);
+    expect(await screen.findByText('Put into the body.')).toBeTruthy();
+    expect(stored(after).content?.map((node) => node.type)).toContain('table');
+  });
+
+  it('refuses a reference file over its limit before reading it, and says when one cannot be read', async () => {
+    render(AcademicStudio, { props: { open: true, opener: new AcademicStudioOpener() } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Citations' }));
+    const input = screen.getByTestId<HTMLInputElement>('academic-cite-file');
+    const choose = async (file: File) => {
+      Object.defineProperty(input, 'files', { value: [file], configurable: true, writable: true });
+      await fireEvent.change(input);
+    };
+    const large = new File(['@article{x, title={y}}'], 'large.bib');
+    Object.defineProperty(large, 'size', { value: 3 * 1024 * 1024 });
+    const read = vi.spyOn(large, 'text');
+    await choose(large);
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'A reference file can be at most 2 MB.',
+    );
+    expect(read).not.toHaveBeenCalled();
+    const broken = new File(['x'], 'broken.bib');
+    vi.spyOn(broken, 'text').mockRejectedValue(new Error('gone'));
+    await choose(broken);
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toBe('The file could not be read.');
+    });
+  });
+
+  it('refuses a data file over its limit before reading it', async () => {
+    render(AcademicStudio, { props: { open: true, opener: new AcademicStudioOpener() } });
+    const input = await screen.findByTestId<HTMLInputElement>('academic-data-file');
+    const large = new File(['a,b\n1,2'], 'large.csv');
+    Object.defineProperty(large, 'size', { value: 21 * 1024 * 1024 });
+    const read = vi.spyOn(large, 'text');
+    Object.defineProperty(input, 'files', { value: [large], configurable: true, writable: true });
+    await fireEvent.change(input);
+    expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('academic-data-summary')).toBeNull();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+  });
+
   it('cites pasted BibTeX in APA and in KCI', async () => {
-    render(AcademicStudio, { props: { open: true, editor: undefined } });
+    render(AcademicStudio, { props: { open: true, opener: new AcademicStudioOpener() } });
     await fireEvent.click(await screen.findByRole('tab', { name: 'Citations' }));
     await fireEvent.input(screen.getByTestId('academic-cite-paste'), {
       target: {

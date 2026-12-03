@@ -3,8 +3,9 @@
  * from a page's and a card's slash menu; a regression table built from the
  * example data and put into the page as a table; Word, Hangul and LaTeX
  * files saved; a CSV file read into a card's descriptive table; BibTeX
- * pasted and cited in APA and KCI, its reference list put in; and on a
- * phone (390 × 844) every field at least 16 px, nothing wider than the
+ * pasted and cited in APA and KCI, its reference list put in; a table
+ * inside the body's grid but too large for its room refused before it goes
+ * in, the studio working on; and on a phone (390 × 844) every field at least 16 px, nothing wider than the
  * screen, while on a desktop (1280 × 800) the table shows whole.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -23,10 +24,14 @@ const studio = (page: Page): Locator => page.getByTestId('academic-studio');
 
 const BIB = [
   '@article{kim2025, author = {Kim, Chulsoo and Lee, Younghee}, title = {Overconfidence and Earnings},',
-  '  journal = {Journal of Accounting Research}, year = {2025}, volume = {63}, number = {1}, pages = {1--40}}',
+  '  journal = {Journal of Accounting Research}, year = {2025}, volume = {63}, number = {1}, pages = {1--40},',
+  '  doi = {10.1007/978-3-319-12345-6_3}}',
   '@article{kimlee2024, author = {김철수 and 이영희}, title = {경영자 과신과 이익조정},',
   '  journal = {회계학연구}, year = {2024}, volume = {49}, number = {2}, pages = {123--145}}',
 ].join('\n');
+
+/** The address of the DOI in `BIB`, an underscore in it. */
+const DOI = 'https://doi.org/10.1007/978-3-319-12345-6_3';
 
 /** A new wiki's first page, named, its body ready to be written. */
 async function newPage(page: Page): Promise<Locator> {
@@ -172,7 +177,7 @@ test('BibTeX pasted is cited in APA and KCI, and its reference list goes in', as
   await expect(page.getByTestId('academic-citation')).toHaveText('(김철수, 이영희, 2024)');
   await expect(page.getByTestId('academic-bibliography').locator('li')).toHaveText([
     '김철수, 이영희 (2024). 경영자 과신과 이익조정. 회계학연구, 49(2), 123–145.',
-    'Kim, C., & Lee, Y. (2025). Overconfidence and Earnings. Journal of Accounting Research, 63(1), 1–40.',
+    `Kim, C., & Lee, Y. (2025). Overconfidence and Earnings. Journal of Accounting Research, 63(1), 1–40. ${DOI}`,
   ]);
   expect(await smallFields(page)).toEqual([]);
   expect(await overflows(page)).toBe(false);
@@ -183,6 +188,9 @@ test('BibTeX pasted is cited in APA and KCI, and its reference list goes in', as
   await expect(body).toContainText('Prior work finds this (김철수, 이영희, 2024)');
   await expect(body.locator('h2')).toHaveText('References');
   await expect(body.locator('em', { hasText: 'Journal of Accounting Research' })).toHaveCount(1);
+  // The address goes in as written, a link to itself: no backslash before its underscore.
+  await expect(body.locator(`a[href="${DOI}"]`)).toHaveText(DOI);
+  await expect(body).not.toContainText('\\');
 });
 
 test("a CSV file becomes a card body's descriptive table with its codebook", async ({ page }) => {
@@ -227,4 +235,39 @@ test("a CSV file becomes a card body's descriptive table with its codebook", asy
   await expect(body.locator('table')).toHaveCount(2);
   await expect(body.locator('table').first()).toContainText('Median');
   await expect(body.locator('table').nth(1)).toContainText('ln assets');
+});
+
+test('a table too large for the body is refused before it goes in, and the studio works on', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  const body = await newPage(page);
+  await openStudio(page, body);
+
+  // Fifteen variables of long names: inside 200 × 20, over what the room takes at once.
+  const names = Array.from({ length: 15 }, (_, at) => `v${at}_${'x'.repeat(4000)}`);
+  const rows = Array.from({ length: 5 }, (_, row) => names.map((_, at) => row * at).join(','));
+  await page.getByTestId('academic-data-file').setInputFiles({
+    name: 'wide.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from([names.join(','), ...rows].join('\n')),
+  });
+  await expect(page.getByTestId('academic-data-summary')).toContainText('5 rows, 15 columns');
+  await studio(page).getByRole('tab', { name: 'Table' }).click();
+  await expect(page.getByTestId('academic-preview').locator('tbody tr')).toHaveCount(15);
+  await studio(page).getByRole('button', { name: 'Insert into body' }).click();
+  await expect(page.getByTestId('academic-status')).toHaveText(
+    'This table is too large to put into the body at once. Save this one as a file instead.',
+  );
+  await expect(body.locator('table')).toHaveCount(0);
+
+  await studio(page).getByRole('tab', { name: 'Data' }).click();
+  await studio(page).getByRole('button', { name: 'Use example data' }).click();
+  await studio(page).getByRole('tab', { name: 'Table' }).click();
+  await studio(page).getByRole('button', { name: 'Insert into body' }).click();
+  await expect(page.getByTestId('academic-status')).toHaveText('Put into the body.');
+  await page.keyboard.press('Escape');
+  await expect(body.locator('table')).toHaveCount(1);
+  await expect(body.locator('table')).toContainText('roa');
+  await expect(page.getByText('was too large to send')).toHaveCount(0);
 });

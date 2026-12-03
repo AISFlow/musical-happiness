@@ -10,7 +10,7 @@ import {
   bibliography,
   inlineCitation,
   plainText,
-  segmentsMarkdown,
+  segmentsParagraph,
   sortReferences,
   yearLabels,
 } from '../../../src/lib/features/academic/cite/format.ts';
@@ -219,11 +219,20 @@ describe('APA 7th', () => {
     expect(labels.get('kim2025')).toBe('2025b');
   });
 
-  it('italicizes the journal and the volume, or the book', () => {
-    const entries = bibliography(references, 'apa');
-    const markdown = entries.map(segmentsMarkdown);
-    expect(markdown[3]).toContain('*Journal of Accounting Research*, *63*(1), 1–40.');
-    expect(markdown[5]).toBe('Sung, H. (2023). *Empirical Methods in Accounting.* Wiley.');
+  it('italicizes the journal and the volume, or the book, and links the address', () => {
+    const paragraphs = bibliography(references, 'apa').map(segmentsParagraph);
+    const italic = (at: number) =>
+      (paragraphs[at]?.content ?? [])
+        .filter((node) => node.marks?.some((mark) => mark.type === 'italic'))
+        .map((node) => node.text);
+    expect(italic(3)).toEqual(['Journal of Accounting Research', '63']);
+    expect(italic(5)).toEqual(['Empirical Methods in Accounting.']);
+    const address = 'https://doi.org/10.1111/1475-679X.12345';
+    expect(paragraphs[3]?.content?.at(-1)).toEqual({
+      type: 'text',
+      text: address,
+      marks: [{ type: 'link', attrs: { href: address } }],
+    });
   });
 
   it('puts the title in the place of no author, the date kept after it', () => {

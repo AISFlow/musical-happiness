@@ -13,9 +13,23 @@
  *
  * In both lists Korean sources come first, in Korean order, then the rest
  * alphabetically; one author's works of one year are told apart by letters
- * (2025a, 2025b), in the list and in the citations alike.
+ * (2025a, 2025b, past z 2025aa), in the list and in the citations alike. An
+ * edited book with no author is by its editors, here as everywhere.
+ *
+ * A reference list goes into a body as paragraphs whose address is a link
+ * to itself, never through Markdown: a DOI keeps its `_`, `*`, `<` and `#`.
  */
-import { fullName, hasHangul, isKorean, type Person, type Reference } from './reference.ts';
+import type { DocMark, DocNode } from '$lib/editor/schema.ts';
+import { isAllowedHref } from '$lib/editor/schema-rules.ts';
+
+import {
+  creatorsOf,
+  fullName,
+  hasHangul,
+  isKorean,
+  type Person,
+  type Reference,
+} from './reference.ts';
 import { referenceSegments, type CitationStyle, type Segment } from './styles.ts';
 
 export type { CitationStyle, Segment };
@@ -29,7 +43,7 @@ export const isHangulName = (person: Person): boolean => hasHangul(person.family
 
 /** What a reference is sorted by: its first author, family name first (or its title), year, title. */
 function sortKey(reference: Reference): string {
-  const first = reference.authors[0];
+  const first = creatorsOf(reference)[0];
   const name = first ? `${first.family} ${first.given}` : reference.title;
   return [name, reference.year, reference.title].join('\u0000');
 }
@@ -43,18 +57,26 @@ export function sortReferences(references: readonly Reference[]): Reference[] {
   });
 }
 
-/** The year each reference is printed with: a letter added where one author list has two works of a year. */
+/** The letters of the work at `index` (from 0) of one author's year: a … z, then aa, ab … az, ba …. */
+export function yearLetters(index: number): string {
+  let letters = '';
+  for (let rest = index + 1; rest > 0; rest = Math.floor((rest - 1) / 26)) {
+    letters = String.fromCharCode(97 + ((rest - 1) % 26)) + letters;
+  }
+  return letters;
+}
+
+/** The year each reference is printed with: letters added where one author list has two works of a year. */
 export function yearLabels(references: readonly Reference[]): Map<string, string> {
   const groups = new Map<string, Reference[]>();
   for (const reference of sortReferences(references)) {
-    const signature = `${reference.authors.map(fullName).join('|')}\u0000${reference.year}`;
+    const signature = `${creatorsOf(reference).map(fullName).join('|')}\u0000${reference.year}`;
     groups.set(signature, [...(groups.get(signature) ?? []), reference]);
   }
   const labels = new Map<string, string>();
   for (const group of groups.values()) {
     group.forEach((reference, index) => {
-      const suffix =
-        group.length > 1 && reference.year ? String.fromCharCode(97 + (index % 26)) : '';
+      const suffix = group.length > 1 && reference.year ? yearLetters(index) : '';
       labels.set(reference.key, `${reference.year}${suffix}`);
     });
   }
@@ -63,7 +85,7 @@ export function yearLabels(references: readonly Reference[]): Map<string, string
 
 /** The authors of one citation in the text. */
 function citedAuthors(reference: Reference, style: CitationStyle): string {
-  const people = reference.authors;
+  const people = creatorsOf(reference);
   const korean = people[0] !== undefined && isHangulName(people[0]);
   const name = (person: Person) => (korean ? fullName(person) : familyOf(person));
   const lead = people[0];
@@ -101,12 +123,31 @@ export function bibliography(references: readonly Reference[], style: CitationSt
 export const plainText = (segments: readonly Segment[]): string =>
   segments.map((each) => each.text).join('');
 
-/** Segments as Markdown: italics in asterisks, markup escaped. */
-export function segmentsMarkdown(segments: readonly Segment[]): string {
-  return segments
-    .map((each) => {
-      const text = each.text.replace(/[\\`*_[\]<>~#|]/g, (char) => `\\${char}`);
-      return each.italic && text.trim() ? `*${text}*` : text;
-    })
-    .join('');
+/** Whether `href` is an address a body may link to and a reader may follow out: http or https. */
+const isWebAddress = (href: string): boolean =>
+  /^https?:\/\/[^\s]/i.test(href) && isAllowedHref(href);
+
+/** Segments as a paragraph of a body: italics as italic, an address as a link to itself. */
+export function segmentsParagraph(segments: readonly Segment[]): DocNode {
+  const content = segments
+    .filter((each) => each.text !== '')
+    .map((each): DocNode => {
+      const marks: DocMark[] = [];
+      if (each.italic && each.text.trim()) marks.push({ type: 'italic' });
+      if (each.href && isWebAddress(each.href)) {
+        marks.push({ type: 'link', attrs: { href: each.href } });
+      }
+      return marks.length > 0
+        ? { type: 'text', text: each.text, marks }
+        : { type: 'text', text: each.text };
+    });
+  return content.length > 0 ? { type: 'paragraph', content } : { type: 'paragraph' };
+}
+
+/** A reference list as the blocks of a body: a heading, then one paragraph per entry. */
+export function bibliographyBlocks(heading: string, entries: readonly Segment[][]): DocNode[] {
+  return [
+    { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: heading }] },
+    ...entries.map(segmentsParagraph),
+  ];
 }

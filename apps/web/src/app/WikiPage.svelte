@@ -329,6 +329,7 @@
               academic={academicStudio.show}
               onEditor={(editor: TiptapEditor) => {
                 pageEditor = { pageId: page.pageId, editor };
+                academicStudio.adopt(page.pageId, editor);
               }}
             />
           </div>
