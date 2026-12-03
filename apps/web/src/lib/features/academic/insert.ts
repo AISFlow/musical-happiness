@@ -9,12 +9,14 @@
  *
  * A shared body's room takes no single change over `ROOM_LIMITS.updateBytes`
  * (64 KiB): a larger one would be made, sent, and taken back. So what is put
- * in is measured first as the room would be sent it, and refused when it
- * comes near that, as a table too large for the body's grid is.
+ * in is measured first as the room would be sent it (with the halves of a
+ * paragraph it splits), and refused when it comes near that, as a table too
+ * large for the body's grid is.
  */
 import { selectionToInsertionEnd, type Editor } from '@tiptap/core';
-import { Fragment, type Schema } from '@tiptap/pm/model';
+import { Fragment, type ResolvedPos, type Schema } from '@tiptap/pm/model';
 import type { EditorState, Transaction } from '@tiptap/pm/state';
+import { ReplaceStep } from '@tiptap/pm/transform';
 import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap';
 import { createSubscriber } from 'svelte/reactivity';
 import * as Y from 'yjs';
@@ -90,13 +92,17 @@ const LONG_CLOCK = 2 ** 21;
 
 /**
  * The bytes `content` (blocks of a body) takes as one change to a shared
- * body: what its room is sent, at most. Each part of an update names the
- * part it follows and the one it is in by their client and clock, each in
- * as many bytes as it needs: the client's random id one to five, the clock
- * more the more the client has written. So it is measured as written by
- * the longest id, after one part of `LONG_CLOCK` (left out of the count):
- * a body's own change is never larger, unless its writer has written
- * 2^28 since joining.
+ * body: what its room is sent, at most, when that change writes `content`
+ * and nothing else anew. Each part of an update names the part it follows
+ * and the one it is in by their client and clock, each in as many bytes as
+ * it needs: the client's random id one to five, the clock more the more the
+ * client has written. So it is measured as written by the longest id, after
+ * one part of `LONG_CLOCK` (left out of the count): a body's own change is
+ * never larger, unless its writer has written 2^28 since joining.
+ *
+ * A change that splits a line (blocks put in the middle of a paragraph)
+ * writes more than what it puts in: pass the halves it leaves too
+ * (`halvesOf`), as `insertBlocks` does.
  */
 export function updateBytesOf(schema: Schema, content: readonly DocNode[]): number {
   const doc = new Y.Doc();
@@ -136,11 +142,52 @@ function blocksAt(state: EditorState, fragment: Fragment): Transaction {
   return tr;
 }
 
-/** Puts `content` (blocks of a body) at the caret, replacing the caret's line when it is empty. */
+/** The rest of the node at `depth` above `$at`, before (`side` -1) or after (1) it, as a node of its own. */
+function restOf($at: ResolvedPos, depth: number, side: -1 | 1): DocNode {
+  const from = side < 0 ? $at.start(depth) : $at.pos;
+  const to = side < 0 ? $at.pos : $at.end(depth);
+  return $at.node(depth).copy($at.doc.slice(from, to).content).toJSON() as DocNode;
+}
+
+/** Whether nothing but the ends of nodes lies between `$at` and the start (-1) or end (1) of the node at `depth`. */
+function bareTo($at: ResolvedPos, depth: number, side: -1 | 1): boolean {
+  const gap = side < 0 ? $at.pos - $at.start(depth) : $at.end(depth) - $at.pos;
+  return gap === $at.depth - depth;
+}
+
+/**
+ * The halves `tr` (`blocksAt`) leaves of what it splits to put blocks in:
+ * the caret's paragraph, and the list, quote, or table around it when the
+ * blocks cannot go inside (to the top of the body then). The body's binding
+ * keeps one half in the node it had and writes the other anew, which one by
+ * how much of each matches, so both are counted. None when there is no
+ * split: blocks put between lines, or at the very start or end of what
+ * would be split, whose other half is the node as it was.
+ */
+function halvesOf(state: EditorState, tr: Transaction): DocNode[] {
+  const step = tr.steps[0];
+  const $to = state.doc.resolve(state.selection.to);
+  if (!(step instanceof ReplaceStep)) return $to.depth > 0 ? [$to.node(1).toJSON() as DocNode] : [];
+  const { openStart, openEnd } = step.slice;
+  if (openStart === 0 || openEnd === 0) return [];
+  const $start = state.doc.resolve(step.from);
+  const $end = state.doc.resolve(step.to);
+  const head = $start.depth - openStart + 1;
+  const tail = $end.depth - openEnd + 1;
+  if (head < 1 || tail < 1 || bareTo($start, head, -1) || bareTo($end, tail, 1)) return [];
+  return [restOf($start, head, -1), restOf($end, tail, 1)];
+}
+
+/**
+ * Puts `content` (blocks of a body) at the caret, replacing the caret's line
+ * when it is empty. Measured with what the change writes besides: the halves
+ * of a paragraph it splits.
+ */
 export function insertBlocks(editor: Editor | undefined, content: readonly DocNode[]): Inserted {
   if (!canWrite(editor) || content.length === 0) return 'not-writable';
-  if (updateBytesOf(editor.schema, content) > BODY_UPDATE_BYTES) return 'too-large';
   const fragment = Fragment.fromArray(content.map((node) => editor.schema.nodeFromJSON(node)));
+  const halves = halvesOf(editor.state, blocksAt(editor.state, fragment));
+  if (updateBytesOf(editor.schema, [...content, ...halves]) > BODY_UPDATE_BYTES) return 'too-large';
   const done = dispatchIsolatedHistory(editor.view, (state) => blocksAt(state, fragment));
   return done ? 'inserted' : 'not-writable';
 }

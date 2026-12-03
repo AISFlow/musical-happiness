@@ -40,13 +40,21 @@ const line = (text?: string): DocNode =>
 interface Writer {
   client?: number;
   clock?: number;
+  /** The body, "Before / (empty) / After" when not given. */
+  body?: DocNode[];
+  /** Where the caret is, the empty line when not given. */
+  caret?: number;
 }
 
 /**
- * An editor of a shared body "Before / (empty) / After", the caret on the
- * empty line, written by `writer`, and the sizes of the updates it sends.
+ * An editor of a shared body, "Before / (empty) / After" with the caret on
+ * the empty line unless given, written by `writer`, and the sizes of the
+ * updates it sends.
  */
-function shared({ client, clock = 0 }: Writer = {}): { editor: Editor; updates: number[] } {
+function shared({ client, clock = 0, body, caret = 9 }: Writer = {}): {
+  editor: Editor;
+  updates: number[];
+} {
   const doc = new Y.Doc();
   if (client !== undefined) doc.clientID = client;
   const editor = new Editor({
@@ -57,9 +65,10 @@ function shared({ client, clock = 0 }: Writer = {}): { editor: Editor; updates: 
     ],
   });
   editors.push(editor);
-  editor.commands.setContent({ type: 'doc', content: [line('Before'), line(), line('After')] });
+  const content = body ?? [line('Before'), line(), line('After')];
+  editor.commands.setContent({ type: 'doc', content });
   if (clock > 0) doc.getText('elsewhere').insert(0, 'x'.repeat(clock));
-  editor.commands.setTextSelection(9);
+  editor.commands.setTextSelection(caret);
   const updates: number[] = [];
   doc.on('update', (update: Uint8Array) => updates.push(update.length));
   return { editor, updates };
@@ -86,6 +95,16 @@ function descriptive(variables: number): AcademicTable {
 
 const blocksOf = (table: AcademicTable): DocNode[] => readMarkdown(tableMarkdown(table)).content;
 
+/** The most variables of a descriptive table whose blocks alone measure within the bound. */
+function largestUnderBound(): number {
+  let variables = 1;
+  const schema = shared().editor.schema;
+  while (updateBytesOf(schema, blocksOf(descriptive(variables + 1))) <= BODY_UPDATE_BYTES) {
+    variables += 1;
+  }
+  return variables;
+}
+
 describe('what the studio puts into a shared body', () => {
   it('is measured as its room is sent it, at most, whatever its client and how much it wrote', () => {
     for (const variables of [10, 30]) {
@@ -110,11 +129,7 @@ describe('what the studio puts into a shared body', () => {
   });
 
   it('takes the largest table under the bound, and the room takes it from a writer who wrote much', () => {
-    let variables = 1;
-    const schema = shared().editor.schema;
-    while (updateBytesOf(schema, blocksOf(descriptive(variables + 1))) <= BODY_UPDATE_BYTES) {
-      variables += 1;
-    }
+    const variables = largestUnderBound();
     expect(variables).toBeGreaterThan(40);
     for (const clock of CLOCKS) {
       const { editor, updates } = shared({ client: 0xffff_ffff, clock });
@@ -135,6 +150,74 @@ describe('what the studio puts into a shared body', () => {
     }
     const { editor } = shared();
     expect(insertText(editor, 'x'.repeat(ROOM_LIMITS.updateBytes))).toBe('too-large');
+  });
+
+  describe('in the middle of a paragraph, whose rest it moves into a paragraph of its own', () => {
+    /** 18 KiB of text after the caret: the room is sent it again with the blocks. */
+    const tail = 'and the rest of the line. '.repeat(18 * 40).slice(0, 18 * 1024);
+    const body = (): DocNode[] => [line('Before'), line(`abc${tail}`), line('After')];
+    /** After "abc" in the second line. */
+    const caret = 1 + 'Before'.length + 1 + 1 + 3;
+
+    it('refuses a table the bound takes alone but not with the rest of the line, before anything changes', () => {
+      const variables = largestUnderBound();
+      for (const clock of CLOCKS) {
+        const { editor, updates } = shared({ client: 0xffff_ffff, clock, body: body(), caret });
+        const before = editor.getJSON();
+        expect(insertBlocks(editor, blocksOf(descriptive(variables))), `clock ${clock}`).toBe(
+          'too-large',
+        );
+        expect(updates).toEqual([]);
+        expect(editor.getJSON()).toEqual(before);
+        expect(editor.state.doc.child(1).textContent).toBe(`abc${tail}`);
+      }
+    });
+
+    it('takes a small table, keeps the rest of the line whole, and the room takes the update', () => {
+      for (const clock of CLOCKS) {
+        const { editor, updates } = shared({ client: 0xffff_ffff, clock, body: body(), caret });
+        expect(insertBlocks(editor, blocksOf(descriptive(3))), `clock ${clock}`).toBe('inserted');
+        expect(updates).toHaveLength(1);
+        expect(updates[0]).toBeLessThanOrEqual(ROOM_LIMITS.updateBytes);
+        const { doc } = editor.state;
+        expect(doc.child(1).textContent).toBe('abc');
+        expect(doc.content.toJSON()).toContainEqual(expect.objectContaining({ type: 'table' }));
+        expect(doc.child(doc.childCount - 2).textContent).toBe(tail);
+        expect(doc.lastChild?.textContent).toBe('After');
+      }
+    });
+
+    it('is measured with the rest of a list it splits to the top of the body', () => {
+      const items = Array.from({ length: 40 }, (_, at) => ({
+        type: 'listItem',
+        content: [line(at === 0 ? `abc${tail.slice(0, 2048)}` : tail.slice(0, 512))],
+      }));
+      const list: DocNode = { type: 'bulletList', content: items };
+      const variables = largestUnderBound();
+      const { editor, updates } = shared({ client: 0xffff_ffff, body: [list], caret: 3 + 3 });
+      expect(insertBlocks(editor, blocksOf(descriptive(variables)))).toBe('too-large');
+      expect(updates).toEqual([]);
+      expect(insertBlocks(editor, blocksOf(descriptive(3)))).toBe('inserted');
+      expect(updates[0]).toBeLessThanOrEqual(ROOM_LIMITS.updateBytes);
+    });
+
+    it('does not count a line it does not split: at the end of a long one, the largest table goes in', () => {
+      const variables = largestUnderBound();
+      for (const clock of CLOCKS) {
+        const end = caret + tail.length;
+        const { editor, updates } = shared({
+          client: 0xffff_ffff,
+          clock,
+          body: body(),
+          caret: end,
+        });
+        expect(insertBlocks(editor, blocksOf(descriptive(variables))), `clock ${clock}`).toBe(
+          'inserted',
+        );
+        expect(updates[0], `clock ${clock}`).toBeLessThanOrEqual(ROOM_LIMITS.updateBytes);
+        expect(editor.state.doc.child(1).textContent).toBe(`abc${tail}`);
+      }
+    });
   });
 
   it('is a step of the shared undo of its own, apart from typing just before and after', () => {
