@@ -12,6 +12,7 @@ import { readRnrBodies } from '$lib/state/rnr-board.ts';
 
 import { NO_BODIES, type EntryFilter } from './coverage.ts';
 import type { LetterMeta } from './export/letter.ts';
+import { materialize, type Materialized } from './materialize.ts';
 import { mergeUp, numbered, splitAt, titleOf, type ItemPatch, type RnrItem } from './model.ts';
 import { readDecisionLetter } from './parse/decision-letter.ts';
 import { readLetterFile, type LetterFileProblem } from './parse/letter-file.ts';
@@ -21,9 +22,11 @@ export type StudioTab = 'import' | 'matrix' | 'letter';
 
 export class RnrStudio {
   tab = $state<StudioTab>('import');
-  /** The letter as pasted or read from a file. */
+  /** The letter as pasted, or as read from a file or the sample: the paste field shows it. */
   text = $state('');
   items = $state.raw<RnrItem[]>([]);
+  /** The items are being added to the board: the import is not changed meanwhile. */
+  adding = $state(false);
   /** Paragraphs the last reading passed over (greetings, summaries). */
   passedOver = $state(0);
   /** The last reading was cut short (too long a letter, too many items). */
@@ -48,6 +51,14 @@ export class RnrStudio {
   #fileReadings = 0;
   /** Readings of bodies begun: only the latest one's bodies are kept. */
   #bodyReadings = 0;
+  /** Changes of the items: an add that ends finds whether they changed while it ran. */
+  #revision = 0;
+
+  /** The items now `items`, as a change. */
+  #set(items: RnrItem[]): void {
+    this.items = items;
+    this.#revision += 1;
+  }
 
   /** Reads `text` as a decision letter; its items replace those shown. */
   read(text: string): void {
@@ -55,7 +66,7 @@ export class RnrStudio {
     this.fileProblem = undefined;
     this.text = text;
     const read = readDecisionLetter(text);
-    this.items = read.items;
+    this.#set(read.items);
     this.passedOver = read.passedOver;
     this.cut = read.cut;
     this.nothing = text.trim() !== '' && read.items.length === 0;
@@ -86,38 +97,62 @@ export class RnrStudio {
 
   /** Changes the item of `key`: its source or severity, or its title. */
   change(key: string, patch: ItemPatch): void {
-    this.items = numbered(
-      this.items.map((item) => (item.key === key ? { ...item, ...patch } : item)),
+    this.#set(
+      numbered(this.items.map((item) => (item.key === key ? { ...item, ...patch } : item))),
     );
   }
 
   /** Joins the item of `key` to the one before it (of its source). */
   merge(key: string): void {
-    this.items = numbered(mergeUp(this.items, this.#at(key)));
+    this.#set(numbered(mergeUp(this.items, this.#at(key))));
   }
 
   split(key: string): void {
-    this.items = numbered(splitAt(this.items, this.#at(key)));
+    this.#set(numbered(splitAt(this.items, this.#at(key))));
   }
 
   drop(key: string): void {
-    this.items = numbered(this.items.filter((item) => item.key !== key));
+    this.#set(numbered(this.items.filter((item) => item.key !== key)));
   }
 
   /** Keeps the items of `keys` alone: those not added to the board yet. */
-  keep(keys: ReadonlySet<string>): void {
-    this.items = numbered(this.items.filter((item) => keys.has(item.key)));
+  keep(keys: readonly string[]): void {
+    this.#set(numbered(this.items.filter((item) => keys.includes(item.key))));
   }
 
   /** Gives every item its title from its comment again. */
   retitle(): void {
-    this.items = this.items.map((item) => ({ ...item, title: titleOf(item.comment) }));
+    this.#set(this.items.map((item) => ({ ...item, title: titleOf(item.comment) })));
+  }
+
+  /**
+   * Adds `asked` (the items as shown, coded after the board's) to the board
+   * as cards. Those added leave the list, unless the items were changed (a
+   * letter read, an item edited) while they were being added: then the list
+   * is as the reader left it.
+   */
+  async add(board: BoardStore, asked: readonly RnrItem[]): Promise<Materialized | undefined> {
+    if (this.adding || asked.length === 0) return undefined;
+    this.adding = true;
+    const revision = this.#revision;
+    try {
+      const made = await materialize(board, asked);
+      if (made.ok && revision === this.#revision) {
+        // Added in order: those after the first refused stay, to be added again.
+        if (made.count < asked.length) {
+          this.keep(asked.slice(made.count).map((item) => item.key));
+        } else this.clear();
+      }
+      return made;
+    } finally {
+      this.adding = false;
+    }
   }
 
   clear(): void {
     this.#fileReadings += 1;
     this.text = '';
-    this.items = [];
+    this.#set([]);
     this.passedOver = 0;
     this.cut = false;
     this.nothing = false;

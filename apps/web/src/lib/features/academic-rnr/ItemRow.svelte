@@ -29,13 +29,15 @@
     item: RnrItem;
     /** The item above is of the same source: the two can be one. */
     canMerge: boolean;
+    /** Nothing of it changes: the items are being added to the board. */
+    disabled?: boolean;
     onChange: (patch: ItemPatch) => void;
     onMerge: () => void;
     onSplit: () => void;
     onDrop: () => void;
   }
 
-  let { item, canMerge, onChange, onMerge, onSplit, onDrop }: Props = $props();
+  let { item, canMerge, disabled = false, onChange, onMerge, onSplit, onDrop }: Props = $props();
 
   const uid = $props.id();
   const code = $derived(item.code);
@@ -47,16 +49,16 @@
       {code}
     </span>
     {#if canMerge}
-      <IconButton label={m.rnr_item_merge({ code })} onclick={onMerge}>
+      <IconButton label={m.rnr_item_merge({ code })} {disabled} onclick={onMerge}>
         <ArrowUpToLineIcon />
       </IconButton>
     {/if}
     {#if splitPoint(item.comment) !== undefined}
-      <IconButton label={m.rnr_item_split({ code })} onclick={onSplit}>
+      <IconButton label={m.rnr_item_split({ code })} {disabled} onclick={onSplit}>
         <ScissorsIcon />
       </IconButton>
     {/if}
-    <IconButton label={m.rnr_item_drop({ code })} onclick={onDrop}>
+    <IconButton label={m.rnr_item_drop({ code })} {disabled} onclick={onDrop}>
       <XIcon />
     </IconButton>
   </div>
@@ -65,6 +67,7 @@
     aria-label={m.rnr_item_title({ code })}
     maxlength={255}
     autocomplete="off"
+    {disabled}
     class="text-base roomy:h-touch"
     data-testid="rnr-item-title"
     onchange={(event: Event & { currentTarget: HTMLInputElement }) => {
@@ -77,6 +80,7 @@
       class={FIELD}
       aria-label={m.rnr_item_source({ code })}
       value={item.source}
+      {disabled}
       data-testid="rnr-item-source"
       onchange={(event) => {
         onChange({ source: event.currentTarget.value as RnrSource });
@@ -91,6 +95,7 @@
       class={FIELD}
       aria-label={m.rnr_item_severity({ code })}
       value={item.severity}
+      {disabled}
       data-testid="rnr-item-severity"
       onchange={(event) => {
         onChange({ severity: event.currentTarget.value as RnrSeverity });

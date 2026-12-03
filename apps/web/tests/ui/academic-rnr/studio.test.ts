@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import AcademicRnrStudio from '$lib/features/academic-rnr/AcademicRnrStudio.svelte';
 import { studioFor } from '$lib/features/academic-rnr/studio.svelte.ts';
+import { newRnrBoard } from '$lib/state/rnr-board.ts';
 import { saveBlob } from '$lib/save.ts';
 import type * as Save from '$lib/save.ts';
 
@@ -196,6 +197,55 @@ describe('coverage and the letter', () => {
       expect(screen.getByTestId('rnr-status').textContent).toBe('Markdown copied');
     });
     expect(writeText.mock.calls[0]?.[0]).toContain('### AE.1');
+  });
+});
+
+describe('the import while the items are added', () => {
+  const paste = (): HTMLTextAreaElement => screen.getByTestId<HTMLTextAreaElement>('rnr-paste');
+
+  it('keeps the letter in the paste field by board, and Clear empties it', async () => {
+    const { shown, board, workspace } = await sampleRead();
+    expect(paste().value).not.toBe('');
+    expect(paste().value).toBe(studioFor(board).text);
+    const other = await newRnrBoard(workspace, { title: 'B', visibility: 'open' }, workspace.info);
+    if (!other) throw new Error('no second board');
+    const second = await workspace.openBoard(other.id);
+    await shown.rerender({ open: true, board: second });
+    expect(paste().value).toBe('');
+    await shown.rerender({ open: true, board });
+    expect(paste().value).toBe(studioFor(board).text);
+    await fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(paste().value).toBe('');
+  });
+
+  it('changes nothing of the import while adding, and keeps a letter read meanwhile', async () => {
+    const { board, backend } = await sampleRead();
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const create = backend.createCard.bind(backend);
+    const held = vi.spyOn(backend, 'createCard').mockImplementation(async (boardId, draft) => {
+      await gate;
+      return create(boardId, draft);
+    });
+    await fireEvent.click(screen.getByTestId('rnr-materialize'));
+    await waitFor(() => {
+      expect(paste().disabled).toBe(true);
+    });
+    const file = screen.getByTestId<HTMLInputElement>('rnr-file');
+    const sample = screen.getByRole<HTMLButtonElement>('button', { name: 'Try a sample letter' });
+    const drop = screen.getByRole<HTMLButtonElement>('button', { name: 'Leave out R1.1' });
+    expect([file.disabled, sample.disabled, drop.disabled]).toEqual([true, true, true]);
+    // A letter read while the cards are made (not by these controls) is not wiped by the add's end.
+    studioFor(board).read('Reviewer 2\n1. A point of a newer letter.');
+    release();
+    await waitFor(() => {
+      expect(screen.getByTestId('rnr-status').textContent).toContain('Cards added: 11');
+    });
+    held.mockRestore();
+    expect(codes()).toEqual(['R2.5']);
+    expect(paste().disabled).toBe(false);
   });
 });
 

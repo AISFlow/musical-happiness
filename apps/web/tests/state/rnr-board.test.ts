@@ -12,6 +12,7 @@ import { HEADINGS_EN, sectionsOf } from '$lib/features/academic-rnr/body.ts';
 import { cardDraftOf, materialize } from '$lib/features/academic-rnr/materialize.ts';
 import { numbered, type RnrItem } from '$lib/features/academic-rnr/model.ts';
 import { isRnrBoard, rnrProperties, stageOfLabel } from '$lib/logic/rnr-schema.ts';
+import { BackendError } from '$lib/state/index.ts';
 import {
   newRnrBoard,
   readRnrBodies,
@@ -19,7 +20,7 @@ import {
   withRnrProperties,
 } from '$lib/state/rnr-board.ts';
 
-import { openFirstBoard, setup, STATUS } from './support.ts';
+import { openFirstBoard, settle, setup, STATUS } from './support.ts';
 
 /** The item of `key` among `items`. */
 function itemOf(key: string): RnrItem {
@@ -84,6 +85,23 @@ describe('the template', () => {
     expect(board.views[0]?.fields.groupBy).toBe(found.source?.id);
     expect(board.views[1]?.fields.sort[0]?.propertyId).toBe(found.code?.id);
     expect(board.views[2]?.fields.groupBy).toBe(found.status?.id);
+  });
+
+  it('gives the board made, and its views but one, when a later view is refused', async () => {
+    const { workspace, backend } = setup();
+    await workspace.load();
+    const create = backend.createView.bind(backend);
+    let calls = 0;
+    const refused = vi.spyOn(backend, 'createView').mockImplementation((boardId, view) => {
+      calls += 1;
+      return calls === 1 ? Promise.reject(new Error('refused')) : create(boardId, view);
+    });
+    const made = await newRnrBoard(workspace, { title: 'R', visibility: 'open' }, workspace.info);
+    refused.mockRestore();
+    expect(made?.title).toBe('R');
+    expect(workspace.problems.map((problem) => problem.action)).toEqual(['save']);
+    const board = await workspace.openBoard(made?.id ?? '');
+    expect(board.views.map((view) => view.fields.viewType)).toEqual(['board', 'board']);
   });
 
   it('makes nothing without a space', async () => {
@@ -161,6 +179,64 @@ describe('a letter added to another board', () => {
     expect(await materialize(board, many)).toEqual({ ok: false, problem: 'too-many' });
     Object.defineProperty(board, 'canEdit', { get: () => false });
     expect(await materialize(board, items)).toEqual({ ok: false, problem: 'read-only' });
+  });
+
+  it('undoes past a card another member deleted, and redoes past one brought back', async () => {
+    const { board, backend, other, workspace } = await openFirstBoard();
+    const before = (await backend.cards(board.boardId)).length;
+    expect(await materialize(board, items)).toEqual({ ok: true, count: 2 });
+    const made = board.cards.filter((card) => ['Endogeneity', 'Contribution'].includes(card.title));
+    const [first, second] = made.map((card) => card.id);
+    if (!first || !second) throw new Error('no cards were made');
+    await other.batchDeleteCards(board.boardId, [first]);
+    await settle();
+    // As the server: a batch naming a card no longer on the board is refused whole.
+    const remove = backend.batchDeleteCards.bind(backend);
+    const deleting = vi
+      .spyOn(backend, 'batchDeleteCards')
+      .mockImplementation((boardId: string, ids: readonly string[]) =>
+        ids.includes(first)
+          ? Promise.reject(new BackendError(404, { detail: 'no such card' }))
+          : remove(boardId, ids),
+      );
+    await workspace.undo.undo();
+    deleting.mockRestore();
+    expect(await backend.cards(board.boardId)).toHaveLength(before);
+
+    // Brought back meanwhile, the first is no longer in the trash: its batch is refused whole.
+    await other.batchRestoreCards(board.boardId, [first]);
+    await settle();
+    const restore = backend.batchRestoreCards.bind(backend);
+    const restoring = vi
+      .spyOn(backend, 'batchRestoreCards')
+      .mockImplementation((boardId: string, ids: readonly string[]) =>
+        ids.includes(first)
+          ? Promise.reject(new BackendError(404, { detail: 'no such block in the trash' }))
+          : restore(boardId, ids),
+      );
+    await workspace.undo.redo();
+    await settle();
+    restoring.mockRestore();
+    expect(await backend.cards(board.boardId)).toHaveLength(before + 2);
+    expect(board.cards.filter((card) => card.id === first || card.id === second)).toHaveLength(2);
+  });
+
+  it('leaves out a body it could not read, so that the card reads as unread', async () => {
+    const { board, backend } = await openFirstBoard();
+    const [readable, failing] = board.cards.map((card) => card.id);
+    if (!readable || !failing) throw new Error('the seed has too few cards');
+    const read = backend.card.bind(backend);
+    const refused = vi
+      .spyOn(backend, 'card')
+      .mockImplementation((boardId: string, cardId: string) =>
+        cardId === failing
+          ? Promise.reject(new BackendError(500, { detail: 'down' }))
+          : read(boardId, cardId),
+      );
+    const bodies = await readRnrBodies(board, [readable, failing], () => false);
+    refused.mockRestore();
+    expect(bodies.has(readable)).toBe(true);
+    expect(bodies.has(failing)).toBe(false);
   });
 
   it('reads no body once stopped', async () => {

@@ -5,7 +5,8 @@
   the board as cards, in one step of the history. Codes go on from those
   the board has: a second letter's items do not take the first one's.
   The file field is a plain one, cleared at once, so the same file can be
-  chosen again.
+  chosen again. The pasted letter is the studio's (`studio.text`), kept by
+  board; while the items are being added, nothing of the import changes.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -17,7 +18,7 @@
   import type { RnrEntry } from './coverage.ts';
   import { FILE_FIELD } from './fields.ts';
   import ItemRow from './ItemRow.svelte';
-  import { materialize, RNR_BATCH_LIMIT } from './materialize.ts';
+  import { RNR_BATCH_LIMIT } from './materialize.ts';
   import { numbered, type ItemPatch } from './model.ts';
   import { LETTER_ACCEPT, type LetterFileProblem } from './parse/letter-file.ts';
   import type { RnrStudio } from './studio.svelte.ts';
@@ -33,8 +34,6 @@
   let { studio, board, entries, onSaid }: Props = $props();
 
   const uid = $props.id();
-  let pasted = $state('');
-  let adding = $state(false);
 
   const FILE_PROBLEMS: Record<LetterFileProblem, () => string> = {
     'too-large': m.rnr_file_too_large,
@@ -65,25 +64,15 @@
   } as const;
 
   async function add(): Promise<void> {
-    if (adding || items.length === 0) return;
-    adding = true;
     const target = studio;
-    try {
-      const asked = items;
-      const made = await materialize(board, asked);
-      if (made.ok && made.count < asked.length) {
-        // Added in order: those after the first refused stay, to be added again.
-        target.keep(new Set(asked.slice(made.count).map((item) => item.key)));
-        onSaid(m.rnr_materialized_partly({ count: made.count, rest: asked.length - made.count }));
-      } else if (made.ok) {
-        target.clear();
-        onSaid(m.rnr_materialized({ count: made.count }));
-      } else {
-        onSaid(PROBLEMS[made.problem]());
-      }
-    } finally {
-      adding = false;
-    }
+    const asked = items;
+    const made = await target.add(board, asked);
+    // Said only where it was asked: not to another board's studio opened meanwhile.
+    if (!made || target !== studio) return;
+    if (!made.ok) onSaid(PROBLEMS[made.problem]());
+    else if (made.count < asked.length) {
+      onSaid(m.rnr_materialized_partly({ count: made.count, rest: asked.length - made.count }));
+    } else onSaid(m.rnr_materialized({ count: made.count }));
   }
 </script>
 
@@ -95,6 +84,7 @@
       type="file"
       accept={LETTER_ACCEPT}
       class={FILE_FIELD}
+      disabled={studio.adding}
       data-testid="rnr-file"
       onchange={chooseFile}
     />
@@ -104,7 +94,8 @@
     <Label for="{uid}-paste">{m.rnr_import_paste()}</Label>
     <Textarea
       id="{uid}-paste"
-      bind:value={pasted}
+      bind:value={studio.text}
+      disabled={studio.adding}
       rows={4}
       class="max-h-40"
       placeholder={m.rnr_import_paste_placeholder()}
@@ -114,9 +105,9 @@
       <Button
         variant="secondary"
         class="roomy:min-h-touch"
-        disabled={pasted.trim() === ''}
+        disabled={studio.adding || studio.text.trim() === ''}
         onclick={() => {
-          studio.read(pasted);
+          studio.read(studio.text);
         }}
       >
         {m.rnr_import_read()}
@@ -124,6 +115,7 @@
       <Button
         variant="outline"
         class="roomy:min-h-touch"
+        disabled={studio.adding}
         onclick={() => {
           studio.useSample();
         }}
@@ -134,6 +126,7 @@
         <Button
           variant="ghost"
           class="roomy:min-h-touch"
+          disabled={studio.adding}
           onclick={() => {
             studio.clear();
           }}
@@ -161,6 +154,7 @@
       {#each items as item, at (item.key)}
         <ItemRow
           {item}
+          disabled={studio.adding}
           canMerge={at > 0 && items[at - 1]?.source === item.source}
           onChange={(patch: ItemPatch) => {
             studio.change(item.key, patch);
@@ -187,7 +181,7 @@
     {/if}
     <Button
       class="justify-self-start roomy:min-h-touch"
-      disabled={adding || tooMany || !board.canEdit}
+      disabled={studio.adding || tooMany || !board.canEdit}
       data-testid="rnr-materialize"
       onclick={() => void add()}
     >

@@ -33,8 +33,9 @@ import {
 } from '../logic/wire.ts';
 
 import { CARD_BATCH_LIMIT } from './authority-types.ts';
-import { isBackendError, type CardDraft, type ViewDraft } from './backend.ts';
+import type { CardDraft, ViewDraft } from './backend.ts';
 import type { BoardStore } from './board.svelte.ts';
+import { sendInBatches } from './card-batches.ts';
 import type { ContainerDraft } from './new-container.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
@@ -160,7 +161,8 @@ export function rnrViews(properties: readonly PropertyTemplate[]): ViewDraft[] {
  * Makes an R&R board in `into` (the space shown when it was asked for, not
  * when this module came), with its properties and its three views, and puts
  * it in the sidebar; undefined where refused (told). A view after the first
- * that is refused leaves the board with those it has.
+ * that is refused (told) leaves the board with the others: it is given all
+ * the same, to be opened.
  */
 export async function newRnrBoard(
   workspace: Workspace,
@@ -183,7 +185,13 @@ export async function newRnrBoard(
       first,
     );
     workspace.receiveContainer(board);
-    for (const view of rest) await workspace.backend.createView(board.id, view);
+    for (const view of rest) {
+      try {
+        await workspace.backend.createView(board.id, view);
+      } catch (error) {
+        workspace.report('save', error);
+      }
+    }
     return board;
   } catch (error) {
     workspace.report('save', error);
@@ -204,19 +212,16 @@ export async function ensureRnrProperties(board: BoardStore): Promise<PropertyTe
   return board.board?.cardProperties ?? have;
 }
 
-const notFound = (error: unknown): boolean => isBackendError(error) && error.status === 404;
-
-/** Deletes the cards (undo), a batch at a time; a card gone already is gone. */
+/**
+ * Deletes the cards (undo), a batch at a time; a batch refused for a card
+ * deleted or moved meanwhile goes a card at a time (card-batches.ts), and
+ * that card is gone from this board all the same.
+ */
 async function deleteMade(board: BoardStore, ids: readonly string[]): Promise<void> {
   for (const id of ids) board.deleting(id);
-  for (let at = 0; at < ids.length; at += CARD_BATCH_LIMIT) {
-    const batch = ids.slice(at, at + CARD_BATCH_LIMIT);
-    try {
-      await board.workspace.backend.batchDeleteCards(board.boardId, batch);
-    } catch (error) {
-      if (!notFound(error)) throw error;
-    }
-  }
+  await sendInBatches(ids, (batch) =>
+    board.workspace.backend.batchDeleteCards(board.boardId, batch),
+  );
   const gone = new Set(ids);
   board.cards = board.cards.filter((card) => !gone.has(card.id));
   if (board.openCard && gone.has(board.openCard.cardId)) board.closeCard();
@@ -241,7 +246,11 @@ export async function materializeRnrCards(
     () =>
       board.writeJoined(async () => {
         if (!first) {
-          board.receiveCards(await backend.batchRestoreCards(board.boardId, [...made]));
+          const passedOver = await sendInBatches(made, async (batch) => {
+            board.receiveCards(await backend.batchRestoreCards(board.boardId, batch));
+          });
+          // A card passed over is back already (brought by another) or gone for good: the board, read again, says which.
+          if (passedOver) await board.refresh();
           return made;
         }
         first = false;
@@ -276,9 +285,11 @@ const READING_AT_ONCE = 4;
 export const RNR_READ_LIMIT = 400;
 
 /**
- * The bodies of the cards, read a few at a time; a card that cannot be read
- * (deleted meanwhile, or refused) has none. Stops, and resolves to what it
- * has, once `stopped` says so: the studio closed or read again.
+ * The bodies of the cards, read a few at a time. A card that cannot be read
+ * (deleted meanwhile, refused, or the network down) is left out, so that it
+ * reads as unread and not as a card with no response written. Stops, and
+ * resolves to what it has, once `stopped` says so: the studio closed or
+ * read again.
  */
 export async function readRnrBodies(
   board: BoardStore,
@@ -293,7 +304,7 @@ export async function readRnrBodies(
         const detail = await board.workspace.backend.card(board.boardId, id);
         bodies.set(id, detail.body);
       } catch {
-        bodies.set(id, null);
+        // Left out: unread, and the letter says so.
       }
     }
   };
