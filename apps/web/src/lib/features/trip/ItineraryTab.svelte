@@ -74,8 +74,8 @@
   const measuring = new SvelteSet<string>();
 
   const canEdit = $derived(edit?.canEdit ?? false);
-  const days = $derived(tripDayDates(trip.settings, trip.stops));
-  const numberOf = $derived(dayNumbering(trip.settings, trip.stops));
+  const days = $derived(tripDayDates(trip.settings, trip.stops, trip.bookings));
+  const numberOf = $derived(dayNumbering(trip.settings, trip.stops, trip.bookings));
   const shownDays = $derived(shownDay && days.includes(shownDay) ? [shownDay] : days);
   const items = $derived(
     new Map(shownDays.map((day) => [day, dayItems(day, trip.stops, trip.bookings)])),

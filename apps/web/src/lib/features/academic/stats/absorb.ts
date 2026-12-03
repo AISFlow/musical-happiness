@@ -21,6 +21,9 @@
  * level of 1e12 does not make a residue of 0.2 look like nothing. Whether it
  * converged is said, never assumed: a model whose effects do not converge
  * within `MAX_SWEEPS`, or within `MAX_WORK` over its cells, is not fitted.
+ * Two or more effects are also drawn from a `Work` the caller may share among
+ * every variable it absorbs (a study's models together), so that what each
+ * is allowed does not add up to a minute.
  */
 import type { Column } from './linalg.ts';
 
@@ -33,6 +36,20 @@ export const MAX_SWEEPS = 10_000;
  * converge within it is given up in a second or two, not tens of them.
  */
 const MAX_WORK = 5e7;
+
+/**
+ * What absorbing two or more effects may still take, in cells times sweeps,
+ * shared by all that draw on it. One effect is a pass over the rows and takes
+ * none of it.
+ */
+export interface Work {
+  left: number;
+  /** Whether a variable was given up for want of `left`, not for its own limit. */
+  refused: boolean;
+}
+
+/** A `Work` of `limit` cells times sweeps, none yet refused. */
+export const workOf = (limit: number): Work => ({ left: limit, refused: false });
 
 /** The levels of one fixed effect, as indexes from 0, per kept row. */
 export interface Levels {
@@ -229,7 +246,13 @@ function conjugateGradients(values: Column, cells: Cells, tolerance: number, bud
 }
 
 /** The cells' means of `column`, with the effects absorbed from them; whether that converged. */
-function absorbCells(column: Column, cells: Cells, tolerance: number, maxSweeps: number) {
+function absorbCells(
+  column: Column,
+  cells: Cells,
+  tolerance: number,
+  maxSweeps: number,
+  work: Work | undefined,
+) {
   const means = new Float64Array(cells.weights.length);
   for (let row = 0; row < column.length; row += 1) {
     const cell = cells.of[row] ?? 0;
@@ -239,12 +262,25 @@ function absorbCells(column: Column, cells: Cells, tolerance: number, maxSweeps:
     means[cell] = (means[cell] ?? 0) / (cells.weights[cell] ?? 1);
   }
   const values = Float64Array.from(means);
-  let left = Math.min(maxSweeps, Math.ceil(MAX_WORK / Math.max(1, values.length)));
+  const size = Math.max(1, values.length);
+  const own = Math.min(maxSweeps, Math.ceil(MAX_WORK / size));
+  // No more sweeps than the work left, taken from it as they are made. The sweep that tells
+  // that a variable converged follows the last that was allowed, so what is left stops at 0.
+  const allowed = work ? Math.min(own, Math.floor(work.left / size)) : own;
+  let left = allowed;
+  const done = (converged: boolean) => {
+    if (work) {
+      work.left = Math.max(0, work.left - (allowed - left) * size);
+      if (!converged && allowed < own) work.refused = true;
+    }
+    return { means, values, converged };
+  };
+  if (allowed < 1 && allowed < own) return done(false);
   for (;;) {
     const moved = pass(values, cells);
     left -= 1;
-    if (moved <= tolerance) return { means, values, converged: true };
-    if (left <= 0) return { means, values, converged: false };
+    if (moved <= tolerance) return done(true);
+    if (left <= 0) return done(false);
     // Below a tenth of the tolerance, so the pass after it has room to say it converged.
     left -= conjugateGradients(values, cells, tolerance * 0.1, left);
   }
@@ -252,13 +288,15 @@ function absorbCells(column: Column, cells: Cells, tolerance: number, maxSweeps:
 
 /**
  * `column` with every one of `effects` absorbed, as a new column, and
- * whether it converged within `maxSweeps`. Converged means a whole pass over
- * the effects moves no value by more than `TOLERANCE` of the column's spread.
+ * whether it converged within `maxSweeps` (and `work`, where given, for two
+ * effects or more). Converged means a whole pass over the effects moves no
+ * value by more than `TOLERANCE` of the column's spread.
  */
 export function absorb(
   column: Column,
   effects: readonly Levels[],
   maxSweeps: number = MAX_SWEEPS,
+  work?: Work,
 ): Absorbed {
   const result = centred(column);
   const [only, ...others] = effects;
@@ -269,7 +307,13 @@ export function absorb(
   }
   const spread = result.reduce((largest, value) => Math.max(largest, Math.abs(value)), 0);
   const cells = cellsOf(effects);
-  const { means, values, converged } = absorbCells(result, cells, TOLERANCE * spread, maxSweeps);
+  const { means, values, converged } = absorbCells(
+    result,
+    cells,
+    TOLERANCE * spread,
+    maxSweeps,
+    work,
+  );
   // What the effects span is the same in every row of a cell: its mean less what is left of it.
   for (let row = 0; row < result.length; row += 1) {
     const cell = cells.of[row] ?? 0;

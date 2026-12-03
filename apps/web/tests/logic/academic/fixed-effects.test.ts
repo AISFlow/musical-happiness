@@ -114,3 +114,43 @@ describe('fixed effects that meet sparsely', () => {
     for (const value of plain.column) expect(Math.abs(value)).toBeLessThan(1e-12);
   });
 });
+
+describe('fixed effects that absorb every regressor', () => {
+  const groups = Array.from({ length: 24 }, (_, row) => `g${String(row % 4)}`);
+  /** Constant within each group, so the effects leave nothing of it. */
+  const level = groups.map((group) => Number(group.slice(1)) * 2 + 1);
+  const y = level.map((value, row) => Math.sin(row) + value);
+
+  it('say the model is collinear, not that it has too few observations, where degrees remain', () => {
+    expect(
+      ols({
+        y,
+        regressors: [{ name: 'x', values: level }],
+        fixedEffects: [{ name: 'g', values: groups }],
+        vce: 'classical',
+      }),
+    ).toEqual({ ok: false, problem: 'collinear', n: 24 });
+  });
+
+  it('say the same of a variable that is nothing but zeros, through the origin', () => {
+    expect(
+      ols({
+        y,
+        regressors: [{ name: 'zero', values: y.map(() => 0) }],
+        intercept: false,
+        vce: 'hc1',
+      }),
+    ).toEqual({ ok: false, problem: 'collinear', n: 24 });
+  });
+
+  it('still say too few observations where the effects leave no degree at all', () => {
+    expect(
+      ols({
+        y: [1, 2, 3, 4],
+        regressors: [{ name: 'x', values: [1, 2, 3, 4] }],
+        fixedEffects: [{ name: 'g', values: ['a', 'b', 'c', 'd'] }],
+        vce: 'classical',
+      }),
+    ).toEqual({ ok: false, problem: 'too-few-observations', n: 4 });
+  });
+});

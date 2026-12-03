@@ -13,6 +13,7 @@
   import { Label } from '$lib/ui/label/index.js';
 
   import { labelOf } from './data/codebook.ts';
+  import type { OlsProblem } from './stats/ols.ts';
   import { MAX_MODELS, type StudioState } from './studio.svelte.ts';
   import type { FailedModel } from './table-words.ts';
   import type { ModelSpec } from './table/regression-table.ts';
@@ -35,13 +36,18 @@
       : list.filter((each) => each !== name);
   }
 
+  /** What each reason a model was not fitted says (one with no regressors is left out before it is fitted). */
+  const REASONS: Record<OlsProblem, (number: number) => string> = {
+    'no-regressors': (number) => m.academic_reg_failed({ number }),
+    'too-few-observations': (number) => m.academic_reg_failed({ number }),
+    collinear: (number) => m.academic_reg_collinear({ number }),
+    'not-converged': (number) => m.academic_reg_not_converged({ number }),
+  };
+
   /** Why model `number` could not be fitted, in words; empty when it was. */
   function failure(number: number): string {
     const found = failed.find((each) => each.number === number);
-    if (!found) return '';
-    return found.problem === 'not-converged'
-      ? m.academic_reg_not_converged({ number })
-      : m.academic_reg_failed({ number });
+    return found ? REASONS[found.problem](number) : '';
   }
 
   /** A dependent variable is neither a regressor of its model nor a fixed effect it absorbs. */
