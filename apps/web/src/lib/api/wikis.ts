@@ -192,9 +192,9 @@ export class ServerWikis implements Wikis {
     options: ImportPageOptions = {},
   ): Promise<WikiPageDetail> {
     const form = new FormData();
-    form.set('file', file, file.name);
+    form.set('file', file, file.name.normalize('NFC'));
     if (options.title !== undefined && options.title !== '') {
-      form.set('title', options.title);
+      form.set('title', options.title.normalize('NFC'));
     }
     if (options.parentId !== undefined && options.parentId !== '') {
       form.set('parentId', options.parentId);

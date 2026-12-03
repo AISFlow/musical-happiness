@@ -36,6 +36,10 @@ describe('deriveImportedTitle', () => {
     expect(deriveImportedTitle(undefined, '회의록.hwpx')).toBe('회의록');
     expect(deriveImportedTitle('', 'C:\\docs\\Spec.DOCX')).toBe('Spec');
     expect(deriveImportedTitle('   ', '/tmp/report.hwp')).toBe('report');
+    expect(deriveImportedTitle(undefined, '\u1112\u116C\u110B\u1174\u1105\u1169\u11A8.hwpx')).toBe(
+      '회의록',
+    );
+    expect(deriveImportedTitle('  \u110E\u1169\u110B\u1161\u11AB  ', 'ignored.hwp')).toBe('초안');
   });
 });
 
@@ -210,5 +214,39 @@ describe('ServerWikis.importDocumentPage', () => {
         expect(error.reason).toBe('document_encrypted');
       }
     }
+  });
+
+  it('normalizes macOS NFD filename and title to NFC in multipart FormData', async () => {
+    const fields: Record<string, string | File> = {};
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      if (init.body instanceof FormData) {
+        for (const [key, value] of init.body.entries()) fields[key] = value;
+      }
+      return new Response(
+        JSON.stringify({
+          id: 'p2',
+          wikiId: 'wiki1',
+          parentId: '',
+          title: '초안',
+          icon: '',
+          order: 'V',
+          body: null,
+          createdBy: 'u1',
+          createdAt: 1,
+          updatedAt: 2,
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const backend = serverBackend('/base');
+    const nfdFile = new File(['abc'], '\u1112\u116C\u110B\u1174\u1105\u1169\u11A8.hwpx');
+    await backend.wiki.importDocumentPage('wiki1', nfdFile, {
+      title: '\u110E\u1169\u110B\u1161\u11AB',
+    });
+
+    expect(fields.title).toBe('초안');
+    expect(fields.file).toBeInstanceOf(File);
+    expect((fields.file as File).name).toBe('회의록.hwpx');
   });
 });

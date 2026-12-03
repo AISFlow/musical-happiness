@@ -92,6 +92,7 @@ mod fake_anthropic;
 mod fake_meilisearch;
 mod fake_oidc;
 mod fake_provider;
+mod fake_s3;
 mod fake_search;
 mod fake_smtp;
 mod favorites;

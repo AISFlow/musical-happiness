@@ -8,8 +8,8 @@ use fvoci_model::{
 use fvoci_server::file_text::fixtures::{
     DocPiece, DocProtection, DocTable, HwpTableHeader, build_cfb_v3, build_doc, build_docx,
     build_encrypted_docx_cfb, build_encrypted_hwpx, build_hwp, build_hwp_with_doc_info,
-    build_hwpx_with_parts, build_simple_docx, build_zip, hwp_para_header, hwp_para_shape,
-    hwp_para_text_at, hwp_record, hwp_table_records,
+    build_hwpx_with_parts, build_simple_docx, build_simple_hwpx, build_zip, hwp_para_header,
+    hwp_para_shape, hwp_para_text_at, hwp_record, hwp_table_records,
 };
 use reqwest::multipart::{Form, Part};
 use reqwest::{Method, StatusCode};
@@ -605,4 +605,39 @@ async fn rejects_comment_bombs_row_floods_and_trailing_xml_with_422() {
         .await
         .ok_json();
     assert!(tree.is_empty(), "rejected imports must create zero pages");
+}
+
+#[tokio::test]
+async fn imports_macos_nfd_filename_and_body_as_nfc() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let wiki = create_wiki(&ts.client, ContainerVisibility::Private, "NFC Wiki").await;
+    let nfd_title = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}";
+    let nfd_body = "\u{110E}\u{1169}\u{110B}\u{1161}\u{11AB} 본문입니다.";
+    let payload = build_simple_hwpx(&[nfd_body]);
+
+    let imported: Page = import_doc(
+        &ts.client,
+        &wiki.id,
+        &format!("{nfd_title}.hwpx"),
+        payload,
+        None,
+        None,
+    )
+    .await
+    .created_json();
+
+    assert_eq!(imported.title, "회의록", "derived wiki page title is NFC");
+    let text = imported
+        .body
+        .as_ref()
+        .map_or_default(fvoci_model::Body::text);
+    assert!(
+        text.contains("초안 본문입니다."),
+        "imported body text is normalized to NFC: {text:?}"
+    );
+    assert!(
+        !text.chars().any(|c| ('\u{1100}'..='\u{11FF}').contains(&c)),
+        "no Hangul Jamo remain in imported body: {text:?}"
+    );
+    ts.teardown().await;
 }

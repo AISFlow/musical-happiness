@@ -14,6 +14,7 @@ use fvoci_model::{
 };
 use fvoci_store::MovedCards;
 use serde_json::{Value, json};
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::blocks::{ChangeAction, log_notification};
 use super::board_parts::{
@@ -443,10 +444,17 @@ impl App {
     ) -> Result<Block, AppError> {
         let container = on.require(ContainerPermission::ManageCards, ATTACH_DENIED)?;
         let (board_id, user_id) = (on.container_id(), on.user_id());
+        let normalized = NewCardAttachment {
+            file_id: request.file_id.clone(),
+            title: request
+                .title
+                .as_deref()
+                .map(|title| title.nfc().collect::<String>()),
+        };
         let attachment = {
             let _structure = self.collab().changing_structure(self, board_id).await;
             self.store_telling(notification)
-                .create_card_attachment(board_id, card_id, request, user_id)
+                .create_card_attachment(board_id, card_id, &normalized, user_id)
                 .await?
         };
         log_notification(notification, ChangeAction::Add, &attachment.id);

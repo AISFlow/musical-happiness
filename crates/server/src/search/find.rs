@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use fvoci_model::{PublicContainers, SearchHit, SearchKind, SnippetPart};
 use fvoci_store::SearchDocument;
 use tokio::time::Instant;
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::backend::ClientError;
 use super::database::MAX_BOUND_CONTAINERS;
@@ -62,7 +63,7 @@ impl Asked {
     /// Returns which of the two is out of bounds: more than [`MAX_TEXT_CHARS`]
     /// characters, or a limit that is not from 1 to [`MAX_LIMIT`].
     pub fn new(text: &str, kind: Option<SearchKind>, limit: usize) -> Result<Self, AskedError> {
-        let text = text.trim();
+        let text: String = text.trim().nfc().collect();
         if text.chars().count() > MAX_TEXT_CHARS {
             return Err(AskedError::TextTooLong);
         }
@@ -70,7 +71,7 @@ impl Asked {
             return Err(AskedError::LimitOutOfRange);
         }
         Ok(Self {
-            text: text.to_owned(),
+            text,
             kind,
             limit,
             within: None,

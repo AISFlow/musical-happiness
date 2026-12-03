@@ -8,7 +8,7 @@
 
 use axum::body::Bytes;
 use axum::extract::Path;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Method};
 use fvoci_model::{FileVersion, FileVersionBase, FileVersionDiff, NewFileVersion, Problem};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -21,7 +21,7 @@ use super::contract::params::{
     MemberWorkspaceId,
 };
 use super::contract::tag;
-use super::files::{require_file_reader, serve_stored};
+use super::files::{FileRequest, require_file_reader, serve_stored};
 use super::workspace::InContainer;
 use super::{ApiResult, created, json_response, require_container_permission};
 use super::{Delegated, Read};
@@ -84,6 +84,7 @@ async fn handle_get_file_versions(
 async fn handle_get_file_version(
     Delegated(InContainer(ws), ..): Delegated<Read, InContainer>,
     Path((_, container_id, file_id, version)): Path<(String, String, String, String)>,
+    method: Method,
     headers: HeaderMap,
 ) -> ApiResult {
     require_file_reader(&ws.app, &ws.caller.user_id, &container_id).await?;
@@ -94,7 +95,19 @@ async fn handle_get_file_version(
         .app
         .kept_file_version(&container_id, &file_id, version_number(&version)?)
         .await?;
-    serve_stored(&ws.app, &record, &kept.path, kept.created_at, &headers).await
+    let asked = FileRequest {
+        method: &method,
+        headers: &headers,
+    };
+    serve_stored(
+        &ws.app,
+        &record,
+        &kept.path,
+        kept.size,
+        kept.created_at,
+        asked,
+    )
+    .await
 }
 
 /// Line-by-line plain-text diff between two kept versions of a file
