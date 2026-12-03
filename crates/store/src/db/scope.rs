@@ -114,12 +114,22 @@ impl<'c> Scope<'c> {
         }
     }
 
+    pub(crate) fn tracking_revisions(self, revisions: &'c crate::revisions::Writing<'c>) -> Self {
+        Self {
+            revisions: Some(revisions),
+            ..self
+        }
+    }
+
     /// Notes that a statement that may write starts.
     pub(super) fn starts_writing(&mut self, sql: &Sql) {
         if let Some(visibility) = self.visibility
             && !sql.changes_no_access
         {
             visibility.statement(&sql.text);
+        }
+        if let Some(revisions) = self.revisions {
+            revisions.statement(&sql.text, sql.declared);
         }
         self.wrote = true;
         if let Some(writes) = self.writes {
@@ -274,6 +284,7 @@ impl<'c> Scope<'c> {
             invalid_id: None,
             invalid_time: None,
             changes_no_access: false,
+            declared: crate::revisions::Declared::default(),
             may_lock: false,
         }
     }
@@ -288,6 +299,7 @@ impl<'c> Scope<'c> {
             invalid_id: None,
             invalid_time: None,
             changes_no_access: false,
+            declared: crate::revisions::Declared::default(),
             may_lock: true,
         }
     }
