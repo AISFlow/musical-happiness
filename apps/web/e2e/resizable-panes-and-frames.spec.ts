@@ -46,7 +46,7 @@ test('desktop sidebar keeps FVOCI brand on top with 2+ workspaces, opens footer 
   await openApp(page);
 
   const brand = sidebar(page).getByTestId('sidebar-brand');
-  const search = sidebar(page).getByTestId('sidebar-search');
+  const search = sidebar(page).getByTestId('sidebar-open-search');
   const switcher = sidebar(page).getByTestId('workspace-switcher');
   const settings = sidebar(page).getByTestId('open-settings');
 

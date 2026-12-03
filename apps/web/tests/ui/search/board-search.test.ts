@@ -1,7 +1,7 @@
-/** The sidebar's search asked of the backend: after a pause, the latest only. */
+/** The search's boards asked of the backend: after a pause, the latest only. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { BoardSearch } from '$lib/features/shell/board-search.svelte.ts';
+import { BoardSearch } from '$lib/features/search/board-search.svelte.ts';
 import { createBoard } from '$lib/logic/wire.ts';
 
 afterEach(() => {
@@ -10,7 +10,7 @@ afterEach(() => {
 
 const board = (title: string) => ({ ...createBoard(), title });
 
-describe('the search of the sidebar', () => {
+describe('the boards the search asks the backend for', () => {
   it('asks once the typing stops, and keeps only the answer to the latest query', async () => {
     vi.useFakeTimers();
     const answers: ((boards: ReturnType<typeof board>[]) => void)[] = [];

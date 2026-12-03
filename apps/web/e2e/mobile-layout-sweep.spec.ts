@@ -464,10 +464,9 @@ async function sweepCrowdedDrawer(page: Page, height: number): Promise<void> {
       name: testId,
       locator: list.getByTestId(testId),
     })),
-    ...['add-board', 'workspace-switcher', 'open-settings'].map((testId) => ({
-      name: testId,
-      locator: sidebar(page).getByTestId(testId),
-    })),
+    ...['sidebar-open-search', 'add-board', 'workspace-switcher', 'open-settings'].map(
+      (testId) => ({ name: testId, locator: sidebar(page).getByTestId(testId) }),
+    ),
   ];
   await assertScreenFits(page, `Drawer 390x${height}`, controls);
   const listBox = await list.boundingBox();
@@ -475,7 +474,9 @@ async function sweepCrowdedDrawer(page: Page, height: number): Promise<void> {
     await locator.scrollIntoViewIfNeeded();
     const box = await locator.boundingBox();
     expect(box?.height ?? 0, `${name} height`).toBeGreaterThanOrEqual(44);
-    if (name === 'add-board' || name === 'workspace-switcher' || name === 'open-settings') {
+    if (
+      ['sidebar-open-search', 'add-board', 'workspace-switcher', 'open-settings'].includes(name)
+    ) {
       expect(await list.locator(`[data-testid="${name}"]`).count(), `${name} pinned`).toBe(0);
     } else if (box && listBox) {
       // Reached by scrolling the list, inside it.

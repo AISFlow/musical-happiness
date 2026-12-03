@@ -11,6 +11,10 @@
  * may; told again, it says so with the way to try again, as for a search
  * server that does not answer (503). A session that ended (401) is passed on
  * (`onRefused`) as well as said.
+ *
+ * Where bodies are not searched (`searches`: a backend that does not, or has
+ * not said yet) nothing is asked: what is typed finds no hits, and the places
+ * the search offers for it are all there is.
  */
 import {
   isBackendError,
@@ -47,8 +51,12 @@ export type SearchStatus =
 export interface SearchSessionOptions {
   /** Asks the backend. */
   find: (ask: SearchAsk) => Promise<SearchHit[]>;
+  /** Whether bodies are searched, as it is now; they are when not said. */
+  searches?: () => boolean;
   /** A refusal that is not the search's alone (a session that ended), for the page to tell. */
   onRefused?: (error: unknown) => void;
+  /** What was typed, as it is typed: for what else is found for it. */
+  onType?: (query: string) => void;
 }
 
 export class SearchSession {
@@ -71,9 +79,15 @@ export class SearchSession {
     this.#options = options;
   }
 
+  /** Whether bodies are searched, and so there are kinds to choose. */
+  get searches(): boolean {
+    return this.#options.searches?.() ?? true;
+  }
+
   /** What was typed: searched for once typing stops. */
   type(query: string): void {
     this.query = query;
+    this.#options.onType?.(query);
     this.#schedule(TYPING_PAUSE, true);
   }
 
@@ -122,8 +136,8 @@ export class SearchSession {
     clearTimeout(this.#timer);
     const turn = (this.#turn += 1);
     if (again) this.#settle(undefined);
-    if (this.query.trim() === '') {
-      this.status = 'empty';
+    if (this.query.trim() === '' || !this.searches) {
+      this.status = this.query.trim() === '' ? 'empty' : 'none';
       this.hits = [];
       return;
     }

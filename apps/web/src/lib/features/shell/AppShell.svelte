@@ -1,6 +1,8 @@
 <!--
   The frame of the workspace: the sidebar (`SidebarStrip` / `Sidebar`), the top
   bar (`TopBar`), and the pane (`children`), with dialogs in `ShellDialogs.svelte`.
+  What the drawer opens over the page (the settings, the search) opens once
+  the drawer has closed and given its entry of the history back.
 -->
 <script module lang="ts">
   import type { Workspace } from '$lib/state/index.ts';
@@ -18,7 +20,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
-  import type { Container } from '$lib/logic/wire.ts';
+  import type { Container, ContainerKind } from '$lib/logic/wire.ts';
   import { closeOnBack, overlayOpen } from '$lib/layout/back.svelte.ts';
   import { focusRevealed, Opener } from '$lib/focus.ts';
   import { sidebarShape } from '$lib/layout/presentation.ts';
@@ -27,11 +29,8 @@
   import { paneCovered, shellCovered } from '$lib/layout/over-pane.svelte.ts';
   import { page, pane } from '$lib/layout/room.svelte.ts';
   import {
-    createCourse,
     createFromTemplate,
-    createWiki,
     isGuest,
-    newDiary,
     whileHere,
     type ContainerDraft,
     type Favorite,
@@ -41,8 +40,10 @@
 
   import { devReadout } from './dev.svelte.ts';
   import { shellLayout } from './layout.ts';
+  import { makeNew } from './new-container.ts';
   import ShellDialogs from './ShellDialogs.svelte';
   import { providePeopleOpener } from './people-opener.svelte.ts';
+  import { provideSearchOpener } from './search-opener.svelte.ts';
   import { togglesShortcuts } from './shortcuts-keys.ts';
   import { SidebarState } from './sidebar-state.svelte.ts';
   import Sidebar from './Sidebar.svelte';
@@ -84,6 +85,8 @@
     onCreateOrganization?: (name: string) => Promise<void>;
     readRecords?: (workspaceId: string) => Promise<AuditRecord[]>;
     search?: Snippet<[Workspace]>;
+    /** Fetches ahead the page of a kind of container, of Today or of the graph. */
+    onWarm?: ((page: ContainerKind | 'today' | 'graph') => void) | undefined;
     children: Snippet<[PaneTools]>;
   }
 
@@ -119,6 +122,7 @@
     onCreateOrganization,
     readRecords,
     search,
+    onWarm,
     children,
   }: Props = $props();
 
@@ -128,6 +132,7 @@
 
   const sidebar = new SidebarState();
   providePeopleOpener();
+  const searching = provideSearchOpener();
   const stage = $derived(page.stage);
   const layout = $derived(shellLayout(sidebarShape(stage), sidebar.collapsed));
   const drawerOut = $derived(layout.drawer && sidebar.drawerOpen);
@@ -212,19 +217,32 @@
   const todayHubEntry = $derived(drawerEntry(todayHub));
   const graphEntry = $derived(drawerEntry(graph));
 
-  function openSettings(): void {
+  /** Closes the drawer, then (once its entry of the history is gone) does `then`; at once without one. */
+  function afterDrawerClosed(then: () => void): void {
     if (!drawerOut) {
-      settingsOpen = true;
+      then();
       return;
     }
-    const open = (): void => {
-      window.removeEventListener('popstate', open);
+    const done = (): void => {
+      window.removeEventListener('popstate', done);
       clearTimeout(fallback);
-      settingsOpen = true;
+      then();
     };
-    const fallback = setTimeout(open, 2000);
-    window.addEventListener('popstate', open);
+    const fallback = setTimeout(done, 2000);
+    window.addEventListener('popstate', done);
     sidebar.drawerOpen = false;
+  }
+
+  function openSettings(): void {
+    afterDrawerClosed(() => {
+      settingsOpen = true;
+    });
+  }
+
+  /** From a drawer the focus goes back to what opened the drawer: the button is gone with it. */
+  function openSearch(from: HTMLElement): void {
+    if (drawerOut) afterDrawerClosed(() => void searching.open());
+    else searching.open(from);
   }
 
   let picking = $state(false);
@@ -233,31 +251,8 @@
   };
   /** Makes a new board, wiki, course or diary as the window of new things asked, and opens it. */
   async function addNew(kind: NewKind, draft: ContainerDraft): Promise<void> {
-    const made = await whileHere(workspace, () => makeNew(kind, draft));
+    const made = await whileHere(workspace, () => makeNew(workspace, kind, draft));
     if (made) openContainer(made);
-  }
-  function makeNew(kind: NewKind, draft: ContainerDraft): Promise<Container | undefined> {
-    switch (kind) {
-      case 'board':
-        return workspace.createBoard(
-          { ...draft, scaffold: true },
-          m['View.NewBoardTitle'](),
-          m.shell_new_board_status(),
-        );
-      case 'wiki':
-        return createWiki(workspace, draft);
-      case 'course':
-        return createCourse(workspace, { ...draft, minimumRole: 'commenter' });
-      case 'diary':
-        return newDiary(workspace, draft.title);
-      case 'trip': {
-        // The space is the one shown now, not when the chunk has come.
-        const into = workspace.info;
-        return import('$lib/state/trip-create.ts').then(({ newTrip }) =>
-          newTrip(workspace, draft, into),
-        );
-      }
-    }
   }
   async function addFromTemplate(template: Container, draft: ContainerDraft): Promise<void> {
     const made = await whileHere(workspace, () =>
@@ -398,6 +393,11 @@
       onOpenOperatorAdmin={closeDrawerThen(onOpenOperatorAdmin)}
       {onSwitchWorkspace}
       {onCreateOrganization}
+      onOpenSearch={searching.attached ? openSearch : undefined}
+      onWarmSearch={() => {
+        searching.warm();
+      }}
+      {onWarm}
     />
   </div>
 

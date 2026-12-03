@@ -63,7 +63,7 @@ export async function showSidebar(page: Page): Promise<void> {
     await page.getByTestId(stage === 'compact' ? 'open-sidebar' : 'expand-sidebar').click();
   }
   await expect(shell(page)).not.toHaveAttribute('data-sidebar', 'closed');
-  await expect(sidebar(page).getByTestId('sidebar-search')).toBeVisible();
+  await expect(sidebar(page).getByTestId('close-sidebar')).toBeVisible();
   // A drawer slides in: what is in it is where it will be once it has arrived.
   await expect.poll(async () => (await sidebar(page).boundingBox())?.x).toBe(0);
 }

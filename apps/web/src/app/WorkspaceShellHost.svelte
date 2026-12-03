@@ -39,6 +39,7 @@
   import LazyView from './LazyView.svelte';
   import { browserLocale, followAccountLanguage, locales, shownLanguage } from './locale.ts';
   import { favoritePlaces } from './places.ts';
+  import { warmPage } from './preload.ts';
   import Problems from './Problems.svelte';
   import { placeRoute, shownContainerId, type Router } from './router.svelte.ts';
   import TopBarTools from './TopBarTools.svelte';
@@ -284,6 +285,7 @@
   accountSettings={privacy ? accountSettings : undefined}
   bind:settingsOpen
   bind:shortcutsOpen
+  onWarm={warmPage}
 >
   {#snippet search(shown: Workspace)}
     <TopBarTools

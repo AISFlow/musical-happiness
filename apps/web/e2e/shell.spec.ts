@@ -493,7 +493,7 @@ test.describe('the edges the device keeps', () => {
     expect(drawer?.y).toBe(0);
     expect(drawer?.height).toBe(700);
     expect(drawer?.width).toBe(288 + 30);
-    const search = await sidebar(page).getByTestId('sidebar-search').boundingBox();
+    const search = await sidebar(page).getByTestId('sidebar-open-search').boundingBox();
     expect(search?.x).toBeGreaterThanOrEqual(30);
     const close = await sidebar(page).getByTestId('close-sidebar').boundingBox();
     expect(close?.y).toBeGreaterThanOrEqual(24);
@@ -518,12 +518,9 @@ test.describe('pictures', () => {
     // The page as it loads: the sidebar in the shape of the stage.
     frame: async () => undefined,
     // The whole list of boards: the drawer, or on an expanded page (where the
-    // list is on the page anyway) the fixed sidebar with its search in use.
+    // list is on the page anyway) the fixed sidebar.
     sidebar: async (page) => {
       await showSidebar(page);
-      if ((await stageOf(page)) === 'expanded') {
-        await sidebar(page).getByTestId('sidebar-search').fill('plan');
-      }
     },
     // The menu of a board: a sheet on a compact page, a dropdown elsewhere.
     menu: async (page) => {
