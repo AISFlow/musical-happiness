@@ -557,7 +557,8 @@ async fn no_provider_is_asked_of_an_account_in_no_organization() {
 
     // The member's password session: the organization is closed to it and says why.
     let member = ts.client2.me().await;
-    let (status, by_password) = login(&ts, &member.email, PASSWORD).await;
+    // At the fixture's address: a user as `me` reads it carries none.
+    let (status, by_password) = login(&ts, "user2@sample.com", PASSWORD).await;
     assert!(status.is_success(), "the password signs in: {status}");
     let (listed, own) = workspaces_and_own(&by_password).await;
     assert!(listed.iter().all(|workspace| workspace.sso_required));
