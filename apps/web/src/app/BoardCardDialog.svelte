@@ -8,6 +8,8 @@
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
 
+  import AcademicStudioHost from '$lib/features/academic/AcademicStudioHost.svelte';
+  import { AcademicStudioOpener } from '$lib/features/academic/opener.svelte.ts';
   import AiAssist from '$lib/features/ai/AiAssist.svelte';
   import CardDialog from '$lib/features/card/CardDialog.svelte';
   import type { BoardView } from '$lib/logic/wire.ts';
@@ -32,6 +34,9 @@
   /** The editor of the open card's body, once its room's editor is made: not reactive on purpose. */
   let bodyEditor: { cardId: string; editor: TiptapEditor } | undefined;
 
+  /** Where the card body's `/` opens the academic studio. */
+  const academicStudio = new AcademicStudioOpener();
+
   async function insertInto(cardId: string, markdown: string): Promise<boolean> {
     const held = bodyEditor;
     if (held?.cardId !== cardId) return false;
@@ -53,6 +58,7 @@
   onBodyEditor={(id: string, editor: TiptapEditor) => {
     bodyEditor = { cardId: id, editor };
   }}
+  academic={academicStudio.show}
 >
   {#snippet headerActions(card: CardStore)}
     {#if !isSharedRoute(router.route) && workspace.backend.time && workspace.me?.id && !board.board?.isTemplate && card.summary && !card.summary.fields.isTemplate && !card.missing}
@@ -79,3 +85,5 @@
     {/if}
   {/snippet}
 </CardDialog>
+
+<AcademicStudioHost opener={academicStudio} />

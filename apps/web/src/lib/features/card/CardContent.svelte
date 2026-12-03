@@ -62,6 +62,8 @@
     headerActions?: Snippet<[CardStore]> | undefined;
     /** The editor of the body was made (for each document). */
     onBodyEditor?: ((cardId: string, editor: TiptapEditor) => void) | undefined;
+    /** Opens the academic studio for the body's editor. */
+    academic?: ((editor: TiptapEditor) => void) | undefined;
   }
 
   let {
@@ -74,6 +76,7 @@
     onOpenCard,
     headerActions,
     onBodyEditor,
+    academic,
   }: Props = $props();
 
   const references = $derived(bodyReferences(board, card.cardId));
@@ -229,6 +232,7 @@
           {card}
           {references}
           {boardViews}
+          {academic}
           keep={() => keepVersion(cardVersions(board, card))}
           onEditor={(editor: TiptapEditor) => onBodyEditor?.(card.cardId, editor)}
         />

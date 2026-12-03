@@ -97,6 +97,11 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/operator.ts',
   'src/lib/state/memory/organizations.ts',
   'src/lib/state/memory/operator.ts',
+  'src/lib/features/academic/AcademicStudio.svelte',
+  'src/lib/features/academic/stats/ols.ts',
+  'src/lib/features/academic/export/docx.ts',
+  'src/lib/features/academic/export/hwpx.ts',
+  'src/lib/features/academic/cite/format.ts',
 ] as const;
 
 /** Strips `static/` and `-[hash].js` from an emitted chunk path (`static/App-0123456789abcdef.js` -> `App`). */

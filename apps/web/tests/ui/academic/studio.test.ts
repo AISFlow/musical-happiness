@@ -1,0 +1,191 @@
+/**
+ * The academic studio in a simulated page: the slash menu offers it where
+ * the page does and outside tables only; what it puts into a body is a
+ * document the app stores (a table in place of the empty line, a citation
+ * at the caret); its Word file draws as a table in docx-preview; and the
+ * dialog builds a table from the example data and a citation from pasted
+ * BibTeX.
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { Editor } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
+import { parseAsync, renderDocument } from 'docx-preview';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { slashEntries } from '$lib/editor/block-menu.ts';
+import { bodyExtensions } from '$lib/editor/extensions.ts';
+import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
+import AcademicStudio from '$lib/features/academic/AcademicStudio.svelte';
+import { tablesDocx } from '$lib/features/academic/export/docx.ts';
+import { tableMarkdown } from '$lib/features/academic/export/markdown.ts';
+import { insertMarkdown, insertText } from '$lib/features/academic/insert.ts';
+import { MAX_CORRELATED, StudioState } from '$lib/features/academic/studio.svelte.ts';
+import { cell, type AcademicTable } from '$lib/features/academic/table/model.ts';
+
+import { doc, paragraph, text } from '../../support/body-docs.ts';
+
+let editors: Editor[] = [];
+
+/** An editor of `content` with the caret at `position`. */
+function create(content: DocNode, position: number): Editor {
+  const element = document.createElement('div');
+  document.body.append(element);
+  const editor = new Editor({ element, injectCSS: false, extensions: bodyExtensions(), content });
+  editors.push(editor);
+  editor.view.dispatch(
+    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, position)),
+  );
+  return editor;
+}
+
+const stored = (editor: Editor): DocNode => toStoredDoc(editor.getJSON() as DocNode);
+
+const TABLE: AcademicTable = {
+  caption: 'Table 1. Descriptive statistics',
+  head: [[cell('Variable'), cell('N'), cell('Mean')]],
+  body: [
+    [cell('roa'), cell('48'), cell('0.051', '***')],
+    [cell('size'), cell('48'), cell('10.212')],
+  ],
+  align: ['left', 'center', 'center'],
+  notes: ['Notes go here.'],
+};
+
+afterEach(() => {
+  cleanup();
+  for (const editor of editors) editor.destroy();
+  editors = [];
+  document.body.replaceChildren();
+});
+
+describe('the slash menu', () => {
+  it('offers the studio where the page does, outside tables, and opens it for the editor', () => {
+    const editor = create(doc(paragraph(text('a'))), 2);
+    const open = vi.fn();
+    expect(slashEntries(editor, false).map((entry) => entry.value)).not.toContain('academic');
+    const entries = slashEntries(editor, false, undefined, open);
+    const entry = entries.find((each) => each.value === 'academic');
+    expect(entries.at(-2)?.value).toBe('academic');
+    expect(entry?.run(editor)).toBe(true);
+    expect(open).toHaveBeenCalledWith(editor);
+    editor.commands.insertTable({ rows: 2, cols: 2 });
+    expect(slashEntries(editor, false, undefined, open).map((each) => each.value)).not.toContain(
+      'academic',
+    );
+  });
+});
+
+describe('what the studio puts into a body', () => {
+  it('puts a table and its notes in place of the empty line, as one step to undo', () => {
+    const editor = create(doc(paragraph(text('Before')), paragraph(), paragraph(text('After'))), 9);
+    expect(insertMarkdown(editor, tableMarkdown(TABLE))).toBe(true);
+    const body = stored(editor);
+    expect(validateDoc(body)).toEqual([]);
+    expect(body.content?.map((node) => node.type)).toEqual([
+      'paragraph',
+      'paragraph',
+      'table',
+      'paragraph',
+      'paragraph',
+    ]);
+    expect(JSON.stringify(body)).toContain('0.051***');
+    editor.commands.undo();
+    expect(stored(editor).content).toHaveLength(3);
+  });
+
+  it('puts a citation at the caret, and nothing into a body that cannot be written in', () => {
+    const editor = create(doc(paragraph(text('As shown .'))), 10);
+    expect(insertText(editor, '(Kim & Lee, 2025)')).toBe(true);
+    expect(editor.getText()).toBe('As shown (Kim & Lee, 2025).');
+    editor.setEditable(false);
+    expect(insertText(editor, 'x')).toBe(false);
+    expect(insertMarkdown(undefined, '# x')).toBe(false);
+  });
+});
+
+describe('the Word file', () => {
+  it('draws in docx-preview as one table with its rows, cells and raised stars', async () => {
+    const bytes = tablesDocx([TABLE]);
+    const nodes = await renderDocument(await parseAsync(bytes.buffer, {}), {});
+    const page = document.createElement('div');
+    page.append(...nodes);
+    const tables = page.querySelectorAll('table');
+    expect(tables).toHaveLength(1);
+    expect(tables[0]?.querySelectorAll('tr')).toHaveLength(3);
+    expect(tables[0]?.textContent).toContain('0.051***');
+    expect(tables[0]?.querySelector('sup')?.textContent).toBe('***');
+    expect(page.textContent).toContain('Table 1. Descriptive statistics');
+  });
+});
+
+describe('the studio', () => {
+  it('builds a descriptive table and a regression table from the example data', async () => {
+    render(AcademicStudio, { props: { open: true, editor: undefined } });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Use example data' }));
+    expect(screen.getByTestId('academic-data-summary').textContent).toContain(
+      '48 rows, 8 columns (6 numeric)',
+    );
+    await fireEvent.click(screen.getByRole('tab', { name: 'Table' }));
+    const preview = await screen.findByTestId('academic-preview');
+    expect(preview.querySelector('figcaption')?.textContent).toBe(
+      'Table 1. Descriptive statistics',
+    );
+    // The numeric columns but the year, which is no variable to describe: roa, size, lev, growth, loss.
+    expect(preview.querySelectorAll('tbody tr')).toHaveLength(5);
+    await fireEvent.change(screen.getByTestId('academic-kind'), {
+      target: { value: 'regression' },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('academic-preview').querySelector('figcaption')?.textContent).toBe(
+        'Table 3. Regression results',
+      );
+    });
+    const rows = [...screen.getByTestId('academic-preview').querySelectorAll('tbody tr')].map(
+      (row) => row.querySelector('td')?.textContent.trim(),
+    );
+    expect(rows.slice(-4)).toEqual(['N', 'R²', 'Adj. R²', 'F-stat']);
+    expect(screen.getByRole('button', { name: 'Insert into body' })).toBeDisabled();
+  });
+
+  it('cites pasted BibTeX in APA and in KCI', async () => {
+    render(AcademicStudio, { props: { open: true, editor: undefined } });
+    await fireEvent.click(await screen.findByRole('tab', { name: 'Citations' }));
+    await fireEvent.input(screen.getByTestId('academic-cite-paste'), {
+      target: {
+        value:
+          '@article{kl, author={김철수 and 이영희}, title={경영자 과신}, journal={회계학연구}, year={2025}}\n' +
+          '@article{k, author={Kim, Chulsoo and Lee, Younghee}, title={Overconfidence}, journal={JAR}, year={2025}}',
+      },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add references' }));
+    const [korean, english] = await screen.findAllByRole('checkbox');
+    if (!korean || !english) throw new Error('no references to choose');
+    await fireEvent.click(english);
+    expect(screen.getByTestId('academic-citation').textContent.trim()).toBe('(Kim & Lee, 2025)');
+    await fireEvent.change(screen.getByTestId('academic-cite-style'), { target: { value: 'kci' } });
+    await fireEvent.click(korean);
+    await waitFor(() => {
+      expect(screen.getByTestId('academic-citation').textContent.trim()).toBe(
+        'Kim and Lee(2025), 김철수·이영희(2025)',
+      );
+    });
+    expect(screen.getByTestId('academic-bibliography').textContent).toContain(
+      '김철수, 이영희(2025), "경영자 과신," 회계학연구.',
+    );
+  });
+});
+
+describe('the state of the studio', () => {
+  it('holds a correlation matrix to its most variables, however many were chosen before', () => {
+    const studio = new StudioState();
+    const names = Array.from({ length: 20 }, (_, index) => `v${index + 1}`);
+    const rows = [0, 1, 2, 3, 4].map((row) => names.map((_, at) => String(row * at)).join(','));
+    expect(studio.load([names.join(','), ...rows].join('\n'), 'wide.csv')).toBe(true);
+    for (const name of names) studio.toggleVariable(name, true);
+    expect(studio.variables).toHaveLength(20);
+    studio.setKind('correlation');
+    expect(studio.variables).toEqual(names.slice(0, MAX_CORRELATED));
+    studio.toggleVariable('v20', true);
+    expect(studio.variables).toHaveLength(MAX_CORRELATED);
+  });
+});

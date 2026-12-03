@@ -1,0 +1,128 @@
+/**
+ * Correlations (상관관계 행렬): Pearson's r of the values and Spearman's ρ
+ * of their ranks, each over the rows where both variables are present
+ * (pairwise deletion, as Stata's `pwcorr` and R's `use = "pairwise"`), with
+ * the two-tailed p-value of t = r √((n − 2) / (1 − r²)) on n − 2 degrees of
+ * freedom. A constant variable correlates with nothing: its r is NaN.
+ *
+ * A matrix sorts each column once and ranks each pair in linear time, and
+ * reckons each pair once, so a matrix of 15 variables over 100,000 rows
+ * takes a fraction of a second.
+ */
+import { twoTailedT } from './distributions.ts';
+import { ascendingRows, isPresent, mean, ranksAt, type Cell } from './numeric.ts';
+
+export interface Correlation {
+  /** The coefficient, −1 to 1; NaN where it is undefined. */
+  r: number;
+  /** The rows both variables have. */
+  n: number;
+  /** The two-tailed p-value; NaN where there is no test. */
+  p: number;
+}
+
+export type CorrelationMethod = 'pearson' | 'spearman';
+
+/**
+ * A column as its pairs read it: its cells and, for ranks, its present rows
+ * in ascending order of value, and its ranks among all of them once a pair
+ * that misses none of them has asked.
+ */
+interface Prepared {
+  values: readonly Cell[];
+  ascending: readonly number[];
+  ranks?: Float64Array;
+}
+
+const prepare = (values: readonly Cell[], method: CorrelationMethod): Prepared => ({
+  values,
+  ascending: method === 'spearman' ? ascendingRows(values) : [],
+});
+
+/** Pearson's r of two lists of the same length, centred first; NaN when either is constant. */
+function pearsonOf(xs: readonly number[], ys: readonly number[]): number {
+  const mx = mean(xs);
+  const my = mean(ys);
+  let sxy = 0;
+  let sxx = 0;
+  let syy = 0;
+  for (let at = 0; at < xs.length; at += 1) {
+    const dx = (xs[at] ?? 0) - mx;
+    const dy = (ys[at] ?? 0) - my;
+    sxy += dx * dy;
+    sxx += dx * dx;
+    syy += dy * dy;
+  }
+  if (sxx === 0 || syy === 0) return Number.NaN;
+  // Rounding can carry a perfect correlation a hair past ±1.
+  return Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));
+}
+
+/** The p-value of r over n pairs. */
+export function correlationP(r: number, n: number): number {
+  if (Number.isNaN(r) || n < 3) return Number.NaN;
+  if (Math.abs(r) === 1) return 0;
+  return twoTailedT(r * Math.sqrt((n - 2) / (1 - r * r)), n - 2);
+}
+
+/** The correlation of two prepared columns over the rows where both are present. */
+function correlatePrepared(x: Prepared, y: Prepared, method: CorrelationMethod): Correlation {
+  const size = Math.min(x.values.length, y.values.length);
+  const both = new Uint8Array(size);
+  const rows: number[] = [];
+  for (let row = 0; row < size; row += 1) {
+    if (isPresent(x.values[row]) && isPresent(y.values[row])) {
+      both[row] = 1;
+      rows.push(row);
+    }
+  }
+  const n = rows.length;
+  if (n < 2) return { r: Number.NaN, n, p: Number.NaN };
+  const read = (column: Prepared): number[] => {
+    if (method === 'pearson') return rows.map((row) => column.values[row] ?? 0);
+    // The ranks among the rows of the pair: the column's own when the pair has all its rows.
+    const ranks =
+      n === column.ascending.length
+        ? (column.ranks ??= ranksAt(column.values, column.ascending, column.values.length))
+        : ranksAt(
+            column.values,
+            column.ascending.filter((row) => both[row] === 1),
+            size,
+          );
+    return rows.map((row) => ranks[row] ?? 0);
+  };
+  const r = pearsonOf(read(x), read(y));
+  return { r, n, p: correlationP(r, n) };
+}
+
+/** The correlation of two columns by `method`. */
+export function correlate(
+  x: readonly Cell[],
+  y: readonly Cell[],
+  method: CorrelationMethod = 'pearson',
+): Correlation {
+  return correlatePrepared(prepare(x, method), prepare(y, method), method);
+}
+
+/**
+ * The square matrix of correlations of `columns`, each cell by `method`; the
+ * diagonal is 1 where the column varies. Each pair is reckoned once.
+ */
+export function correlationMatrix(
+  columns: readonly (readonly Cell[])[],
+  method: CorrelationMethod,
+): Correlation[][] {
+  const prepared = columns.map((values) => prepare(values, method));
+  const matrix: Correlation[][] = prepared.map(() => []);
+  prepared.forEach((x, i) => {
+    for (let j = 0; j <= i; j += 1) {
+      const y = prepared[j];
+      if (!y) continue;
+      const found = correlatePrepared(x, y, method);
+      const cell = i === j && !Number.isNaN(found.r) ? { r: 1, n: found.n, p: 0 } : found;
+      (matrix[i] ?? [])[j] = cell;
+      (matrix[j] ?? [])[i] = cell;
+    }
+  });
+  return matrix;
+}
