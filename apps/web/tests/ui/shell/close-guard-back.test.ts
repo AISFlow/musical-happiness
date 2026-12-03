@@ -79,7 +79,10 @@ describe('the settings with a name not saved', () => {
     });
     expect(screen.getByTestId('settings-dialog')).toBeVisible();
     expect(nameTitle()).toBe('prof');
-    expect(overlayDepth(history.state)).toBe(1);
+    // The entries settle after a `popstate`, which a slow run may see late.
+    await waitFor(() => {
+      expect(overlayDepth(history.state)).toBe(1);
+    });
   });
 
   it('a plain "back" asks; "Cancel" keeps the name, and "Close anyway" leaves no entry', async () => {
@@ -99,7 +102,9 @@ describe('the settings with a name not saved', () => {
       expect(screen.queryByRole('alertdialog')).toBeNull();
     });
     expect(nameTitle()).toBe('prof');
-    expect(overlayDepth(history.state)).toBe(1);
+    await waitFor(() => {
+      expect(overlayDepth(history.state)).toBe(1);
+    });
 
     history.back();
     await settle();
@@ -111,7 +116,9 @@ describe('the settings with a name not saved', () => {
       expect(screen.queryByTestId('settings-dialog')).toBeNull();
     });
     expect(screen.queryByRole('alertdialog')).toBeNull();
-    expect(overlayDepth(history.state)).toBe(0);
+    await waitFor(() => {
+      expect(overlayDepth(history.state)).toBe(0);
+    });
   });
 
   it('nothing held, "back" closes the dialog at once and asks nothing', async () => {

@@ -569,7 +569,7 @@ async fn the_password_is_not_guessed_at_through_linking_or_removing() {
         .check_status(StatusCode::TOO_MANY_REQUESTS);
     let mut login = ts.anonymous();
     login
-        .login(USER1_USERNAME, PASSWORD)
+        .login("user1@sample.com", PASSWORD)
         .await
         .check_status(StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(identities(&ts.client).await, [mine], "nothing was removed");

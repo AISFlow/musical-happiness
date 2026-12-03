@@ -125,7 +125,7 @@ async fn the_operator_erases_an_account_and_what_it_wrote_stays_under_no_name() 
     crate::api_tokens::check_token_ended(&agent).await;
     let mut signing_in = th.anonymous();
     signing_in
-        .login(USER2_USERNAME, PASSWORD)
+        .login("user2@sample.com", PASSWORD)
         .await
         .check_unauthorized();
     check_it_opens_no_own_space(&th).await;
@@ -238,7 +238,7 @@ async fn the_housekeeping_erases_an_account_whose_wait_ran_out() {
     back.delete(DELETION).await.check_unauthorized();
     let mut signing_in = th.anonymous();
     signing_in
-        .login(USER2_USERNAME, PASSWORD)
+        .login("user2@sample.com", PASSWORD)
         .await
         .check_unauthorized();
     let left = th
@@ -286,7 +286,7 @@ async fn the_operator_sets_the_password_of_an_account_that_waits() {
     .check_no_content();
 
     let mut old = th.anonymous();
-    old.login(USER2_USERNAME, PASSWORD)
+    old.login("user2@sample.com", PASSWORD)
         .await
         .check_unauthorized();
     let back = th.login(USER2_USERNAME, another).await;

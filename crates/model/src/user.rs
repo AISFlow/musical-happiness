@@ -100,10 +100,10 @@ impl Me {
 pub struct User {
     /// The user's identifier.
     pub id: String,
-    /// The login name.
+    /// The handle.
     pub username: String,
     /// The name the user is shown by, by the rule of [`PersonName::shown`]: empty when
-    /// that is the login name, which is shown then. Kept with the account and made anew
+    /// that is the handle, which is shown then. Kept with the account and made anew
     /// whenever its name changes; what a request says of it is not taken over. At most
     /// 129 UTF-16 code units (a name's two parts and a space), not unique.
     pub display_name: String,

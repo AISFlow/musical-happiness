@@ -3,7 +3,7 @@
 use fvoci_model::{
     BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS, Block, BlockError, BlockType, Body,
     CARD_FIELDS_MAX_CHARS, CardPropertyDefinition, ChangePasswordRequest, Container,
-    ContainerError, ContainerSearchField, NewAccount, PropertyType, RegisterRequest,
+    ContainerError, ContainerSearchField, NewAccount, PropertyType, RefusalReason, RegisterRequest,
     is_email_valid, is_invisible_or_control,
 };
 use serde_json::json;
@@ -245,7 +245,7 @@ fn a_checked_registration_is_the_tidied_request_that_is_accepted() {
     let registration = request(" alice ", "  우리 팀  ")
         .check_as_first()
         .expect("a first registration that names its organization");
-    assert_eq!(registration.account().username(), "alice");
+    assert_eq!(registration.account().username(), Some("alice"));
     assert_eq!(registration.account().email(), "alice@example.com");
     assert_eq!(registration.organization(), Some("우리 팀"));
     assert_eq!(registration.language(), "ko");
@@ -275,7 +275,16 @@ fn a_checked_registration_is_the_tidied_request_that_is_accepted() {
     };
     assert_eq!(
         account.clone().check().expect("an account").username(),
-        "bob"
+        Some("bob")
+    );
+    let unnamed = NewAccount {
+        username: "   ".to_owned(),
+        ..account.clone()
+    };
+    assert_eq!(
+        unnamed.check().expect("an account").username(),
+        None,
+        "a blank handle is one the address makes"
     );
     let short = NewAccount {
         password: "1234".to_owned(),
@@ -286,6 +295,53 @@ fn a_checked_registration_is_the_tidied_request_that_is_accepted() {
         short.tidied().validate(),
         "refused as the tidied account is"
     );
+}
+
+/// White space a handle may not hold (a line break, a tab, a line or paragraph
+/// separator, a C1 next line), alone, among spaces or run long, is a handle chosen and
+/// refused for its characters: not a blank that the address makes one of, which would
+/// store it as it was sent, past every rule of a handle, its length too.
+#[test]
+fn white_space_a_handle_may_not_hold_is_refused_not_made_of_the_address() {
+    let long = "\n".repeat(100);
+    for raw in [
+        "\n",
+        "\r\n",
+        "\t",
+        " \n ",
+        "\u{0085}",
+        "\u{2028}",
+        "\u{2029}",
+        " \t\n ",
+        long.as_str(),
+    ] {
+        let account = NewAccount {
+            username: raw.to_owned(),
+            email: "alice@example.com".to_owned(),
+            password: "Pa$$word1".to_owned(),
+            ..NewAccount::default()
+        };
+        let request = RegisterRequest {
+            username: raw.to_owned(),
+            email: "alice@example.com".to_owned(),
+            password: "Pa$$word1".to_owned(),
+            ..RegisterRequest::default()
+        };
+        for refused in [
+            account.check().map(|_| ()).expect_err("an account"),
+            request.check().map(|_| ()).expect_err("a registration"),
+        ] {
+            let at: Vec<(&str, RefusalReason)> = refused
+                .iter()
+                .map(|refusal| (refusal.pointer.as_str(), refusal.reason))
+                .collect();
+            assert_eq!(
+                at,
+                [("/username", RefusalReason::InvalidCharacters)],
+                "{raw:?}"
+            );
+        }
+    }
 }
 
 /// A registration names the organization it starts, or none: a name that is left out
@@ -347,7 +403,6 @@ fn a_registration_names_its_organization_or_none() {
     assert_eq!(
         details,
         [
-            "username is required",
             "email is required",
             "password is required",
             "organization name is required"
@@ -360,28 +415,25 @@ fn a_registration_names_its_organization_or_none() {
         .iter()
         .map(|refusal| refusal.detail.as_str())
         .collect();
-    assert_eq!(
-        details,
-        [
-            "username is required",
-            "email is required",
-            "password is required"
-        ]
-    );
+    assert_eq!(details, ["email is required", "password is required"]);
 }
 
 #[test]
 fn register_request_validate() {
     assert_eq!(register("alice", "alice@example.com", "Pa$$word1"), Ok(()));
+    // Without a handle, the address makes one.
+    assert_eq!(register("", "alice@example.com", "Pa$$word1"), Ok(()));
+    assert_eq!(register("  ", "alice@example.com", "Pa$$word1"), Ok(()));
 
     let cases = [
         (
-            ("", "alice@example.com", "Pa$$word1"),
-            "username is required",
+            ("al@ice", "alice@example.com", "Pa$$word1"),
+            "username must not contain '@' or control characters",
         ),
+        // The handle the address makes, without its tag, is no password either.
         (
-            ("  ", "alice@example.com", "Pa$$word1"),
-            "username is required",
+            ("", "pass-word-1+x@example.com", "Pass-Word-1"),
+            "password must not match username or email",
         ),
         (("alice", "", "Pa$$word1"), "email is required"),
         (

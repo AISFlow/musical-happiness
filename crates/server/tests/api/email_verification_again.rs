@@ -441,7 +441,7 @@ async fn a_replaced_registration_gives_its_use_back_wherever_its_link_is() {
         "replaced by the account"
     );
     th.anonymous()
-        .login("rae", SIGNUP_PASSWORD)
+        .login("Rae@example.test", SIGNUP_PASSWORD)
         .await
         .check_no_content();
     // Her link is used: once, by her.

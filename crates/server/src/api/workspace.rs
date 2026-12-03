@@ -456,7 +456,7 @@ async fn handle_get_workspace(Delegated(ws, ..): Delegated<Read, InWorkspace>) -
 ///
 /// Up to ten of the users the user sees in the workspace: whoever works there sees its
 /// members and who is on a board of it with them, a guest only who is on a board of it
-/// with them; and the user. With `search` those whose login name, display name or a
+/// with them; and the user. With `search` those whose handle, display name or a
 /// part of whose name (either way round, and the name they wrote) has that text in it,
 /// whatever the case of the letters, without it the ten oldest accounts. Oldest account
 /// first.

@@ -489,6 +489,8 @@ async fn deletion(case: &mut Case, server: &TestServer) {
         "somebody else administers the organization: {standing}"
     );
     let name = case.label.clone();
+    // Signed in again at the address the account has now: another step may have moved it.
+    let me: fvoci_model::Me = case.client.get("/users/me").await.ok_json();
     case.run(
         "requestAccountDeletion",
         &[],
@@ -497,7 +499,7 @@ async fn deletion(case: &mut Case, server: &TestServer) {
     .await;
     let back = server
         .anonymous()
-        .post("/login", &json!({"username": name, "password": CHANGED}))
+        .post("/login", &json!({"email": me.email, "password": CHANGED}))
         .await;
     assert_eq!(back.status.as_u16(), 204, "an account that waits signs in");
     case.client.token = back.session_cookie().expect("login cookie");
@@ -817,7 +819,7 @@ async fn recovery(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) {
         .anonymous()
         .post(
             "/login",
-            &json!({"username": invited, "password": "recovered parity password"}),
+            &json!({"email": email, "password": "recovered parity password"}),
         )
         .await;
     assert_eq!(again.status.as_u16(), 204, "the new password signs in");

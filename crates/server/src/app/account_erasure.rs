@@ -158,7 +158,7 @@ impl App {
         }
     }
 
-    /// Erases the account with the login name at once, on the word of the server's
+    /// Erases the account with the handle at once, on the word of the server's
     /// operator, whether its person asked or not, and returns its identifier. An
     /// erasing that began before is taken up.
     ///

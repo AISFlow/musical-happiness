@@ -241,7 +241,7 @@ async fn a_workspace_user_search_and_profile_lookup_do_not_expose_another_organi
         .await;
     let (_, _, owner, _) = other_organization(&ts).await;
     let mut found: Vec<User> = Vec::new();
-    // By the login name, and by every part of the name.
+    // By the handle, and by every part of the name.
     for query in [
         "confidential.other",
         "Confidential-First",

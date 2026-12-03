@@ -95,7 +95,7 @@ test('the password is changed in the settings; the other sessions end and this o
   // Only the new password signs in.
   const fresh = await apiClient(base);
   const login = (password: string) =>
-    fresh.post('/api/v1/login', { data: { username: who.username, password } });
+    fresh.post('/api/v1/login', { data: { email: who.email, password } });
   expect((await login(who.password)).status()).toBe(401);
   expect((await login('a new long password')).status()).toBe(204);
 

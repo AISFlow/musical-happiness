@@ -906,7 +906,7 @@ async fn a_first_sign_in_makes_no_second_account_and_removes_no_registration_of_
     // organization made it, and the provider's word does not reach it. The newcomer
     // is let in beside it, and it holds its name.
     let now = 1_000;
-    let waiting = fvoci_store::Signup {
+    let mut waiting = fvoci_store::Signup {
         id: new_id(),
         username: "founder".to_owned(),
         email: "newcomer@example.com".to_owned(),
@@ -923,7 +923,7 @@ async fn a_first_sign_in_makes_no_second_account_and_removes_no_registration_of_
         age_confirmed: false,
     };
     test.scoped(Tenant::Unset)
-        .create_signup(&waiting, None, now)
+        .create_signup(&mut waiting, None, now, None)
         .await
         .expect("it waits");
     let taken = first_sign_in(&mut newcomer("Founder"), "a-newcomer", "x@example.com").await;
@@ -972,7 +972,7 @@ async fn seed_invited_signup_for_org(
         })
         .await
         .expect("invitation created");
-    let waiting = fvoci_store::Signup {
+    let mut waiting = fvoci_store::Signup {
         id: new_id(),
         username: "waiting_oidc_invitee".to_owned(),
         email: email.to_owned(),
@@ -992,7 +992,7 @@ async fn seed_invited_signup_for_org(
         age_confirmed: false,
     };
     test.scoped(Tenant::Unset)
-        .create_signup(&waiting, None, now)
+        .create_signup(&mut waiting, None, now, None)
         .await
         .expect("pending invited signup created");
 }

@@ -192,7 +192,7 @@ impl Running {
     /// Registers the first user, who administers the organization, and signs in with
     /// the password: the token of that session.
     async fn admin(&self) -> String {
-        let login = json!({ "username": "admin", "password": "Pa$$word1" });
+        let login = json!({ "email": "admin@example.com", "password": "Pa$$word1" });
         let register = json!({
             "username": "admin", "email": "admin@example.com", "password": "Pa$$word1",
             "organizationName": "The organization",

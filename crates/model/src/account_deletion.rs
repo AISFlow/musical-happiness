@@ -16,7 +16,7 @@ pub const ACCOUNT_DELETION_GRACE_DAYS: i64 = 30;
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DeleteAccountRequest {
-    /// The account's login name, typed out: that the person means this account.
+    /// The account's handle, typed out: that the person means this account.
     pub username: String,
     /// The account's password; left out, or empty, by an account that has none. Not
     /// `null`, as no member that is not optional is.

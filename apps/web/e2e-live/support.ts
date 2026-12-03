@@ -174,7 +174,7 @@ export async function putAwayWelcomeBoard(api: APIRequestContext): Promise<void>
 export async function signedIn(baseURL: string, who: Person): Promise<APIRequestContext> {
   const api = await apiClient(baseURL);
   await ok(
-    await api.post('/api/v1/login', { data: { username: who.username, password: who.password } }),
+    await api.post('/api/v1/login', { data: { email: who.email, password: who.password } }),
     `login ${who.username}`,
   );
   return api;
@@ -184,7 +184,7 @@ export async function signedIn(baseURL: string, who: Person): Promise<APIRequest
 export async function signInOnPage(page: Page, who: Person): Promise<void> {
   const form = page.getByTestId('sign-in-form');
   await expect(form).toBeVisible();
-  await form.getByLabel(/username or email/i).fill(who.username);
+  await form.getByLabel(/^email address$/i).fill(who.email);
   await form.getByLabel(/^password$/i).fill(who.password);
   await form.getByRole('button', { name: /^sign in$/i }).click();
   await expect(page.getByTestId('app-shell')).toBeVisible();

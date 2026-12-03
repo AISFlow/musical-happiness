@@ -7,7 +7,7 @@
 /** `page` (the address of that page) filled in with `email`, if it is one. */
 export function withRecoveryEmail(page: string, email: string | undefined): string {
   const address = email?.trim() ?? '';
-  // What was typed to sign in may be a user name, which no address field takes.
+  // What was typed to sign in may be no address yet, which no address field takes.
   if (!address.includes('@')) return page;
   return `${page}#${new URLSearchParams({ email: address }).toString()}`;
 }

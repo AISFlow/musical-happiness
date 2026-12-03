@@ -150,7 +150,7 @@ pub(crate) mod socket {
     /// Whether `user1` can sign in with the password.
     async fn can_log_in(th: &TestServer, password: &str) -> bool {
         let mut client = th.anonymous();
-        let response = client.login(USER1_USERNAME, password).await;
+        let response = client.login("user1@sample.com", password).await;
         match response.status {
             StatusCode::NO_CONTENT => true,
             StatusCode::UNAUTHORIZED => {

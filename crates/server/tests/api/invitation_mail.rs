@@ -206,7 +206,7 @@ async fn invitation_mail_cannot_use_another_organizations_token() {
     let mut other = th.anonymous();
     other.post("/register", &json!({"organizationName":"Another organization","username":"mail-other-org","email":"other-org@example.test","password":"Other-password"})).await.check_status(StatusCode::CREATED);
     other
-        .login("mail-other-org", "Other-password")
+        .login("other-org@example.test", "Other-password")
         .await
         .check_no_content();
     let workspaces: Vec<fvoci_model::UserWorkspace> =

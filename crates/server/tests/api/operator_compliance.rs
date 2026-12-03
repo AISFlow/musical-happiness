@@ -703,7 +703,7 @@ async fn suspended_user_blocked_on_oidc_start_and_notifications() {
         .anonymous()
         .post(
             "/login",
-            &json!({"username": "user2", "password": PASSWORD}),
+            &json!({"email": "user2@sample.com", "password": PASSWORD}),
         )
         .await;
     login.check_no_content();

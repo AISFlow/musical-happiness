@@ -75,7 +75,8 @@ async fn handle_get_account_deletion(State(app): State<App>, account: AccountSes
 /// whose only administrator stays as the only one of an organization with other
 /// people does.
 ///
-/// `username` is the account's login name, in any letter case: another is 400 naming
+/// `username` is the account's handle (`username` of `getMe`), in any letter case, as a
+/// check of which account goes: another is 400 naming
 /// `/username`. An account with a password (`proof` is `password`) sends it: a wrong
 /// one is 400 with the reason `invalid_credentials`, naming `/password`, and too many
 /// are 429, as for `changePassword`. An account without one (`proof` is `sign_in`)

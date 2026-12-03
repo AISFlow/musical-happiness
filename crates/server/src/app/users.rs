@@ -7,7 +7,7 @@ use fvoci_model::{
     ClientStatePatch, ContainerMember, PersonNameChange, Session, User, UserOrganization,
     UserSettings, UserSettingsPatch, WorkspaceRole,
 };
-use fvoci_store::{AdminChange, Looking, Sight};
+use fvoci_store::{AdminChange, Looking, Sight, StoreError, Taken};
 
 use super::App;
 use crate::collab::AccessScope;
@@ -58,7 +58,33 @@ impl App {
         user_id: &str,
         change: &PersonNameChange,
     ) -> Result<User, AppError> {
-        let changed = self.store().change_person_name(user_id, change).await?;
+        self.change_account(user_id, None, change).await
+    }
+
+    /// Changes the account of `user_id`: its handle to `handle` if one is given (read by
+    /// [`fvoci_model::handle`]) and its name by `change`, all of it or none, and returns
+    /// the user as stored now; whoever works with the user is told, as of a change of
+    /// name.
+    ///
+    /// # Errors
+    ///
+    /// Returns 409 with the reason `username_taken`, naming `username`, if another
+    /// account or a registration that waits has the handle in any letter case, a
+    /// not-found error if there is no such user in use, and the store's error.
+    pub async fn change_account(
+        &self,
+        user_id: &str,
+        handle: Option<&str>,
+        change: &PersonNameChange,
+    ) -> Result<User, AppError> {
+        let changed = self
+            .store()
+            .change_account(user_id, handle, change)
+            .await
+            .map_err(|error| match error {
+                taken @ StoreError::Conflict(Taken::Username) => super::auth::account_error(taken),
+                error => AppError::from(error),
+            })?;
         if changed.changed {
             self.broadcast_person_change_in_background(user_id.to_owned());
         }
@@ -258,7 +284,7 @@ impl App {
     }
 
     /// The users the user `seer_id`, in `role` in the workspace, sees among its people
-    /// (`permissions::sees_person`: members of it now) whose login name or name
+    /// (`permissions::sees_person`: members of it now) whose handle or name
     /// (`PersonName::contains`) matches `search_query`: at most ten, oldest account first.
     ///
     /// # Errors

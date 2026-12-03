@@ -39,7 +39,8 @@ impl Store {
     /// counts it as a use of the link, as [`Store::accept_invitation`] counts an
     /// account it lets in: a link for one guest lets nobody else in meanwhile. The
     /// registration's start is set to the link. Acceptances at once of one link wait
-    /// for each other.
+    /// for each other. One that chose no handle is given the first free one its
+    /// address makes that is not `skip_handle`, as [`Store::create_signup`] gives it.
     ///
     /// The registration made before from the same browser, whose marker has the
     /// digest `replacing`, is removed with it: its name and address are free for this
@@ -57,10 +58,11 @@ impl Store {
     pub async fn reserve_invitation(
         &self,
         token_hash: &str,
-        signup: &Signup,
+        signup: &mut Signup,
         replacing: Option<&str>,
         now: i64,
         inviter: Inviter<'_>,
+        skip_handle: Option<&str>,
     ) -> Result<Acceptance, StoreError> {
         self.transaction(async |scope| {
             // The link of what is replaced may be another than this one.
@@ -77,17 +79,14 @@ impl Store {
                 signups::discard_of_browser(scope, browser, turn).await?;
             }
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
-            let signup = Signup {
-                start: SignupStart::Invitation {
-                    id: link.id.clone(),
-                    org_id,
-                },
-                ..signup.clone()
+            signup.start = SignupStart::Invitation {
+                id: link.id.clone(),
+                org_id,
             };
-            signups::hold_names(scope, &signup).await?;
+            signups::hold_names(scope, signup, skip_handle).await?;
             take_use(scope, &link.id).await?;
             Ok(Acceptance::Accepted(Accepted {
-                user_id: signup.id,
+                user_id: signup.id.clone(),
                 workspace_id: link.workspace_id,
                 container_id: link.container_id,
                 used: true,
@@ -180,6 +179,7 @@ impl Store {
                 &mut user,
                 InstanceRole::User,
                 ConsentSource::InviteAccept,
+                None,
             )
             .await?;
             let_in(scope, &link, &user.id, inviter.of_container).await?;

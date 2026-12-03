@@ -238,7 +238,7 @@ impl App {
         match self.store().account_by_id(&user_id).await {
             Ok(user) => self
                 .login_limiter()
-                .forget_account(&[&user.username, &user.email], address),
+                .forget_account(&[super::auth::password_limit_subject(&user)], address),
             // The password is set; an account deleted meanwhile has nothing to unlock.
             Err(error) if error.is_not_found() => {}
             // The password is set: what is left of the lock ends on its own.
