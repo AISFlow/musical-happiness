@@ -201,10 +201,13 @@
     for (const each of docs.values()) each.flush();
   }
 
-  // The document the address names is opened once, and kept while its tab is.
+  // The document the address names is opened once, and kept while its tab is: one of the tabs from
+  // then on, though it came by its address, so that it stays one when another is shown.
   $effect.pre(() => {
     const tab = active;
     untrack(() => {
+      if (gone && !sameTab(gone, tab)) gone = undefined;
+      if (!gone && !tabs.some((each) => sameTab(each, tab))) tabs = withTab(tabs, tab, pinned);
       if (docs.has(keyOf(tab))) return;
       const opened = new StudioDocument(workspace, tab, keepsOf(tab.containerId));
       docs.set(keyOf(tab), opened);
@@ -265,11 +268,8 @@
     docs.get(keyOf(tab))?.name || names.get(keyOf(tab)) || tab.fileId;
   const dirtyOf = (tab: StudioTab): boolean => docs.get(keyOf(tab))?.dirty ?? false;
 
-  /** Shows another tab: the one shown stays a tab, though only its address had it. */
   function pick(tab: StudioTab): void {
-    if (sameTab(tab, active)) return;
-    tabs = [...shown];
-    onOpenTab(tab);
+    if (!sameTab(tab, active)) onOpenTab(tab);
   }
 
   function close(tab: StudioTab, confirmed = false): void {

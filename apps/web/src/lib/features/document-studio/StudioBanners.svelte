@@ -185,7 +185,7 @@
     flex: 1 1 16rem;
   }
   .banners {
-    flex-shrink: 0;
+    flex: none;
     max-height: 40%;
     overflow-y: auto;
     overscroll-behavior: contain;

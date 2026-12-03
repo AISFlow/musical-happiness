@@ -7,7 +7,9 @@
  * goes past the screen's width and Back takes the panel away. A card's text
  * file, which the viewer does not show, opens in the studio from its row, and
  * prints once and whole. In a diary, where no draft is kept, the browser's
- * Back asks before changes are lost.
+ * Back asks before changes are lost. On a phone a banner's buttons go under
+ * its text, and the versions under it can still be gone back to; a table in a
+ * table's cell is drawn in that cell.
  *
  * The preview's data live in the page: a file attached is gone when the page
  * loads again, and its identifiers are counted again from the start. After a
@@ -16,9 +18,17 @@
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-import { hangulDocument, wordDocument } from '../tests/support/studio-files.ts';
+import { hangulDocument, wordDocument, wordDocumentOf } from '../tests/support/studio-files.ts';
 
 import { ON_A_DAY, switchTo } from './diary.support.ts';
+import {
+  boot,
+  changedInDiary,
+  openStudio as openAt,
+  studioPath,
+  upload,
+  writeOver,
+} from './document-studio.support.ts';
 import { attach, openCard, viewer } from './file-viewer.support.ts';
 import { openApp, showSidebar, sidebar } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
@@ -284,6 +294,55 @@ test.describe('document studio', () => {
         }).length,
     );
     expect(shown, 'elements printed beside the studio').toBe(0);
+  });
+});
+
+test.describe('document studio: banners on a phone, tables in tables', () => {
+  test("a banner's text keeps its width, and the versions under it can be gone back to", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { diaryId, fileId } = await changedInDiary(page);
+    await writeOver(page, diaryId, fileId, 'journal.md', '# Journal\n\nfrom another device\n');
+    await page.getByTestId('studio-save').click();
+    const stale = page.getByTestId('studio-stale');
+    await expect(stale).toBeVisible();
+    // The buttons go under the text, which keeps the line's width.
+    const text = await stale.locator('p').boundingBox();
+    const button = await page.getByTestId('studio-stale-reload').boundingBox();
+    expect(text?.width ?? 0).toBeGreaterThan(300);
+    expect(button?.y ?? 0).toBeGreaterThan((text?.y ?? 0) + (text?.height ?? 0) - 1);
+    await panel(page, 'versions');
+    const list = page.getByTestId('file-versions-list');
+    await expect(list).toBeVisible();
+    expect((await list.locator('..').boundingBox())?.height ?? 0).toBeGreaterThan(120);
+    await page.locator('[data-version="1"]').getByTestId('file-version-restore').click();
+    await expect(page.getByRole('alertdialog')).toContainText('Restore this version?');
+  });
+
+  test('a table in a cell is drawn in that cell, among its paragraphs', async ({ page }) => {
+    const { workspaceId, boardId } = await boot(page);
+    const p = (text: string): string => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+    const inner = `<w:tbl><w:tr><w:tc>${p('nested')}</w:tc></w:tr></w:tbl>`;
+    const outer = `<w:tbl><w:tr><w:tc>${p('before')}${inner}${p('after')}</w:tc><w:tc>${p('beside')}</w:tc></w:tr></w:tbl>`;
+    const fileId = await upload(
+      page,
+      boardId,
+      'nested.docx',
+      wordDocumentOf(`${outer}${p('below')}`),
+    );
+    await openAt(page, studioPath(workspaceId, boardId, fileId));
+    await expect(page.getByTestId('studio-table')).toHaveCount(2);
+    const cell = page
+      .getByTestId('studio-table')
+      .first()
+      .locator(':scope > tbody > tr > td')
+      .first();
+    await expect(cell.getByTestId('studio-table')).toHaveCount(1);
+    const values = await cell
+      .locator('textarea[data-studio-block]')
+      .evaluateAll((all) => all.map((one) => (one as HTMLTextAreaElement).value));
+    expect(values).toEqual(['before', 'nested', 'after']);
   });
 });
 

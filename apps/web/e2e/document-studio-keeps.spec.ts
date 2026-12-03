@@ -20,108 +20,27 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { hangulDocument, wordDocument, wordDocumentOf } from '../tests/support/studio-files.ts';
 
-import { ON_A_DAY, switchTo } from './diary.support.ts';
+import {
+  asked,
+  boot,
+  changedInDiary,
+  DRAFTS,
+  fields,
+  openDialogs,
+  openStudio,
+  panel,
+  studio,
+  studioKeys,
+  studioPath,
+  TYPED,
+  typeThenBack,
+  upload,
+  versionsOf,
+  writeOver,
+  type Dev,
+} from './document-studio.support.ts';
 import { attach, openCard, viewer } from './file-viewer.support.ts';
-import { openApp, showSidebar, sidebar } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
-
-const DRAFTS = 'fvoci:studio-draft:';
-const TYPED = '# Journal\n\nTyped and not saved.\n';
-
-const studio = (page: Page): Locator => page.getByTestId('document-studio');
-const asked = (page: Page): Locator => page.getByRole('alertdialog');
-const fields = (page: Page): Locator => page.locator('textarea[data-studio-block]');
-
-interface Dev {
-  backend: {
-    userId: string;
-    workspaces(): Promise<{ id: string }[]>;
-    boards(workspaceId: string): Promise<{ id: string; title: string }[]>;
-    upload(containerId: string, file: File): Promise<{ fileId: string }>;
-    card(boardId: string, cardId: string): Promise<unknown>;
-    failNext(method: string, error: unknown): void;
-    fileVersions: {
-      add(containerId: string, fileId: string, base: number, upload: unknown): Promise<unknown>;
-      listFiles(containerId: string): Promise<{ name: string }[]>;
-    };
-  };
-}
-
-/** The reader, the workspace and the board of tasks of the preview, the app on that board. */
-async function boot(page: Page, search = ''): Promise<{ workspaceId: string; boardId: string }> {
-  await page.goto(`/${search}`);
-  await expect(page.getByTestId('board-page')).toBeVisible();
-  return page.evaluate(async () => {
-    const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
-    const [workspace] = await backend.workspaces();
-    const boards = await backend.boards(workspace?.id ?? '');
-    const board = boards.find((each) => each.title.startsWith('Project schedule'));
-    return { workspaceId: workspace?.id ?? '', boardId: board?.id ?? '' };
-  });
-}
-
-/** Puts a file in a container through the preview's backend; its identifier. */
-function upload(page: Page, containerId: string, name: string, bytes: Uint8Array | string) {
-  const data = typeof bytes === 'string' ? [...new TextEncoder().encode(bytes)] : [...bytes];
-  return page.evaluate(
-    async ({ containerId, name, data }) => {
-      const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
-      const { fileId } = await backend.upload(containerId, new File([new Uint8Array(data)], name));
-      return fileId;
-    },
-    { containerId, name, data },
-  );
-}
-
-/** Another writer saves a version of the file over version 1. */
-function writeOver(page: Page, containerId: string, fileId: string, name: string, text: string) {
-  return page.evaluate(
-    async ({ containerId, fileId, name, text }) => {
-      const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
-      const uploaded = await backend.upload(containerId, new File([text], name));
-      await backend.fileVersions.add(containerId, fileId, 1, uploaded);
-    },
-    { containerId, fileId, name, text },
-  );
-}
-
-const studioPath = (workspaceId: string, containerId: string, fileId: string): string =>
-  `/w/${workspaceId}/containers/${containerId}/files/${fileId}/studio`;
-
-async function openStudio(page: Page, path: string): Promise<void> {
-  await goInside(page, path);
-  await expect(studio(page)).toHaveAttribute('data-status', 'ready');
-}
-
-const studioKeys = (page: Page, storage: 'localStorage' | 'sessionStorage'): Promise<string[]> =>
-  page.evaluate(
-    (storage) => Object.keys(window[storage]).filter((key) => key.startsWith('fvoci:studio-')),
-    storage,
-  );
-
-/** A text file of the reader's diary open in the studio, changed: no draft is kept of it. */
-async function changedInDiary(
-  page: Page,
-): Promise<{ workspaceId: string; diaryId: string; fileId: string }> {
-  await openApp(page);
-  await switchTo(page, 'My space');
-  await showSidebar(page);
-  await sidebar(page).getByTestId('open-diary').click();
-  await expect(page).toHaveURL(ON_A_DAY);
-  const [, diaryId = ''] = ON_A_DAY.exec(page.url()) ?? [];
-  const workspaceId = new URL(page.url()).pathname.split('/')[2] ?? '';
-  const fileId = await upload(page, diaryId, 'journal.md', '# Journal\n\nfirst\n');
-  await openStudio(page, studioPath(workspaceId, diaryId, fileId));
-  await expect(page.getByTestId('studio-no-drafts')).toBeVisible();
-  await page.getByTestId('studio-mode-edit').click();
-  await page.getByTestId('studio-text-field').fill(TYPED);
-  await expect(page.getByTestId('studio-tab').first()).toHaveAttribute('data-dirty', 'true');
-  return { workspaceId, diaryId, fileId };
-}
-
-/** The dialogs open over the page. */
-const openDialogs = (page: Page): Promise<number> =>
-  page.locator('[role="dialog"]:visible, [role="alertdialog"]:visible').count();
 
 test.describe('document studio: what is kept', () => {
   test('a session that ends at Save keeps the draft; drafts of anyone else go', async ({
@@ -382,6 +301,19 @@ test.describe('document studio: where Hangul documents are switched off', () => 
     await expect(page.getByTestId('file-viewer-studio')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(viewer(page)).toBeHidden();
+    // One named as a Word document is told by its bytes: no way into the studio either.
+    const wordType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const namedRow = await attach(
+      page,
+      'named.docx',
+      Buffer.from(hangulDocument('이름')),
+      wordType,
+    );
+    await namedRow.getByRole('link', { name: 'named.docx' }).click();
+    await expect(page.getByTestId('file-viewer-notice')).toContainText("can't be previewed");
+    await expect(page.getByTestId('file-viewer-studio')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(viewer(page)).toBeHidden();
 
     const { workspaceId, boardId } = await page.evaluate(async () => {
       const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
@@ -407,5 +339,158 @@ test.describe('document studio: where Hangul documents are switched off', () => 
     await page.getByTestId('studio-download').click();
     expect((await download).suggestedFilename()).toBe('switched-off.hwpx');
     await expect(fields(page)).toHaveCount(0);
+    const namedId = await upload(page, boardId, 'named.docx', hangulDocument('이름'));
+    await goInside(page, studioPath(workspaceId, boardId, namedId));
+    await expect(page.getByTestId('studio-title')).toHaveText('named.docx');
+    await expect(studio(page)).toHaveAttribute('data-status', 'failed');
+    await expect(page.getByTestId('studio-failed')).toContainText("can't be previewed or edited");
+    await expect(fields(page)).toHaveCount(0);
+  });
+});
+
+test.describe('document studio: tabs, Back and versions before a draft is kept', () => {
+  const tab = (page: Page, name: string): Locator =>
+    page.getByTestId('studio-tab').filter({ hasText: name }).getByRole('link');
+
+  test('a document opened by its address stays a tab, with what was typed in it', async ({
+    page,
+  }) => {
+    const { workspaceId, boardId } = await boot(page);
+    const a = await upload(page, boardId, 'kept-a.md', '# A\n');
+    const b = await upload(page, boardId, 'kept-b.md', '# B\n');
+    const userId = await page.evaluate(
+      () => (window as unknown as { fvociDev: Dev }).fvociDev.backend.userId,
+    );
+    await openStudio(page, studioPath(workspaceId, boardId, a));
+    await page.getByTestId('studio-back').click();
+    await expect(studio(page)).toBeHidden();
+    // B by its address, a draft of yesterday offered back and not answered, typed in.
+    const key = `${DRAFTS}${userId}:${boardId}:${b}:1`;
+    const draft = JSON.stringify({
+      base: 1,
+      savedAt: Date.now() - 60_000,
+      body: { kind: 'text', text: '# B\n\nyesterday\n' },
+    });
+    await page.evaluate(
+      ({ key, draft }) => {
+        localStorage.setItem(key, draft);
+      },
+      { key, draft },
+    );
+    await openStudio(page, studioPath(workspaceId, boardId, b));
+    await expect(page.getByTestId('studio-draft-offer')).toBeVisible();
+    await page.getByTestId('studio-mode-edit').click();
+    await page.getByTestId('studio-text-field').fill('# B\n\ntyped today\n');
+    await tab(page, 'kept-a.md').click();
+    await expect(page.getByTestId('studio-title')).toHaveText('kept-a.md');
+    await expect(page.getByTestId('studio-tab')).toHaveCount(2);
+    expect(await openDialogs(page)).toBe(0);
+    await tab(page, 'kept-b.md').click();
+    await expect(page.getByTestId('studio-text-field')).toHaveValue('# B\n\ntyped today\n');
+    expect(await page.evaluate((key) => localStorage.getItem(key), key)).toBe(draft);
+  });
+
+  test('Back a frame after typing asks where the storage refuses a draft', async ({ page }) => {
+    for (const back of ['browser', 'header'] as const) {
+      const { workspaceId, boardId } = await boot(page);
+      const fileId = await upload(page, boardId, 'full.md', '# Full\n');
+      await openStudio(page, studioPath(workspaceId, boardId, fileId));
+      await page.getByTestId('studio-mode-edit').click();
+      // A storage that is full: every draft is refused.
+      await page.evaluate((prefix) => {
+        const { setItem } = Object.getOwnPropertyDescriptors(Storage.prototype);
+        Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
+          if (key.startsWith(prefix)) throw new DOMException('full', 'QuotaExceededError');
+          (setItem.value as (key: string, value: string) => void).call(this, key, value);
+        };
+      }, DRAFTS);
+      await typeThenBack(page, back, `# Full\n\n${back}\n`);
+      await expect(asked(page), back).toContainText('Leave without saving?');
+      await expect(page.getByTestId('studio-text-field')).toHaveValue(`# Full\n\n${back}\n`);
+      await asked(page).getByRole('button', { name: 'Leave' }).click();
+      await expect(studio(page)).toBeHidden();
+    }
+  });
+
+  test('Back a key after opening a text too large for any draft asks first', async ({ page }) => {
+    const { workspaceId, boardId } = await boot(page);
+    const fileId = await page.evaluate(async (boardId) => {
+      const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+      const text = `# Large\n\n${'word '.repeat(840_000)}\n`;
+      return (await backend.upload(boardId, new File([text], 'large.md'))).fileId;
+    }, boardId);
+    await openStudio(page, studioPath(workspaceId, boardId, fileId));
+    await page.getByTestId('studio-mode-edit').click();
+    await typeThenBack(page, 'header');
+    await expect(asked(page)).toContainText('Leave without saving?');
+    await asked(page).getByRole('button', { name: 'Cancel' }).click();
+    await expect(studio(page)).toBeVisible();
+    expect(await studioKeys(page, 'localStorage')).toEqual([]);
+  });
+
+  test('a version written in one tab, done after another is shown, goes to its own', async ({
+    page,
+  }) => {
+    const { workspaceId, boardId } = await boot(page);
+    const a = await upload(page, boardId, 'first.md', '# First\n');
+    const b = await upload(page, boardId, 'second.md', '# Second\n');
+    await openStudio(page, studioPath(workspaceId, boardId, b));
+    await goInside(page, studioPath(workspaceId, boardId, a));
+    await expect(page.getByTestId('studio-title')).toHaveText('first.md');
+    // The next version written takes three seconds.
+    await page.evaluate(() => {
+      const versions = (window as unknown as { fvociDev: Dev }).fvociDev.backend.fileVersions;
+      const add = versions.add.bind(versions);
+      versions.add = async (...args) => {
+        await new Promise((done) => setTimeout(done, 3000));
+        return add(...args);
+      };
+    });
+    await panel(page, 'versions');
+    await page.getByTestId('file-version-input').setInputFiles({
+      name: 'first.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('# First\n\nuploaded\n'),
+    });
+    await tab(page, 'second.md').click();
+    await page.getByTestId('studio-inspector-close').click();
+    await page.getByTestId('studio-mode-edit').click();
+    await page.getByTestId('studio-text-field').fill('# Second\n\nmine\n');
+    await expect.poll(() => versionsOf(page, boardId, a), { timeout: 10_000 }).toBe(2);
+    await expect(page.getByTestId('studio-stale')).toHaveCount(0);
+    await page.getByTestId('studio-save').click();
+    await expect(page.getByTestId('studio-version')).toHaveText('v2');
+    await tab(page, 'first.md').click();
+    await expect(page.getByTestId('studio-version')).toHaveText('v2');
+    await expect(page.getByTestId('studio-text-field')).toHaveValue('# First\n\nuploaded\n');
+  });
+
+  test('Back over the question of going back to a version closes that alone', async ({ page }) => {
+    // A board: the studio stays.
+    const { workspaceId, boardId } = await boot(page);
+    const fileId = await upload(page, boardId, 'restore.md', '# One\n');
+    await writeOver(page, boardId, fileId, 'restore.md', '# Two\n');
+    await openStudio(page, studioPath(workspaceId, boardId, fileId));
+    const restore = page.locator('[data-version="1"]').getByTestId('file-version-restore');
+    await panel(page, 'versions');
+    await restore.click();
+    await expect(asked(page)).toContainText('Restore this version?');
+    await page.goBack();
+    await expect(asked(page)).toBeHidden();
+    await expect(studio(page)).toBeVisible();
+    await expect(page.getByTestId('file-versions')).toBeVisible();
+
+    // A diary with changes no draft is kept of: no question opens over it, and Back asks after.
+    const diary = await changedInDiary(page);
+    await writeOver(page, diary.diaryId, diary.fileId, 'journal.md', '# Journal\n\nv2\n');
+    await page.getByTestId('studio-save').click();
+    await expect(page.getByTestId('studio-stale')).toBeVisible();
+    await panel(page, 'versions');
+    await restore.click();
+    await expect(asked(page)).toContainText('Restore this version?');
+    await page.goBack();
+    await expect(asked(page)).toBeHidden();
+    expect(await openDialogs(page)).toBe(0);
+    await expect(page.getByTestId('studio-text-field')).toHaveValue(TYPED);
   });
 });
