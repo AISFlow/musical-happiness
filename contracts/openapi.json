@@ -15870,6 +15870,38 @@
         ],
         "type": "object"
       },
+      "WorkspaceEntry": {
+        "description": "A workspace as its member enters it: what `getWorkspaceUsers` (without a search),\n`getCategories` and the list of each kind of container answer, read together.",
+        "properties": {
+          "categories": {
+            "description": "The member's categories with the containers filed in each, as `getCategories`\nhas them.",
+            "items": {
+              "$ref": "#/components/schemas/CategoryContainers"
+            },
+            "type": "array"
+          },
+          "containers": {
+            "description": "The boards, the wikis, the diaries, the courses and the trips the member lists,\nin that order of kinds, and those of a kind as its own list orders them.",
+            "items": {
+              "$ref": "#/components/schemas/Container"
+            },
+            "type": "array"
+          },
+          "users": {
+            "description": "The people the member sees there, as `getWorkspaceUsers` lists them.",
+            "items": {
+              "$ref": "#/components/schemas/User"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "categories",
+          "containers",
+          "users"
+        ],
+        "type": "object"
+      },
       "WorkspaceGraph": {
         "description": "The knowledge graph of a workspace as the reader is told of it.",
         "properties": {
@@ -32924,6 +32956,49 @@
         "summary": "The deleted entries of a diary",
         "tags": [
           "diaries"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/entry": {
+      "get": {
+        "description": "What a client reads of a workspace on entering it, in one answer read in one snapshot\nof the database: the people the user sees there (`users`), as `getWorkspaceUsers`\nlists them without a search; their sidebar (`categories`), as `getCategories` has it,\nthe default category made first if they have none; and the containers they list\n(`containers`): the boards, the wikis, the diaries, the courses and the trips, in\nthat order of kinds, those of a kind as `getWorkspaceBoards`, `getWikis`,\n`getDiaries`, `getCourses` and `listTrips` list them (oldest first, the trips the\nnewest first). Diaries in the user's own space alone. A session's alone, as the\ndiaries and the trips are: a personal API token is refused (403, reason\n`token_forbidden_endpoint`). 404 unless the user is a member of the workspace.",
+        "operationId": "getWorkspaceEntry",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceEntry"
+                }
+              }
+            },
+            "description": "The people, the sidebar and the containers."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "A workspace as its member enters it",
+        "tags": [
+          "workspaces"
         ]
       }
     },

@@ -50,6 +50,7 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/boards", "getWorkspaceBoards"),
     ("GET", "/containers", "listWorkspaceContainers"),
     ("GET", "/overview", "getWorkspaceOverview"),
+    ("GET", "/entry", "getWorkspaceEntry"),
     ("GET", "/ai", "getAiStatus"),
     ("POST", "/ai/assist", "aiAssist"),
     (

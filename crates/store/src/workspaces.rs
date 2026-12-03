@@ -290,10 +290,8 @@ impl Store {
         workspace_id: &str,
         kinds: ContainerKinds,
     ) -> Result<Vec<Container>, StoreError> {
-        self.with_conn(async |scope| {
-            every_container(scope, workspace_id, Listed::Containers(kinds)).await
-        })
-        .await
+        self.with_conn(async |scope| containers_of_workspace(scope, workspace_id, kinds).await)
+            .await
     }
 
     /// Returns every template of a workspace, whoever is a member of it, oldest first:
@@ -319,6 +317,16 @@ enum Listed {
     Containers(ContainerKinds),
     /// The templates: boards all of them, since a wiki is none.
     Templates,
+}
+
+/// Every board of `kinds` of a workspace that is no template, oldest first
+/// ([`Store::get_containers_of_workspace`]).
+pub(crate) async fn containers_of_workspace(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    kinds: ContainerKinds,
+) -> Result<Vec<Container>, StoreError> {
+    every_container(scope, workspace_id, Listed::Containers(kinds)).await
 }
 
 /// Every board of the workspace that is listed, oldest first.

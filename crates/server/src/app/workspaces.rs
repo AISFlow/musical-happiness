@@ -590,11 +590,7 @@ impl App {
         workspace_id: &str,
         role: WorkspaceRole,
     ) -> Result<Vec<Container>, AppError> {
-        let public_containers = match role {
-            WorkspaceRole::Guest => PublicContainers::Exclude,
-            WorkspaceRole::Admin | WorkspaceRole::Member => PublicContainers::Include,
-        };
-        self.containers_for_user_and_workspace(user_id, workspace_id, public_containers)
+        self.containers_for_user_and_workspace(user_id, workspace_id, public_containers_of(role))
             .await
     }
 
@@ -649,6 +645,15 @@ impl App {
             tracing::warn!(%error, user_id = %session.user_id, "the own space was not shut to the session that set its password; its connections are closed");
             self.ws().close_session_unread(&session.id);
         }
+    }
+}
+
+/// Whether one of `role` in a workspace reads its open containers besides those they
+/// are on: who works there does, a guest does not.
+pub(super) const fn public_containers_of(role: WorkspaceRole) -> PublicContainers {
+    match role {
+        WorkspaceRole::Guest => PublicContainers::Exclude,
+        WorkspaceRole::Admin | WorkspaceRole::Member => PublicContainers::Include,
     }
 }
 

@@ -123,6 +123,7 @@ mod users;
 mod users_by_id;
 mod visibility;
 mod welcome;
+mod workspace_entry;
 mod workspace_graph;
 mod workspace_membership;
 mod workspaces;
@@ -237,6 +238,7 @@ pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{OpenUploads, PartRecord, UploadUsage};
 pub use users::AdminChange;
 pub use visibility::{VisibilityScope, VisibilityVersion};
+pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphLink, GraphLinks};
 pub use workspace_membership::MembershipChange;
 

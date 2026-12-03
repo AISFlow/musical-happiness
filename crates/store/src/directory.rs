@@ -135,7 +135,7 @@ pub enum Sight<'a> {
 }
 
 /// Pushes the condition that the user `id` is one `sight` sees.
-fn push_seen(sql: &mut Sql, scope: &Scope<'_>, sight: Sight<'_>) {
+pub(crate) fn push_seen(sql: &mut Sql, scope: &Scope<'_>, sight: Sight<'_>) {
     match sight {
         Sight::InWorkspace {
             seer_id,

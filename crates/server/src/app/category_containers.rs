@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use fvoci_model::PublicContainers;
 use fvoci_model::{
     CATEGORY_CONTAINERS_SORT_ORDER_GAP, Category, CategoryContainerMetadata, CategoryContainers,
-    CategoryType, Container, ContainerCategoryWebsocketData, SidebarVisibility,
+    CategoryType, Container, ContainerCategoryWebsocketData, SidebarVisibility, WorkspaceRole,
 };
 
 use super::App;
@@ -28,6 +28,16 @@ fn default_category(user_id: &str, workspace_id: &str, existing: usize) -> Categ
             .unwrap_or(i64::MAX)
             .saturating_mul(CATEGORY_CONTAINERS_SORT_ORDER_GAP),
         ..Category::default()
+    }
+}
+
+/// Leaves in the categories the containers of `on` alone.
+fn keep_only_on(category_containers: &mut [CategoryContainers], on: &[Container]) {
+    let on: HashSet<&str> = on.iter().map(|container| container.id.as_str()).collect();
+    for category in category_containers {
+        category
+            .container_metadata
+            .retain(|entry| on.contains(entry.container_id.as_str()));
     }
 }
 
@@ -103,16 +113,33 @@ impl App {
         workspace_id: &str,
     ) -> Result<Vec<CategoryContainers>, AppError> {
         let mut category_containers = self.user_category_containers(user_id, workspace_id).await?;
-        let on: HashSet<String> = self
-            .readable_workspace_containers(user_id, workspace_id, fvoci_model::WorkspaceRole::Guest)
-            .await?
-            .into_iter()
-            .map(|container| container.id)
-            .collect();
-        for category in &mut category_containers {
-            category
-                .container_metadata
-                .retain(|entry| on.contains(&entry.container_id));
+        let on = self
+            .readable_workspace_containers(user_id, workspace_id, WorkspaceRole::Guest)
+            .await?;
+        keep_only_on(&mut category_containers, &on);
+        Ok(category_containers)
+    }
+
+    /// The sidebar of a member entering a workspace, from the categories `read` with the
+    /// rest of what they enter it with ([`App::workspace_entry`]), as `getCategories`
+    /// answers it: the default category made first if they have none
+    /// ([`App::user_category_containers`]), and for a guest no container but those they
+    /// are on, `readable` ([`App::category_containers_of_guest`]).
+    pub(super) async fn entered_categories(
+        &self,
+        user_id: &str,
+        workspace_id: &str,
+        role: WorkspaceRole,
+        read: Vec<CategoryContainers>,
+        readable: &[Container],
+    ) -> Result<Vec<CategoryContainers>, AppError> {
+        let mut category_containers = if has_default_category(&read) {
+            read
+        } else {
+            self.ensure_default_category(user_id, workspace_id).await?
+        };
+        if role == WorkspaceRole::Guest {
+            keep_only_on(&mut category_containers, readable);
         }
         Ok(category_containers)
     }

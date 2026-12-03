@@ -133,6 +133,7 @@ mod unit_reviews;
 mod uploads;
 mod users;
 mod webhooks;
+mod workspace_entry;
 mod workspace_graph;
 mod workspace_members;
 mod workspaces;

@@ -949,6 +949,7 @@ const MEMBER_READ_OPERATIONS: &[&str] = &[
     "getSharedUnit",
     "getTemplates",
     "getWorkspaceUsers",
+    "getWorkspaceEntry",
     "resolveReferences",
     "getReferencesTo",
     "searchReferences",

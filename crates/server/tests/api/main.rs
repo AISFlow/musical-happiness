@@ -272,6 +272,7 @@ mod wiki_isolation;
 mod wiki_kinds;
 mod wiki_open;
 mod workspace_admin;
+mod workspace_entry;
 mod workspace_graph;
 mod workspace_members;
 mod workspace_removal;

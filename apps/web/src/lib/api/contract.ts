@@ -6603,6 +6603,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A workspace as its member enters it
+         * @description What a client reads of a workspace on entering it, in one answer read in one snapshot
+         *     of the database: the people the user sees there (`users`), as `getWorkspaceUsers`
+         *     lists them without a search; their sidebar (`categories`), as `getCategories` has it,
+         *     the default category made first if they have none; and the containers they list
+         *     (`containers`): the boards, the wikis, the diaries, the courses and the trips, in
+         *     that order of kinds, those of a kind as `getWorkspaceBoards`, `getWikis`,
+         *     `getDiaries`, `getCourses` and `listTrips` list them (oldest first, the trips the
+         *     newest first). Diaries in the user's own space alone. A session's alone, as the
+         *     diaries and the trips are: a personal API token is refused (403, reason
+         *     `token_forbidden_endpoint`). 404 unless the user is a member of the workspace.
+         */
+        get: operations["getWorkspaceEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/favorite-order": {
         parameters: {
             query?: never;
@@ -16431,6 +16460,24 @@ export interface components {
              * @description Last modification time in milliseconds since the Unix epoch.
              */
             updatedAt: number;
+        };
+        /**
+         * @description A workspace as its member enters it: what `getWorkspaceUsers` (without a search),
+         *     `getCategories` and the list of each kind of container answer, read together.
+         */
+        WorkspaceEntry: {
+            /**
+             * @description The member's categories with the containers filed in each, as `getCategories`
+             *     has them.
+             */
+            categories: components["schemas"]["CategoryContainers"][];
+            /**
+             * @description The boards, the wikis, the diaries, the courses and the trips the member lists,
+             *     in that order of kinds, and those of a kind as its own list orders them.
+             */
+            containers: components["schemas"]["Container"][];
+            /** @description The people the member sees there, as `getWorkspaceUsers` lists them. */
+            users: components["schemas"]["User"][];
         };
         /** @description The knowledge graph of a workspace as the reader is told of it. */
         WorkspaceGraph: {
@@ -27069,6 +27116,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeletedDiaryEntry"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getWorkspaceEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The people, the sidebar and the containers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceEntry"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */

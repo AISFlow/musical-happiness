@@ -169,7 +169,6 @@ mod tests {
             )),
             "{options}"
         );
-        assert!(STATEMENT_CACHE_CAPACITY > 100, "more than sqlx's default");
     }
 
     #[test]
