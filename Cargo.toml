@@ -183,6 +183,16 @@ enum_glob_use = "allow"
 [profile.dev]
 debug = "line-tables-only"
 
+# The server as it ships (`cargo build --release`, the image's build): thin LTO across
+# the crates and one codegen unit make it smaller and faster at the cost of a longer
+# build, and without its symbol table it is smaller still; a backtrace of a panic then
+# names no function, only the message and where it panicked stay
+# (docs/handoff.md 2, "빌드 크기").
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 # Password hashing is deliberately slow; unoptimized it makes every test that signs a
 # user in take seconds.
 [profile.dev.package.argon2]
