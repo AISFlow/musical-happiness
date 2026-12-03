@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MAX_ITEMS,
+  MAX_LETTER_CHARS,
   readDecisionLetter,
   severityIn,
   severityOf,
@@ -275,5 +276,15 @@ describe('what a referee may write (R1 review)', () => {
       readLine(line);
       expect(performance.now() - started).toBeLessThan(1000);
     }
+  });
+});
+
+describe('a letter cut at its length (Codex)', () => {
+  it('is cut between characters, not inside one', () => {
+    const head = 'Reviewer 1\n1. ';
+    const text = `${head}${'a'.repeat(MAX_LETTER_CHARS - head.length - 1)}\u{1f600}`;
+    const comment = readDecisionLetter(text).items[0]?.comment ?? '';
+    expect(comment).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
+    expect(comment.endsWith('a')).toBe(true);
   });
 });

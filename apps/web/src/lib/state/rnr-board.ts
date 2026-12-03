@@ -314,8 +314,37 @@ export async function materializeRnrCards(
 
 /** How many bodies are read at once. */
 const READING_AT_ONCE = 4;
-/** The most cards whose bodies one reading reads. */
+/** The most cards whose bodies one page of a reading reads; a reading reads page after page. */
 export const RNR_READ_LIMIT = 400;
+
+/**
+ * The order in which `cardIds`' bodies are read: those `read` lacks first,
+ * then the others, so that a reading cut short has read what was never read.
+ */
+export function readingOrder(
+  cardIds: readonly string[],
+  read: ReadonlyMap<string, unknown>,
+): string[] {
+  return [...cardIds.filter((id) => !read.has(id)), ...cardIds.filter((id) => read.has(id))];
+}
+
+/**
+ * The bodies of `cardIds` as last read: those of `page`, read now, over
+ * those of `earlier`. A card no longer asked for (deleted, or no item now)
+ * is let go.
+ */
+export function withPage(
+  earlier: ReadonlyMap<string, DocNode | null>,
+  page: ReadonlyMap<string, DocNode | null>,
+  cardIds: readonly string[],
+): Map<string, DocNode | null> {
+  const bodies = new Map<string, DocNode | null>();
+  for (const id of cardIds) {
+    const body = page.has(id) ? page.get(id) : earlier.get(id);
+    if (body !== undefined) bodies.set(id, body);
+  }
+  return bodies;
+}
 
 /**
  * The bodies of the cards, read a few at a time. A card that cannot be read

@@ -8,7 +8,7 @@
 import type { DocNode } from '$lib/editor/schema.ts';
 import { getLocale } from '$lib/i18n/paraglide/runtime.js';
 import { referenceTitles, type BoardStore } from '$lib/state/index.ts';
-import { readRnrBodies } from '$lib/state/rnr-board.ts';
+import { readingOrder, readRnrBodies, RNR_READ_LIMIT, withPage } from '$lib/state/rnr-board.ts';
 import { mentionedIn } from '$lib/state/user-names.ts';
 
 import type { InlineNames } from './body.ts';
@@ -163,8 +163,11 @@ export class RnrStudio {
 
   /**
    * Reads the bodies of `cardIds` on `board` (an open card's body settled
-   * first, so that what was just typed is read); a reading begun after it,
-   * or the studio closed (`stop`), leaves what it reads unkept.
+   * first, so that what was just typed is read), a page of
+   * `RNR_READ_LIMIT` at a time, those never read first, each page kept as
+   * it comes: a board of any number of items has every body read. A body
+   * read before stays until it is read again. A reading begun after it, or
+   * the studio closed (`stop`), leaves what it reads unkept.
    */
   async readBodies(board: BoardStore, cardIds: readonly string[]): Promise<void> {
     this.#bodyReadings += 1;
@@ -173,12 +176,17 @@ export class RnrStudio {
     const stopped = (): boolean => ticket !== this.#bodyReadings;
     try {
       await board.openCard?.settleBody();
-      const bodies = await readRnrBodies(board, cardIds, stopped);
       if (stopped()) return;
-      this.bodies = bodies;
-      // Whom the bodies mention is named in the letter: their names are asked for.
-      const mentioned = [...bodies.values()].flatMap(mentionedIn);
-      if (mentioned.length > 0) void board.workspace.learnUsers(mentioned);
+      this.bodies = withPage(this.bodies, NO_BODIES, cardIds);
+      const order = readingOrder(cardIds, this.bodies);
+      for (let at = 0; at < order.length; at += RNR_READ_LIMIT) {
+        const page = await readRnrBodies(board, order.slice(at, at + RNR_READ_LIMIT), stopped);
+        if (stopped()) return;
+        this.bodies = withPage(this.bodies, page, cardIds);
+        // Whom the bodies mention is named in the letter: their names are asked for.
+        const mentioned = [...page.values()].flatMap(mentionedIn);
+        if (mentioned.length > 0) void board.workspace.learnUsers(mentioned);
+      }
     } finally {
       if (!stopped()) this.readingBodies = false;
     }

@@ -314,3 +314,46 @@ describe('a response that names somebody or something (Codex)', () => {
     expect(sectionsOf(body, NO_NAMES).response).toBe('As @u-1 wrote in [card-1].');
   });
 });
+
+describe('a response with a toggle, and a title cut at an emoji (Codex)', () => {
+  const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+
+  it('keeps a toggle’s summary with what it hides', () => {
+    const body: DocNode = {
+      type: 'doc',
+      content: [
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Response' }] },
+        {
+          type: 'details',
+          content: [
+            {
+              type: 'detailsSummary',
+              content: [
+                { type: 'text', text: 'The robustness tests exclude observations before 2008.' },
+              ],
+            },
+            {
+              type: 'detailsContent',
+              content: [
+                {
+                  type: 'paragraph',
+                  content: [{ type: 'text', text: 'All results remain significant.' }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    expect(sectionsOf(body).response).toBe(
+      'The robustness tests exclude observations before 2008.\n\nAll results remain significant.',
+    );
+  });
+
+  it('cuts a title between characters, not inside one', () => {
+    const title = titleOf(`${'가'.repeat(78)}\u{1f600} and more words that run on`);
+    expect(title).not.toMatch(lone);
+    expect(title).toBe(`${'가'.repeat(78)}\u{1f600}…`);
+    expect(titleOf(`${'가'.repeat(79)}\u{1f600}`)).toBe(`${'가'.repeat(79)}\u{1f600}`);
+  });
+});

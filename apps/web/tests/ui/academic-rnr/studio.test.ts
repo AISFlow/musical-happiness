@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import AcademicRnrStudio from '$lib/features/academic-rnr/AcademicRnrStudio.svelte';
 import { escapeMarkdown } from '$lib/features/academic-rnr/export/markdown.ts';
 import { studioFor } from '$lib/features/academic-rnr/studio.svelte.ts';
-import { newRnrBoard } from '$lib/state/rnr-board.ts';
+import { newRnrBoard, RNR_READ_LIMIT } from '$lib/state/rnr-board.ts';
 import { saveBlob } from '$lib/save.ts';
 import type * as Save from '$lib/save.ts';
 
@@ -289,6 +289,20 @@ describe('the import while the items are added', () => {
     held.mockRestore();
     expect(codes()).toEqual(['R2.5']);
     expect(paste().disabled).toBe(false);
+  });
+});
+
+describe('the bodies of a board of many items (Codex)', () => {
+  it('reads every body, past one reading’s 400', async () => {
+    const { board, backend } = await openFirstBoard();
+    const ids: string[] = [];
+    for (let at = 0; at < RNR_READ_LIMIT + 5; at += 1) {
+      ids.push((await backend.createCard(board.boardId, { title: `Item ${String(at)}` })).id);
+    }
+    const studio = studioFor(board);
+    await studio.readBodies(board, ids);
+    expect(studio.bodies.size).toBe(ids.length);
+    expect(ids.every((id) => studio.bodies.has(id))).toBe(true);
   });
 });
 

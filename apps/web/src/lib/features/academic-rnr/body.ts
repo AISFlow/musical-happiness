@@ -153,11 +153,18 @@ function inlineText(nodes: readonly DocNode[] | undefined, names: InlineNames): 
     .join('');
 }
 
+/** The blocks whose content is inline: a line of text each. */
+const INLINE_BLOCKS: ReadonlySet<string> = new Set([
+  'paragraph',
+  'heading',
+  'codeBlock',
+  'detailsSummary',
+]);
+
 /** The text of a block, its paragraphs apart by a blank line, a list's items as "- " lines. */
 export function blockText(node: DocNode, names: InlineNames = NO_NAMES): string {
-  if (node.type === 'paragraph' || node.type === 'heading' || node.type === 'codeBlock') {
-    return inlineText(node.content, names);
-  }
+  // A toggle's summary is a line like a paragraph: what it says is said, folded or not.
+  if (INLINE_BLOCKS.has(node.type)) return inlineText(node.content, names);
   if (node.type === 'blockMath') {
     const latex = node.attrs?.latex;
     return typeof latex === 'string' ? latex : '';

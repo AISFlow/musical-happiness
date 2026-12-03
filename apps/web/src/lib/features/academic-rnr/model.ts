@@ -30,12 +30,17 @@ export type ItemPatch = Partial<Pick<RnrItem, 'source' | 'severity' | 'title'>>;
 /** The longest title the studio makes of a comment. */
 export const TITLE_LENGTH = 80;
 
-/** The first sentence of `comment`, at most `TITLE_LENGTH` long, cut at a word. */
+/**
+ * The first sentence of `comment`, at most `TITLE_LENGTH` characters, cut at
+ * a word. Characters are counted and cut whole: an emoji's two halves are
+ * never parted (half of one is no text a server takes).
+ */
 export function titleOf(comment: string): string {
   const line = comment.replace(/\s+/g, ' ').trim();
   const sentence = (/^(.+?[.?!。])(?:\s|$)/u.exec(line)?.[1] ?? line).replace(/[.。]$/u, '');
-  if (sentence.length <= TITLE_LENGTH) return sentence;
-  const cut = sentence.slice(0, TITLE_LENGTH - 1);
+  const chars = Array.from(sentence);
+  if (chars.length <= TITLE_LENGTH) return sentence;
+  const cut = chars.slice(0, TITLE_LENGTH - 1).join('');
   const space = cut.lastIndexOf(' ');
   return `${(space > TITLE_LENGTH / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }

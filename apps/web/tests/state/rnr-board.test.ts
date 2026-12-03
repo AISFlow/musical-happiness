@@ -8,6 +8,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import type { DocNode } from '$lib/editor/schema.ts';
+
 import { HEADINGS_EN, sectionsOf } from '$lib/features/academic-rnr/body.ts';
 import { cardDraftOf, materialize } from '$lib/features/academic-rnr/materialize.ts';
 import { numbered, type RnrItem } from '$lib/features/academic-rnr/model.ts';
@@ -18,6 +20,8 @@ import {
   readRnrBodies,
   RNR_BATCH_LIMIT,
   withRnrProperties,
+  readingOrder,
+  withPage,
 } from '$lib/state/rnr-board.ts';
 
 import { openFirstBoard, settle, setup, STATUS } from './support.ts';
@@ -259,5 +263,24 @@ describe('a letter added to another board', () => {
     const ids = board.cards.map((card) => card.id);
     const bodies = await readRnrBodies(board, ids, () => true);
     expect(bodies.size).toBeLessThan(ids.length);
+  });
+});
+
+describe('a reading of bodies page after page (Codex)', () => {
+  it('reads those never read first, and keeps one read before until it is read again', () => {
+    const body: DocNode = { type: 'doc', content: [] };
+    const read = new Map<string, DocNode | null>([
+      ['a', null],
+      ['c', body],
+    ]);
+    expect(readingOrder(['a', 'b', 'c', 'd'], read)).toEqual(['b', 'd', 'a', 'c']);
+    const page = new Map<string, DocNode | null>([
+      ['b', body],
+      ['a', body],
+    ]);
+    expect([...withPage(read, page, ['a', 'b', 'd'])]).toEqual([
+      ['a', body],
+      ['b', body],
+    ]);
   });
 });
