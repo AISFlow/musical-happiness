@@ -19,6 +19,7 @@
   import { focusBack } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
+  import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { Button } from '$lib/ui/button/index.js';
 
   import { setPasswordProblemOf, type SetPasswordProblem } from './password-notice.ts';
@@ -155,9 +156,9 @@
         >
           {m.password_notice_dismiss()}
         </Button>
-        <Button type="submit" class="roomy:min-h-touch" disabled={working}>
+        <SubmitButton {working}>
           {working ? m.account_working() : m.password_notice_set()}
-        </Button>
+        </SubmitButton>
       </div>
     </form>
   {/if}

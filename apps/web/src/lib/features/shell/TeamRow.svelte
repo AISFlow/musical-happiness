@@ -65,6 +65,7 @@
               aria-label={m.groups_new_name({ name: team.name })}
               aria-invalid={nameProblem !== undefined || undefined}
               aria-describedby={nameProblem}
+              maxlength={64}
               bind:value={name}
               oninput={() => onNameEdit?.()}
               disabled={working}

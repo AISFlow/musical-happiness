@@ -30,11 +30,8 @@ export interface EmailVerification {
    * made from (its cookie shows it); anywhere else it is refused with 403
    * `password_required` until `password`, the one the registration was made
    * with, comes with it (a wrong one is 401 `invalid_credentials`, as a login's).
+   * The server makes the welcome boards of what the account started as it
+   * confirms; nothing is to be asked for them after.
    */
   complete(token: string, password?: string): Promise<Confirmed>;
-  /**
-   * Makes the welcome board of the first workspace of an organization the
-   * confirmation started, as a new account's first sign-in does.
-   */
-  welcome(workspaceId: string): Promise<string>;
 }

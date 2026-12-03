@@ -177,7 +177,12 @@ export {
 export { UnitStore } from './unit.svelte.ts';
 export type { CommentThreadStore as UnitComments } from './comment-thread.svelte.ts';
 export { createCourse } from './course-parts.ts';
-export { createFromTemplate, type ContainerDraft, type NewKind } from './new-container.ts';
+export {
+  createFromTemplate,
+  newKinds,
+  type ContainerDraft,
+  type NewKind,
+} from './new-container.ts';
 export {
   AMOUNT_UNITS,
   ATTENDANCE_STATUSES,

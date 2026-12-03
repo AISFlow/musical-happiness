@@ -2,10 +2,11 @@
   The reader's name, in the settings: its parts as they write it and in
   Latin letters, a name of their own, which of them others see (each choice
   shows the name it gives), a title and up to three degrees or
-  qualifications. Saved with one button. A member the server refuses is told
-  beside its field, by the reason it gives (`errors` at the member); any
-  other failure is the page's problem line, and the form keeps what was
-  typed.
+  qualifications. Saved with one button, unlike the other settings: the
+  dialog asks before it closes on edits not saved (`holdClose`). A member
+  the server refuses is told beside its field, by the reason it gives
+  (`errors` at the member); any other failure is the page's problem line,
+  and the form keeps what was typed.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -18,6 +19,7 @@
     type NameChange,
     type PersonName,
   } from '$lib/logic/person-names.ts';
+  import { holdClose } from '$lib/components/close-guard/close-guard.svelte.ts';
   import { changeName, isBackendError, type Workspace } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
@@ -57,6 +59,7 @@
   let problems = $state<Partial<Record<Part | 'title' | 'credentials' | 'nameShown', string>>>({});
 
   const changed = $derived(JSON.stringify(draft) !== JSON.stringify(stored));
+  holdClose(() => (changed && !working ? 'unsaved' : undefined));
   const username = $derived(workspace.me?.username ?? '');
   const preview = $derived(shownName(draft) || username);
 

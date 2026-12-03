@@ -25,6 +25,24 @@ import {
   zstdWindowSize,
 } from '../../tools/build/output.ts';
 
+/** The pre-auth pages a mailed link or the sign-in form opens, each a chunk of its own. */
+const LINK_PAGES = ['ResetPasswordApp', 'VerifyEmailApp', 'RevertEmailApp', 'ConfirmEmailApp'];
+
+/** Those pages as chunks of a graph, numbered from `first` on. */
+function linkPageChunks(first: number): ChunkGraphNode[] {
+  return LINK_PAGES.map((stem, at) => ({
+    fileName: `static/${stem}-${(first + at).toString(16).padStart(16, '0')}.js`,
+    imports: [],
+    moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`],
+  }));
+}
+
+/** Those pages as chunks of a bundle Rolldown hands the plugin. */
+const linkPageBundle = (first: number): Record<string, ChunkGraphNode & { type: 'chunk' }> =>
+  Object.fromEntries(
+    linkPageChunks(first).map((chunk) => [chunk.fileName, { type: 'chunk' as const, ...chunk }]),
+  );
+
 const WEB_ROOT = path.resolve(import.meta.dirname, '../..');
 
 /** Text that compresses: a style sheet's worth of rules that repeat. */
@@ -407,6 +425,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
         imports: [],
         moduleIds: ['/repo/apps/web/src/lib/components/file-viewer/FileViewer.svelte'],
       },
+      ...linkPageChunks(0x20),
     ];
     const validHtml =
       '<link rel="modulepreload" crossorigin href="{{.BaseURL}}/static/svelte-0000000000000002.js">';
@@ -458,6 +477,16 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
         : node,
     );
     expect(verifyChunkIsolation(preAuthLeak)[0]).toContain('pre-auth chunk "App"');
+
+    // A page a mailed link opens is held to the same: it reaches no shell.
+    const linkPageLeak = cleanGraph.map((node) =>
+      node.fileName.startsWith('static/VerifyEmailApp-')
+        ? { ...node, imports: ['static/WorkspaceShellHost-0000000000000005.js'] }
+        : node,
+    );
+    expect(verifyChunkIsolation(linkPageLeak)).toContainEqual(
+      expect.stringContaining('pre-auth chunk "VerifyEmailApp" statically imports forbidden chunk'),
+    );
 
     // (e) Missing required pre-auth or host stems fail closed
     expect(
@@ -630,6 +659,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
           imports: [],
           moduleIds: ['/repo/apps/web/src/lib/components/file-viewer/FileViewer.svelte'],
         },
+        ...linkPageBundle(0x20),
       };
       await generate.call(ctx as never, {} as never, bundle as never, false);
       await expect(close.call(ctx as never)).rejects.toThrow(/could not read .*index\.html/);
@@ -718,6 +748,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
           imports: [],
           moduleIds: ['/repo/apps/web/src/lib/components/file-viewer/FileViewer.svelte'],
         },
+        ...linkPageBundle(0x20),
       };
       expect(() => generate.call(ctx as never, {} as never, leakingBundle as never, false)).toThrow(
         /organizations\.ts/,

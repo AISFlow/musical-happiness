@@ -13,6 +13,7 @@
   import { focusBack } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
+  import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { Button } from '$lib/ui/button/index.js';
   import { Label } from '$lib/ui/label/index.js';
 
@@ -131,9 +132,9 @@
       {#if problem}
         <p id="{uid}-problem" class="text-sm text-destructive" role="alert">{problem.text}</p>
       {/if}
-      <Button type="submit" class="justify-self-start roomy:min-h-touch" disabled={working}>
+      <SubmitButton {working} class="justify-self-start">
         {working ? m.account_working() : m.account_password_save()}
-      </Button>
+      </SubmitButton>
     </form>
   {/if}
 </div>
