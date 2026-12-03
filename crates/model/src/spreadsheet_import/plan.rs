@@ -11,8 +11,8 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::cells::{choices_of, is_email_address, parse_checkbox, parse_day, parse_number};
 use super::{
-    SPREADSHEET_MAX_CHOICES_PER_CELL, SPREADSHEET_MAX_NEW_OPTIONS, SpreadsheetWarningCode,
-    SpreadsheetWarnings, is_importable_type,
+    SPREADSHEET_MAX_CARD_BYTES, SPREADSHEET_MAX_CHOICES_PER_CELL, SPREADSHEET_MAX_NEW_OPTIONS,
+    SpreadsheetWarningCode, SpreadsheetWarnings, is_importable_type,
 };
 use crate::JsonMap;
 use crate::block::{
@@ -157,6 +157,15 @@ pub enum SpreadsheetPlanError {
         /// Why.
         source: CardPropertyError,
     },
+    /// The cards up to a row hold more than [`SPREADSHEET_MAX_CARD_BYTES`] together.
+    #[error(
+        "the cards of the rows up to row {row} hold more than {SPREADSHEET_MAX_CARD_BYTES} bytes of values and bodies"
+    )]
+    TooLarge {
+        /// The row whose card went past the bound, counted from 1 with the header as
+        /// row 1.
+        row: u32,
+    },
 }
 
 /// The cards `cards` makes on the board `board_id`, whose card properties are
@@ -168,9 +177,10 @@ pub enum SpreadsheetPlanError {
 ///
 /// Returns [`SpreadsheetPlanError::PropertyGone`] for a column mapped to a property the
 /// board does not have, [`SpreadsheetPlanError::NotImportable`] for one mapped to a
-/// property of a type that takes no values from a spreadsheet, and the other variants
-/// for a card that could not be stored, which the values it is given are fitted to
-/// avoid.
+/// property of a type that takes no values from a spreadsheet,
+/// [`SpreadsheetPlanError::TooLarge`] at the first row whose card makes the cards hold
+/// more than [`SPREADSHEET_MAX_CARD_BYTES`], and the other variants for a card that
+/// could not be stored, which the values it is given are fitted to avoid.
 pub fn plan_cards(
     board_id: &str,
     existing: &[CardPropertyDefinition],
@@ -195,7 +205,9 @@ pub fn plan_cards(
     }
     let mut warnings = SpreadsheetWarnings::new();
     let mut made = Vec::with_capacity(rows.len());
+    let mut held: usize = 0;
     for row in rows {
+        let row_number = row.row;
         let mut values = JsonMap::new();
         for (index, column) in columns.iter().enumerate() {
             let cell = row.cells.get(index).map_or("", |cell| cell.trim());
@@ -225,7 +237,12 @@ pub fn plan_cards(
                 ),
             }
         }
-        made.push(card_of(board_id, row, values, &definitions, &mut warnings)?);
+        let card = card_of(board_id, row, values, &definitions, &mut warnings)?;
+        held = held.saturating_add(card_bytes(&card));
+        if held > SPREADSHEET_MAX_CARD_BYTES {
+            return Err(SpreadsheetPlanError::TooLarge { row: row_number });
+        }
+        made.push(card);
     }
     Ok(CardsPlan {
         card_properties: definitions,
@@ -518,6 +535,34 @@ fn card_of(
     card.validate()
         .map_err(|source| SpreadsheetPlanError::InvalidCard { row, source })?;
     Ok(card)
+}
+
+/// How many bytes `card` holds of what [`SPREADSHEET_MAX_CARD_BYTES`] bounds: its fields
+/// and its body, as JSON in UTF-8.
+fn card_bytes(card: &Block) -> usize {
+    let body = card
+        .body
+        .as_ref()
+        .map_or(0, |body| json_bytes(body.document()));
+    json_bytes(&card.fields).saturating_add(body)
+}
+
+/// How many bytes `value` is as JSON in UTF-8, counted as it is written out.
+fn json_bytes(value: &impl serde::Serialize) -> usize {
+    /// A writer that keeps nothing of what it is given but how much.
+    struct Counted(usize);
+    impl std::io::Write for Counted {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counted = Counted(0);
+    // Writing a value of JSON fails only for a writer that fails, which this is not.
+    serde_json::to_writer(&mut counted, value).map_or(usize::MAX, |()| counted.0)
 }
 
 /// What fitting did to a value.

@@ -696,3 +696,95 @@ async fn five_thousand_rows_are_added_in_one_write() {
     );
     ts.teardown().await;
 }
+
+/// A writer that keeps adding a card to the board `board_id` while `importing` runs: how
+/// long each write took, and the statuses of those that failed.
+async fn write_while(
+    client: &Client,
+    board_id: &str,
+    importing: &tokio::task::JoinHandle<ApiResponse>,
+) -> (Vec<std::time::Duration>, Vec<StatusCode>) {
+    let mut took = Vec::new();
+    let mut failed = Vec::new();
+    let path = format!("{TEST_WS}/boards/{board_id}/cards");
+    while !importing.is_finished() {
+        let started = std::time::Instant::now();
+        let written = client
+            .post(&path, &json!({"title": format!("beside {}", took.len())}))
+            .await;
+        took.push(started.elapsed());
+        if written.status != StatusCode::CREATED {
+            failed.push(written.status);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    (took, failed)
+}
+
+#[tokio::test]
+async fn a_writer_waits_briefly_while_five_thousand_rows_are_written() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = board_with_status(&ts, ContainerVisibility::Private).await;
+    // On SQLite every writer of the server waits for the write: one of another board
+    // says how long. On PostgreSQL only the writers of the board do: one of the same.
+    let on_sqlite = fvoci_store::testing::db_type_of_the_tests() == fvoci_store::DbType::Sqlite;
+    let beside = if on_sqlite {
+        board_with_status(&ts, ContainerVisibility::Private)
+            .await
+            .id
+    } else {
+        board.id.clone()
+    };
+    let csv: String = std::iter::once("Title,Status,Note,Points,Due\n".to_owned())
+        .chain((1..=5_000).map(|row| {
+            format!(
+                "row {row},{},a note of row {row} that says a little,{},2026-{:02}-{:02}\n",
+                ["Todo", "Doing", "Done"][row % 3],
+                row % 13,
+                row % 12 + 1,
+                row % 28 + 1
+            )
+        }))
+        .collect();
+    let options = json!({"columns": [
+        {"column": 0, "target": "title"},
+        {"column": 1, "target": "property", "propertyId": "status"},
+        {"column": 2, "target": "newProperty", "propertyType": "text"},
+        {"column": 3, "target": "newProperty", "propertyType": "number"},
+        {"column": 4, "target": "newProperty", "propertyType": "date"},
+    ]});
+    let started = std::time::Instant::now();
+    let importing = {
+        let (client, board_id) = (ts.client.clone(), board.id.clone());
+        tokio::spawn(async move {
+            import_cards(&client, &board_id, "many.csv", csv.into(), Some(options)).await
+        })
+    };
+    let (took, failed) = write_while(&ts.client, &beside, &importing).await;
+    let imported = importing.await.expect("the import ran");
+    let import_took = started.elapsed();
+    imported.check_created();
+    let imported: SpreadsheetCardsImported = imported.json();
+    assert_eq!(imported.imported_count, 5_000);
+    let longest = took.iter().max().copied().unwrap_or_default();
+    eprintln!(
+        "5,000 rows on {}: import {import_took:?}, {} writes to {} board beside it, the longest {longest:?}",
+        if on_sqlite { "SQLite" } else { "PostgreSQL" },
+        took.len(),
+        if on_sqlite { "another" } else { "the same" },
+    );
+    assert!(
+        failed.is_empty(),
+        "every write beside the import is stored: {failed:?}"
+    );
+    assert!(!took.is_empty(), "a write was made while the import ran");
+    assert!(
+        longest < std::time::Duration::from_secs(15),
+        "a writer waits a few seconds at most, not {longest:?}"
+    );
+    assert!(
+        import_took < std::time::Duration::from_secs(60),
+        "the import is done in well under the store's lock timeout, not {import_took:?}"
+    );
+    ts.teardown().await;
+}

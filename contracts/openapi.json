@@ -22589,7 +22589,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/import-spreadsheet": {
       "post": {
-        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike.",
+        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more\nthan 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image\nor a file a body's Markdown names (`fvoci-file://`) is left out with a warning\n(`bodyDropped`): an import brings no files.\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
         "operationId": "importSpreadsheetBoard",
         "parameters": [
           {
@@ -22640,7 +22640,17 @@
                 }
               }
             },
-            "description": "The file cannot be read as a spreadsheet, as for `previewSpreadsheet`."
+            "description": "The file cannot be read as a spreadsheet, as for `previewSpreadsheet`, or its rows' cards would hold more than 32 MiB together (`spreadsheet_too_large`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user runs an import already (`import_running`), or the server as many as it may (`server_imports_busy`)."
           },
           "default": {
             "content": {
@@ -24278,7 +24288,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/import-spreadsheet": {
       "post": {
-        "description": "Adds a card for each row of the `.csv`, `.tsv` or `.xlsx` file with something in the\ncolumns `options.columns` maps, after the board's last card, in one transaction: a\ncolumn is the cards' titles (`title`), their bodies in Markdown (`body`), a property of\nthe board (`property`, by `propertyId`), a property to add (`newProperty`), or\nnothing (`skip`). The options rows name that a `select` or `multiSelect` property\nlacks are added to it. A value that does not fit its property is left out with a\nwarning.\n\nFor whoever may add cards to the board (403, or 404 for a board that is not there\nfor them or no board of cards); one whose mapping adds a property, for whoever may\nchange its properties too (403). Where the caller may not, a property gets no\noptions, and a value naming one it lacks is left out with a warning. A mapping that\nis no mapping of the sheet's columns onto the board is 400 under `/columns/N`; a\nproperty mapped to that the board no longer has, or that is of a type that takes no\nvalues from a spreadsheet now, is 409; what `previewSpreadsheet` refuses is refused\nalike. The board's listeners hear of the board, where its properties changed, and of\neach card.",
+        "description": "Adds a card for each row of the `.csv`, `.tsv` or `.xlsx` file with something in the\ncolumns `options.columns` maps, after the board's last card, in one transaction: a\ncolumn is the cards' titles (`title`), their bodies in Markdown (`body`), a property of\nthe board (`property`, by `propertyId`), a property to add (`newProperty`), or\nnothing (`skip`). The options rows name that a `select` or `multiSelect` property\nlacks are added to it. A value that does not fit its property is left out with a\nwarning.\n\nFor whoever may add cards to the board (403, or 404 for a board that is not there\nfor them or no board of cards); one whose mapping adds a property, for whoever may\nchange its properties too (403). Where the caller may not, a property gets no\noptions, and a value naming one it lacks is left out with a warning. A mapping that\nis no mapping of the sheet's columns onto the board is 400 under `/columns/N`; a\nproperty mapped to that the board no longer has, or that is of a type that takes no\nvalues from a spreadsheet now, is 409; what `previewSpreadsheet` and\n`importSpreadsheetBoard` refuse is refused alike, and an import is one of the user's\nand the server's imports as there (429). The board's listeners hear of the board,\nwhere its properties changed, and of each card.",
         "operationId": "importSpreadsheetCards",
         "parameters": [
           {
@@ -24329,7 +24339,17 @@
                 }
               }
             },
-            "description": "The file cannot be read as a spreadsheet, as for `previewSpreadsheet`."
+            "description": "The file cannot be read as a spreadsheet, as for `previewSpreadsheet`, or its rows' cards would hold more than 32 MiB together (`spreadsheet_too_large`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user runs an import already (`import_running`), or the server as many as it may (`server_imports_busy`)."
           },
           "default": {
             "content": {

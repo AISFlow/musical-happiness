@@ -303,7 +303,9 @@ pub(super) fn map_rows(
     })
 }
 
-/// The body a row's Markdown makes, if any.
+/// The body a row's Markdown makes, if any. An image or a file it names
+/// (`fvoci-file://`) is a file of the board the Markdown was written of, which an import
+/// brings no file of: its place is left empty, with a warning.
 fn body_of_row(
     markdown: &str,
     row: u32,
@@ -313,14 +315,24 @@ fn body_of_row(
     if markdown.is_empty() {
         return None;
     }
+    let column = column.and_then(|at| u32::try_from(at).ok());
     match body_of_markdown(None, markdown) {
+        Ok(BodyChange::Set(body)) if !body.file_ids().is_empty() => {
+            warnings.push(
+                SpreadsheetWarningCode::BodyDropped,
+                Some(row),
+                column,
+                "the images and files the Markdown names were left out: an import brings no files",
+            );
+            body.with_files_renamed(|_| None)
+        }
         Ok(BodyChange::Set(body)) => Some(body),
         Ok(BodyChange::Clear | BodyChange::Keep) => None,
         Err(error) => {
             warnings.push(
                 SpreadsheetWarningCode::BodyDropped,
                 Some(row),
-                column.and_then(|at| u32::try_from(at).ok()),
+                column,
                 format!("the Markdown makes no body: {error}"),
             );
             None

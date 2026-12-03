@@ -184,6 +184,29 @@ fn numbers_are_shown_to_fifteen_significant_digits() {
 }
 
 #[test]
+fn a_first_sheet_of_nothing_but_control_characters_is_passed_over() {
+    let sheets = [
+        XlsxSheet::new(
+            "Bell",
+            r#"<row><c t="inlineStr"><is><t>_x0007_ _xFEFF_</t></is></c></row>"#,
+        ),
+        XlsxSheet::new(
+            "Data",
+            r#"<row><c t="inlineStr"><is><t>Title</t></is></c></row>"#,
+        ),
+    ];
+    let bytes = build_xlsx(&sheets, XlsxParts::default());
+    let read = read_workbook(&bytes, None).expect("the workbook is read");
+    assert_eq!(read.selected, "Data");
+    assert_eq!(texts(&read), [vec!["Title"]]);
+    let asked = read_workbook(&bytes, Some("Bell")).expect("the sheet is read by name");
+    assert_eq!(
+        asked.selected, "Bell",
+        "a sheet asked for by name is read as it is"
+    );
+}
+
+#[test]
 fn a_hidden_first_sheet_is_read_where_no_visible_sheet_has_cells() {
     let sheets = [
         XlsxSheet {

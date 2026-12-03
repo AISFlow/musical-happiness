@@ -221,7 +221,14 @@ async fn handle_preview_spreadsheet(
 ///
 /// The user becomes the board's admin, as `createBoard` makes one; a guest is 403. A
 /// mapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what
-/// `previewSpreadsheet` refuses is refused alike.
+/// `previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more
+/// than 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image
+/// or a file a body's Markdown names (`fvoci-file://`) is left out with a warning
+/// (`bodyDropped`): an import brings no files.
+///
+/// It is an import as `importArchive` is: a user runs one import at a time, and the
+/// server as many as its setting `max_concurrent_imports` (2 unless set). Over either it
+/// is 429 with the reason `import_running` or `server_imports_busy`.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/boards/import-spreadsheet",
@@ -233,7 +240,13 @@ async fn handle_preview_spreadsheet(
         (status = 201, description = "The board that was made.", body = SpreadsheetBoardImported),
         (
             status = 422,
-            description = "The file cannot be read as a spreadsheet, as for `previewSpreadsheet`.",
+            description = "The file cannot be read as a spreadsheet, as for `previewSpreadsheet`, or its rows' cards would hold more than 32 MiB together (`spreadsheet_too_large`).",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 429,
+            description = "The user runs an import already (`import_running`), or the server as many as it may (`server_imports_busy`).",
             body = Problem,
             content_type = "application/problem+json",
         ),
@@ -280,9 +293,10 @@ async fn handle_import_spreadsheet_board(
 /// options, and a value naming one it lacks is left out with a warning. A mapping that
 /// is no mapping of the sheet's columns onto the board is 400 under `/columns/N`; a
 /// property mapped to that the board no longer has, or that is of a type that takes no
-/// values from a spreadsheet now, is 409; what `previewSpreadsheet` refuses is refused
-/// alike. The board's listeners hear of the board, where its properties changed, and of
-/// each card.
+/// values from a spreadsheet now, is 409; what `previewSpreadsheet` and
+/// `importSpreadsheetBoard` refuse is refused alike, and an import is one of the user's
+/// and the server's imports as there (429). The board's listeners hear of the board,
+/// where its properties changed, and of each card.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/boards/{boardId}/import-spreadsheet",
@@ -294,7 +308,13 @@ async fn handle_import_spreadsheet_board(
         (status = 201, description = "The cards that were added.", body = SpreadsheetCardsImported),
         (
             status = 422,
-            description = "The file cannot be read as a spreadsheet, as for `previewSpreadsheet`.",
+            description = "The file cannot be read as a spreadsheet, as for `previewSpreadsheet`, or its rows' cards would hold more than 32 MiB together (`spreadsheet_too_large`).",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 429,
+            description = "The user runs an import already (`import_running`), or the server as many as it may (`server_imports_busy`).",
             body = Problem,
             content_type = "application/problem+json",
         ),

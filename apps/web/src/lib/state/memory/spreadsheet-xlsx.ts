@@ -394,7 +394,18 @@ function cellText(
   }
 }
 
-/** The sheet `asked` of the workbook, or its first visible sheet with cells. */
+/**
+ * Whether a sheet has something in it once a reader leaves out the control
+ * characters and the byte order marks its cells hold, as the server asks: a
+ * sheet of nothing else is passed over as one with no cells is.
+ */
+function hasSomething(rows: readonly { cells: readonly string[] }[]): boolean {
+  // eslint-disable-next-line no-control-regex
+  const nothing = /^[\p{Cc}\p{White_Space}\uFEFF]*$/u;
+  return rows.some((row) => row.cells.some((cell) => !nothing.test(cell)));
+}
+
+/** The sheet `asked` of the workbook, or its first visible sheet with something in it. */
 export async function readWorkbook(
   bytes: Uint8Array,
   asked: string | undefined,
@@ -455,7 +466,7 @@ export async function readWorkbook(
   for (const sheet of sheets.filter((each) => !each.hidden)) {
     try {
       const rows = await read(sheet.part);
-      if (rows.length > 0)
+      if (hasSomething(rows))
         return {
           sheets: names,
           selected: sheet.name,

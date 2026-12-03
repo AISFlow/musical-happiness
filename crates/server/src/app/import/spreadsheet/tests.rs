@@ -274,3 +274,46 @@ fn rows_are_mapped_and_empty_ones_skipped() {
         "the note is not mapped"
     );
 }
+
+#[test]
+fn files_a_body_names_are_left_out_with_a_warning() {
+    let text = "Task,Note\nA,\"see ![moon](fvoci-file://moon.png) and [r](fvoci-file://r.pdf)\"\nB,![only](fvoci-file://only.png)\n";
+    let grid = read_grid("t.csv", text.as_bytes(), None).expect("read");
+    let columns = [
+        ColumnMapping {
+            column: 0,
+            target: ColumnTarget::Title,
+            property_id: None,
+            name: None,
+            property_type: None,
+        },
+        ColumnMapping {
+            column: 1,
+            target: ColumnTarget::Body,
+            property_id: None,
+            name: None,
+            property_type: None,
+        },
+    ];
+    let mapped = map_rows(grid, &columns, Destination::NewBoard).expect("mapped");
+    let first = mapped.cards.rows[0].body.as_ref().expect("text is left");
+    assert!(first.file_ids().is_empty(), "no file is named");
+    assert!(
+        serde_json::to_string(first.document())
+            .expect("JSON")
+            .contains("see "),
+        "the text around them stays"
+    );
+    assert!(
+        mapped.cards.rows[1].body.is_none(),
+        "a body of nothing but an image is no body"
+    );
+    let dropped: Vec<Option<u32>> = mapped
+        .warnings
+        .into_list()
+        .iter()
+        .filter(|warning| warning.code == SpreadsheetWarningCode::BodyDropped)
+        .map(|warning| warning.row)
+        .collect();
+    assert_eq!(dropped, [Some(2), Some(3)]);
+}

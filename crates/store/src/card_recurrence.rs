@@ -113,19 +113,43 @@ pub(crate) async fn settle_new(
     block: &mut Block,
     telling: Telling,
 ) -> Result<(), StoreError> {
-    if block.block_type != BlockType::Card {
+    if !settle_new_alone(block) {
         return Ok(());
+    }
+    let board = containers::get_container(scope, &block.container_id).await?;
+    settle_new_on(&board, block, telling)
+}
+
+/// Settles the members of the recurrence of a new block of `board`, as it is held, as
+/// [`settle_new`] does without reading the board.
+///
+/// # Errors
+///
+/// As [`settle_new`].
+pub(crate) fn settle_new_on(
+    board: &Container,
+    block: &mut Block,
+    telling: Telling,
+) -> Result<(), StoreError> {
+    if settle_new_alone(block) && !repeats_on(board) {
+        refuse_or_drop(block, telling)?;
+    }
+    Ok(())
+}
+
+/// Settles what a new block's recurrence is without its board: a card has no next card
+/// yet, and one that does not repeat has no recurrence. Whether the card repeats, so
+/// that its board says whether its cards may.
+fn settle_new_alone(block: &mut Block) -> bool {
+    if block.block_type != BlockType::Card {
+        return false;
     }
     forget_next(block);
     if Recurrence::of_fields(&block.fields).is_none() {
         block.fields.remove(RECURRENCE_FIELD);
-        return Ok(());
+        return false;
     }
-    let board = containers::get_container(scope, &block.container_id).await?;
-    if !repeats_on(&board) {
-        refuse_or_drop(block, telling)?;
-    }
-    Ok(())
+    true
 }
 
 /// Settles the members of the recurrence of a card that is changed from `existing`

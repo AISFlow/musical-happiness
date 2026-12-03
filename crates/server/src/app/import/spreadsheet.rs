@@ -3,11 +3,14 @@
 //! with a table and a kanban view, or added to a board that is there, each in one
 //! transaction.
 //!
-//! The file is read, its rows made into cards and the cards planned against a board's
-//! properties on a blocking thread ([`read::read_grid`], [`columns::map_rows`],
-//! [`fvoci_model::plan_cards`]); a board that is there is held only to check its
-//! properties are still those planned against and to write
-//! ([`fvoci_store::Store::append_planned_cards`]).
+//! An import takes one of the user's import places ([`App::start_import`]), as an
+//! archive's does, and holds it until its cards are stored, also on the blocking thread
+//! a request that goes away leaves running. The file is read, its rows made into cards
+//! and the cards planned against a board's properties there ([`read::read_grid`],
+//! [`columns::map_rows`], [`fvoci_model::plan_cards`]), before the board's structure is
+//! guarded; a board that is there is held only to check its properties are still those
+//! planned against and to write ([`fvoci_store::Store::append_planned_cards`]), and the
+//! cards are written all at once.
 
 mod columns;
 mod read;
@@ -15,18 +18,19 @@ mod read;
 mod tests;
 
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, ContainerVisibility, ContainersAndBlocks,
-    ImportColumn, JsonMap, NewOptions, PAGE_ORDER_FIELD, PropertyType, SpreadsheetBoardImported,
-    SpreadsheetCards, SpreadsheetCardsImported, SpreadsheetImportOptions, SpreadsheetPlanError,
-    SpreadsheetPreview, SpreadsheetWarnings, new_id, plan_cards, spread_view_orders,
+    Block, BlockType, CardPropertyDefinition, CardsPlan, Container, ContainerKind,
+    ContainerVisibility, ContainersAndBlocks, ImportColumn, JsonMap, NewOptions, PAGE_ORDER_FIELD,
+    PropertyType, SpreadsheetBoardImported, SpreadsheetCards, SpreadsheetCardsImported,
+    SpreadsheetImportOptions, SpreadsheetPlanError, SpreadsheetPreview, SpreadsheetWarnings,
+    new_id, plan_cards, spread_view_orders,
 };
-use fvoci_store::SpreadsheetAppend;
+use fvoci_store::{PlannedAppend, SpreadsheetAppend};
 use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::super::language::Language;
-use super::super::{App, Changes, Reached};
-use crate::error::AppError;
+use super::super::{App, Changes, Reached, Slot};
+use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 use columns::{Destination, MappedRows, map_rows, preview_of};
 use read::{Grid, file_stem, read_grid};
@@ -55,6 +59,16 @@ async fn off_thread<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await.map_err(|error| {
         AppError::internal(format_args!("spreadsheet import worker failed: {error}"))
     })?
+}
+
+/// Runs `work` on a blocking thread that holds `slot`, an import's place, until the work
+/// ends, also where the request goes away meanwhile; gives the place back with what the
+/// work made, and lets it go with the work where it fails.
+async fn off_thread_holding<T: Send + 'static>(
+    slot: Slot,
+    work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
+) -> Result<(T, Slot), AppError> {
+    off_thread(move || work().map(|made| (made, slot))).await
 }
 
 /// The board a spreadsheet's cards go to, or why not: refused (403) or not found unless
@@ -103,12 +117,15 @@ impl App {
     /// transaction: its properties as `options` maps the sheet's columns, a card for
     /// each row with something in it, a table view, and, where a property is a
     /// `select`, a kanban view grouped by the first. The caller, who makes boards in the
-    /// workspace as the route checks, becomes its admin.
+    /// workspace as the route checks, becomes its admin. The import takes one of the
+    /// user's import places until the board is stored.
     ///
     /// # Errors
     ///
-    /// Returns 400 for a mapping that is no mapping of the sheet's columns, 422 as
-    /// [`App::preview_spreadsheet`] says, and the errors of
+    /// Returns 429 where the user or the server runs as many imports as it may, 400 for a
+    /// mapping that is no mapping of the sheet's columns, 422 as
+    /// [`App::preview_spreadsheet`] says and for rows whose cards would hold more than
+    /// [`fvoci_model::SPREADSHEET_MAX_CARD_BYTES`], and the errors of
     /// [`App::create_containers_and_blocks_with_admin`].
     pub async fn import_spreadsheet_board(
         &self,
@@ -118,9 +135,10 @@ impl App {
         options: SpreadsheetImportOptions,
         accept_language: Option<&str>,
     ) -> Result<SpreadsheetBoardImported, AppError> {
+        let slot = self.start_import(user_id)?;
         let language = self.language_for(user_id, accept_language).await?;
         let workspace = workspace_id.to_owned();
-        let (made, skipped_empty_rows, warnings) = off_thread(move || {
+        let (made, _slot) = off_thread_holding(slot, move || {
             let SpreadsheetImportOptions {
                 board_title,
                 sheet,
@@ -132,13 +150,17 @@ impl App {
             new_board(workspace, title, mapped, language)
         })
         .await?;
+        let NewBoard {
+            made,
+            cards,
+            skipped_empty_rows,
+            warnings,
+        } = made;
         let view_id = made
             .blocks
             .first()
             .map_or_else(String::new, |view| view.id.clone());
-        let created = self
-            .create_containers_and_blocks_with_admin(made, user_id)
-            .await?;
+        let created = self.create_with_new_cards(made, cards, user_id).await?;
         let board = created
             .containers
             .into_iter()
@@ -165,7 +187,8 @@ impl App {
     /// Adds a card for each row of a spreadsheet with something in it to the board `on`
     /// reaches, after its last, in one transaction with the properties `options` maps
     /// columns to that it lacks and the options rows name that its `select` and
-    /// `multiSelect` properties lack.
+    /// `multiSelect` properties lack. The import takes one of the user's import places
+    /// until the cards are stored.
     ///
     /// The caller is one who may add cards to the board; one who adds properties, one who
     /// may change them too. Where the caller may not change the properties, a property
@@ -174,11 +197,12 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 403 or 404 for a board the caller may not add cards to, 403 for one whose
-    /// properties they may not change when the mapping adds one, 400 for a mapping that
-    /// is no mapping of the sheet's columns onto the board, 409 for a property mapped to
-    /// that the board has no more or is of a type that takes no values from a
-    /// spreadsheet now, and 422 as [`App::preview_spreadsheet`] says.
+    /// Returns 403 or 404 for a board the caller may not add cards to, 429 where the user
+    /// or the server runs as many imports as it may, 403 for one whose properties they
+    /// may not change when the mapping adds one, 400 for a mapping that is no mapping of
+    /// the sheet's columns onto the board, 409 for a property mapped to that the board
+    /// has no more or is of a type that takes no values from a spreadsheet now, and 422
+    /// as [`App::import_spreadsheet_board`] says.
     pub async fn import_spreadsheet_cards(
         &self,
         on: &Reached,
@@ -186,18 +210,23 @@ impl App {
         options: SpreadsheetImportOptions,
     ) -> Result<SpreadsheetCardsImported, AppError> {
         let board = require_spreadsheet_board(on)?.clone();
+        let slot = self.start_import(on.user_id())?;
         let properties = board.card_properties.clone();
-        let mapped = off_thread(move || {
+        let (mapped, slot) = off_thread_holding(slot, move || {
             let grid = read_grid(&upload.file_name, &upload.bytes, options.sheet.as_deref())?;
             map_rows(grid, &options.columns, Destination::Board(&properties))
         })
         .await?;
-        new_options_for(on, &mapped.cards.columns)?;
         let MappedRows {
             cards,
             skipped_empty_rows,
             mut warnings,
         } = mapped;
+        // Planned before the board's structure is guarded: a writer of the board that
+        // waits for the guard does not wait for the plan too.
+        let new_options = new_options_for(on, &cards.columns)?;
+        let first =
+            Planned::of(&board.id, &board.card_properties, &cards, new_options, slot).await?;
         let appended = {
             let _structure = self.collab().changing_structure(self, &board.id).await;
             // What the caller may do now, read again just before the write: a grant taken
@@ -205,7 +234,7 @@ impl App {
             let now = self.reach(on.user_id(), &board.id).await?;
             let held = require_spreadsheet_board(&now)?;
             let new_options = new_options_for(&now, &cards.columns)?;
-            self.append_planned(held, &cards, new_options, on.user_id())
+            self.append_planned(&held.id, &cards, first, new_options, on.user_id())
                 .await?
         };
         warnings.extend(appended.warnings);
@@ -233,10 +262,51 @@ impl App {
 /// How many times rows are planned against a board whose properties change meanwhile.
 const PLAN_ATTEMPTS: usize = 2;
 
+/// Rows planned as cards against a board's properties, and the import's place, held
+/// while they were.
+struct Planned {
+    /// The properties the rows were planned against.
+    against: Vec<CardPropertyDefinition>,
+    /// Whether the plan adds options.
+    new_options: NewOptions,
+    plan: CardsPlan,
+    slot: Slot,
+}
+
+impl Planned {
+    /// Plans `cards` against `against`, the properties of the board `board_id`, on a
+    /// blocking thread that holds `slot`.
+    ///
+    /// # Errors
+    ///
+    /// What [`plan_refusal`] answers.
+    async fn of(
+        board_id: &str,
+        against: &[CardPropertyDefinition],
+        cards: &SpreadsheetCards,
+        new_options: NewOptions,
+        slot: Slot,
+    ) -> Result<Self, AppError> {
+        let (board_id, properties, rows) = (board_id.to_owned(), against.to_vec(), cards.clone());
+        let (plan, slot) = off_thread_holding(slot, move || {
+            plan_cards(&board_id, &properties, rows, new_options).map_err(plan_refusal)
+        })
+        .await?;
+        Ok(Self {
+            against: against.to_vec(),
+            new_options,
+            plan,
+            slot,
+        })
+    }
+}
+
 impl App {
-    /// Plans `cards` against the properties of `board` (as it is held) on a blocking
-    /// thread, then adds them where the properties are still those; plans again where
-    /// they changed in between, up to [`PLAN_ATTEMPTS`] times.
+    /// Adds the cards of `planned` to the board `board_id`, where its properties are still
+    /// those it was planned against and it adds options as `new_options` says now; plans
+    /// `cards` again, on a blocking thread, against the properties the write found where
+    /// they changed in between, up to [`PLAN_ATTEMPTS`] plans, and as `new_options` says
+    /// where the caller's grant changed since the plan.
     ///
     /// # Errors
     ///
@@ -244,30 +314,42 @@ impl App {
     /// storing answer.
     async fn append_planned(
         &self,
-        board: &Container,
+        board_id: &str,
         cards: &SpreadsheetCards,
+        planned: Planned,
         new_options: NewOptions,
         user_id: &str,
     ) -> Result<SpreadsheetAppend, AppError> {
-        let mut against = board.card_properties.clone();
-        for _ in 0..PLAN_ATTEMPTS {
-            let (board_id, properties, rows) = (board.id.clone(), against.clone(), cards.clone());
-            let plan = off_thread(move || {
-                plan_cards(&board_id, &properties, rows, new_options).map_err(plan_refusal)
-            })
-            .await?;
-            let stored = self.store();
-            if let Some(appended) = stored
-                .append_planned_cards(&board.id, &against, plan, user_id)
+        let mut planned = planned;
+        let mut plans = 1;
+        if planned.new_options != new_options {
+            plans += 1;
+            planned =
+                Planned::of(board_id, &planned.against, cards, new_options, planned.slot).await?;
+        }
+        loop {
+            let Planned {
+                against,
+                plan,
+                slot,
+                ..
+            } = planned;
+            let now = match self
+                .store()
+                .append_planned_cards(board_id, &against, plan, user_id)
                 .await?
             {
-                return Ok(appended);
+                PlannedAppend::Stored(appended) => return Ok(*appended),
+                PlannedAppend::Changed(now) => now,
+            };
+            if plans >= PLAN_ATTEMPTS {
+                return Err(AppError::conflict(
+                    "the board's properties changed while the rows were planned: import again",
+                ));
             }
-            against = stored.get_container(&board.id).await?.card_properties;
+            plans += 1;
+            planned = Planned::of(board_id, &now, cards, new_options, slot).await?;
         }
-        Err(AppError::conflict(
-            "the board's properties changed while the rows were planned: import again",
-        ))
     }
 }
 
@@ -301,6 +383,10 @@ fn plan_refusal(refused: SpreadsheetPlanError) -> AppError {
         SpreadsheetPlanError::InvalidCard { .. } | SpreadsheetPlanError::InvalidValue { .. } => {
             AppError::bad_request(refused)
         }
+        SpreadsheetPlanError::TooLarge { .. } => AppError::unprocessable_entity(format_args!(
+            "{refused}: import fewer rows or columns at a time"
+        ))
+        .with_reason(Reason::SpreadsheetTooLarge),
     }
 }
 
@@ -322,13 +408,24 @@ fn board_title_of(asked: Option<&str>, file_name: &str, grid: &Grid) -> String {
         .collect()
 }
 
+/// A board made of a spreadsheet, before it is stored.
+struct NewBoard {
+    /// The board and its views.
+    made: ContainersAndBlocks,
+    /// Its cards, in the order of the rows, without places: they are placed as they are
+    /// stored.
+    cards: Vec<Block>,
+    skipped_empty_rows: u32,
+    warnings: SpreadsheetWarnings,
+}
+
 /// The board, its views and its cards, made of `mapped`.
 fn new_board(
     workspace_id: String,
     title: String,
     mapped: MappedRows,
     language: Language,
-) -> Result<(ContainersAndBlocks, u32, SpreadsheetWarnings), AppError> {
+) -> Result<NewBoard, AppError> {
     let MappedRows {
         cards,
         skipped_empty_rows,
@@ -347,21 +444,16 @@ fn new_board(
         ..Container::default()
     };
     board.validate().map_err(AppError::bad_request)?;
-    let mut blocks = views_of(&board, language);
-    let orders = spread_view_orders(plan.cards.len());
-    for (mut card, order) in plan.cards.into_iter().zip(orders) {
-        card.fields
-            .insert(PAGE_ORDER_FIELD.to_owned(), Value::String(order));
-        blocks.push(card);
-    }
-    Ok((
-        ContainersAndBlocks {
+    let views = views_of(&board, language);
+    Ok(NewBoard {
+        made: ContainersAndBlocks {
             containers: vec![board],
-            blocks,
+            blocks: views,
         },
+        cards: plan.cards,
         skipped_empty_rows,
         warnings,
-    ))
+    })
 }
 
 /// The views of a board made of a spreadsheet: a table of every property, and, where a

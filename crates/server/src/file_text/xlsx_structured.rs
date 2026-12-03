@@ -232,9 +232,9 @@ struct Selected {
     passed_over: Vec<(String, ReadWorkbookError)>,
 }
 
-/// The sheet asked for by name, or the first visible one with something in it. A visible
-/// sheet past a bound of its own is passed over for the next; where none fits, the first
-/// one's bound is the answer.
+/// The sheet asked for by name, or the first visible one with something in it
+/// ([`has_something`]). A visible sheet past a bound of its own is passed over for the
+/// next; where none fits, the first one's bound is the answer.
 fn select_sheet(
     package: &mut Package<'_, '_>,
     sheets: &[SheetEntry],
@@ -261,7 +261,7 @@ fn select_sheet(
     let mut passed_over = Vec::new();
     for entry in sheets.iter().filter(|entry| !entry.hidden) {
         match package.sheet(&entry.part, context) {
-            Ok(read) if !read.rows.is_empty() => {
+            Ok(read) if has_something(&read) => {
                 return Ok(selected(&entry.name, read, passed_over));
             }
             Ok(_) => {}
@@ -280,6 +280,19 @@ fn select_sheet(
         ReadSheet::default()
     };
     Ok(selected(&first.name, read, Vec::new()))
+}
+
+/// Whether a sheet has something in it once a reader leaves out the control characters
+/// and the byte order marks its cells hold: a character that is none of those and no
+/// white space. A sheet of nothing else is passed over as one with no cells is.
+fn has_something(read: &ReadSheet) -> bool {
+    read.rows.iter().any(|row| {
+        row.cells.iter().any(|cell| {
+            cell.chars().any(|character| {
+                !character.is_control() && !character.is_whitespace() && character != '\u{feff}'
+            })
+        })
+    })
 }
 
 /// The archive of a workbook and what is left of its budget of unpacked bytes.

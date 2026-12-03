@@ -193,6 +193,57 @@ describe('the memory backend, as the server', () => {
     const made = [...world.blocks.values()].filter((block) => block.title === 'One');
     expect(made).toEqual([]);
   });
+
+  it('leaves out the files a body names, with a warning', async () => {
+    const { backend, world } = await openFirstBoard();
+    const made = await backend.spreadsheets.importSpreadsheetBoard(
+      world.workspace.id,
+      csv(
+        'Task,Note\nA,see ![moon](fvoci-file://moon.png) and [r](fvoci-file://r.pdf)\nB,![only](fvoci-file://only.png)\n',
+      ),
+      {
+        columns: [
+          { column: 0, target: 'title' },
+          { column: 1, target: 'body' },
+        ],
+      },
+    );
+    expect(made.importedCount).toBe(2);
+    const dropped = made.warnings.filter((warning) => warning.code === 'bodyDropped');
+    expect(dropped.map((warning) => warning.row)).toEqual([2, 3]);
+    const cards = made.createdCardIds.map((id) => world.blocks.get(id));
+    expect(JSON.stringify(cards[0]?.body)).toContain('see');
+    expect(JSON.stringify(cards[0]?.body)).not.toContain('fvoci-file');
+    expect(cards[1]?.body ?? null).toBeNull();
+  });
+
+  it('refuses rows whose cards hold more than 32 MiB together', async () => {
+    const { backend, world } = await openFirstBoard();
+    // 63 columns of 20 two-letter choices each, of 100 labels: some 50,000 bytes a card.
+    const columns = Array.from({ length: 63 }, (_, at) => at);
+    const lines = Array.from({ length: 700 }, (_, row) =>
+      columns
+        .map(() =>
+          Array.from({ length: 20 }, (_, choice) =>
+            String((row + choice) % 100).padStart(2, '0'),
+          ).join(';'),
+        )
+        .join(','),
+    );
+    const text = [columns.map((at) => `Tags ${at}`).join(','), ...lines].join('\n');
+    const before = world.containers.size;
+    await expect(
+      backend.spreadsheets.importSpreadsheetBoard(world.workspace.id, csv(text), {
+        columns: columns.map((column) => ({
+          column,
+          target: 'newProperty' as const,
+          propertyType: 'multiSelect' as const,
+          name: `Tags ${column}`,
+        })),
+      }),
+    ).rejects.toMatchObject({ status: 422, reason: 'spreadsheet_too_large' });
+    expect(world.containers.size).toBe(before);
+  });
 });
 
 describe('importSpreadsheetBoard', () => {

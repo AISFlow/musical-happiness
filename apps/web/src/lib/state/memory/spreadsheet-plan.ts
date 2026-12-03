@@ -43,6 +43,8 @@ const MAX_HEADER_CHARS = 200;
 const TITLE_MAX_CHARS = 255;
 const MAX_CHOICES_PER_CELL = 20;
 const MAX_OPTION_LABEL_CHARS = 200;
+/** The most bytes the cards of a sheet hold together, values and bodies as JSON. */
+const MAX_CARD_BYTES = 32 * 1024 * 1024;
 const OPTION_COLORS: PropertyColor[] = [
   'blue',
   'green',
@@ -242,8 +244,30 @@ function choiceWarnings(
 }
 
 /** The body a row's Markdown makes, read as the server reads it; none for none. */
-function bodyOf(markdown: string): DocNode | null {
-  const { content } = markdownToBlocks(markdown);
+/** An image or a link that names a file of a board (`fvoci-file://`), in Markdown. */
+const FILE_TARGET = /!?\[(?:\\.|[^\]\\])*\]\(\s*fvoci-file:\/\/[^)]*\)/g;
+
+/**
+ * The body a row's Markdown makes, if any. An image or a file it names
+ * (`fvoci-file://`) is a file of the board the Markdown was written of, which an
+ * import brings no file of: it is left out, with a warning.
+ */
+function bodyOf(
+  markdown: string,
+  row: number,
+  column: number | undefined,
+  warnings: SpreadsheetWarning[],
+): DocNode | null {
+  const kept = markdown.replace(FILE_TARGET, '');
+  if (kept !== markdown)
+    warn(
+      warnings,
+      'bodyDropped',
+      'the images and files the Markdown names were left out: an import brings no files',
+      row,
+      column,
+    );
+  const { content } = markdownToBlocks(kept);
   return content.length === 0 ? null : { type: 'doc', content };
 }
 
@@ -357,6 +381,8 @@ export function planCards(
     rows.map(({ cells }) => cells),
     addOptions ? newId : undefined,
   );
+  const encoder = new TextEncoder();
+  let held = 0;
   const cards = rows.map(({ row, cells }) => {
     let title = trimWhite(layout.title === undefined ? '' : (row.cells[layout.title] ?? ''));
     if (Array.from(title).length > TITLE_MAX_CHARS) {
@@ -389,7 +415,17 @@ export function planCards(
       properties[property.id] = value;
     });
     const markdown = layout.body === undefined ? '' : trimWhite(row.cells[layout.body] ?? '');
-    return { title, body: markdown === '' ? null : bodyOf(markdown), properties };
+    const body = markdown === '' ? null : bodyOf(markdown, row.number, layout.body, warnings);
+    held += encoder.encode(JSON.stringify({ properties })).byteLength;
+    if (body) held += encoder.encode(JSON.stringify(body)).byteLength;
+    if (held > MAX_CARD_BYTES) {
+      fail(
+        422,
+        `the cards of the rows up to row ${row.number} hold more than ${MAX_CARD_BYTES} bytes of values and bodies: import fewer rows or columns at a time`,
+        { reason: 'spreadsheet_too_large' },
+      );
+    }
+    return { title, body, properties };
   });
   return { cardProperties, addedPropertyIds, cards, skippedEmptyRows, warnings };
 }

@@ -42,6 +42,10 @@ pub const SPREADSHEET_MAX_CELL_BYTES: usize = 64 * 1024;
 /// of a workbook that names a shared text says it again, so a small file could
 /// otherwise say a great deal.
 pub const SPREADSHEET_MAX_TEXT_BYTES: usize = 32 * 1024 * 1024;
+/// The most bytes the cards of a sheet may hold together, their values and their
+/// bodies as JSON (32 MiB): a short label of a choice is an option's identifier of 36
+/// characters in a card, so a small sheet could otherwise make a great deal of cards.
+pub const SPREADSHEET_MAX_CARD_BYTES: usize = 32 * 1024 * 1024;
 /// How many rows with something in them inference reads of each column.
 pub const SPREADSHEET_INFERENCE_ROWS: usize = 200;
 /// How many rows a preview shows.

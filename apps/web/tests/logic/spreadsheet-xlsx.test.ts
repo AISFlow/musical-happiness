@@ -119,6 +119,24 @@ describe('readGrid of a workbook', () => {
     ]);
   });
 
+  it('passes over a first sheet of nothing but control characters, as the server does', async () => {
+    const belled = workbook({
+      sheets: [
+        {
+          name: 'Bell',
+          xml: `<sheetData><row r="1">${inline('A1', '_x0007_ _xFEFF_')}</row></sheetData>`,
+        },
+        { name: 'Data', xml: `<sheetData><row r="1">${inline('A1', 'Title')}</row></sheetData>` },
+      ],
+    });
+    const grid = await readGrid('b.xlsx', new Uint8Array(belled), undefined);
+    expect(grid.selectedSheet).toBe('Data');
+    const asked = await readGrid('b.xlsx', new Uint8Array(belled), 'Bell').catch(
+      (error: unknown) => error,
+    );
+    expect(asked).toMatchObject({ status: 422, reason: 'spreadsheet_empty' });
+  });
+
   it('passes over a sheet past a bound of its own for the next that fits', async () => {
     const wide = `<sheetData><row r="1">${inline('BM1', 'x')}</row></sheetData>`;
     const file = workbook({

@@ -325,3 +325,54 @@ fn without_adding_options_unknown_labels_leave_no_value() {
     assert_eq!(warnings[0].code, SpreadsheetWarningCode::OptionLimit);
     assert_eq!(warnings[0].row, Some(3));
 }
+
+/// Rows of 63 `multiSelect` columns of 20 two-letter choices each, of 100 labels: a
+/// sheet of a few megabytes of text whose cards hold fifty thousand characters each.
+fn wide_choices(rows: u32) -> SpreadsheetCards {
+    let columns: u32 = 63;
+    SpreadsheetCards {
+        columns: (0..columns)
+            .map(|column| {
+                new_column(
+                    column + 1,
+                    &format!("Tags {column}"),
+                    PropertyType::MultiSelect,
+                )
+            })
+            .collect(),
+        rows: (0..rows)
+            .map(|at| {
+                let cell: Vec<String> = (0..20)
+                    .map(|choice| format!("{:02}", (at + choice) % 100))
+                    .collect();
+                ImportRow {
+                    row: at + 2,
+                    title: String::new(),
+                    body: None,
+                    cells: vec![cell.join(";"); columns as usize],
+                }
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn rows_whose_cards_hold_too_much_together_are_refused_at_the_row_past_the_bound() {
+    // Every card of these rows holds as many bytes: as many choices of two letters, each
+    // an option's identifier of as many characters.
+    let one = plan_cards("board", &[], wide_choices(1), NewOptions::Added).expect("a row fits");
+    let each = serde_json::to_vec(&one.cards[0].fields)
+        .expect("JSON")
+        .len();
+    assert!(each > 50_000, "a card holds {each} bytes");
+    let refused = plan_cards("board", &[], wide_choices(700), NewOptions::Added)
+        .expect_err("700 such cards hold more than 32 MiB");
+    let first_past = SPREADSHEET_MAX_CARD_BYTES / each;
+    assert_eq!(
+        refused,
+        SpreadsheetPlanError::TooLarge {
+            row: u32::try_from(first_past).expect("a row") + 2
+        },
+        "the row refused is the first whose card goes past the bound"
+    );
+}
