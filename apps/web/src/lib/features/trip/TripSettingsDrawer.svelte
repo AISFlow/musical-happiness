@@ -145,9 +145,18 @@
   </form>
   {#snippet footer()}
     <Button
+      variant="outline"
+      class="roomy:min-h-touch"
+      disabled={saving}
+      data-testid="trip-settings-cancel"
+      onclick={() => (open = false)}
+    >
+      {m.shared_cancel()}
+    </Button>
+    <Button
       type="submit"
       form={`${uid}-form`}
-      class="roomy:min-h-touch"
+      class="min-w-20 roomy:min-h-touch"
       disabled={saving}
       data-testid="trip-settings-save"
     >
@@ -160,6 +169,7 @@
   .form {
     display: grid;
     gap: 1rem;
+    min-width: 0;
   }
   .field {
     display: grid;
@@ -172,14 +182,17 @@
     color: var(--muted-foreground);
     font-size: var(--text-sm);
   }
+  /* Two fields of a row share it, however wide the value of either (iOS's dates). */
   .pair {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 0.75rem;
+    min-width: 0;
   }
   .group {
     display: grid;
     gap: 0.25rem;
+    min-width: 0;
   }
   .geo {
     padding: 0.75rem;

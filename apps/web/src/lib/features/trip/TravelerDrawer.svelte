@@ -94,18 +94,29 @@
   {#snippet footer()}
     {#if traveler}
       <Button
-        variant="ghost"
-        class="roomy:min-h-touch"
+        variant="destructive"
+        class="drawer-foot-start roomy:min-h-touch"
         disabled={saving}
+        data-testid="trip-traveler-delete"
         onclick={() => void run(() => edit.remove('travelers', traveler.id))}
       >
         {m.trip_delete()}
+      </Button>
+    {:else}
+      <Button
+        variant="outline"
+        class="roomy:min-h-touch"
+        disabled={saving}
+        data-testid="trip-traveler-cancel"
+        onclick={() => (open = false)}
+      >
+        {m.shared_cancel()}
       </Button>
     {/if}
     <Button
       type="submit"
       form={`${uid}-form`}
-      class="roomy:min-h-touch"
+      class="min-w-20 roomy:min-h-touch"
       disabled={saving}
       data-testid="trip-traveler-save"
     >
@@ -118,6 +129,7 @@
   .form {
     display: grid;
     gap: 0.875rem;
+    min-width: 0;
   }
   .field {
     display: grid;
@@ -132,10 +144,12 @@
   .hint {
     font-size: var(--text-xs);
   }
+  /* Two fields of a row share it, however wide the value of either (iOS's dates). */
   .pair {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 0.75rem;
+    min-width: 0;
   }
   .failed {
     color: var(--destructive);
