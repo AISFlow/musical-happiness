@@ -8,8 +8,9 @@ export type NewKind = 'board' | 'wiki' | 'course' | 'diary' | 'trip';
 
 /**
  * What can be made in the workspace shown, in the order it is offered: what
- * its backend has (a trip last), and a diary in the reader's own space
- * (`alone`) alone.
+ * its backend has, and a diary in the reader's own space (`alone`) alone. A
+ * trip is offered by the picker only (`TemplatePicker`), so that its words are
+ * not carried by the empty workspace's start nor by the first board.
  */
 export function newKinds(workspace: Workspace, alone: boolean): NewKind[] {
   return [
@@ -17,7 +18,6 @@ export function newKinds(workspace: Workspace, alone: boolean): NewKind[] {
     ...(workspace.backend.wiki ? (['wiki'] as const) : []),
     ...(workspace.backend.course ? (['course'] as const) : []),
     ...(alone && workspace.backend.diary ? (['diary'] as const) : []),
-    ...(workspace.backend.trips ? (['trip'] as const) : []),
   ];
 }
 

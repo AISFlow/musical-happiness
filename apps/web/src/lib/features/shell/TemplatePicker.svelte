@@ -55,7 +55,10 @@
   /** Readings of the templates begun: only the latest is shown. */
   let readings = 0;
 
-  const kinds = $derived(newKinds(workspace, alone));
+  const kinds = $derived<NewKind[]>([
+    ...newKinds(workspace, alone),
+    ...(workspace.backend.trips ? (['trip'] as const) : []),
+  ]);
 
   closeOnBack(
     () => open,
