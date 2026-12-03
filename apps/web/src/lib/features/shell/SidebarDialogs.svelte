@@ -109,7 +109,9 @@
         ? m.shell_delete_diary_title()
         : askedKind === 'course'
           ? m.shell_delete_course_title()
-          : m['DeleteBoardDialog.confirm-tite']()}
+          : askedKind === 'trip'
+            ? m.shell_delete_trip_title()
+            : m['DeleteBoardDialog.confirm-tite']()}
   description={asked?.kind === 'category'
     ? m['SidebarCategories.CategoryMenu.DeleteModal.Body']({ categoryName: asked.category.name })
     : asked?.kind === 'container'
@@ -125,12 +127,16 @@
             ? forTrashDays(days, m.shell_delete_course_info_one, m.shell_delete_course_info, {
                 title: titleOf(asked.container),
               })
-            : forTrashDays(
-                days,
-                m['DeleteBoardDialog.confirm-info_one'],
-                m['DeleteBoardDialog.confirm-info'],
-                { boardTitle: titleOf(asked.container) },
-              )
+            : askedKind === 'trip'
+              ? forTrashDays(days, m.shell_delete_trip_info_one, m.shell_delete_trip_info, {
+                  title: titleOf(asked.container),
+                })
+              : forTrashDays(
+                  days,
+                  m['DeleteBoardDialog.confirm-info_one'],
+                  m['DeleteBoardDialog.confirm-info'],
+                  { boardTitle: titleOf(asked.container) },
+                )
       : undefined}
   confirmLabel={asked?.kind === 'category'
     ? m.shared_delete()

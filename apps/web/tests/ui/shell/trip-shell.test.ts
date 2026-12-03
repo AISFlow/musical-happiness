@@ -14,9 +14,11 @@ import { recentOfRoute } from '../../../src/app/recent-places.ts';
 import { routePath } from '../../../src/app/router.svelte.ts';
 import ContainerIcon from '$lib/features/shell/ContainerIcon.svelte';
 import Sidebar from '$lib/features/shell/Sidebar.svelte';
+import SidebarDialogs from '$lib/features/shell/SidebarDialogs.svelte';
+import TopBar from '$lib/features/shell/TopBar.svelte';
 import type { ContainerPlace } from '$lib/logic/urls.ts';
 import type { Workspace } from '$lib/state/index.ts';
-import { createTrip } from '$lib/state/trip.svelte.ts';
+import { createTrip, TripStore } from '$lib/state/trip.svelte.ts';
 
 import { loadTemplates, settle, setup } from '../../state/support.ts';
 
@@ -100,6 +102,66 @@ describe('a trip in the trash', () => {
     expect(
       screen.getByText(/^Boards, wikis, diaries, courses, and trips you administered\./),
     ).toBeInTheDocument();
+  });
+});
+
+describe('a trip on the page', () => {
+  it('leaves the page its one h1: once read, the bar names the trip without a heading', async () => {
+    const { workspace, backend, world } = setup(await loadTemplates());
+    const trip = await createTrip(backend, world.workspace.id, { title: 'Coast' });
+    await workspace.load();
+    const store = new TripStore(backend, world.workspace.id, trip.id);
+    store.open();
+    await waitFor(() => {
+      expect(store.status).toBe('ready');
+    });
+    const deactivate = workspace.activateContainer(store);
+    render(TopBar, {
+      props: {
+        workspace,
+        containerId: trip.id,
+        sharedHref: (id: string, token: string) => `/shared/${id}/${token}`,
+        menuButton: false,
+        onOpenSidebar: vi.fn(),
+      },
+    });
+    // The trip's screen has the title as its h1 (`TripScreen`).
+    expect(screen.queryAllByRole('heading', { level: 1 })).toEqual([]);
+    expect(screen.getByTestId('board-title-text')).toHaveTextContent('Coast');
+    store.close();
+    deactivate();
+  });
+});
+
+describe('deleting a trip', () => {
+  it('asks about the trip and what goes with it, not about a board and its cards', async () => {
+    const { workspace, backend, world } = setup(await loadTemplates());
+    const trip = await createTrip(backend, world.workspace.id, { title: 'Coast' });
+    await workspace.load();
+    render(SidebarDialogs, {
+      props: {
+        workspace,
+        access: undefined,
+        peopleOpen: false,
+        trash: undefined,
+        trashOpen: false,
+        naming: { mode: 'create' },
+        namingOpen: false,
+        onSubmitName: vi.fn(),
+        asked: { kind: 'container', container: trip },
+        askOpen: true,
+        onConfirmDelete: vi.fn(),
+        copyingContainer: undefined,
+        copyOpen: false,
+        onCopiedToWorkspace: vi.fn(),
+      },
+    });
+    const asked = await screen.findByRole('alertdialog');
+    expect(asked).toHaveTextContent('Confirm delete trip');
+    expect(asked).toHaveTextContent(
+      `Are you sure you want to delete the trip “Coast”? It moves to the trash with every stop, booking and expense of it, and can be restored for ${workspace.trashRetentionDays} days.`,
+    );
+    expect(asked).not.toHaveTextContent(/board|cards/);
   });
 });
 
