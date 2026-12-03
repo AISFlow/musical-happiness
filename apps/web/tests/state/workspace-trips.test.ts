@@ -144,4 +144,26 @@ describe('the trips of a workspace from the server', () => {
     // Its files are asked for under its own workspace, not the one entered.
     expect(backend.fileUrl('t1', 'f1.txt')).toBe('/base/api/v1/w/w2/containers/t1/files/f1.txt');
   });
+
+  it('are listed with the boards, wikis and courses as the workspace is read', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      urls.push(`${init.method ?? 'GET'} ${url}`);
+      const answer = url.endsWith('/trips') ? [TRIP] : [];
+      return Promise.resolve(
+        new Response(JSON.stringify(answer), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    const listed = await modulesOf(serverBackend('/base'), { id: 'w2', title: 'Team' });
+    expect(listed).toMatchObject([{ id: 't1', kind: 'trip' }]);
+    expect(urls.sort()).toEqual([
+      'GET /base/api/v1/w/w2/boards',
+      'GET /base/api/v1/w/w2/courses',
+      'GET /base/api/v1/w/w2/trips',
+      'GET /base/api/v1/w/w2/wikis',
+    ]);
+  });
 });
