@@ -575,6 +575,15 @@ test.describe('on a phone', () => {
       const arrive = await boxOf(drawer.getByTestId('trip-stop-arrive'));
       const depart = await boxOf(drawer.getByTestId('trip-stop-depart'));
       expect(Math.abs(arrive.height - depart.height)).toBeLessThanOrEqual(1);
+      // A date or a time centres its value in its 44 px, as the engines lay it out (`inline-flex`,
+      // `flex` once a grid holds it).
+      for (const id of ['trip-stop-day', 'trip-stop-arrive', 'trip-stop-depart']) {
+        const layout = await drawer.getByTestId(id).evaluate((field) => {
+          const style = getComputedStyle(field);
+          return `${style.display} ${style.alignItems}`;
+        });
+        expect(layout, id).toMatch(/^(?:inline-)?flex center$/);
+      }
       // The title sits level with the button that closes the drawer.
       const title = await boxOf(drawer.locator('[data-slot="sheet-title"]'));
       const close = await boxOf(drawer.getByTestId('trip-drawer-close'));
@@ -585,6 +594,32 @@ test.describe('on a phone', () => {
       await expect(page.getByTestId('trip-stop')).toHaveCount(5);
     });
   }
+
+  test('in forced colours a list to pick from is the system’s again, with its arrow', async ({
+    page,
+  }) => {
+    await openSeededTrip(page);
+    await page.getByTestId('trip-add-stop').first().click();
+    const mode = page.getByTestId('trip-stop-drawer').getByTestId('trip-stop-mode');
+    await expect(mode).toBeVisible();
+    const look = () =>
+      mode.evaluate((list) => {
+        const style = getComputedStyle(list);
+        return {
+          appearance: style.appearance,
+          arrow: style.backgroundImage,
+          room: style.paddingInlineEnd,
+        };
+      });
+    expect(await look()).toMatchObject({ appearance: 'none', room: '32px' });
+    expect((await look()).arrow).toContain('linear-gradient');
+    await page.emulateMedia({ forcedColors: 'active' });
+    test.skip(
+      !(await page.evaluate(() => matchMedia('(forced-colors: active)').matches)),
+      'this engine does not emulate forced colours',
+    );
+    expect(await look()).toEqual({ appearance: 'auto', arrow: 'none', room: '8px' });
+  });
 
   test('a stop’s delete stands apart from its save, at the far side of the footer', async ({
     page,
@@ -695,6 +730,15 @@ test.describe('on a phone', () => {
       }),
     );
     expect(broken).toEqual([]);
+    // The sums are wider than the panel here: their box takes the focus, and the keys scroll it.
+    const scroller = balances.locator('xpath=..');
+    await expect(scroller).toHaveAttribute('role', 'region');
+    await expect(scroller).toHaveAttribute('tabindex', '0');
+    await expect(scroller).toHaveAccessibleName('Settle up');
+    await scroller.focus();
+    await expect(scroller).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => scroller.evaluate((box) => box.scrollLeft)).toBeGreaterThan(0);
   });
 });
 

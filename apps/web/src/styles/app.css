@@ -498,6 +498,8 @@
    * side ran into each other and past the screen, and an empty one lost its
    * height. A tap still opens the system's picker. `<Input>` is as wide as its
    * column (`w-full`); a field without a width keeps the width of its value.
+   * Its value stays centred in its height, as the engines' own style has it
+   * (a field 44 px tall to the finger would otherwise show it at the top).
    */
   input:where(
     [type='date'],
@@ -508,7 +510,8 @@
   ) {
     -webkit-appearance: none;
     appearance: none;
-    display: block;
+    display: inline-flex;
+    align-items: center;
     min-inline-size: 0;
     max-inline-size: 100%;
   }
@@ -570,6 +573,26 @@
     padding-inline-end: 2rem !important;
     min-inline-size: 0;
     max-inline-size: 100%;
+  }
+
+  /* A list that cannot be changed now looks it, whatever its classes say. */
+  select:not([multiple]):not([size]):not(.opacity-0):disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  /*
+   * Forced colours (Windows' high contrast) take every background image away,
+   * the drawn arrow with it: there the list is the system's control again,
+   * with the system's arrow, and needs no room for another.
+   */
+  @media (forced-colors: active) {
+    select:not([multiple]):not([size]):not(.opacity-0) {
+      -webkit-appearance: auto;
+      appearance: auto;
+      background-image: none;
+      padding-inline-end: 0.5rem !important;
+    }
   }
 }
 

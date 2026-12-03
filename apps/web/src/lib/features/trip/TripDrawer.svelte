@@ -144,10 +144,6 @@
     border-color: var(--ring);
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
   }
-  .drawer :global(select.select:disabled) {
-    cursor: not-allowed;
-    opacity: 0.5;
-  }
   .drawer {
     display: flex;
     flex-direction: column;

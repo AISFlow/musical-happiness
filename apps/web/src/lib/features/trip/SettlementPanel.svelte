@@ -84,7 +84,9 @@
     </div>
   {/if}
   {#if settlement.travelerBalances.length > 0}
-    <div class="table-scroll">
+    <!-- Focusable, so that the keys scroll it sideways where it is wider than the panel (Safari). -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="table-scroll" role="region" aria-label={m.trip_settle_title()} tabindex="0">
       <table class="settle-table" data-testid="trip-balances">
         <thead>
           <tr>
