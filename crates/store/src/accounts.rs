@@ -121,7 +121,8 @@ impl Store {
 
     /// Stores the account of somebody who signs up and the organization `policy` chooses
     /// in a single transaction on fresh and already-bootstrapped instances. An account
-    /// that chose no handle is given none that is `skip_handle` ([`handles::settle`]).
+    /// that chose no handle is given none that is `skip_handle` (its password;
+    /// `handles::settle`).
     ///
     /// # Errors
     ///
@@ -190,7 +191,8 @@ impl Store {
     /// its own space. All of it happens or none.
     ///
     /// `user` is updated to what was stored, as [`Store::sign_up`] updates it; one that
-    /// chose no handle is given none that is `skip_handle` ([`handles::settle`]).
+    /// chose no handle is given none that is `skip_handle` (its password,
+    /// `handles::settle`).
     ///
     /// # Errors
     ///
