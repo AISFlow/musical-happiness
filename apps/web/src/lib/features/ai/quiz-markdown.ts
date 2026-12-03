@@ -2,29 +2,31 @@
  * Normalizes LLM-generated self-check quiz Markdown so every `<details>` block
  * parses cleanly into independent Tiptap `details` + `detailsSummary` +
  * `detailsContent` nodes (`markdown.ts`), even when the model wraps output in an
- * outer code fence or omits blank lines between adjacent `<details>` blocks.
+ * outer code fence or omits blank lines between adjacent `<details>` blocks. An
+ * answer nested in a numbered question's list entry comes out of the list as a
+ * toggle of its own (`quiz-list-details.ts`).
  */
 
-interface Fence {
-  ch: string;
-  len: number;
-}
+import { hoistListDetails } from './quiz-list-details.ts';
+import {
+  ATX_HEADING_OR_HR,
+  DETAILS_OPEN_LINE,
+  SUMMARY_CLOSE_AT,
+  hasCodeIndent,
+  isEscaped,
+  isFenceCloser,
+  lineHasActiveDetails,
+  parseFenceOpener,
+  tokenizeLine,
+  type Fence,
+} from './quiz-markdown-lines.ts';
 
 interface OutLine {
   text: string;
   fenced: boolean;
 }
 
-type LineSegment = { kind: 'text' | 'code' | 'summary'; text: string };
-
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
-const DETAILS_OPEN_LINE = /^ {0,3}<details(?:\s[^>]*)?>/i;
-const DETAILS_OPEN_ANY = /<details(?:\s[^>]*)?>/gi;
 const DETAILS_CLOSE_LINE = /^ {0,3}<\/details\s*>$/i;
-const ATX_HEADING_OR_HR = /^ {0,3}(?:#{1,6}(?:[ \t]+.*|[ \t]*)|(?:[-*_][ \t]*){3,})$/;
-const SUMMARY_OPEN_AT = /^<summary(?:\s[^>]*)?>/i;
-const SUMMARY_CLOSE_AT = /^<\/summary\s*>/i;
 const SUMMARY_CLOSE_END = /(?<=(?:^|[^\\])(?:\\\\)*)<\/summary\s*>[ \t]*$/i;
 const INLINE_TAG = /<details(?:\s[^>]*)?>|<\/details\s*>|<\/summary\s*>/gi;
 
@@ -59,36 +61,10 @@ function trimBlankLines(text: string): string {
   return text.slice(lineStart, lineEnd);
 }
 
-/** CommonMark §2.2 / §4.4: non-blank line indented by at least 4 columns (tabs expand to 4). */
-function hasCodeIndent(line: string): boolean {
-  if (line.trim() === '') return false;
-  let col = 0;
-  for (let i = 0; i < line.length && col < 4; i += 1) {
-    const ch = line[i];
-    if (ch === ' ') col += 1;
-    else if (ch === '\t') col += 4 - (col % 4);
-    else return false;
-  }
-  return col >= 4;
-}
-
 function findBlankRunEnd(lines: readonly string[], start: number): number {
   let end = start;
   while (end < lines.length && (lines[end] ?? '').trim() === '') end += 1;
   return end;
-}
-
-function lineHasActiveDetails(line: string): boolean {
-  if (!/<details\b/i.test(line)) return false;
-  for (const seg of tokenizeLine(line)) {
-    if (seg.kind !== 'text') continue;
-    DETAILS_OPEN_ANY.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = DETAILS_OPEN_ANY.exec(seg.text)) !== null) {
-      if (!isEscaped(seg.text, match.index)) return true;
-    }
-  }
-  return false;
 }
 
 function hasActiveDetailsOutsideCode(text: string): boolean {
@@ -137,24 +113,6 @@ function hasActiveDetailsOutsideCode(text: string): boolean {
   return false;
 }
 
-function parseFenceOpener(line: string): Fence | undefined {
-  const match = FENCE_OPEN.exec(line);
-  if (!match?.[1]) return undefined;
-  const marker = match[1];
-  const ch = marker[0] ?? '';
-  const info = match[2] ?? '';
-  // CommonMark §4.5: info strings for backtick code blocks cannot contain backticks.
-  if (ch === '`' && info.includes('`')) return undefined;
-  return { ch, len: marker.length };
-}
-
-function isFenceCloser(line: string, fence: Fence): boolean {
-  const match = FENCE_CLOSE.exec(line);
-  if (!match?.[1]) return false;
-  const marker = match[1];
-  return marker.startsWith(fence.ch) && marker.length >= fence.len;
-}
-
 function unwrapOuterFence(text: string): string {
   const lines = text.split('\n');
   if (lines.length < 2) return text;
@@ -177,92 +135,9 @@ function unwrapOuterFence(text: string): string {
 
   if (stack.length !== 0) return text;
   const inner = trimBlankLines(lines.slice(1, -1).join('\n'));
-  return hasActiveDetailsOutsideCode(inner) ? inner : text;
-}
-
-function isEscaped(text: string, index: number): boolean {
-  let slashes = 0;
-  for (let i = index - 1; i >= 0 && text[i] === '\\'; i -= 1) slashes += 1;
-  return slashes % 2 === 1;
-}
-
-function findCodeSpanEnd(text: string, start: number): number {
-  let tickLen = 0;
-  while (text[start + tickLen] === '`') tickLen += 1;
-  let pos = start + tickLen;
-  while (pos < text.length) {
-    if (text[pos] === '`') {
-      let closeLen = 0;
-      while (text[pos + closeLen] === '`') closeLen += 1;
-      if (closeLen === tickLen) return pos + closeLen;
-      pos += closeLen;
-      continue;
-    }
-    pos += 1;
-  }
-  return -1;
-}
-
-function findSummaryEnd(text: string, start: number): number {
-  const open = SUMMARY_OPEN_AT.exec(text.slice(start));
-  if (!open) return -1;
-  let pos = start + open[0].length;
-  while (pos < text.length) {
-    if (text[pos] === '`' && !isEscaped(text, pos)) {
-      const codeEnd = findCodeSpanEnd(text, pos);
-      if (codeEnd !== -1) {
-        pos = codeEnd;
-        continue;
-      }
-      while (text[pos] === '`') pos += 1;
-      continue;
-    }
-    if (text[pos] === '<' && !isEscaped(text, pos)) {
-      const close = SUMMARY_CLOSE_AT.exec(text.slice(pos));
-      if (close) return pos + close[0].length;
-    }
-    pos += 1;
-  }
-  return -1;
-}
-
-function tokenizeLine(line: string): LineSegment[] {
-  const segments: LineSegment[] = [];
-  let plainStart = 0;
-  let i = 0;
-
-  const flushPlain = (end: number): void => {
-    if (end > plainStart) segments.push({ kind: 'text', text: line.slice(plainStart, end) });
-  };
-
-  while (i < line.length) {
-    if (line[i] === '`' && !isEscaped(line, i)) {
-      const codeEnd = findCodeSpanEnd(line, i);
-      if (codeEnd !== -1) {
-        flushPlain(i);
-        segments.push({ kind: 'code', text: line.slice(i, codeEnd) });
-        i = codeEnd;
-        plainStart = i;
-        continue;
-      }
-      while (line[i] === '`') i += 1;
-      continue;
-    }
-    if (line[i] === '<' && !isEscaped(line, i)) {
-      const summaryEnd = findSummaryEnd(line, i);
-      if (summaryEnd !== -1) {
-        flushPlain(i);
-        segments.push({ kind: 'summary', text: line.slice(i, summaryEnd) });
-        i = summaryEnd;
-        plainStart = i;
-        continue;
-      }
-    }
-    i += 1;
-  }
-
-  flushPlain(line.length);
-  return segments;
+  // A toggle in a list entry's content is the entry's, not indented code.
+  const read = hoistListDetails(inner.split('\n')).lines.join('\n');
+  return hasActiveDetailsOutsideCode(read) ? inner : text;
 }
 
 function splitInlineDetailsTags(line: string): string[] {
@@ -397,7 +272,7 @@ export function normalizeQuizMarkdown(raw: string): string {
   const cleaned = unwrapOuterFence(trimBlankLines(raw.replace(/\r\n?/g, '\n')));
   if (!/<details(?:\s[^>]*)?>/i.test(cleaned)) return cleaned;
 
-  const lines = cleaned.split('\n');
+  const { lines, code } = hoistListDetails(cleaned.split('\n'));
   const out: OutLine[] = [];
   let fence: Fence | undefined;
   let inIndentedCode = false;
@@ -407,6 +282,12 @@ export function normalizeQuizMarkdown(raw: string): string {
     const rawLine = lines[i] ?? '';
     if (fence !== undefined) {
       if (isFenceCloser(rawLine, fence)) fence = undefined;
+      out.push({ text: rawLine, fenced: true });
+      continue;
+    }
+    if (code.has(i)) {
+      // Code of a fence in a list entry, kept as it is.
+      inParagraph = false;
       out.push({ text: rawLine, fenced: true });
       continue;
     }
