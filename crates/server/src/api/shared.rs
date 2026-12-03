@@ -23,7 +23,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method};
 use fvoci_model::{
     Block, BlockType, Card, CardPreviewEntry, Container, ContainerKind, FileRecord, Page, PageNode,
-    PersonProperties, Unit, UnitNode,
+    PersonProperties, SharedTripSnapshot, Unit, UnitNode,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -94,6 +94,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_get_shared_page))
         .routes(routes!(handle_get_shared_unit_tree))
         .routes(routes!(handle_get_shared_unit))
+        .routes(routes!(handle_get_shared_trip))
 }
 
 /// The board, wiki or course a request under `/shared/{containerId}` names, opened by the
@@ -544,4 +545,32 @@ async fn handle_get_shared_unit(
     unit.hide_people(&PersonProperties::default());
     unit.clear_references_but(&shown);
     Ok(json_response(&Unit::from(unit)))
+}
+
+/// Sanitized read-only 4-tab snapshot of a shared trip
+///
+/// Returns the trip's schedule, daily rollups, stored coordinates/polylines, bookings,
+/// prep lists, and (unless hidden by `shareHideExpenses`) expenses and settlement summary
+/// for a companion holding the trip's public link read token. Strips all user identifiers,
+/// honors `shareHideSensitiveNotes`, never calls external Google Maps APIs, and answers
+/// 404 for non-trip containers or invalid tokens.
+#[utoipa::path(
+    get,
+    path = "/shared/{containerId}/trip",
+    operation_id = "getSharedTrip",
+    tag = tag::PUBLIC_LINKS,
+    params(ContainerId, SharedReadToken),
+    security(()),
+    responses((status = 200, description = "Sanitized read-only 4-tab trip snapshot.", body = SharedTripSnapshot)),
+)]
+async fn handle_get_shared_trip(
+    shared: InSharedContainer,
+    QueryParams(_): QueryParams<SharedTokenQuery>,
+) -> ApiResult {
+    shared.require_kind(ContainerKind::Trip)?;
+    let snapshot = shared
+        .app
+        .shared_trip_snapshot(&shared.container_id)
+        .await?;
+    Ok(json_response(&snapshot))
 }

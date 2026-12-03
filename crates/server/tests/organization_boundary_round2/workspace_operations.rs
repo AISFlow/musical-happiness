@@ -10,6 +10,8 @@ mod identity;
 mod service;
 #[path = "workspace_operations/shared.rs"]
 mod shared;
+#[path = "workspace_operations/trips.rs"]
+mod trips;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -21,6 +23,7 @@ use serde_json::{Value, json};
 
 use super::common::{ApiResponse, Client, PASSWORD, Setup, TestServer};
 use super::fake_anthropic::FakeAnthropic;
+use super::fake_geo::FakeGeo;
 use super::fake_search::{FakeSearch, document};
 use super::routes::WORKSPACE_ROUTES;
 use super::{db_type_of_the_tests, open};
@@ -207,6 +210,8 @@ impl Case {
         let body = serde_json::from_slice(&response.body).unwrap_or_else(|_| {
             if response.body.starts_with(b"PK") {
                 json!("<archive>")
+            } else if response.body.starts_with(b"\x89PNG") {
+                json!("<png>")
             } else if response.body.starts_with(b"BEGIN:VCALENDAR\r\n") {
                 json!({
                     "calendar": true,
@@ -291,11 +296,13 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     let smtp = super::fake_smtp::FakeSmtp::start_on(0).await;
     let index = FakeSearch::start().await;
     let anthropic = FakeAnthropic::start().await;
+    let geo = FakeGeo::start().await;
     let server = Setup::local_mode()
         .trusting_oidc_provider(&fake.certificate_der)
         .smtp(smtp.settings())
         .search(index.settings())
         .ai(anthropic.settings())
+        .geo(geo.settings())
         .configure(open)
         .configure(identity::configure)
         .configure(|config| config.mail.email_verification = true)
@@ -309,6 +316,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     search_content(&mut first, &index).await;
     ask_the_assistant(&mut first).await;
     keep_a_diary(&mut first).await;
+    trips::exercise(&mut first).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     first.assert_complete();
     let mut second = Case::founder(&server, &smtp, "parity-other", first.identifiers).await;
@@ -318,6 +326,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     search_content(&mut second, &index).await;
     ask_the_assistant(&mut second).await;
     keep_a_diary(&mut second).await;
+    trips::exercise(&mut second).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     second.assert_complete();
     assert_eq!(

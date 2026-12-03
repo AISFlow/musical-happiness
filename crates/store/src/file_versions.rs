@@ -675,9 +675,10 @@ async fn note_referencing_blocks(
     let no_template_b = scope.json_is_not_true("b.fields", fvoci_model::TEMPLATE_FIELD);
     let no_template_p = scope.json_is_not_true("p.fields", fvoci_model::TEMPLATE_FIELD);
     let kinds = || {
-        SearchKind::ALL
+        SearchKind::BLOCK_KINDS
             .iter()
-            .map(|kind| kind.block_type().as_str().to_owned())
+            .filter_map(|kind| kind.block_type())
+            .map(|ty| ty.as_str().to_owned())
     };
     let mut sql = scope.sql(
         "SELECT b.id FROM file_refs AS r \

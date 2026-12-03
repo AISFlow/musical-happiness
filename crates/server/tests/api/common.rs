@@ -176,6 +176,7 @@ pub(crate) struct Setup {
     mail: Option<fvoci_server::config::mail::MailSettings>,
     search: Option<fvoci_server::config::search::SearchSettings>,
     ai: Option<fvoci_server::config::ai::AiSettings>,
+    geo: Option<fvoci_server::config::geo::GeoSettings>,
     s3: Option<fvoci_server::config::S3Config>,
     tls_files: Option<TlsFiles>,
     database_role: DatabaseRole,
@@ -300,6 +301,12 @@ impl Setup {
         self
     }
 
+    /// Gives the server these Google Maps geo proxy settings.
+    pub(crate) fn geo(mut self, settings: fvoci_server::config::geo::GeoSettings) -> Self {
+        self.geo = Some(settings);
+        self
+    }
+
     /// Points the server at an S3-compatible file store.
     pub(crate) fn s3(mut self, settings: fvoci_server::config::S3Config) -> Self {
         self.s3 = Some(settings);
@@ -387,6 +394,7 @@ impl Setup {
             config.search = search;
         }
         config.ai = self.ai.take().unwrap_or_default();
+        config.geo = self.geo.take().unwrap_or_default();
         if let Some(s3) = self.s3.take() {
             config.file_storage_s3 = s3;
         }

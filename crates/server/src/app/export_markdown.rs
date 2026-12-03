@@ -231,6 +231,7 @@ fn kind_name(kind: ContainerKind) -> &'static str {
         ContainerKind::Wiki => "wiki",
         ContainerKind::Course => "course",
         ContainerKind::Diary => "diary",
+        ContainerKind::Trip => "trip",
     }
 }
 
