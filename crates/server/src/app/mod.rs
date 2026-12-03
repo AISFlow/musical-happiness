@@ -46,6 +46,7 @@ mod file_leases;
 mod file_name;
 mod file_versions;
 mod files;
+mod geo;
 mod housekeeping;
 mod import;
 mod invitations;
@@ -124,6 +125,9 @@ mod time_entries;
 mod today;
 mod trash;
 mod tree;
+mod trip_exports;
+mod trip_xlsx;
+mod trips;
 mod unit_progress;
 mod unit_reviews;
 mod uploads;
@@ -156,6 +160,7 @@ pub use export::ExportedArchive;
 pub(crate) use export::utc_day;
 pub(crate) use file_name::check_file_name;
 pub(crate) use files::FILE;
+pub use geo::geo_key_context;
 pub use housekeeping::TrashPurged;
 pub use import::{
     BundleLimits, ImportCounts, ImportFormat, ImportSummary, ImportWarning, ImportWarningCode,
@@ -188,6 +193,7 @@ pub use shared_reads::{MAX_SHARED_READ_FAILURES, SHARED_READ_WINDOW, SharedReads
 pub use signups::{ConfirmedSignup, Registrant, SignupMarker};
 pub use sso::{Asker, SessionKept, SessionMade};
 pub use time_entries::TimeEntryQuery;
+pub use trip_xlsx::MAX_XLSX_UPLOAD_BYTES;
 pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
 pub(crate) use uploads::PART_IDLE_TIMEOUT;
 pub use uploads::{
@@ -381,6 +387,8 @@ struct Inner {
     search: Search,
     /// The AI assistant's client of the provider, and its limits.
     assistant: crate::ai::Assistant,
+    /// The server-side Google Maps Platform proxy and operator-key hourly limits.
+    geo: crate::geo::GeoProxy,
     /// Optional fixed Unix timestamp in milliseconds for deterministic schedule timezone tests.
     #[cfg(feature = "test-util")]
     schedule_now_millis: std::sync::Mutex<Option<i64>>,
@@ -447,6 +455,8 @@ impl App {
         let search = Search::from_config(&config.search).context("unable to set up the search")?;
         let assistant = crate::ai::Assistant::new(config.ai.service()?)
             .context("unable to set up the AI assistant")?;
+        let geo = crate::geo::GeoProxy::new(config.geo.service()?)
+            .context("unable to set up the Google Maps geo proxy")?;
         // From before the first request: what changes is noted for the search server.
         if search.configured() {
             store.keep_search_outbox();
@@ -495,6 +505,7 @@ impl App {
                 file_leases: file_leases::FileLeases::default(),
                 search,
                 assistant,
+                geo,
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),
             }),

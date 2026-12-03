@@ -331,6 +331,13 @@ delegable_wall!(
 );
 
 session_wall!(
+    /// A workspace as an operation on a trip container and its 4-tab data enters it:
+    /// [`InWorkspace`] that reaches trips (`ContainerKind::Trip`) and nothing else
+    /// (zero diary/board/wiki/course access, session-only).
+    InTrip => TRIPS
+);
+
+session_wall!(
     /// A workspace as an operation enters it that is about the people of a shared
     /// container (members, joining, leaving, groups, invitations): [`InWorkspace`] that
     /// reaches boards, wikis and courses. A diary, which is its owner's alone, is not
@@ -354,6 +361,7 @@ session_wall!(
 // works on the people of a container or copies it whole, however their declarations
 // are changed.
 const _: () = <InDiary as NotAWall<_>>::CHECKED;
+const _: () = <InTrip as NotAWall<_>>::CHECKED;
 const _: () = <InShared as NotAWall<_>>::CHECKED;
 const _: () = <InCopied as NotAWall<_>>::CHECKED;
 

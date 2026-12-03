@@ -658,13 +658,16 @@ mod tests {
 
     use super::AGENT_KINDS;
 
-    /// An agent reaches every kind but the diary: a kind that comes later is named
-    /// for it, or left out, by a change of this test too.
+    /// An agent reaches boards, wikis and courses, and never a diary (personal-only)
+    /// or a trip (session-only to protect paid geo proxy operations).
     #[test]
     fn an_agent_reaches_every_kind_of_container_but_a_diary() {
         assert!(AGENT_KINDS.intersection(ContainerKinds::DIARIES).is_empty());
+        assert!(AGENT_KINDS.intersection(ContainerKinds::TRIPS).is_empty());
         assert_eq!(
-            AGENT_KINDS.union(ContainerKinds::DIARIES),
+            AGENT_KINDS
+                .union(ContainerKinds::DIARIES)
+                .union(ContainerKinds::TRIPS),
             ContainerKinds::EVERY
         );
     }

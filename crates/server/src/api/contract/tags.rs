@@ -11,6 +11,7 @@ pub(crate) mod tag {
     pub(crate) const WIKIS: &str = "wikis";
     pub(crate) const DIARIES: &str = "diaries";
     pub(crate) const COURSES: &str = "courses";
+    pub(crate) const TRIPS: &str = "trips";
     pub(crate) const MEMBERS: &str = "members";
     pub(crate) const PUBLIC_LINKS: &str = "public-links";
     pub(crate) const CARDS: &str = "cards";
@@ -29,7 +30,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 23] = [
+pub(super) const TAGS: [(&str, &str); 24] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -79,6 +80,13 @@ pub(super) const TAGS: [(&str, &str); 23] = [
          the sidebar and trash, and export and import work under \
          `/containers/{containerId}` with the course's identifier. Open courses are read \
          and searched without joining, as open wikis are.",
+    ),
+    (
+        tag::TRIPS,
+        "Dedicated 4-tab Trip containers (`kind: \"trip\"`): itinerary stops & Plan B \
+         wishlist, bookings, multi-currency expenses & settlement, preparation/packing/contacts, \
+         server-proxied Google Maps Platform endpoints, offline GPX/GeoJSON/ICS exports, and \
+         `.xlsx` workbook import.",
     ),
     (tag::MEMBERS, "Who is on a board, and with which role."),
     (

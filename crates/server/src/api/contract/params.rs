@@ -63,6 +63,16 @@ parameter!(OwnWorkspaceId: Path "workspaceId", String, True, "The identifier of 
 parameter!(DiaryId: Path "diaryId", String, True, "The identifier of the diary: a board of the `kind` `diary`. A board of another kind is 404, as an identifier of nothing is.");
 parameter!(EntryId: Path "entryId", String, True, "The identifier of the entry: an entry of the diary of the path. 404 for an entry of another diary.");
 parameter!(CourseId: Path "courseId", String, True, "The identifier of the course: a container of the `kind` `course`. A container of another kind is 404, as an identifier of nothing is.");
+parameter!(TripId: Path "tripId", String, True, "The identifier of the trip: a container of the `kind` `trip`. A container of another kind is 404, as an identifier of nothing is.");
+parameter!(TripTravelerId: Path "travelerId", String, True, "The identifier of the traveler belonging to the trip of the path.");
+parameter!(TripStopId: Path "stopId", String, True, "The identifier of the itinerary stop belonging to the trip of the path.");
+parameter!(TripDayDate: Path "dayDate", String, True, "Calendar date (`YYYY-MM-DD`) whose stops will be ripple-shifted.");
+parameter!(TripWishlistItemId: Path "itemId", String, True, "The identifier of the Plan B wishlist item belonging to the trip of the path.");
+parameter!(TripBookingId: Path "bookingId", String, True, "The identifier of the booking belonging to the trip of the path.");
+parameter!(TripExpenseId: Path "expenseId", String, True, "The identifier of the expense belonging to the trip of the path.");
+parameter!(TripTaskId: Path "taskId", String, True, "The identifier of the pre-departure task belonging to the trip of the path.");
+parameter!(TripPackingItemId: Path "itemId", String, True, "The identifier of the packing item belonging to the trip of the path.");
+parameter!(TripContactId: Path "contactId", String, True, "The identifier of the emergency contact belonging to the trip of the path.");
 parameter!(MeetingId: Path "meetingId", String, True, "The identifier of the study meeting: a meeting of the course of the path. 404 for one of another course.");
 parameter!(ExamId: Path "examId", String, True, "The identifier of the exam: an exam of the course of the path. 404 for one of another course.");
 parameter!(UnitId: Path "unitId", String, True, "The identifier of the unit or chapter: a unit or chapter of the course of the path. 404 for one of another course.");
@@ -133,7 +143,7 @@ parameter!(CardPropertyValue: Query "propertyValue", String, False, "The value `
 parameter!(UpdatedSince: Query "updatedSince", i64, False, "Only the cards changed at or after this time (`updatedAt`), in milliseconds since the Unix epoch. What is typed in a card's body reaches its `updatedAt` up to ten seconds later: ask again from the last `updatedAt` seen minus ten seconds.");
 parameter!(CardSort: Query "sort", String, False, "The order: `created_asc` (the oldest first, as without it), `updated_desc` (the last changed first) or `number_asc` (by number, templates last). Any other value is refused (400).");
 parameter!(Compact: Query "compact", bool, False, "`true` gives each card in short (`CompactCard`). Any other value does not.");
-parameter!(ContainerKindFilter: Query "kind", String, False, "Only the containers of this kind: `board`, `wiki`, `course` or `diary` (a personal API token reaches no diary).");
+parameter!(ContainerKindFilter: Query "kind", String, False, "Only the containers of this kind: `board`, `wiki`, `course`, `trip` or `diary` (a personal API token reaches no diary).");
 parameter!(ContainerVisibilityFilter: Query "visibility", String, False, "Only the containers of this visibility: `open` or `private`.");
 parameter!(ContainerText: Query "q", String, False, "Only the containers whose title holds this text, whatever the case of its letters.");
 parameter!(JoinedOnly: Query "joinedOnly", bool, False, "`true` gives only the containers the caller is a member of, not the open ones they are not.");
@@ -153,7 +163,7 @@ parameter!(SearchTerm: Query "q", String, False, "What to look for. Without it n
 parameter!(TitleTerm: Query "q", String, False, "The words to look for in titles, at most 200 characters. Without it, what was changed last is found.");
 parameter!(SearchField: Query "field", String, False, "What the term is matched against: `title` (also when left out), or `property_name`, for the boards whose own `properties` object has a member named exactly as the term. Anything else is 400.");
 parameter!(ContentText: Query "q", String, False, "The words to find, or `#12` (`#00012` normalized to `12`) to match cards by their number across readable boards, at most 200 characters. Without it nothing is found.");
-parameter!(ContentKind: Query "kind", String, False, "The kind of thing to find: `card`, `page`, `entry` or `unit`. Left out, every kind. Anything else is 400.");
+parameter!(ContentKind: Query "kind", String, False, "The kind of thing to find: `card`, `page`, `entry`, `unit` or `trip`. Left out, every kind. Anything else is 400.");
 parameter!(DaysFrom: Query "from", String, True, "The first day to list, as `2026-11-01`. 400 for what is no day, and where it is left out.");
 parameter!(DaysTo: Query "to", String, True, "The last day to list, as `2026-11-30`, at most 365 days after the first. 400 for what is no day, and where it is left out.");
 parameter!(ContentLimit: Query "limit", i64, False, "How many hits to answer with at most, from 1 to 50; 20 if left out.");
@@ -171,3 +181,6 @@ parameter!(OperatorOrgId: Path "orgId", String, True, "The identifier of a live 
 parameter!(OperatorRegisterLimit: Query "limit", u32, False, "Maximum register entries per page (1-200, default 50).");
 parameter!(OperatorRegisterBefore: Query "before", String, False, "Exclusive cursor entry identifier from `nextBefore` of the previous page.");
 parameter!(OperatorUninspectedOnly: Query "uninspectedOnly", bool, False, "`true` lists only `operator_audit_log` entries awaiting monthly inspection (`inspectedAt` is absent).");
+parameter!(TripStaticMapDay: Query "day", String, False, "Optional calendar date (`YYYY-MM-DD`) to restrict rendered markers and polylines to a single day.");
+parameter!(TripStaticMapWidth: Query "width", u16, False, "Image width in pixels (64-640, default 640).");
+parameter!(TripStaticMapHeight: Query "height", u16, False, "Image height in pixels (64-640, default 360).");

@@ -97,9 +97,10 @@ pub(crate) fn select_documents(scope: &Scope<'_>, columns: &'static str) -> Sql 
         .push(&no_template)
         .push(" AND b.type IN (")
         .bind_list(
-            SearchKind::ALL
+            SearchKind::BLOCK_KINDS
                 .iter()
-                .map(|kind| kind.block_type().as_str().to_owned()),
+                .filter_map(|kind| kind.block_type())
+                .map(|ty| ty.as_str().to_owned()),
         )
         .push(")");
     if let Some(org_id) = scope.org_id() {

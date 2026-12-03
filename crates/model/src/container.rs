@@ -144,6 +144,12 @@ pub enum ContainerError {
     /// A course is stored with card properties.
     #[error("a course has no card properties: it holds units and no cards")]
     CourseHasCardProperties,
+    /// A trip is stored as a template.
+    #[error("a trip is no template")]
+    TripIsTemplate,
+    /// A trip is stored with card properties.
+    #[error("a trip has no card properties: it holds travel plans and no cards")]
+    TripHasCardProperties,
     /// `dueDatePropertyId` names no `date` card property of the board.
     #[error("dueDatePropertyId must name a date property of the board")]
     InvalidDueDateProperty,
@@ -340,6 +346,10 @@ impl Container {
                 Some(ContainerError::DiaryHasCardProperties),
             ),
             ContainerKind::Course => (None, Some(ContainerError::CourseHasCardProperties)),
+            ContainerKind::Trip => (
+                Some(ContainerError::TripIsTemplate),
+                Some(ContainerError::TripHasCardProperties),
+            ),
         };
         if let Some(refused) = is_template.filter(|_| self.is_template) {
             return Err(refused);

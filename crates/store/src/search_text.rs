@@ -184,6 +184,9 @@ impl Store {
         if words.is_empty() || words.iter().any(|word| word.contains('\0')) {
             return Ok(TextFound::Ids(Vec::new()));
         }
+        if search.kind.is_some_and(|kind| kind.block_type().is_none()) {
+            return Ok(TextFound::Ids(Vec::new()));
+        }
         let search = TextSearch {
             words: &words,
             ..*search
@@ -249,7 +252,7 @@ fn number_statement(scope: &Scope<'_>, search: &NumberSearch<'_>, offset: i64, l
             .bind_list(containers.iter().map(|id| Id(id)))
             .push(")");
     }
-    sql.push_bind(" AND b.type = ", SearchKind::Card.block_type().as_str())
+    sql.push_bind(" AND b.type = ", BlockType::Card.as_str())
         .push_bind(" AND b.number = ", i64::from(search.number))
         .push(" ORDER BY b.updated_at DESC, b.id")
         .push_bind(" LIMIT ", limit)
@@ -267,8 +270,8 @@ fn statement(scope: &Scope<'_>, search: &TextSearch<'_>, offset: i64, limit: i64
             .bind_list(containers.iter().map(|id| Id(id)))
             .push(")");
     }
-    if let Some(kind) = search.kind {
-        sql.push_bind(" AND b.type = ", kind.block_type().as_str().to_owned());
+    if let Some(block_type) = search.kind.and_then(SearchKind::block_type) {
+        sql.push_bind(" AND b.type = ", block_type.as_str().to_owned());
     }
     sql.push(" AND ");
     push_every_word(&mut sql, scope, search.words);
