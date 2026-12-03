@@ -279,10 +279,30 @@ test.describe('the search of cards and pages', () => {
       page.evaluate(() => (history.state as Record<string, unknown> | null)?.fvociOverlay);
     for (const leaving of ['Back', 'Escape', 'close'] as const) {
       await showSidebar(page);
+      // When the drawer's entry of the history went, and when the field had the focus.
+      await page.evaluate(() => {
+        const times: { popped?: number; focused?: number } = {};
+        Object.assign(window, { handoff: times });
+        addEventListener('popstate', () => (times.popped ??= performance.now()), { once: true });
+        document.addEventListener('focusin', (event) => {
+          if (
+            event.target instanceof HTMLElement &&
+            event.target.dataset.testid === 'search-field'
+          ) {
+            times.focused ??= performance.now();
+          }
+        });
+      });
       await sidebar(page).getByTestId('sidebar-open-search').click();
       await expect(dialog(page)).toBeVisible();
       await expect(dialog(page)).toHaveAttribute('data-compact', 'true');
       await expect(field(page)).toBeFocused();
+      // Opened on the drawer's going back, not on the two seconds waited for it at most.
+      const { popped, focused } = await page.evaluate(
+        () => (window as unknown as { handoff: { popped?: number; focused?: number } }).handoff,
+      );
+      expect(popped, leaving).toBeDefined();
+      expect((focused ?? Infinity) - (popped ?? 0), leaving).toBeLessThan(1000);
       await expect(shell(page)).toHaveAttribute('data-sidebar', 'closed');
       // One entry of the history, the search's: the drawer's went first.
       await expect.poll(mark).toBe(1);

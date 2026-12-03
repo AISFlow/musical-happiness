@@ -1,7 +1,7 @@
 <!--
-  The search in one of its states, over nothing: the places to go to at once
-  and what it finds are made up here (`answer`), and going anywhere goes
-  nowhere.
+  The search in one of its states, over nothing: what it finds is made up
+  here (`answer`), and with `withPlaces` the places to go to at once above it
+  too; going anywhere goes nowhere.
 -->
 <script lang="ts">
   import type { SearchPlace } from '$lib/features/search/search-rows.ts';
@@ -12,7 +12,8 @@
 
   type Answer = 'found' | 'none' | 'unavailable' | 'empty';
 
-  let { answer = 'found' }: { answer?: Answer } = $props();
+  let { answer = 'found', withPlaces = false }: { answer?: Answer; withPlaces?: boolean } =
+    $props();
 
   const HITS: SearchHit[] = [
     {
@@ -97,7 +98,7 @@
   onGo={() => undefined}
   returnTo={() => undefined}
   locale="en"
-  places={answer === 'empty' ? [] : PLACES}
+  places={withPlaces ? PLACES : []}
 >
   {#snippet placeIcon(shown: SearchPlace)}
     <FavoriteIcon

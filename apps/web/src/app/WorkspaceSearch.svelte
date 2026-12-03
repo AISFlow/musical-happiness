@@ -356,7 +356,7 @@
     withEntries={isOwnSpace(workspace.info)}
     locale={workspace.locale}
     {places}
-    placesPending={boards.pending}
+    placesPending={boards.pending && session.kind === undefined}
     {placeIcon}
   />
 {/if}
