@@ -36,9 +36,14 @@ afterEach(() => {
 const line = (text?: string): DocNode =>
   text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' };
 
-/** An editor of a shared body "Before / (empty) / After", the caret on the empty line, and the sizes of the updates it sends. */
-function shared(): { editor: Editor; updates: number[] } {
+/**
+ * An editor of a shared body "Before / (empty) / After", the caret on the
+ * empty line, and the sizes of the updates it sends; its client's id is
+ * `client` when given, random (one to five bytes in an update) otherwise.
+ */
+function shared(client?: number): { editor: Editor; updates: number[] } {
   const doc = new Y.Doc();
+  if (client !== undefined) doc.clientID = client;
   const editor = new Editor({
     element: document.createElement('div'),
     extensions: [
@@ -73,16 +78,22 @@ function descriptive(variables: number): AcademicTable {
 const blocksOf = (table: AcademicTable): DocNode[] => readMarkdown(tableMarkdown(table)).content;
 
 describe('what the studio puts into a shared body', () => {
-  it('is measured as its room is sent it, at most', () => {
+  it('is measured as its room is sent it, at most, whatever the length of the client id', () => {
     for (const variables of [10, 30]) {
-      const { editor, updates } = shared();
-      const content = blocksOf(descriptive(variables));
-      const measured = updateBytesOf(editor.schema, content);
-      expect(insertBlocks(editor, content)).toBe('inserted');
-      expect(updates).toHaveLength(1);
-      // The empty line it replaces is all the change adds.
-      expect(updates[0]).toBeLessThanOrEqual(measured + 64);
-      expect(updates[0]).toBeGreaterThan(measured - 64);
+      // Ids of one, two, three, four and five bytes.
+      for (const client of [1, 0x3fff, 0x1f_ffff, 0xfff_ffff, 0xffff_ffff]) {
+        const { editor, updates } = shared(client);
+        const content = blocksOf(descriptive(variables));
+        const measured = updateBytesOf(editor.schema, content);
+        expect(insertBlocks(editor, content)).toBe('inserted');
+        expect(updates).toHaveLength(1);
+        // The empty line it replaces is all the change adds.
+        expect(updates[0], `${variables} variables, client ${client}`).toBeLessThanOrEqual(
+          measured + 64,
+        );
+        // Measured with the longest id, it is the update itself.
+        if (client === 0xffff_ffff) expect(updates[0]).toBeGreaterThan(measured - 64);
+      }
     }
   });
 
