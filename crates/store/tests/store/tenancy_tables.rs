@@ -450,6 +450,8 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     common::sign_in_under_way(store, username).await;
     a_link_for_a_guest(store, &board, &user_id).await;
     ai_settings_set(store, &user_id, username).await;
+    geo_settings_set(store, &user_id, username).await;
+    a_trip_with_all_tabs(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)
 }
 
@@ -474,6 +476,138 @@ async fn ai_settings_set(store: &Store, user_id: &str, username: &str) {
         .put_org_ai_settings(&change, user_id)
         .await
         .expect("the settings are stored");
+}
+
+async fn geo_settings_set(store: &Store, user_id: &str, username: &str) {
+    let change = fvoci_store::OrgGeoChange {
+        enabled: true,
+        api_key: fvoci_store::GeoApiKeyChange::Set {
+            sealed: format!("sealed geo for {username}"),
+            hint: "…1234".to_owned(),
+        },
+    };
+    store
+        .put_org_geo_settings(&change, user_id)
+        .await
+        .expect("geo settings are stored");
+}
+
+async fn a_trip_with_all_tabs(store: &Store, workspace_id: &str, user_id: &str) {
+    let mut trip = Container {
+        id: new_id(),
+        workspace_id: workspace_id.to_owned(),
+        visibility: ContainerVisibility::Private,
+        kind: ContainerKind::Trip,
+        title: "a trip".to_owned(),
+        ..Container::default()
+    };
+    store
+        .insert_container_with_admin(&mut trip, user_id)
+        .await
+        .expect("a trip is stored");
+    store
+        .init_trip_settings(&trip.id, fvoci_store::ExternalGeoDefault::Allowed)
+        .await
+        .expect("trip settings stored");
+    let traveler = store
+        .create_trip_traveler(
+            &trip.id,
+            &fvoci_model::NewTripTraveler {
+                name: "Alex".to_owned(),
+                user_id: Some(user_id.to_owned()),
+                ..fvoci_model::NewTripTraveler::default()
+            },
+        )
+        .await
+        .expect("traveler stored");
+    store
+        .create_trip_stop(
+            &trip.id,
+            &fvoci_model::NewTripStop {
+                day_date: "2026-10-01".to_owned(),
+                title: "Station".to_owned(),
+                ..fvoci_model::NewTripStop::default()
+            },
+        )
+        .await
+        .expect("stop stored");
+    store
+        .create_trip_wishlist_item(
+            &trip.id,
+            &fvoci_model::NewTripWishlistItem {
+                title: "Backup Cafe".to_owned(),
+                ..fvoci_model::NewTripWishlistItem::default()
+            },
+        )
+        .await
+        .expect("wishlist stored");
+    store
+        .create_trip_booking(
+            &trip.id,
+            &fvoci_model::NewTripBooking {
+                provider: "Airline".to_owned(),
+                ..fvoci_model::NewTripBooking::default()
+            },
+        )
+        .await
+        .expect("booking stored");
+    seed_trip_tabs_3_and_4(store, &trip.id, &traveler.id).await;
+}
+
+async fn seed_trip_tabs_3_and_4(store: &Store, trip_id: &str, traveler_id: &str) {
+    store
+        .create_trip_expense(
+            trip_id,
+            &fvoci_model::NewTripExpense {
+                expense_date: "2026-10-01".to_owned(),
+                title: "Lunch".to_owned(),
+                paid_by_traveler_id: Some(traveler_id.to_owned()),
+                amount_minor: 1000,
+                currency: "USD".to_owned(),
+                split_mode: fvoci_model::TripExpenseSplitMode::EqualSelected,
+                splits: vec![fvoci_model::TripExpenseSplitInput {
+                    traveler_id: traveler_id.to_owned(),
+                    share_minor: 0,
+                    weight: 1,
+                }],
+                ..fvoci_model::NewTripExpense::default()
+            },
+        )
+        .await
+        .expect("expense stored");
+    store
+        .create_trip_task(
+            trip_id,
+            &fvoci_model::NewTripTask {
+                title: "Check passport".to_owned(),
+                assignee_traveler_id: Some(traveler_id.to_owned()),
+                ..fvoci_model::NewTripTask::default()
+            },
+        )
+        .await
+        .expect("task stored");
+    store
+        .create_trip_packing_item(
+            trip_id,
+            &fvoci_model::NewTripPackingItem {
+                title: "Adapter".to_owned(),
+                assignee_traveler_id: Some(traveler_id.to_owned()),
+                quantity: 1,
+                ..fvoci_model::NewTripPackingItem::default()
+            },
+        )
+        .await
+        .expect("packing item stored");
+    store
+        .create_trip_contact(
+            trip_id,
+            &fvoci_model::NewTripContact {
+                name: "Embassy".to_owned(),
+                ..fvoci_model::NewTripContact::default()
+            },
+        )
+        .await
+        .expect("contact stored");
 }
 
 /// The user watches the comment's card, and reacts to the comment.
@@ -620,6 +754,7 @@ async fn what_two_organizations_store_stays_apart_in_every_table() {
             "oidc_former_providers",
             "oidc_pending_providers",
             "org_ai_settings",
+            "org_geo_settings",
         ];
         if one_of_each.contains(&table.as_str()) {
             assert_eq!((our_rows, their_rows), (1, 1), "each reaches its own alone");

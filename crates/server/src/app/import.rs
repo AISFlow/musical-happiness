@@ -383,7 +383,7 @@ fn tally_container_counts(
             ContainerKind::Board => counts.boards += 1,
             ContainerKind::Wiki => counts.wikis += 1,
             ContainerKind::Course => counts.courses += 1,
-            ContainerKind::Diary => {}
+            ContainerKind::Diary | ContainerKind::Trip => {}
         }
         container_ids.push(id.clone());
     }

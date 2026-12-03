@@ -811,6 +811,7 @@ fn the_configuration_document_lists_every_key() {
         .chain(&super::wiki::ENV_KEYS)
         .chain(&super::legal::ENV_KEYS)
         .chain(&super::ai::ENV_KEYS)
+        .chain(&super::geo::ENV_KEYS)
         .map(|(key, _)| ((*key).to_owned(), env_name(key)))
         .collect();
     assert_eq!(
