@@ -123,7 +123,10 @@ for (const [name, size] of [
       const saved = page.waitForEvent('download');
       await studio(page).getByRole('button', { name: label }).click();
       const download = await saved;
-      expect(download.suggestedFilename()).toBe(`Table 3. Regression results${extension}`);
+      // WebKit saves the spaces of a name as underscores.
+      expect(download.suggestedFilename().replaceAll('_', ' ')).toBe(
+        `Table 3. Regression results${extension}`,
+      );
       const stream = await download.createReadStream();
       const chunks: Buffer[] = [];
       for await (const chunk of stream) chunks.push(chunk as Buffer);
