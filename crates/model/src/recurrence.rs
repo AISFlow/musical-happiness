@@ -485,13 +485,18 @@ impl Recurrence {
     /// range ends by the 28th); `UNTIL` bounds the
     /// deadlines, as many days after [`Recurrence::until`] as the range is long.
     ///
+    /// A weekly rule on weekdays every two weeks or more names its weeks from Monday
+    /// (`WKST=MO`), as the chain counts them, whatever a client's own default.
+    ///
     /// Returns `None` for completion-anchored rules, whose schedule cannot be expressed
-    /// statically, for a start that is not the day the chain clamps to and for a range
-    /// whose deadlines no rule counted from `last` gives, where the subscriber's dates
-    /// would differ from the server's. A card due at a time has no rule: its chain
-    /// keeps its wall-clock time and weekdays in the time zone of whoever completes it,
-    /// which a `DTSTART` in UTC does not carry across offsets and their changes, and
-    /// which nothing exported can name beforehand.
+    /// statically, for a start that is not the day the chain clamps to, for a weekly
+    /// rule on weekdays whose `DTSTART` is none of them or falls in a week the chain
+    /// skips (RFC 5545 leaves such a start to each client, and strict ones drop it) and
+    /// for a range whose deadlines no rule counted from `last` gives, where the
+    /// subscriber's dates would differ from the server's. A card due at a time has no
+    /// rule: its chain keeps its wall-clock time and weekdays in the time zone of
+    /// whoever completes it, which a `DTSTART` in UTC does not carry across offsets and
+    /// their changes, and which nothing exported can name beforehand.
     #[must_use]
     pub fn to_rrule_of_range(&self, first: Date, last: Date) -> Option<String> {
         if self.anchor != RecurrenceAnchor::Due {
@@ -503,6 +508,10 @@ impl Recurrence {
             1.. if self.keeps_its_span(first, span) => "",
             _ => return None,
         };
+        let on_weekdays = self.unit == RecurrenceUnit::Week && !self.by_weekday.is_empty();
+        if on_weekdays && !self.starts_on_its_weekdays(first, last)? {
+            return None;
+        }
         let freq = match self.unit {
             RecurrenceUnit::Day => "DAILY",
             RecurrenceUnit::Week => "WEEKLY",
@@ -513,13 +522,16 @@ impl Recurrence {
         if self.every > 1 {
             let _ = write!(rrule, ";INTERVAL={}", self.every);
         }
-        if self.unit == RecurrenceUnit::Week && !self.by_weekday.is_empty() {
+        if on_weekdays {
             rrule.push_str(";BYDAY=");
             for (index, day) in self.by_weekday.iter().enumerate() {
                 if index > 0 {
                     rrule.push(',');
                 }
                 rrule.push_str(day.as_ics_day());
+            }
+            if self.every > 1 {
+                rrule.push_str(";WKST=MO");
             }
         }
         rrule.push_str(clamped_days);
@@ -534,6 +546,28 @@ impl Recurrence {
             );
         }
         Some(rrule)
+    }
+
+    /// Whether a weekly chain on weekdays of a range from `first` to `last` (whole weeks
+    /// apart, or one day) starts its rule where RFC 5545 counts it from: `last`, its
+    /// `DTSTART`, on one of the weekdays, and `first` in a week the chain is on, counted
+    /// every [`Recurrence::every`] weeks from the week of the chain's first date. `None`
+    /// past the dates a week may start on.
+    fn starts_on_its_weekdays(&self, first: Date, last: Date) -> Option<bool> {
+        let weekday = i64::from(last.weekday().to_monday_zero_offset());
+        if !self
+            .by_weekday
+            .iter()
+            .any(|day| day.offset_from_monday() == weekday)
+        {
+            return Some(false);
+        }
+        let weeks = week_monday(self.origin(first))?
+            .until((Unit::Day, week_monday(first)?))
+            .ok()?
+            .get_days()
+            / 7;
+        Some(i64::from(weeks) % i64::from(self.every) == 0)
     }
 
     /// Whether the deadlines of a chain of ranges from `first`, `span` days long (one at

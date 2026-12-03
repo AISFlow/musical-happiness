@@ -68,7 +68,7 @@ pub(crate) struct NextCard {
 
 /// Whether cards of `board` may repeat: it has a rule of done whose property it has,
 /// and names a date property of its own as its due date.
-fn repeats_on(board: &Container) -> bool {
+pub(crate) fn repeats_on(board: &Container) -> bool {
     let named_due = board.due_date_property_id.as_deref().is_some_and(|due| {
         board.card_properties.iter().any(|definition| {
             definition.id == due && definition.property_type == PropertyType::Date
@@ -190,16 +190,11 @@ pub(crate) async fn settle_change(
         forget_next(block);
     }
     let due_prop = board.effective_due_date_property_id();
-    let due_changed =
-        due_prop.is_some_and(|due| values_of(existing).get(due) != values_of(block).get(due));
-    // A new due date starts a chain anew, unless it is a date of the card's chain (the
-    // undo of a completion that advanced the card gives its due date before back).
-    let recurrence =
-        if due_changed && !stays_on_chain(scope, had.as_ref(), block, due_prop, user_id).await? {
-            recurrence.anew()
-        } else {
-            chained(had.as_ref(), recurrence)
-        };
+    let recurrence = if moves_off_chain(scope, existing, block, due_prop, user_id).await? {
+        recurrence.anew()
+    } else {
+        chained(had.as_ref(), recurrence)
+    };
     block
         .fields
         .insert(RECURRENCE_FIELD.to_owned(), recurrence.to_value());
@@ -217,6 +212,30 @@ pub(crate) async fn settle_change(
         return Ok(None);
     }
     complete_repeating_card(scope, existing, block, recurrence, board, user_id).await
+}
+
+/// Whether a write by `user_id` that leaves `existing` as `block` moves its due date
+/// (`due_prop`) off the chain `existing` repeats on, which starts the chain anew: a new
+/// due date does, unless it is a date of that chain (the undo of a completion that
+/// advanced the card gives its due date before back).
+///
+/// # Errors
+///
+/// Returns the store's error.
+pub(crate) async fn moves_off_chain(
+    scope: &mut Scope<'_>,
+    existing: &Block,
+    block: &Block,
+    due_prop: Option<&str>,
+    user_id: &str,
+) -> Result<bool, StoreError> {
+    let due_changed =
+        due_prop.is_some_and(|due| values_of(existing).get(due) != values_of(block).get(due));
+    if !due_changed {
+        return Ok(false);
+    }
+    let had = Recurrence::of_fields(&existing.fields);
+    Ok(!stays_on_chain(scope, had.as_ref(), block, due_prop, user_id).await?)
 }
 
 /// Whether `block`, whose due date (`due_prop`) a write changed, is now due on a date of

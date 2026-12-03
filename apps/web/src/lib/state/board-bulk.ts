@@ -11,7 +11,8 @@
  * is not the one it had when the value was shown), whatever it holds. An
  * answer that was lost (status 0) may have been stored all the same: the
  * cards are read again, and when they hold what was written, that reading
- * is the answer.
+ * is the answer; a card that advances its own due date holds a completion
+ * as its next occurrence, not done again (`storedAsAdvance`).
  *
  * A card that repeats and is made done makes its next card on the server: the
  * one who did it is told (`NextCardNotices`), and undo makes it repeat again
@@ -53,6 +54,8 @@ import {
   completionReverted,
   noteAdvances,
   readNow,
+  reckoningOf,
+  storedAsAdvance,
   type Advance,
 } from './card-advances.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
@@ -120,11 +123,11 @@ function show(store: BoardStore, changed: ReadonlyMap<string, CardSummary>): voi
 }
 
 /**
- * Whether the server sent `card` anew since the writes were shown (`since`,
- * its `updatedAt` then): it then shows what was stored.
+ * Whether the server sent `card` anew since the writes were shown (`before`,
+ * the card then): it then shows what was stored.
  */
-function sentAnew(card: CardSummary, since: ReadonlyMap<string, number>): boolean {
-  return card.updatedAt !== since.get(card.id);
+function sentAnew(card: CardSummary, before: ReadonlyMap<string, CardSummary>): boolean {
+  return card.updatedAt !== before.get(card.id)?.updatedAt;
 }
 
 /**
@@ -134,45 +137,57 @@ function sentAnew(card: CardSummary, since: ReadonlyMap<string, number>): boolea
 function takeBack(
   store: BoardStore,
   writes: readonly CardWrite[],
-  since: ReadonlyMap<string, number>,
+  before: ReadonlyMap<string, CardSummary>,
 ): void {
   const changed = new Map<string, CardSummary>();
   for (const write of writes) {
     const shown = store.card(write.cardId);
-    if (!shown || sentAnew(shown, since)) continue;
+    if (!shown || sentAnew(shown, before)) continue;
     const own: CardPropertiesPatch = {};
     const restore = valuesOf(write.restore);
     for (const [id, value] of valuesOf(write.patch)) {
       if (!sameValue(shown.fields.properties[id], value)) continue;
-      const before = restore.get(id);
-      if (before === undefined) (own.deletedProperties ??= []).push(id);
-      else (own.updatedProperties ??= {})[id] = before;
+      const was = restore.get(id);
+      if (was === undefined) (own.deletedProperties ??= []).push(id);
+      else (own.updatedProperties ??= {})[id] = was;
     }
     if (!isEmptyCardPatch(own)) changed.set(shown.id, applyCardPatch(shown, own));
   }
   show(store, changed);
 }
 
-/** Whether every card read holds the values that were written on it. */
-function holds(read: readonly CardSummary[], writes: readonly CardWrite[]): boolean {
+/**
+ * Whether every card read holds what was written on it: the values, or, for a completion
+ * of a card that advances its own due date, the occurrence after the one it was shown as
+ * (`before`): the server sets such a card not done again ({@link storedAsAdvance}).
+ */
+function holds(
+  store: BoardStore,
+  read: readonly CardSummary[],
+  writes: readonly CardWrite[],
+  before: ReadonlyMap<string, CardSummary>,
+): boolean {
   return writes.every((write) => {
     const card = read.find((one) => one.id === write.cardId);
     if (!card) return false;
-    return [...valuesOf(write.patch)].every(([id, value]) =>
-      sameValue(card.fields.properties[id], value),
-    );
+    const values = [...valuesOf(write.patch)];
+    if (values.every(([id, value]) => sameValue(card.fields.properties[id], value))) return true;
+    const reckoning = reckoningOf(store.workspace.settings);
+    return storedAsAdvance(store.board, before.get(card.id), card, write.patch, reckoning);
   });
 }
 
 /**
  * Sends one batch, with the `readAt` of its cards named in `read`: the answer, or what the
- * board holds when the answer was lost and it holds the write.
+ * board holds when the answer was lost and it holds the write on the cards as they were
+ * shown before it (`before`).
  */
 async function send(
   store: BoardStore,
   writes: readonly CardWrite[],
   quiet: boolean,
   read: Readonly<Record<string, number>>,
+  before: ReadonlyMap<string, CardSummary>,
 ): Promise<CardSummary[]> {
   const { backend } = store.workspace;
   const ids = writes.map((write) => write.cardId);
@@ -185,9 +200,9 @@ async function send(
     return await backend.batchPatchCards(store.boardId, ids, patch, quiet ? { quiet } : undefined);
   } catch (error) {
     if (!isBackendError(error) || error.status !== 0) throw error;
-    const read = await backend.cards(store.boardId).catch(() => undefined);
-    if (!read || !holds(read, writes)) throw error;
-    return read.filter((card) => ids.includes(card.id));
+    const stored = await backend.cards(store.boardId).catch(() => undefined);
+    if (!stored || !holds(store, stored, writes, before)) throw error;
+    return stored.filter((card) => ids.includes(card.id));
   }
 }
 
@@ -224,11 +239,13 @@ async function sendAll(
   store: BoardStore,
   writes: readonly CardWrite[],
   quiet: boolean,
-  since: ReadonlyMap<string, number>,
+  before: ReadonlyMap<string, CardSummary>,
   read: Readonly<Record<string, number>>,
 ): Promise<{ refused: Set<string>; error?: Error }> {
   const batches = batchesOf(writes);
-  const answers = await Promise.allSettled(batches.map((batch) => send(store, batch, quiet, read)));
+  const answers = await Promise.allSettled(
+    batches.map((batch) => send(store, batch, quiet, read, before)),
+  );
   const refused = new Set<string>();
   let error: Error | undefined;
   answers.forEach((answer, at) => {
@@ -237,10 +254,10 @@ async function sendAll(
       return;
     }
     const batch = batches[at] ?? [];
-    takeBack(store, batch, since);
+    takeBack(store, batch, before);
     for (const write of batch) {
       const shown = store.card(write.cardId);
-      if (!shown || !sentAnew(shown, since)) refused.add(write.cardId);
+      if (!shown || !sentAnew(shown, before)) refused.add(write.cardId);
     }
     // What a backend throws is a `BackendError`, or the error of a failed reading.
     error ??= answer.reason as Error;
@@ -260,7 +277,8 @@ async function writeCards(
 ): Promise<void> {
   const present = writes.filter((write) => store.card(write.cardId) !== undefined);
   const shown = new Map<string, CardSummary>();
-  const since = new Map<string, number>();
+  /** The cards as they were before the writes were shown. */
+  const before = new Map<string, CardSummary>();
   /** The cards the writes complete that advance their own due date: sent as read. */
   const completing: string[] = [];
   for (const write of present) {
@@ -268,7 +286,7 @@ async function writeCards(
     if (!card) continue;
     const after = applyCardPatch(card, write.patch);
     shown.set(card.id, after);
-    since.set(card.id, card.updatedAt);
+    before.set(card.id, card);
     if (completesAdvancing(store.board, card, after)) completing.push(card.id);
   }
   show(store, shown);
@@ -289,7 +307,7 @@ async function writeCards(
   try {
     await after(earlier, present);
     const read = await readNow(store, completing);
-    const sent = await sendAll(store, present, quiet, since, read);
+    const sent = await sendAll(store, present, quiet, before, read);
     refused = sent.refused;
     if (sent.error) throw sent.error;
   } finally {
@@ -325,10 +343,14 @@ export async function setCardsProperty(
 ): Promise<void> {
   const forward: CardWrite[] = [];
   const pending = writingProperty(store, propertyId);
+  /** Whether the change reopens a card that advances its own due date: see the undo. */
+  let reopening = false;
   for (const cardId of new Set(cardIds)) {
     const card = store.card(cardId);
     if (!card || card.fields.isTemplate) continue;
-    const [patch, restore] = cardPatches(withCardProperty(card, propertyId, value), card);
+    const after = withCardProperty(card, propertyId, value);
+    const [patch, restore] = cardPatches(after, card);
+    reopening ||= completesAdvancing(store.board, after, card);
     if (!isEmptyCardPatch(patch)) forward.push({ cardId, patch, restore });
     else if (pending.has(cardId) && !completesAnOccurrence(store.board, card, propertyId, value)) {
       // The value it shows is that batch's: sent again, it gives back that value until
@@ -361,12 +383,13 @@ export async function setCardsProperty(
       noteAdvances(store.board, before, now, [propertyId], advanced, ended);
     },
     async () => {
-      if (made.size === 0 && advanced.size === 0 && ended.size === 0) {
+      if (made.size === 0 && advanced.size === 0 && ended.size === 0 && !reopening) {
         await writeCards(store, backward(), true);
         return;
       }
       // The values go back with what the completions did, a batch at a time: the next
-      // cards go, the due dates and bodies come back, and so do the rules taken away.
+      // cards go, the due dates and bodies come back, and so do the rules taken away. A
+      // card reopened goes back to done as it was: set back, not completed anew.
       await revertCardsForUndo(
         store,
         backward().map(({ cardId, patch }) => ({
