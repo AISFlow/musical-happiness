@@ -184,7 +184,7 @@ export async function signedIn(baseURL: string, who: Person): Promise<APIRequest
 export async function signInOnPage(page: Page, who: Person): Promise<void> {
   const form = page.getByTestId('sign-in-form');
   await expect(form).toBeVisible();
-  await form.getByLabel(/user name or email/i).fill(who.username);
+  await form.getByLabel(/username or email/i).fill(who.username);
   await form.getByLabel(/^password$/i).fill(who.password);
   await form.getByRole('button', { name: /^sign in$/i }).click();
   await expect(page.getByTestId('app-shell')).toBeVisible();

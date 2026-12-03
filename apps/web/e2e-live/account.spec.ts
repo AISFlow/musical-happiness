@@ -35,7 +35,7 @@ test('somebody invited makes an account on the page of the invitation, and signs
     `${ADMIN.username} invited you to ${ORG_NAME}`,
   );
   const form = page.getByTestId('invite-register-form');
-  await form.getByLabel(/^user name$/i).fill(who.username);
+  await form.getByLabel(/^username \(for sign-in\)$/i).fill(who.username);
   await form.getByLabel(/email/i).fill(who.email);
   await form.getByLabel(/^password$/i).fill(who.password);
   await form.getByLabel(/^confirm password$/i).fill('different password');
@@ -81,7 +81,7 @@ test('an account that is refused on the page of an invitation says what is wrong
 
   await page.goto(`/invite/${token}`);
   const form = page.getByTestId('invite-register-form');
-  const name = form.getByLabel(/^user name$/i);
+  const name = form.getByLabel(/^username \(for sign-in\)$/i);
   const email = form.getByLabel(/email/i);
   const password = form.getByLabel(/^password$/i);
   const confirmPassword = form.getByLabel(/^confirm password$/i);
@@ -100,7 +100,10 @@ test('an account that is refused on the page of an invitation says what is wrong
   await expect(form.getByTestId('problem-password')).toHaveText('Use at least 8 characters.');
   await expect(form.getByRole('alert')).toHaveCount(3);
   await expect(name).toHaveAttribute('aria-invalid', 'true');
-  await expect(name).toHaveAttribute('aria-describedby', 'account-username-problem');
+  await expect(name).toHaveAttribute(
+    'aria-describedby',
+    'account-username-problem account-username-hint',
+  );
   // The first field that is wrong is where the reader goes on.
   await expect(name).toBeFocused();
 
@@ -118,7 +121,7 @@ test('an account that is refused on the page of an invitation says what is wrong
   await confirmPassword.fill(who.password);
   await name.fill(taken.username);
   await submit.click();
-  await expect(form.getByTestId('problem-username')).toHaveText('That user name is taken.');
+  await expect(form.getByTestId('problem-username')).toHaveText('That username is taken.');
   await expect(form.getByRole('alert')).toHaveCount(1);
 
   // With everything right the account is made, let in and signed in.
@@ -139,10 +142,10 @@ test('somebody with an account signs in on the page of an invitation, and joins 
   await page.goto(`/invite/${token}`);
   await page.getByRole('button', { name: 'Have an account? Sign in' }).click();
   const form = page.getByTestId('invite-sign-in-form');
-  await form.getByLabel(/user name or email/i).fill(who.username);
+  await form.getByLabel(/username or email/i).fill(who.username);
   await form.getByLabel(/^password$/i).fill('not the password');
   await form.getByRole('button', { name: /^sign in and join$/i }).click();
-  await expect(form.getByRole('alert')).toHaveText('The name or the password is wrong.');
+  await expect(form.getByRole('alert')).toHaveText('The username or the password is wrong.');
   await form.getByLabel(/^password$/i).fill(who.password);
   await form.getByRole('button', { name: /^sign in and join$/i }).click();
   await expect(page.getByTestId('app-shell')).toBeVisible();
@@ -183,7 +186,7 @@ test('the email address signs in as well as the name, and a name with an @ in it
   const odd = person('at');
   await other.goto(`/invite/${token}`);
   const form = other.getByTestId('invite-register-form');
-  const name = form.getByLabel(/^user name$/i);
+  const name = form.getByLabel(/^username \(for sign-in\)$/i);
   const refused = other.waitForResponse(
     (res) => res.url().endsWith('/api/v1/invitations/accept') && res.request().method() === 'POST',
   );
@@ -194,7 +197,7 @@ test('the email address signs in as well as the name, and a name with an @ in it
   await form.getByRole('button', { name: /^create account and join$/i }).click();
   expect((await refused).status()).toBe(400);
   await expect(form.getByTestId('problem-username')).toHaveText(
-    'A user name cannot be an email address or include invisible characters, line breaks or characters that change the direction of text.',
+    'A username cannot be an email address or include invisible characters, line breaks or characters that change the direction of text.',
   );
   await expect(other.getByTestId('app-shell')).toHaveCount(0);
 
@@ -210,10 +213,10 @@ test('a wrong password is told, and nothing else happens', async ({ page, baseUR
 
   await page.goto('/');
   const form = page.getByTestId('sign-in-form');
-  await form.getByLabel(/user name or email/i).fill(who.username);
+  await form.getByLabel(/username or email/i).fill(who.username);
   await form.getByLabel(/^password$/i).fill('not the password');
   await form.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(form.getByRole('alert')).toHaveText('The name or the password is wrong.');
+  await expect(form.getByRole('alert')).toHaveText('The username or the password is wrong.');
   await expect(page.getByTestId('app-shell')).toHaveCount(0);
 });
 

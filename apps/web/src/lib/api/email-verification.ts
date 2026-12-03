@@ -2,7 +2,6 @@
 import type { Confirmed, EmailVerification, WaitingAccount } from '../state/email-verification.ts';
 import type { Schemas } from './convert.ts';
 import type { Http } from './http.ts';
-import { makeWelcomeBoard } from './templates.ts';
 
 export class ServerEmailVerification implements EmailVerification {
   readonly #http: Http;
@@ -33,10 +32,5 @@ export class ServerEmailVerification implements EmailVerification {
       ...(confirmed.containerKind ? { containerKind: confirmed.containerKind } : {}),
       organizationStarted: confirmed.organizationStarted,
     };
-  }
-
-  /** Makes the welcome board of a new organization's first workspace. */
-  welcome(workspaceId: string): Promise<string> {
-    return makeWelcomeBoard(this.#http, workspaceId);
   }
 }

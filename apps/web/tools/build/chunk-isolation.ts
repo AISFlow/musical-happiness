@@ -4,8 +4,10 @@
  * Fails `vite build` if:
  *   (a) any static import cycle exists among emitted JS chunks (Tarjan SCC),
  *   (b) `index.html` `<link rel="modulepreload">` entries exceed `EXPECTED_BOOT_PRELOADS`,
- *   (c) pre-authentication entries (`App`, `SignInPage`, `InvitePage`, `AccountLeaving`)
- *       statically reach `WorkspaceShellHost`, `BoardPage`, or `i18n-{shell,board,org,docs}`, or
+ *   (c) pre-authentication entries (`App`, `SignInPage`, `InvitePage`, `AccountLeaving`, and
+ *       the pages a mailed link or the sign-in form opens: `ResetPasswordApp`,
+ *       `VerifyEmailApp`, `RevertEmailApp`, `ConfirmEmailApp`) statically reach
+ *       `WorkspaceShellHost`, `BoardPage`, or `i18n-{shell,board,org,docs}`, or
  *   (d) lazy-split UI modules leak back into `WorkspaceShellHost` or `BoardPage`'s
  *       static import closures.
  */
@@ -47,6 +49,10 @@ export const PREAUTH_ENTRIES = [
   'SignInPage',
   'InvitePage',
   'AccountLeaving',
+  'ResetPasswordApp',
+  'VerifyEmailApp',
+  'RevertEmailApp',
+  'ConfirmEmailApp',
 ] as const;
 
 /** Chunk stems forbidden inside any pre-authentication entry's static import closure. */

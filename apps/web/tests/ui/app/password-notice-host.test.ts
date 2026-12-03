@@ -103,7 +103,7 @@ describe('the notice to set a password, in the app', () => {
     // Set, the account has one: the notice says so, with the name to sign in by, through
     // the entering again of the space, and the reader is not asked for the password again.
     expect(await screen.findByTestId('password-notice-done')).toHaveTextContent(
-      `Your password is set. Your user name is ${workspace.me?.username ?? '?'}.`,
+      `Your password is set. Your username is ${workspace.me?.username ?? '?'}.`,
     );
     expect(workspace.me?.hasPassword).toBe(true);
     expect(confirmed).toHaveBeenCalledExactlyOnceWith('a long password');

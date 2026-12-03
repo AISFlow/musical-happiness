@@ -335,7 +335,7 @@ test('an account of single sign-on only is asked once in its own space to set a 
     // the one it was just given: the notice says it is set and by what name to sign in, the
     // board is where it was, and nothing asks for the password, not for a moment either.
     await expect(page.getByTestId('password-notice-done')).toContainText(
-      `Your password is set. Your user name is ${me.username}.`,
+      `Your password is set. Your username is ${me.username}.`,
     );
     await expect(page.getByTestId('board-page')).toBeVisible();
     await expect(page.getByTestId('own-space-locked')).toHaveCount(0);
@@ -391,9 +391,7 @@ test('an account of single sign-on only is asked once in its own space to set a 
     const locked = later.getByTestId('own-space-locked');
     await expect(locked).toBeVisible();
     await expect(later.getByTestId('own-space-locked-password')).toBeFocused();
-    await expect(later.getByTestId('own-space-locked-user')).toHaveText(
-      `User name: ${me.username}`,
-    );
+    await expect(later.getByTestId('own-space-locked-user')).toHaveText(`Username: ${me.username}`);
     const refused = await later.request.get(`/api/v1/w/${ownId}/boards`);
     expect(refused.status()).toBe(401);
     expect(((await refused.json()) as { reason?: string }).reason).toBe(

@@ -43,7 +43,7 @@ describe('the notice to set a password', () => {
     await setPassword('a long password');
     expect(props.onSet).toHaveBeenCalledExactlyOnceWith('a long password');
     const done = await screen.findByTestId('password-notice-done');
-    expect(done).toHaveTextContent('Your user name is grace');
+    expect(done).toHaveTextContent('Your username is grace');
     const close = screen.getByRole('button', { name: 'Close' });
     await waitFor(() => {
       expect(close).toHaveFocus();
