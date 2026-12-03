@@ -10,6 +10,7 @@ import {
   bannerPlace,
   dayItems,
   legUnchanged,
+  staleLegs,
   swapped,
   type AskedLeg,
 } from '../../src/lib/logic/trip-timeline.ts';
@@ -125,5 +126,36 @@ describe('moving a stop up or down', () => {
       ['a', 11],
       ['b', 10],
     ]);
+  });
+});
+
+describe('measured legs a change of the stops makes another', () => {
+  const legOf = { routePolyline: 'synthetic', distanceKm: 4.2, transitMinutes: 9 };
+  const [a, b, c] = [stop('a', 10), stop('b', 20, legOf), stop('c', 30, legOf)];
+
+  it('are none while the stops, their places and ways stay', () => {
+    expect(staleLegs([a, b, c], [c, b, a])).toEqual([]);
+    expect(staleLegs([a, b, c], [a, b, { ...c, title: 'Renamed' }])).toEqual([]);
+  });
+
+  it('are the leg into a stop moved and the leg out of it', () => {
+    expect(staleLegs([a, b, c], [a, { ...b, lat: 34 }, c])).toEqual(['b', 'c']);
+    expect(staleLegs([a, b, c], [{ ...a, lng: 127 }, b, c])).toEqual(['b']);
+  });
+
+  it('are the leg of a way changed, and those of stops put in another order', () => {
+    expect(staleLegs([a, b, c], [a, { ...b, transitMode: 'walk' }, c])).toEqual(['b']);
+    expect(staleLegs([a, b, c], [a, { ...b, sortOrder: 40 }, c])).toEqual(['b', 'c']);
+  });
+
+  it('are the leg after a stop taken away or put before it, or moved to another day', () => {
+    expect(staleLegs([a, b, c], [a, c])).toEqual(['c']);
+    expect(staleLegs([a, b, c], [a, stop('n', 15), b, c])).toEqual(['b']);
+    expect(staleLegs([a, b, c], [a, { ...b, dayDate: '2031-05-02' }, c])).toEqual(['b', 'c']);
+  });
+
+  it('leave a leg with nothing measured alone', () => {
+    const plain = stop('b', 20);
+    expect(staleLegs([a, plain], [a, { ...plain, lat: 34 }])).toEqual([]);
   });
 });

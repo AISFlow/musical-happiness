@@ -6,7 +6,7 @@ import { readBasePath } from '$lib/chunk-reload.svelte.ts';
 import { buildUrl, type ContainerPlace } from '$lib/logic/urls.ts';
 import { assertNeverContainerKind } from '$lib/logic/wire.ts';
 
-import { tripPath, tripRoute, type TripRoute, type TripTab } from './trip-route.ts';
+import { tripAddress, tripPath, tripRoute, type TripRoute, type TripTab } from './trip-route.ts';
 
 export { readBasePath };
 export type { TripTab };
@@ -261,9 +261,7 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
       ...(meetingId ? { meetingId } : {}),
     };
   }
-  if (section === 'trips' && boardId !== undefined && viewId === undefined) {
-    return tripRoute(workspaceId, boardId, new URLSearchParams(search).get('tab'));
-  }
+  if (section === 'trips') return tripAddress(workspaceId, boardId, viewId, search);
   if (section === 'learning' && boardId === 'today' && viewId === undefined) {
     return { kind: 'learningToday', workspaceId };
   }

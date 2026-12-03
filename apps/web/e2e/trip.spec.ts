@@ -338,6 +338,46 @@ test('expenses: a day is shared among those there that day', async ({ page }) =>
           .settings.exchangeRates.USD,
     )
     .toBe(1400);
+
+  // Another changes who paid while the drawer is open: a new title saved leaves the payer theirs.
+  interface Expenses {
+    expenses: { id: string; title: string; paidByTravelerId: string | null }[];
+    travelers: { id: string; name: string }[];
+  }
+  const before = await snapshotOf<Expenses>(page, trip);
+  const fuel = before.expenses.find((one) => one.title === 'Fuel');
+  const cho = before.travelers.find((one) => one.name === 'Cho');
+  await page
+    .getByTestId('trip-expense')
+    .filter({ hasText: 'Fuel' })
+    .getByRole('button', { name: /Fuel/ })
+    .click();
+  const drawer = page.getByTestId('trip-expense-drawer');
+  await expect(drawer.getByTestId('trip-expense-title')).toHaveValue('Fuel');
+  await page.evaluate(
+    async ({ workspaceId, tripId, expenseId, payer }) => {
+      const dev = (
+        window as unknown as {
+          fvociDev: {
+            backend: { trips(): Promise<{ patch(...args: unknown[]): Promise<unknown> }> };
+          };
+        }
+      ).fvociDev;
+      const trips = await dev.backend.trips();
+      await trips.patch(workspaceId, tripId, 'expenses', expenseId, { paidByTravelerId: payer });
+    },
+    { ...trip, expenseId: fuel?.id, payer: cho?.id },
+  );
+  await drawer.getByTestId('trip-expense-title').fill('Fuel and tolls');
+  await drawer.getByTestId('trip-expense-save').click();
+  await expect(drawer).toBeHidden();
+  await expect
+    .poll(async () => {
+      const after = await snapshotOf<Expenses>(page, trip);
+      const saved = after.expenses.find((one) => one.id === fuel?.id);
+      return [saved?.title, saved?.paidByTravelerId];
+    })
+    .toEqual(['Fuel and tolls', cho?.id]);
 });
 
 test('a member who may only read gets the details of a stop and no control to change', async ({

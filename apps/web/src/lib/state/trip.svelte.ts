@@ -7,7 +7,14 @@
  * way (`#generation`); one overtaken is read again once the writes settle.
  * Changes heard from others (`tripChanged`, a resync) and the echo of the
  * reader's own come together into one read (`#soon`).
+ *
+ * A change of the stops that makes a measured leg another (a place moved, the
+ * way changed, another stop before it) clears that leg's route, distance and
+ * time, so that neither the map nor the day's sums keep a journey no longer
+ * planned (`staleLegs`).
  */
+import { staleLegs } from '../logic/trip-timeline.ts';
+import type { TripStop } from '../logic/trip-wire.ts';
 import type { Container } from '../logic/wire.ts';
 
 import type { ContainerPermissions } from './authority-types.ts';
@@ -26,6 +33,9 @@ import type {
 } from './trip-types.ts';
 
 export type TripStatus = 'loading' | 'ready' | 'missing' | 'failed';
+
+/** A leg's measurement cleared: its route is to be asked for again. */
+const UNMEASURED = { routePolyline: null, distanceKm: null, transitMinutes: null } as const;
 
 /** Loads the trips' calls of `backend`, or refuses where it has none. */
 export async function tripsOf(backend: Backend): Promise<Trips> {
@@ -80,7 +90,11 @@ export class TripStore {
   }
 
   #api(): Promise<Trips> {
-    return (this.#trips ??= tripsOf(this.#backend));
+    // A chunk that failed to load is asked for again by the next call (Try again).
+    return (this.#trips ??= tripsOf(this.#backend).catch((error: unknown) => {
+      this.#trips = undefined;
+      throw error;
+    }));
   }
 
   /** Starts: the first read, the permissions, and listening to changes. */
@@ -90,6 +104,9 @@ export class TripStore {
         this.#soon();
         // The trip's sharing may have changed with it: who may edit is asked again.
         if (change.kind !== 'trip') this.#readPermissions();
+      } else if (change.kind === 'members') {
+        // A role given or taken: who may edit is asked again.
+        this.#readPermissions();
       } else if (change.kind === 'containerDeleted' && change.containerId === this.tripId) {
         // Gone: a read already on its way is not to bring it back.
         this.#gone = true;
@@ -202,7 +219,10 @@ export class TripStore {
   }
 
   add<L extends TripListName>(list: L, draft: TripLists[L]['draft']): Promise<TripLists[L]['row']> {
-    return this.#write((api) => api.add(this.workspaceId, this.tripId, list, draft));
+    const written = this.#write((api) => api.add(this.workspaceId, this.tripId, list, draft));
+    return list === 'stops'
+      ? written.then((row) => this.#afterNewStop(row as TripStop, row))
+      : written;
   }
 
   patch<L extends TripListName>(
@@ -210,17 +230,47 @@ export class TripStore {
     id: string,
     patch: TripLists[L]['patch'],
   ): Promise<TripLists[L]['row']> {
-    return this.#write(
-      (api) => api.patch(this.workspaceId, this.tripId, list, id, patch),
-      (snapshot) => withRow(snapshot, list, id, (row) => ({ ...row, ...defined(patch) })),
+    const change =
+      (fields: object) =>
+      (snapshot: TripSnapshot): TripSnapshot =>
+        withRow(snapshot, list, id, (row) => ({ ...row, ...defined(fields) }));
+    const stale = list === 'stops' ? this.#staleAfter(change(patch)) : [];
+    // The stop's own leg is cleared in the same write; its neighbours' after it.
+    const own = stale.includes(id) ? { ...patch, ...UNMEASURED } : patch;
+    return this.#unmeasureAfter(
+      this.#write((api) => api.patch(this.workspaceId, this.tripId, list, id, own), change(own)),
+      stale.filter((one) => one !== id),
     );
   }
 
   remove(list: TripListName, id: string): Promise<void> {
-    return this.#write(
-      (api) => api.remove(this.workspaceId, this.tripId, list, id),
-      (snapshot) => withRow(snapshot, list, id, () => undefined),
+    const change = (snapshot: TripSnapshot): TripSnapshot =>
+      withRow(snapshot, list, id, () => undefined);
+    const stale = list === 'stops' ? this.#staleAfter(change) : [];
+    return this.#unmeasureAfter(
+      this.#write((api) => api.remove(this.workspaceId, this.tripId, list, id), change),
+      stale,
     );
+  }
+
+  /** The stops whose measured leg `change` makes another (`staleLegs`). */
+  #staleAfter(change: (snapshot: TripSnapshot) => TripSnapshot): string[] {
+    const shown = this.snapshot;
+    return shown ? staleLegs(shown.stops, change(shown).stops) : [];
+  }
+
+  /** Once `written` is done, clears the measured legs of `stops`; its answer, whatever they do. */
+  async #unmeasureAfter<T>(written: Promise<T>, stops: readonly string[]): Promise<T> {
+    const done = await written;
+    // A clearing refused leaves its leg as it was, told in `problem`; the change itself is made.
+    await Promise.allSettled(stops.map((id) => this.patch('stops', id, UNMEASURED)));
+    return done;
+  }
+
+  /** After a stop is made (added, or from Plan B): the legs it comes between are cleared. */
+  #afterNewStop<T>(stop: TripStop, answer: T): Promise<T> {
+    const others = (this.snapshot?.stops ?? []).filter((one) => one.id !== stop.id);
+    return this.#unmeasureAfter(Promise.resolve(answer), staleLegs(others, [...others, stop]));
   }
 
   putSettings(update: TripSettingsUpdate) {
@@ -253,11 +303,19 @@ export class TripStore {
   }
 
   promote(itemId: string, ask: TripWishlistPromoteRequest) {
-    return this.#write((api) => api.promote(this.workspaceId, this.tripId, itemId, ask));
+    return this.#write((api) => api.promote(this.workspaceId, this.tripId, itemId, ask)).then(
+      (stop) => this.#afterNewStop(stop, stop),
+    );
   }
 
   demote(stopId: string, ask: TripStopDemoteRequest) {
-    return this.#write((api) => api.demote(this.workspaceId, this.tripId, stopId, ask));
+    const stale = this.#staleAfter((snapshot) =>
+      withRow(snapshot, 'stops', stopId, () => undefined),
+    );
+    return this.#unmeasureAfter(
+      this.#write((api) => api.demote(this.workspaceId, this.tripId, stopId, ask)),
+      stale,
+    );
   }
 
   /** The trips' calls, for what reads without changing (geo, exports). */

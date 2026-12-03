@@ -147,6 +147,51 @@ export function legUnchanged(stops: readonly TripStop[], leg: AskedLeg): boolean
   return previous?.id === leg.previousId && at(previous, leg.from);
 }
 
+/** Whether a stop has a measured leg kept: a route, a distance or a time. */
+function measured(stop: TripStop): boolean {
+  return (
+    Boolean(stop.routePolyline) ||
+    typeof stop.distanceKm === 'number' ||
+    typeof stop.transitMinutes === 'number'
+  );
+}
+
+/** Every stop's leg in `stops`: the stop before it on its day, both places, the way. */
+function legsOf(stops: readonly TripStop[]): Map<string, string> {
+  const legs = new Map<string, string>();
+  for (const date of new Set(stops.map((stop) => stop.dayDate))) {
+    const day = dayStops(date, stops);
+    day.forEach((stop, index) => {
+      const previous = day[index - 1];
+      legs.set(
+        stop.id,
+        JSON.stringify([
+          previous?.id,
+          previous?.lat,
+          previous?.lng,
+          stop.lat,
+          stop.lng,
+          stop.transitMode,
+        ]),
+      );
+    });
+  }
+  return legs;
+}
+
+/**
+ * The stops whose measured leg (route, distance, time) `after` makes another
+ * leg: the stop before it, a place at either end, or the way has changed. Their
+ * measurements are of a journey no longer planned, and are to be cleared.
+ */
+export function staleLegs(before: readonly TripStop[], after: readonly TripStop[]): string[] {
+  const was = legsOf(before);
+  const now = legsOf(after);
+  return after
+    .filter((stop) => measured(stop) && was.has(stop.id) && was.get(stop.id) !== now.get(stop.id))
+    .map((stop) => stop.id);
+}
+
 /** The lodging of the night that begins on `day`: checked in that day or before, out after. */
 export function lodgingTonight(
   day: string,

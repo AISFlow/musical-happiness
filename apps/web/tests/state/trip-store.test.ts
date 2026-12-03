@@ -329,6 +329,80 @@ describe('a trip in memory', () => {
     await vi.waitFor(() => {
       expect(store.canEdit).toBe(true);
     });
+    // A role taken away (the members heard changed) is asked again, too.
+    asked = 0;
+    tell?.({ kind: 'members' });
+    await vi.waitFor(() => {
+      expect(store.canEdit).toBe(false);
+    });
+  });
+
+  it('asks for the trip chunk again after it failed to load', async () => {
+    const { backend, shared } = makeEnv();
+    const real = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Cove', visibility: 'open' });
+    let tries = 0;
+    const flaky = {
+      ...stubBackend(real),
+      trips: () => {
+        tries += 1;
+        return tries === 1 ? Promise.reject(new Error('offline')) : Promise.resolve(real);
+      },
+    } as unknown as Backend;
+    const store = new TripStore(flaky, shared, trip.id);
+    store.open();
+    await vi.waitFor(() => {
+      expect(store.status).toBe('failed');
+    });
+    await store.load();
+    expect(store.status).toBe('ready');
+    expect(tries).toBe(2);
+    store.close();
+  });
+
+  it('clears the measured legs a change of the stops makes another, and no others', async () => {
+    const { backend, shared } = makeEnv();
+    const real = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Coast', visibility: 'open' });
+    const day = '2031-06-01';
+    const measured = { routePolyline: '_p~iF~ps|U', distanceKm: 12.5, transitMinutes: 20 };
+    const made: string[] = [];
+    for (const [index, title] of ['North', 'Middle', 'South', 'Last'].entries()) {
+      const row = await real.add(shared, trip.id, 'stops', {
+        title,
+        dayDate: day,
+        sortOrder: (index + 1) * 10,
+        lat: 33 + index / 10,
+        lng: 126.5,
+        ...(index > 0 ? measured : {}),
+      });
+      made.push(row.id);
+    }
+    const [, middle, south, last] = made as [string, string, string, string];
+    const store = await openStore(backend, shared, trip.id);
+    const legOf = async (id: string) => {
+      const row = (await real.snapshot(shared, trip.id)).stops.find((one) => one.id === id);
+      return [row?.routePolyline ?? null, row?.distanceKm ?? null, row?.transitMinutes ?? null];
+    };
+    const kept = ['_p~iF~ps|U', 12.5, 20];
+    const cleared = [null, null, null];
+
+    // The middle stop moved: its leg in and the leg out of it; the last is left.
+    await store.patch('stops', middle, { lat: 35 });
+    expect(await legOf(middle)).toEqual(cleared);
+    expect(await legOf(south)).toEqual(cleared);
+    expect(await legOf(last)).toEqual(kept);
+    expect(store.snapshot?.stops.find((one) => one.id === middle)?.distanceKm ?? null).toBeNull();
+
+    // A title changed leaves every leg as it is.
+    await store.patch('stops', last, { title: 'Last of all' });
+    expect(await legOf(last)).toEqual(kept);
+
+    // The stop before the last taken away: the last's leg is of another start now.
+    await store.remove('stops', south);
+    expect(await legOf(last)).toEqual(cleared);
+    expect(store.problem).toBeUndefined();
+    store.close();
   });
 });
 

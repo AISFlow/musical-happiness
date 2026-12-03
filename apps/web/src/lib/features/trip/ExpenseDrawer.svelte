@@ -23,7 +23,7 @@
 
   import TripDrawer from './TripDrawer.svelte';
   import type { TripFiles } from './trip-files.ts';
-  import { categoryName, EXPENSE_CATEGORIES } from './trip-format.ts';
+  import { categoryName, changedFields, EXPENSE_CATEGORIES } from './trip-format.ts';
   import Vouchers from './Vouchers.svelte';
 
   interface Props {
@@ -111,6 +111,12 @@
     };
   }
 
+  /**
+   * What saving at once would send. A change sends only what differs from it, so
+   * that what another changed meanwhile (the payer, the shares) is not put back.
+   */
+  const opened = untrack(() => (start ? fields() : undefined));
+
   async function run(work: () => Promise<unknown>): Promise<void> {
     saving = true;
     failed = false;
@@ -130,7 +136,9 @@
     invalid = draft === undefined;
     if (!draft) return;
     void run(() =>
-      expense ? edit.patch('expenses', expense.id, draft) : edit.add('expenses', draft),
+      expense
+        ? edit.patch('expenses', expense.id, changedFields(draft, opened))
+        : edit.add('expenses', draft),
     );
   }
 </script>

@@ -25,6 +25,18 @@ export function tripRoute(
   return { kind: 'trip', workspaceId, tripId, ...(tripTab ? { tripTab } : {}) };
 }
 
+/** What `/w/{ws}/trips/…` stands for: a trip at its tab (`?tab=`), or nothing with more or less. */
+export function tripAddress(
+  workspaceId: string,
+  tripId: string | undefined,
+  more: string | undefined,
+  search: string,
+): TripRoute | { kind: 'unknown' } {
+  return tripId === undefined || more !== undefined
+    ? { kind: 'unknown' }
+    : tripRoute(workspaceId, tripId, new URLSearchParams(search).get('tab'));
+}
+
 export function tripPath(route: TripRoute, basePath: string): string {
   const path = `/w/${encodeURIComponent(route.workspaceId)}/trips/${encodeURIComponent(route.tripId)}`;
   return buildUrl(path, basePath) + (route.tripTab ? `?tab=${route.tripTab}` : '');
