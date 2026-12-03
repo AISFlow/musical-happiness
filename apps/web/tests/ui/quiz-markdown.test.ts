@@ -3,7 +3,8 @@
  * (features/ai/quiz-markdown.ts, quiz-list-details.ts): indented as the entry's own
  * content, after a blank line or none, they are toggles of their own after their
  * question, not indented code, and a fence around the quiz comes off; flat quizzes and
- * code read as before.
+ * code read as before. Code in an entry stays code, a fence opened on its marker's line
+ * too, and an entry ends where CommonMark ends it.
  */
 import { Editor } from '@tiptap/core';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -163,6 +164,106 @@ describe('quiz answers nested in a numbered list', () => {
     const blocks = appended(quiz);
     expect(blocks.map((node) => node.type)).toEqual(['orderedList']);
     expect(textOf(blocks[0])).toContain('<details><summary>예시</summary>본문</details>');
+  });
+});
+
+/** The types of `node` and of all it holds, depth first. */
+function typesIn(node: DocNode): string[] {
+  return [node.type, ...(node.content ?? []).flatMap(typesIn)];
+}
+
+describe('code in a list entry, and entries that end, as CommonMark reads them', () => {
+  const sample = '<details><summary>예시</summary>본문</details>';
+  const fenced: Record<string, string[]> = {
+    'a fence on the marker line, the toggle four columns in after a blank line': [
+      '1. ```html',
+      '',
+      `    ${sample}`,
+      '    ```',
+    ],
+    'its tilde twin': ['1. ~~~', '', `    ${sample}`, '    ~~~'],
+    'a bullet, the toggle five columns in': ['- ```', `     ${sample}`, '  ```'],
+    'a fence on the marker line, the toggle three columns in, and an entry after': [
+      '1. ```html',
+      `   ${sample}`,
+      '   ```',
+      '2. 다음',
+    ],
+  };
+  for (const [shape, lines] of Object.entries(fenced)) {
+    it(`keeps a toggle in a fence of an entry as code: ${shape}`, () => {
+      const quiz = lines.join('\n');
+      expect(normalizeQuizMarkdown(quiz), 'nothing to take out').toBe(quiz);
+      const blocks = appended(quiz);
+      expect(blocks.map((node) => node.type)).toEqual([
+        lines[0]?.startsWith('-') ? 'bulletList' : 'orderedList',
+      ]);
+      const types = blocks.flatMap(typesIn);
+      expect(types).toContain('codeBlock');
+      expect(types, 'no toggle').not.toContain('details');
+      expect(textOf(blocks[0])).toContain(sample);
+      if (lines.at(-1) === '2. 다음') expect(blocks[0]?.content).toHaveLength(2);
+    });
+  }
+
+  it('keeps code of a fence four columns in, and takes the answer of the next entry out', () => {
+    const blocks = appended(
+      normalizeQuizMarkdown(
+        [
+          '1. 접는 HTML은?',
+          '    ```html',
+          `    ${sample}`,
+          '    ```',
+          '2. 수도는?',
+          '    <details><summary>정답</summary>서울</details>',
+        ].join('\n'),
+      ),
+    );
+    expect(blocks.map((node) => node.type)).toEqual(['orderedList', 'details']);
+    expect(blocks[0]?.content, 'both questions').toHaveLength(2);
+    expect(blocks.slice(0, 1).flatMap(typesIn)).toContain('codeBlock');
+    expect(toggle(blocks[1]).hidden.map(textOf)).toEqual(['서울']);
+  });
+
+  it('ends an entry with nothing on its marker line at a blank line: what is indented after is code', () => {
+    const quiz = ['1.', '', `    ${sample}`].join('\n');
+    expect(normalizeQuizMarkdown(quiz)).toBe(quiz);
+    expect(appended(quiz).map((node) => node.type)).toEqual(['orderedList', 'codeBlock']);
+  });
+
+  it('ends a list at a block quote: a toggle indented after it is code', () => {
+    const quiz = ['1. 질문', '> 인용', '', `    ${sample}`].join('\n');
+    expect(normalizeQuizMarkdown(quiz)).toBe(quiz);
+    expect(appended(quiz).map((node) => node.type)).toEqual([
+      'orderedList',
+      'blockquote',
+      'codeBlock',
+    ]);
+  });
+
+  it('keeps the next question an entry after text that follows an answer taken out', () => {
+    const blocks = appended(
+      normalizeQuizMarkdown(
+        [
+          '1. 첫 질문',
+          '    <details><summary>답</summary>첫 답</details>',
+          '    참고: 설명입니다.',
+          '2. 둘째 질문',
+          '    <details><summary>답</summary>둘째 답</details>',
+        ].join('\n'),
+      ),
+    );
+    expect(blocks.map((node) => node.type)).toEqual([
+      'orderedList',
+      'details',
+      'paragraph',
+      'orderedList',
+      'details',
+    ]);
+    expect(textOf(blocks[2])).toBe('참고: 설명입니다.');
+    expect(blocks[3]?.attrs?.start, 'numbered on').toBe(2);
+    expect(textOf(blocks[3])).toBe('둘째 질문');
+    expect(toggle(blocks[4]).hidden.map(textOf)).toEqual(['둘째 답']);
   });
 });
 

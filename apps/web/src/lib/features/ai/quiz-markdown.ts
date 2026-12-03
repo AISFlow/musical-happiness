@@ -136,7 +136,7 @@ function unwrapOuterFence(text: string): string {
   if (stack.length !== 0) return text;
   const inner = trimBlankLines(lines.slice(1, -1).join('\n'));
   // A toggle in a list entry's content is the entry's, not indented code.
-  const read = hoistListDetails(inner.split('\n')).join('\n');
+  const read = hoistListDetails(inner.split('\n')).lines.join('\n');
   return hasActiveDetailsOutsideCode(read) ? inner : text;
 }
 
@@ -272,7 +272,7 @@ export function normalizeQuizMarkdown(raw: string): string {
   const cleaned = unwrapOuterFence(trimBlankLines(raw.replace(/\r\n?/g, '\n')));
   if (!/<details(?:\s[^>]*)?>/i.test(cleaned)) return cleaned;
 
-  const lines = hoistListDetails(cleaned.split('\n'));
+  const { lines, code } = hoistListDetails(cleaned.split('\n'));
   const out: OutLine[] = [];
   let fence: Fence | undefined;
   let inIndentedCode = false;
@@ -282,6 +282,12 @@ export function normalizeQuizMarkdown(raw: string): string {
     const rawLine = lines[i] ?? '';
     if (fence !== undefined) {
       if (isFenceCloser(rawLine, fence)) fence = undefined;
+      out.push({ text: rawLine, fenced: true });
+      continue;
+    }
+    if (code.has(i)) {
+      // Code of a fence in a list entry, kept as it is.
+      inParagraph = false;
       out.push({ text: rawLine, fenced: true });
       continue;
     }

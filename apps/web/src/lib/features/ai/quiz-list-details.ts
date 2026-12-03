@@ -58,29 +58,52 @@ function entryContentColumn(line: string): number | undefined {
   return marker[0].length + (after.trim() === '' || spaces > 4 ? 1 : spaces);
 }
 
+/** A block quote's start, up to three spaces in. */
+const BLOCK_QUOTE = /^ {0,3}>/;
+
 /** Whether a line starts a block that ends a paragraph, rather than continuing it lazily. */
 function startsBlock(line: string): boolean {
   return (
     entryContentColumn(line) !== undefined ||
     parseFenceOpener(line) !== undefined ||
     ATX_HEADING_OR_HR.test(line) ||
+    BLOCK_QUOTE.test(line) ||
     DETAILS_OPEN_LINE.test(line)
   );
+}
+
+/** Lines of quiz Markdown with the toggles of list entries taken out ({@link hoistListDetails}). */
+export interface Hoisted {
+  readonly lines: string[];
+  /**
+   * The indexes of the lines of a fence opened in a list entry, from the line it opens on
+   * to the last: code, which a reading of whole lines (a fence opens at most three spaces
+   * in) takes for text where the entry's content starts on its marker's line or four or
+   * more columns in.
+   */
+  readonly code: ReadonlySet<number>;
 }
 
 /**
  * `lines` with every `<details>` that opens in a list entry's content (at most three
  * columns past it, outside code) taken out of its list, with the rest of that entry:
  * their lines lose as much indentation as the toggle's line has, up to the first line
- * indented less than the entry's content.
+ * indented less than the entry's content, before which a blank line ends what was taken
+ * out (so that a next entry numbered 2 or more starts a list, not a paragraph's line).
+ *
+ * As CommonMark reads an entry: a fence may open on its marker's line, and an entry
+ * with nothing on that line ends at the first blank line (§5.2).
  */
-export function hoistListDetails(lines: readonly string[]): string[] {
+export function hoistListDetails(lines: readonly string[]): Hoisted {
   const out: string[] = [];
+  const code = new Set<number>();
   /** The content columns of the open list entries, outermost first. */
   const entries: number[] = [];
   let fence: { fence: Fence; at: number } | undefined;
   let hoisted: { at: number; strip: number } | undefined;
   let inParagraph = false;
+  /** Whether the innermost entry has had nothing yet but its marker. */
+  let emptyEntry = false;
   for (const line of lines) {
     const blank = line.trim() === '';
     const indent = indentOf(line);
@@ -92,31 +115,45 @@ export function hoistListDetails(lines: readonly string[]): string[] {
       hoisted = undefined;
       fence = undefined;
       inParagraph = false;
+      if (out.at(-1)?.trim() !== '') out.push('');
     }
     out.push(line);
     if (blank) {
       inParagraph = false;
+      if (fence !== undefined && fence.at > 0) code.add(out.length - 1);
+      if (emptyEntry) entries.pop();
+      emptyEntry = false;
       continue;
     }
+    emptyEntry = false;
     const lazy = inParagraph && fence === undefined && !startsBlock(line.trimStart());
     while (!lazy && entries.length > 0 && indent < (entries.at(-1) ?? 0)) entries.pop();
     if (fence !== undefined && indent < fence.at) fence = undefined;
     const base = entries.at(-1) ?? 0;
     const own = indent >= base ? stripColumns(line, base) : line;
     if (fence !== undefined) {
+      if (fence.at > 0) code.add(out.length - 1);
       if (isFenceCloser(own, fence.fence)) fence = undefined;
       continue;
     }
     const opener = parseFenceOpener(own);
     if (opener !== undefined) {
       fence = { fence: opener, at: base };
+      if (base > 0) code.add(out.length - 1);
       inParagraph = false;
       continue;
     }
     const content = indentOf(own) < 4 ? entryContentColumn(own) : undefined;
     if (content !== undefined) {
       entries.push(base + content);
-      inParagraph = own.slice(content).trim() !== '';
+      const rest = own.slice(content);
+      const opens = parseFenceOpener(rest);
+      if (opens !== undefined) {
+        fence = { fence: opens, at: base + content };
+        code.add(out.length - 1);
+      }
+      inParagraph = opens === undefined && rest.trim() !== '';
+      emptyEntry = rest.trim() === '';
       continue;
     }
     if (entries.length > 0 && !lazy && DETAILS_OPEN_LINE.test(own) && lineHasActiveDetails(own)) {
@@ -129,5 +166,5 @@ export function hoistListDetails(lines: readonly string[]): string[] {
     }
     inParagraph = !ATX_HEADING_OR_HR.test(own);
   }
-  return out;
+  return { lines: out, code };
 }
