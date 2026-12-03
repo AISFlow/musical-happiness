@@ -63,7 +63,7 @@
   }
 </script>
 
-<fieldset class="grid gap-1.5" aria-describedby="{uid}-hint">
+<fieldset class="grid min-w-0 gap-1.5" aria-describedby="{uid}-hint">
   <legend class="mb-1 font-medium">{m.account_name_credentials()}</legend>
   {#if value.length > 0}
     <ol class="flex flex-wrap gap-2" data-testid="credentials" bind:this={listed}>

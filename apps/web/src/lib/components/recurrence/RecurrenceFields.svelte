@@ -114,10 +114,14 @@
     if (parsed) change({ until: parsed });
   }
 
-  const fieldClass =
-    'h-8 max-w-full min-w-0 rounded-lg border border-input-border bg-transparent px-1.5 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30 fine:md:text-sm group-data-[presentation=sheet]/surface:h-touch group-data-[presentation=sheet]/surface:px-3';
-  /** A list to pick from keeps room at its end for its arrow. */
-  const selectClass = `${fieldClass} pr-8`;
+  const boxClass =
+    'h-8 max-w-full min-w-0 rounded-lg border border-input-border bg-transparent text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30 fine:md:text-sm group-data-[presentation=sheet]/surface:h-touch';
+  const fieldClass = `${boxClass} px-1.5 group-data-[presentation=sheet]/surface:px-3`;
+  /**
+   * A list to pick from keeps room at its end for its arrow, in a bottom sheet
+   * too: a `px-` of the sheet would undo `pr-8` there.
+   */
+  const selectClass = `${boxClass} pr-8 pl-2`;
 </script>
 
 <div role="group" aria-labelledby="{uid}-label" data-slot="recurrence" class="flex flex-col gap-2">

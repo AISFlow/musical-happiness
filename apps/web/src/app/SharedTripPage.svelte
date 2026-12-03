@@ -82,14 +82,7 @@
     <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
   </div>
 {:else}
-  <div class="shared-trip" data-testid="shared-trip">
+  <div class="h-full min-h-0" data-testid="shared-trip">
     <TripScreen {trip} {files} {locale} {tab} onTab={(next: TripTabName) => (tab = next)} />
   </div>
 {/if}
-
-<style>
-  .shared-trip {
-    height: 100%;
-    min-height: 0;
-  }
-</style>

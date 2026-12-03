@@ -8,10 +8,13 @@
  * - a date beside a time (or a start beside an end, a presenter beside a
  *   host) never overlaps the other, and a field a finger has to hit is
  *   44px high.
+ * - a select keeps 32px at its end for its arrow, in the bottom sheet a
+ *   picker becomes on a phone too.
  * The course's meeting and schedule dialogs and a unit's schedule, "My
- * time"'s entry form, the board's sharing dialog, and the table and kanban
- * views of a board. The workspace's people (PeoplePanel) are not here: the
- * backend in memory has no people to manage (lib/state/people.ts).
+ * time"'s entry form, the board's sharing dialog, a card's due date with its
+ * time and repeat, the graph's search, and the table and kanban views of a
+ * board. The workspace's people (PeoplePanel) are not here: the backend in
+ * memory has no people to manage (lib/state/people.ts).
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -144,6 +147,74 @@ async function expectApart(first: Locator, second: Locator, label: string): Prom
   expect(overlaps, `${label}: the two fields overlap`).toBe(false);
 }
 
+/** The room a select keeps at its end for its arrow (`pr-8`, and app.css on iOS). */
+const ARROW_ROOM = 32;
+
+/** Every select shown in `box` keeps the room for its arrow. */
+async function expectArrowRoom(box: Locator, label: string): Promise<void> {
+  const tight = await box.evaluate((root, least) => {
+    const out: string[] = [];
+    for (const select of root.querySelectorAll<HTMLSelectElement>('select')) {
+      const rect = select.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      const room = Number.parseFloat(getComputedStyle(select).paddingInlineEnd);
+      if (room < least)
+        out.push(
+          `${select.getAttribute('aria-label') || select.dataset.slot || select.id} (${room}px)`,
+        );
+    }
+    return out;
+  }, ARROW_ROOM);
+  expect(tight, `${label}: selects with less than ${ARROW_ROOM}px for the arrow`).toEqual([]);
+}
+
+/** What the preview's backend offers for a board that names its due date (src/app/backend.ts). */
+interface DueBackend {
+  workspaces(): Promise<{ id: string }[]>;
+  boards(workspaceId: string): Promise<{ id: string }[]>;
+  views(boardId: string): Promise<{ id: string }[]>;
+  cards(boardId: string): Promise<{ id: string }[]>;
+  container(id: string): Promise<{
+    cardProperties: { id: string; type: string; options?: { id: string }[] }[];
+  }>;
+  patchContainer(id: string, patch: object): Promise<unknown>;
+}
+type WithDue = { fvociDev: { backend: DueBackend } };
+
+/**
+ * Opens a card of the first board with a date and a select, makes the date
+ * the board's due date beside a rule of done, so that the card may repeat,
+ * and returns the card's date, which opens its picker. The backend in memory
+ * starts again on a new page: the rule is given once the card is open.
+ */
+async function openRepeatableCard(page: Page): Promise<Locator> {
+  const place = await page.evaluate(async () => {
+    const { backend } = (window as unknown as WithDue).fvociDev;
+    const [workspace] = await backend.workspaces();
+    for (const { id } of await backend.boards(workspace?.id ?? '')) {
+      const { cardProperties } = await backend.container(id);
+      const due = cardProperties.find((prop) => prop.type === 'date');
+      const done = cardProperties.find((prop) => prop.type === 'select' && prop.options?.length);
+      const [view] = await backend.views(id);
+      const [card] = await backend.cards(id);
+      const optionId = done?.options?.[0]?.id;
+      if (!due || !done || !optionId || !view || !card) continue;
+      return { id, viewId: view.id, cardId: card.id, dueId: due.id, doneId: done.id, optionId };
+    }
+    throw new Error('no board has a date and a select to repeat by');
+  });
+  await page.goto(boardPath(place.id, place.viewId, place.cardId));
+  const card = page.getByTestId('card-dialog');
+  await settled(card);
+  await page.evaluate(async ({ id, dueId, doneId, optionId }) => {
+    await (window as unknown as WithDue).fvociDev.backend.patchContainer(id, {
+      dueDatePropertyId: dueId,
+      doneWhen: { kind: 'option', propertyId: doneId, optionIds: [optionId] },
+    });
+  }, place);
+  return card.locator(`[data-property="${place.dueId}"] [data-slot="property-date"]`).first();
+}
+
 /** A course of one chapter and a unit, of which the reader is the only member. */
 async function seedCourse(page: Page): Promise<{ courseId: string; unitId: string }> {
   return page.evaluate(async (workspaceId) => {
@@ -255,6 +326,7 @@ for (const width of [390, 360]) {
       // Turned on its side the window is `md` wide, where a mouse gets 14px: a finger keeps 16px.
       await page.setViewportSize(LANDSCAPE);
       await expectFieldsZoomFree(controls, 'unit schedule, landscape');
+      await expectPageFits(page, 'unit schedule, landscape');
       await page.setViewportSize({ width, height: 660 });
       await page.getByTestId('unit-amount-cancel').click();
 
@@ -275,6 +347,8 @@ for (const width of [390, 360]) {
       await expectPageFits(page, 'meeting dialog');
       await page.setViewportSize(LANDSCAPE);
       await expectFieldsZoomFree(meeting, 'meeting dialog, landscape');
+      await expectBoxFits(meeting, 'meeting dialog, landscape');
+      await expectPageFits(page, 'meeting dialog, landscape');
       await page.setViewportSize({ width, height: 660 });
       await meeting.getByTestId('close-meeting-dialog').click();
       await expect(meeting).toBeHidden();
@@ -325,6 +399,8 @@ for (const width of [390, 360]) {
       await expectPageFits(page, 'time entry');
       await page.setViewportSize(LANDSCAPE);
       await expectFieldsZoomFree(dialog, 'time entry, landscape');
+      await expectBoxFits(dialog, 'time entry, landscape');
+      await expectPageFits(page, 'time entry, landscape');
     });
 
     test('the sharing dialog keeps its roles and its link in reach', async ({ page }) => {
@@ -341,6 +417,53 @@ for (const width of [390, 360]) {
       await expectPageFits(page, 'share dialog');
       await page.setViewportSize(LANDSCAPE);
       await expectFieldsZoomFree(share, 'share dialog, landscape');
+      await expectArrowRoom(share, 'share dialog, landscape');
+      await expectBoxFits(share, 'share dialog, landscape');
+      await expectPageFits(page, 'share dialog, landscape');
+    });
+
+    test("a card's due date keeps room for the arrows of its time and repeat in a sheet", async ({
+      page,
+    }) => {
+      await comfortable(page);
+      await openApp(page);
+      await (await openRepeatableCard(page)).click();
+      // A phone gets the picker as a bottom sheet, not as a popover.
+      const sheet = page.locator('[data-presentation="sheet"]');
+      await settled(sheet);
+      await sheet.locator('[data-slot="date-picker"] [data-value$="-15"]').first().click();
+      const withTime = sheet.getByRole('switch', { name: '시각 포함' });
+      if ((await withTime.getAttribute('aria-checked')) !== 'true') await withTime.click();
+      // Korean writes hours with 오전 and 오후: a period, an hour and a minute in one row.
+      const time = sheet.locator('[data-slot="time-fields"]').first();
+      await expect(time.locator('select')).toHaveCount(3);
+      await sheet.locator('[data-slot="recurrence"] select').first().selectOption('custom');
+      await expect(sheet.locator('[data-slot="recurrence-own"] select')).toHaveCount(2);
+      await expect(sheet.locator('[data-slot="recurrence-mode"]')).toBeVisible();
+
+      await expectArrowRoom(sheet, 'due date sheet');
+      await expectTouchHigh(await time.locator('select').all(), 'due date sheet, time');
+      await expectFieldsZoomFree(sheet, 'due date sheet');
+      await expectBoxFits(sheet, 'due date sheet');
+      await expectPageFits(page, 'due date sheet');
+    });
+
+    test("the graph's search takes 16px and a finger, upright and on its side", async ({
+      page,
+    }) => {
+      await comfortable(page);
+      await openApp(page);
+      await goInside(page, `/w/${WORKSPACE}/graph`);
+      const graph = page.getByTestId('graph-page');
+      const search = graph.getByTestId('graph-search');
+      await expect(search).toBeVisible();
+      await expectTouchHigh([search], 'graph search');
+      await expectFieldsZoomFree(graph, 'graph');
+      await expectArrowRoom(graph, 'graph');
+      await expectPageFits(page, 'graph');
+      await page.setViewportSize(LANDSCAPE);
+      await expectFieldsZoomFree(graph, 'graph, landscape');
+      await expectPageFits(page, 'graph, landscape');
     });
 
     test('the table and kanban views of a board stay within the window', async ({ page }) => {
@@ -362,6 +485,8 @@ for (const width of [390, 360]) {
         return box ? box.scrollWidth > box.clientWidth : false;
       });
       expect(sideways, 'the table scrolls sideways in a box of its own').toBe(true);
+      await page.setViewportSize(LANDSCAPE);
+      await expectPageFits(page, 'table, landscape');
     });
   });
 }

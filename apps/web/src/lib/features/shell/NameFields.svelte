@@ -237,7 +237,7 @@
   </div>
   {@render part('customName', m.account_name_custom(), 'off')}
 
-  <fieldset class="grid gap-1">
+  <fieldset class="grid min-w-0 gap-1">
     <legend class="mb-1 font-medium">{m.account_name_shown()}</legend>
     {#each NAME_SHOWN as shown (shown)}
       {@const gives = shown === 'username' ? handle.trim() : nameOf(draft, shown)}
@@ -274,7 +274,7 @@
     {/if}
   </fieldset>
 
-  <div class="grid gap-1.5">
+  <div class="grid min-w-0 gap-1.5">
     <Label for="{uid}-title" class="font-medium">{m.account_name_title()}</Label>
     <select
       id="{uid}-title"
