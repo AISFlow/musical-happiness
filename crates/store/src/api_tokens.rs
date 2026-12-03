@@ -302,7 +302,8 @@ impl Store {
                 )
                 .push_bind(" WHERE id = ", Id(token_id))
                 .push_bind(" AND (last_used_at IS NULL OR last_used_at < ", Time(now))
-                .push(")");
+                .push(")")
+                .moving_only(crate::revisions::Counter::Use);
             scope.execute(sql).await?;
             Ok(())
         })
@@ -598,7 +599,8 @@ pub(crate) async fn revoke_of_user(scope: &mut Scope<'_>, user_id: &str) -> Resu
     let mut sql = scope.sql("UPDATE api_tokens SET revoked_at = ");
     sql.bind(Time(scope.now_millis()))
         .push_bind(" WHERE user_id = ", Id(user_id))
-        .push(" AND revoked_at IS NULL");
+        .push(" AND revoked_at IS NULL")
+        .of_account(user_id);
     scope.execute(sql).await?;
     Ok(())
 }
