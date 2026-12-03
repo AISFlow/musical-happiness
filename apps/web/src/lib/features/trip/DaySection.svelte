@@ -179,8 +179,12 @@
     font-size: var(--text-sm);
     color: var(--primary);
   }
+  /* Roomy as the `roomy:` variant is: the density chosen, or a finger where none is. */
+  :global([data-density='comfortable']) .day-route {
+    min-height: 2.75rem;
+  }
   @media (pointer: coarse) {
-    .day-route {
+    :global(html:not([data-density])) .day-route {
       min-height: 2.75rem;
     }
   }

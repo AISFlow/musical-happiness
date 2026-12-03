@@ -317,8 +317,9 @@
     justify-content: flex-end;
     padding: 0.5rem 0.5rem 0.5rem 0;
   }
+  /* Roomy as the `roomy:` variant is: the density chosen, or a finger where none is. */
   @media (pointer: coarse) {
-    .leg-tool {
+    :global(html:not([data-density])) .leg-tool {
       min-height: 2.75rem;
     }
   }

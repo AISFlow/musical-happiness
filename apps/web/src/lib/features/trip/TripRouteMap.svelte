@@ -59,8 +59,14 @@
   let moved = $derived<MapView | undefined>(reset(fitKey, everything.length));
   const view = $derived(moved ?? fitted);
   let showPicture = $state(false);
-  let pictureUrl = $state<string>();
+  /** The last picture come, and the days (`fitKey`) it is of. */
+  let shot = $state.raw<{ key: string; url: string }>();
+  /** A picture is of the days it was asked for: other days shown, it is not theirs. */
+  const pictureUrl = $derived(shot?.key === fitKey ? shot.url : undefined);
   let pictureFailed = $state(false);
+  /** Pictures asked; an answer to an older ask than the last is dropped. */
+  let pictureTurn = 0;
+  let asking: string | undefined;
 
   const at = (point: GeoPoint): { x: number; y: number } =>
     toScreen(point, view, box.width, box.height);
@@ -119,20 +125,31 @@
     moved = zoomAt(view, factor, box.width / 2, box.height / 2, box.width, box.height);
   };
 
-  async function togglePicture(): Promise<void> {
-    showPicture = !showPicture;
-    if (!showPicture || pictureUrl || !picture) return;
+  async function askPicture(ask: (width: number, height: number) => Promise<Blob>, key: string) {
+    pictureTurn += 1;
+    const mine = pictureTurn;
+    asking = key;
     pictureFailed = false;
     try {
-      const blob = await picture(Math.round(box.width), Math.round(box.height));
-      pictureUrl = URL.createObjectURL(blob);
+      const blob = await ask(Math.round(box.width), Math.round(box.height));
+      if (mine === pictureTurn) shot = { key, url: URL.createObjectURL(blob) };
     } catch {
+      if (mine !== pictureTurn) return;
       pictureFailed = true;
       showPicture = false;
+    } finally {
+      if (mine === pictureTurn) asking = undefined;
     }
   }
+  // Shown, the picture of the days shown is asked for: again when other days are shown.
   $effect(() => {
-    const url = pictureUrl;
+    const ask = picture;
+    const key = fitKey;
+    if (!showPicture || !ask || pictureUrl || asking === key) return;
+    void untrack(() => askPicture(ask, key));
+  });
+  $effect(() => {
+    const url = shot?.url;
     return () => {
       if (url) URL.revokeObjectURL(url);
     };
@@ -233,7 +250,9 @@
               }
             }}
           >
-            <circle r={selected === stop.id ? 15 : 12} />
+            <!-- A finger's reach round the dot (44 px), drawn in nothing. -->
+            <circle class="pin-hit" r="22" />
+            <circle class="pin-dot" r={selected === stop.id ? 15 : 12} />
             <text text-anchor="middle" dy="4">{numbers.get(stop.id) ?? ''}</text>
           </g>
         {/each}
@@ -278,7 +297,7 @@
         class="map-tool map-fit"
         aria-pressed={showPicture}
         data-testid="trip-map-picture-toggle"
-        onclick={() => void togglePicture()}
+        onclick={() => (showPicture = !showPicture)}
       >
         {m.trip_map_picture_toggle()}
       </button>
@@ -335,15 +354,18 @@
     cursor: pointer;
     outline: none;
   }
-  .map-pin circle {
+  .pin-hit {
+    fill: transparent;
+  }
+  .pin-dot {
     fill: var(--primary);
     stroke: var(--background);
     stroke-width: 2;
   }
-  .map-pin[data-selected] circle {
+  .map-pin[data-selected] .pin-dot {
     fill: var(--destructive);
   }
-  .map-pin:focus-visible circle {
+  .map-pin:focus-visible .pin-dot {
     stroke: var(--ring);
     stroke-width: 4;
   }

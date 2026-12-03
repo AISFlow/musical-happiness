@@ -8,6 +8,7 @@
 <script lang="ts">
   import LinkIcon from '@lucide/svelte/icons/link';
   import XIcon from '@lucide/svelte/icons/x';
+  import { untrack } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import SharePublicLink from '$lib/features/shell/SharePublicLink.svelte';
@@ -18,6 +19,7 @@
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { isOwnSpace, type Workspace } from '$lib/state/index.ts';
+  import { takeImportNote } from '$lib/state/trip-create.ts';
   import { TripStore } from '$lib/state/trip.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -49,6 +51,9 @@
 
   nameWindow(() => [store?.snapshot?.container.title || m.trip_untitled()]);
 
+  /** What the sheet a new trip was read from gave, told until put away (the page is per trip). */
+  let importNote = $state.raw(untrack(() => (tripId ? takeImportNote(tripId) : undefined)));
+
   let sharing = $state(false);
   let shareVersion = $state(0);
   closeOnBack(
@@ -64,6 +69,32 @@
     router.go({ workspaceId, tripId, tripTab }, { replace: true });
   }
 </script>
+
+<!-- What the sheet gave, said under the trip's bar. -->
+{#snippet imported()}
+  {#if importNote}
+    <span data-testid="trip-imported">
+      {m.trip_imported({
+        stops: importNote.counts.stops,
+        bookings: importNote.counts.bookings,
+        expenses: importNote.counts.expenses,
+        travelers: importNote.counts.travelers,
+        items: importNote.counts.packingItems,
+      })}
+    </span>
+    <button type="button" class="import-close" onclick={() => (importNote = undefined)}>
+      {m.ui_close()}
+    </button>
+    {#if importNote.warnings.length > 0}
+      <details class="import-skipped" data-testid="trip-import-skipped">
+        <summary>{m.trip_import_skipped({ count: importNote.warnings.length })}</summary>
+        <ul>
+          {#each importNote.warnings as warning, index (index)}<li>{warning}</li>{/each}
+        </ul>
+      </details>
+    {/if}
+  {/if}
+{/snippet}
 
 {#if !store || store.status === 'missing'}
   <NotFound {router} />
@@ -89,6 +120,7 @@
     {tab}
     onTab={goToTab}
     own={isOwnSpace(workspace.info)}
+    notice={importNote ? imported : undefined}
   >
     {#snippet tools()}
       {#if store.canShare}
@@ -138,3 +170,26 @@
     </Dialog.Content>
   </Dialog.Root>
 {/if}
+
+<style>
+  .import-close {
+    margin-inline-start: auto;
+    min-height: 2.75rem;
+    padding: 0 0.5rem;
+    text-decoration: underline;
+  }
+  .import-skipped {
+    flex-basis: 100%;
+  }
+  .import-skipped > summary {
+    min-height: 2.75rem;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  .import-skipped ul {
+    padding-inline-start: 1.25rem;
+    list-style: disc;
+    overflow-wrap: anywhere;
+  }
+</style>

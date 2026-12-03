@@ -3132,5 +3132,7 @@
   "today_trip_untitled": "제목 없는 여행",
   "today_trip_starts_in": "출발 D-{days}",
   "today_trip_under_way": "여행 중 · Day {day}",
-  "today_trip_free_cancel": "무료 취소 마감 D-{days} ({date})"
+  "today_trip_free_cancel": "무료 취소 마감 D-{days} ({date})",
+  "trip_imported": "시트에서 읽었습니다: 장소 {stops}곳, 예약 {bookings}건, 지출 {expenses}건, 일행 {travelers}명, 준비물 {items}개.",
+  "trip_import_skipped": "시트의 일부를 읽지 못했습니다({count})"
 }

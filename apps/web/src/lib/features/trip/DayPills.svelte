@@ -77,11 +77,12 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+  /* Roomy as the `roomy:` variant is: the density chosen, or a finger where none is. */
   :global([data-density='comfortable']) .day-pill {
     min-height: 2.75rem;
   }
   @media (pointer: coarse) {
-    .day-pill {
+    :global(html:not([data-density])) .day-pill {
       min-height: 2.75rem;
     }
   }

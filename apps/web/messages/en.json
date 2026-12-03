@@ -3132,5 +3132,7 @@
   "today_trip_untitled": "Untitled trip",
   "today_trip_starts_in": "Leaving in {days} days",
   "today_trip_under_way": "Under way · day {day}",
-  "today_trip_free_cancel": "Free cancellation ends in {days} days ({date})"
+  "today_trip_free_cancel": "Free cancellation ends in {days} days ({date})",
+  "trip_imported": "Read from the sheet: {stops} stops, {bookings} bookings, {expenses} expenses, {travelers} travelers, {items} packing items.",
+  "trip_import_skipped": "Part of the sheet was not read ({count})"
 }

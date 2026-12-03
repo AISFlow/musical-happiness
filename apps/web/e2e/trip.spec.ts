@@ -10,7 +10,7 @@
  * companions' link and their page; a phone's width; and the printed page.
  * Every name, place, number and code is made up.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { openApp, showSidebar, sidebar } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
@@ -29,6 +29,10 @@ interface Row {
   id: string;
   title: string;
   placeName?: string;
+  googlePlaceId?: string | null;
+  formattedAddress?: string;
+  ianaTz?: string | null;
+  elevationM?: number | null;
   dayDate: string;
   lat?: number | null;
   lng?: number | null;
@@ -73,6 +77,30 @@ test('a trip is made from + New and has its four tabs', async ({ page }) => {
   }
   await page.getByTestId('trip-tab-plan').click();
   await expect(page).toHaveURL(/\/trips\/[^/?]+$/);
+});
+
+test('a trip read from a sheet says what it read and what it left out', async ({ page }) => {
+  await openApp(page);
+  await showSidebar(page);
+  await sidebar(page).getByTestId('add-board').click();
+  await page
+    .getByTestId('template-picker')
+    .getByTestId('new-trip-xlsx-input')
+    .setInputFiles({
+      name: 'synthetic-trip.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from('PK synthetic workbook'),
+    });
+  await expect(page).toHaveURL(/\/w\/[^/]+\/trips\/[^/?]+$/);
+  await expect(page.getByTestId('trip-title')).toContainText('synthetic-trip');
+  const notice = page.getByTestId('trip-notice');
+  await expect(notice.getByTestId('trip-imported')).toContainText('0 stops');
+  await notice.getByTestId('trip-import-skipped').locator('summary').click();
+  await expect(notice.getByTestId('trip-import-skipped')).toContainText(
+    'workbook_not_read_in_memory',
+  );
+  await notice.getByRole('button').click();
+  await expect(page.getByTestId('trip-notice')).toHaveCount(0);
 });
 
 test('the plan: sticky days, booking banners, stops apart from legs, a short leg rippled', async ({
@@ -198,6 +226,29 @@ test('a pasted Google Maps link is read on the device into the stop', async ({ p
   const { stops } = await snapshotOf<Snapshot>(page, trip);
   const pasted = stops.find((stop) => stop.title === 'Pasted Spot');
   expect([pasted?.lat, pasted?.lng, pasted?.placeName]).toEqual([33.4507, 126.9184, 'Sample Spot']);
+
+  // A stop moved to pasted coordinates keeps nothing of its old place; a height is a number.
+  await stopCard(page, 'Fictional Ridge').locator('button.stop-main').click();
+  await drawer.getByTestId('trip-place-input').fill(`33°22'30"N 126°31'48"E`);
+  await expect(drawer.getByTestId('trip-place-found')).toContainText('33.37500, 126.53000');
+  await drawer.locator('details.more > summary').click();
+  await drawer.getByTestId('trip-stop-elevation').fill('1950');
+  await drawer.getByTestId('trip-stop-save').click();
+  await expect(drawer).toBeHidden();
+  await expect
+    .poll(async () => {
+      const ridge = (await snapshotOf<Snapshot>(page, trip)).stops.find(
+        (stop) => stop.title === 'Fictional Ridge',
+      );
+      return [
+        ridge?.lat,
+        ridge?.googlePlaceId,
+        ridge?.formattedAddress,
+        ridge?.ianaTz,
+        ridge?.elevationM,
+      ];
+    })
+    .toEqual([33.375, null, '', null, 1950]);
 });
 
 test('one line a day, and Plan B into a day', async ({ page }) => {
@@ -284,23 +335,101 @@ test('a phone’s width: nothing wider than the screen on any tab', async ({ pag
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test('every control of every tab is at least 44 px to the finger', async ({ page }) => {
+  test('every control of every tab and drawer is at least 44 px to the finger', async ({
+    page,
+  }) => {
     await openSeededTrip(page);
+    const small: string[] = [];
+    const sweep = async (where: string, within?: string) => {
+      small.push(...(await smallTargets(page, within)).map((one) => `${where}: ${one}`));
+    };
+    /** Opens a drawer by `opener`, sweeps it, and closes it. */
+    const drawer = async (opener: Locator, id: string) => {
+      await opener.click();
+      const sheet = page.getByTestId(id);
+      await expect(sheet).toBeVisible();
+      await sweep(id, id);
+      await sheet.getByTestId('trip-drawer-close').click();
+      await expect(sheet).toBeHidden();
+    };
     for (const tab of ['plan', 'bookings', 'expenses', 'prep']) {
       await page.getByTestId(`trip-tab-${tab}`).click();
       await expect(page.getByTestId(`trip-tab-${tab}`)).toHaveAttribute('aria-selected', 'true');
-      expect(await smallTargets(page), tab).toEqual([]);
+      await sweep(tab);
     }
     await page.getByTestId('trip-tab-plan').click();
-    await stopCard(page, 'Sample Lookout').locator('button.stop-main').click();
-    await expect(page.getByTestId('trip-stop-drawer')).toBeVisible();
-    expect(await smallTargets(page, 'trip-stop-drawer'), 'stop drawer').toEqual([]);
-    await page.getByTestId('trip-drawer-close').click();
-    await expect(page.getByTestId('trip-stop-drawer')).toBeHidden();
+    await drawer(stopCard(page, 'Sample Lookout').locator('button.stop-main'), 'trip-stop-drawer');
+    await drawer(page.getByTestId('trip-planb-open'), 'trip-planb-drawer');
+    await drawer(page.getByTestId('trip-settings'), 'trip-settings-drawer');
     await page.getByTestId('trip-map-open').click();
-    await expect(page.getByTestId('trip-map')).toBeVisible();
-    expect(await smallTargets(page), 'map').toEqual([]);
+    await expect(page.getByTestId('trip-map-pin')).toHaveCount(5);
+    await sweep('map');
+    await page.getByTestId('trip-map-close').click();
+    await page.getByTestId('trip-tab-bookings').click();
+    await drawer(page.getByTestId('trip-booking-edit').first(), 'trip-booking-drawer');
+    await page.getByTestId('trip-tab-expenses').click();
+    await drawer(page.getByTestId('trip-add-expense'), 'trip-expense-drawer');
+    await drawer(page.getByTestId('trip-add-traveler'), 'trip-traveler-drawer');
+    await page.getByTestId('trip-tab-prep').click();
+    await drawer(page.getByTestId('trip-add-contact'), 'trip-contact-drawer');
+    expect(small).toEqual([]);
   });
+});
+
+test('an organization’s map key lets a trip show the service’s picture of the days shown', async ({
+  page,
+}) => {
+  await openApp(page, '/?org=1');
+  await showSidebar(page);
+  const orgHref = await sidebar(page).getByTestId('open-organization').getAttribute('href');
+  await goInside(page, orgHref ?? '');
+  const geo = page.getByTestId('org-geo');
+  await expect(geo.getByTestId('org-geo-key-state')).toBeVisible();
+  await geo.getByTestId('org-geo-key').fill('synthetic-key-0042');
+  await geo.getByTestId('org-geo-enabled').click();
+  await geo.getByTestId('org-geo-save').click();
+  await expect(geo.getByTestId('org-geo-key-state')).toContainText('0042');
+  await expect(geo.getByTestId('org-geo-key')).toHaveValue('');
+
+  const trip = await openSeededTrip(page, '', { opened: true });
+  // The memory backend has no map service: its picture says which days it was asked for.
+  await page.evaluate(async () => {
+    const dev = (window as unknown as { fvociDev: { backend: { trips(): Promise<object> } } })
+      .fvociDev;
+    const trips = (await dev.backend.trips()) as {
+      staticMap: (ws: string, id: string, ask: { day?: string }) => Promise<Blob>;
+    };
+    const asked: string[] = [];
+    (window as unknown as { asked: string[] }).asked = asked;
+    trips.staticMap = (_ws, _id, ask) => {
+      asked.push(ask.day ?? 'all');
+      return Promise.resolve(
+        new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'], {
+          type: 'image/svg+xml',
+        }),
+      );
+    };
+  });
+  const asked = () => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+  // On a phone the map is a sheet, made anew each time it is opened.
+  const narrow = await page.getByTestId('trip-map-open').isVisible();
+  if (narrow) await page.getByTestId('trip-map-open').click();
+  const map = page.getByTestId('trip-map');
+  await map.getByTestId('trip-map-picture-toggle').click();
+  const picture = map.getByTestId('trip-map-picture');
+  await expect(picture).toBeVisible();
+  const first = await picture.getAttribute('src');
+  expect(await asked()).toEqual(['all']);
+  if (narrow) await page.getByTestId('trip-map-close').click();
+  await page.getByTestId('trip-day-pill').nth(1).click();
+  if (narrow) {
+    await page.getByTestId('trip-map-open').click();
+    await map.getByTestId('trip-map-picture-toggle').click();
+  }
+  // Beside the days, the map stays: the picture of all days is not shown for one.
+  await expect.poll(asked).toEqual(['all', trip.days[1]]);
+  await expect(picture).toBeVisible();
+  expect(await picture.getAttribute('src')).not.toBe(first);
 });
 
 test('printed, the trip is one sheet for the car', async ({ page }) => {
@@ -352,6 +481,14 @@ test('the companions’ link, and the trip read by it without signing in', async
   for (const absent of ['trip-add-stop', 'trip-settings', 'trip-share', 'trip-stop-up']) {
     await expect(page.getByTestId(absent)).toHaveCount(0);
   }
+  // A companion reads a stop's notes in a drawer that changes nothing.
+  await stopCard(page, 'Sample Lookout').locator('button.stop-main').click();
+  const details = page.getByTestId('trip-stop-details');
+  await expect(details.getByTestId('trip-stop-notes')).toContainText('Lot B behind the kiosk');
+  await expect(details.getByTestId('trip-stop-notes')).toContainText('Sunrise side is windy');
+  await expect(details.locator('input, textarea, select')).toHaveCount(0);
+  await details.getByTestId('trip-drawer-close').click();
+  await expect(details).toBeHidden();
   await page.getByTestId('trip-stop-map').first().click();
   await expect(page.getByTestId('trip-link-google').first()).toHaveAttribute(
     'href',
@@ -413,7 +550,7 @@ function smallTargets(page: Page, within = 'trip-screen'): Promise<string[]> {
     (root) =>
       [
         ...document.querySelectorAll<HTMLElement>(
-          `[data-testid="${root}"] :is(button, a[href], input:not([type="hidden"]), select, [role="switch"], [role="tab"])`,
+          `[data-testid="${root}"] :is(button, a[href], input:not([type="hidden"]), select, [role="switch"], [role="tab"], [role="button"])`,
         ),
       ].flatMap((control) => {
         // A switch or a box to tick is reached by its label.

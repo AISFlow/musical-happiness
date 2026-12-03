@@ -48,9 +48,8 @@
   let tipsNote = $state(start?.tipsNote ?? '');
   let openHours = $state(start?.openHours ?? '');
   let reservationTime = $state(start?.reservationTime ?? '');
-  let elevation = $state(
-    start?.elevationM === undefined || start.elevationM === null ? '' : String(start.elevationM),
-  );
+  /** A number input's value: a number, or nothing when it is empty or not a number. */
+  let elevation = $state<number | null | undefined>(start?.elevationM ?? null);
   let weatherUrl = $state(start?.weatherUrl ?? '');
   let saving = $state(false);
   let failed = $state(false);
@@ -65,7 +64,6 @@
 
   /** The fields of the form, as the server takes them. */
   function fields(): NewTripStop {
-    const height = Number(elevation);
     return {
       title: title.trim(),
       dayDate,
@@ -77,19 +75,22 @@
       tipsNote,
       openHours,
       reservationTime: reservationTime || null,
-      elevationM: elevation.trim() === '' || !Number.isFinite(height) ? null : Math.round(height),
+      elevationM:
+        typeof elevation === 'number' && Number.isFinite(elevation) ? Math.round(elevation) : null,
       weatherUrl: weatherUrl.trim(),
+      // A new place replaces all of the old one: what it does not say is cleared, so that
+      // the old place's ID, address, country, or zone cannot stay with the new spot.
       ...(place
         ? {
             lat: place.lat,
             lng: place.lng,
             placeName: place.label ?? '',
-            ...(place.googlePlaceId ? { googlePlaceId: place.googlePlaceId } : {}),
-            ...(place.formattedAddress ? { formattedAddress: place.formattedAddress } : {}),
-            ...(place.countryCode ? { countryCode: place.countryCode } : {}),
-            ...(place.ianaTz ? { ianaTz: place.ianaTz } : {}),
+            googlePlaceId: place.googlePlaceId ?? null,
+            formattedAddress: place.formattedAddress ?? '',
+            countryCode: place.countryCode ?? null,
+            ianaTz: place.ianaTz ?? null,
+            mapsUrl: place.mapsUrl ?? '',
             ...(place.openHours && !openHours ? { openHours: place.openHours } : {}),
-            ...(place.mapsUrl ? { mapsUrl: place.mapsUrl } : {}),
           }
         : {}),
     };
@@ -203,7 +204,12 @@
         </label>
         <label class="field">
           <span>{m.trip_elevation()}</span>
-          <Input type="number" inputmode="numeric" bind:value={elevation} />
+          <Input
+            type="number"
+            inputmode="numeric"
+            bind:value={elevation}
+            data-testid="trip-stop-elevation"
+          />
         </label>
         <label class="field">
           <span>{m.trip_weather_link()}</span><Input type="url" bind:value={weatherUrl} />

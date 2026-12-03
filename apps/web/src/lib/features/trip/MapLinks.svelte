@@ -87,8 +87,9 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+  /* Roomy as the `roomy:` variant is: the density chosen, or a finger where none is. */
   @media (pointer: coarse) {
-    .map-link {
+    :global(html:not([data-density])) .map-link {
       min-height: 2.75rem;
     }
   }

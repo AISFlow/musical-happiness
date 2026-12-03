@@ -335,8 +335,12 @@
   .pill-small {
     min-height: 2.25rem;
   }
+  /* Roomy as the `roomy:` variant is: the density chosen, or a finger where none is. */
+  :global([data-density='comfortable']) .pill-small {
+    min-height: 2.75rem;
+  }
   @media (pointer: coarse) {
-    .pill-small {
+    :global(html:not([data-density])) .pill-small {
       min-height: 2.75rem;
     }
   }

@@ -113,8 +113,12 @@
     font-size: var(--text-xs);
     color: var(--destructive);
   }
+  /* Roomy as the `roomy:` variant is: the density chosen, or a finger where none is. */
+  :global([data-density='comfortable']) .voucher {
+    min-height: 2.75rem;
+  }
   @media (pointer: coarse) {
-    .voucher {
+    :global(html:not([data-density])) .voucher {
       min-height: 2.75rem;
     }
   }

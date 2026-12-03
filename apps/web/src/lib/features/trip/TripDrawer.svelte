@@ -90,9 +90,16 @@
 </Sheet.Root>
 
 <style>
-  /* A field is a finger high where fingers point. */
+  /* Roomy as the `roomy:` variant is: the density chosen, or a finger where none is. */
+  :global([data-density='comfortable'])
+    .drawer
+    :global(:is(input[data-slot='input'], select, textarea)) {
+    min-height: 2.75rem;
+  }
   @media (pointer: coarse) {
-    .drawer :global(:is(input[data-slot='input'], select, textarea)) {
+    :global(html:not([data-density]))
+      .drawer
+      :global(:is(input[data-slot='input'], select, textarea)) {
       min-height: 2.75rem;
     }
   }

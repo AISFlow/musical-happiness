@@ -32,6 +32,7 @@
   import MapLinks from './MapLinks.svelte';
   import OneLineDays from './OneLineDays.svelte';
   import PlanBDrawer from './PlanBDrawer.svelte';
+  import StopDetails from './StopDetails.svelte';
   import StopDrawer from './StopDrawer.svelte';
   import type { TripFiles } from './trip-files.ts';
   import type { MapMark, TripShown } from './trip-format.ts';
@@ -58,6 +59,9 @@
     day: '',
     key: 0,
   });
+  /** The stop read by one who may not change it, in a drawer of its own. */
+  let reading = $state({ open: false, stopId: '', key: 0 });
+  const readStop = $derived(trip.stops.find((stop) => stop.id === reading.stopId));
   let opener: HTMLElement | null = null;
   const measuring = new SvelteSet<string>();
 
@@ -129,9 +133,9 @@
   }
 
   function openStop(stop: TripStop | undefined, day: string, from: HTMLElement): void {
-    if (!edit) return;
     opener = from;
-    stopDrawer = { open: true, stop, day, key: stopDrawer.key + 1 };
+    if (canEdit) stopDrawer = { open: true, stop, day, key: stopDrawer.key + 1 };
+    else if (stop) reading = { open: true, stopId: stop.id, key: reading.key + 1 };
   }
 
   async function move(stop: TripStop, step: -1 | 1): Promise<void> {
@@ -370,6 +374,11 @@
       {files}
       returnFocus={() => opener}
     />
+  {/key}
+{/if}
+{#if readStop && reading.open}
+  {#key reading.key}
+    <StopDetails bind:open={reading.open} stop={readStop} {files} returnFocus={() => opener} />
   {/key}
 {/if}
 <PlanBDrawer bind:open={planBOpen} {trip} {edit} {days} day={shownDay} returnFocus={() => opener} />

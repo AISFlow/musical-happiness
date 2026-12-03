@@ -37,9 +37,21 @@
     own?: boolean;
     /** Tools at the end of the bar given by the page: the companions' link. */
     tools?: Snippet | undefined;
+    /** A word from the page under the bar: what an import read. */
+    notice?: Snippet | undefined;
   }
 
-  let { trip, edit, files, locale, tab, onTab, own = false, tools: pageTools }: Props = $props();
+  let {
+    trip,
+    edit,
+    files,
+    locale,
+    tab,
+    onTab,
+    own = false,
+    tools: pageTools,
+    notice,
+  }: Props = $props();
 
   let settingsOpen = $state(false);
   let settingsKey = $state(0);
@@ -98,6 +110,9 @@
           {m.ui_close()}
         </button>
       </p>
+    {/if}
+    {#if notice}
+      <div class="trip-notice" role="status" data-testid="trip-notice">{@render notice()}</div>
     {/if}
     <div
       class="trip-tabs"
@@ -158,9 +173,16 @@
 {/if}
 
 <style>
-  /* A field is a finger high where fingers point. */
+  /* Roomy as the `roomy:` variant is: the density chosen, or a finger where none is. */
+  :global([data-density='comfortable'])
+    .trip-screen
+    :global(:is(input[data-slot='input'], select, textarea)) {
+    min-height: 2.75rem;
+  }
   @media (pointer: coarse) {
-    .trip-screen :global(:is(input[data-slot='input'], select, textarea)) {
+    :global(html:not([data-density]))
+      .trip-screen
+      :global(:is(input[data-slot='input'], select, textarea)) {
       min-height: 2.75rem;
     }
   }
@@ -226,6 +248,16 @@
     min-height: 2.75rem;
     padding: 0 0.5rem;
     text-decoration: underline;
+  }
+  .trip-notice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+    align-items: center;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-md);
+    background: var(--muted);
+    font-size: var(--text-sm);
   }
   .trip-panel {
     flex: 1;

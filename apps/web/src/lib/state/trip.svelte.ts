@@ -62,6 +62,8 @@ export class TripStore {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #stop: (() => void) | undefined;
   #closed = false;
+  /** Deleted, as heard: no later read shows it again. */
+  #gone = false;
 
   constructor(backend: Backend, workspaceId: string, tripId: string) {
     this.#backend = backend;
@@ -79,6 +81,11 @@ export class TripStore {
       if (change.kind === 'trip' || change.kind === 'resync' || change.kind === 'container') {
         this.#soon();
       } else if (change.kind === 'containerDeleted' && change.containerId === this.tripId) {
+        // Gone: a read already on its way is not to bring it back.
+        this.#gone = true;
+        this.#generation += 1;
+        this.#reading?.abort();
+        clearTimeout(this.#timer);
         this.status = 'missing';
       }
     });
@@ -111,7 +118,7 @@ export class TripStore {
 
   /** Reads the trip; a read overtaken by a write is dropped and asked again. */
   async load(): Promise<void> {
-    if (this.#closed) return;
+    if (this.#closed || this.#gone) return;
     this.#reading?.abort();
     const reading = new AbortController();
     this.#reading = reading;

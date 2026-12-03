@@ -29,9 +29,22 @@ interface Dev {
   backend: { trips(): Promise<TripsApi>; accountToday(): Promise<{ today: string }> };
 }
 
-/** Opens the app, makes the trip in the shared workspace, and opens it on `tab`. */
-export async function openSeededTrip(page: Page, tab = ''): Promise<SeededTrip> {
-  await openApp(page);
+/**
+ * Opens the app, makes the trip in the shared workspace, and opens it on `tab`.
+ * With `opened`, the app is already open (its memory world kept): the trip is
+ * made in the workspace the app goes back to.
+ */
+export async function openSeededTrip(
+  page: Page,
+  tab = '',
+  { opened = false }: { opened?: boolean } = {},
+): Promise<SeededTrip> {
+  if (opened) {
+    await goInside(page, '/');
+    await expect(page).toHaveURL(/\/w\/[^/]+/);
+  } else {
+    await openApp(page);
+  }
   const workspaceId = new URL(page.url()).pathname.split('/')[2] ?? '';
   const seeded = await page.evaluate(async (ws) => {
     const dev = (window as unknown as { fvociDev: Dev }).fvociDev;
@@ -88,6 +101,8 @@ export async function openSeededTrip(page: Page, tab = ''): Promise<SeededTrip> 
       arriveTime: '11:50',
       departTime: '13:00',
       countryCode: 'KR',
+      parking: 'Lot B behind the kiosk',
+      tipsNote: 'Sunrise side is windy',
     });
     await stop(days[0], 20, 'Made-up Harbor', {
       lat: 33.5141,
@@ -101,6 +116,9 @@ export async function openSeededTrip(page: Page, tab = ''): Promise<SeededTrip> 
       lat: 33.3617,
       lng: 126.5292,
       arriveTime: '09:00',
+      googlePlaceId: 'synthetic-place-ridge',
+      formattedAddress: '9 Imaginary Trail',
+      ianaTz: 'Asia/Seoul',
     });
     await stop(days[2], 10, 'Imaginary Beach', {
       lat: 33.2442,

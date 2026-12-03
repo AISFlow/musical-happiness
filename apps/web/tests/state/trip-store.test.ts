@@ -2,8 +2,8 @@
  * A trip's store over the memory backend, as over the server: an own-space
  * trip keeps its places (no map service until its owner opts in), changes
  * show at once and are read back, a refused change is told and undone, a
- * change elsewhere is read again, and a read that a change overtook is
- * dropped rather than shown. Every name and place is made up.
+ * change elsewhere is read again, and a read that a change (or the trip's
+ * deletion) overtook is dropped rather than shown. Every name and place is made up.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -132,6 +132,41 @@ describe('a trip in memory', () => {
     await vi.waitFor(() => {
       expect(store.snapshot?.packingItems.map((item) => item.title)).toEqual(['Sunscreen']);
     });
+  });
+
+  it('keeps a deleted trip gone when a read from before it arrives', async () => {
+    let answer: ((snapshot: TripSnapshot) => void) | undefined;
+    let tell: ((change: { kind: string; containerId?: string }) => void) | undefined;
+    const { backend, shared } = makeEnv();
+    const real = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Delta', visibility: 'open' });
+    const before = await real.snapshot(shared, trip.id);
+    // The first read waits to be answered by hand, after the deletion is heard.
+    const slow = {
+      snapshot: () => new Promise<TripSnapshot>((resolve) => (answer = resolve)),
+    } as unknown as Trips;
+    const store = new TripStore(
+      {
+        trips: () => Promise.resolve(slow),
+        watchContainer: (_id: string, listen: NonNullable<typeof tell>) => {
+          tell = listen;
+          return () => undefined;
+        },
+        myPermissions: () => new Promise(() => undefined),
+      } as unknown as Backend,
+      shared,
+      trip.id,
+    );
+    stores.push(store);
+    store.open();
+    await vi.waitFor(() => {
+      expect(answer).toBeDefined();
+    });
+    tell?.({ kind: 'containerDeleted', containerId: trip.id });
+    answer?.(before);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.status).toBe('missing');
+    expect(store.snapshot).toBeUndefined();
   });
 
   it('drops a read that a change overtook', async () => {

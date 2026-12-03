@@ -68,8 +68,12 @@
   .pnr-state {
     color: var(--muted-foreground);
   }
+  /* Roomy as the `roomy:` variant is: the density chosen, or a finger where none is. */
+  :global([data-density='comfortable']) .pnr {
+    min-height: 2.75rem;
+  }
   @media (pointer: coarse) {
-    .pnr {
+    :global(html:not([data-density])) .pnr {
       min-height: 2.75rem;
     }
   }

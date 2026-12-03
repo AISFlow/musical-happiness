@@ -32,6 +32,10 @@
   let turn = 0;
 
   function read(value: string): void {
+    // A new text: a search still on its way was for another, and what it found is gone.
+    turn += 1;
+    searching = false;
+    candidates = [];
     const parsed = parseLocationText(value);
     if (!parsed) {
       found = undefined;
@@ -40,7 +44,6 @@
     const isLink = /^https?:\/\//i.test(value.trim());
     const at = `${parsed.lat.toFixed(5)}, ${parsed.lng.toFixed(5)}`;
     found = parsed.label ? `${parsed.label} · ${at}` : at;
-    candidates = [];
     onPlace({
       lat: parsed.lat,
       lng: parsed.lng,
