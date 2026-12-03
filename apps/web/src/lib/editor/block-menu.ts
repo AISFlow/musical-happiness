@@ -4,7 +4,8 @@
  * bulleted and a numbered list, a quote, a toggle, a callout, a code block,
  * a formula on a line of its own, a divider), then a table, then a board
  * view where the body may show one, then a file or an image where the body
- * takes files. In a table, what changes the table comes first.
+ * takes files, then the academic studio where the page offers it. In a
+ * table, what changes the table comes first.
  *
  * Each is offered only where it can be done (`editor.can()`): no heading
  * as the first line of a list entry, nothing a cell or a quote may not hold.
@@ -143,22 +144,58 @@ function tidyEntry(): SlashEntry {
   };
 }
 
+/** The entry that opens the academic table and citation studio for the editor. */
+function academicEntry(open: (editor: Editor) => void): SlashEntry {
+  return {
+    value: 'academic',
+    label: m.academic_slash_label(),
+    words: [
+      'academic',
+      'statistics',
+      'regression',
+      'correlation',
+      'citation',
+      'cite',
+      'reference',
+      'bibliography',
+      'bibtex',
+      'apa',
+      'kci',
+      'latex',
+      '학술',
+      '통계',
+      '회귀',
+      '상관',
+      '인용',
+      '참고문헌',
+      '논문',
+    ],
+    run: (chosen) => {
+      open(chosen);
+      return true;
+    },
+  };
+}
+
 /**
  * Everything the slash menu offers where the reader is now. `boardViews`
- * gives the entry of a board view where the body may show one (board-view.ts).
+ * gives the entry of a board view where the body may show one (board-view.ts);
+ * `academic` opens the academic studio, offered outside a table.
  */
 export function slashEntries(
   editor: Editor,
   uploads: boolean,
   boardViews?: (editor: Editor) => SlashEntry[],
+  academic?: (editor: Editor) => void,
 ): SlashEntry[] {
   const tables = tableEntries(editor);
   const files = uploads ? [fileEntry()] : [];
   const views = boardViews?.(editor) ?? [];
+  const studio = academic && editor.isEditable ? [academicEntry(academic)] : [];
   const tidy = editor.isEditable ? [tidyEntry()] : [];
   // Outside a table its one entry makes one; inside, its entries change it, and come first.
   const inTable = tables.some((entry) => entry.value !== 'table');
   return inTable
     ? [...tables, ...blockEntries(editor), ...files, ...tidy]
-    : [...blockEntries(editor), ...tables, ...views, ...files, ...tidy];
+    : [...blockEntries(editor), ...tables, ...views, ...files, ...studio, ...tidy];
 }

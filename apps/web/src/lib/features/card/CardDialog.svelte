@@ -54,10 +54,21 @@
     headerActions?: Snippet<[CardStore]> | undefined;
     /** The editor of the open card's body was made (for each document). */
     onBodyEditor?: ((cardId: string, editor: TiptapEditor) => void) | undefined;
+    /** Opens the academic studio for the open card's body editor. */
+    academic?: ((editor: TiptapEditor) => void) | undefined;
   }
 
-  let { board, view, cardId, cardHref, onClose, onOpenCard, headerActions, onBodyEditor }: Props =
-    $props();
+  let {
+    board,
+    view,
+    cardId,
+    cardHref,
+    onClose,
+    onOpenCard,
+    headerActions,
+    onBodyEditor,
+    academic,
+  }: Props = $props();
 
   // The store's open card follows the address. A card that is left sends
   // what was written in its body as it leaves the body's room.
@@ -272,6 +283,7 @@
               void openOther(otherId, options)}
             {headerActions}
             {onBodyEditor}
+            {academic}
           />
         {/key}
       {/if}
