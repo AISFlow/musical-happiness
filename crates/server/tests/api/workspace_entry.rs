@@ -210,6 +210,10 @@ async fn whoever_enters_a_workspace_reads_what_its_lists_answer() {
         .map(String::as_str),
         "every board and wiki, then the course, then the trips they read, the newest first"
     );
+    assert!(
+        !container_ids(&entered).contains(&made.others_trip),
+        "no trip they are not on, though they administer the workspace"
+    );
 
     let entered = entry_as_listed(&th.client2, ROOT_WS, Space::Shared, "a member").await;
     assert_eq!(
