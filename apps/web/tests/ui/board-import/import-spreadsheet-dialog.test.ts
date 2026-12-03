@@ -5,7 +5,9 @@
  *   not refused (403) before anything was written; a new board's preview has no
  *   board to join;
  * - what was read, mapped or refused for one board is gone once the dialog shows
- *   another (or closes), so rows read for board A can never be added to board B.
+ *   another (or closes), so rows read for board A can never be added to board B;
+ *   so is the board a finished import made, which is opened as the dialog closes
+ *   over the board it was made from and over no other.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -154,5 +156,67 @@ describe('what the dialog read for one board', () => {
     await tick();
 
     expect(screen.queryByTestId('import-spreadsheet-error')).toBeNull();
+  });
+});
+
+/** A new board made of a sheet, with a note of what the import changed, so that the dialog stays to say it. */
+async function importedWithNotes(
+  made: Awaited<ReturnType<typeof twoBoards>>['made'],
+  board: BoardStore,
+) {
+  const imports = made.backend.spreadsheets;
+  const real = imports.importSpreadsheetBoard.bind(imports);
+  vi.spyOn(imports, 'importSpreadsheetBoard').mockImplementation(async (...args) => ({
+    ...(await real(...args)),
+    warnings: [{ code: 'titleCut', row: 2, message: 'a title was cut' }],
+  }));
+  const onOpenBoard = vi.fn<(boardId: string, viewId: string) => void>();
+  const view = render(ImportSpreadsheetDialog, { props: { open: true, board, onOpenBoard } });
+  await fireEvent.click(await screen.findByTestId('import-spreadsheet-mode-new'));
+  await chooseFile(sheet('Title\nOne\n', 'notes.csv'));
+  await previewRead();
+  await fireEvent.click(screen.getByTestId('import-spreadsheet-submit'));
+  await screen.findByTestId('import-spreadsheet-result');
+  return { view, onOpenBoard };
+}
+
+const dismiss = async (): Promise<void> => {
+  await fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' });
+  await tick();
+};
+
+describe('the board a finished import made', () => {
+  it('is opened as the dialog closes over the board it was made from, once', async () => {
+    const { made, first } = await twoBoards();
+    const { onOpenBoard } = await importedWithNotes(made, first);
+    await dismiss();
+    expect(onOpenBoard).toHaveBeenCalledTimes(1);
+    expect(onOpenBoard.mock.calls[0]?.[0]).not.toBe(first.boardId);
+  });
+
+  it('is not opened by closing the dialog once it shows another board', async () => {
+    const { made, first, second } = await twoBoards();
+    const { view, onOpenBoard } = await importedWithNotes(made, first);
+
+    await view.rerender({ open: true, board: second, onOpenBoard });
+    await tick();
+    expect(screen.getByTestId('import-spreadsheet-submit')).toBeTruthy();
+    await dismiss();
+
+    expect(onOpenBoard).not.toHaveBeenCalled();
+  });
+
+  it('is not opened either on coming back to the board it was made from: the dialog is clean there', async () => {
+    const { made, first, second } = await twoBoards();
+    const { view, onOpenBoard } = await importedWithNotes(made, first);
+
+    await view.rerender({ open: true, board: second, onOpenBoard });
+    await tick();
+    await view.rerender({ open: true, board: first, onOpenBoard });
+    await tick();
+    expect(screen.queryByTestId('import-spreadsheet-result')).toBeNull();
+    await dismiss();
+
+    expect(onOpenBoard).not.toHaveBeenCalled();
   });
 });

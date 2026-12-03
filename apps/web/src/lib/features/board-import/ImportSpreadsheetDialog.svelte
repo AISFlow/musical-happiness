@@ -52,6 +52,13 @@
   let { open = $bindable(), board, onOpenBoard }: Props = $props();
 
   const uid = $props.id();
+  /** A board a finished import made, and the view to open it at. */
+  interface Made {
+    boardId: string;
+    viewId: string;
+  }
+  /** What `opening` is reset to when the board the dialog is open over changes. */
+  const none = (_over: BoardStore): Made | undefined => undefined;
   /**
    * One per opening and per board it is open over: what was chosen in the last
    * one does not come back, and what was read for one board (its preview, how
@@ -72,10 +79,12 @@
   );
   /**
    * The board a finished import made, opened as the dialog closes, however it
-   * closes. Not state: nothing shows it, and it outlives the opening's state,
-   * which the closing resets.
+   * closes. Nothing shows it, and it outlives the opening's state, which the
+   * closing resets: it is of the board the dialog was open over, and goes (as
+   * the rest does) when the dialog is shown another, so that closing it there
+   * does not open a board that was made from the first.
    */
-  let opening: { boardId: string; viewId: string } | undefined;
+  let opening = $derived(none(board));
 
   const busy = $derived(reading !== undefined || submitting !== undefined);
   const properties = $derived(board.board?.cardProperties ?? []);
