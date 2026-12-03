@@ -17,6 +17,7 @@ import {
   mergedPositions,
   placeOf,
   relationArrows,
+  slotOf,
   storedPositions,
   storedViewport,
   viewportOf,
@@ -27,6 +28,7 @@ import {
   HOME_VIEWPORT,
   panBy,
   Pressed,
+  type Point,
   toPlane,
   zoomAt,
 } from '$lib/logic/viewport.ts';
@@ -65,20 +67,45 @@ describe('the places a canvas keeps', () => {
 });
 
 describe('where the cards of a canvas are drawn', () => {
-  it('draws a placed card at its place and the others in a grid below the lowest', () => {
+  const twelve = Array.from({ length: 12 }, (_, at) => `card${String(at)}`);
+
+  it('draws a placed card at its place and the others in the slots of their order', () => {
     const laid = layoutCards(['a', 'b', 'c', 'd', 'e', 'f'], { a: { x: 100, y: 50 } });
     expect(laid.get('a')).toEqual({ x: 100, y: 50 });
-    const top = 50 + CARD_HEIGHT + 32;
-    expect(laid.get('b')).toEqual({ x: 100, y: top });
-    expect(laid.get('c')).toEqual({ x: 100 + CARD_WIDTH + 32, y: top });
-    // Four to a row: the sixth card starts the second row.
-    expect(laid.get('f')).toEqual({ x: 100, y: top + CARD_HEIGHT + 32 });
+    expect(laid.get('b')).toEqual(slotOf(1));
+    expect(slotOf(1)).toEqual({ x: CARD_WIDTH + 32, y: 0 });
+    // Four to a row: the sixth card is in the second row.
+    expect(laid.get('f')).toEqual({ x: CARD_WIDTH + 32, y: CARD_HEIGHT + 32 });
   });
 
-  it('starts the grid at the origin where no card has a place, and draws none not shown', () => {
+  it('starts the grid at the origin, and draws none not shown', () => {
     const laid = layoutCards(['a', 'b'], { gone: { x: 9, y: 9 } });
     expect(laid.get('a')).toEqual({ x: 0, y: 0 });
     expect(laid.has('gone')).toBe(false);
+  });
+
+  it('leaves every other card where it was drawn when the first is moved, and again', () => {
+    const before = layoutCards(twelve, {}, twelve);
+    const moved = layoutCards(twelve, { card0: { x: 13, y: 9 } }, twelve);
+    const again = layoutCards(twelve, { card0: { x: 13, y: 9 }, card5: { x: 900, y: 0 } }, twelve);
+    expect(moved.get('card0')).toEqual({ x: 13, y: 9 });
+    for (const id of twelve.slice(1)) expect(moved.get(id), id).toEqual(before.get(id));
+    for (const id of twelve.filter((id) => id !== 'card0' && id !== 'card5')) {
+      expect(again.get(id), id).toEqual(before.get(id));
+    }
+  });
+
+  it('keeps a card in its slot of the board’s order when a filter hides others', () => {
+    const all = layoutCards(twelve, {}, twelve);
+    const some = layoutCards(['card9', 'card3'], {}, twelve);
+    expect(some.get('card3')).toEqual(all.get('card3'));
+    expect(some.get('card9')).toEqual(all.get('card9'));
+  });
+
+  it('draws a card the order does not know after all the cards of the board', () => {
+    const laid = layoutCards(['new', 'card1'], {}, twelve);
+    expect(laid.get('card1')).toEqual(slotOf(1));
+    expect(laid.get('new')).toEqual(slotOf(12));
   });
 });
 
@@ -92,16 +119,29 @@ describe('what a move writes', () => {
     expect(merged).toEqual({ a: { x: 10, y: 21 }, b: { x: 5, y: 5 } });
   });
 
-  it('keeps at most the places a view may hold, those of cards on the board first', () => {
-    const stored = Object.fromEntries(
-      Array.from({ length: CANVAS_POSITIONS_MAX }, (_, at) => [
-        `old${String(at)}`,
-        { x: at, y: 0 },
-      ]),
+  it('takes a place away where it writes none', () => {
+    const merged = mergedPositions(
+      { a: { x: 0, y: 0 }, b: { x: 5, y: 5 } },
+      { a: null, c: { x: 1, y: 2 } },
+      ['a', 'b', 'c'],
     );
-    const merged = mergedPositions(stored, { card: { x: 1, y: 1 } }, ['card']);
+    expect(merged).toEqual({ b: { x: 5, y: 5 }, c: { x: 1, y: 2 } });
+  });
+
+  it('keeps at most the places a view may hold: those written, then of cards on the board', () => {
+    const onBoard = Array.from({ length: CANVAS_POSITIONS_MAX }, (_, at) => `card${String(at)}`);
+    const stored: Record<string, Point> = Object.fromEntries([
+      ...onBoard.map((id, at): [string, Point] => [id, { x: at, y: 0 }]),
+      ['gone', { x: 1, y: 1 }],
+    ]);
+    // The move of a card that had no place is written last of all: it is kept all the same.
+    const merged = mergedPositions(stored, { newest: { x: 7, y: 7 } }, [...onBoard, 'newest']);
     expect(Object.keys(merged)).toHaveLength(CANVAS_POSITIONS_MAX);
-    expect(merged.card).toEqual({ x: 1, y: 1 });
+    expect(merged.newest).toEqual({ x: 7, y: 7 });
+    expect(merged.gone).toBeUndefined();
+    expect(Object.keys(merged).filter((id) => id.startsWith('card'))).toHaveLength(
+      CANVAS_POSITIONS_MAX - 1,
+    );
   });
 });
 

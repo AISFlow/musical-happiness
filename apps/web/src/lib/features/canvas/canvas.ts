@@ -4,8 +4,10 @@
  * by card), and where the plane is looked at from (`canvasViewport`); the
  * server holds both to the bounds below (crates/model/src/view_canvas.rs).
  *
- * A card the view has no place for yet is laid in a grid below those that
- * have one: that place is drawn and not stored, until the card is moved.
+ * A card the view has no place for yet is drawn in a slot of a grid from the
+ * origin, the slot of its place in the board's order: that place is drawn and
+ * not stored, until the card is moved. A slot is the card's own, so that no
+ * card jumps when another one is placed, moved, made, or hidden by a filter.
  */
 import { parseRelationValue, type Card, type PropertyTemplate } from '$lib/logic/wire.ts';
 import {
@@ -69,52 +71,73 @@ export function viewportOf(view: Viewport): Viewport {
   return { x, y, zoom: Math.round(clampZoom(view.zoom, CANVAS_ZOOM) * 1000) / 1000 };
 }
 
+/** The slot `index` of the grid of cards without a place: four to a row, from the origin. */
+export function slotOf(index: number): Point {
+  const column = index % GRID_COLUMNS;
+  const row = Math.floor(index / GRID_COLUMNS);
+  return { x: column * (CARD_WIDTH + GAP), y: row * (CARD_HEIGHT + GAP) };
+}
+
 /**
- * Where each card is drawn: at its place, or, where it has none, in a grid
- * that begins below the lowest card placed (at the origin where none is),
- * in the order of the view.
+ * Where each card shown is drawn: at its place, or, where it has none, in
+ * the slot of its place in `order`, the board's order of all its cards (a
+ * card not in it after them all, in the order shown).
  */
-export function layoutCards(cardIds: readonly string[], places: Positions): Map<string, Point> {
+export function layoutCards(
+  cardIds: readonly string[],
+  places: Positions,
+  order: readonly string[] = cardIds,
+): Map<string, Point> {
+  const slots = new Map(order.map((id, index) => [id, index]));
   const laid = new Map<string, Point>();
-  let below = Number.NEGATIVE_INFINITY;
-  let left = Number.POSITIVE_INFINITY;
+  let after = order.length;
   for (const id of cardIds) {
     const place = places[id];
-    if (!place) continue;
-    laid.set(id, place);
-    below = Math.max(below, place.y + CARD_HEIGHT + GAP);
-    left = Math.min(left, place.x);
-  }
-  const top = Number.isFinite(below) ? below : 0;
-  const start = Number.isFinite(left) ? left : 0;
-  let index = 0;
-  for (const id of cardIds) {
-    if (laid.has(id)) continue;
-    const column = index % GRID_COLUMNS;
-    const row = Math.floor(index / GRID_COLUMNS);
-    laid.set(id, { x: start + column * (CARD_WIDTH + GAP), y: top + row * (CARD_HEIGHT + GAP) });
-    index += 1;
+    if (place) {
+      laid.set(id, place);
+      continue;
+    }
+    let slot = slots.get(id);
+    if (slot === undefined) {
+      slot = after;
+      after += 1;
+    }
+    laid.set(id, slotOf(slot));
   }
   return laid;
 }
 
 /**
- * The places to store: those stored now, with the moves made since over
- * them. Read at the time of writing, so that a move another person made in
- * the meantime to another card is kept. Over the most a view keeps, places
- * of cards no longer on the board go first.
+ * The places to store: those stored now, with the ones written over them (a
+ * card's place, or none: null takes its place away). Read at the time of
+ * writing, so that a move another person made in the meantime to another
+ * card is kept. Over the most a view keeps, the places written stay; of the
+ * rest, places of cards no longer on the board go first.
  */
 export function mergedPositions(
   stored: unknown,
-  moves: Positions,
+  written: Readonly<Record<string, Point | null>>,
   cardIds: readonly string[],
 ): Record<string, Point> {
-  const merged: Record<string, Point> = { ...storedPositions(stored) };
-  for (const [cardId, point] of Object.entries(moves)) merged[cardId] = placeOf(point);
+  const merged: Record<string, Point> = {};
+  for (const [cardId, point] of Object.entries(storedPositions(stored))) {
+    if (!Object.hasOwn(written, cardId)) merged[cardId] = point;
+  }
+  const placed: string[] = [];
+  for (const [cardId, point] of Object.entries(written)) {
+    if (!point) continue;
+    merged[cardId] = placeOf(point);
+    placed.push(cardId);
+  }
   const ids = Object.keys(merged);
   if (ids.length <= CANVAS_POSITIONS_MAX) return merged;
   const onBoard = new Set(cardIds);
-  const kept = [...ids.filter((id) => onBoard.has(id)), ...ids.filter((id) => !onBoard.has(id))];
+  const others = ids.filter((id) => !Object.hasOwn(written, id));
+  const kept = [
+    ...placed,
+    ...others.filter((id) => onBoard.has(id)),
+    ...others.filter((id) => !onBoard.has(id)),
+  ];
   return Object.fromEntries(
     kept.slice(0, CANVAS_POSITIONS_MAX).flatMap((id) => {
       const point = merged[id];

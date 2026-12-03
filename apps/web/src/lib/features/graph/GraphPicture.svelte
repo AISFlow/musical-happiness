@@ -188,7 +188,8 @@
   }}
 >
   <g transform="translate({viewport.x} {viewport.y}) scale({viewport.zoom})">
-    {#each graph.edges as edge (`${edge.sourceId}>${edge.targetId}:${edge.kind}`)}
+    <!-- Two relation properties may relate the same two cards in different ways: one edge each. -->
+    {#each graph.edges as edge (`${edge.sourceId}>${edge.targetId}:${edge.kind}:${edge.relationKind ?? ''}`)}
       {@const from = positions.get(edge.sourceId)}
       {@const to = positions.get(edge.targetId)}
       {#if from && to}

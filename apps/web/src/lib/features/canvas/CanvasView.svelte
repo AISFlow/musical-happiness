@@ -7,8 +7,8 @@
   together, or the buttons zoom it; "Fit to screen" shows every card. A card
   dragged stays where it is dropped (canvas-state.svelte.ts writes it, undo
   takes it back); one pressed and let go opens. Arrow keys move the card that
-  has the focus. A double click on an empty place, or "Add card", makes a
-  card there.
+  has the focus; Tab to a card out of sight moves the plane to show it. A double
+  click on an empty place, or "Add card", makes a card there.
 -->
 <script lang="ts">
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -77,6 +77,7 @@
 
   // What was moved is written before the view goes.
   $effect(() => () => {
+    if (sightFrame !== undefined) cancelAnimationFrame(sightFrame);
     canvas.close();
   });
 
@@ -193,20 +194,27 @@
     };
   }
 
-  /** A card made at `point` of the plane: it gets what the view's filter asks for, and opens. */
+  /**
+   * A card made at `point` of the plane: it gets what the view's filter asks for, is put
+   * there, and opens, for a reader still on this board once both are answered. One who
+   * left meanwhile finds it placed all the same, and stays where they went.
+   */
   async function addCard(point: Point): Promise<void> {
-    if (!board.board || !board.canEdit) return;
+    // Kept, as the canvas keeps them: the props may name another board once the reader left.
+    const on = board;
+    const into = view;
+    if (!on.board || !on.canEdit) return;
     const properties = propertiesThatMeetFilterGroup(
-      view.fields.filter,
-      board.board.cardProperties,
-      board.workspace.me?.id,
+      into.fields.filter,
+      on.board.cardProperties,
+      on.workspace.me?.id,
     );
-    const card = await whileHere(board, async () =>
-      board.createCard(await newCardDraft(board, view, properties)),
-    );
-    if (!card) return;
-    await canvas.place(card.id, point);
-    onOpenCard(card.id);
+    const card = await whileHere(on, async () => {
+      const made = await on.createCard(await newCardDraft(on, into, properties));
+      if (made) await canvas.place(made.id, point);
+      return made;
+    });
+    if (card) onOpenCard(card.id);
   }
 
   function addInSight(): void {
@@ -219,6 +227,59 @@
     if (cardOf(under) || !under?.closest('[data-canvas-plane]')) return;
     const point = toPlane(shown, at(event, event.currentTarget as HTMLElement));
     void addCard({ x: point.x - CARD_WIDTH / 2, y: point.y - CARD_HEIGHT / 2 });
+  }
+
+  /**
+   * The surface itself never scrolls: the plane moves. Where the browser scrolled it to bring
+   * a card into sight (Tab moved the focus there), that becomes a move of the plane and the
+   * surface goes back, so that what is drawn from the viewport stays where it is shown.
+   */
+  function unscroll(surface: HTMLElement): void {
+    const { scrollLeft, scrollTop } = surface;
+    if (scrollLeft === 0 && scrollTop === 0) return;
+    surface.scrollLeft = 0;
+    surface.scrollTop = 0;
+    canvas.look(panBy(shown, -scrollLeft, -scrollTop));
+  }
+
+  /** The frame in which a card the keys focused is brought into sight. */
+  let sightFrame: number | undefined;
+
+  /**
+   * A card the keys focus is brought into sight once the browser has done what it does: it
+   * scrolls the surface only where it can, towards the right and the bottom. A card the
+   * pointer pressed is left where it is: it may be about to be dragged.
+   */
+  function onfocusin(event: FocusEvent): void {
+    const cardId = cardOf(event.target);
+    if (!cardId || !(event.target instanceof Element) || !event.target.matches(':focus-visible')) {
+      return;
+    }
+    const surface = event.currentTarget as HTMLElement;
+    if (sightFrame !== undefined) cancelAnimationFrame(sightFrame);
+    sightFrame = requestAnimationFrame(() => {
+      sightFrame = undefined;
+      keepInSight(surface, cardId);
+    });
+  }
+
+  /** Room left between a card brought into sight and the edge of the surface. */
+  const SIGHT_MARGIN = 16;
+
+  /** Moves the plane the least that shows the whole card, or its start where it is larger. */
+  function keepInSight(surface: HTMLElement, cardId: string): void {
+    unscroll(surface);
+    const place = canvas.laid.get(cardId);
+    if (!place) return;
+    const along = (start: number, size: number, room: number): number => {
+      if (start < SIGHT_MARGIN || size > room - 2 * SIGHT_MARGIN) return SIGHT_MARGIN - start;
+      if (start + size > room - SIGHT_MARGIN) return room - SIGHT_MARGIN - start - size;
+      return 0;
+    };
+    const { x, y, zoom } = shown;
+    const dx = along(x + place.x * zoom, CARD_WIDTH * zoom, width);
+    const dy = along(y + place.y * zoom, CARD_HEIGHT * zoom, height);
+    if (dx !== 0 || dy !== 0) canvas.look(panBy(shown, dx, dy));
   }
 
   function onCardKey(event: KeyboardEvent, cardId: string): void {
@@ -269,6 +330,10 @@
     {onpointerup}
     onpointercancel={onpointerup}
     {ondblclick}
+    onscroll={(event: Event) => {
+      unscroll(event.currentTarget as HTMLElement);
+    }}
+    {onfocusin}
   >
     <div data-canvas-plane class="absolute inset-0"></div>
     <div class="absolute top-0 left-0" style={planeStyle}>
