@@ -38,7 +38,8 @@
       return;
     }
     const isLink = /^https?:\/\//i.test(value.trim());
-    found = `${parsed.lat.toFixed(5)}, ${parsed.lng.toFixed(5)}`;
+    const at = `${parsed.lat.toFixed(5)}, ${parsed.lng.toFixed(5)}`;
+    found = parsed.label ? `${parsed.label} · ${at}` : at;
     candidates = [];
     onPlace({
       lat: parsed.lat,

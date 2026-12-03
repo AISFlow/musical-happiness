@@ -335,6 +335,11 @@
   .pill-small {
     min-height: 2.25rem;
   }
+  @media (pointer: coarse) {
+    .pill-small {
+      min-height: 2.75rem;
+    }
+  }
   .pill[aria-pressed='true'] {
     background: var(--primary);
     border-color: var(--primary);
@@ -373,8 +378,11 @@
     display: flex;
     gap: 0.5rem;
   }
+  .add > :global(input) {
+    flex: 1 1 0;
+  }
   .add-two > :global(:first-child) {
-    flex: 2;
+    flex: 2 1 0;
   }
   .progress {
     display: flex;

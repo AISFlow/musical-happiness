@@ -22,6 +22,7 @@ import {
   type CardDetail,
   type CardSummary,
   type Comment,
+  type User,
   type WorkspaceInfo,
 } from '../state/backend.ts';
 import type { CardPreview } from '../editor/card-preview.ts';

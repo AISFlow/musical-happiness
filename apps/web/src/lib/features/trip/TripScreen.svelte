@@ -12,6 +12,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
 
   import BookingsTab from './BookingsTab.svelte';
@@ -66,7 +67,8 @@
 </script>
 
 <div class="trip-screen" data-testid="trip-screen">
-  <header class="trip-head">
+  <!-- Under the plan's map, out over the pane on a phone, the head is not to be reached. -->
+  <header class="trip-head" inert={paneCovered() || undefined}>
     <h1 class="trip-title" data-testid="trip-title">
       {#if trip.container.icon}<span aria-hidden="true">{trip.container.icon}</span>{/if}
       {trip.container.title || m.trip_untitled()}
@@ -156,6 +158,12 @@
 {/if}
 
 <style>
+  /* A field is a finger high where fingers point. */
+  @media (pointer: coarse) {
+    .trip-screen :global(:is(input[data-slot='input'], select, textarea)) {
+      min-height: 2.75rem;
+    }
+  }
   .trip-screen {
     display: flex;
     flex-direction: column;

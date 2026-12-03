@@ -92,7 +92,7 @@ export function dayItems(
     const clock = stop.arriveTime ?? undefined;
     for (
       let next = waiting[0];
-      next && clock !== undefined && clockKey(next) <= clock;
+      next && (clockKey(next) === '' || (clock !== undefined && clockKey(next) <= clock));
       next = waiting[0]
     ) {
       items.push(next);

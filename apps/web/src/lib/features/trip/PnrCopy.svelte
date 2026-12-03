@@ -61,7 +61,7 @@
     color: var(--muted-foreground);
   }
   .pnr-code {
-    font-family: var(--font-mono);
+    font-family: var(--font-mono-stack);
     font-weight: 600;
     letter-spacing: 0.04em;
   }

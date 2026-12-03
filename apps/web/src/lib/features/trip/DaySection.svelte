@@ -173,9 +173,16 @@
     font-size: var(--text-xs);
   }
   .day-route {
+    display: inline-flex;
+    align-items: center;
     margin-inline-start: auto;
     font-size: var(--text-sm);
     color: var(--primary);
+  }
+  @media (pointer: coarse) {
+    .day-route {
+      min-height: 2.75rem;
+    }
   }
   .day-items {
     display: grid;

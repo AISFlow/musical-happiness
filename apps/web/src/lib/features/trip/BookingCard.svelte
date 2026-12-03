@@ -116,7 +116,7 @@
     gap: 0.5rem;
     padding: 1rem;
     border: 1px solid var(--border);
-    border-radius: var(--radius-xl);
+    border-radius: calc(var(--radius) * 1.4);
     background: var(--card);
   }
   .ticket-head {

@@ -90,6 +90,12 @@
 </Sheet.Root>
 
 <style>
+  /* A field is a finger high where fingers point. */
+  @media (pointer: coarse) {
+    .drawer :global(:is(input[data-slot='input'], select, textarea)) {
+      min-height: 2.75rem;
+    }
+  }
   .drawer {
     display: flex;
     flex-direction: column;
