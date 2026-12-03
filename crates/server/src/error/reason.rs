@@ -324,6 +324,16 @@ reasons! {
     /// The person, or the organization's members together, asked the AI assistant as
     /// often in the last hour as they may.
     AiRateLimited => "ai_rate_limited", "Too many requests to the AI assistant";
+    /// External Google Maps proxy requests are turned off for this trip or organization.
+    ExternalGeoDisabled => "external_geo_disabled", "External geo proxy disabled";
+    /// Neither the organization nor the server operator configured a Google Maps API key.
+    GeoNotConfigured => "geo_not_configured", "Geo proxy not configured";
+    /// The organization's sealed Google Maps API key could not be decrypted with the server's key.
+    GeoKeyUnreadable => "geo_key_unreadable", "Organization geo API key unreadable";
+    /// Too many Google Maps proxy requests using the operator key within the hour.
+    GeoRateLimited => "geo_rate_limited", "Too many geo proxy requests";
+    /// Google Maps Platform did not answer or returned an invalid response.
+    GeoUnavailable => "geo_unavailable", "Geo proxy unavailable";
 }
 
 impl Reason {

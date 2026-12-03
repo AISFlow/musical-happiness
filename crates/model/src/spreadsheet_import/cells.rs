@@ -265,7 +265,7 @@ fn seconds_after(text: &str) -> Option<&str> {
 /// Whether `text` is a web address: `http://` or `https://`, something after it, and no
 /// white space.
 #[must_use]
-pub fn is_web_url(text: &str) -> bool {
+pub fn is_web_address(text: &str) -> bool {
     let trimmed = text.trim();
     let lower = trimmed.to_ascii_lowercase();
     let rest = lower

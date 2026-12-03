@@ -470,6 +470,7 @@ impl Store {
                 scope.execute(sql).await?;
                 crate::api_tokens::forget_names_of_tokens_of(scope, user_id).await?;
                 crate::card_events::forget_actor(scope, user_id).await?;
+                crate::trips::forget_erased_traveler(scope, user_id).await?;
                 let counts = personal::delete_personal_rows(scope, user_id).await?;
                 let mut sql = scope.sql(
                     "UPDATE users SET username = '', email = '', email_verified_at = NULL, \

@@ -46,6 +46,7 @@ mod file_leases;
 mod file_name;
 mod file_versions;
 mod files;
+mod geo;
 mod housekeeping;
 mod import;
 mod invitations;
@@ -76,10 +77,12 @@ mod reactions;
 mod readiness;
 mod reconcile;
 mod references;
+mod request_wall;
 mod search;
 mod server_lock;
 mod slots;
 mod snapshots;
+pub(crate) mod stamped;
 
 pub use accept_language::Device;
 pub use board_ops::{
@@ -104,6 +107,7 @@ pub(crate) use server_lock::HeldLock;
 pub(crate) use server_lock::take_server_lock;
 use slots::Busy;
 pub use slots::Slot;
+pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
 pub use startup::{check_database, migrate_database};
 pub(crate) use startup::{open_store, prepare_store};
 pub(crate) use template_stock::start_restock as start_template_restock;
@@ -121,6 +125,9 @@ mod time_entries;
 mod today;
 mod trash;
 mod tree;
+mod trip_exports;
+mod trip_xlsx;
+mod trips;
 mod unit_progress;
 mod unit_reviews;
 mod uploads;
@@ -153,6 +160,7 @@ pub use export::ExportedArchive;
 pub(crate) use export::utc_day;
 pub(crate) use file_name::check_file_name;
 pub(crate) use files::FILE;
+pub use geo::geo_key_context;
 pub use housekeeping::TrashPurged;
 pub use import::{
     BundleLimits, IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, ImportCounts, ImportFormat,
@@ -186,6 +194,7 @@ pub use shared_reads::{MAX_SHARED_READ_FAILURES, SHARED_READ_WINDOW, SharedReads
 pub use signups::{ConfirmedSignup, Registrant, SignupMarker};
 pub use sso::{Asker, SessionKept, SessionMade};
 pub use time_entries::TimeEntryQuery;
+pub use trip_xlsx::MAX_XLSX_UPLOAD_BYTES;
 pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
 pub(crate) use uploads::PART_IDLE_TIMEOUT;
 pub use uploads::{
@@ -244,9 +253,10 @@ struct Reach {
     /// another workspace is not there for this handle. `None` reaches every workspace
     /// of the organization.
     workspace: Option<Arc<str>>,
-    /// Verified `(user_id, workspace_id, actor)` from [`App::in_workspace_with_actor`],
-    /// avoiding a duplicate `resolve_workspace` query inside [`App::actor`] (`1.2.1`).
-    known_actor: Option<Arc<(String, String, crate::permissions::Actor)>>,
+    /// Who the request's user was found to be in the workspace it entered
+    /// ([`App::in_workspace_with_actor`]), which [`App::actor`] does not ask again
+    /// (`1.2.1`).
+    known_actor: Option<Arc<KnownActor>>,
     /// The kinds of board this handle reaches ([`App::reaching`]): a board of another
     /// kind is not there for it, nor what is on one.
     kinds: ContainerKinds,
@@ -258,6 +268,20 @@ struct Reach {
     /// `None` for a person. Only the writes of blocks are told of as the agent's
     /// (`App::store_telling`): what the rooms of bodies write later is their editors'.
     agent: Option<Arc<crate::auth::api_token::Delegation>>,
+    /// Whether what this handle's request is let into may be answered from what an
+    /// earlier request read ([`App::reusing_cached_reads`]): never, unless said.
+    reuse: Reuse,
+}
+
+/// Who a request's user was found to be in the workspace it entered, and where the
+/// revisions of the store stood before that was read: what a board's access decided
+/// with it may be kept as current from ([`App::container_access`]).
+#[derive(Debug)]
+struct KnownActor {
+    user_id: String,
+    workspace_id: String,
+    actor: crate::permissions::Actor,
+    read_after: fvoci_store::Fence,
 }
 
 impl Reach {
@@ -269,6 +293,7 @@ impl Reach {
             kinds: ContainerKinds::EVERY,
             allowed_kinds: ContainerKinds::EVERY,
             agent: None,
+            reuse: Reuse::Never,
         }
     }
 
@@ -283,11 +308,7 @@ impl Reach {
     }
 
     /// The same, in `workspace_id` alone, where `known_actor` is who was found there.
-    fn in_workspace(
-        &self,
-        workspace_id: &str,
-        known_actor: Option<(String, String, crate::permissions::Actor)>,
-    ) -> Self {
+    fn in_workspace(&self, workspace_id: &str, known_actor: Option<KnownActor>) -> Self {
         Self {
             workspace: Some(Arc::from(workspace_id)),
             known_actor: known_actor.map(Arc::new),
@@ -359,12 +380,16 @@ struct Inner {
     server_lock: server_lock::Holder,
     /// The limit on reads of shared boards whose token opens nothing.
     shared_reads: SharedReads,
+    /// Revision-exact cache for workspace entry, API token reach, and container access.
+    request_wall: request_wall::RequestWall,
     /// Who has which file open in the editor (`file_leases`).
     file_leases: file_leases::FileLeases,
     /// The search of bodies, on the search server if one is configured.
     search: Search,
     /// The AI assistant's client of the provider, and its limits.
     assistant: crate::ai::Assistant,
+    /// The server-side Google Maps Platform proxy and operator-key hourly limits.
+    geo: crate::geo::GeoProxy,
     /// Optional fixed Unix timestamp in milliseconds for deterministic schedule timezone tests.
     #[cfg(feature = "test-util")]
     schedule_now_millis: std::sync::Mutex<Option<i64>>,
@@ -402,7 +427,10 @@ impl App {
         store.set_file_versions_kept(config.max_file_versions);
         // The authenticator reads what is no organization's (sessions), and asks the
         // directory whose a shared board is: it is given no organization to reach.
-        let auth = Authenticator::new(store.scoped(Tenant::Unset), &settings);
+        let unscoped_store = store.scoped(Tenant::Unset);
+        let auth = Authenticator::new(unscoped_store.clone(), &settings);
+        let request_wall =
+            request_wall::RequestWall::new(unscoped_store, auth.cached_reads_max_age().clone());
         let login_limiter =
             LoginLimiter::new(Limits::from_config(config)).with_metrics(metrics.clone());
         let password_work = HashQueue::new(
@@ -428,6 +456,8 @@ impl App {
         let search = Search::from_config(&config.search).context("unable to set up the search")?;
         let assistant = crate::ai::Assistant::new(config.ai.service()?)
             .context("unable to set up the AI assistant")?;
+        let geo = crate::geo::GeoProxy::new(config.geo.service()?)
+            .context("unable to set up the Google Maps geo proxy")?;
         // From before the first request: what changes is noted for the search server.
         if search.configured() {
             store.keep_search_outbox();
@@ -472,9 +502,11 @@ impl App {
                 collab,
                 server_lock: server_lock::Holder::default(),
                 shared_reads: SharedReads::default(),
+                request_wall,
                 file_leases: file_leases::FileLeases::default(),
                 search,
                 assistant,
+                geo,
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),
             }),
@@ -636,16 +668,21 @@ impl App {
     }
 
     /// [`App::in_workspace`], remembering the caller's verified [`crate::permissions::Actor`]
-    /// in `workspace_id` so subsequent checks in the same request do not re-query
-    /// `resolve_workspace` (`1.2.1`).
+    /// in `workspace_id`, read after `read_after`, so subsequent checks in the same
+    /// request do not re-query `resolve_workspace` (`1.2.1`).
     #[must_use]
     pub(crate) fn in_workspace_with_actor(
         &self,
         workspace_id: &str,
         user_id: &str,
-        actor: crate::permissions::Actor,
+        (actor, read_after): (crate::permissions::Actor, fvoci_store::Fence),
     ) -> Self {
-        let known = (user_id.to_owned(), workspace_id.to_owned(), actor);
+        let known = KnownActor {
+            user_id: user_id.to_owned(),
+            workspace_id: workspace_id.to_owned(),
+            actor,
+            read_after,
+        };
         Self {
             reach: self.reach.in_workspace(workspace_id, Some(known)),
             ..self.clone()

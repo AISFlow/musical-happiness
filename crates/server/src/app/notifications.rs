@@ -562,6 +562,7 @@ const fn search_kind_of_container(kind: ContainerKind) -> SearchKind {
         ContainerKind::Wiki => SearchKind::Page,
         ContainerKind::Course => SearchKind::Unit,
         ContainerKind::Diary => SearchKind::Entry,
+        ContainerKind::Trip => SearchKind::Trip,
     }
 }
 

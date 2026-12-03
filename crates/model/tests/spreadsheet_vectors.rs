@@ -5,8 +5,8 @@
 use std::path::Path;
 
 use fvoci_model::{
-    PropertyType, choose_title_column, infer_column, is_email_address, is_web_url, parse_checkbox,
-    parse_day, parse_number, split_choices,
+    PropertyType, choose_title_column, infer_column, is_email_address, is_web_address,
+    parse_checkbox, parse_day, parse_number, split_choices,
 };
 use serde::Deserialize;
 
@@ -60,7 +60,7 @@ fn every_cell_is_read_as_the_vectors_say() {
         assert_eq!(parse_day(&text), day, "day {text:?}");
     }
     for (text, is_url) in vectors.url {
-        assert_eq!(is_web_url(&text), is_url, "url {text:?}");
+        assert_eq!(is_web_address(&text), is_url, "url {text:?}");
     }
     for (text, is_email) in vectors.email {
         assert_eq!(is_email_address(&text), is_email, "email {text:?}");

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use fvoci_model::new_id;
 use sqlx::Connection as _;
 use sqlx::postgres::PgConnection;
+use sqlx::types::Uuid;
 
 use crate::error::StoreError;
 use crate::{DbType, Store};
@@ -512,7 +513,51 @@ pub const GLOBAL_TABLES: [&str; 18] = crate::schema::GLOBAL_TABLES;
 
 /// The tables that hold rows of organizations, and the organizations themselves, each
 /// behind the wall on PostgreSQL.
-pub const ORG_TABLES: [&str; 55] = crate::schema::ORG_TABLES;
+pub const ORG_TABLES: [&str; 66] = crate::schema::ORG_TABLES;
+
+/// The tables of an account's credentials: a cached read of them is current while no
+/// write of them starts ([`crate::revisions`]).
+pub const ACCOUNT_TABLES: [&str; 4] = crate::revisions::ACCOUNT_TABLES;
+
+/// The table of an organization's boards, kept in step the same way.
+pub const BOARD_TABLES: [&str; 1] = crate::revisions::BOARD_TABLES;
+
+/// The tables of who may see what, whose writes move the revision of their
+/// organization's access ([`crate::visibility`]).
+pub const ACCESS_TABLES: [&str; 11] = crate::visibility::ACCESS_TABLES;
+
+/// The tables a statement's text writes, as the store reads it to keep cached reads in
+/// step: `None` for a text whose target it cannot place, which moves every revision.
+#[must_use]
+pub fn written_tables(text: &str) -> Option<Vec<String>> {
+    match crate::sql_writes::written(text) {
+        crate::sql_writes::Written::Tables(tables) => Some(tables),
+        crate::sql_writes::Written::Unknown => None,
+    }
+}
+
+/// Whether the cached reads of the credentials of two accounts are kept in step by one
+/// count, so that a write of either moves both ([`crate::revisions`]).
+///
+/// # Panics
+///
+/// Panics if either is no identifier.
+#[must_use]
+pub fn share_a_count_of_accounts(one: &str, other: &str) -> bool {
+    let bucket = |id: &str| crate::revisions::bucket_of(Uuid::parse_str(id).expect("an account"));
+    bucket(one) == bucket(other)
+}
+
+/// Whether the cached reads of the boards of two organizations are kept in step by one
+/// count.
+///
+/// # Panics
+///
+/// Panics if either is no identifier.
+#[must_use]
+pub fn share_a_count_of_boards(one: &str, other: &str) -> bool {
+    share_a_count_of_accounts(one, other)
+}
 
 impl Store {
     /// A handle to the same database whose writes of blocks note nothing to tell

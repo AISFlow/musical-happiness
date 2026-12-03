@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex};
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::header::SET_COOKIE;
 use axum::http::request::Parts;
-use axum::http::{Extensions, HeaderMap};
+use axum::http::{Extensions, HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::Response;
 use fvoci_model::{Leaving, Session};
 
 use super::delegated::Admits;
-use crate::app::{App, Caller};
+use crate::app::{App, Caller, Reuse};
 use crate::auth::api_token;
 use crate::auth::token::Credential;
 use crate::client_address::ClientAddress;
@@ -176,7 +176,10 @@ async fn raw_session_of(
     let Some(credential) = credential else {
         return Err(AppError::unauthorized("no session token"));
     };
-    let authenticated = app.authenticator().get_session(credential.token()).await?;
+    let authenticated = app
+        .authenticator()
+        .get_session(credential.token(), reuse_of(app, extensions))
+        .await?;
     if authenticated.use_recorded
         && let Credential::Cookie(token) = credential
         && let Some(renewal) = extensions.get::<CookieRenewal>()
@@ -209,11 +212,50 @@ pub(crate) async fn caller_of(
         let address = extensions
             .get::<ClientAddress>()
             .and_then(|ClientAddress(address)| *address);
-        let caller = app.caller_by_token(token, address).await?;
+        let caller = reading(app, extensions)
+            .caller_by_token(token, address)
+            .await?;
         caller.require_scope(needed)?;
         return Ok(caller);
     }
     session_of(app, headers, extensions).await.map(Caller::from)
+}
+
+/// Says of a request that it changes nothing (`GET`, `HEAD`): who sends it and what it
+/// is let into may be answered from what an earlier request read, while that is
+/// current ([`crate::app::stamped`]). A request without it asks the store for all of it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SafeRead;
+
+/// Marks a request that changes nothing as one whose lookups may reuse what an earlier
+/// request read ([`SafeRead`]).
+pub(crate) async fn mark_safe_reads(mut request: Request, next: Next) -> Response {
+    if matches!(*request.method(), Method::GET | Method::HEAD) {
+        request.extensions_mut().insert(SafeRead);
+    }
+    next.run(request).await
+}
+
+/// Whether the lookups of a request may reuse what an earlier one read: for one marked
+/// as changing nothing ([`SafeRead`]), as [`App::reuse_where`] lets them.
+pub(crate) fn reuse_of(app: &App, extensions: &Extensions) -> Reuse {
+    let asked = if extensions.get::<SafeRead>().is_some() {
+        Reuse::WhileCurrent
+    } else {
+        Reuse::Never
+    };
+    app.reuse_where(asked)
+}
+
+/// The application for what a request is let into: one whose lookups may reuse what an
+/// earlier request read where the request changes nothing ([`SafeRead`]), and the same
+/// application otherwise.
+pub(crate) fn reading(app: &App, extensions: &Extensions) -> App {
+    if extensions.get::<SafeRead>().is_some() {
+        app.reusing_cached_reads()
+    } else {
+        app.clone()
+    }
 }
 
 /// Where a request's handlers note that the session cookie is due for renewal: the

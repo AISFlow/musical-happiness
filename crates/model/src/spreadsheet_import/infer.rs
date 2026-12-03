@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::cells::{is_email_address, is_web_url, parse_checkbox, parse_day, parse_number};
+use super::cells::{is_email_address, is_web_address, parse_checkbox, parse_day, parse_number};
 use super::{SPREADSHEET_SELECT_MAX_LABEL_CHARS, SPREADSHEET_SELECT_MAX_LABELS};
 use crate::card_property::PropertyType;
 
@@ -98,7 +98,7 @@ pub fn infer_column(header: &str, values: &[&str]) -> InferredKind {
     if all(|value| parse_number(value).is_some()) {
         return plain(PropertyType::Number);
     }
-    if all(is_web_url) {
+    if all(is_web_address) {
         return plain(PropertyType::Url);
     }
     if all(is_email_address) {

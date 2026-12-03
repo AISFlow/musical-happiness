@@ -54,6 +54,7 @@ mod operator;
 mod org;
 mod org_admin;
 mod org_ai;
+mod org_geo;
 mod organizations;
 mod overview;
 mod page_comments;
@@ -75,6 +76,9 @@ mod templates;
 mod time_entries;
 mod today;
 mod trash;
+mod trip_geo;
+mod trip_tabs;
+mod trips;
 mod unit_comments;
 mod unit_progress;
 mod unit_reviews;
@@ -195,7 +199,11 @@ fn routes() -> Routes {
         .merge(org::routes())
         .merge(org_admin::routes())
         .merge(org_ai::routes())
+        .merge(org_geo::routes())
         .merge(ai::routes())
+        .merge(trips::routes())
+        .merge(trip_tabs::routes())
+        .merge(trip_geo::routes())
         .merge(organizations::routes())
         .merge(overview::routes())
         .merge(references::routes())
@@ -213,7 +221,8 @@ fn routes() -> Routes {
         .merge(files::upload_routes())
         .merge(uploads::part_routes())
         .merge(wikis::upload_routes())
-        .merge(board_spreadsheet::upload_routes());
+        .merge(board_spreadsheet::upload_routes())
+        .merge(trips::upload_routes());
     // What asks whether the server is there needs no session either.
     let unauthenticated = OpenApiRouter::new()
         .merge(auth::unauthenticated_routes())
@@ -280,6 +289,7 @@ pub fn router(app: &App) -> Router<App> {
             guard_against_forgery,
         ))
         .route_layer(middleware::from_fn(mark_not_cacheable))
+        .route_layer(middleware::from_fn(session::mark_safe_reads))
 }
 
 /// The administration routes, with their full paths (`/api/v1/admin/...`).

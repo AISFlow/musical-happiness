@@ -18,7 +18,7 @@ use crate::card_property::PropertyType;
 use crate::container::Container;
 
 pub use cells::{
-    is_email_address, is_web_url, parse_checkbox, parse_day, parse_number, split_choices,
+    is_email_address, is_web_address, parse_checkbox, parse_day, parse_number, split_choices,
 };
 pub use infer::{InferredKind, choose_title_column, infer_column};
 pub use plan::{
