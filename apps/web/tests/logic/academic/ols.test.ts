@@ -144,6 +144,31 @@ describe('OLS', () => {
     }
   });
 
+  it('counts the levels of an effect once, however often it is chosen or nested', () => {
+    const rows = 24;
+    const firm = Array.from({ length: rows }, (_, i) => `F${i % 6}`);
+    const industry = firm.map((name) => (Number(name.slice(1)) < 3 ? 'A' : 'B'));
+    const year = Array.from({ length: rows }, (_, i) => String(2020 + Math.floor(i / 6)));
+    const x = Array.from({ length: rows }, (_, i) => Math.sin(i * 1.3) * 2 + i / 7);
+    const y = x.map((value, i) => 0.8 * value + Math.cos(i * 2.1));
+    const fit = (...effects: { name: string; values: string[] }[]) =>
+      fitted({ y, regressors: [{ name: 'x', values: x }], fixedEffects: effects, vce: 'hc1' });
+    const byFirm = fit({ name: 'firm', values: firm });
+    // The same column twice, and an industry over its firms, add nothing.
+    for (const same of [
+      fit({ name: 'firm', values: firm }, { name: 'again', values: firm }),
+      fit({ name: 'industry', values: industry }, { name: 'firm', values: firm }),
+    ]) {
+      expect(same.k).toBe(byFirm.k);
+      expect(same.coefficients[0]?.se).toBeCloseTo(byFirm.coefficients[0]?.se ?? 0, 9);
+      expect(same.coefficients[0]?.p).toBeCloseTo(byFirm.coefficients[0]?.p ?? 0, 9);
+    }
+    // Firm and year connect every row: their levels less one, and the slope.
+    expect(fit({ name: 'firm', values: firm }, { name: 'year', values: year }).k).toBe(
+      6 + 4 - 1 + 1,
+    );
+  });
+
   it('omits a regressor the others span, and a constant one', () => {
     const x = [1, 2, 3, 4, 5, 6];
     const fit = fitted({

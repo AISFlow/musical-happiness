@@ -7,6 +7,7 @@
  */
 import {
   emptyReference,
+  madeKey,
   pageRange,
   parsePeople,
   type Reference,
@@ -73,6 +74,8 @@ export function untex(value: string): string {
 function delimited(text: string, at: number): [string, number] {
   const open = text[at];
   let depth = 0;
+  // In an entry in parentheses, a quoted value may hold a parenthesis of its own.
+  let quoted = false;
   for (let index = at; index < text.length; index += 1) {
     const char = text[index];
     if (char === '\\') {
@@ -80,9 +83,11 @@ function delimited(text: string, at: number): [string, number] {
       continue;
     }
     if (open === '(') {
-      if (char === '{') depth += 1;
-      if (char === '}') depth -= 1;
-      if (char === ')' && depth === 0) return [text.slice(at + 1, index), index + 1];
+      if (char === '"' && depth === 0) quoted = !quoted;
+      else if (char === '{') depth += 1;
+      else if (char === '}') depth -= 1;
+      else if (char === ')' && depth === 0 && !quoted)
+        return [text.slice(at + 1, index), index + 1];
     } else if (open === '{') {
       if (char === '{') depth += 1;
       if (char === '}' && --depth === 0) return [text.slice(at + 1, index), index + 1];
@@ -188,9 +193,12 @@ export function parseBibtex(text: string): Reference[] {
     }
     const comma = inside.indexOf(',');
     const key = (comma === -1 ? inside : inside.slice(0, comma)).trim();
-    references.push(
-      referenceOf(type, key, fields(comma === -1 ? '' : inside.slice(comma + 1), macros)),
+    const read = referenceOf(
+      type,
+      key,
+      fields(comma === -1 ? '' : inside.slice(comma + 1), macros),
     );
+    references.push(read.key ? read : { ...read, key: madeKey(read) });
     if (references.length >= BIB_LIMITS.entries) break;
   }
   return references;

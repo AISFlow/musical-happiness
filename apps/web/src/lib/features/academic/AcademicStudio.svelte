@@ -2,8 +2,9 @@
   The academic table and citation studio, opened from a body's slash menu
   (`/` then "Academic table or citation") and loaded only then
   (AcademicStudioHost.svelte): three tabs, data, table and citations, over
-  one state kept while the page that opened it is shown, so a second table
-  or a second citation needs nothing loaded again. What it builds goes into
+  the state of the body it was opened from (`studioFor`), so a second table
+  or a second citation in the same body needs nothing loaded again. What it
+  builds goes into
   the body it was opened from, to the clipboard, or into files saved by the
   browser; nothing leaves the page otherwise.
 -->
@@ -17,7 +18,7 @@
   import CitationPanel from './CitationPanel.svelte';
   import DataPanel from './DataPanel.svelte';
   import TablePanel from './TablePanel.svelte';
-  import { StudioState } from './studio.svelte.ts';
+  import { studioFor } from './studio.svelte.ts';
 
   interface Props {
     open: boolean;
@@ -27,7 +28,7 @@
 
   let { open = $bindable(), editor }: Props = $props();
 
-  const studio = new StudioState();
+  const studio = $derived(studioFor(editor));
   let tab = $state('data');
   /** What came of the last action; emptied whenever the studio opens or closes. */
   let said = $derived(open ? '' : '');

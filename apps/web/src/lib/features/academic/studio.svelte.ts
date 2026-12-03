@@ -1,9 +1,13 @@
 /**
  * What the academic studio holds while it is open: the dataset and its
  * codebook, the table being built and its options, and the references
- * loaded for citing. AcademicStudio.svelte makes one, kept while the page
- * that opened it is shown; nothing here is stored or sent anywhere.
+ * loaded for citing. One for each body the studio is opened from
+ * (`studioFor`), kept while that body's editor lives: opened again on the
+ * same page or card it has what was loaded, and nothing loaded for one body
+ * shows in another. Nothing here is stored or sent anywhere.
  */
+import type { Editor } from '@tiptap/core';
+
 import { parseBibtex } from './cite/bibtex.ts';
 import type { CitationStyle } from './cite/format.ts';
 import type { Reference } from './cite/reference.ts';
@@ -143,4 +147,17 @@ export class StudioState {
       (key) => this.references.find((reference) => reference.key === key) ?? [],
     );
   }
+}
+
+/** The state of each body's studio, gone with the body's editor. */
+const kept = new WeakMap<Editor, StudioState>();
+
+/** The studio's state for the body of `editor`; a state of its own when there is no editor. */
+export function studioFor(editor: Editor | undefined): StudioState {
+  if (!editor) return new StudioState();
+  const found = kept.get(editor);
+  if (found) return found;
+  const made = new StudioState();
+  kept.set(editor, made);
+  return made;
 }

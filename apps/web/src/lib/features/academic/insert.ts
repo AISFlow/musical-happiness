@@ -10,6 +10,19 @@ import { closeHistory } from '@tiptap/pm/history';
 import { Fragment } from '@tiptap/pm/model';
 
 import { readMarkdown } from '$lib/editor/markdown-paste.ts';
+import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from '$lib/editor/table-grid.ts';
+
+import { widthOf, type AcademicTable } from './table/model.ts';
+
+/** The most rows and columns a table in a body holds (table-grid.ts). */
+export const BODY_TABLE_LIMITS = { rows: MAX_TABLE_ROWS, columns: MAX_TABLE_COLUMNS } as const;
+
+/**
+ * Whether a body's table holds `table`: Markdown joins its header rows into
+ * one. A larger one would be read as paragraphs of cells, not as a table.
+ */
+export const fitsInBody = (table: AcademicTable): boolean =>
+  1 + table.body.length <= MAX_TABLE_ROWS && widthOf(table) <= MAX_TABLE_COLUMNS;
 
 /** Whether the body takes a change now. */
 export const canWrite = (editor: Editor | undefined): editor is Editor =>

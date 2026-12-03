@@ -65,12 +65,64 @@ export function absorb(column: Column, effects: readonly Levels[]): Column {
   return result;
 }
 
+/** Whether every level of `fine` lies within one level of `coarse`: then `coarse` adds nothing to `fine`. */
+function nestedIn(fine: Levels, coarse: Levels): boolean {
+  const within = new Int32Array(fine.count).fill(-1);
+  for (let row = 0; row < fine.codes.length; row += 1) {
+    const code = fine.codes[row] ?? 0;
+    const outer = coarse.codes[row] ?? 0;
+    if ((within[code] ?? -1) === -1) within[code] = outer;
+    else if (within[code] !== outer) return false;
+  }
+  return true;
+}
+
+/** The groups of rows two effects connect: a level of either joins the rows it holds. */
+function connectedGroups(a: Levels, b: Levels): number {
+  const parent = Int32Array.from({ length: a.count + b.count }, (_, node) => node);
+  const root = (node: number): number => {
+    let at = node;
+    while (parent[at] !== at) {
+      const up = parent[parent[at] ?? at] ?? at;
+      parent[at] = up;
+      at = up;
+    }
+    return at;
+  };
+  for (let row = 0; row < a.codes.length; row += 1) {
+    const left = root(a.codes[row] ?? 0);
+    const right = root(a.count + (b.codes[row] ?? 0));
+    if (left !== right) parent[left] = right;
+  }
+  let groups = 0;
+  for (let node = 0; node < parent.length; node += 1) if (root(node) === node) groups += 1;
+  return groups;
+}
+
 /**
- * The degrees of freedom the effects take, the constant included: the sum
- * of their levels less one for each effect after the first, exact for one
- * effect and for two whose levels are connected (firm and year).
+ * The degrees of freedom the effects take, the constant included: the rank
+ * of their dummies. An effect whose every level lies within one level of
+ * another (an industry over its firms, the same column twice) adds nothing
+ * and is left out first. The two first of the rest take their levels less
+ * one for each group of rows they connect, exactly (firm and year, however
+ * unbalanced); each further effect its levels less one, which is exact when
+ * it is connected to those before and otherwise counts a little too many,
+ * as `reghdfe` does past two effects.
  */
 export function absorbedDegrees(effects: readonly Levels[]): number {
-  if (effects.length === 0) return 0;
-  return effects.reduce((total, levels) => total + levels.count, 0) - (effects.length - 1);
+  const kept = effects.filter(
+    (effect, index) =>
+      !effects.some(
+        (other, at) =>
+          at !== index &&
+          nestedIn(other, effect) &&
+          // Of two that hold the same groups, the first is kept.
+          !(at > index && nestedIn(effect, other)),
+      ),
+  );
+  const [first, second, ...rest] = kept;
+  if (!first) return 0;
+  if (!second) return first.count;
+  const two = first.count + second.count - connectedGroups(first, second);
+  return rest.reduce((total, levels) => total + levels.count - 1, two);
 }

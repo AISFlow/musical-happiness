@@ -18,7 +18,7 @@ import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
 import AcademicStudio from '$lib/features/academic/AcademicStudio.svelte';
 import { tablesDocx } from '$lib/features/academic/export/docx.ts';
 import { tableMarkdown } from '$lib/features/academic/export/markdown.ts';
-import { insertMarkdown, insertText } from '$lib/features/academic/insert.ts';
+import { fitsInBody, insertMarkdown, insertText } from '$lib/features/academic/insert.ts';
 import { MAX_CORRELATED, StudioState } from '$lib/features/academic/studio.svelte.ts';
 import { cell, type AcademicTable } from '$lib/features/academic/table/model.ts';
 
@@ -93,6 +93,20 @@ describe('what the studio puts into a body', () => {
     expect(stored(editor).content).toHaveLength(3);
   });
 
+  it('takes a table of at most 200 rows and 20 columns, the header row counted', () => {
+    const rows = (count: number) => Array.from({ length: count }, () => [cell('v'), cell('1')]);
+    const sized = (body: number, width: number): AcademicTable => ({
+      ...TABLE,
+      head: [Array.from({ length: width }, () => cell('h'))],
+      body: rows(body),
+      align: Array.from({ length: width }, () => 'left' as const),
+    });
+    expect(fitsInBody(sized(199, 2))).toBe(true);
+    expect(fitsInBody(sized(200, 2))).toBe(false);
+    expect(fitsInBody(sized(2, 20))).toBe(true);
+    expect(fitsInBody(sized(2, 21))).toBe(false);
+  });
+
   it('puts a citation at the caret, and nothing into a body that cannot be written in', () => {
     const editor = create(doc(paragraph(text('As shown .'))), 10);
     expect(insertText(editor, '(Kim & Lee, 2025)')).toBe(true);
@@ -145,6 +159,20 @@ describe('the studio', () => {
     );
     expect(rows.slice(-4)).toEqual(['N', 'R²', 'Adj. R²', 'F-stat']);
     expect(screen.getByRole('button', { name: 'Insert into body' })).toBeDisabled();
+  });
+
+  it('keeps what was loaded for the body it was opened from, and only for it', async () => {
+    const first = create(doc(paragraph()), 1);
+    const second = create(doc(paragraph()), 1);
+    const shown = render(AcademicStudio, { props: { open: true, editor: first } });
+    await fireEvent.click(await screen.findByRole('button', { name: 'Use example data' }));
+    await shown.rerender({ open: false, editor: first });
+    await shown.rerender({ open: true, editor: first });
+    expect((await screen.findByTestId('academic-data-summary')).textContent).toContain('48 rows');
+    await shown.rerender({ open: false, editor: first });
+    await shown.rerender({ open: true, editor: second });
+    await screen.findByRole('button', { name: 'Use example data' });
+    expect(screen.queryByTestId('academic-data-summary')).toBeNull();
   });
 
   it('cites pasted BibTeX in APA and in KCI', async () => {

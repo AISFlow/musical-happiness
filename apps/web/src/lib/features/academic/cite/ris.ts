@@ -2,10 +2,12 @@
  * RIS (`.ris`) read in the browser: records from `TY  -` to `ER  -`, one
  * tag per line (two letters or a letter and a digit, two spaces, a hyphen,
  * a space, the value). Authors come one per `AU` line in either order of
- * names; the year is the first four digits of `PY`, `Y1` or `DA`.
+ * names; the year is the first four digits of `PY`, `Y1` or `DA`. A record
+ * without `ID` is keyed by what it is (`madeKey`).
  */
 import {
   emptyReference,
+  madeKey,
   pageRange,
   parsePerson,
   type Reference,
@@ -36,7 +38,7 @@ const LINE = /^([A-Z][A-Z0-9])\s{1,2}-\s?(.*)$/;
 /** The values of each tag of one record, in order. */
 type Tags = Map<string, string[]>;
 
-function referenceOf(tags: Tags, index: number): Reference {
+function referenceOf(tags: Tags): Reference {
   const first = (...names: string[]): string =>
     names.map((name) => tags.get(name)?.[0]?.trim() ?? '').find(Boolean) ?? '';
   const all = (...names: string[]): string[] => names.flatMap((name) => tags.get(name) ?? []);
@@ -45,9 +47,8 @@ function referenceOf(tags: Tags, index: number): Reference {
   const end = first('EP');
   const authors = all('AU', 'A1').map(parsePerson);
   const year = /\d{4}/.exec(date)?.[0] ?? '';
-  const made = `${(authors[0]?.family ?? 'ref').replace(/\s+/g, '')}${year}`;
-  return {
-    ...emptyReference(first('ID') || `${made}-${index + 1}`),
+  const reference: Reference = {
+    ...emptyReference(first('ID')),
     type: TYPES[first('TY').toUpperCase()] ?? 'other',
     authors,
     editors: all('ED', 'A2', 'A3').map(parsePerson),
@@ -62,6 +63,7 @@ function referenceOf(tags: Tags, index: number): Reference {
     doi: first('DO'),
     url: first('UR', 'L2'),
   };
+  return reference.key ? reference : { ...reference, key: madeKey(reference) };
 }
 
 /** The references of a `.ris` text, in their order. */
@@ -83,7 +85,7 @@ export function parseRis(text: string): Reference[] {
     if (tag === 'TY') tags = new Map();
     if (!tags) continue;
     if (tag === 'ER') {
-      references.push(referenceOf(tags, references.length));
+      references.push(referenceOf(tags));
       tags = undefined;
       if (references.length >= RIS_LIMITS.entries) break;
       continue;

@@ -150,6 +150,18 @@ describe('BibTeX', () => {
     expect(references[4]?.type).toBe('chapter');
   });
 
+  it('ends an entry in parentheses past a parenthesis in quotes', () => {
+    const [entry] = parseBibtex(
+      '@article(example, author="Kim, John", title="Returns (net of fees)", year=2025, journal="Finance")',
+    );
+    expect(entry).toMatchObject({
+      key: 'example',
+      title: 'Returns (net of fees)',
+      year: '2025',
+      container: 'Finance',
+    });
+  });
+
   it('turns TeX accents into characters', () => {
     expect(untex(String.raw`G{\"o}del and Erd\H{o}s, Garc\'{i}a`)).toBe('Gödel and Erdős, García');
   });
@@ -168,7 +180,17 @@ describe('RIS', () => {
     });
     expect(references[1]?.title).toBe('감사인 교체와 감사보수');
     expect(references[1]?.authors[0]).toEqual({ family: '최', given: '민지' });
-    expect(references[1]?.key).toBe('최2020-2');
+    expect(references[1]?.key).toMatch(/^최2020-[0-9a-z]+$/);
+  });
+
+  it('keys a record without ID by what it is, not by where it stood', () => {
+    const record = (title: string) =>
+      ['TY  - JOUR', 'AU  - Kim, Chulsoo', `TI  - ${title}`, 'PY  - 2025', 'ER  - '].join('\n');
+    const [first] = parseRis(record('Audit fees'));
+    const [other] = parseRis(record('Analyst coverage'));
+    const [again] = parseRis(record('Audit fees'));
+    expect(first?.key).not.toBe(other?.key);
+    expect(again?.key).toBe(first?.key);
   });
 });
 

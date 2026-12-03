@@ -15,7 +15,7 @@
   import TablePreview from './TablePreview.svelte';
   import VariablePicker from './VariablePicker.svelte';
   import { tableMarkdown } from './export/markdown.ts';
-  import { canWrite, insertMarkdown } from './insert.ts';
+  import { BODY_TABLE_LIMITS, canWrite, fitsInBody, insertMarkdown } from './insert.ts';
   import { copyText, saveTables, tablesLatex, type FileKind } from './output.ts';
   import type { StudioState } from './studio.svelte.ts';
   import { exportedTables, studioNumbers, studioTable } from './table-words.ts';
@@ -41,6 +41,10 @@
   ];
 
   function insert(): void {
+    if (!tables.every(fitsInBody)) {
+      onSaid(m.academic_too_large_for_body(BODY_TABLE_LIMITS));
+      return;
+    }
     const markdown = tables.map(tableMarkdown).join('\n\n');
     onSaid(insertMarkdown(editor, markdown) ? m.academic_inserted() : m.academic_not_inserted());
   }

@@ -143,6 +143,35 @@ export function initials(given: string): string {
 export const pageRange = (pages: string): string =>
   pages.trim().replace(/\s*-{1,2}\s*|\s*–\s*/g, '–');
 
+/** FNV-1a's 32-bit hash of `text`, in base 36. */
+function fingerprint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < text.length; at += 1) {
+    hash ^= text.charCodeAt(at);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+/**
+ * A key for a reference its file named none for (an RIS record without
+ * `ID`): its first author's family name and its year, then a fingerprint of
+ * what it is, so the same work read again is the same reference and two
+ * works all but never share a key, whichever file or place they came from.
+ */
+export function madeKey(reference: Reference): string {
+  const lead = (reference.authors[0]?.family ?? 'ref').replace(/\s+/g, '');
+  const what = [
+    reference.authors.map(fullName).join(';'),
+    reference.year,
+    reference.title,
+    reference.container,
+    reference.volume,
+    reference.pages,
+  ].join('\u0000');
+  return `${lead}${reference.year}-${fingerprint(what.normalize('NFC').toLowerCase())}`;
+}
+
 /** A DOI as an address. */
 export function doiAddress(doi: string): string {
   const bare = doi.trim().replace(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)/i, '');
