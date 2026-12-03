@@ -78,16 +78,10 @@ export interface NextCard {
 /**
  * How a changed card repeats (`sent`), as for the first date of its chain:
  * kept while the rhythm stays the same and `from <= until`; dropped when the
- * rhythm changes, or the due date changes to one off the chain (`onChain`: the
- * undo of a completion that advanced the card gives a date of the chain back).
+ * rhythm changes, or the due date moves off the chain (`offChain`).
  */
-function chained(
-  had: Recurrence | undefined,
-  sent: Recurrence,
-  dueChanged: boolean,
-  onChain: boolean,
-): Recurrence {
-  if (dueChanged && !onChain) return anew(sent);
+function chained(had: Recurrence | undefined, sent: Recurrence, offChain: boolean): Recurrence {
+  if (offChain) return anew(sent);
   if (!had) return sent;
   if (!sameRhythm(had, sent)) return anew(sent);
   const base = anew(sent);
@@ -98,6 +92,26 @@ function chained(
 function userTimeZone(ctx: MemoryContainerContext): string {
   const zone = settingsOf(ctx.world, ctx.userId).timeZone;
   return zone === 'auto' ? 'UTC' : zone;
+}
+
+/**
+ * Whether `after`, `before` as a write changes it, has its due date moved off the
+ * chain `before` repeats on, which starts the chain anew: a new due date does,
+ * unless it is a date of that chain (the undo of a completion that advanced the
+ * card gives a date of the chain back), as the server's `moves_off_chain`.
+ */
+export function movesOffChain(
+  ctx: MemoryContainerContext,
+  board: Container,
+  before: StoredCard,
+  after: StoredCard,
+): boolean {
+  const due = duePropertyOf(board);
+  if (due === undefined) return false;
+  const dueAfter = cardProperty(after, due.id);
+  if (JSON.stringify(cardProperty(before, due.id)) === JSON.stringify(dueAfter)) return false;
+  const had = cardRecurrence(before);
+  return !(had !== undefined && isOnChain(had, dueAfter, userTimeZone(ctx)));
 }
 
 function advanceInPlace(
@@ -156,14 +170,7 @@ export function settleCardChange(
     delete after.fields.recurredToNumber;
   }
   const due = duePropertyOf(board);
-  const dueChanged =
-    due !== undefined &&
-    JSON.stringify(cardProperty(before, due.id)) !== JSON.stringify(cardProperty(after, due.id));
-  const onChain =
-    dueChanged &&
-    had !== undefined &&
-    isOnChain(had, cardProperty(after, due.id), userTimeZone(ctx));
-  const recurrence = chained(had, sent, dueChanged, onChain);
+  const recurrence = chained(had, sent, movesOffChain(ctx, board, before, after));
   after.fields.recurrence = recurrence;
   const rule = board.doneWhen;
   if (after.fields.isTemplate || !rule || !boardLetsCardsRepeat(board)) return undefined;

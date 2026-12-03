@@ -474,13 +474,87 @@ fn to_rrule_generates_rfc5545_rules_for_due_anchored_recurrences() {
     };
     assert_eq!(
         weekly.to_rrule(start).as_deref(),
-        Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261231")
+        Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;WKST=MO;UNTIL=20261231")
     );
     assert_eq!(
         every(1, Month, Due).to_rrule(start).as_deref(),
         Some("FREQ=MONTHLY")
     );
     assert_eq!(every(1, Week, Done).to_rrule(start), None);
+}
+
+/// Weeks are named from Monday only where they matter: every two weeks or more, on
+/// weekdays.
+#[test]
+fn an_rrule_names_its_weeks_from_monday_where_it_skips_weeks_on_weekdays() {
+    use RecurrenceAnchor::Due;
+    use RecurrenceUnit::Week;
+    use RecurrenceWeekday::{Mon, Sun};
+
+    let monday = jiff::civil::date(2026, 3, 2);
+    let on = |days: Vec<RecurrenceWeekday>, every_n: u16| Recurrence {
+        by_weekday: days,
+        ..every(every_n, Week, Due)
+    };
+    assert_eq!(
+        on(vec![Mon], 1).to_rrule(monday).as_deref(),
+        Some("FREQ=WEEKLY;BYDAY=MO")
+    );
+    assert_eq!(
+        every(2, Week, Due).to_rrule(monday).as_deref(),
+        Some("FREQ=WEEKLY;INTERVAL=2")
+    );
+    // A week from Sunday would put this Sunday in the week of the Monday after it, and
+    // every other week would land on the weeks the chain skips.
+    let rule = on(vec![Mon, Sun], 2)
+        .to_rrule(monday)
+        .expect("a rule from a Monday");
+    assert_eq!(rule, "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,SU;WKST=MO");
+    let dues = chain(on(vec![Mon, Sun], 2), "2026-03-02", 8, 0);
+    assert_eq!(rule_days(&rule, monday, 8), dues, "{rule}");
+}
+
+/// A weekly rule on weekdays starts on one of them, in a week its chain is on: RFC 5545
+/// leaves any other `DTSTART` to the client, and a strict one drops the card's first due
+/// date, or counts its weeks from the wrong one.
+#[test]
+fn an_rrule_on_weekdays_is_left_out_where_its_start_is_not_one_of_them() {
+    use RecurrenceAnchor::Due;
+    use RecurrenceUnit::Week;
+    use RecurrenceWeekday::{Fri, Mon, Wed};
+
+    let on = |days: Vec<RecurrenceWeekday>, every_n: u16| Recurrence {
+        by_weekday: days,
+        ..every(every_n, Week, Due)
+    };
+    let wednesday = jiff::civil::date(2026, 3, 4);
+    for rule in [on(vec![Mon], 1), on(vec![Mon, Fri], 2)] {
+        assert_eq!(rule.to_rrule(wednesday), None, "{rule:?} from a Wednesday");
+    }
+    assert_eq!(
+        on(vec![Mon, Wed], 2).to_rrule(wednesday).as_deref(),
+        Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;WKST=MO")
+    );
+    // A range's `DTSTART` is its last day: whole weeks after its first, on its weekday.
+    let monday = jiff::civil::date(2026, 3, 2);
+    let a_week_on = jiff::civil::date(2026, 3, 9);
+    assert_eq!(
+        on(vec![Mon], 1)
+            .to_rrule_of_range(monday, a_week_on)
+            .as_deref(),
+        Some("FREQ=WEEKLY;BYDAY=MO")
+    );
+    assert_eq!(on(vec![Wed], 1).to_rrule_of_range(monday, a_week_on), None);
+    // Every other week from the 2nd of March: the week of the 9th is one it skips.
+    let chained = Recurrence {
+        from: Some(monday),
+        ..on(vec![Mon, Wed], 2)
+    };
+    assert_eq!(chained.to_rrule(jiff::civil::date(2026, 3, 11)), None);
+    assert_eq!(
+        chained.to_rrule(jiff::civil::date(2026, 3, 18)).as_deref(),
+        Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;WKST=MO")
+    );
 }
 
 /// The days an `RRULE` of `FREQ=MONTHLY` (or `YEARLY` with `BYMONTH`) and
