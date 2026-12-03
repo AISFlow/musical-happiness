@@ -108,6 +108,26 @@ describe('correlations', () => {
     expect(found.n).toBe(3);
   });
 
+  it('keeps r at a level of 1e16 and at scales of 1e±100 and beyond', () => {
+    // A level of 1e16 keeps its steps of 2: r is 1.
+    expect(correlate([1e16, 1e16 + 2, 1e16 + 2], [0, 1, 1]).r).toBeCloseTo(1, 12);
+    // r of [1, 2, 3] and [1, 3, 2] is 0.5 at any scale: squares neither overflow nor vanish.
+    for (const [sx, sy] of [
+      [1e100, 1e100],
+      [1e-100, 1e-100],
+      [1e-170, 1e-170],
+      [1e200, 1e-200],
+      [1e-300, 1e300],
+    ]) {
+      const found = correlate(
+        [1, 2, 3].map((v) => v * sx),
+        [1, 3, 2].map((v) => v * sy),
+      );
+      expect(found.r, `${sx}, ${sy}`).toBeCloseTo(0.5, 12);
+      expect(found.p, `${sx}, ${sy}`).toBeGreaterThan(0);
+    }
+  });
+
   it('reckons a matrix as each pair alone, under missing cells and ties', () => {
     // Columns missing different rows, with ties, so each pair ranks its own rows.
     const columns: Cell[][] = [

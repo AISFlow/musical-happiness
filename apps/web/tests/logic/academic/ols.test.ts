@@ -350,4 +350,18 @@ describe('OLS on ill-conditioned designs, against exact rational arithmetic', ()
     expect(relative(big?.se ?? 0, 0.00041222544)).toBeLessThan(1e-7);
     expect(relative(fit.f, 13.895519902224796)).toBeLessThan(1e-8);
   });
+
+  it('keeps a regressor whose spread is a hundredth at a level of 1e12, as fitted at level 0', () => {
+    const offsets = [0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.01, 0.03];
+    const y = [1.2, 2.3, 2.9, 4.1, 5.2, 5.8, 2.1, 3.9];
+    const x = offsets.map((offset) => 1e12 + offset);
+    const slope = (values: number[]) =>
+      fitted({ y, regressors: [{ name: 'x', values }], vce: 'hc1' }).coefficients[0];
+    const high = slope(x);
+    // The offsets the doubles at 1e12 hold, taken from them exactly.
+    const low = slope(x.map((value) => value - 1e12));
+    expect(high?.omitted).toBe(false);
+    expect(relative(high?.estimate ?? 0, low?.estimate ?? 0)).toBeLessThan(1e-9);
+    expect(relative(high?.se ?? 0, low?.se ?? 0)).toBeLessThan(1e-9);
+  });
 });

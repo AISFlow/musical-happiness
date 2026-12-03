@@ -318,9 +318,11 @@ function connectedGroups(a: Levels, b: Levels): number {
  * another (an industry over its firms, the same column twice) adds nothing
  * and is left out first. The two first of the rest take their levels less
  * one for each group of rows they connect, exactly (firm and year, however
- * unbalanced); each further effect its levels less one, which is exact when
- * it is connected to those before and otherwise counts a little too many,
- * as `reghdfe` does past two effects.
+ * unbalanced); each further effect its levels less one, which is an upper
+ * bound past two effects: the dummies of a third can lie in the span of the
+ * others' beyond the constant, which this does not look for, so the count
+ * can pass the rank, and the residual degrees, and with them the errors,
+ * are conservative, as `reghdfe`'s are past two effects.
  */
 export function absorbedDegrees(effects: readonly Levels[]): number {
   const kept = effects.filter(

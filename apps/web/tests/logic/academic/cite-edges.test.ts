@@ -154,6 +154,31 @@ describe('RIS', () => {
     expect(looksLikeRis('@article{x, note = {TY  - JOUR}}')).toBe(false);
     expect(looksLikeRis('% TY  - JOUR\n@article{x, title={y}}')).toBe(false);
   });
+
+  it('keys two records of no ID, one title and year, by their addresses, and one read again alike', () => {
+    const record = (url: string, extra: string[] = []) =>
+      [
+        'TY  - RPRT',
+        'AU  - Bank of Korea',
+        'TI  - Financial Stability Report',
+        'PY  - 2025',
+        `UR  - ${url}`,
+        ...extra,
+        'ER  - ',
+      ].join('\n');
+    const text = [
+      record('https://www.bok.or.kr/fsr/2025-06'),
+      record('https://www.bok.or.kr/fsr/2025-12'),
+      record('', ['DO  - 10.1000/fsr.2025.1']),
+      record('', ['DO  - 10.1000/fsr.2025.2']),
+      record('', ['VL  - 1', 'IS  - 1']),
+      record('', ['VL  - 1', 'IS  - 2']),
+    ].join('\n');
+    const keys = parseRis(text).map((reference) => reference.key);
+    expect(keys).toHaveLength(6);
+    expect(new Set(keys).size).toBe(6);
+    expect(parseRis(text).map((reference) => reference.key)).toEqual(keys);
+  });
 });
 
 describe('addresses in a body', () => {

@@ -46,6 +46,22 @@ function isConstant(values: readonly number[]): boolean {
 }
 
 /**
+ * The deviations of `values` from their mean, over the largest of them.
+ * The mean is taken of the values less the first, which are exact where
+ * they are close (1e16 and 1e16 + 2 keep their 2), and the scale keeps
+ * their squares from overflowing at 1e200 or vanishing at 1e-200.
+ */
+function deviations(values: readonly number[]): number[] {
+  const base = values[0] ?? 0;
+  const offsets = values.map((value) => value - base);
+  const centre = mean(offsets);
+  const centred = offsets.map((offset) => offset - centre);
+  let largest = 0;
+  for (const value of centred) largest = Math.max(largest, Math.abs(value));
+  return largest > 0 ? centred.map((value) => value / largest) : centred;
+}
+
+/**
  * Pearson's r of two lists of the same length, centred first; NaN when
  * either is constant. Whether one is constant is read from the values
  * themselves: a constant such as 0.05, which no binary fraction is, leaves
@@ -53,21 +69,22 @@ function isConstant(values: readonly number[]): boolean {
  */
 function pearsonOf(xs: readonly number[], ys: readonly number[]): number {
   if (isConstant(xs) || isConstant(ys)) return Number.NaN;
-  const mx = mean(xs);
-  const my = mean(ys);
+  const dxs = deviations(xs);
+  const dys = deviations(ys);
   let sxy = 0;
   let sxx = 0;
   let syy = 0;
-  for (let at = 0; at < xs.length; at += 1) {
-    const dx = (xs[at] ?? 0) - mx;
-    const dy = (ys[at] ?? 0) - my;
+  for (let at = 0; at < dxs.length; at += 1) {
+    const dx = dxs[at] ?? 0;
+    const dy = dys[at] ?? 0;
     sxy += dx * dy;
     sxx += dx * dx;
     syy += dy * dy;
   }
-  // Values apart by less than rounding keeps (1e-300 from 2e-300) square to nothing.
   if (sxx === 0 || syy === 0) return Number.NaN;
-  // Rounding can carry a perfect correlation a hair past ±1.
+  // Each deviation at most 1, so the product neither overflows nor vanishes,
+  // and r is the same either way round. Rounding can carry a perfect
+  // correlation a hair past ±1.
   return Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));
 }
 

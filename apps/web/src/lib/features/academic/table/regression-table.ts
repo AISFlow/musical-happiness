@@ -125,13 +125,19 @@ function statisticRows(fits: readonly OlsResult[], decimals: Decimals, words: Re
   ];
 }
 
-/** The table of `models` side by side, from their `fits` (one each, by `fitModel`). */
+/**
+ * The table of `models` side by side, from their `fits` (one each, by
+ * `fitModel`), headed by their `numbers` (from 1; their places when not
+ * given): the numbers the reader gave them, kept when a model before is
+ * left out.
+ */
 export function regressionTable(
   models: readonly ModelSpec[],
   fits: readonly OlsResult[],
   codebook: Codebook,
   options: RegressionOptions,
   words: RegressionWords,
+  numbers: readonly number[] = models.map((_, index) => index + 1),
 ): AcademicTable {
   const regressors = union(models.map((model) => model.regressors));
   const effects = union(models.map((model) => model.fixedEffects));
@@ -150,7 +156,7 @@ export function regressionTable(
   return {
     caption: words.caption,
     head: [
-      [cell(''), ...models.map((_, index) => cell(`(${index + 1})`))],
+      [cell(''), ...models.map((_, index) => cell(`(${numbers[index] ?? index + 1})`))],
       [cell(words.dependent), ...models.map((model) => cell(labelOf(codebook, model.dependent)))],
     ],
     body,

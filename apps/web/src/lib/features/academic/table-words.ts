@@ -122,6 +122,8 @@ function regression(
       vceNote: state.vce === 'hc1' ? m.academic_note_hc1() : m.academic_note_classical(),
       starsNote: m.academic_note_stars(),
     },
+    // Each model keeps the number the editor shows it under, an empty one before it left out.
+    models.map((model) => state.models.indexOf(model) + 1),
   );
   return { table: withWinsorNote(state, table), failed };
 }

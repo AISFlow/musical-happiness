@@ -111,15 +111,14 @@ interface Design {
   hasConstant: boolean;
 }
 
-/** Below this share of its length, what a column has about its mean is rounding: it does not vary. */
-const ROUNDING = 1e-13;
-
 /**
  * The length a regressor is measured against where the model has a constant
  * (its own or its fixed effects'): its length about its mean, since the
- * constant spans the rest, so 1e12 ± 1,000 varies as much as ±1,000 does.
- * None when it does not vary: read from its values, since a constant such
- * as 0.05 keeps a residue of rounding about its mean.
+ * constant spans the rest, so 1e12 ± 1,000 varies as much as ±1,000 does,
+ * and 1e12 + 0.01 · k as 0.01 · k. None when it does not vary: read from
+ * its values, since a constant such as 0.05 keeps a residue of rounding
+ * about its mean. The mean is taken of the values less the first, which
+ * are exact where they are close: a level of 1e12 rounds no spread away.
  */
 function spreadOf(column: Column): number {
   let lowest = Number.POSITIVE_INFINITY;
@@ -129,11 +128,12 @@ function spreadOf(column: Column): number {
     highest = Math.max(highest, value);
   }
   if (!(highest > lowest)) return 0;
-  const centre = mean(Array.from(column));
+  const base = column[0] ?? 0;
+  const offsets = Array.from(column, (value) => value - base);
+  const centre = mean(offsets);
   let about = 0;
-  for (const value of column) about += (value - centre) ** 2;
-  const spread = Math.sqrt(about);
-  return spread > ROUNDING * Math.sqrt(dot(column, column)) ? spread : 0;
+  for (const offset of offsets) about += (offset - centre) ** 2;
+  return Math.sqrt(about);
 }
 
 /** The design of the model; undefined when its fixed effects did not converge. */

@@ -214,8 +214,11 @@ function fingerprint(text: string): string {
 /**
  * A key for a reference its file named none for (an RIS record without
  * `ID`): its first author's family name and its year, then a fingerprint of
- * what it is, so the same work read again is the same reference and two
- * works all but never share a key, whichever file or place they came from.
+ * what it is, its identifiers too (DOI, address, volume and number), so the
+ * same work read again is the same reference, two works all but never share
+ * a key, whichever file or place they came from, and two reports of one
+ * title and year at two addresses (a bank's June and December issues) stay
+ * two.
  */
 export function madeKey(reference: Reference): string {
   const lead = (reference.authors[0]?.family ?? 'ref').replace(/\s+/g, '');
@@ -225,7 +228,10 @@ export function madeKey(reference: Reference): string {
     reference.title,
     reference.container,
     reference.volume,
+    reference.issue,
     reference.pages,
+    reference.doi.trim(),
+    reference.url.trim(),
   ].join('\u0000');
   return `${lead}${reference.year}-${fingerprint(what.normalize('NFC').toLowerCase())}`;
 }
