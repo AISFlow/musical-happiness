@@ -52,8 +52,12 @@
   let { open = $bindable(), board, onOpenBoard }: Props = $props();
 
   const uid = $props.id();
-  /** One per opening: what was chosen in the last one does not come back. */
-  const session = $derived(open ? {} : undefined);
+  /**
+   * One per opening and per board it is open over: what was chosen in the last
+   * one does not come back, and what was read for one board (its preview, how
+   * its columns are mapped, a refusal) is never added to another.
+   */
+  const session = $derived(open ? { boardId: board.boardId } : undefined);
   let mode = $derived<ImportMode>(session ? 'append' : 'append');
   let file = $derived<File | undefined>(session ? undefined : undefined);
   let preview = $derived<SpreadsheetPreview | undefined>(session ? undefined : undefined);
@@ -104,13 +108,15 @@
   async function read(chosen: File, sheet: string | undefined): Promise<boolean> {
     const [attempt, asked, target, appending] = [Symbol('read'), session, board, mode === 'append'];
     [reading, errorText] = [attempt, undefined];
+    const ask = () =>
+      previewSpreadsheet(target.workspace, chosen, {
+        ...(sheet === undefined ? {} : { sheet }),
+        ...(appending ? { boardId: target.boardId } : {}),
+      });
     try {
-      const read = await whileHere(target, () =>
-        previewSpreadsheet(target.workspace, chosen, {
-          ...(sheet === undefined ? {} : { sheet }),
-          ...(appending ? { boardId: target.boardId } : {}),
-        }),
-      );
+      // A preview for adding rows is the board's to give to one who may manage its cards: of an
+      // open board they have not joined, the first write joins it, and this is the first.
+      const read = await whileHere(target, () => (appending ? target.writeJoined(ask) : ask()));
       if (!read || !current(attempt, asked, target)) return false;
       preview = read;
       rows = initialRows(read, properties, mode);
