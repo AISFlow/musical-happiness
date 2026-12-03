@@ -76,3 +76,10 @@ export function cleanText(text: string): string {
 
 /** `text` on one line, its runs of white space one space each. */
 export const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/**
+ * `text` squashed cell by cell, its tabs kept: a row whose cells moved (`Revenue\t\t100`) is
+ * not the row it was (`Revenue\t100`), while one whose spaces alone changed is. A line's end
+ * is a space, as in `squash`.
+ */
+export const squashCells = (text: string): string => text.split('\t').map(squash).join('\t');

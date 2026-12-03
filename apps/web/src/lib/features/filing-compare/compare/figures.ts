@@ -6,21 +6,29 @@
  * notes (`주석`) or of years (`만기`) holds no amount and is skipped, and the
  * current year's (`당기`, the latest `FY 2026`, `제57기`) is read before the
  * others, alone: a current year's cell left empty is no amount, never the
- * year before's. With no header, a line's first amount is the year's own (a
- * filing puts its current year first). The figures of the two years are paired by
- * their labels, in order where a label repeats, and each pair gives the
- * prior year's amount (`전기`), the current year's (`당기`), the change
- * (`증감`) and the change in percent (`증감률`), none from nothing.
+ * year before's. A second row of a header (`\t\t2026.12.31\t2025.12.31`)
+ * names the columns it stands over, and a line naming a category of the
+ * rows (`유동자산`, `Current assets:`) leaves the columns as they were; a
+ * blank line, a sentence, a unit or a label's amount ends the table. With
+ * no header, a line's first amount is the year's own (a filing puts its
+ * current year first). A currency or a mark written in a cell of its own
+ * (`$` | `100`, `(100` | `)`) is read with its amount. The figures of the
+ * two years are paired by their labels, in order where a label repeats, and
+ * each pair gives the prior year's amount (`전기`), the current year's
+ * (`당기`), the change (`증감`) and the change in percent (`증감률`), none
+ * from nothing.
  *
  * The unit is what the text says above the table (`(단위: 백만원)`,
  * `(in millions)`), each table its own, or what a cell does (`500억원`),
- * and the prior year's amount is read in the
- * current year's unit (units.ts); a change is given in that unit, or none
- * when the units do not convert. A percentage is compared only with one, its
- * change in points.
+ * and the prior year's amount is read in the current year's unit
+ * (units.ts); a change is given in that unit, or none when the units do
+ * not convert. An amount per share is never in a table's thousands or
+ * millions (`in millions, except per share data`, `(단위: 백만원)`): it
+ * is compared as written. A
+ * percentage is compared only with one, its change in points.
  */
 import { amountOf, formatAmount, formatChange, percentChange, type Amount } from './amounts.ts';
-import { sameUnit, unitRatio } from './units.ts';
+import { sameUnit, scales, unitRatio } from './units.ts';
 
 /** A figure of a section. */
 export interface Figure {
@@ -60,6 +68,14 @@ const HEADER_WORDS =
   /^(?:구\s*분|과\s*목|계정\s*과목|내\s*역|항\s*목|당\s*기|전\s*기|주\s*석|segment|item|description|fy\s*\d{4}|\d{4})$/i;
 const UNIT =
   /\(\s*단위\s*[:：]\s*([^)\n]{1,16})\)|\(\s*(in\s+(?:millions|thousands|billions)[^)\n]{0,30})\)/i;
+/** A row of an amount per share, which no table's thousands or millions scale. */
+const PER_SHARE = /per\s+share|\beps\b|주당/i;
+/** A currency written in a cell of its own, before the amount's. */
+const CURRENCY_CELL = /^(?:US\$|[$₩€£¥]|KRW|USD)$/i;
+/** A mark written in a cell of its own, after the amount's: its closing parenthesis, its percent. */
+const MARK_CELL = /^(?:\)%?|%)$/;
+/** The most characters of a line that names a category of a table's rows. */
+const CATEGORY_CHARS = 40;
 
 /** What a column of a table holds, by its header: skipped, or amounts ranked by their year. */
 type Column = 'skipped' | { rank: number } | undefined;
@@ -91,70 +107,153 @@ interface Cells {
   table: boolean;
 }
 
-/** The cells of a line of a table, or its label and amount; undefined for a line of prose. */
+/**
+ * The cells of a line of a table, or its label and amount; undefined for a line of prose. A
+ * line of tabs keeps its first cells when they are empty (`\t\t2026.12.31`): each cell in its
+ * column.
+ */
 function cellsOf(line: string): Cells | undefined {
   const trimmed = line.trim();
   const split = (cells: string[]): Cells => ({
     cells: cells.map((cell) => cell.trim()),
     table: true,
   });
-  if (trimmed.includes('\t')) return split(trimmed.split('\t'));
+  if (trimmed.includes('\t')) return split(line.trimEnd().split('\t'));
   if (trimmed.includes('|')) return split(trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|'));
   if (/\S\s{2,}\S/.test(trimmed)) return split(trimmed.split(/\s{2,}/));
   const pair = LABEL_VALUE.exec(trimmed);
   return pair ? { cells: [pair[1] ?? '', pair[2] ?? ''], table: false } : undefined;
 }
 
+/** Whether a line names a category of a table's rows (`유동자산`, `Current assets:`): short, of letters, no unit, no sentence. */
+function categoryLine(line: string): boolean {
+  const text = line.trim();
+  return (
+    text !== '' &&
+    text.length <= CATEGORY_CHARS &&
+    /\p{L}/u.test(text) &&
+    !/[.。!?]$|다$/.test(text) &&
+    unitOf(text) === undefined
+  );
+}
+
+/** Whether a header's cell names its column by a year alone (`2027`, `제57기`), as a bond's maturity also reads. */
+const yearAlone = (cell: string): boolean => YEAR_COLUMN.test(cell) || TERM_COLUMN.test(cell);
+
 /**
- * The columns a line of a table names when it is a header: a cell or more names a column, and
- * none holds an amount. A header that names a column in its first cell has no label's column
- * there (`\t2026\t2025`, its first cell cut), so its columns start one later.
+ * The columns a line of a table names when it is a header: a cell or more names a column and
+ * none holds an amount. A row with its label and one year alone (`회사채 B\t2027\tn/a`, a
+ * bond's maturity) is none. An empty cell of a header spans the column before it (`colspan`:
+ * a currency's cell and its amount's). A header whose first cells are empty
+ * (`\t\t2026.12.31`) or cut (`2026.12.31\t2025.12.31`, its first cell a column's name) stands
+ * under the header `above` it, the last of its columns, and names the columns over its cells,
+ * the others kept.
  */
-function headerOf(cells: readonly string[]): Column[] | undefined {
+function headerOf(
+  cells: readonly string[],
+  above: readonly Column[] | undefined,
+): Column[] | undefined {
   const [first = '', ...rest] = cells;
   if (rest.some((cell) => amountOf(cell) !== undefined)) return undefined;
-  const named = rest.map(columnOf);
-  const firstNamed = columnOf(first);
-  if (firstNamed !== undefined) return [undefined, firstNamed, ...named];
-  if (named.every((column) => column === undefined)) return undefined;
-  return [undefined, ...named];
+  const named = cells.map(columnOf);
+  const found = cells.filter((_, at) => named[at] !== undefined);
+  const own = first !== '' && named[0] === undefined;
+  if (found.length === 0) return undefined;
+  if (own && found.length === 1 && !HEADER_WORDS.test(first) && yearAlone(found[0] ?? '')) {
+    return undefined;
+  }
+  const under = own ? undefined : above;
+  const from = first === '' || own ? 0 : Math.max(1, (above?.length ?? 0) - cells.length);
+  const columns: Column[] = [];
+  for (let at = 0; at < Math.max(under?.length ?? 0, from + cells.length); at += 1) {
+    const cell = cells[at - from];
+    if (cell === '') columns.push(under?.[at] ?? columns[at - 1]);
+    else if (cell === undefined) columns.push(under?.[at]);
+    else columns.push(at === 0 ? undefined : (named[at - from] ?? under?.[at]));
+  }
+  return columns;
 }
 
 /**
- * The amount of a line's cells in a table's columns: the cell of the column the header ranks
- * highest (the first of those), and none when that cell holds none, never another year's.
- * With no column ranked, the first amount of a column not skipped.
+ * The amount of the cell at `at`, with a currency written in it alone before the amount's cell
+ * (`$` | `100`) or a mark after it (`(1,234` | `)`), as EDGAR parts them.
  */
-function rankedAmount(cells: readonly string[], columns: readonly Column[]): Amount | undefined {
-  let chosen: { at: number; rank: number } | undefined;
+function cellAmount(cells: readonly string[], at: number): Amount | undefined {
+  let cell = cells[at] ?? '';
+  let next = at + 1;
+  if (CURRENCY_CELL.test(cell)) {
+    cell += cells[next] ?? '';
+    next += 1;
+  }
+  const after = cells[next] ?? '';
+  return amountOf(MARK_CELL.test(after) ? `${cell}${after}` : cell, true);
+}
+
+/**
+ * The amount of a line's cells in a table's columns, of the cells from `from` on (those after
+ * its label): the first amount of the column the header ranks highest (the first of those),
+ * across the cells it spans (the last column's, to the line's end), and none when they hold
+ * none, never another year's. With no column ranked, the first amount of a column not skipped.
+ */
+function rankedAmount(
+  cells: readonly string[],
+  columns: readonly Column[],
+  from: number,
+): Amount | undefined {
+  let top: { rank: number } | undefined;
+  let chosen = -1;
   columns.forEach((column, at) => {
-    if (at === 0 || column === undefined || column === 'skipped') return;
-    if (!chosen || column.rank > chosen.rank) chosen = { at, rank: column.rank };
+    if (at < from || column === undefined || column === 'skipped') return;
+    if (!top || column.rank > top.rank) {
+      top = column;
+      chosen = at;
+    }
   });
-  if (chosen) return amountOf(cells[chosen.at] ?? '', true);
-  for (let at = 1; at < cells.length; at += 1) {
+  if (chosen !== -1) {
+    for (
+      let at = chosen;
+      at < cells.length && (at >= columns.length || columns[at] === top);
+      at += 1
+    ) {
+      const amount = cellAmount(cells, at);
+      if (amount) return amount;
+    }
+    return undefined;
+  }
+  for (let at = from; at < cells.length; at += 1) {
     const amount = columns[at] === 'skipped' ? undefined : amountOf(cells[at] ?? '');
     if (amount) return amount;
   }
   return undefined;
 }
 
-/** The figure a line's cells are, in `unit`; undefined for any other, a header among them. */
+/**
+ * The figure a line's cells are, in `unit` (an amount per share in none that scales it);
+ * undefined for any other, a header among them.
+ */
 function figureOf(
   cells: readonly string[],
   columns: readonly Column[] | undefined,
   unit: string | undefined,
 ): Figure | undefined {
-  const label = cells[0] ?? '';
+  // A row's first cells left empty (columns a label above spans) hold none of it.
+  const at = cells.findIndex((cell) => cell !== '');
+  const label = cells[at] ?? '';
   if (!/\p{L}/u.test(label) || label.length > 60 || HEADER_WORDS.test(label)) return undefined;
   const amount = columns
-    ? rankedAmount(cells, columns)
+    ? rankedAmount(cells, columns, at + 1)
     : cells
-        .slice(1)
+        .slice(at + 1)
         .filter((cell) => cell !== '')
         .map((cell) => amountOf(cell))
         .find((found) => found !== undefined);
-  return amount && { label: label.replace(/\s+/g, ' ').trim(), amount, unit };
+  return (
+    amount && {
+      label: label.replace(/\s+/g, ' ').trim(),
+      amount,
+      unit: unit !== undefined && PER_SHARE.test(label) && scales(unit) ? undefined : unit,
+    }
+  );
 }
 
 /**
@@ -170,9 +269,10 @@ export function figuresOf(text: string): Figure[] {
   for (const line of text.split('\n')) {
     unit = unitOf(line) ?? unit;
     const read = cellsOf(line);
-    if (!read?.table) columns = undefined;
+    // A blank line, a sentence, a unit or a label's amount ends a table; a category of its rows does not.
+    if (read ? !read.table : !categoryLine(line)) columns = undefined;
     if (!read || read.cells.length < 2) continue;
-    const header = read.table ? headerOf(read.cells) : undefined;
+    const header = read.table ? headerOf(read.cells, columns) : undefined;
     if (header) {
       columns = header;
       continue;

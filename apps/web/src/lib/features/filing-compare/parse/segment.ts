@@ -120,18 +120,20 @@ function sectionsAt(lines: readonly string[], cuts: readonly Cut[]): Section[] {
     const end = cuts[which + 1]?.at ?? lines.length;
     const bodyLines = lines.slice(cut.at + 1, end);
     let { label } = cut.heading;
-    // `Note 11` on a line of its own: its title is the next line.
+    let title = squash((lines[cut.at] ?? '').replace(/^\s*#{1,6}\s+/, ''));
+    // `Note 11` on a line of its own: its title is the next line, in its heading as in its label.
     const first = bodyLines.findIndex((line) => line.trim() !== '');
     const next = bodyLines[first]?.trim() ?? '';
     if (label === '' && first !== -1 && next.length <= OWN_HEADING && !/[.。]$/.test(next)) {
       label = bareTitle(next);
+      title = `${title} — ${squash(next)}`;
       bodyLines.splice(0, first + 1);
     }
     sections.push({
       index: 0,
       kind: cut.heading.kind,
       number: cut.heading.number,
-      title: squash((lines[cut.at] ?? '').replace(/^\s*#{1,6}\s+/, '')),
+      title,
       label,
       body: bodyLines.join('\n').trim(),
     });

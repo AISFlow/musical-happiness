@@ -8,8 +8,12 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { tokensOf } from '../../../src/lib/features/filing-compare/compare/redline.ts';
 import { cleanText } from '../../../src/lib/features/filing-compare/parse/clean.ts';
-import { MAX_SECTIONS } from '../../../src/lib/features/filing-compare/parse/limits.ts';
+import {
+  MAX_SECTIONS,
+  MAX_TEXT_CHARS,
+} from '../../../src/lib/features/filing-compare/parse/limits.ts';
 import { markupText } from '../../../src/lib/features/filing-compare/parse/markup.ts';
 import {
   readFiling,
@@ -91,5 +95,50 @@ describe('a filing of many short notes', () => {
     // every earlier line of contents joined to the preamble.
     expect(sections).toBe(MAX_SECTIONS);
     expect(preamble.split('\n').filter((line) => line === 'x')).toHaveLength(NOTES - 999);
+  });
+});
+
+describe('a long run of marks', () => {
+  it('is cut into sentences at once, and as it was before', () => {
+    const dots = `a${'.'.repeat(20_000)}x`;
+    let tokens: string[] = [];
+    // The least of a few runs, the first warming up: its square took a second.
+    const runs = Array.from({ length: 5 }, () =>
+      timed(() => (tokens = tokensOf(dots, 'sentence'))),
+    );
+    expect(Math.min(...runs)).toBeLessThan(10);
+    expect(tokens).toEqual([dots]);
+    const cut = (text: string) => tokensOf(text, 'sentence');
+    expect(cut('. .')).toEqual(['. .']);
+    expect(cut('.... ')).toEqual(['....', ' ']);
+    expect(cut('a.. .')).toEqual(['a..', ' ', '.']);
+    expect(cut('...\n.')).toEqual(['...', '\n', '.']);
+    expect(cut('U.S. GAAP applies. 매출은 늘었다.\n\nNext!')).toEqual([
+      'U.S.',
+      ' ',
+      'GAAP applies.',
+      ' ',
+      '매출은 늘었다.',
+      '\n\n',
+      'Next!',
+    ]);
+  });
+});
+
+describe('a table of cells spanning many columns and rows', () => {
+  it('is read at once, the tabs its spans add held to what a text may hold', () => {
+    const cells = 300_000;
+    const wide = `<table><tr>${'<td colspan="32">a</td>'.repeat(cells)}</tr></table>`;
+    let read = '';
+    expect(timed(() => (read = markupText(wide)))).toBeLessThan(3 * BOUND);
+    // Each cell its letter and its tab, and the tabs past those at most `MAX_TEXT_CHARS`.
+    expect(read.length).toBeLessThanOrEqual(2 * cells + MAX_TEXT_CHARS);
+    expect(read.length).toBeGreaterThan(MAX_TEXT_CHARS);
+    const tall = `<table><tr>${'<td rowspan="1000" colspan="32">a</td>'.repeat(RUN)}</tr>${'<tr><td>b</td></tr>'.repeat(RUN)}</table>`;
+    expect(timed(() => (read = markupText(tall)))).toBeLessThan(3 * BOUND);
+    // The columns covered from above are counted to 64: each row under them starts its cell there.
+    const rows = read.split('\n');
+    expect(rows[1]).toBe(`${'\t'.repeat(64)}b`);
+    expect(rows.at(-1)).toBe('b');
   });
 });

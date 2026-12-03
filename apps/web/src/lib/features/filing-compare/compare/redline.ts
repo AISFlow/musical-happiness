@@ -11,14 +11,15 @@
  *
  * Paragraphs that differ in their spaces alone are shared, each year's
  * text kept with them (`was`), so that each side of the redline is that
- * year's text, character for character. A space alone between two changes
- * goes with them (a tab, which parts the cells of a table, stays), so that
- * a sentence rewritten reads as one taken out and one written, not as words
+ * year's text, character for character; a tab, which parts the cells of a
+ * table, is no space here (a row whose cells moved has changed). A space
+ * alone between two changes goes with them (a tab stays), so that a
+ * sentence rewritten reads as one taken out and one written, not as words
  * cut by unchanged spaces.
  */
 import { DiffBudget, diffSequence, type DiffRun } from '$lib/logic/sequence-diff.ts';
 
-import { squash } from '../parse/clean.ts';
+import { squashCells } from '../parse/clean.ts';
 
 export type RedlineLevel = 'word' | 'sentence';
 export type PieceStep = 'same' | 'removed' | 'added';
@@ -44,11 +45,16 @@ export const MAX_TOKENS = 40_000;
 
 /** A number with its separators (`38,500`, `1,284.6`) is one word. */
 const WORDS = /\p{N}+(?:[.,]\p{N}+)*|[\p{L}\p{N}]+|\s+|[^\p{L}\p{N}\s]/gu;
-const SENTENCES = /\S[^\n]*?(?:[.!?。]+(?=\s|$)|(?=\n)|$)|\s+/gu;
+/**
+ * A sentence runs to its marks (`.`, `!`, `?`, `。`) where a space or the end follows them, or to
+ * its line's end. A run of marks is passed whole, never tried from each of its marks: a long run
+ * not followed by a space would take its square.
+ */
+const SENTENCES = /\S(?:[^\n.!?。]|[.!?。]+(?![.!?。\s]|$))*(?:[.!?。]+(?=\s|$))?|\s+/gu;
 const HAS_LETTER = /[\p{L}\p{N}]/u;
 
 /** The words (with the spaces and marks between them) or the sentences of a text. */
-function tokensOf(text: string, level: RedlineLevel): string[] {
+export function tokensOf(text: string, level: RedlineLevel): string[] {
   return text.match(level === 'word' ? WORDS : SENTENCES) ?? [];
 }
 
@@ -157,7 +163,7 @@ export function redline(
   const budget = new DiffBudget(steps);
   const a = paragraphsOf(prior);
   const b = paragraphsOf(current);
-  const runs = diffSequence(a.map(squash), b.map(squash), budget);
+  const runs = diffSequence(a.map(squashCells), b.map(squashCells), budget);
   const out = new Pieces();
   let fellBack = false;
   for (let at = 0; at < runs.length; at += 1) {

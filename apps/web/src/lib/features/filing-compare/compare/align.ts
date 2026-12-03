@@ -9,14 +9,17 @@
  * outweighs a number shared: a note put in as `Note 11` pairs with nothing,
  * while the old `Note 11 — Contingencies` pairs with `Note 12 — Commitments
  * and Contingencies`. An item is known by its number: 1A is always the risk
- * factors.
+ * factors, and two items of different numbers are never paired, however
+ * alike their titles and texts (`Not applicable.`).
  *
  * Each pair is added, removed, modified, or unchanged; a note or an item
  * whose number changed carries the shift (`14 → 15`) whatever its status. A
- * section that only moved to another number is unchanged. Pairs come in the
- * current year's order, each removed section after the one it followed.
+ * section that only moved to another number is unchanged; one whose cells
+ * moved (a tab more or less) has changed, though its words did not. Pairs
+ * come in the current year's order, each removed section after the one it
+ * followed.
  */
-import { squash } from '../parse/clean.ts';
+import { squash, squashCells } from '../parse/clean.ts';
 import type { Section, SectionKind } from '../parse/segment.ts';
 
 import { dice, letterPairs, normalLabel, wordSet } from './similar.ts';
@@ -83,8 +86,9 @@ function titleKey(side: Prepared): string {
 /** Under this many characters, two texts the same say too little to pair their sections. */
 const TELLING_TEXT = 40;
 
-/** What two sections are paired by when their texts are the same: their group, and a text that tells. */
+/** What two sections are paired by when their texts are the same: their group, and a text that tells; an item, by its number alone. */
 function textKey(side: Prepared): string | undefined {
+  if (side.group === 'item') return undefined;
   const text = squash(side.section.body);
   return text.length < TELLING_TEXT ? undefined : `${side.group}|${text}`;
 }
@@ -120,6 +124,7 @@ class Scorer {
 
   score(p: Prepared, c: Prepared): number {
     if (p.group !== c.group) return -1;
+    if (p.group === 'item' && p.section.number !== c.section.number) return -1;
     const bothBare = p.label === '' && c.label === '';
     const title = bothBare
       ? p.section.number === c.section.number
@@ -180,7 +185,7 @@ function pairOf(prior: Section | undefined, current: Section | undefined): Pair 
     return { id, prior, current, status: prior ? 'removed' : 'added', shift: undefined };
   }
   const same =
-    squash(prior.body) === squash(current.body) &&
+    squashCells(prior.body) === squashCells(current.body) &&
     normalLabel(prior.label) === normalLabel(current.label);
   const numbered = prior.kind === 'note' || prior.kind === 'item';
   const moved = numbered && prior.number !== undefined && current.number !== undefined;

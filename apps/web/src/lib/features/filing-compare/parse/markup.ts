@@ -6,11 +6,16 @@
  * a line, so that two blocks have an empty line between them, as two
  * paragraphs of text have; a line break ends a line. A cell ends with a
  * tab, and a row its line, so a table reads as lines of cells, one under
- * the other. What a script, a style or a comment holds is dropped, as is a
- * tag left open at the end. Text is taken as written, its character
- * references read (entities.ts), its runs of white space one space.
+ * the other, however the markup is laid out (its head and body, the white
+ * space between its rows, are no lines). A cell spanning columns ends with
+ * a tab for each, and one spanning rows leaves its columns empty in the
+ * rows below (tables.ts), so that each cell stays under its header. What a
+ * script, a style or a comment holds is dropped, as is a tag left open at
+ * the end. Text is taken as written, its character references read
+ * (entities.ts), its runs of white space one space.
  */
 import { decodeEntities } from './entities.ts';
+import { spanOf, Tables, type Collector } from './tables.ts';
 
 /** Elements that end a line, by their local names in lower case. */
 const BLOCKS = new Set([
@@ -48,13 +53,16 @@ const BLOCKS = new Set([
   'section',
   'table',
   'tbl',
-  'tbody',
-  'tfoot',
-  'thead',
   'title',
-  'tr',
   'ul',
 ]);
+
+/** Elements that end a row's line: a row, and the head, body and foot that hold rows. */
+const ROWS = new Set(['tr', 'thead', 'tbody', 'tfoot']);
+/** Elements that open or close a table. */
+const TABLES = new Set(['table', 'tbl']);
+/** Elements that give the cell they are in its span: Word's `gridSpan`, Hangul's `cellSpan`. */
+const SPANS = new Set(['gridspan', 'cellspan']);
 
 /** Elements that are a cell of a row: DART writes `TE` and `TU` beside `TD` and `TH`. */
 const CELLS = new Set(['td', 'th', 'te', 'tu', 'tc']);
@@ -134,7 +142,7 @@ function closingEnd(markup: string, from: number, name: string): number {
 }
 
 /** Collects the text: white space run together, blocks ending lines, cells ending with tabs. */
-class Collected {
+class Collected implements Collector {
   readonly #parts: string[] = [];
 
   text(raw: string): void {
@@ -150,8 +158,17 @@ class Collected {
     this.#parts.push(separator);
   }
 
-  /** Ends a row's line: once, where the row before ended its own. */
+  /** Ends `count` cells. */
+  tabs(count: number): void {
+    if (count > 0) this.#parts.push('\t'.repeat(count));
+  }
+
+  /**
+   * Ends a row's line: once, where the row before ended its own. The white space laid out
+   * between the rows of a table is no line of its own.
+   */
   row(): void {
+    while (this.#parts.at(-1) === ' ') this.#parts.pop();
     if (this.#parts.at(-1) !== '\n') this.#parts.push('\n');
   }
 
@@ -160,8 +177,10 @@ class Collected {
       this.#parts
         .join('')
         .replace(/ {2,}/g, ' ')
-        .replace(/ *\t */g, '\t')
-        .replace(/ *\n */g, '\n')
+        // The one space left beside a tab or a line's end, never each tab rewritten: a table of
+        // many spans is millions of them.
+        .replace(/ (?=[\t\n])/g, '')
+        .replace(/(?<=[\t\n]) /g, '')
         // From the start of a run of tabs alone: tried from each tab, a long run would take its square.
         .replace(/(?<!\t)\t+\n/g, '\n')
         .replace(/\n{3,}/g, '\n\n')
@@ -185,19 +204,23 @@ function skipSpecial(markup: string, at: number, into: Collected): number {
   return end === -1 ? markup.length : end + 1;
 }
 
-/** What a tag does to the text: ends a line, ends a cell, stands for a tab, or nothing. */
-function effectOf(name: string): 'block' | 'cell' | 'tab' | undefined {
+/** What a tag does to the text: ends a line, a row or a cell, opens or closes a table, gives a cell its span, stands for a tab, or nothing. */
+function effectOf(name: string): 'block' | 'row' | 'cell' | 'table' | 'span' | 'tab' | undefined {
   if (CELLS.has(name)) return 'cell';
+  if (ROWS.has(name)) return 'row';
+  if (TABLES.has(name)) return 'table';
+  if (SPANS.has(name)) return 'span';
   if (TABS.has(name)) return 'tab';
   if (BLOCKS.has(name) || name.startsWith('section') || name.endsWith('title')) return 'block';
   return undefined;
 }
 
-/** A tag read at `open`: its local name, whether it closes or is empty, and where it ends. */
+/** A tag read at `open`: its local name, whether it closes or is empty, where its attributes start, and where it ends. */
 interface Tag {
   name: string;
   closing: boolean;
   empty: boolean;
+  attributes: number;
   end: number;
 }
 
@@ -210,14 +233,13 @@ function readTag(markup: string, open: number): Tag | undefined {
   let nameEnd = nameStart;
   while (nameEnd < markup.length && NAME_CHAR.test(markup[nameEnd] ?? '')) nameEnd += 1;
   const name = localName(markup.slice(nameStart, nameEnd));
-  return { name, closing, empty: end > 0 && markup[end - 1] === '/', end };
+  return { name, closing, empty: end > 0 && markup[end - 1] === '/', attributes: nameEnd, end };
 }
 
 /** The text of `markup`, by lines: blocks on lines of their own, cells parted by tabs. */
 export function markupText(markup: string): string {
   const into = new Collected();
-  /** Whether the text is in a cell: a paragraph in a cell does not end the row's line. */
-  let inCell = false;
+  const tables = new Tables(into);
   let at = 0;
   while (at < markup.length) {
     const open = markup.indexOf('<', at);
@@ -243,22 +265,24 @@ export function markupText(markup: string): string {
     }
     const effect = effectOf(tag.name);
     if (effect === 'cell') {
-      // A cell of HTML left open ends where the next opens.
-      if (tag.closing || tag.empty || inCell) into.mark('\t');
-      if (tag.closing) inCell = false;
-      else if (!tag.empty) inCell = true;
+      const span = tag.closing
+        ? undefined
+        : spanOf(markup.slice(tag.attributes, tag.end), tag.name);
+      tables.cell(span, tag.empty);
+    } else if (effect === 'span') {
+      if (!tag.closing) tables.span(spanOf(markup.slice(tag.attributes, tag.end), tag.name));
+    } else if (effect === 'row') {
+      tables.row(tag.name === 'tr' && !tag.closing);
+    } else if (effect === 'table') {
+      if (!tag.empty) tables.table(tag.closing);
     } else if (effect === 'tab') {
-      into.mark('\t');
+      // A tab in a cell (a label set in) is a space of it: a tab parts cells.
+      if (tables.inCell) into.text(' ');
+      else into.mark('\t');
     } else if (effect === 'block') {
-      if (tag.name === 'tr') {
-        // Rows of a table are lines one under the other, with no empty line between.
-        inCell = false;
-        into.row();
-      } else {
-        if (tag.name === 'table' || tag.name === 'tbl') inCell = false;
-        if (inCell) into.text(' ');
-        else into.mark('\n');
-      }
+      // A paragraph in a cell does not end the row's line.
+      if (tables.inCell) into.text(' ');
+      else into.mark('\n');
     }
   }
   return into.joined();

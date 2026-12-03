@@ -426,3 +426,16 @@ describe('what the first round of review found', () => {
     }
   });
 });
+
+describe('what the second round of review found', () => {
+  it("keeps a heading's title written on the next line in its title", () => {
+    const cut = segment(
+      'Note 11\nContingencies\nWe are sued for damages.\n\n주석 12\n특수관계자 거래\n매출 100억원.\n\nNote 13 — Debt\nWe owe five million dollars.',
+    );
+    expect(cut.sections.map((section) => [section.title, section.label])).toEqual([
+      ['Note 11 — Contingencies', 'Contingencies'],
+      ['주석 12 — 특수관계자 거래', '특수관계자 거래'],
+      ['Note 13 — Debt', 'Debt'],
+    ]);
+  });
+});

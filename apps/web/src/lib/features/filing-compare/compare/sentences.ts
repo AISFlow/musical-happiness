@@ -4,8 +4,11 @@
  * a line's end, and after a period, a question or an exclamation mark that
  * a space follows: a Korean sentence's `다.`, an English one's after a
  * small letter, a number or a closing mark, not an abbreviation of capitals
- * (`U.S.`). They are counted as many as they occur: a sentence written
- * twice and kept once is one taken out. Found in one pass over each side.
+ * (`U.S.`). A line of a table's cells is read with its cells kept apart
+ * (`Revenue | | 100 | 90`), so that a row whose cells moved is one taken
+ * out and one written. They are counted as many as they occur: a sentence
+ * written twice and kept once is one taken out. Found in one pass over each
+ * side.
  */
 import { squash } from '../parse/clean.ts';
 
@@ -20,7 +23,7 @@ export function sentencesOf(text: string): string[] {
   return text
     .split('\n')
     .flatMap((line) => line.split(SENTENCE_END))
-    .map(squash)
+    .map((sentence) => squash(sentence.split('\t').join(' | ')))
     .filter(Boolean);
 }
 
