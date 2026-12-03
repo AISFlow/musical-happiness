@@ -92,7 +92,6 @@ export function newStoredBlock(
   };
 }
 
-/** The boards of the workspace the reader reads, templates and other kinds left out. */
 /** The boards (or the containers of another `kind`) of the workspace the reader reads, templates aside. */
 export function boardsOfMemoryWorkspace(
   ctx: MemoryContainerContext,

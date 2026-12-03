@@ -17,9 +17,10 @@ export function titleHas(title: string, query: string): boolean {
  * Found by a search of the sidebar and not in the list as it is narrowed, each once: the boards
  * the backend found that are hidden, have the words in another order, or are of another
  * workspace (the server searches them all), linked at their own, one of this workspace as the
- * workspace has it (deleted or renamed since the server answered); and, as the backend searches
- * boards only, the wikis, diaries, courses and trips that are hidden or are open and wait to be
- * joined (`waiting`), by their titles.
+ * workspace has it (deleted or renamed since the server answered); and, by their titles, the
+ * containers of every kind that are hidden or are open and wait to be joined (`waiting`): the
+ * backend searches boards only, and a board the reader is not on only after a pause, or never
+ * (in memory, which searches the reader's boards alone).
  */
 export function searchMoreOf(
   found: readonly Container[],
@@ -43,7 +44,7 @@ export function searchMoreOf(
     if (known && !listed.has(board.id)) more.set(board.id, known);
   }
   for (const container of [...workspace.hiddenContainers, ...waiting]) {
-    if (container.kind !== 'board' && !more.has(container.id) && titleHas(container.title, query)) {
+    if (!listed.has(container.id) && !more.has(container.id) && titleHas(container.title, query)) {
       more.set(container.id, container);
     }
   }
