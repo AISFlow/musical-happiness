@@ -12,8 +12,9 @@
  * place, to be read (`older`).
  *
  * A Hangul document is not opened where the server opens none (`hangul.ts`),
- * as the viewer does not; and a document the studio cannot read, however it
- * fails, says so rather than loading for ever.
+ * as the viewer does not: told by its name before anything is fetched, and by
+ * what its bytes are once read (one named `.docx` is still one). A document
+ * the studio cannot read, however it fails, says so rather than loading for ever.
  */
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -272,7 +273,10 @@ export class StudioDocument {
       }
     }
     const document = await openPackage(bytes);
-    return document ? { version: version.version, text: '', document } : 'unsupported';
+    if (!document) return 'unsupported';
+    // Asked by what the bytes are, not by the name, as the viewer asks.
+    if (document.format === 'hwpx' && !(await hangulAllowed())) return 'hangul-off';
+    return { version: version.version, text: '', document };
   }
 
   #take(read: ReadVersion): void {
@@ -459,6 +463,7 @@ export class StudioDocument {
 
   /** The file got a version written in the list (gone back to one): read it, unless edits wait. */
   async written(): Promise<void> {
+    if (this.#closed) return;
     if (this.dirty) this.saving = { name: 'stale', base: this.base };
     else await this.reload();
   }

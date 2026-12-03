@@ -2,10 +2,12 @@
   A Word or Hangul document on a page the width of A4 (794 pixels at 96 per
   inch), or of A4 across ("넓게"), zoomed from 80% to 150%: its paragraphs in
   order (StudioBlockField.svelte), and the paragraphs of a table's cells in
-  the table's rows and cells. The page is never wider than the room it is in:
-  on a phone it is the screen's width, and the zoom sets the size of its text.
-  A table wider than the page scrolls sideways in its own box: no column is
-  narrower than a few words.
+  the table's rows and cells; a table in a cell is drawn in that cell. The
+  page is never wider than the room it is in: on a phone it is the screen's
+  width, and the zoom sets the size of its text. A table wider than the page
+  scrolls sideways in its own box: no column is narrower than a few words.
+  Where the browser does not size a field to its text, the fields are sized
+  again as the page's width or the zoom changes (studio-fit.ts).
 
   It draws the document edited, or an older version to be read (`readOnly`).
 -->
@@ -13,8 +15,8 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
 
   import type { Block } from './studio-package.ts';
-  import { refitOnWidth } from './studio-fit.ts';
-  import { canvasItems, PAGE_WIDTHS, type PageWidth } from './studio-view.ts';
+  import { refitOn } from './studio-fit.ts';
+  import { canvasItems, PAGE_WIDTHS, type CanvasItem, type PageWidth } from './studio-view.ts';
 
   import StudioBlockField from './StudioBlockField.svelte';
 
@@ -67,9 +69,14 @@
   style:font-size="{zoom}%"
   data-testid="studio-paper"
   data-width={width}
-  {@attach refitOnWidth}
+  {@attach refitOn(zoom)}
 >
-  {#each items as item (item.kind === 'block' ? `b${item.index}` : `t${item.key}`)}
+  {@render drawn(items)}
+</article>
+
+<!-- Paragraphs and tables in order: on the page, or in a table's cell. -->
+{#snippet drawn(list: readonly CanvasItem[])}
+  {#each list as item (item.kind === 'block' ? `b${item.index}` : `t${item.key}`)}
     {#if item.kind === 'block'}
       {@render field(item.index)}
     {:else}
@@ -80,9 +87,7 @@
               <tr>
                 {#each row as cell, c (c)}
                   <td class="border border-border p-1">
-                    {#each cell as index (index)}
-                      {@render field(index)}
-                    {/each}
+                    {@render drawn(cell)}
                   </td>
                 {/each}
               </tr>
@@ -92,7 +97,7 @@
       </div>
     {/if}
   {/each}
-</article>
+{/snippet}
 
 <style>
   /* The page's margins grow with it, as a document's do; in the studio's chunk, not the app's style sheet. */
@@ -101,6 +106,10 @@
   }
   .studio-table {
     font-size: 0.95em;
+  }
+  /* A table in a cell is the size of the table round it, not smaller again at each depth. */
+  .studio-table .studio-table {
+    font-size: 1em;
   }
   td {
     vertical-align: top;

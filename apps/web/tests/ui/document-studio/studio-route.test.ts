@@ -68,4 +68,13 @@ describe('the studio route', () => {
     // The board's viewer scope is left: a file viewer open over the board goes as the studio opens.
     expect(shownContainerId(STUDIO)).toBeUndefined();
   });
+
+  it('stands beside the knowledge graph: each address reads back as its own route', () => {
+    const graph = { kind: 'graph', workspaceId: 'w1' } as const;
+    expect(parseRoute('/w/w1/graph', '')).toEqual(graph);
+    expect(routePath(graph, 'app')).toBe('/app/w/w1/graph');
+    expect(parseRoute(routePath(STUDIO, 'app'), 'app')).toEqual(STUDIO);
+    expect(parseRoute('/w/w1/graph/more', '')).toEqual({ kind: 'unknown' });
+    expect(workspaceIdOf(graph)).toBe('w1');
+  });
 });

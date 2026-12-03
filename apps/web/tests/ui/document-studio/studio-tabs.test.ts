@@ -179,10 +179,11 @@ describe('outline, figures and zoom', () => {
       block('s1', 40, 2, 1),
       block('s1'),
     ]);
+    const at = (index: number) => [{ kind: 'block', index }];
     expect(items).toEqual([
       { kind: 'block', index: 0 },
-      { kind: 'table', key: 's0#40', rows: [[[1], [2]]] },
-      { kind: 'table', key: 's1#40', rows: [[[3]], [], [[], [4]]] },
+      { kind: 'table', key: 's0#40', rows: [[at(1), at(2)]] },
+      { kind: 'table', key: 's1#40', rows: [[at(3)], [], [[], at(4)]] },
       { kind: 'block', index: 5 },
     ]);
   });

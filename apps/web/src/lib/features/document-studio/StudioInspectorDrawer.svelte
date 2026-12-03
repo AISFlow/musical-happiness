@@ -10,6 +10,9 @@
 
   The versions are the viewer's list (FileVersions.svelte): a version is
   shown in the edited one's place, to be read, downloaded, or gone back to.
+  The list is the document's own, made again for each document shown; a
+  version written from it is told to the document it was written to, though
+  another be shown by the time it is done.
 -->
 <script lang="ts">
   import CopyIcon from '@lucide/svelte/icons/copy';
@@ -38,6 +41,8 @@
     onTab: (tab: InspectorTab) => void;
     onJump: (heading: Heading) => void;
     onClose: () => void;
+    /** Whether the reader is asked about going back to a version (Back closes the question). */
+    restoring?: boolean;
   }
 
   let {
@@ -50,6 +55,7 @@
     onTab,
     onJump,
     onClose,
+    restoring = $bindable(false),
   }: Props = $props();
 
   const uid = $props.id();
@@ -64,6 +70,11 @@
   const stats = $derived(statsOf(doc.kind === 'text', texts));
   const extension = $derived(/\.[^./\\]+$/.exec(doc.name)?.[0] ?? '');
   let copied = $state(false);
+  /** Tells the document shown now of a version written to it: the callback is bound to it. */
+  const written = $derived.by(() => {
+    const shown = doc;
+    return () => void shown.written();
+  });
 
   async function copyText(): Promise<void> {
     try {
@@ -137,24 +148,27 @@
     class="flex min-h-0 flex-1 flex-col"
   >
     {#if tab === 'versions' && doc.list && doc.source}
-      <FileVersions
-        list={doc.list}
-        source={doc.source}
-        shown={doc.older?.version ?? doc.base}
-        accept={extension}
-        fileName={doc.name}
-        {regional}
-        onView={(version: FileVersion) => void doc.showVersion(version)}
-        onDownload={(version: FileVersion) => {
-          // Under the name of the document it was asked of, though another be shown by the time.
-          const name = doc.name;
-          void doc.source?.bytes(version.version).then((blob) => {
-            if (blob) saveBlob(blob, name);
-          });
-        }}
-        onWritten={() => void doc.written()}
-        {onClose}
-      />
+      {#key doc}
+        <FileVersions
+          bind:asking={restoring}
+          list={doc.list}
+          source={doc.source}
+          shown={doc.older?.version ?? doc.base}
+          accept={extension}
+          fileName={doc.name}
+          {regional}
+          onView={(version: FileVersion) => void doc.showVersion(version)}
+          onDownload={(version: FileVersion) => {
+            // Under the name of the document it was asked of, though another be shown by the time.
+            const name = doc.name;
+            void doc.source?.bytes(version.version).then((blob) => {
+              if (blob) saveBlob(blob, name);
+            });
+          }}
+          onWritten={written}
+          {onClose}
+        />
+      {/key}
     {:else}
       <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
         <nav aria-label={m.documentStudio_outline()} data-testid="studio-outline">

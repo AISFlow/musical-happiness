@@ -7,7 +7,8 @@
   so when not. Nothing for another file, for one the reader may not write,
   or where the viewer was opened with no place for it (its `place` or
   `onOpen` not given), and nothing for a Hangul document where the server
-  opens none (`hangul.ts`; offered once it said it does). Decided here, in
+  opens none (`hangul.ts`; offered once it said it does), told by its name
+  or, once the viewer read them, by its bytes (one named `.docx`). Decided here, in
   the viewer's own chunk, so that what opens the viewer carries none of it.
 -->
 <script lang="ts">
@@ -15,7 +16,7 @@
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { hangulAllowed, isHangulName } from '$lib/file-viewer/hangul.ts';
-  import type { FilePlace, ViewedFile } from '$lib/file-viewer/session.svelte.ts';
+  import type { FilePlace, Status, ViewedFile } from '$lib/file-viewer/session.svelte.ts';
   import { studioOffers } from '$lib/file-viewer/studio.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
 
@@ -23,9 +24,11 @@
     file: ViewedFile;
     canWrite: boolean | undefined;
     onOpen?: ((place: FilePlace) => void) | undefined;
+    /** What the viewer made of the bytes: a Hangul document where none is opened, whatever its name. */
+    status?: Status | undefined;
   }
 
-  let { file, canWrite, onOpen }: Props = $props();
+  let { file, canWrite, onOpen, status }: Props = $props();
 
   /** Whether Hangul documents are opened, as the server says: asked for a Hangul document only. */
   let hangul = $state(false);
@@ -41,7 +44,9 @@
   });
 
   const place = $derived(
-    canWrite !== false && studioOffers(file.name, hangul) ? file.place : undefined,
+    canWrite !== false && status?.name !== 'hangul-off' && studioOffers(file.name, hangul)
+      ? file.place
+      : undefined,
   );
 </script>
 

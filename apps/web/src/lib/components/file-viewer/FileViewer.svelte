@@ -385,7 +385,7 @@
           {m.viewer_older_version()}
         </p>
       {/if}
-      <OpenInStudio {file} canWrite={versions?.canWrite} onOpen={onOpenStudio} />
+      <OpenInStudio {file} {status} canWrite={versions?.canWrite} onOpen={onOpenStudio} />
       {#if editable}
         <IconButton
           label={m.viewer_edit()}

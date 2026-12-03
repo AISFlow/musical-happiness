@@ -33,21 +33,26 @@ export function fitSoon(field: HTMLTextAreaElement): void {
 }
 
 /**
- * Sizes every field of `page` again as its width changes (the window's, the
- * page's width or zoom): one observer for the page, its fields sized in the
- * next frame, not inside the observer.
+ * Sizes every field of `page` again as its width or the zoom changes: one
+ * observer for the page, its fields sized in the next frame, not inside the
+ * observer. Made again for each `zoom` (`{@attach refitOn(zoom)}`): the
+ * zoom sets the size of the text, and a page as wide as the room it is in (a
+ * phone's) keeps its width; the new observer's first look fits every field.
  */
-export function refitOnWidth(page: HTMLElement): (() => void) | undefined {
-  if (sizesItself) return undefined;
-  let width = -1;
-  const observer = new ResizeObserver(() => {
-    if (page.clientWidth === width) return;
-    width = page.clientWidth;
-    for (const field of page.querySelectorAll<HTMLTextAreaElement>('textarea[data-studio-block]'))
-      fitSoon(field);
-  });
-  observer.observe(page);
-  return () => {
-    observer.disconnect();
+export function refitOn(zoom: number): (page: HTMLElement) => (() => void) | undefined {
+  return (page) => {
+    if (sizesItself) return undefined;
+    let size = '';
+    const observer = new ResizeObserver(() => {
+      const now = `${String(page.clientWidth)} at ${String(zoom)}%`;
+      if (now === size) return;
+      size = now;
+      for (const field of page.querySelectorAll<HTMLTextAreaElement>('textarea[data-studio-block]'))
+        fitSoon(field);
+    });
+    observer.observe(page);
+    return () => {
+      observer.disconnect();
+    };
   };
 }

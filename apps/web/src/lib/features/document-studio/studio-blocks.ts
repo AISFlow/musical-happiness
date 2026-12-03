@@ -12,6 +12,7 @@
  * edited (`locked`), and paragraphs in headers, footers, notes, text boxes
  * and shapes are not shown at all; they stay in the file as they were.
  */
+import { CellPlaces, type Cell } from './studio-cells.ts';
 import {
   attributeOf,
   decodeText,
@@ -52,8 +53,7 @@ export interface Block {
   readonly part: string;
   readonly text: string;
   readonly level: number;
-  readonly cell:
-    { readonly table: number; readonly row: number; readonly column: number } | undefined;
+  readonly cell: Cell | undefined;
   readonly locked: boolean;
   readonly segments: readonly Segment[];
   readonly insertion: Insertion | undefined;
@@ -129,15 +129,15 @@ function contentLocked(control: XmlElement): boolean {
   return CONTENT_LOCKS.has((lock && attributeOf(lock, 'val')) ?? '');
 }
 
+/** Whether a Word paragraph is inside a content control locked against edits. */
+const lockedRound = (element: XmlElement): boolean =>
+  isWord(element, 'sdt') && contentLocked(element);
+
 /**
- * Whether a Word paragraph is not to be edited for what is round it or on its
- * mark: inside a content control locked against edits, or its mark inserted
- * or deleted with changes tracked (`w:pPr/w:rPr/w:del`).
+ * Whether a Word paragraph is not to be edited for its mark: inserted or
+ * deleted with changes tracked (`w:pPr/w:rPr/w:del`).
  */
-function wordParagraphLocked(paragraph: XmlElement): boolean {
-  for (let above = paragraph.parent; above; above = above.parent) {
-    if (isWord(above, 'sdt') && contentLocked(above)) return true;
-  }
+function markLocked(paragraph: XmlElement): boolean {
   const properties = elementsOf(paragraph).find((each) => isWord(each, 'pPr'));
   const mark = properties && elementsOf(properties).find((each) => isWord(each, 'rPr'));
   return !!mark && elementsOf(mark).some((each) => WORD_TRACKED.has(each.local));
@@ -145,14 +145,40 @@ function wordParagraphLocked(paragraph: XmlElement): boolean {
 const isHangul = (element: XmlElement, local: string): boolean =>
   element.local === local && HP.test(element.ns);
 
-/** Whether a paragraph is in the flow of the part: in the body or a table's cell, nothing else. */
-function inFlow(paragraph: XmlElement, path: ReadonlySet<string>): boolean {
-  let above = paragraph.parent;
-  while (above) {
-    if (!path.has(above.local)) return false;
-    above = above.parent;
-  }
-  return true;
+/**
+ * Whether anything above a paragraph is `such`: an element out of the part's
+ * flow (in neither the body nor a table's cell), a locked content control.
+ * Each element above a part's paragraphs is asked about once, for all the
+ * paragraphs under it: tables nested thousands deep are read in a time that
+ * grows as they do.
+ */
+function anyAbove(such: (element: XmlElement) => boolean): (paragraph: XmlElement) => boolean {
+  /** Whether an element, or one above it, is such. */
+  const known = new Map<XmlElement, boolean>();
+  return (paragraph) => {
+    const walked: XmlElement[] = [];
+    let found = false;
+    for (let above = paragraph.parent; above; above = above.parent) {
+      const told = known.get(above);
+      if (told !== undefined) {
+        found = told;
+        break;
+      }
+      walked.push(above);
+      if (such(above)) {
+        found = true;
+        break;
+      }
+    }
+    for (const each of walked) known.set(each, found);
+    return found;
+  };
+}
+
+/** Whether a part's paragraphs are in its flow: nothing above them but what `path` names. */
+function flowOf(path: ReadonlySet<string>): (paragraph: XmlElement) => boolean {
+  const outside = anyAbove((element) => !path.has(element.local));
+  return (paragraph) => !outside(paragraph);
 }
 
 /**
@@ -163,23 +189,6 @@ function* own(element: XmlElement): Generator<XmlElement> {
   const properties = (child: XmlElement): boolean => child.local === 'pPr' || child.local === 'rPr';
   for (const child of elementsUnder(element, (child) => child.local !== 'p' && !properties(child)))
     if (!properties(child)) yield child;
-}
-
-function cellOf(paragraph: XmlElement): Block['cell'] {
-  let cell = paragraph.parent;
-  while (cell && cell.local !== 'tc') cell = cell.parent;
-  const row = cell?.parent;
-  const table = row?.parent;
-  if (!cell || row?.local !== 'tr' || table?.local !== 'tbl') return undefined;
-  return {
-    table: table.start,
-    row: elementsOf(table)
-      .filter((each) => each.local === 'tr')
-      .indexOf(row),
-    column: elementsOf(row)
-      .filter((each) => each.local === 'tc')
-      .indexOf(cell),
-  };
 }
 
 /** The text a run of text holds between whatever else it holds, to be shown. */
@@ -231,9 +240,10 @@ interface Found {
   shown: string;
 }
 
-function wordRuns(xml: string, paragraph: XmlElement): Found {
+/** A Word paragraph's runs of text; `round`: whether what is round it locks it. */
+function wordRuns(xml: string, paragraph: XmlElement, round: boolean): Found {
   const segments: Segment[] = [];
-  let locked = wordParagraphLocked(paragraph);
+  let locked = round || markLocked(paragraph);
   let shown = '';
   for (const element of own(paragraph)) {
     if (
@@ -280,15 +290,18 @@ export function wordBlocks(
   levelOf: (paragraph: XmlElement) => number,
 ): Block[] {
   const blocks: Block[] = [];
+  const cells = new CellPlaces();
+  const inFlow = flowOf(WORD_PATH);
+  const inLocked = anyAbove(lockedRound);
   // What a paragraph holds is its own (its runs): the walk goes no further into one.
   for (const child of elementsUnder(root, (element) => !isWord(element, 'p'))) {
-    if (!isWord(child, 'p') || !inFlow(child, WORD_PATH)) continue;
-    const { segments, locked, shown } = wordRuns(xml, child);
+    if (!isWord(child, 'p') || !inFlow(child)) continue;
+    const { segments, locked, shown } = wordRuns(xml, child, inLocked(child));
     blocks.push({
       part,
       text: shown,
       level: levelOf(child),
-      cell: cellOf(child),
+      cell: cells.of(child),
       locked,
       segments,
       insertion: segments.length === 0 && !locked ? wordInsertion(child) : undefined,
@@ -361,9 +374,11 @@ export function hangulBlocks(
   levelOf: (paragraph: XmlElement) => number,
 ): Block[] {
   const blocks: Block[] = [];
+  const cells = new CellPlaces();
+  const inFlow = flowOf(HANGUL_PATH);
   // What a paragraph holds (a table, its cells' paragraphs) comes after it.
   for (const child of elementsUnder(root)) {
-    if (!isHangul(child, 'p') || !inFlow(child, HANGUL_PATH)) continue;
+    if (!isHangul(child, 'p') || !inFlow(child)) continue;
     const { segments, locked, objects, runs, shown } = hangulRuns(xml, child);
     // A paragraph that holds a table (or a picture) and no text of its own is where that is.
     if (objects && shown === '') continue;
@@ -372,7 +387,7 @@ export function hangulBlocks(
       part,
       text: shown,
       level: levelOf(child),
-      cell: cellOf(child),
+      cell: cells.of(child),
       locked: locked || objects,
       segments,
       insertion: segments.length === 0 && !locked ? hangulInsertion(child, runs) : undefined,

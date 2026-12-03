@@ -5,6 +5,10 @@
   away); a save that met a newer version, or failed; an older version shown
   to be read; and that the reader may not save, or that nothing is kept on
   this device for this file.
+
+  A line's buttons go under its text where the two do not fit side by side
+  (a phone), the text keeping the width to be read; lines that are more than
+  the room for them scroll in it, leaving the document and its panel theirs.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
@@ -52,7 +56,7 @@
     role={kind === 'warn' ? 'alert' : 'status'}
     data-testid={testid}
   >
-    <p class="min-w-0 flex-1">{text}</p>
+    <p class="text min-w-0">{text}</p>
     {#if actions}<div class="flex shrink-0 flex-wrap gap-2">{@render actions()}</div>{/if}
   </div>
 {/snippet}
@@ -111,7 +115,7 @@
   </Button>
 {/snippet}
 
-<div class="studio-chrome" data-testid="studio-banners">
+<div class="banners studio-chrome" data-testid="studio-banners">
   {#if doc.older}
     {@render line(
       'note',
@@ -174,3 +178,16 @@
     {@render line('note', 'studio-no-drafts', m.documentStudio_no_drafts())}
   {/if}
 </div>
+
+<style>
+  /* A basis of its own, not 0: where the buttons do not fit beside it they wrap under it. */
+  .text {
+    flex: 1 1 16rem;
+  }
+  .banners {
+    flex-shrink: 0;
+    max-height: 40%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+</style>

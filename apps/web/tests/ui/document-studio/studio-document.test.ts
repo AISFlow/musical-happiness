@@ -159,6 +159,17 @@ describe('a document the studio does not open', () => {
     expect(word.doc.status).toEqual({ name: 'ready' });
   });
 
+  it('is a Hangul one by its bytes, though named as a Word one, where the server opens none', async () => {
+    setHangulSource(() => Promise.resolve(false));
+    const renamed = await opened('renamed.docx', hangulDocument('꺼짐'));
+    expect(renamed.doc.status).toEqual({ name: 'failed', reason: 'hangul-off' });
+    expect(renamed.doc.document).toBeUndefined();
+    setHangulSource(() => Promise.resolve(true));
+    await renamed.doc.reload();
+    expect(renamed.doc.status).toEqual({ name: 'ready' });
+    expect(renamed.doc.document?.format).toBe('hwpx');
+  });
+
   it('nested deeper than a walk that recurses could go: read, not loading for ever', async () => {
     const depth = 20_000;
     const deep = `${'<w:x>'.repeat(depth)}<w:p><w:r><w:t>deep</w:t></w:r></w:p>${'</w:x>'.repeat(depth)}`;

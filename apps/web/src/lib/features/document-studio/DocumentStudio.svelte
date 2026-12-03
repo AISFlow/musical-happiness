@@ -19,9 +19,11 @@
   as drafts, or asks first where none is kept of them.
 
   Back (the browser's, a phone's) takes away what is over the studio, one
-  thing at a time and the top one first: a question, the picker, the panel
-  over the document on a narrow screen. With nothing over it, it asks before
-  changes no draft is kept of would be lost.
+  thing at a time and the top one first: a question (the versions' too), the
+  picker, the panel over the document on a narrow screen. With nothing over
+  it, the drafts waiting are kept at once, and it asks before changes no
+  draft could be kept of would be lost. A tab whose changes would be lost
+  is never let go unasked: one opened by its address stays a tab.
 
   Printed, only the document is: the shell round it and the studio's own
   header, tabs, banners and panel are not.
@@ -32,10 +34,9 @@
 
   import './studio-print.css';
 
-  import { isMarkdownName } from '$lib/file-viewer/studio.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
-  import { closeOnBack } from '$lib/layout/back.svelte.ts';
+  import { closeOnBack, stepBack } from '$lib/layout/back.svelte.ts';
   import { coverPane, coverShell } from '$lib/layout/over-pane.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
   import type { Regional } from '$lib/logic/regional.ts';
@@ -55,15 +56,13 @@
     type StudioTab,
   } from './studio-tabs.ts';
   import StudioBanners from './StudioBanners.svelte';
-  import StudioFailed from './StudioFailed.svelte';
+  import StudioDocumentPane from './StudioDocumentPane.svelte';
   import StudioHeader from './StudioHeader.svelte';
   import { stepZoom, type InspectorTab, type PageWidth, type TextMode } from './studio-view.ts';
   import StudioInspectorDrawer from './StudioInspectorDrawer.svelte';
   import StudioOpenPicker from './StudioOpenPicker.svelte';
-  import StudioPackageCanvas from './StudioPackageCanvas.svelte';
   import StudioQuestions from './StudioQuestions.svelte';
   import StudioTabBar from './StudioTabBar.svelte';
-  import StudioTextEditor from './StudioTextEditor.svelte';
 
   interface Props {
     workspace: Workspace;
@@ -130,6 +129,9 @@
   let zoom = $state(100);
   let mode = $state<TextMode>(untrack(() => (page.stage === 'compact' ? 'edit' : 'split')));
   let picking = $state(false);
+  /** The versions' question, going back to a version (FileVersions.svelte); counted while shown. */
+  let restoring = $state(false);
+  const restoringShown = $derived(restoring && panelShown && inspectorTab === 'versions');
   /** A tab with changes not saved, asked about before it closes (the question is open while set). */
   let closing = $state<StudioTab>();
   /** The tab last asked about: the dialog clears `closing` as it closes, before it confirms. */
@@ -144,19 +146,21 @@
   let reloadAsked: StudioDocument | undefined;
   /** Changes not saved that are lost if the studio goes: no draft is kept of them. */
   const unkept = $derived([...docs.values()].some((each) => each.dirty && draftless(each)));
+  /** Changes not saved: whether a draft is kept of them is known once what waits is kept. */
+  const edited = $derived([...docs.values()].some((each) => each.dirty));
+  /** A question over the studio: it has the keys. */
+  const asking = $derived(reloading || leaving || closing !== undefined || restoringShown);
   /** What Back takes away before anything else: a question, the picker, the panel over the document. */
-  const over = $derived(
-    reloading || leaving || closing !== undefined || picking || (compact && panelShown),
-  );
+  const over = $derived(asking || picking || (compact && panelShown));
   /** Counts the steps Back took here: the studio's entry is put back after each, while it is held. */
   let backTaken = $state(0);
   /**
-   * While Back is the studio's to take (something is over it, or it would lose changes), what its
-   * entry is for: a new one after each step Back took, and on going to another tab (the router
-   * puts the tab's address in the entry's place).
+   * While Back is the studio's to take (something is over it, or changes not saved, which it may
+   * lose), what its entry is for: a new one after each step Back took, and on going to another tab
+   * (the router puts the tab's address in the entry's place).
    */
   const held = $derived(
-    !departing && (over || unkept) ? `${backTaken}:${keyOf(active)}` : undefined,
+    !departing && (over || edited) ? `${backTaken}:${keyOf(active)}` : undefined,
   );
 
   // The studio is over the whole window: the shell round the pane takes no focus meanwhile.
@@ -172,11 +176,30 @@
       if (reloading) reloading = false;
       else if (leaving) leaving = false;
       else if (closing) closing = undefined;
+      else if (restoringShown) restoring = false;
       else if (picking) picking = false;
       else if (compact && panelShown) inspectorOpen = false;
-      else if (unkept) leaving = true;
+      else goneBack();
     },
   );
+
+  /**
+   * Back with nothing over the studio, over changes not saved: what waits is kept as a draft at
+   * once, then asked first where none could be; else Back goes on, one step, as it would have.
+   */
+  function goneBack(): void {
+    keepAll();
+    if (unkept) leaving = true;
+    else {
+      departing = true;
+      stepBack();
+    }
+  }
+
+  /** Keeps every draft waiting at once: whether changes are lost without one is known only then. */
+  function keepAll(): void {
+    for (const each of docs.values()) each.flush();
+  }
 
   // The document the address names is opened once, and kept while its tab is.
   $effect.pre(() => {
@@ -211,12 +234,21 @@
     }
   });
 
-  // A tab let go past the limit lets its document go too, keeping what waits as a draft.
+  // A tab let go past the limit lets its document go too, keeping what waits as a draft. One whose
+  // changes would be lost (no draft could be kept, or one offered back is not answered) stays a
+  // tab, and the reader is asked about closing it.
   $effect(() => {
     const open = shown.map(keyOf);
     untrack(() => {
       for (const [key, each] of docs) {
         if (open.includes(key)) continue;
+        each.flush();
+        if (each.dirty && draftless(each)) {
+          const tab = { containerId: each.file.containerId, fileId: each.file.fileId };
+          tabs = [...tabs, tab];
+          closing = asked = tab;
+          continue;
+        }
         each.close();
         docs.delete(key);
       }
@@ -233,12 +265,17 @@
     docs.get(keyOf(tab))?.name || names.get(keyOf(tab)) || tab.fileId;
   const dirtyOf = (tab: StudioTab): boolean => docs.get(keyOf(tab))?.dirty ?? false;
 
+  /** Shows another tab: the one shown stays a tab, though only its address had it. */
   function pick(tab: StudioTab): void {
-    if (!sameTab(tab, active)) onOpenTab(tab);
+    if (sameTab(tab, active)) return;
+    tabs = [...shown];
+    onOpenTab(tab);
   }
 
   function close(tab: StudioTab, confirmed = false): void {
     const closed = docs.get(keyOf(tab));
+    // Kept at once: the question says whether the changes are lost, which is known only then.
+    closed?.flush();
     if (!confirmed && (closed?.dirty || closed?.saving.name === 'saving')) {
       closing = tab;
       asked = tab;
@@ -262,6 +299,7 @@
 
   /** Back to the file's container; asked first where changes not saved would be lost. */
   function leave(): void {
+    keepAll();
     if (unkept) leaving = true;
     else onBack();
   }
@@ -269,6 +307,7 @@
   /** Opens the newest version of the document shown; asked first where the changes would be lost. */
   function reload(): void {
     if (!doc) return;
+    doc.flush();
     if (doc.dirty && draftless(doc)) {
       reloadAsked = doc;
       reloading = true;
@@ -277,7 +316,7 @@
 
   function onkeydown(event: KeyboardEvent): void {
     // A dialog over the studio has the keys.
-    if (event.defaultPrevented || picking || closing || leaving || reloading) return;
+    if (event.defaultPrevented || picking || asking) return;
     if (event.key === 'Escape' && compact && inspectorOpen && !isComposing(event)) {
       event.preventDefault();
       inspectorOpen = false;
@@ -388,37 +427,7 @@
       inert={compact && panelShown}
       aria-label={doc?.name}
     >
-      {#if !doc || doc.status.name === 'loading'}
-        <p class="grid h-full place-items-center text-muted-foreground" role="status">
-          {m.documentStudio_loading()}
-        </p>
-      {:else if doc.status.name === 'failed'}
-        <StudioFailed {doc} reason={doc.status.reason} />
-      {:else if doc.kind === 'text'}
-        <StudioTextEditor
-          name={doc.name}
-          text={doc.older ? doc.older.text : doc.text}
-          markdown={isMarkdownName(doc.name)}
-          {mode}
-          readOnly={!doc.canWrite || doc.older !== undefined}
-          onText={(text: string) => {
-            doc.setText(text);
-          }}
-        />
-      {:else}
-        {@const read = doc.older?.document ?? doc.document}
-        <StudioPackageCanvas
-          blocks={read?.blocks ?? []}
-          textOf={(index: number) =>
-            doc.older ? (read?.blocks[index]?.text ?? '') : doc.blockText(index)}
-          readOnly={!doc.canWrite || doc.older !== undefined}
-          {width}
-          {zoom}
-          onText={(index: number, text: string) => {
-            doc.setBlock(index, text);
-          }}
-        />
-      {/if}
+      <StudioDocumentPane {doc} {mode} {width} {zoom} />
     </main>
     {#if panelShown && doc}
       <aside
@@ -429,6 +438,7 @@
         aria-label={m.documentStudio_inspector()}
       >
         <StudioInspectorDrawer
+          bind:restoring
           {doc}
           tab={inspectorTab}
           {regional}
@@ -456,8 +466,10 @@
   readFiles={() => workspace.backend.fileVersions?.listFiles(containerId) ?? Promise.resolve([])}
   onPick={(file: ListedFile) => {
     const tab = { containerId, fileId: file.fileId };
+    // What waits is kept first: a tab let go past the limit has its draft, or is held (`pinned`).
+    keepAll();
     tabs = withTab(shown, tab, pinned);
-    pick(tab);
+    if (!sameTab(tab, active)) onOpenTab(tab);
   }}
 />
 
