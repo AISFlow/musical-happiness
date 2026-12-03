@@ -28,6 +28,7 @@
   import { tick, untrack } from 'svelte';
 
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
+  import AcademicRnrStudioHost from '$lib/features/academic-rnr/AcademicRnrStudioHost.svelte';
   import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { focusAdrift } from '$lib/focus.ts';
@@ -127,6 +128,8 @@
   let page = $state<HTMLElement>();
   /** The spreadsheet import, from "…" of the view. */
   let importOpen = $state(false);
+  /** The journal R&R studio, from "…" of the view. */
+  let rnrOpen = $state(false);
 
   /** Joins the open board shown, then puts the focus on the board, where the button was. */
   async function join(): Promise<void> {
@@ -284,6 +287,11 @@
             importChunk.ensure();
             importOpen = true;
           }}
+      onOpenRnrStudio={isSharedRoute(router.route)
+        ? undefined
+        : () => {
+            rnrOpen = true;
+          }}
     />
     <div class="min-h-0 flex-1">
       {#if view.fields.viewType === 'board'}
@@ -362,6 +370,7 @@
       />
     {/snippet}
   </LazyDialog>
+  <AcademicRnrStudioHost bind:open={rnrOpen} {board} />
   <LazyDialog chunk={importChunk} bind:open={importOpen}>
     {#snippet children(ImportSpreadsheetDialog)}
       <ImportSpreadsheetDialog

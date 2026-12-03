@@ -64,6 +64,8 @@
     onBodyEditor?: ((cardId: string, editor: TiptapEditor) => void) | undefined;
     /** Opens the academic studio for the body's editor. */
     academic?: ((editor: TiptapEditor) => void) | undefined;
+    /** Opens the filing comparison studio for the body's editor. */
+    filing?: ((editor: TiptapEditor) => void) | undefined;
   }
 
   let {
@@ -77,6 +79,7 @@
     headerActions,
     onBodyEditor,
     academic,
+    filing,
   }: Props = $props();
 
   const references = $derived(bodyReferences(board, card.cardId));
@@ -233,6 +236,7 @@
           {references}
           {boardViews}
           {academic}
+          {filing}
           keep={() => keepVersion(cardVersions(board, card))}
           onEditor={(editor: TiptapEditor) => onBodyEditor?.(card.cardId, editor)}
         />

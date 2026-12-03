@@ -202,24 +202,19 @@
   .items {
     display: grid;
     gap: 0.75rem;
+    min-width: 0;
   }
   .field {
     display: grid;
     gap: 0.25rem;
+    min-width: 0;
     font-size: var(--text-sm);
     color: var(--muted-foreground);
-  }
-  .select {
-    min-height: 2.25rem;
-    padding: 0 0.5rem;
-    border: 1px solid var(--input-border);
-    border-radius: var(--radius-md);
-    background: var(--background);
-    color: var(--foreground);
   }
   .item {
     display: grid;
     gap: 0.375rem;
+    min-width: 0;
     padding: 0.75rem;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -240,6 +235,7 @@
     flex-wrap: wrap;
     gap: 0.375rem;
     align-items: center;
+    min-width: 0;
   }
   .add {
     padding-top: 0.75rem;

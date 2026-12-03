@@ -391,8 +391,23 @@
   .add > :global(input) {
     flex: 1 1 0;
   }
+  /*
+   * An item and its category share a line as long as each keeps room to be
+   * read (on a phone, 8rem for the category); the button goes under them,
+   * at the end, when the line is too short for all three.
+   */
+  .add-two {
+    flex-wrap: wrap;
+  }
+  .add-two > :global(input) {
+    flex: 1 1 8rem;
+    min-width: 0;
+  }
   .add-two > :global(:first-child) {
-    flex: 2 1 0;
+    flex: 2 1 12rem;
+  }
+  .add-two > button {
+    margin-inline-start: auto;
   }
   .progress {
     display: flex;

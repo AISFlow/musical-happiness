@@ -1,7 +1,8 @@
 /**
  * Makes what the window of new things asked for in the workspace shown: a
- * board (with its first view and columns), a wiki, a course, a diary or a
- * trip. The trip's code comes when one is first made.
+ * board (with its first view and columns, or the review-and-response board of
+ * the `academic-rnr` template), a wiki, a course, a diary or a trip. The code
+ * of the review board and of the trip comes when one is first made.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { Container } from '$lib/logic/wire.ts';
@@ -20,12 +21,19 @@ export function makeNew(
   draft: ContainerDraft,
 ): Promise<Container | undefined> {
   switch (kind) {
-    case 'board':
+    case 'board': {
+      if (draft.template === 'academic-rnr') {
+        const into = workspace.info;
+        return import('$lib/state/rnr-board.ts').then(({ newRnrBoard }) =>
+          newRnrBoard(workspace, draft, into),
+        );
+      }
       return workspace.createBoard(
         { ...draft, scaffold: true },
         m['View.NewBoardTitle'](),
         m.shell_new_board_status(),
       );
+    }
     case 'wiki':
       return createWiki(workspace, draft);
     case 'course':

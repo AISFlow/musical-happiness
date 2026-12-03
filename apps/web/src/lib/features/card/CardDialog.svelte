@@ -56,6 +56,8 @@
     onBodyEditor?: ((cardId: string, editor: TiptapEditor) => void) | undefined;
     /** Opens the academic studio for the open card's body editor. */
     academic?: ((editor: TiptapEditor) => void) | undefined;
+    /** Opens the filing comparison studio for the open card's body editor. */
+    filing?: ((editor: TiptapEditor) => void) | undefined;
   }
 
   let {
@@ -68,6 +70,7 @@
     headerActions,
     onBodyEditor,
     academic,
+    filing,
   }: Props = $props();
 
   // The store's open card follows the address. A card that is left sends
@@ -284,6 +287,7 @@
             {headerActions}
             {onBodyEditor}
             {academic}
+            {filing}
           />
         {/key}
       {/if}

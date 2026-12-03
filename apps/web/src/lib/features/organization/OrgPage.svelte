@@ -91,6 +91,8 @@
     location.assign(safeOidcAuthorizationUrl(await admin.startOidcTrial()));
   }
 
+  // Each API token names its owner: looked up, not searched, among the organization's members.
+  const membersById = $derived(new Map(admin.members.map((one) => [one.userId, one])));
   const named = (member: OrgMember): string =>
     member.displayName ? `${member.displayName} (@${member.username})` : `@${member.username}`;
 </script>
@@ -254,7 +256,7 @@
         read={() => admin.apiTokens()}
         revoke={(tokenId: string) => admin.revokeApiToken(tokenId)}
         nameOf={(userId: string) => {
-          const member = admin.members.find((one) => one.userId === userId);
+          const member = membersById.get(userId);
           return member ? named(member) : m['centerPanel.unknown-user']();
         }}
       />

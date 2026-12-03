@@ -103,18 +103,29 @@
   {#snippet footer()}
     {#if contact}
       <Button
-        variant="ghost"
-        class="roomy:min-h-touch"
+        variant="destructive"
+        class="drawer-foot-start roomy:min-h-touch"
         disabled={saving}
+        data-testid="trip-contact-delete"
         onclick={() => void run(() => edit.remove('contacts', contact.id))}
       >
         {m.trip_delete()}
+      </Button>
+    {:else}
+      <Button
+        variant="outline"
+        class="roomy:min-h-touch"
+        disabled={saving}
+        data-testid="trip-contact-cancel"
+        onclick={() => (open = false)}
+      >
+        {m.shared_cancel()}
       </Button>
     {/if}
     <Button
       type="submit"
       form={`${uid}-form`}
-      class="roomy:min-h-touch"
+      class="min-w-20 roomy:min-h-touch"
       disabled={saving}
       data-testid="trip-contact-save"
     >
@@ -127,10 +138,12 @@
   .form {
     display: grid;
     gap: 0.875rem;
+    min-width: 0;
   }
   .field {
     display: grid;
     gap: 0.25rem;
+    min-width: 0;
     font-size: var(--text-sm);
   }
   .field > span {

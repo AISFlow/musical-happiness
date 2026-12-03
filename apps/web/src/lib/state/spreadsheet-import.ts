@@ -8,9 +8,8 @@
  * stopped halfway. The properties and options it added stay: they are the
  * board's, and other cards may use them by then.
  */
-import { CARD_BATCH_LIMIT } from './authority-types.ts';
-import { isBackendError } from './backend.ts';
 import type { BoardStore } from './board.svelte.ts';
+import { sendInBatches } from './card-batches.ts';
 import type {
   SpreadsheetBoardImported,
   SpreadsheetCardsImported,
@@ -25,47 +24,6 @@ function importsOf(workspace: Workspace): SpreadsheetImports {
   const imports = workspace.backend.spreadsheets;
   if (!imports) throw new Error('spreadsheet imports are not offered here');
   return imports;
-}
-
-/** The ids in batches the board's batch routes take. */
-function batches(ids: readonly string[]): string[][] {
-  const out: string[][] = [];
-  for (let at = 0; at < ids.length; at += CARD_BATCH_LIMIT)
-    out.push(ids.slice(at, at + CARD_BATCH_LIMIT));
-  return out;
-}
-
-const notFound = (error: unknown): boolean => isBackendError(error) && error.status === 404;
-
-/**
- * Sends `ids` to one of the board's batch routes, a batch at a time. The
- * server refuses a whole batch (404) when one of its cards is not as the
- * route needs it: deleted, restored or moved meanwhile, by somebody else or
- * by an earlier try that stopped halfway. Such a batch is sent again a card
- * at a time, and a card refused alone is passed over. Resolves to whether
- * one was.
- */
-async function sendInBatches(
-  ids: readonly string[],
-  send: (batch: string[]) => Promise<void>,
-): Promise<boolean> {
-  let passedOver = false;
-  for (const batch of batches(ids)) {
-    try {
-      await send(batch);
-    } catch (error) {
-      if (!notFound(error)) throw error;
-      for (const id of batch) {
-        try {
-          await send([id]);
-        } catch (alone) {
-          if (!notFound(alone)) throw alone;
-          passedOver = true;
-        }
-      }
-    }
-  }
-  return passedOver;
 }
 
 export function previewSpreadsheet(

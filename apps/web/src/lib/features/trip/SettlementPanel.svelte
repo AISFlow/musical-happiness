@@ -84,26 +84,30 @@
     </div>
   {/if}
   {#if settlement.travelerBalances.length > 0}
-    <table class="settle-table" data-testid="trip-balances">
-      <thead>
-        <tr>
-          <th scope="col">{m.trip_traveler_name()}</th>
-          <th scope="col">{m.trip_paid()}</th>
-          <th scope="col">{m.trip_owed()}</th>
-          <th scope="col">{m.trip_net()}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each settlement.travelerBalances as balance (balance.travelerId)}
+    <!-- Focusable, so that the keys scroll it sideways where it is wider than the panel (Safari). -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="table-scroll" role="region" aria-label={m.trip_settle_title()} tabindex="0">
+      <table class="settle-table" data-testid="trip-balances">
+        <thead>
           <tr>
-            <th scope="row">{balance.travelerName}</th>
-            <td>{money(balance.paidHomeMinor)}</td>
-            <td>{money(balance.owedHomeMinor)}</td>
-            <td data-sign={Math.sign(balance.netHomeMinor)}>{money(balance.netHomeMinor)}</td>
+            <th scope="col">{m.trip_traveler_name()}</th>
+            <th scope="col">{m.trip_paid()}</th>
+            <th scope="col">{m.trip_owed()}</th>
+            <th scope="col">{m.trip_net()}</th>
           </tr>
-        {/each}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {#each settlement.travelerBalances as balance (balance.travelerId)}
+            <tr>
+              <th scope="row">{balance.travelerName}</th>
+              <td>{money(balance.paidHomeMinor)}</td>
+              <td>{money(balance.owedHomeMinor)}</td>
+              <td data-sign={Math.sign(balance.netHomeMinor)}>{money(balance.netHomeMinor)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
   {/if}
   <h3 class="settle-sub">{m.trip_transfers()}</h3>
   <ul class="settle-transfers" data-testid="trip-transfers">
@@ -240,10 +244,21 @@
   .settle-failed {
     color: var(--destructive);
   }
+  /* Four columns of sums scroll sideways inside the panel before they are squeezed. */
+  .table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
   .settle-table {
     width: 100%;
     border-collapse: collapse;
     font-size: var(--text-sm);
+  }
+  /* A sum is one line: one broken over two is misread. */
+  .settle-table td {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .settle-table th,
   .settle-table td {

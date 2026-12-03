@@ -8,11 +8,13 @@
 import CalendarPlusIcon from '@lucide/svelte/icons/calendar-plus';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FileSpreadsheetIcon from '@lucide/svelte/icons/file-spreadsheet';
+import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
 
 import { loadModule } from '$lib/chunk-reload.svelte.ts';
 import type { MenuAction } from '$lib/components/menu/actions.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { displayProperty } from '$lib/logic/calendar.ts';
+import { isRnrBoard } from '$lib/logic/rnr-schema.ts';
 import type { BoardView, Card } from '$lib/logic/wire.ts';
 import type { BoardStore } from '$lib/state/index.ts';
 
@@ -53,6 +55,23 @@ export function importSpreadsheetActions(
       separated,
       run: open,
     },
+  ];
+}
+
+/**
+ * "R&R studio", where the page offers it (`open`; a public link does not):
+ * for an editor of any board (who can add a letter's items to it), and for
+ * a reader of a board that already holds R&R items (who can follow them and
+ * compile the response letter).
+ */
+export function rnrStudioActions(
+  board: BoardStore,
+  separated: boolean,
+  open: (() => void) | undefined,
+): MenuAction[] {
+  if (!open || !(board.canEdit || isRnrBoard(board.board?.cardProperties ?? []))) return [];
+  return [
+    { id: 'rnr-studio', label: m.view_rnr_studio(), icon: GraduationCapIcon, separated, run: open },
   ];
 }
 

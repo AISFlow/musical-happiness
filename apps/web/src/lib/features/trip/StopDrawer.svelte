@@ -7,6 +7,7 @@
   has its vouchers, and can go to Plan B or be deleted.
 -->
 <script lang="ts">
+  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -194,7 +195,10 @@
       </select>
     </label>
     <details class="more">
-      <summary>{m.trip_more_fields()}</summary>
+      <summary>
+        <ChevronRightIcon class="more-chevron size-4 shrink-0" aria-hidden="true" />
+        {m.trip_more_fields()}
+      </summary>
       <div class="more-fields">
         <label class="field"><span>{m.trip_parking()}</span><Input bind:value={parking} /></label>
         <label class="field"><span>{m.trip_meal()}</span><Input bind:value={mealNote} /></label>
@@ -244,8 +248,8 @@
   {#snippet footer()}
     {#if stop}
       <Button
-        variant="ghost"
-        class="roomy:min-h-touch"
+        variant="destructive"
+        class="drawer-foot-start roomy:min-h-touch"
         disabled={saving}
         data-testid="trip-stop-delete"
         onclick={() => void act(() => edit.remove('stops', stop.id))}
@@ -261,11 +265,21 @@
       >
         {m.trip_to_plan_b()}
       </Button>
+    {:else}
+      <Button
+        variant="outline"
+        class="roomy:min-h-touch"
+        disabled={saving}
+        data-testid="trip-stop-cancel"
+        onclick={() => (open = false)}
+      >
+        {m.shared_cancel()}
+      </Button>
     {/if}
     <Button
       type="submit"
       form={`${uid}-form`}
-      class="roomy:min-h-touch"
+      class="min-w-20 roomy:min-h-touch"
       disabled={saving}
       data-testid="trip-stop-save"
     >
@@ -278,39 +292,65 @@
   .form {
     display: grid;
     gap: 0.875rem;
+    min-width: 0;
   }
   .field {
     display: grid;
     gap: 0.25rem;
+    min-width: 0;
     font-size: var(--text-sm);
   }
   .field > span,
   .field > label {
     color: var(--muted-foreground);
   }
+  /* Two fields of a row share it, however wide the value of either (iOS's times). */
   .pair {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 0.75rem;
+    min-width: 0;
   }
-  .select {
-    min-height: 2.25rem;
-    padding: 0 0.5rem;
-    border: 1px solid var(--input-border);
-    border-radius: var(--radius-md);
-    background: var(--background);
+  /* The more fields are a section that opens: a marker that turns, a line above. */
+  .more {
+    min-width: 0;
+    padding-top: 0.25rem;
+    border-top: 1px solid var(--border);
   }
   .more > summary {
-    min-height: 2.75rem;
     display: flex;
+    gap: 0.375rem;
     align-items: center;
+    min-height: 2.75rem;
+    margin-inline: -0.5rem;
+    padding-inline: 0.5rem;
+    border-radius: var(--radius-md);
     cursor: pointer;
+    list-style: none;
     font-size: var(--text-sm);
+    font-weight: 500;
+    color: var(--foreground);
+  }
+  .more > summary::-webkit-details-marker {
+    display: none;
+  }
+  @media (hover: hover) {
+    .more > summary:hover {
+      background: var(--muted);
+    }
+  }
+  .more > summary :global(.more-chevron) {
     color: var(--muted-foreground);
+    transition: transform 150ms;
+  }
+  .more[open] > summary :global(.more-chevron) {
+    transform: rotate(90deg);
   }
   .more-fields {
     display: grid;
     gap: 0.75rem;
+    min-width: 0;
+    padding-top: 0.25rem;
   }
   .failed {
     color: var(--destructive);
