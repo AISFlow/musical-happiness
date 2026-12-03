@@ -75,7 +75,7 @@ impl App {
         let user = self.find_account(email).await?;
         // Asked whatever was found: the work of a login must not tell whether there is
         // an account or a registration at the address.
-        let signup = self.find_signup_at(email).await?;
+        let signup = self.find_signup(SignupLookup::Email(email)).await?;
 
         // Nothing this long was ever set as a password; it is not worth a hash.
         if password.len() > MAXIMUM_PASSWORD_BYTES {
@@ -204,41 +204,18 @@ impl App {
         self.find_user_for_login(Lookup::Email(email)).await
     }
 
-    /// The registration at the email address a login gives whose address is not
-    /// confirmed yet, in any letter case. Asked whatever the address is, as
-    /// [`App::find_account`] asks of the accounts: no registration has an empty one.
-    pub(super) async fn find_signup_at(
-        &self,
-        email: &str,
-    ) -> Result<Option<fvoci_store::Signup>, AppError> {
-        self.store()
-            .live_signup(SignupLookup::Email(email), now_millis())
-            .await
-            .map_err(|error| AppError::from(error).context("looking up a registration"))
-    }
-
-    /// The registration whose address is not confirmed yet that `username` or else
-    /// `email` names; both are asked whenever they are given, so that the work does not
-    /// tell which found one.
+    /// The registration whose address is not confirmed yet that `lookup` names (by its
+    /// handle or its address, in any letter case), if it has not ended. A login asks it
+    /// whatever its address is, as [`App::find_account`] asks of the accounts: no
+    /// registration has an empty one.
     pub(super) async fn find_signup(
         &self,
-        username: &str,
-        email: &str,
+        lookup: SignupLookup<'_>,
     ) -> Result<Option<fvoci_store::Signup>, AppError> {
-        let now = now_millis();
-        let mut found = None;
-        for lookup in [SignupLookup::Username(username), SignupLookup::Email(email)] {
-            if matches!(lookup, SignupLookup::Username("") | SignupLookup::Email("")) {
-                continue;
-            }
-            let signup = self
-                .store()
-                .live_signup(lookup, now)
-                .await
-                .map_err(|error| AppError::from(error).context("looking up a registration"))?;
-            found = found.or(signup);
-        }
-        Ok(found)
+        self.store()
+            .live_signup(lookup, now_millis())
+            .await
+            .map_err(|error| AppError::from(error).context("looking up a registration"))
     }
 
     /// Looks a user up for a login; a user who is not there is `None`. An account that
@@ -509,7 +486,7 @@ impl App {
                 .find_user_for_login(Lookup::Username(chosen))
                 .await?
                 .is_some()
-                || held_by_another(self.find_signup(chosen, "").await?))
+                || held_by_another(self.find_signup(SignupLookup::Username(chosen)).await?))
         {
             return Err(username_taken());
         }
@@ -524,7 +501,10 @@ impl App {
             .find_user_for_login(Lookup::Email(account.email()))
             .await?
             .is_some();
-        let registered = held_by_another(self.find_signup("", account.email()).await?);
+        let registered = held_by_another(
+            self.find_signup(SignupLookup::Email(account.email()))
+                .await?,
+        );
         if had || registered || kept {
             return Err(email_taken());
         }

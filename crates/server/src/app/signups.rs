@@ -13,7 +13,7 @@ use std::time::Instant;
 use fvoci_model::{ContainerKind, Registration, Session, User, new_id};
 use fvoci_store::{
     Accepted, Confirmed, InvitedConfirmation, NewOperatorAudit, Proof, SIGNUP_LIFETIME_MILLIS,
-    Signup, SignupStart, Started, StoreError,
+    Signup, SignupLookup, SignupStart, Started, StoreError,
 };
 
 use super::auth::{PasswordHolder, account_error, incorrect_login};
@@ -144,7 +144,7 @@ impl App {
         let app = self.clone();
         let requested = Language::written_in(language);
         Ok(async move {
-            match app.find_signup_at(&email).await {
+            match app.find_signup(SignupLookup::Email(&email)).await {
                 Ok(Some(signup)) => app.mail_signup_link(&signup, requested).await,
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "a confirmation link was not resent"),

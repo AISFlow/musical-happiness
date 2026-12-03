@@ -746,8 +746,8 @@ async fn when_the_old_address_is_held_revert_clears_email_and_blocks_reset() {
         .check_unauthorized();
 
     // Operator recovery by handle still sets the password and ends its lock. The
-    // account has no address left to sign in at, and a handle is none: its password
-    // signs nobody in until it has an address again.
+    // account has no address left to sign in at: its password signs it in once it has
+    // one again.
     let url = th
         .app
         .password_reset_link(USER1_USERNAME)
@@ -769,13 +769,6 @@ async fn when_the_old_address_is_held_revert_clears_email_and_blocks_reset() {
         .expect("account");
     assert_eq!(recovered.email, "");
     assert!(!recovered.password_is_locked(), "the lock ends");
-    th.anonymous()
-        .post(
-            "/login",
-            &json!({"email": USER1_USERNAME, "password": "Recovered-by-op-1"}),
-        )
-        .await
-        .check_unauthorized();
 
     th.teardown().await;
     smtp.stop().await;

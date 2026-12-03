@@ -203,8 +203,21 @@ async fn login_cases() {
         );
     }
 
-    // There is one way to sign in. A `type` member is no member of a login: whatever it
-    // says, the right credentials sign in and the wrong ones do not.
+    th.teardown().await;
+}
+
+/// There is one way to sign in, and its body is a JSON object of the address and the
+/// password: a `type` member changes nothing, and a list or what is no JSON is refused.
+#[tokio::test]
+async fn a_login_is_one_object_of_its_address_and_password() {
+    let th = Setup::native().start().await;
+    th.client
+        .post("/register", &register_request("test-password"))
+        .await
+        .check_created();
+
+    // A `type` member is no member of a login: whatever it says, the right credentials
+    // sign in and the wrong ones do not.
     for login_type in [
         json!("normal"),
         json!("saml"),

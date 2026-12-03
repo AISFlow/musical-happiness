@@ -85,6 +85,14 @@ pub(crate) async fn with_own_address(client: &Client, email: &str) {
         .check_no_content();
 }
 
+/// That a login at each of `addresses` with `password` is refused as nobody's is.
+async fn refused_at(ts: &TestServer, addresses: &[&str], password: &str) {
+    for address in addresses {
+        let (status, _) = login(ts, address, password).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{address:?}");
+    }
+}
+
 /// Signs in with the email address and the password, and answers what the server said.
 pub(crate) async fn login(ts: &TestServer, email: &str, password: &str) -> (StatusCode, Client) {
     let mut client = ts.anonymous();
@@ -117,12 +125,8 @@ async fn an_account_made_through_a_provider_sets_its_first_password_once() {
         json!(true),
         "an account that registered with one"
     );
-    let (refused, _) = login(&ts, "ada@example.com", FIRST_PASSWORD).await;
-    assert_eq!(
-        refused,
-        StatusCode::UNAUTHORIZED,
-        "no password signs in yet"
-    );
+    // No password signs in yet.
+    refused_at(&ts, &["ada@example.com"], FIRST_PASSWORD).await;
 
     // A password is checked as any new one is, and nobody sets one without a session.
     let short = client
@@ -183,20 +187,8 @@ async fn an_account_made_through_a_provider_sets_its_first_password_once() {
     // the identity's: none yet. Once its person gives it one, the password signs in
     // there, in any letter case of the address, and opens what the provider's session
     // opened.
-    let (refused, _) = login(&ts, "ada@example.com", FIRST_PASSWORD).await;
-    assert_eq!(refused, StatusCode::UNAUTHORIZED, "no address of its own");
-    let (refused, _) = login(&ts, "ada", FIRST_PASSWORD).await;
-    assert_eq!(
-        refused,
-        StatusCode::UNAUTHORIZED,
-        "a handle signs in nowhere"
-    );
-    let (refused, _) = login(&ts, "", FIRST_PASSWORD).await;
-    assert_eq!(
-        refused,
-        StatusCode::UNAUTHORIZED,
-        "nor does an empty address"
-    );
+    // Neither the provider's address, nor the handle, nor an empty address signs in.
+    refused_at(&ts, &["ada@example.com", "ada", ""], FIRST_PASSWORD).await;
     with_own_address(&client, "ada@example.com").await;
     let (status, by_password) = login(&ts, "ADA@Example.com", FIRST_PASSWORD).await;
     assert!(status.is_success(), "the password signs in: {status}");
