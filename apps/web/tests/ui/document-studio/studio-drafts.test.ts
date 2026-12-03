@@ -24,20 +24,39 @@ beforeEach(() => {
 
 describe('keeping drafts', () => {
   it('keeps a draft by version and reads the newest first', () => {
-    expect(keepDraft(PLACE, 2, { kind: 'text', text: 'two' }, 20)).toBe(true);
-    expect(keepDraft(PLACE, 3, { kind: 'blocks', count: 4, edits: [[1, 'x']] }, 30)).toBe(true);
+    expect(keepDraft(PLACE, 2, { kind: 'text', text: 'two' }, 'a', 20)).toBe(true);
+    const blocks = { kind: 'blocks', count: 4, edits: [[1, 'x']] } as const;
+    expect(keepDraft(PLACE, 3, blocks, 'a', 30)).toBe(true);
     expect(draftsOf(PLACE)).toEqual([
-      { base: 3, savedAt: 30, body: { kind: 'blocks', count: 4, edits: [[1, 'x']] } },
-      { base: 2, savedAt: 20, body: { kind: 'text', text: 'two' } },
+      { base: 3, savedAt: 30, writer: 'a', body: blocks },
+      { base: 2, savedAt: 20, writer: 'a', body: { kind: 'text', text: 'two' } },
     ]);
   });
 
-  it('keeps one draft per version: a later one takes its place', () => {
-    keepDraft(PLACE, 2, { kind: 'text', text: 'first' }, 1);
-    keepDraft(PLACE, 2, { kind: 'text', text: 'second' }, 2);
+  it('keeps one draft per version: a later one takes its place, whoever kept it', () => {
+    keepDraft(PLACE, 2, { kind: 'text', text: 'first' }, 'a', 1);
+    keepDraft(PLACE, 2, { kind: 'text', text: 'second' }, 'b', 2);
     expect(draftsOf(PLACE)).toEqual([
-      { base: 2, savedAt: 2, body: { kind: 'text', text: 'second' } },
+      { base: 2, savedAt: 2, writer: 'b', body: { kind: 'text', text: 'second' } },
     ]);
+  });
+
+  it('forgets a draft for the writer who kept it last, and for no other', () => {
+    keepDraft(PLACE, 2, { kind: 'text', text: 'theirs' }, 'b');
+    dropDraft(PLACE, 2, 'a');
+    expect(draftsOf(PLACE).map((draft) => draft.writer)).toEqual(['b']);
+    dropDraft(PLACE, 2, 'b');
+    expect(draftsOf(PLACE)).toEqual([]);
+    // One kept with no writer (before drafts said theirs) is read as nobody's.
+    localStorage.setItem(
+      `${STUDIO_KEYS}draft:u1:b1:f1:3`,
+      JSON.stringify({ base: 3, savedAt: 1, body: { kind: 'text', text: 'old' } }),
+    );
+    expect(draftsOf(PLACE).map((draft) => draft.writer)).toEqual(['']);
+    dropDraft(PLACE, 3, 'a');
+    expect(draftsOf(PLACE)).toHaveLength(1);
+    dropDraft(PLACE, 3);
+    expect(draftsOf(PLACE)).toEqual([]);
   });
 
   it("never reads another reader's or another file's draft", () => {

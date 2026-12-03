@@ -2,8 +2,9 @@
  * A document open in the studio, over the backend in memory: saved as a new
  * version; refused over a newer one without leaving a file behind, and not
  * sent again; the newest opened again; a draft offered back kept until it is
- * answered; a Hangul document where the server opens none; a document nested
- * too deep for a walk that recurses.
+ * answered; another tab's draft of the same file left where one saves or
+ * types back; a Hangul document where the server opens none; a document
+ * nested too deep for a walk that recurses.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -124,7 +125,7 @@ describe('a draft offered back', () => {
     if (!board) throw new Error('the seed has no board');
     const { fileId } = await made.backend.upload(board.id, new File(['# Offer\n'], 'offer.md'));
     const place = { userId: made.workspace.me?.id ?? '', containerId: board.id, fileId };
-    keepDraft(place, 1, { kind: 'text', text: '# Offer\n\nyesterday\n' }, 1);
+    keepDraft(place, 1, { kind: 'text', text: '# Offer\n\nyesterday\n' }, '', 1);
     const doc = new StudioDocument(made.workspace, { containerId: board.id, fileId }, true);
     await doc.open();
     expect(doc.offer?.body).toEqual({ kind: 'text', text: '# Offer\n\nyesterday\n' });
@@ -146,6 +147,70 @@ describe('a draft offered back', () => {
     again.flush();
     expect(kept()).toEqual([{ kind: 'text', text: '# Offer\n\ntoday\n' }]);
     again.close();
+  });
+});
+
+describe('the same file open in two tabs', () => {
+  /** A second tab's document of the file, over the same browser's storage. */
+  async function twoTabs() {
+    const one = await opened('notes.md', '# Notes\n');
+    const other = new StudioDocument(one.workspace, one.file, true);
+    await other.open();
+    const kept = () => draftsOf(one.place).map((draft) => [draft.base, draft.body]);
+    return { ...one, other, kept };
+  }
+
+  it("saved in one, leaves the other's draft, found in conflict there once opened again", async () => {
+    const { doc, other, kept } = await twoTabs();
+    doc.setText('# Notes\n\nmine\n');
+    doc.flush();
+    // The other tab keeps its draft last: the draft of version 1 is its own.
+    other.setText('# Notes\n\ntheirs\n');
+    other.flush();
+    await doc.save();
+    expect(doc.saving).toEqual({ name: 'saved', version: 2 });
+    expect(kept()).toEqual([[1, { kind: 'text', text: '# Notes\n\ntheirs\n' }]]);
+    // Its own save is refused over the newer version; opened again, its draft is there to copy.
+    await other.save();
+    expect(other.saving).toEqual({ name: 'stale', base: 1 });
+    await other.reload();
+    expect(other.base).toBe(2);
+    expect(other.conflict && other.draftText(other.conflict)).toBe('# Notes\n\ntheirs\n');
+  });
+
+  it('typed back to what was read in one, forgets its own draft alone', async () => {
+    const { doc, other, kept } = await twoTabs();
+    doc.setText('# Notes\n\nmine\n');
+    doc.flush();
+    other.setText('# Notes\n\ntheirs\n');
+    other.flush();
+    doc.setText('# Notes\n');
+    doc.flush();
+    expect(kept()).toEqual([[1, { kind: 'text', text: '# Notes\n\ntheirs\n' }]]);
+    other.setText('# Notes\n');
+    other.flush();
+    expect(kept()).toEqual([]);
+  });
+
+  it('saved over a draft offered back and not answered, leaves that draft to be copied out', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const board = made.workspace.containers.find((container) => container.kind === 'board');
+    if (!board) throw new Error('the seed has no board');
+    const { fileId } = await made.backend.upload(board.id, new File(['# Notes\n'], 'notes.md'));
+    const file = { containerId: board.id, fileId };
+    const place = { userId: made.workspace.me?.id ?? '', ...file };
+    // Kept by another tab, still open or closed: which, this one cannot tell.
+    keepDraft(place, 1, { kind: 'text', text: '# Notes\n\ntheirs\n' }, 'b', 1);
+    const doc = new StudioDocument(made.workspace, file, true);
+    await doc.open();
+    expect(doc.offer?.writer).toBe('b');
+    doc.setText('# Notes\n\nmine\n');
+    await doc.save();
+    expect(doc.saving).toEqual({ name: 'saved', version: 2 });
+    const again = new StudioDocument(made.workspace, file, true);
+    await again.open();
+    expect(again.conflict && again.draftText(again.conflict)).toBe('# Notes\n\ntheirs\n');
   });
 });
 

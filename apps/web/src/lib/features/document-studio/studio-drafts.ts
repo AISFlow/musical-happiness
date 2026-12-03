@@ -10,6 +10,12 @@
  * meanwhile) is not put over it, and said as a conflict, its text there to be
  * copied out. A draft goes once the file is saved, or thrown away.
  *
+ * The same file open in two tabs shares one draft of a version, the one kept
+ * last. Each draft says which open document kept it (`writer`): a save, or
+ * text typed back to what was read, forgets the draft only where that
+ * document kept it last, so that another tab's draft stays to be offered
+ * back (or copied out, once a newer version is saved).
+ *
  * Nothing of a diary or of the reader's own space is kept here (`keeps`):
  * what they hold stays on the server alone. A session that ends by itself
  * keeps the drafts, offered back once the reader signs in again; signing out
@@ -40,6 +46,8 @@ export interface StudioDraft {
   readonly base: number;
   /** When it was kept, in milliseconds since 1970. */
   readonly savedAt: number;
+  /** The open document that kept it (one per tab and file); empty where that is not known. */
+  readonly writer: string;
   readonly body: DraftBody;
 }
 
@@ -84,9 +92,14 @@ function readDraft(raw: string | null): StudioDraft | undefined {
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== 'object' || value === null) return undefined;
-    const { base, savedAt, body } = value as Record<string, unknown>;
+    const { base, savedAt, writer, body } = value as Record<string, unknown>;
     if (!Number.isInteger(base) || typeof savedAt !== 'number' || !isBody(body)) return undefined;
-    return { base: base as number, savedAt, body };
+    return {
+      base: base as number,
+      savedAt,
+      writer: typeof writer === 'string' ? writer : '',
+      body,
+    };
   } catch {
     return undefined;
   }
@@ -97,17 +110,19 @@ const sizeOf = (body: DraftBody): number =>
     ? body.text.length
     : body.edits.reduce((sum, [, text]) => sum + text.length, 0);
 
-/** Keeps a draft written from `base`; whether it was kept (storage full or refused: not). */
+/** Keeps `writer`'s draft written from `base`; whether it was kept (storage full, refused: not). */
 export function keepDraft(
   place: DraftPlace,
   base: number,
   body: DraftBody,
+  writer = '',
   now = Date.now(),
 ): boolean {
   const kept = storage();
   if (!kept || sizeOf(body) > DRAFT_TEXT_LIMIT) return false;
   try {
-    kept.setItem(`${fileKey(place)}${base}`, JSON.stringify({ base, savedAt: now, body }));
+    const draft: StudioDraft = { base, savedAt: now, writer, body };
+    kept.setItem(`${fileKey(place)}${base}`, JSON.stringify(draft));
     return true;
   } catch {
     return false;
@@ -132,10 +147,16 @@ export function draftsOf(place: DraftPlace): StudioDraft[] {
   return drafts.sort((a, b) => b.base - a.base);
 }
 
-/** Forgets the draft of a file written from `base`. */
-export function dropDraft(place: DraftPlace, base: number): void {
+/**
+ * Forgets the draft of a file written from `base`: given `writer`, only where
+ * that writer kept it last (another tab's stays).
+ */
+export function dropDraft(place: DraftPlace, base: number, writer?: string): void {
   try {
-    storage()?.removeItem(`${fileKey(place)}${base}`);
+    const kept = storage();
+    const key = `${fileKey(place)}${base}`;
+    if (writer !== undefined && readDraft(kept?.getItem(key) ?? null)?.writer !== writer) return;
+    kept?.removeItem(key);
   } catch {
     // Nothing to forget without storage.
   }

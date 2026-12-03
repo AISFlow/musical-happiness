@@ -26,6 +26,7 @@ import {
   type FileVersion,
   type VersionsSource,
 } from '$lib/file-viewer/versions.svelte.ts';
+import { createId } from '$lib/logic/wire.ts';
 import { isBackendError, type Workspace } from '$lib/state/index.ts';
 
 import {
@@ -39,7 +40,7 @@ import {
   type StudioDraft,
 } from './studio-drafts.ts';
 import { openPackage, savePackage, type StudioPackage } from './studio-package.ts';
-import { studioVersions, type StudioFile } from './studio-source.ts';
+import { studioVersions, writesOnJoin, type StudioFile } from './studio-source.ts';
 
 /** The largest text file edited here, in bytes. */
 export const TEXT_LIMIT_BYTES = 5 * 1024 * 1024;
@@ -107,9 +108,13 @@ export class StudioDocument {
   readonly list: VersionsList | undefined;
   readonly #workspace: Workspace;
   readonly #place: DraftPlace | undefined;
+  /** This open document, as its drafts name it: what it saves forgets its own draft alone. */
+  readonly #writer = createId('none');
   readonly #keeper = new DraftKeeper(() => {
     this.#keep();
   });
+  /** The reader's next write joins the container first (`writesOnJoin`). */
+  #joins = false;
   #closed = false;
   /** Counts what was asked to be shown, an older version or the edited one, so a late read is let go. */
   #showing = 0;
@@ -119,7 +124,13 @@ export class StudioDocument {
   constructor(workspace: Workspace, file: StudioFile, keepsDrafts: boolean) {
     this.#workspace = workspace;
     this.file = file;
-    this.source = studioVersions(workspace, file, () => this.canWrite);
+    this.source = studioVersions(workspace, file, {
+      canWrite: () => this.canWrite,
+      joins: () => this.#joins,
+      joined: (canEdit) => {
+        [this.#joins, this.canWrite] = [false, canEdit];
+      },
+    });
     this.list = this.source ? new VersionsList(this.source) : undefined;
     const userId = workspace.me?.id;
     this.#place = keepsDrafts && userId ? { userId, ...file } : undefined;
@@ -180,10 +191,10 @@ export class StudioDocument {
     const place = this.#place;
     if (!place || this.status.name !== 'ready' || this.offer) return;
     if (!this.dirty) {
-      dropDraft(place, this.base);
+      dropDraft(place, this.base, this.#writer);
       return;
     }
-    this.unkept = !keepDraft(place, this.base, this.#body());
+    this.unkept = !keepDraft(place, this.base, this.#body(), this.#writer);
   }
 
   /** Reads the file as its newest version, and what drafts there are of it; never throws. */
@@ -209,7 +220,8 @@ export class StudioDocument {
         backend.myPermissions(containerId),
         backend.fileDetails(containerId, fileId),
       ]);
-      this.canWrite = permissions.canEdit;
+      this.#joins = !permissions.canEdit && (await writesOnJoin(this.#workspace, containerId));
+      this.canWrite = permissions.canEdit || this.#joins;
       this.name = details.name;
     } catch (error) {
       this.status = {
@@ -402,8 +414,9 @@ export class StudioDocument {
 
   /**
    * The save went through: what was saved is what is read now, and what was
-   * typed meanwhile stays. The draft of the version saved over goes; one
-   * written from an older version (a conflict) stays until it is thrown away.
+   * typed meanwhile stays. The draft of the version saved over goes where this
+   * document kept it last (another tab's stays); one written from an older
+   * version (a conflict) stays until it is thrown away.
    */
   async #saved(
     version: FileVersion,
@@ -412,7 +425,7 @@ export class StudioDocument {
     text: string,
     edits: ReadonlyMap<number, string>,
   ): Promise<void> {
-    if (this.#place) dropDraft(this.#place, base);
+    if (this.#place) dropDraft(this.#place, base, this.#writer);
     const document =
       this.kind === 'text' ? undefined : await openPackage(bytes).catch(() => undefined);
     if (this.kind !== 'text' && !document) {
