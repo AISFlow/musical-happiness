@@ -117,7 +117,7 @@ describe('a registration that waits for its address', () => {
     expect(onJoined).not.toHaveBeenCalled();
 
     // The address was mistyped: back to the form, at the address, to accept again.
-    expect(screen.getByTestId('check-mail')).toHaveTextContent('you keep your user name');
+    expect(screen.getByTestId('check-mail')).toHaveTextContent('you keep your username');
     await fireEvent.click(screen.getByRole('button', { name: 'Sign up again' }));
     await waitFor(() => {
       expect(screen.getByLabelText(/email/i)).toHaveFocus();

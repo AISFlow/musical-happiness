@@ -8,6 +8,7 @@
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { Container } from '$lib/logic/wire.ts';
+  import { forTrashDays } from '$lib/logic/trash-days.ts';
   import type { Category, PeopleAccess, Trash, Workspace } from '$lib/state/index.ts';
 
   import {
@@ -113,12 +114,23 @@
     ? m['SidebarCategories.CategoryMenu.DeleteModal.Body']({ categoryName: asked.category.name })
     : asked?.kind === 'container'
       ? askedKind === 'wiki'
-        ? m.shell_delete_wiki_info({ title: titleOf(asked.container), days })
+        ? forTrashDays(days, m.shell_delete_wiki_info_one, m.shell_delete_wiki_info, {
+            title: titleOf(asked.container),
+          })
         : askedKind === 'diary'
-          ? m.shell_delete_diary_info({ title: titleOf(asked.container), days })
+          ? forTrashDays(days, m.shell_delete_diary_info_one, m.shell_delete_diary_info, {
+              title: titleOf(asked.container),
+            })
           : askedKind === 'course'
-            ? m.shell_delete_course_info({ title: titleOf(asked.container), days })
-            : m['DeleteBoardDialog.confirm-info']({ boardTitle: titleOf(asked.container), days })
+            ? forTrashDays(days, m.shell_delete_course_info_one, m.shell_delete_course_info, {
+                title: titleOf(asked.container),
+              })
+            : forTrashDays(
+                days,
+                m['DeleteBoardDialog.confirm-info_one'],
+                m['DeleteBoardDialog.confirm-info'],
+                { boardTitle: titleOf(asked.container) },
+              )
       : undefined}
   confirmLabel={asked?.kind === 'category'
     ? m.shared_delete()

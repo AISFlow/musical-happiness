@@ -50,6 +50,7 @@
     type MonthDay,
   } from '$lib/logic/diary-days.ts';
   import { displayDay, displayYear } from '$lib/logic/format.ts';
+  import { forTrashDays } from '$lib/logic/trash-days.ts';
   import {
     DiaryStore,
     entryTrash,
@@ -446,7 +447,12 @@
   <ConfirmDialog
     bind:open={deleting}
     title={m.shell_delete_diary_title()}
-    description={m.shell_delete_diary_info({ title, days: workspace.trashRetentionDays })}
+    description={forTrashDays(
+      workspace.trashRetentionDays,
+      m.shell_delete_diary_info_one,
+      m.shell_delete_diary_info,
+      { title },
+    )}
     confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
     destructive
     onConfirm={() => void deleteDiary(store)}

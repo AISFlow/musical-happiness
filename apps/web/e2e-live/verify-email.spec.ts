@@ -93,7 +93,7 @@ test('a registration waits for its mailed link, which signs in on the first boar
   // A wrong password is told nothing of the registration.
   await page.getByLabel('Password', { exact: true }).fill('not the password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('The name or the password is wrong');
+  await expect(page.getByRole('alert')).toContainText('The username or the password is wrong');
 
   const [first, second] = await links(baseURL, who.email);
   if (!first || !second) throw new Error('two links were mailed');

@@ -45,14 +45,14 @@ describe('the settings', () => {
     expect(screen.queryByTestId('account-deletion-organizations')).toBeNull();
 
     // Another name is told at its field, and nothing is asked.
-    const name = screen.getByLabelText('Type your user name, hana, to confirm');
+    const name = screen.getByLabelText('Type your username, hana, to confirm');
     await fireEvent.input(name, { target: { value: 'hans' } });
     await fireEvent.input(screen.getByLabelText('Current password'), {
       target: { value: 'the password' },
     });
     const submit = screen.getByRole('button', { name: 'Delete my account' });
     await fireEvent.click(submit);
-    expect(screen.getByRole('alert')).toHaveTextContent("That is not this account's user name.");
+    expect(screen.getByRole('alert')).toHaveTextContent("That is not this account's username.");
     expect(name).toHaveAttribute('aria-invalid', 'true');
     expect(onDelete).not.toHaveBeenCalled();
 
@@ -123,7 +123,7 @@ describe('the settings', () => {
 
   it('ask an account without a password for no password', async () => {
     const onDelete = await opened({ ...open, proof: 'sign_in' });
-    await fireEvent.input(await screen.findByLabelText('Type your user name, hana, to confirm'), {
+    await fireEvent.input(await screen.findByLabelText('Type your username, hana, to confirm'), {
       target: { value: 'hana' },
     });
     expect(screen.queryByLabelText('Current password')).toBeNull();
@@ -142,7 +142,7 @@ describe('the settings', () => {
       open,
       vi.fn(() => Promise.reject(wrong)),
     );
-    await fireEvent.input(await screen.findByLabelText('Type your user name, hana, to confirm'), {
+    await fireEvent.input(await screen.findByLabelText('Type your username, hana, to confirm'), {
       target: { value: 'hana' },
     });
     const password = screen.getByLabelText('Current password');
@@ -160,7 +160,7 @@ describe('the settings', () => {
       open,
       vi.fn(() => Promise.reject(new BackendError(429, { detail: 'no' }))),
     );
-    await fireEvent.input(await screen.findByLabelText('Type your user name, hana, to confirm'), {
+    await fireEvent.input(await screen.findByLabelText('Type your username, hana, to confirm'), {
       target: { value: 'hana' },
     });
     await fireEvent.input(screen.getByLabelText('Current password'), { target: { value: 'it' } });
@@ -184,7 +184,7 @@ describe('the settings', () => {
     );
     render(AccountDeletion, { props: { username: 'hana', read, onDelete } });
     await fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
-    await fireEvent.input(await screen.findByLabelText('Type your user name, hana, to confirm'), {
+    await fireEvent.input(await screen.findByLabelText('Type your username, hana, to confirm'), {
       target: { value: 'hana' },
     });
     await fireEvent.input(screen.getByLabelText('Current password'), { target: { value: 'it' } });
@@ -208,7 +208,7 @@ describe('the settings', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Delete account' }));
     answer(open);
-    await fireEvent.input(await screen.findByLabelText('Type your user name, hana, to confirm'), {
+    await fireEvent.input(await screen.findByLabelText('Type your username, hana, to confirm'), {
       target: { value: 'hana' },
     });
     await fireEvent.input(screen.getByLabelText('Current password'), { target: { value: 'it' } });
@@ -226,7 +226,7 @@ describe('a refused request', () => {
       deletionProblemOf(
         refusal(400, { errors: [refusedMember('username', 'another', 'invalid')] }),
       ),
-    ).toEqual({ text: "That is not this account's user name.", field: 'username' });
+    ).toEqual({ text: "That is not this account's username.", field: 'username' });
     expect(deletionProblemOf(refusal(403, { reason: 'sign_in_again' })).text).toBe(
       'Sign in through single sign-on again, then ask within five minutes.',
     );

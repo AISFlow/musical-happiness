@@ -145,7 +145,7 @@ test('somebody with an account signs in on the page of an invitation, and joins 
   await form.getByLabel(/username or email/i).fill(who.username);
   await form.getByLabel(/^password$/i).fill('not the password');
   await form.getByRole('button', { name: /^sign in and join$/i }).click();
-  await expect(form.getByRole('alert')).toHaveText('The name or the password is wrong.');
+  await expect(form.getByRole('alert')).toHaveText('The username or the password is wrong.');
   await form.getByLabel(/^password$/i).fill(who.password);
   await form.getByRole('button', { name: /^sign in and join$/i }).click();
   await expect(page.getByTestId('app-shell')).toBeVisible();
@@ -216,7 +216,7 @@ test('a wrong password is told, and nothing else happens', async ({ page, baseUR
   await form.getByLabel(/username or email/i).fill(who.username);
   await form.getByLabel(/^password$/i).fill('not the password');
   await form.getByRole('button', { name: /^sign in$/i }).click();
-  await expect(form.getByRole('alert')).toHaveText('The name or the password is wrong.');
+  await expect(form.getByRole('alert')).toHaveText('The username or the password is wrong.');
   await expect(page.getByTestId('app-shell')).toHaveCount(0);
 });
 
