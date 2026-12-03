@@ -7,6 +7,7 @@
  */
 import { labelOf, type Codebook } from '../data/codebook.ts';
 import { columnNamed, isMissingText, type Dataset } from '../data/dataset.ts';
+import type { Work } from '../stats/absorb.ts';
 import { ols, type Coefficient, type OlsResult, type Vce } from '../stats/ols.ts';
 import { starsOf } from '../stats/stars.ts';
 
@@ -24,6 +25,8 @@ export interface ModelSpec {
 export interface FitOptions {
   vce: Vce;
   intercept: boolean;
+  /** What absorbing fixed effects may take, shared by the models fitted with it (absorb.ts). */
+  work?: Work | undefined;
 }
 
 /** How the table prints them. */
@@ -66,6 +69,7 @@ export function fitModel(dataset: Dataset, model: ModelSpec, options: FitOptions
     })),
     intercept: options.intercept,
     vce: options.vce,
+    work: options.work,
   });
 }
 

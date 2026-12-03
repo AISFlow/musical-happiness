@@ -41,11 +41,21 @@ const familyOf = (person: Person): string =>
 /** Whether a person's name is written in Hangul. */
 export const isHangulName = (person: Person): boolean => hasHangul(person.family);
 
+/**
+ * The year a reference is told apart by: none where it has none, whether the
+ * year is left out or written "n.d." (as the exports of reference managers do,
+ * in any case), so that the two are one kind of work.
+ */
+function yearOf(reference: Reference): string {
+  const year = reference.year.trim();
+  return year.toLowerCase() === UNDATED ? '' : year;
+}
+
 /** What a reference is sorted by: its first author, family name first (or its title), year, title. */
 function sortKey(reference: Reference): string {
   const first = creatorsOf(reference)[0];
   const name = first ? `${first.family} ${first.given}` : reference.title;
-  return [name, reference.year, reference.title].join('\u0000');
+  return [name, yearOf(reference), reference.title].join('\u0000');
 }
 
 /** Korean sources first in Korean order, then the others alphabetically. */
@@ -74,16 +84,17 @@ export function yearLetters(index: number): string {
 export function yearLabels(references: readonly Reference[]): Map<string, string> {
   const groups = new Map<string, Reference[]>();
   for (const reference of sortReferences(references)) {
-    const signature = `${creatorsOf(reference).map(fullName).join('|')}\u0000${reference.year}`;
+    const signature = `${creatorsOf(reference).map(fullName).join('|')}\u0000${yearOf(reference)}`;
     groups.set(signature, [...(groups.get(signature) ?? []), reference]);
   }
   const labels = new Map<string, string>();
   for (const group of groups.values()) {
     group.forEach((reference, index) => {
-      const when = reference.year || UNDATED;
+      const year = yearOf(reference);
+      const when = year || UNDATED;
       const letters = group.length > 1 ? yearLetters(index) : '';
       // 2025a, but n.d.-a: a hyphen keeps the letter from running into the abbreviation's stop.
-      const joined = reference.year ? `${when}${letters}` : `${when}-${letters}`;
+      const joined = year ? `${when}${letters}` : `${when}-${letters}`;
       labels.set(reference.key, letters ? joined : when);
     });
   }

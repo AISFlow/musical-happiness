@@ -88,6 +88,59 @@ describe('works with no year', () => {
   });
 });
 
+describe('a work whose year is given as n.d.', () => {
+  const entry = (key: string, title: string, year?: string): string =>
+    `@book{${key}, author = {Kim, Chulsoo}, title = {${title}}, ${
+      year === undefined ? '' : `year = {${year}}, `
+    }publisher = {Press}}`;
+
+  it('is lettered with the hyphen, as one with no year is', () => {
+    const labels = yearLabels(
+      parseBibtex([entry('a', 'Alpha', 'n.d.'), entry('b', 'Beta', 'n.d.')].join('\n')),
+    );
+    expect([labels.get('a'), labels.get('b')]).toEqual(['n.d.-a', 'n.d.-b']);
+  });
+
+  it('is one of the works of the author that have none, whichever of them says n.d. and whichever is first', () => {
+    for (const [first, second] of [
+      ['n.d.', undefined],
+      [undefined, 'n.d.'],
+    ] as const) {
+      const references = parseBibtex(
+        [entry('a', 'Alpha', first), entry('b', 'Beta', second)].join('\n'),
+      );
+      const labels = yearLabels(references);
+      expect([labels.get('a'), labels.get('b')]).toEqual(['n.d.-a', 'n.d.-b']);
+      expect(inlineCitation(references, 'apa', labels)).toBe('(Kim, n.d.-a; Kim, n.d.-b)');
+      for (const style of ['apa', 'kci'] as const) {
+        const entries = bibliography(references, style).map(plainText);
+        expect(entries[0]).toContain('n.d.-a');
+        expect(entries[1]).toContain('n.d.-b');
+      }
+    }
+  });
+
+  it('is taken in any case and with any space about it', () => {
+    const labels = yearLabels(
+      parseBibtex(
+        [entry('a', 'Alpha', 'N.D.'), entry('b', 'Beta', ' n.d. '), entry('c', 'Gamma')].join('\n'),
+      ),
+    );
+    expect([labels.get('a'), labels.get('b'), labels.get('c')]).toEqual([
+      'n.d.-a',
+      'n.d.-b',
+      'n.d.-c',
+    ]);
+  });
+
+  it('stays n.d. where it is the only one, and apart from a dated work', () => {
+    const labels = yearLabels(
+      parseBibtex([entry('a', 'Alpha', 'n.d.'), entry('b', 'Beta', '2020')].join('\n')),
+    );
+    expect([labels.get('a'), labels.get('b')]).toEqual(['n.d.', '2020']);
+  });
+});
+
 describe('initials written close together', () => {
   it('stay as many initials as were written', () => {
     expect(initials('J.P.')).toBe('J. P.');
@@ -97,12 +150,25 @@ describe('initials written close together', () => {
     expect(initials('J.P.-L.')).toBe('J. P.-L.');
   });
 
+  it('stay as many without the last stop, as exports often write them', () => {
+    expect(initials('J.P')).toBe('J. P.');
+    expect(initials('J.P.M')).toBe('J. P. M.');
+    expect(initials('j.p')).toBe('J. P.');
+    expect(initials('J.P Mary')).toBe('J. P. M.');
+    expect(initials('J.P-L')).toBe('J. P.-L.');
+    expect(initials('É.J')).toBe('É. J.');
+    expect(initials('А.Б')).toBe('А. Б.');
+  });
+
   it('leave the forms that were right as they are', () => {
     expect(initials('J. P.')).toBe('J. P.');
     expect(initials('J.-P.')).toBe('J.-P.');
     expect(initials('J.')).toBe('J.');
     expect(initials('Chul-Soo Young')).toBe('C.-S. Y.');
     expect(initials('Jean')).toBe('J.');
+    // A name with a stop in it is no run of initials.
+    expect(initials('Ph.D')).toBe('P.');
+    expect(initials('St.Paul')).toBe('S.');
   });
 
   it('are printed so in the reference list', () => {
@@ -110,6 +176,10 @@ describe('initials written close together', () => {
     if (!book) throw new Error('no reference');
     expect(parsePerson('Smith, J.P.').given).toBe('J.P.');
     expect(plainText(bibliography([book], 'apa')[0] ?? [])).toMatch(/^Smith, J\. P\. \(2020\)/);
+    const [bare] = parseBibtex('@book{s, author = {Smith, J.P}, title = {T}, year = {2020}}');
+    expect(plainText(bibliography(bare ? [bare] : [], 'apa')[0] ?? [])).toMatch(
+      /^Smith, J\. P\. \(2020\)/,
+    );
   });
 });
 

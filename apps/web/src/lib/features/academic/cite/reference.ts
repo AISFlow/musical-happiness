@@ -181,8 +181,8 @@ export function fullName(person: Person): string {
   return `${person.given} ${person.family}${suffixOf(person)}`;
 }
 
-/** Initials written close together ("J.P."): each its own, as "J. P.". */
-const COMPACT = /^(?:\p{L}\.){2,}$/u;
+/** Initials written close together ("J.P.", and "J.P" where the last stop is left off): each its own, as "J. P.". */
+const COMPACT = /^(?:\p{L}\.)+\p{L}\.?$/u;
 
 /** The initial of one part of a given name: "Chul" → "C.", "J." as it is, "J.P." → "J. P.". */
 function initialOf(part: string): string {

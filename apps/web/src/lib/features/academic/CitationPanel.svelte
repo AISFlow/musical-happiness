@@ -64,14 +64,16 @@
     }
   }
 
-  /** Adds the references pasted; once they are in, the files chosen before them have no say. */
+  /**
+   * Adds the references pasted, which are what the files chosen before them no longer have a say
+   * over, whether or not the paste held any: a file still being read would otherwise add its
+   * references over them (or a refusal of it come after), and a refusal of an earlier one would
+   * stand over what the paste says. The text is kept where none was found, to be mended.
+   */
   function addPasted(): void {
-    if (studio.loadReferences(pasted) === 0) return;
-    pasted = '';
-    // A file still being read would otherwise add its references over these (or a refusal of it
-    // come after them), and a refusal of an earlier one would stand over references that did load.
     reading += 1;
     fileProblem = '';
+    if (studio.loadReferences(pasted) > 0) pasted = '';
   }
 
   const SAID: Record<Inserted, () => string> = {

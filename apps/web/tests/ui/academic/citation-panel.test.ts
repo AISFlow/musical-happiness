@@ -1,8 +1,10 @@
 /**
  * The citation tab's two ways to add references, one over the other: a paste
- * that works clears the refusal an earlier file left, and stands over a file
- * still being read, whose late answer neither replaces the pasted references
- * nor brings an old refusal back.
+ * clears the refusal an earlier file left, and stands over a file still being
+ * read, whose late answer neither replaces the pasted references nor brings an
+ * old refusal back. So does a paste with no entry in it: what it says is that
+ * none was found, and the file chosen before it is not read into the list
+ * after it.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -100,5 +102,40 @@ describe('references pasted after a file', () => {
         'pasted',
       ]);
     });
+  });
+});
+
+describe('a paste with no entry in it, after a file', () => {
+  const NOTHING = 'this is not an entry';
+
+  it('says none was found, in place of the refusal the file left', async () => {
+    const studio = panel();
+    await chooseFile(() => Promise.resolve(''), 3 * 1024 * 1024);
+    expect(await screen.findByRole('alert')).toHaveTextContent('at most 2 MB');
+
+    await paste(NOTHING);
+
+    expect(studio.citeProblem).toBe(true);
+    expect(screen.getByRole('alert')).toHaveTextContent('No entries were found.');
+  });
+
+  it('stands over a file still being read: its late text is not added', async () => {
+    const studio = panel();
+    const slow = deferred<string>();
+    await chooseFile(() => slow.promise);
+
+    await paste(NOTHING);
+    slow.resolve(ENTRY('slow', 'Slow'));
+    await tick();
+    await Promise.resolve();
+    await tick();
+
+    expect(studio.references).toEqual([]);
+  });
+
+  it('keeps what was typed, to be mended', async () => {
+    panel();
+    await paste(NOTHING);
+    expect(screen.getByTestId<HTMLTextAreaElement>('academic-cite-paste').value).toBe(NOTHING);
   });
 });

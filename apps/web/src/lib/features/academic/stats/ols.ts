@@ -14,7 +14,7 @@
  * omitted (linalg.ts). The constant is told from the regressors by a flag,
  * never by its name: a column of the data may be called `_cons` too.
  */
-import { absorb, absorbedDegrees, levelsOf, type Levels } from './absorb.ts';
+import { absorb, absorbedDegrees, levelsOf, type Levels, type Work } from './absorb.ts';
 import { twoTailedT, upperF } from './distributions.ts';
 import {
   dot,
@@ -48,6 +48,8 @@ export interface OlsSpec {
   vce: Vce;
   /** The most sweeps absorbing the fixed effects may take for one variable (absorb.ts). */
   maxSweeps?: number;
+  /** What absorbing two fixed effects or more may take, shared with the models that are given the same. */
+  work?: Work | undefined;
 }
 
 /** The name the constant is reported under; a regressor may have it too, so `intercept` tells them apart. */
@@ -140,20 +142,30 @@ function spreadOf(column: Column): number {
   return Math.sqrt(about);
 }
 
-/** The design of the model; undefined when its fixed effects did not converge. */
-function design(spec: OlsSpec, rows: readonly number[]): Design | undefined {
-  const pick = (values: readonly Cell[]): Column =>
-    Float64Array.from(rows, (row) => values[row] ?? 0);
-  const effects: Levels[] = (spec.fixedEffects ?? []).map((fe) =>
+/** The fixed effects of the rows used, and the degrees of freedom their dummies take (the constant too). */
+interface Effects {
+  levels: Levels[];
+  absorbed: number;
+}
+
+function effectsOf(spec: OlsSpec, rows: readonly number[]): Effects {
+  const levels = (spec.fixedEffects ?? []).map((fe) =>
     levelsOf(rows.map((row) => fe.values[row] ?? '')),
   );
+  return { levels, absorbed: absorbedDegrees(levels) };
+}
+
+/** The design of the model; undefined when its fixed effects did not converge. */
+function design(spec: OlsSpec, rows: readonly number[], effects: Effects): Design | undefined {
+  const pick = (values: readonly Cell[]): Column =>
+    Float64Array.from(rows, (row) => values[row] ?? 0);
   const raw = spec.regressors.map((x) => pick(x.values));
   const names = spec.regressors.map((x) => x.name);
-  if (effects.length > 0) {
+  if (effects.levels.length > 0) {
     const columns: Column[] = [];
     // The outcome last; the first that does not converge ends the model.
     for (const column of [...raw, pick(spec.y)]) {
-      const absorbed = absorb(column, effects, spec.maxSweeps);
+      const absorbed = absorb(column, effects.levels, spec.maxSweeps, spec.work);
       if (!absorbed.converged) return undefined;
       columns.push(absorbed.column);
     }
@@ -164,7 +176,7 @@ function design(spec: OlsSpec, rows: readonly number[]): Design | undefined {
       scales: raw.map(spreadOf),
       constant: false,
       y,
-      absorbed: absorbedDegrees(effects),
+      absorbed: effects.absorbed,
       hasConstant: true,
     };
   }
@@ -277,7 +289,11 @@ export function ols(spec: OlsSpec): OlsResult {
   if (spec.regressors.length === 0) return { ok: false, problem: 'no-regressors', n: 0 };
   const rows = usableRows(spec);
   const n = rows.length;
-  const built = design(spec, rows);
+  const effects = effectsOf(spec, rows);
+  // Their dummies alone may take every row: said before a variable is absorbed, which is what
+  // takes the time, and the answer is the same.
+  if (n - effects.absorbed <= 0) return { ok: false, problem: 'too-few-observations', n };
+  const built = design(spec, rows, effects);
   if (!built) return { ok: false, problem: 'not-converged', n };
   const factored = factor(built.columns, built.scales);
   const k = factored.kept.length + built.absorbed;

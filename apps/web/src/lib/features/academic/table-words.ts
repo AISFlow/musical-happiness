@@ -10,6 +10,7 @@
 import { m } from '$lib/i18n/paraglide/messages.js';
 
 import { codebookTable } from './data/codebook.ts';
+import { workOf } from './stats/absorb.ts';
 import type { OlsProblem, OlsResult } from './stats/ols.ts';
 import { MAX_CORRELATED, type StudioState } from './studio.svelte.ts';
 import type { AcademicTable } from './table/model.ts';
@@ -34,11 +35,26 @@ import {
 export const REGRESSION_WORK_LIMIT = 300_000_000;
 
 /**
+ * The most work, in cells times sweeps, that absorbing two fixed effects or
+ * more may take for all the models of a study together (absorb.ts). It is
+ * not in `regressionWork`: how many sweeps a panel takes is not known until
+ * it is absorbed (a firm-by-year panel converges in a few, a sparse chain of
+ * workers and firms in hundreds), so what is spent is counted as it is, and a
+ * study that spends the limit is refused as a whole. Some 25 million of them
+ * are a second, so the limit is about three, as `REGRESSION_WORK_LIMIT`'s is;
+ * a firm-by-year panel of 100,000 cells takes a million a variable.
+ */
+export const ABSORB_WORK_LIMIT = 75_000_000;
+
+/**
  * The work of fitting `models` on `rows` rows: for each, the rows times the
  * square of its width (its variables, its fixed effects and the constant),
  * since the QR of its columns, and the errors from it, take that. At most the
  * rows the dataset has: the rows a model leaves out for a missing value are
- * not known before it is fitted.
+ * not known before it is fitted. The fixed effects are counted as columns (they
+ * are not: they are absorbed, in a pass over the rows each, or for two or more
+ * in sweeps over the cells), which keeps this an upper bound; what absorbing
+ * two or more takes beyond it is limited by `ABSORB_WORK_LIMIT`.
  */
 export function regressionWork(rows: number, models: readonly ModelSpec[]): number {
   return models.reduce((total, model) => {
@@ -52,23 +68,33 @@ export type StudioNumbers =
   | { kind: 'descriptive'; described: Described[] }
   | { kind: 'correlation'; correlated: Correlated }
   | { kind: 'regression'; models: ModelSpec[]; fits: OlsResult[] }
-  /** Models past `REGRESSION_WORK_LIMIT`: nothing was fitted. */
+  /** Models past `REGRESSION_WORK_LIMIT`, or whose fixed effects took more than `ABSORB_WORK_LIMIT`: nothing is shown. */
   | { kind: 'too-large' };
 
-/** The numbers of the table the studio would build now; undefined while there is nothing to build it from. */
-export function studioNumbers(state: StudioState): StudioNumbers | undefined {
+/**
+ * The numbers of the table the studio would build now; undefined while there is
+ * nothing to build it from. `absorbLimit` is what the models' fixed effects may
+ * take together (a test gives a small one rather than wait for the real).
+ */
+export function studioNumbers(
+  state: StudioState,
+  absorbLimit: number = ABSORB_WORK_LIMIT,
+): StudioNumbers | undefined {
   const dataset = state.dataset;
   if (!dataset) return undefined;
   if (state.kind === 'regression') {
     const models = state.models.filter((model) => model.regressors.length > 0);
     if (models.length === 0) return undefined;
     if (regressionWork(dataset.rows, models) > REGRESSION_WORK_LIMIT) return { kind: 'too-large' };
-    const options = { vce: state.vce, intercept: state.intercept };
-    return {
-      kind: 'regression',
-      models,
-      fits: models.map((model) => fitModel(dataset, model, options)),
-    };
+    const work = workOf(absorbLimit);
+    const options = { vce: state.vce, intercept: state.intercept, work };
+    const fits: OlsResult[] = [];
+    for (const model of models) {
+      fits.push(fitModel(dataset, model, options));
+      // Given up for want of the work the models before it left: the study is too large, as a whole.
+      if (work.refused) return { kind: 'too-large' };
+    }
+    return { kind: 'regression', models, fits };
   }
   const variables =
     state.kind === 'correlation' ? state.variables.slice(0, MAX_CORRELATED) : state.variables;
