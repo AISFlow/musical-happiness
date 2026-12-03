@@ -48,7 +48,7 @@ async function askOnPage(page: Page, who: Person): Promise<void> {
   await expect(section.getByTestId('account-deletion-text')).toContainText(
     'Your account is deleted 30 days after you ask.',
   );
-  await section.getByLabel(/^Type your username/).fill(who.username);
+  await section.getByLabel(/^Type your handle/).fill(who.username);
   await section.getByLabel('Current password').fill(who.password);
   await section.getByRole('button', { name: 'Delete my account' }).click();
   await expect(page.getByTestId('sign-in-form')).toBeVisible();
@@ -105,7 +105,7 @@ test('an account is asked to be deleted, taken back, asked again and erased; wha
   await page.getByTestId('open-settings').click();
   const section = page.getByTestId('settings-dialog').getByTestId('account-deletion');
   await section.getByRole('button', { name: 'Delete account' }).click();
-  await section.getByLabel(/^Type your username/).fill(leaver.username);
+  await section.getByLabel(/^Type your handle/).fill(leaver.username);
   await section.getByLabel('Current password').fill('not the password');
   await section.getByRole('button', { name: 'Delete my account' }).click();
   await expect(section.getByRole('alert')).toHaveText('The current password is wrong.');
