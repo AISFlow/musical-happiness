@@ -158,4 +158,6 @@ export interface BodyEditorProps {
    * outside a table. Read when the editor is made.
    */
   academic?: ((editor: Editor) => void) | undefined;
+  /** Opens the filing comparison studio for this editor, as `academic` opens its studio. */
+  filing?: ((editor: Editor) => void) | undefined;
 }

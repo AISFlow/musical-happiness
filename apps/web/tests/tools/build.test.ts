@@ -11,6 +11,7 @@ import {
   checkChunkIsolation,
   chunkStem,
   findChunkCycles,
+  lazyFeatureLeaks,
   verifyChunkIsolation,
   type ChunkGraphNode,
 } from '../../tools/build/chunk-isolation.ts';
@@ -599,6 +600,57 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       );
       expect(verifyChunkIsolation(leaked)[0]).toContain('FileVersionDiffDialog.svelte');
     }
+  });
+
+  it('keeps the filing comparison studio out of the boot, pre-auth and shell closures, and all but its opener out of the pages', () => {
+    const feature = '/repo/apps/web/src/lib/features/filing-compare/';
+    const graph = (extra: Record<string, readonly string[]>): ChunkGraphNode[] =>
+      ['index', 'App', 'WorkspaceShellHost', 'BoardPage', 'WikiPage', 'FileViewer'].map(
+        (stem, at) => ({
+          fileName: `static/${stem}-000000000000000${String(at)}.js`,
+          imports: stem === 'BoardPage' ? ['static/shared-00000000000000aa.js'] : [],
+          moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`, ...(extra[stem] ?? [])],
+        }),
+      );
+    const opener = [`${feature}FilingCompareHost.svelte`, `${feature}opener.svelte.ts`];
+    expect(
+      lazyFeatureLeaks(graph({ BoardPage: opener, WikiPage: opener, FileViewer: opener })),
+    ).toEqual([]);
+
+    for (const stem of ['index', 'App', 'WorkspaceShellHost']) {
+      const leaks = lazyFeatureLeaks(graph({ [stem]: [`${feature}opener.svelte.ts`] }));
+      expect(leaks).toHaveLength(1);
+      expect(leaks[0]).toContain(`"${stem}" static closure leaks lazy feature module`);
+    }
+    for (const stem of ['BoardPage', 'WikiPage', 'FileViewer']) {
+      const studio = `${feature}FilingCompareStudio.svelte`;
+      expect(lazyFeatureLeaks(graph({ [stem]: [studio] }))[0]).toContain(
+        'FilingCompareStudio.svelte',
+      );
+      const parser = `${feature}parse/read.ts`;
+      expect(lazyFeatureLeaks(graph({ [stem]: [parser] }))[0]).toContain('parse/read.ts');
+      // The opener's name in another folder of the feature is no opener.
+      const nested = `${feature}report/opener.svelte.ts`;
+      expect(lazyFeatureLeaks(graph({ [stem]: [nested] }))).toHaveLength(1);
+    }
+
+    // Through a chunk the page imports, and through `verifyChunkIsolation`.
+    const shared: ChunkGraphNode = {
+      fileName: 'static/shared-00000000000000aa.js',
+      imports: [],
+      moduleIds: [`${feature}compare/compare.ts`],
+    };
+    const leaks = verifyChunkIsolation([...graph({}), shared]).filter((problem) =>
+      problem.includes('lazy feature'),
+    );
+    expect(leaks).toEqual([
+      `"BoardPage" static closure leaks lazy feature module "src/lib/features/filing-compare/compare/compare.ts" via "static/shared-00000000000000aa.js"`,
+    ]);
+    // Windows paths count too.
+    const windows = graph({
+      App: ['C:\\repo\\apps\\web\\src\\lib\\features\\filing-compare\\words.ts'],
+    });
+    expect(lazyFeatureLeaks(windows)).toHaveLength(1);
   });
 
   it('fails closeBundle via this.error when dist/index.html cannot be read instead of silently skipping preload verification', async () => {

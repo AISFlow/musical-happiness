@@ -28,8 +28,6 @@
   import type { Attachment } from 'svelte/attachments';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
-  import AcademicStudioHost from '$lib/features/academic/AcademicStudioHost.svelte';
-  import { AcademicStudioOpener } from '$lib/features/academic/opener.svelte.ts';
   import AiAssist from '$lib/features/ai/AiAssist.svelte';
   import BodyVersions from '$lib/features/card/BodyVersions.svelte';
   import {
@@ -72,6 +70,8 @@
   import { offersAssistant } from '$lib/state/assistant.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import { BodyStudios } from './body-studios.ts';
+  import BodyStudiosHost from './BodyStudiosHost.svelte';
   import ManagedContainer from './ManagedContainer.svelte';
   import NotFound from './NotFound.svelte';
   import { referencePlaces } from './reference-places.ts';
@@ -95,8 +95,8 @@
   /** The editor of the shown page's body, once its room's editor is made: not reactive on purpose. */
   let pageEditor: { pageId: string; editor: TiptapEditor } | undefined;
 
-  /** Where the page body's `/` opens the academic studio. */
-  const academicStudio = new AcademicStudioOpener();
+  /** The studios the page body's `/` opens. */
+  const studios = new BodyStudios();
 
   /** Puts a suggestion of the assistant at the end of the page's body, as the reader's own change. */
   async function insertInto(pageId: string, markdown: string): Promise<boolean> {
@@ -326,10 +326,10 @@
               references={bodyReferences(wiki, page.pageId)}
               boardViews={embeddedBoards(workspace).host}
               keep={() => keepVersion(pageVersions(page))}
-              academic={academicStudio.show}
+              {...studios.slash}
               onEditor={(editor: TiptapEditor) => {
                 pageEditor = { pageId: page.pageId, editor };
-                academicStudio.adopt(page.pageId, editor);
+                studios.adopt(page.pageId, editor);
               }}
             />
           </div>
@@ -496,4 +496,4 @@
   />
 {/if}
 
-<AcademicStudioHost opener={academicStudio} />
+<BodyStudiosHost {studios} />
