@@ -312,6 +312,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'i18n-docs',
       'i18n-public-link',
       'i18n-trip',
+      'i18n-rnr',
       'i18n-board',
     ]);
     for (const group of groups) {
@@ -480,6 +481,20 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
         : node,
     );
     expect(verifyChunkIsolation(preAuthLeak)[0]).toContain('pre-auth chunk "App"');
+
+    // The R&R studio's words are the board's: the sign-in page reaches none of them.
+    const rnrWords = 'static/i18n-rnr-0000000000000031.js';
+    const rnrLeak = [
+      ...cleanGraph.map((node) =>
+        node.fileName.startsWith('static/SignInPage-')
+          ? { ...node, imports: [...node.imports, rnrWords] }
+          : node,
+      ),
+      { fileName: rnrWords, imports: [], moduleIds: [] },
+    ];
+    expect(verifyChunkIsolation(rnrLeak)).toContainEqual(
+      expect.stringContaining('pre-auth chunk "SignInPage" statically imports forbidden chunk'),
+    );
 
     // A page a mailed link opens is held to the same: it reaches no shell.
     const linkPageLeak = cleanGraph.map((node) =>

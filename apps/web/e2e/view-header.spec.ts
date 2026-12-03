@@ -306,11 +306,13 @@ test.describe('the two rows', () => {
     for (const name of ['views', 'properties', 'group', 'filter', 'sort', 'search']) {
       await expect(tool(page, name)).toBeVisible();
     }
-    // No tabs, and every tool of a board has its own button in the row: "…" holds only the files.
+    // No tabs, and every tool of a board has its own button in the row: "…" holds only the files
+    // (and the studio of a journal's R&R items).
     await expect(header(page).getByRole('link')).toHaveCount(0);
     await tool(page, 'more').click();
     await expect(page.getByRole('menuitem')).toHaveText([
       'Import spreadsheet…',
+      'R&R Studio',
       'Export to CSV',
       'Export to a calendar (.ics)',
     ]);

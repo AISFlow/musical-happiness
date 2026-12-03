@@ -63,7 +63,7 @@
   import { conditionCount } from './filter-edit.ts';
   import QuickFilters from './QuickFilters.svelte';
   import { asideTools, viewTitle, type Icon } from './texts.ts';
-  import { importSpreadsheetActions, viewExportActions } from './view-export.ts';
+  import { importSpreadsheetActions, rnrStudioActions, viewExportActions } from './view-export.ts';
   import {
     dependenciesChoices,
     dependenciesName,
@@ -97,6 +97,8 @@
     cardHref?: ((cardId: string) => string) | undefined;
     /** Opens the spreadsheet import; without it, "…" offers none. */
     onImportSpreadsheet?: (() => void) | undefined;
+    /** Opens the journal R&R studio; without it, "…" offers none. */
+    onOpenRnrStudio?: (() => void) | undefined;
   }
 
   let {
@@ -109,6 +111,7 @@
     exportCards,
     cardHref,
     onImportSpreadsheet,
+    onOpenRnrStudio,
   }: Props = $props();
 
   const pickers = new PickerPresentation();
@@ -261,7 +264,13 @@
   /** The lines of "…": the tools it holds for an editor, then the file of the view. */
   const moreActions = $derived.by<MenuAction[]>(() => {
     const tools = canEdit ? asideActions : [];
-    const importing = importSpreadsheetActions(board, tools.length > 0, onImportSpreadsheet);
+    const spreadsheet = importSpreadsheetActions(board, tools.length > 0, onImportSpreadsheet);
+    const studio = rnrStudioActions(
+      board,
+      tools.length > 0 && spreadsheet.length === 0,
+      onOpenRnrStudio,
+    );
+    const importing = [...spreadsheet, ...studio];
     const separated = tools.length > 0 && importing.length === 0;
     const exports = viewExportActions(board, view, exportCards, cardHref, separated);
     return [...tools, ...importing, ...exports];

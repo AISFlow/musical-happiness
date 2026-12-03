@@ -68,6 +68,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-org',
   'i18n-docs',
   'i18n-file-versions',
+  'i18n-rnr',
 ]);
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
@@ -125,6 +126,16 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/trips.ts',
   'src/lib/api/shared-trip.ts',
   'src/lib/state/memory/trips.ts',
+  'src/lib/features/academic-rnr/AcademicRnrStudio.svelte',
+  'src/lib/features/academic-rnr/studio.svelte.ts',
+  'src/lib/features/academic-rnr/coverage.ts',
+  'src/lib/features/academic-rnr/parse/decision-letter.ts',
+  'src/lib/features/academic-rnr/parse/package-text.ts',
+  'src/lib/features/academic-rnr/export/latex.ts',
+  'src/lib/features/academic-rnr/export/docx.ts',
+  'src/lib/features/academic-rnr/export/hwpx.ts',
+  'src/lib/features/academic-rnr/export/markdown.ts',
+  'src/lib/state/rnr-board.ts',
   'src/app/DocumentStudioPage.svelte',
   'src/lib/features/document-studio/DocumentStudio.svelte',
   'src/lib/features/document-studio/studio-package.ts',

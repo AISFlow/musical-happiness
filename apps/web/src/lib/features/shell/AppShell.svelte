@@ -238,12 +238,19 @@
   }
   function makeNew(kind: NewKind, draft: ContainerDraft): Promise<Container | undefined> {
     switch (kind) {
-      case 'board':
+      case 'board': {
+        if (draft.template === 'academic-rnr') {
+          const into = workspace.info;
+          return import('$lib/state/rnr-board.ts').then(({ newRnrBoard }) =>
+            newRnrBoard(workspace, draft, into),
+          );
+        }
         return workspace.createBoard(
           { ...draft, scaffold: true },
           m['View.NewBoardTitle'](),
           m.shell_new_board_status(),
         );
+      }
       case 'wiki':
         return createWiki(workspace, draft);
       case 'course':
