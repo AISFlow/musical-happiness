@@ -72,7 +72,7 @@ const KOREAN = new RegExp(String.raw`^(?:심사\s*위원|심사자)\s*(?:#\s*)?(
 const LONE_MARK = new RegExp(String.raw`^(?:#\s*)?(${REVIEWER_MARK})$`, 'i');
 
 /** The referee a bare head names. */
-function sourceNamed(head: string, rest: string): RnrSource | undefined {
+function headNamed(head: string): RnrSource | undefined {
   if (/^(?:associate|handling|academic)\s+editor$|^ae$|^담당\s*편집\s*위원$/u.test(head)) {
     return 'associate';
   }
@@ -86,10 +86,20 @@ function sourceNamed(head: string, rest: string): RnrSource | undefined {
   const korean = KOREAN.exec(head);
   if (korean) return reviewer(korean[1]);
   const nth = /^제\s*(\d)\s*심사\s*(?:위원|자)$/u.exec(head);
-  if (nth) return reviewer(nth[1]);
-  // ScholarOne writes "Reviewer: 1".
+  return nth ? reviewer(nth[1]) : undefined;
+}
+
+/**
+ * The referee a heading names, and what of its line is left after the
+ * colon: nothing where the mark there is the referee's ("Reviewer: II", as
+ * ScholarOne writes it), else all of it.
+ */
+function sourceNamed(head: string, rest: string): [RnrSource, string] | undefined {
+  const named = headNamed(head);
+  if (named) return [named, rest];
   const lone = /^(?:reviewer|referee)$/.test(head) ? LONE_MARK.exec(rest) : null;
-  return lone ? reviewer(lone[1]?.toLowerCase()) : undefined;
+  const marked = lone ? reviewer(lone[1]?.toLowerCase()) : undefined;
+  return marked ? [marked, ''] : undefined;
 }
 
 const MAJOR =
@@ -129,8 +139,8 @@ export function readLine(raw: string): Line {
   const plain = line.length <= HEADING_LINE ? undecorated(line) : '';
   if (plain !== '' && plain.length <= 160) {
     const [head, rest] = splitColon(plain);
-    const source = sourceNamed(bare(head), rest);
-    if (source) return { kind: 'source', source, rest: /^#?\s*\w$/.test(rest) ? '' : rest };
+    const named = sourceNamed(bare(head), rest);
+    if (named) return { kind: 'source', source: named[0], rest: named[1] };
     const severity = sectionNamed(head);
     if (severity) return { kind: 'section', severity, rest };
     if (LABEL.test(plain)) return { kind: 'label' };

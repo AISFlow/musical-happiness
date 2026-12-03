@@ -243,6 +243,21 @@ describe('what a referee may write (R1 review)', () => {
     expect(readLine('Reviewer X').kind).not.toBe('source');
   });
 
+  it('takes a whole mark after the colon as the heading’s, and keeps a comment after it (Codex)', () => {
+    expect(read('Reviewer: II\n\nPlease clarify the identification strategy.')).toEqual([
+      ['R2.1', 'major', 'Please clarify the identification strategy.'],
+    ]);
+    expect(read('Referee: 가\n1. 표본을 늘려 주십시오.')).toEqual([
+      ['R1.1', 'major', '표본을 늘려 주십시오.'],
+    ]);
+    expect(readLine('Reviewer: #iv')).toEqual({ kind: 'source', source: 'reviewer4', rest: '' });
+    expect(readLine('Reviewer 2: Clarify the sample.')).toEqual({
+      kind: 'source',
+      source: 'reviewer2',
+      rest: 'Clarify the sample.',
+    });
+  });
+
   it('reads a letter of 150,000 numbered lines to its first 500 items', { timeout: 30_000 }, () => {
     const many = `Reviewer 1\n${Array.from({ length: 150_000 }, () => '1. x').join('\n')}`;
     const letter = readDecisionLetter(many);
