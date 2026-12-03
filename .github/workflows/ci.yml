@@ -176,7 +176,9 @@ jobs:
   # the plans, the locks, the roles) on the majors the server supports beside 18: 17
   # and 19 (docs/configuration.md). The other tests on PostgreSQL (the wall between the
   # organizations, the server's) run on 18 only, in `rust-postgres`. One runner and one
-  # build for both majors, one after the other.
+  # build for both majors, one after the other. On each, `.sqlx/` too: what the store's
+  # checked reads are compiled from without a database is what the schema makes, made
+  # on 18 and described alike by the other two (.github/scripts/sqlx-prepare.sh).
   rust-postgres-versions:
     name: cargo xtask test (PostgreSQL 17 and 19, store)
     needs: plan
@@ -198,6 +200,16 @@ jobs:
       - name: store on PostgreSQL 17
         if: ${{ steps.postgres17.outcome == 'success' }}
         run: cargo xtask test --unit store
+      # crates.io holds the sums of the version's dependencies (`--locked`).
+      - id: sqlx-cli
+        name: Install sqlx-cli
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: >-
+          cargo install sqlx-cli --version 0.9.1 --locked
+          --no-default-features --features postgres,rustls
+      - name: .sqlx on PostgreSQL 17
+        if: ${{ !cancelled() && steps.postgres17.outcome == 'success' && steps.sqlx-cli.outcome == 'success' }}
+        run: .github/scripts/sqlx-prepare.sh --check
       # Nothing after this reaches 17. A test that failed on 17 and passes on 19 is not
       # flaky: the run on 19 is not to read the time file of the run on 17.
       - name: Remove PostgreSQL 17 and the times of its run
@@ -213,6 +225,9 @@ jobs:
       - name: store on PostgreSQL 19
         if: ${{ !cancelled() && steps.postgres19.outcome == 'success' }}
         run: cargo xtask test --unit store
+      - name: .sqlx on PostgreSQL 19
+        if: ${{ !cancelled() && steps.postgres19.outcome == 'success' && steps.sqlx-cli.outcome == 'success' }}
+        run: .github/scripts/sqlx-prepare.sh --check
 
   # The commands that read the source, each on a runner of its own: the check, the
   # unit tests once per time zone (what tools/test-zones.ts runs one after another on a

@@ -83,6 +83,7 @@ cargo xtask openapi  # contracts/openapi.json 이 서버가 내는 것과 다르
 1. 새 이주는 다음 번호의 SQL을 덧붙인다. 올라간 이주는 고치지 않는다: 체크섬이 달라진 데이터베이스는 열리지 않는다.
 2. 조직의 행을 건드리는 이주는 `fvoci.system`을 켜는 줄로 시작한다(`schema.rs`의 시험이 본다).
 3. 외래 키마다 그 열로 시작하는 색인이 있는지는 `crates/store/tests/store/foreign_key_indexes.rs`가 본다. 테스트의 틀 데이터베이스는 이주의 내용으로 이름이 정해지므로, 이주를 고치면 다음 실행이 새 틀을 만든다. 기준선이 다른 데이터베이스(기준선을 다시 쓰기 전의 것)는 열지 않는다: 새로 만든다.
+4. 스키마나 검사하는 읽기(`checked_select!`, `crates/store/src/db/checked.rs`)를 고치면 `.sqlx/`를 다시 만들어 함께 올린다: `.github/scripts/sqlx-prepare.sh`(sqlx-cli 0.9.1, `FVOCI_STORE_TEST_SUPERUSER_CONN_STRING`의 PostgreSQL 18). 빌드는 데이터베이스 없이 `.sqlx/`로 하고(`SQLX_OFFLINE`), CI의 `rust-postgres-versions`가 17·19에서 `--check`로 본다.
 
 ### xtask에 넣지 않은 것
 
