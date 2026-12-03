@@ -113,23 +113,28 @@ impl From<OptTime> for Bound {
 }
 
 impl From<Id<'_>> for Bound {
-    fn from(Id(text): Id<'_>) -> Self {
-        if is_id(text)
-            && let Ok(uuid) = Uuid::try_parse(text)
-        {
-            return Self {
-                param: Param::Id(Some(uuid)),
-                invalid_id: None,
-                invalid_time: None,
-            };
-        }
-        // No row has the nil identifier: it is no identifier itself, so no write stores
-        // it. A query bound to it matches nothing.
+    fn from(id: Id<'_>) -> Self {
         Self {
-            param: Param::Id(Some(Uuid::nil())),
-            invalid_id: Some(text.to_owned()),
+            param: Param::Id(Some(id.uuid())),
+            invalid_id: id.parsed().is_none().then(|| id.0.to_owned()),
             invalid_time: None,
         }
+    }
+}
+
+impl Id<'_> {
+    /// The identifier, if the text is one ([`fvoci_model::is_id`]).
+    fn parsed(self) -> Option<Uuid> {
+        Some(self.0)
+            .filter(|text| is_id(text))
+            .and_then(|text| Uuid::try_parse(text).ok())
+    }
+
+    /// The identifier as it is bound, by a statement and by a checked read alike: the
+    /// nil identifier for text that is none. No row has it: it is no identifier itself,
+    /// so no write stores it, and a query bound to it matches nothing.
+    pub(crate) fn uuid(self) -> Uuid {
+        self.parsed().unwrap_or_else(Uuid::nil)
     }
 }
 

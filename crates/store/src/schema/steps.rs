@@ -11,9 +11,6 @@ pub(crate) struct Step {
 pub(crate) const STEPS: [Step; 1] = [Step {
     version: 1,
     description: "baseline",
-    // Its header still speaks of the SQLite twin it was written beside: an applied
-    // migration is never edited, as its checksum would change and every database made
-    // with it would be refused.
     sql: include_str!("../../schema/postgres/0001_baseline.sql"),
 }];
 

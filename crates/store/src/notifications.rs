@@ -447,7 +447,7 @@ impl FromRow for StoredNotification {
             created_at: row.time(7)?,
             updated_at: row.time(8)?,
             times: row.int(9)?,
-            people: people_of(&row.text(10)?),
+            people: people_of(&row.json(10, "notifications.doers")?),
             read_at: row.opt_time(11)?,
             actor_token_name: row.opt_text(12)?,
             archived_at: row.opt_time(13)?,
@@ -455,10 +455,11 @@ impl FromRow for StoredNotification {
     }
 }
 
-/// How many people a line's doers name (`doers`, a JSON list); none for a list that
-/// does not read.
-fn people_of(doers: &str) -> i64 {
-    serde_json::from_str::<Vec<serde_json::Value>>(doers)
+/// How many people a line's doers name (`doers`, a JSON list); none for anything but
+/// a list.
+fn people_of(doers: &serde_json::Value) -> i64 {
+    doers
+        .as_array()
         .map_or(0, |doers| i64::try_from(doers.len()).unwrap_or(i64::MAX))
 }
 

@@ -11,6 +11,7 @@ use crate::Tenant;
 use crate::clock::Clock;
 use crate::error::StoreError;
 
+mod checked;
 mod execute;
 mod locks;
 mod params;
@@ -19,11 +20,13 @@ mod sql_text;
 mod statement;
 mod time;
 
+pub(crate) use checked::{CheckedSelect, checked_select, is_plain_select_text};
 pub(crate) use locks::{
     DeletedContainersHeld, InstanceHeld, LockRank, OrganizationHeld, RowLock, Unranked,
 };
 pub(crate) use params::{Bound, Id, OptId, OptTime, Param, Time, to_json_text};
 pub(crate) use sql_text::IntoSql;
+pub(crate) use time::PgTime;
 
 /// Compile-time-checked SQL text fragment built exclusively from `'static` SQL pieces
 /// and validated table aliases. Prevents accidental `format!` runtime interpolation into

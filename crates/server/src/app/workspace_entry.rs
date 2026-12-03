@@ -7,6 +7,7 @@ use fvoci_model::{
 };
 use fvoci_store::{Entering, EntryRead};
 
+use super::category_containers::{has_default_category, keep_only_on};
 use super::trips::newest_trip_first;
 use super::workspaces::public_containers_of;
 use super::{App, as_managed};
@@ -44,7 +45,10 @@ impl App {
     /// one kind after the other in that order.
     ///
     /// A member who has no default category yet is given one first, as `getCategories`
-    /// gives it: that writes, and reads the sidebar again.
+    /// gives it ([`App::user_category_containers`]): that writes, and everything is read
+    /// again, so that what is answered is still one snapshot. A guest's sidebar holds no
+    /// container but those they are on, `readable`
+    /// ([`App::category_containers_of_guest`]).
     ///
     /// # Errors
     ///
@@ -60,25 +64,30 @@ impl App {
         let listed = listed_in(kind).intersection(self.kinds());
         let whole = Some(listed.intersection(LISTED_WHOLE_TO_ADMINS))
             .filter(|kinds| role == WorkspaceRole::Admin && !kinds.is_empty());
+        let entering = Entering {
+            user_id,
+            workspace_id,
+            reach: permissions::people_reach(role),
+            public_containers: public_containers_of(role),
+            kinds: self.kinds(),
+            every_of: whole,
+        };
+        let mut read = self.store().workspace_entry(entering).await?;
+        if !has_default_category(&read.categories) {
+            // Once, on a member's first entry: what made the category changed the sidebar
+            // and may have filed containers in it.
+            self.ensure_default_category(user_id, workspace_id).await?;
+            read = self.store().workspace_entry(entering).await?;
+        }
         let EntryRead {
             users,
-            categories,
+            mut categories,
             readable,
             every,
-        } = self
-            .store()
-            .workspace_entry(Entering {
-                user_id,
-                workspace_id,
-                reach: permissions::people_reach(role),
-                public_containers: public_containers_of(role),
-                kinds: self.kinds(),
-                every_of: whole,
-            })
-            .await?;
-        let categories = self
-            .entered_categories(user_id, workspace_id, role, categories, &readable)
-            .await?;
+        } = read;
+        if role == WorkspaceRole::Guest {
+            keep_only_on(&mut categories, &readable);
+        }
         Ok(WorkspaceEntry {
             users,
             categories,
@@ -99,13 +108,15 @@ fn listed_containers(
     every: Vec<Container>,
 ) -> Vec<Container> {
     let given_whole = |kind: ContainerKind| whole.is_some_and(|kinds| kinds.holds(kind));
-    let read: HashSet<String> = readable
+    let (read_whole, readable): (Vec<Container>, Vec<Container>) = readable
+        .into_iter()
+        .partition(|container| given_whole(container.kind));
+    let read: HashSet<&str> = read_whole
         .iter()
-        .filter(|container| given_whole(container.kind))
-        .map(|container| container.id.clone())
+        .map(|container| container.id.as_str())
         .collect();
     let managed = every.into_iter().map(|container| {
-        if read.contains(&container.id) {
+        if read.contains(container.id.as_str()) {
             container
         } else {
             as_managed(container)
@@ -113,7 +124,7 @@ fn listed_containers(
     });
     let (mut trips, others): (Vec<Container>, Vec<Container>) = readable
         .into_iter()
-        .filter(|container| listed.holds(container.kind) && !given_whole(container.kind))
+        .filter(|container| listed.holds(container.kind))
         .partition(|container| container.kind == ContainerKind::Trip);
     newest_trip_first(&mut trips);
     let mut containers: Vec<Container> = managed.chain(others).collect();

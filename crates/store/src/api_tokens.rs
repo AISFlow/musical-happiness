@@ -17,10 +17,11 @@
 use fvoci_model::{
     API_TOKEN_MAX_LIVE, ApiToken, ApiTokenScope, ApiTokenWorkspace, AuditAction, MemberApiToken,
 };
+use sqlx::types::Uuid;
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
-use crate::db::{FromRow, Id, LockRank, OptId, Row, RowLock, Scope, Time};
+use crate::db::{FromRow, Id, LockRank, OptId, PgTime, Row, RowLock, Scope, Time, checked_select};
 use crate::error::StoreError;
 use crate::oidc::{Identity, StoredProvider};
 
@@ -129,6 +130,42 @@ pub struct LiveApiToken {
     pub created_at: i64,
     /// When it ends.
     pub expires_at: i64,
+}
+
+/// A token as [`Store::live_api_token`] finds it: its row, and when its owner's
+/// processing was suspended.
+struct LiveTokenRow {
+    id: Uuid,
+    user_id: Uuid,
+    name: String,
+    scope: String,
+    allow_personal_space: bool,
+    notify_self: bool,
+    origin_provider_id: Option<Uuid>,
+    last_used_at: Option<PgTime>,
+    created_at: PgTime,
+    expires_at: PgTime,
+    processing_suspended_at: Option<PgTime>,
+}
+
+impl TryFrom<LiveTokenRow> for LiveApiToken {
+    type Error = StoreError;
+
+    fn try_from(row: LiveTokenRow) -> Result<Self, StoreError> {
+        Ok(Self {
+            id: row.id.to_string(),
+            user_id: row.user_id.to_string(),
+            name: row.name,
+            scope: parse_scope(&row.scope)?,
+            allow_personal_space: row.allow_personal_space,
+            notify_self: row.notify_self,
+            processing_suspended: row.processing_suspended_at.is_some(),
+            origin_provider_id: row.origin_provider_id.map(|id| id.to_string()),
+            last_used_at: row.last_used_at.map(|PgTime(millis)| millis),
+            created_at: row.created_at.0,
+            expires_at: row.expires_at.0,
+        })
+    }
 }
 
 /// What a workspace's organization says of a token that names the workspace
@@ -249,34 +286,22 @@ impl Store {
         now: i64,
     ) -> Result<Option<LiveApiToken>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql(
+            let read = checked_select!(
+                LiveTokenRow,
                 "SELECT t.id, t.user_id, t.name, t.scope, t.allow_personal_space, \
                  t.notify_self, t.origin_provider_id, t.last_used_at, t.created_at, \
                  t.expires_at, u.processing_suspended_at \
                  FROM api_tokens AS t JOIN users AS u ON u.id = t.user_id \
-                 WHERE t.token_hash = ",
+                 WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND t.expires_at > $2 \
+                 AND u.deleted_at IS NULL",
+                token_digest,
+                Time(now).checked()?,
             );
-            sql.bind(token_digest)
-                .push(" AND t.revoked_at IS NULL")
-                .push_bind(" AND t.expires_at > ", Time(now))
-                .push(" AND u.deleted_at IS NULL");
-            let Some(row) = scope.fetch_optional(sql).await? else {
-                return Ok(None);
-            };
-            let origin_provider_id = row.id(6)?;
-            Ok(Some(LiveApiToken {
-                id: row.id(0)?,
-                user_id: row.id(1)?,
-                name: row.text(2)?,
-                scope: scope_of(&row, 3)?,
-                allow_personal_space: row.bool(4)?,
-                notify_self: row.bool(5)?,
-                processing_suspended: row.opt_time(10)?.is_some(),
-                origin_provider_id: Some(origin_provider_id).filter(|id| !id.is_empty()),
-                last_used_at: row.opt_time(7)?,
-                created_at: row.time(8)?,
-                expires_at: row.time(9)?,
-            }))
+            scope
+                .checked_first(read)
+                .await?
+                .map(LiveApiToken::try_from)
+                .transpose()
         })
         .await
     }
@@ -324,19 +349,16 @@ impl Store {
         workspace_id: &str,
     ) -> Result<Option<TokenReach>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql(
+            let read = checked_select!(
+                TokenReach,
                 "SELECT o.allow_api_tokens FROM api_token_workspaces AS tw \
-                 JOIN organizations AS o ON o.id = tw.org_id WHERE tw.token_id = ",
+                 JOIN organizations AS o ON o.id = tw.org_id \
+                 WHERE tw.token_id = $1 AND tw.workspace_id = $2 AND tw.org_id = $3",
+                Id(token_id).uuid(),
+                Id(workspace_id).uuid(),
+                scope.org_uuid()?,
             );
-            sql.bind(Id(token_id))
-                .push_bind(" AND tw.workspace_id = ", Id(workspace_id))
-                .push_bind(" AND tw.org_id = ", scope.org()?);
-            Ok(match scope.fetch_optional(sql).await? {
-                Some(row) => Some(TokenReach {
-                    allow_api_tokens: row.bool(0)?,
-                }),
-                None => None,
-            })
+            scope.checked_first(read).await
         })
         .await
     }
@@ -890,7 +912,11 @@ fn attach_workspaces(tokens: &mut [ApiToken], rows: &[Row]) -> Result<(), StoreE
 }
 
 fn scope_of(row: &Row, index: usize) -> Result<ApiTokenScope, StoreError> {
-    let text = row.text(index)?;
+    parse_scope(&row.text(index)?)
+}
+
+/// What a token stored as `text` may do.
+fn parse_scope(text: &str) -> Result<ApiTokenScope, StoreError> {
     text.parse().map_err(|_| StoreError::Corrupt {
         column: "api_tokens.scope",
         reason: format!("{text:?} is no scope"),

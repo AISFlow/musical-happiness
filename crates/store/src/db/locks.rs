@@ -46,6 +46,16 @@ pub(super) fn check_clause(sql: &Sql) {
     );
 }
 
+/// Fails, in a debug build, if `text`, a checked read's ([`super::CheckedSelect`]),
+/// holds a locking clause: a lock of a row is taken by a statement that
+/// [`Sql::push_lock`] ended, whose rank is recorded.
+pub(super) fn check_read(text: &str) {
+    debug_assert!(
+        !holds_locking_clause(text),
+        "a locking clause in a checked read: {text}"
+    );
+}
+
 /// The words after `FOR` that make a locking clause, in lowercase.
 const LOCKS: [&[&str]; 4] = [
     &["update"],
