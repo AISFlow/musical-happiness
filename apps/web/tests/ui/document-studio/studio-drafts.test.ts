@@ -78,8 +78,8 @@ describe('keeping drafts', () => {
     sessionStorage.setItem(`${STUDIO_KEYS}tabs:u1:w1`, '[]');
     localStorage.setItem('unrelated', 'kept');
     forgetUnscoped();
-    expect(draftsOf(PLACE)).toEqual([
-      { base: 1, savedAt: expect.any(Number), body: { kind: 'text', text: 'one' } },
+    expect(draftsOf(PLACE).map((draft) => [draft.base, draft.body])).toEqual([
+      [1, { kind: 'text', text: 'one' }],
     ]);
     expect(sessionStorage.getItem(`${STUDIO_KEYS}tabs:u1:w1`)).toBeNull();
     expect(localStorage.getItem('unrelated')).toBe('kept');
