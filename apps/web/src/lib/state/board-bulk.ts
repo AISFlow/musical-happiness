@@ -54,6 +54,7 @@ import {
   completionReverted,
   noteAdvances,
   readNow,
+  reckoningOf,
   storedAsAdvance,
   type Advance,
 } from './card-advances.ts';
@@ -171,7 +172,8 @@ function holds(
     if (!card) return false;
     const values = [...valuesOf(write.patch)];
     if (values.every(([id, value]) => sameValue(card.fields.properties[id], value))) return true;
-    return storedAsAdvance(store.board, before.get(card.id), card, write.patch);
+    const reckoning = reckoningOf(store.workspace.settings);
+    return storedAsAdvance(store.board, before.get(card.id), card, write.patch, reckoning);
   });
 }
 

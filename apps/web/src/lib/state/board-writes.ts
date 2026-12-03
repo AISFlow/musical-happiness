@@ -13,13 +13,14 @@
  * write is then taken for stored, and its undo writes back a value the
  * reader did make. A completion of a card that advances its own due date is
  * stored as the card's next occurrence, not done again: a newer version of
- * the card, due otherwise, holds it (`storedAsAdvance`).
+ * the card, due on the date its rule gives next and on the chain the
+ * completion hands on, holds it (`storedAsAdvance`).
  */
 import type { BlockPatch, Container, ContainerPatch, BoardView } from '../logic/wire.ts';
 
 import { isBackendError, type CardPatch, type CardSummary } from './backend.ts';
 import type { BoardStore } from './board.svelte.ts';
-import { storedAsAdvance } from './card-advances.ts';
+import { reckoningOf, storedAsAdvance } from './card-advances.ts';
 import { InverseValues, sameValue } from './inverse-values.ts';
 import { Inverses } from './inverses.ts';
 import { applyContainerPatch, applyCardPatch, applyViewPatch } from './patches.ts';
@@ -266,7 +267,8 @@ export function patchCardOrStored(
         return card;
       },
       own,
-      held: (card) => storedAsAdvance(store.board, before, card, patch),
+      held: (card) =>
+        storedAsAdvance(store.board, before, card, patch, reckoningOf(store.workspace.settings)),
     },
   );
 }
