@@ -301,7 +301,7 @@ async fn a_registration_without_a_marker_is_confirmed_by_its_password_only() {
     };
     th.app
         .store()
-        .create_signup(&mut old, None, now)
+        .create_signup(&mut old, None, now, None)
         .await
         .expect("stored");
     th.anonymous()

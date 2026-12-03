@@ -12,7 +12,7 @@ use fvoci_store::{ConfirmedPassword, SignupLookup, StoreError, Taken};
 use super::oidc_pending::require_fresh_sign_in;
 use super::{App, Device};
 use crate::auth::hash_queue::QueueError;
-use crate::auth::limiter::RetryAfter;
+use crate::auth::limiter::{LimitSubject, RetryAfter};
 use crate::auth::now_millis;
 use crate::auth::password::{Verdict, hash_password, verify_against_no_account, verify_password};
 use crate::auth::secret::{new_secret, token_digest};
@@ -66,7 +66,11 @@ impl App {
         // The attempt is counted at the address it gives, and before it is looked up:
         // who has to wait must not depend on whether there is an account. One that
         // gives none is counted where it comes from only.
-        let given: &[&str] = if email.is_empty() { &[] } else { &[email] };
+        let given: &[LimitSubject<'_>] = if email.is_empty() {
+            &[]
+        } else {
+            &[LimitSubject::Email(email)]
+        };
         let attempt = self
             .login_limiter()
             .admit_login(given, address, Instant::now())
@@ -127,7 +131,7 @@ impl App {
             return Err(incorrect_login());
         }
 
-        attempt.succeeded(email);
+        attempt.succeeded(LimitSubject::Email(email));
         if verdict == Verdict::MatchWithOutdatedHash {
             self.store_current_hash(&user, password).await;
         }
@@ -366,6 +370,7 @@ impl App {
             return self.sign_up_alone(request, &device, attempt).await;
         };
         let mut user = self.new_account(request.account(), None).await?;
+        let skip_handle = request.account().skipped_handle();
         let policy = if self.settings().takes_several_organizations() {
             fvoci_store::FoundingPolicy::FirstOrNew
         } else {
@@ -373,7 +378,7 @@ impl App {
         };
         match self
             .store()
-            .sign_up_with_policy(&mut user, name, policy)
+            .sign_up_with_policy(&mut user, name, policy, skip_handle.as_deref())
             .await
         {
             Ok(workspace_id) => {
@@ -421,9 +426,10 @@ impl App {
             return Err(AppError::invitation_required());
         }
         let mut user = self.new_account(request.account(), None).await?;
+        let skip_handle = request.account().skipped_handle();
         let own_space = self
             .store()
-            .sign_up_alone(&mut user)
+            .sign_up_alone(&mut user, skip_handle.as_deref())
             .await
             .map_err(account_error)?;
         drop(attempt);
@@ -783,13 +789,13 @@ impl App {
     ) -> Result<(), AppError> {
         // Counted with the logins to the account at its address, and one at a time from
         // an address, like them.
-        let name = login_name(user);
+        let subject = password_limit_subject(user);
         let attempt = self
             .login_limiter()
-            .admit_login(&[name], address, Instant::now())
+            .admit_login(&[subject], address, Instant::now())
             .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
         let holder = PasswordHolder {
-            login_name: name,
+            limit_subject: subject,
             password_hash: &user.password_hash,
             locked: user.password_is_locked(),
         };
@@ -815,7 +821,7 @@ impl App {
             && self.verify(holder.password_hash, password).await? != Verdict::Mismatch
             && !holder.locked;
         if right {
-            attempt.succeeded(holder.login_name);
+            attempt.succeeded(holder.limit_subject);
         } else {
             attempt.failed(Instant::now());
         }
@@ -826,23 +832,27 @@ impl App {
 /// Whose password is asked for: an account's, or a registration's that waits.
 #[derive(Clone, Copy)]
 pub(super) struct PasswordHolder<'a> {
-    /// The name its failed attempts are counted at, as the logins to it are: its
-    /// email address ([`login_name`]).
-    pub(super) login_name: &'a str,
+    /// What its failed attempts are counted at, as the logins to it are: its email
+    /// address, or the account's identifier where it has none
+    /// ([`password_limit_subject`]).
+    pub(super) limit_subject: LimitSubject<'a>,
     /// An Argon2id PHC string.
     pub(super) password_hash: &'a str,
     /// Whether the password is taken nowhere ([`User::password_locked_at`]).
     pub(super) locked: bool,
 }
 
-/// The name the attempts at the password of `user` are counted at: the email address a
-/// login gives, or the handle of an account that has no address of its own (one made
-/// through a provider), which signs in by no password until it has one.
-pub(crate) fn login_name(user: &User) -> &str {
+/// What the attempts at the password of `user` are counted at: the email address a login
+/// gives, or the identifier of an account that has no address of its own (one made
+/// through a provider, or whose address was taken back), which signs in by no password
+/// until it has one. Not its handle: the account changes that at will, which would
+/// start the count anew, and anybody can send a handle to the login as an address,
+/// which would lock the account's own sessions out.
+pub(crate) fn password_limit_subject(user: &User) -> LimitSubject<'_> {
     if user.email.is_empty() {
-        &user.username
+        LimitSubject::UserId(&user.id)
     } else {
-        &user.email
+        LimitSubject::Email(&user.email)
     }
 }
 

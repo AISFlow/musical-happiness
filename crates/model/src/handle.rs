@@ -92,6 +92,35 @@ pub fn random_handle(base: &str) -> String {
     format!("{base}-{}", RANDOM_NUMBERS.start() + random % span)
 }
 
+/// The numbered or random handle made of `email` ([`numbered_handles`],
+/// [`random_handle`]) that `password` is, compared as a password is with a handle
+/// (without the white space around it, in any letter case): `base-` and digits, in lower
+/// case. `None` for any other password, which then goes no further. The base itself
+/// needs none of this: a password that is the base is refused as it is checked.
+#[must_use]
+pub fn made_handle_in_password(email: &str, password: &str) -> Option<String> {
+    let normalized = password.trim().to_lowercase();
+    let base = derive_handle_base(email);
+    let number = normalized.strip_prefix(base.as_str())?.strip_prefix('-')?;
+    let is_number = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit());
+    is_number.then_some(normalized)
+}
+
+/// Whether `raw`, a `username` sent with a new account, chooses a handle: anything but
+/// nothing or plain spaces. White space a handle may not hold (a line break, a tab, a
+/// line or paragraph separator) is no blank but a choice, which [`handle`] refuses:
+/// were it read as none, it would pass by every rule of a handle, its length too.
+#[must_use]
+pub fn chooses_handle(raw: &str) -> bool {
+    !raw.trim().is_empty() || has_refused_character(raw)
+}
+
+/// Whether `raw` holds a character no handle has: `@` (a handle is no address), a
+/// control character, or one that shows nothing, breaks a line or turns the text around.
+fn has_refused_character(raw: &str) -> bool {
+    raw.contains('@') || raw.chars().any(is_hidden_in_name)
+}
+
 /// Reads a handle a person chooses (`username`): without the white space around it,
 /// not blank, at most [`USERNAME_MAX_LENGTH`] characters, and without `@` (a handle is
 /// no address), control characters, or characters that show nothing, break a line or
@@ -99,23 +128,24 @@ pub fn random_handle(base: &str) -> String {
 ///
 /// # Errors
 ///
-/// Returns an [`AuthParamError`] for `username`: [`RefusalReason::Required`] if it is
-/// blank, [`RefusalReason::InvalidCharacters`] for a character it may not have, and
+/// Returns an [`AuthParamError`] for `username`: [`RefusalReason::InvalidCharacters`] for
+/// a character it may not have, before all else (a line break is such a character, even
+/// where nothing else is sent), [`RefusalReason::Required`] if it is blank, and
 /// [`RefusalReason::TooLong`] if it is longer.
 pub fn handle(raw: &str) -> Result<String, AuthParamError> {
+    if has_refused_character(raw) {
+        return Err(AuthParamError::new(
+            "username",
+            RefusalReason::InvalidCharacters,
+            "username must not contain '@' or control characters",
+        ));
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(AuthParamError::new(
             "username",
             RefusalReason::Required,
             "username is required",
-        ));
-    }
-    if raw.contains('@') || raw.chars().any(is_hidden_in_name) {
-        return Err(AuthParamError::new(
-            "username",
-            RefusalReason::InvalidCharacters,
-            "username must not contain '@' or control characters",
         ));
     }
     if trimmed.chars().count() > USERNAME_MAX_LENGTH {
@@ -257,5 +287,57 @@ mod tests {
         assert_eq!(refused("a\nb"), Err(RefusalReason::InvalidCharacters));
         assert_eq!(refused(&"x".repeat(65)), Err(RefusalReason::TooLong));
         assert_eq!(handle(&"x".repeat(64)).map(|h| h.len()), Ok(64));
+    }
+
+    #[test]
+    fn a_password_that_is_a_made_handle_is_told_and_no_other() {
+        let email = "Alexander+work@two.test";
+        assert_eq!(
+            made_handle_in_password(email, " Alexander-2 "),
+            Some("alexander-2".to_owned())
+        );
+        assert_eq!(
+            made_handle_in_password(email, "alexander-4821"),
+            Some("alexander-4821".to_owned())
+        );
+        for other in [
+            "alexander",
+            "alexander-",
+            "alexander-2x",
+            "alexander-two",
+            "xalexander-2",
+            "alex-2",
+            "Pa$$word-2",
+            "",
+        ] {
+            assert_eq!(made_handle_in_password(email, other), None, "{other:?}");
+        }
+        assert_eq!(
+            made_handle_in_password("%%@x.test", "user-3"),
+            Some("user-3".to_owned()),
+            "the fallback's too"
+        );
+    }
+
+    /// White space a handle may not hold is refused for its characters, not read as
+    /// blank, wherever it stands and however long it runs.
+    #[test]
+    fn white_space_a_handle_may_not_hold_is_a_refused_choice() {
+        let long = "\n".repeat(100);
+        for raw in [
+            "\n", "\r\n", "\t", " \n ", "\u{0085}", "\u{2028}", "\u{2029}", "\u{000B}", "\u{000C}",
+            " \t\n ", &long,
+        ] {
+            assert!(chooses_handle(raw), "{raw:?}");
+            assert_eq!(
+                handle(raw).map_err(|error| error.reason()),
+                Err(RefusalReason::InvalidCharacters),
+                "{raw:?}"
+            );
+        }
+        for blank in ["", " ", "   "] {
+            assert!(!chooses_handle(blank), "{blank:?}");
+        }
+        assert!(chooses_handle("@"));
     }
 }

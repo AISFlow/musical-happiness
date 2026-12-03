@@ -113,12 +113,15 @@ impl Store {
         let org_id = existing.unwrap_or_else(new_id);
         let store = self.for_org(&org_id)?;
         store
-            .transaction(async |scope| found(scope, user, organization_name, founding, place).await)
+            .transaction(async |scope| {
+                found(scope, user, organization_name, founding, place, None).await
+            })
             .await
     }
 
     /// Stores the account of somebody who signs up and the organization `policy` chooses
-    /// in a single transaction on fresh and already-bootstrapped instances.
+    /// in a single transaction on fresh and already-bootstrapped instances. An account
+    /// that chose no handle is given none that is `skip_handle` ([`handles::settle`]).
     ///
     /// # Errors
     ///
@@ -130,6 +133,7 @@ impl Store {
         user: &mut User,
         organization_name: &str,
         policy: FoundingPolicy,
+        skip_handle: Option<&str>,
     ) -> Result<String, StoreError> {
         let existing = self.unclaimed_instance_organization().await?;
         match policy {
@@ -138,7 +142,15 @@ impl Store {
                 let org_id = existing.unwrap_or_else(new_id);
                 self.for_org(&org_id)?
                     .transaction(async |scope| {
-                        found(scope, user, organization_name, Founding::First, place).await
+                        found(
+                            scope,
+                            user,
+                            organization_name,
+                            Founding::First,
+                            place,
+                            skip_handle,
+                        )
+                        .await
                     })
                     .await
             }
@@ -153,6 +165,7 @@ impl Store {
                                 organization_name,
                                 Founding::First,
                                 OrgPlace::Existing,
+                                skip_handle,
                             )
                             .await
                         })
@@ -164,7 +177,7 @@ impl Store {
                 let org_id = new_id();
                 self.for_org(&org_id)?
                     .transaction(async |scope| {
-                        found_first_or_new(scope, user, organization_name).await
+                        found_first_or_new(scope, user, organization_name, skip_handle).await
                     })
                     .await
             }
@@ -176,7 +189,8 @@ impl Store {
     /// is in no organization that people work in, and administers nothing. Returns
     /// its own space. All of it happens or none.
     ///
-    /// `user` is updated to what was stored, as [`Store::sign_up`] updates it.
+    /// `user` is updated to what was stored, as [`Store::sign_up`] updates it; one that
+    /// chose no handle is given none that is `skip_handle` ([`handles::settle`]).
     ///
     /// # Errors
     ///
@@ -185,9 +199,13 @@ impl Store {
     /// follow who administers the instance, and this one starts none. Returns
     /// [`StoreError::Conflict`] for a name or an address that is taken, as
     /// [`Store::sign_up`] does.
-    pub async fn sign_up_alone(&self, user: &mut User) -> Result<OwnSpace, StoreError> {
+    pub async fn sign_up_alone(
+        &self,
+        user: &mut User,
+        skip_handle: Option<&str>,
+    ) -> Result<OwnSpace, StoreError> {
         self.scoped(Tenant::Unset)
-            .transaction(async |scope| alone(scope, user).await)
+            .transaction(async |scope| alone(scope, user, skip_handle).await)
             .await
     }
 
@@ -256,7 +274,7 @@ impl Store {
     pub async fn create_user(&self, user: &mut User) -> Result<(), StoreError> {
         self.transaction(async |scope| {
             let role = become_first(scope).await?;
-            insert_account(scope, user, role).await?;
+            insert_account(scope, user, role, None).await?;
             if scope.has_org() {
                 let (org_role, workspace_role) = match role {
                     InstanceRole::Administrator => (OrgRole::Admin, WorkspaceRole::Admin),
@@ -303,6 +321,7 @@ pub(crate) async fn found(
     organization_name: &str,
     founding: Founding,
     place: OrgPlace,
+    skip_handle: Option<&str>,
 ) -> Result<String, StoreError> {
     let role = become_first(scope).await?;
     let workspace_id = match founding {
@@ -318,7 +337,7 @@ pub(crate) async fn found(
             workspace_id
         }
     };
-    insert_account(scope, user, role).await?;
+    insert_account(scope, user, role, skip_handle).await?;
     made_by(scope, &user.id).await?;
     join_organization(scope, &user.id, OrgRole::Admin).await?;
     join_workspace(
@@ -337,11 +356,12 @@ pub(crate) async fn found_first_or_new(
     scope: &mut Scope<'_>,
     user: &mut User,
     organization_name: &str,
+    skip_handle: Option<&str>,
 ) -> Result<String, StoreError> {
     let role = become_first(scope).await?;
     let workspace_id = new_id();
     found_organization(scope, organization_name, &workspace_id).await?;
-    insert_account(scope, user, role).await?;
+    insert_account(scope, user, role, skip_handle).await?;
     made_by(scope, &user.id).await?;
     join_organization(scope, &user.id, OrgRole::Admin).await?;
     join_workspace(
@@ -372,13 +392,17 @@ async fn made_by(scope: &mut Scope<'_>, user_id: &str) -> Result<(), StoreError>
 /// # Errors
 ///
 /// Returns [`StoreError::NoFirstUser`] while the instance has had no first user.
-pub(crate) async fn alone(scope: &mut Scope<'_>, user: &mut User) -> Result<OwnSpace, StoreError> {
+pub(crate) async fn alone(
+    scope: &mut Scope<'_>,
+    user: &mut User,
+    skip_handle: Option<&str>,
+) -> Result<OwnSpace, StoreError> {
     // Read, not claimed: the flag never goes off again, so an account that finds it
     // on comes after the first user, and one that finds it off starts nothing.
     if !has_first_user(scope).await? {
         return Err(StoreError::NoFirstUser);
     }
-    insert_account(scope, user, InstanceRole::User).await
+    insert_account(scope, user, InstanceRole::User, skip_handle).await
 }
 
 /// Whether the instance has had its first user, as the scope's transaction sees it.
@@ -405,7 +429,8 @@ async fn become_first(scope: &mut Scope<'_>) -> Result<InstanceRole, StoreError>
 /// Stores the row of a new account: `user` with the current time as creation and
 /// modification time, not deleted, and an administrator of the instance if `role` says
 /// so, whatever the caller put there; an account that chose no handle (an empty
-/// `username`) is given the first free one its address makes ([`handles::settle`]).
+/// `username`) is given the first free one its address makes that is not
+/// `skip_handle` ([`handles::settle`]).
 /// Of its other members the identifier, the names, the email address and the password
 /// hash are stored. And the account's own space
 /// ([`make_own_space`]), whatever organization the scope reaches, which is returned.
@@ -420,8 +445,9 @@ pub(crate) async fn insert_account(
     scope: &mut Scope<'_>,
     user: &mut User,
     role: InstanceRole,
+    skip_handle: Option<&str>,
 ) -> Result<OwnSpace, StoreError> {
-    insert_account_with_consent_source(scope, user, role, ConsentSource::Signup).await
+    insert_account_with_consent_source(scope, user, role, ConsentSource::Signup, skip_handle).await
 }
 
 pub(crate) async fn insert_account_with_consent_source(
@@ -429,10 +455,11 @@ pub(crate) async fn insert_account_with_consent_source(
     user: &mut User,
     role: InstanceRole,
     consent_source: ConsentSource,
+    skip_handle: Option<&str>,
 ) -> Result<OwnSpace, StoreError> {
     let now = scope.now_millis();
     signups::claim_account_names(scope).await?;
-    handles::settle(scope, &mut user.username, &user.email).await?;
+    handles::settle(scope, &mut user.username, &user.email, skip_handle).await?;
     if let Some(taken) = signups::signup_has_names(scope, &user.username, &user.email, now).await? {
         return Err(StoreError::Conflict(taken));
     }

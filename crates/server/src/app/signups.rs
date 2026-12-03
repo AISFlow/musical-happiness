@@ -20,7 +20,7 @@ use super::auth::{PasswordHolder, account_error, incorrect_login};
 use super::language::Language;
 use super::mail::{Content, Letter, SecretLink, SecretPage};
 use super::{App, Device};
-use crate::auth::limiter::RetryAfter;
+use crate::auth::limiter::{LimitSubject, RetryAfter};
 use crate::auth::now_millis;
 use crate::auth::secret::{new_secret, token_digest};
 use crate::collab::AccessScope;
@@ -66,11 +66,12 @@ impl App {
         let replacing = self.replaced_by(browser);
         let replacing = replacing.as_deref();
         let user = self.new_account(request.account(), replacing).await?;
+        let skip_handle = request.account().skipped_handle();
         let now = now_millis();
         let marker = SignupMarker::new();
         let mut signup = waiting(&user, request.language(), start, &marker, now);
         self.store()
-            .create_signup(&mut signup, replacing, now)
+            .create_signup(&mut signup, replacing, now, skip_handle.as_deref())
             .await
             .map_err(account_error)?;
         tracing::info!(signup_id = %signup.id, "a registration waits for its address");
@@ -292,10 +293,10 @@ impl App {
             // The same turn of the address, now an attempt at the password of the
             // registration's address, as a login's is.
             let attempt = turn
-                .at_account(&signup.email, Instant::now())
+                .at_account(LimitSubject::Email(&signup.email), Instant::now())
                 .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
             let holder = PasswordHolder {
-                login_name: &signup.email,
+                limit_subject: LimitSubject::Email(&signup.email),
                 password_hash: &signup.password_hash,
                 locked: false,
             };

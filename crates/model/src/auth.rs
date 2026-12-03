@@ -3,7 +3,7 @@
 use std::fmt;
 
 use crate::allowlist::utf16_len;
-use crate::handle::{derive_handle_base, handle};
+use crate::handle::{chooses_handle, derive_handle_base, handle, made_handle_in_password};
 use crate::name::{self, Named};
 use crate::problem::json_pointer;
 use crate::refusal::{Refusal, RefusalReason, Refusals};
@@ -459,6 +459,20 @@ impl CheckedAccount {
         &self.0.email
     }
 
+    /// The made handle the account must not be given, though nobody may have it: for
+    /// an account that chose none, its password where that is one of the numbered or
+    /// random handles its address makes ([`made_handle_in_password`]), which a handle
+    /// would show to everybody. `None` for any other account. Passed over as the handle
+    /// is chosen, not refused: a refusal would tell whether the handles before it are
+    /// taken.
+    #[must_use]
+    pub fn skipped_handle(&self) -> Option<String> {
+        if self.username().is_some() {
+            return None;
+        }
+        made_handle_in_password(self.email(), self.password())
+    }
+
     /// The password, as it was sent.
     #[must_use]
     pub fn password(&self) -> &str {
@@ -545,8 +559,9 @@ impl NewAccount {
     /// What of the account is refused.
     fn refusals(&self) -> Refusals {
         let mut refused = Refusals::new();
-        // Blank, the handle is made of the address as the account is stored.
-        let chosen = !self.username.trim().is_empty();
+        // Blank, the handle is made of the address as the account is stored. White space
+        // a handle may not hold is no blank: it is a handle chosen, and refused.
+        let chosen = chooses_handle(&self.username);
         if chosen && let Err(error) = handle(&self.username) {
             refused.push(error.into());
         }

@@ -106,6 +106,7 @@ mod file_versions;
 mod files;
 mod first_password;
 mod guests;
+mod handle_limits;
 mod handles;
 mod hostile_category_ids;
 mod import_authors;

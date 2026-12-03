@@ -36,7 +36,8 @@ const COLUMNS: &str = "id, username, email, display_name, password_hash, languag
 impl Store {
     /// Stores a registration whose address is to be confirmed, holding its handle and
     /// address; one that chose no handle (an empty `username`) is given the first free
-    /// one its address makes, which `signup` is updated to. The registrations that ended
+    /// one its address makes that is not `skip_handle` (its password, see
+    /// `handles::settle`), which `signup` is updated to. The registrations that ended
     /// by `now` go first, and so does the one
     /// made before from the same browser, whose marker has the digest `replacing`: its
     /// name and address are free for this one, and the use of a link it was made by is
@@ -57,6 +58,7 @@ impl Store {
         signup: &mut Signup,
         replacing: Option<&str>,
         now: i64,
+        skip_handle: Option<&str>,
     ) -> Result<(), StoreError> {
         self.system()
             .transaction(async |scope| {
@@ -70,7 +72,7 @@ impl Store {
                 if let Some((browser, turn)) = replacing {
                     discard_of_browser(scope, browser, turn).await?;
                 }
-                hold_names(scope, signup).await
+                hold_names(scope, signup, skip_handle).await
             })
             .await
     }
@@ -172,7 +174,9 @@ impl Store {
                 }
                 let mut user = signup.to_account();
                 user.email_verified_at = Some(now);
-                let workspace_id = accounts::found(scope, &mut user, name, founding, place).await?;
+                // A confirmed registration has its handle: nothing is made, or skipped.
+                let workspace_id =
+                    accounts::found(scope, &mut user, name, founding, place, None).await?;
                 Ok(Some(Confirmed {
                     user,
                     org_id: org_id.clone(),
@@ -232,7 +236,7 @@ impl Store {
                     now,
                     operator_audit,
                     async |scope, user| {
-                        accounts::found(scope, user, name, Founding::First, place).await
+                        accounts::found(scope, user, name, Founding::First, place, None).await
                     },
                 )
                 .await
@@ -253,6 +257,7 @@ impl Store {
                                     name,
                                     Founding::First,
                                     accounts::OrgPlace::Existing,
+                                    None,
                                 )
                                 .await
                             },
@@ -269,7 +274,7 @@ impl Store {
                     proof,
                     now,
                     operator_audit,
-                    async |scope, user| accounts::found_first_or_new(scope, user, name).await,
+                    async |scope, user| accounts::found_first_or_new(scope, user, name, None).await,
                 )
                 .await
             }
@@ -351,7 +356,7 @@ impl Store {
                 }
                 let mut user = signup.to_account();
                 user.email_verified_at = Some(now);
-                let own = accounts::alone(scope, &mut user).await?;
+                let own = accounts::alone(scope, &mut user, None).await?;
                 record_signup_audit_in_tx(scope, operator_audit, &user.id).await?;
                 Ok(Some(Confirmed {
                     user,
@@ -534,8 +539,8 @@ async fn holder_of_names(
 }
 
 /// Stores `signup`, holding its handle and address against every account and
-/// registration; one that chose no handle is given one of its address first
-/// ([`handles::settle`]).
+/// registration; one that chose no handle is given one of its address first, not
+/// `skip_handle` ([`handles::settle`]).
 ///
 /// # Errors
 ///
@@ -545,9 +550,10 @@ async fn holder_of_names(
 pub(crate) async fn hold_names(
     scope: &mut Scope<'_>,
     signup: &mut Signup,
+    skip_handle: Option<&str>,
 ) -> Result<(), StoreError> {
     claim_account_names(scope).await?;
-    handles::settle(scope, &mut signup.username, &signup.email).await?;
+    handles::settle(scope, &mut signup.username, &signup.email, skip_handle).await?;
     if let Some(taken) =
         holder_of_names(scope, Holders::Accounts, &signup.username, &signup.email).await?
     {

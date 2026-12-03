@@ -359,7 +359,7 @@ async fn while_a_link_stands_nobody_else_takes_its_address() {
         age_confirmed: false,
     };
     assert!(matches!(
-        store.create_signup(&mut signup, None, t0 + 1).await,
+        store.create_signup(&mut signup, None, t0 + 1, None).await,
         Err(StoreError::Conflict(Taken::Email))
     ));
     let mut dee = User {

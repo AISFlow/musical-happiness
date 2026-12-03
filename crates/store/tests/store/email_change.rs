@@ -286,7 +286,7 @@ async fn an_address_that_is_somebodys_is_not_taken_by_a_link() {
         age_confirmed: false,
     };
     store
-        .create_signup(&mut signup, None, T0)
+        .create_signup(&mut signup, None, T0, None)
         .await
         .expect("a registration");
     assert!(

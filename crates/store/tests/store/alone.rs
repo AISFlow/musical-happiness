@@ -55,7 +55,7 @@ async fn an_account_alone_is_never_the_first_and_is_in_no_organization() {
     ]
     .into();
 
-    let refused = store.sign_up_alone(&mut account("early")).await;
+    let refused = store.sign_up_alone(&mut account("early"), None).await;
     assert!(
         matches!(refused, Err(StoreError::NoFirstUser)),
         "the first account starts the organization: {refused:?}"
@@ -77,7 +77,7 @@ async fn an_account_alone_is_never_the_first_and_is_in_no_organization() {
         .expect("the first account takes the organization");
     let mut alone = account("alone");
     let own = store
-        .sign_up_alone(&mut alone)
+        .sign_up_alone(&mut alone, None)
         .await
         .expect("an account that starts nothing");
     assert_eq!(
@@ -128,7 +128,7 @@ async fn at_once_with_the_first_account_one_alone_is_refused_or_administers_noth
     let alone = async |name: &'static str| {
         barrier.wait().await;
         let mut user = account(name);
-        match store.sign_up_alone(&mut user).await {
+        match store.sign_up_alone(&mut user, None).await {
             Ok(_) => Some(user.id),
             Err(StoreError::NoFirstUser) => None,
             Err(error) => panic!("{name}: {error}"),
@@ -220,7 +220,7 @@ async fn an_account_starts_as_many_organizations_as_the_limit() {
         .expect("the first account");
     let member = common::user(store, "member").await;
     let mut alone = account("alone");
-    let own = store.sign_up_alone(&mut alone).await.expect("alone");
+    let own = store.sign_up_alone(&mut alone, None).await.expect("alone");
     let organizations = rows(store, "organizations").await;
 
     if common::db_type() == DbType::Sqlite {
@@ -302,7 +302,7 @@ async fn starts_at_once_keep_the_limit_and_a_maker_goes_with_their_account() {
         .await
         .expect("the first account");
     let mut alone = account("alone");
-    store.sign_up_alone(&mut alone).await.expect("alone");
+    store.sign_up_alone(&mut alone, None).await.expect("alone");
 
     let barrier = Arc::new(Barrier::new(4));
     let start = async |name: &'static str| {
@@ -643,7 +643,7 @@ async fn a_registration_that_starts_nothing_waits_and_is_confirmed_as_one() {
     let now = 1_000_000;
     let mut waiting = signup("waits", SignupStart::Alone, now);
     store
-        .create_signup(&mut waiting, None, now)
+        .create_signup(&mut waiting, None, now, None)
         .await
         .expect("stored");
     let read = store
@@ -654,7 +654,7 @@ async fn a_registration_that_starts_nothing_waits_and_is_confirmed_as_one() {
     assert_eq!(read.start, SignupStart::Alone);
     let mut named = signup("names", SignupStart::Organization("Ours".to_owned()), now);
     store
-        .create_signup(&mut named, None, now)
+        .create_signup(&mut named, None, now, None)
         .await
         .expect("stored");
 
@@ -719,7 +719,7 @@ async fn a_registration_that_starts_nothing_waits_and_is_confirmed_as_one() {
     ] {
         let mut waiting = signup(name, start, now);
         store
-            .create_signup(&mut waiting, None, now)
+            .create_signup(&mut waiting, None, now, None)
             .await
             .expect("stored");
     }

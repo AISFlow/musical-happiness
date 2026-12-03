@@ -1,6 +1,9 @@
 //! Handles (`username`): an account that chooses none is given the first one made of
-//! its address that nobody has, whether it is let in at once or waits for its address
-//! to be confirmed; and it changes its handle (`patchMe`) to one nobody else has.
+//! its address that nobody has and that is not its password, whether it is let in at
+//! once or waits for its address to be confirmed; it changes its handle (`patchMe`)
+//! to one nobody else has; white space a handle may not hold is refused wherever one
+//! is chosen; and the guesses at the password of an account without an address are
+//! counted at the account, whatever its handle is or becomes.
 
 use fvoci_model::User;
 use fvoci_store::SignupLookup;
@@ -227,4 +230,168 @@ async fn an_account_changes_its_handle_to_one_nobody_else_has() {
         ("ada.l", "Ada")
     );
     th.teardown().await;
+}
+
+/// White space a handle may not hold (a line break, a tab, a line or paragraph
+/// separator, a C1 next line), alone, among spaces or run long, is refused for its
+/// characters wherever a handle is chosen: not read as blank and stored as sent.
+#[tokio::test]
+async fn white_space_a_handle_may_not_hold_is_refused_wherever_one_is_chosen() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let waits = verifying(&smtp).await;
+    let fresh = Setup::native().start().await;
+    let th = Setup::native().start().await.init_basic().await;
+    let link = th.member_link().await;
+    let long = "\n".repeat(100);
+    for raw in [
+        "\n",
+        "\r\n",
+        "\t",
+        " \n ",
+        "\u{0085}",
+        "\u{2028}",
+        "\u{2029}",
+        long.as_str(),
+    ] {
+        let account = json!({"username": raw, "email": "white@a.test", "password": PASSWORD});
+        let mut registration = account.clone();
+        registration["organizationName"] = json!("White");
+        let accept = json!({"token": link, "account": account});
+        let answers = [
+            (
+                "/username",
+                fresh.anonymous().post("/register", &registration).await,
+            ),
+            (
+                "/username",
+                waits.anonymous().post("/register", &registration).await,
+            ),
+            (
+                "/account/username",
+                th.anonymous().post("/invitations/accept", &accept).await,
+            ),
+            (
+                "/username",
+                th.client
+                    .patch("/users/me", &json!({"username": raw}))
+                    .await,
+            ),
+        ];
+        // Each refused at the handle it was sent, for its characters.
+        for (place, refused) in answers {
+            refused.check_status(StatusCode::BAD_REQUEST);
+            assert_eq!(refused.refused_places(), [place], "{raw:?}");
+            assert_eq!(
+                refused.value()["errors"][0]["reason"],
+                "invalid_characters",
+                "{place} {raw:?}: {}",
+                refused.text()
+            );
+        }
+    }
+    assert_eq!(th.client.me().await.username, "user1", "nothing changed");
+    for server in [fresh, th, waits] {
+        server.teardown().await;
+    }
+    smtp.stop().await;
+}
+
+/// A registration that waits at `email` and holds the handle `username`, made past the
+/// routes.
+async fn held_by_a_registration(th: &TestServer, username: &str, email: &str) {
+    let now = fvoci_server::auth::now_millis();
+    let mut waiting = fvoci_store::Signup {
+        id: fvoci_model::new_id(),
+        username: username.to_owned(),
+        email: email.to_owned(),
+        custom_name: String::new(),
+        password_hash: "hash".to_owned(),
+        language: String::new(),
+        start: fvoci_store::SignupStart::Alone,
+        browser_hash: String::new(),
+        terms_version: None,
+        privacy_version: None,
+        consented_at: None,
+        age_confirmed: false,
+        created_at: now,
+        expires_at: now + fvoci_store::SIGNUP_LIFETIME_MILLIS,
+    };
+    th.app
+        .store()
+        .create_signup(&mut waiting, None, now, None)
+        .await
+        .expect("it waits");
+}
+
+/// The handles held by the registrations that wait at `emails`, in their order.
+async fn held(th: &TestServer, emails: &[&str]) -> Vec<String> {
+    let now = fvoci_server::auth::now_millis();
+    let mut handles = Vec::new();
+    for email in emails {
+        let waiting = th.app.store().live_signup(SignupLookup::Email(email), now);
+        handles.push(waiting.await.expect("read").expect("it waits").username);
+    }
+    handles
+}
+
+/// A password that is the numbered handle an account would be given is passed over as
+/// the handle is chosen, not refused (which would tell whether the handles before it
+/// are taken): by a registration, an invitation accepted, and a registration that
+/// waits for its address, made with an organization or by a link. The handle is free
+/// for the next.
+#[tokio::test]
+async fn a_made_handle_is_never_the_password_it_would_show() {
+    let th = Setup::native().start().await;
+    held_by_a_registration(&th, "alexander", "alexander@zero.test").await;
+    let first = json!({
+        "email": "alexander@one.test", "password": "alexander-2", "organizationName": "Ours",
+    });
+    let made: User = th
+        .anonymous()
+        .post("/register", &first)
+        .await
+        .created_json();
+    assert_eq!(made.username, "alexander-3");
+    let link = th.member_link().await;
+    accepted(&th, &link, "alexander@two.test", " Alexander-2 ")
+        .await
+        .check_ok();
+    let signed_in = th.login("alexander@two.test", " Alexander-2 ").await;
+    assert_eq!(signed_in.me().await.username, "alexander-4");
+    accepted(&th, &link, "alexander@three.test", PASSWORD)
+        .await
+        .check_ok();
+    assert_eq!(handle_at(&th, "alexander@three.test").await, "alexander-2");
+    th.teardown().await;
+
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = verifying(&smtp).await;
+    held_by_a_registration(&th, "kairos", "kairos@zero.test").await;
+    let first = json!({
+        "email": "kairos@one.test", "password": "kairos-2", "organizationName": "Kairos works",
+    });
+    th.anonymous()
+        .post("/register", &first)
+        .await
+        .check_status(StatusCode::ACCEPTED);
+    assert_eq!(held(&th, &["kairos@one.test"]).await, ["kairos-3"]);
+    let token = link_token(&smtp.received(1).await[0]);
+    complete_elsewhere(&th, &token, "kairos-2")
+        .await
+        .check_status(StatusCode::OK);
+    // The registration that started nothing went with the server's first account.
+    held_by_a_registration(&th, "kairos", "kairos@again.test").await;
+    let link = th.member_link().await;
+    for (email, password) in [
+        ("kairos@two.test", "KAIROS-2"),
+        ("kairos@three.test", SIGNUP_PASSWORD),
+    ] {
+        accepted(&th, &link, email, password)
+            .await
+            .check_status(StatusCode::ACCEPTED);
+    }
+    let emails = ["kairos@two.test", "kairos@three.test"];
+    assert_eq!(held(&th, &emails).await, ["kairos-4", "kairos-2"]);
+    th.teardown().await;
+    smtp.stop().await;
 }

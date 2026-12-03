@@ -341,7 +341,7 @@ async fn privilege_and_destruction_registers_log_automatically_without_pii() {
         created_at: now - 8 * DAY_MS,
         expires_at: now - DAY_MS,
     };
-    test.create_signup(&mut expired_signup, None, now - 8 * DAY_MS)
+    test.create_signup(&mut expired_signup, None, now - 8 * DAY_MS, None)
         .await
         .expect("expired signup stored");
     assert_eq!(test.remove_ended_signups(now).await.expect("purged"), 1);

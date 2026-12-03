@@ -49,6 +49,38 @@ async fn made(store: &Store, email: &str) -> String {
     user.username
 }
 
+/// A handle the account must not be given (its password) is passed over though it is
+/// free, by an account and by a registration alike, and is the next one's to have.
+#[tokio::test]
+async fn a_made_handle_passes_over_the_one_it_is_to_skip() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let now = now_millis();
+    assert_eq!(made(store, "skip@a.test").await, "skip");
+    let mut alone = account("skip@b.test");
+    store
+        .sign_up_alone(&mut alone, Some("skip-2"))
+        .await
+        .expect("the account");
+    assert_eq!(alone.username, "skip-3");
+    let mut waiting = signup("skip@c.test", now);
+    store
+        .create_signup(&mut waiting, None, now, Some("skip-2"))
+        .await
+        .expect("the registration");
+    assert_eq!(waiting.username, "skip-4");
+    // Not held by anybody: the next account without one to skip has it.
+    assert_eq!(made(store, "skip@d.test").await, "skip-2");
+    // A chosen handle is the account's whatever it is told to skip.
+    let mut chosen = account("skip@e.test");
+    "Skip-9".clone_into(&mut chosen.username);
+    store
+        .sign_up_alone(&mut chosen, Some("skip-9"))
+        .await
+        .expect("the account");
+    assert_eq!(chosen.username, "Skip-9");
+}
+
 #[tokio::test]
 async fn an_account_that_chose_no_handle_gets_the_first_free_one_of_its_address() {
     let test = common::setup().await;
@@ -61,7 +93,7 @@ async fn an_account_that_chose_no_handle_gets_the_first_free_one_of_its_address(
     // A registration is given one as an account is, and holds it against them.
     let mut waiting = signup("young@d.test", now);
     store
-        .create_signup(&mut waiting, None, now)
+        .create_signup(&mut waiting, None, now, None)
         .await
         .expect("the registration");
     given.push(waiting.username);
@@ -140,7 +172,7 @@ async fn make_signup(store: &Store, barrier: &Barrier, email: String) -> String 
     let now = now_millis();
     let mut waiting = signup(&email, now);
     store
-        .create_signup(&mut waiting, None, now)
+        .create_signup(&mut waiting, None, now, None)
         .await
         .expect("the registration");
     waiting.username
@@ -155,7 +187,7 @@ async fn an_account_changes_its_handle_to_one_nobody_else_has() {
     store.create_user(&mut ada).await.expect("the account");
     made(store, "bob@a.test").await;
     store
-        .create_signup(&mut signup("waits@a.test", now), None, now)
+        .create_signup(&mut signup("waits@a.test", now), None, now, None)
         .await
         .expect("the registration");
     let nothing = PersonNameChange::default();

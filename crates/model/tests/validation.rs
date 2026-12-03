@@ -3,7 +3,7 @@
 use fvoci_model::{
     BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS, Block, BlockError, BlockType, Body,
     CARD_FIELDS_MAX_CHARS, CardPropertyDefinition, ChangePasswordRequest, Container,
-    ContainerError, ContainerSearchField, NewAccount, PropertyType, RegisterRequest,
+    ContainerError, ContainerSearchField, NewAccount, PropertyType, RefusalReason, RegisterRequest,
     is_email_valid, is_invisible_or_control,
 };
 use serde_json::json;
@@ -295,6 +295,53 @@ fn a_checked_registration_is_the_tidied_request_that_is_accepted() {
         short.tidied().validate(),
         "refused as the tidied account is"
     );
+}
+
+/// White space a handle may not hold (a line break, a tab, a line or paragraph
+/// separator, a C1 next line), alone, among spaces or run long, is a handle chosen and
+/// refused for its characters: not a blank that the address makes one of, which would
+/// store it as it was sent, past every rule of a handle, its length too.
+#[test]
+fn white_space_a_handle_may_not_hold_is_refused_not_made_of_the_address() {
+    let long = "\n".repeat(100);
+    for raw in [
+        "\n",
+        "\r\n",
+        "\t",
+        " \n ",
+        "\u{0085}",
+        "\u{2028}",
+        "\u{2029}",
+        " \t\n ",
+        long.as_str(),
+    ] {
+        let account = NewAccount {
+            username: raw.to_owned(),
+            email: "alice@example.com".to_owned(),
+            password: "Pa$$word1".to_owned(),
+            ..NewAccount::default()
+        };
+        let request = RegisterRequest {
+            username: raw.to_owned(),
+            email: "alice@example.com".to_owned(),
+            password: "Pa$$word1".to_owned(),
+            ..RegisterRequest::default()
+        };
+        for refused in [
+            account.check().map(|_| ()).expect_err("an account"),
+            request.check().map(|_| ()).expect_err("a registration"),
+        ] {
+            let at: Vec<(&str, RefusalReason)> = refused
+                .iter()
+                .map(|refusal| (refusal.pointer.as_str(), refusal.reason))
+                .collect();
+            assert_eq!(
+                at,
+                [("/username", RefusalReason::InvalidCharacters)],
+                "{raw:?}"
+            );
+        }
+    }
 }
 
 /// A registration names the organization it starts, or none: a name that is left out

@@ -20,9 +20,16 @@ const RANDOM_HANDLES_ASKED: usize = 8;
 
 /// Gives an account or a registration that chose no handle (`username` empty) the
 /// first one made of `email` ([`derive_handle_base`]) that nobody has: the base, then
-/// the numbered ones (`young-2` … `young-20`), then random ones (`young-4821`). A
-/// chosen handle stays as it is. To be called with the names claimed
-/// ([`signups::claim_account_names`]), before the row that holds the handle is stored.
+/// the numbered ones (`young-2` … `young-20`), then random ones (`young-4821`), made
+/// only once every numbered one is somebody's. A chosen handle stays as it is. To be
+/// called with the names claimed ([`signups::claim_account_names`]), before the row
+/// that holds the handle is stored.
+///
+/// `skip_handle` is a made handle the account must not be given though nobody has it:
+/// its password, in lower case (`fvoci_model::CheckedAccount::skipped_handle`), which
+/// a handle would show to everybody. It is passed over here, in memory, and never
+/// asked of the tables, so that what is given tells nothing of it, and nothing of
+/// which handles are taken.
 ///
 /// # Errors
 ///
@@ -33,31 +40,32 @@ pub(crate) async fn settle(
     scope: &mut Scope<'_>,
     username: &mut String,
     email: &str,
+    skip_handle: Option<&str>,
 ) -> Result<(), StoreError> {
     if !username.is_empty() {
         return Ok(());
     }
     let base = derive_handle_base(email);
-    let numbered: Vec<String> = numbered_handles(&base).collect();
-    let random: Vec<String> = (0..RANDOM_HANDLES_ASKED)
+    if let Some(free) = first_free(scope, numbered_handles(&base).collect(), skip_handle).await? {
+        *username = free;
+        return Ok(());
+    }
+    let random = (0..RANDOM_HANDLES_ASKED)
         .map(|_| random_handle(&base))
         .collect();
-    for candidates in [numbered, random] {
-        if let Some(free) = first_free(scope, candidates).await? {
-            *username = free;
-            return Ok(());
-        }
-    }
-    Err(StoreError::Conflict(Taken::Username))
+    let free = first_free(scope, random, skip_handle).await?;
+    *username = free.ok_or(StoreError::Conflict(Taken::Username))?;
+    Ok(())
 }
 
 /// The first of `candidates` (handles in lower case) that no account, deleted or not,
-/// and no registration has, in any letter case: asked of both tables at once. A
-/// registration that ended holds its handle until it is removed, as its unique index
-/// does.
+/// and no registration has, in any letter case, and that is not `skip_handle`: asked of
+/// both tables at once, with `skip_handle` passed over after. A registration that ended
+/// holds its handle until it is removed, as its unique index does.
 async fn first_free(
     scope: &mut Scope<'_>,
     candidates: Vec<String>,
+    skip_handle: Option<&str>,
 ) -> Result<Option<String>, StoreError> {
     let mut sql = scope
         .sql("SELECT lower(username) FROM users WHERE username <> '' AND lower(username) IN (");
@@ -68,7 +76,7 @@ async fn first_free(
     let taken: BTreeSet<String> = scope.all(sql).await?;
     Ok(candidates
         .into_iter()
-        .find(|candidate| !taken.contains(candidate)))
+        .find(|candidate| !taken.contains(candidate) && skip_handle != Some(candidate.as_str())))
 }
 
 impl Store {

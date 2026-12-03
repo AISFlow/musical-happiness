@@ -578,6 +578,8 @@ impl App {
                     Some(user) => user,
                     empty => empty.insert(app.new_account(account, replacing).await?),
                 };
+                let skip_handle = account.skipped_handle();
+                let skip_handle = skip_handle.as_deref();
                 if self.verifies_email() && !mailed_to(&invitation, &user.email) {
                     let browser = SignupMarker::new();
                     let mut signup = app
@@ -585,14 +587,25 @@ impl App {
                         .await?;
                     let reserved = app
                         .store()
-                        .reserve_invitation(&digest, &mut signup, replacing, now, inviter)
+                        .reserve_invitation(
+                            &digest,
+                            &mut signup,
+                            replacing,
+                            now,
+                            inviter,
+                            skip_handle,
+                        )
                         .await;
                     waiting = Some((signup, browser));
                     reserved
                 } else {
                     let acceptor = match replacing {
-                        Some(browser) => Acceptor::Replacing { user, browser },
-                        None => Acceptor::NewAccount(user),
+                        Some(browser) => Acceptor::Replacing {
+                            user,
+                            skip_handle,
+                            browser,
+                        },
+                        None => Acceptor::NewAccount { user, skip_handle },
                     };
                     app.store()
                         .accept_invitation(&digest, acceptor, now, inviter)

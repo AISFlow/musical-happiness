@@ -50,7 +50,7 @@ async fn register_by(store: &Store, token_hash: &str, signup: &mut Signup) {
         .await
         .expect("the maker is found");
     let reserved = store
-        .reserve_invitation(token_hash, signup, None, NOW, maker.inviter())
+        .reserve_invitation(token_hash, signup, None, NOW, maker.inviter(), None)
         .await
         .expect("registered");
     assert!(reserved.accepted().is_some(), "the link lets them register");
@@ -119,12 +119,13 @@ async fn a_registration_again_and_an_acceptance_again_take_turns() {
         let mut renewed = again.clone();
         let registering = tokio::spawn(async move {
             registrar
-                .create_signup(&mut renewed, Some("one"), AFTER)
+                .create_signup(&mut renewed, Some("one"), AFTER, None)
                 .await
         });
         let holding = gate.stopped(&registering).await;
         let accepting = tokio::spawn(async move {
             let replacing = Acceptor::Replacing {
+                skip_handle: None,
                 user: &mut account,
                 browser: "two",
             };
@@ -138,10 +139,11 @@ async fn a_registration_again_and_an_acceptance_again_take_turns() {
         let accepted = ended(accepting).await.expect("accepted");
         assert!(accepted.accepted().is_some(), "let in");
     } else {
-        test.create_signup(&mut again, Some("one"), AFTER)
+        test.create_signup(&mut again, Some("one"), AFTER, None)
             .await
             .expect("registered again");
         let replacing = Acceptor::Replacing {
+            skip_handle: None,
             user: &mut account,
             browser: "two",
         };
@@ -210,6 +212,7 @@ async fn an_acceptance_again_and_a_revocation_of_its_link_take_turns() {
         let acceptor = test.store.clone();
         let accepting = tokio::spawn(async move {
             let replacing = Acceptor::Replacing {
+                skip_handle: None,
                 user: &mut account,
                 browser: "mine",
             };
@@ -234,6 +237,7 @@ async fn an_acceptance_again_and_a_revocation_of_its_link_take_turns() {
         assert!(ended(revoking).await.expect("revoked"), "and revoked after");
     } else {
         let replacing = Acceptor::Replacing {
+            skip_handle: None,
             user: &mut account,
             browser: "mine",
         };

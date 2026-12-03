@@ -256,8 +256,9 @@ pub use graph::{
     GraphNode, GraphNodeKind, ParseGraphNodeKindError, WorkspaceGraph,
 };
 pub use handle::{
-    FALLBACK_HANDLE, HANDLE_BASE_MAX_LENGTH, LAST_NUMBERED_HANDLE, derive_handle_base, handle,
-    handle_member, numbered_handles, random_handle,
+    FALLBACK_HANDLE, HANDLE_BASE_MAX_LENGTH, LAST_NUMBERED_HANDLE, chooses_handle,
+    derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
+    random_handle,
 };
 pub use id::{is_id, new_id};
 pub use invitation::{
