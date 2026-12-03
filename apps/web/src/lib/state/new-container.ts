@@ -27,6 +27,8 @@ export interface ContainerDraft {
   visibility: ContainerVisibility;
   /** A trip read from this `.xlsx` workbook, for a trip. */
   file?: File | undefined;
+  /** A board made in the browser from one of its own templates (`state/rnr-board.ts`). */
+  template?: 'academic-rnr' | undefined;
 }
 
 /**

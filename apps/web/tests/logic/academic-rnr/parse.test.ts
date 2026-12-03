@@ -1,0 +1,192 @@
+/**
+ * The decision letter's parser: who wrote each part (English and Korean
+ * headings, ScholarOne's "Reviewer: 1"), the comments of a part by number,
+ * bullet or paragraph, the severity from the section or the words, the
+ * greeting and the signature passed over, and the limits.
+ */
+import { describe, expect, it } from 'vitest';
+
+import {
+  MAX_ITEMS,
+  readDecisionLetter,
+  severityIn,
+  severityOf,
+} from '../../../src/lib/features/academic-rnr/parse/decision-letter.ts';
+import { cleanLetter, readLine } from '../../../src/lib/features/academic-rnr/parse/lines.ts';
+import { SAMPLE_LETTER } from '../../../src/lib/features/academic-rnr/parse/sample.ts';
+
+const codes = (text: string): string[] => readDecisionLetter(text).items.map((item) => item.code);
+
+describe('the sample letter', () => {
+  const read = readDecisionLetter(SAMPLE_LETTER);
+
+  it('gives the associate editor’s and both reviewers’ comments, coded in the letter’s order', () => {
+    expect(read.items.map((item) => item.code)).toEqual([
+      'AE.1',
+      'AE.2',
+      'R1.1',
+      'R1.2',
+      'R1.3',
+      'R1.4',
+      'R1.5',
+      'R2.1',
+      'R2.2',
+      'R2.3',
+      'R2.4',
+    ]);
+    expect(read.cut).toBe(false);
+  });
+
+  it('takes Major and Minor (주요/기타) from the sections, and editorial from the words', () => {
+    const severity = Object.fromEntries(read.items.map((item) => [item.code, item.severity]));
+    expect(severity['R1.1']).toBe('major');
+    expect(severity['R1.4']).toBe('minor');
+    expect(severity['R1.5']).toBe('editorial');
+    expect(severity['R2.1']).toBe('major');
+    expect(severity['R2.4']).toBe('editorial');
+  });
+
+  it('passes over the greeting, the summary and the signature', () => {
+    expect(read.passedOver).toBeGreaterThanOrEqual(2);
+    const all = read.items.map((item) => item.comment).join('\n');
+    expect(all).not.toMatch(/Sincerely|Jane Doe|Editor-in-Chief/);
+  });
+
+  it('titles an item by its first sentence, without its full stop', () => {
+    const first = read.items.find((item) => item.code === 'R1.1');
+    expect(first?.title).toBe('Endogeneity');
+    expect(first?.comment.startsWith('Endogeneity.')).toBe(true);
+  });
+});
+
+describe('readDecisionLetter', () => {
+  it('reads Korean headings: 심사위원 1, 심사자 B, 제3심사위원', () => {
+    const letter = [
+      '심사위원 1',
+      '1. 표본 기간을 늘려 주십시오.',
+      '2. 변수 정의를 부록에 넣어 주십시오.',
+      '심사자 B',
+      '- 내생성 문제를 다루어 주십시오.',
+      '제3심사위원 의견',
+      '1) 결론을 줄여 주십시오.',
+    ].join('\n');
+    const read = readDecisionLetter(letter);
+    expect(read.items.map((item) => [item.code, item.source])).toEqual([
+      ['R1.1', 'reviewer1'],
+      ['R1.2', 'reviewer1'],
+      ['R2.1', 'reviewer2'],
+      ['R3.1', 'reviewer3'],
+    ]);
+  });
+
+  it('reads the editor, ScholarOne’s "Reviewer: 1" and "Comments to the Author"', () => {
+    const letter = [
+      'Editor’s comments:',
+      'Please shorten the paper to 30 pages.',
+      '',
+      'Reviewer: 1',
+      '',
+      'Comments to the Author',
+      '1. The sample period ends in 2019; please extend it.',
+      '2. Typo on page 4.',
+    ].join('\n');
+    expect(codes(letter)).toEqual(['E.1', 'R1.1', 'R1.2']);
+  });
+
+  it('reads Major and Minor sections, numbered or not, and a heading in bold', () => {
+    const letter = [
+      '**Reviewer 2**',
+      '',
+      'MAJOR COMMENTS',
+      '',
+      '1. The identification relies on a weak instrument.',
+      '',
+      '2. Standard errors should be clustered by firm.',
+      '',
+      'Minor comments:',
+      '',
+      '- Please check the reference list for consistency.',
+    ].join('\n');
+    const read = readDecisionLetter(letter);
+    expect(read.items.map((item) => [item.code, item.severity])).toEqual([
+      ['R2.1', 'major'],
+      ['R2.2', 'major'],
+      ['R2.3', 'minor'],
+    ]);
+  });
+
+  it('keeps a numbered comment’s following lines and sub-points in it', () => {
+    const letter = [
+      'Reviewer 1',
+      '1. Robustness.',
+      '   (a) Use the press-based measure.',
+      '   (b) Report the results by industry.',
+      '2. Clarity.',
+    ].join('\n');
+    const [first, second] = readDecisionLetter(letter).items;
+    expect(first?.comment).toContain('(a) Use the press-based measure.');
+    expect(first?.comment).toContain('(b) Report the results by industry.');
+    expect(second?.comment).toBe('Clarity.');
+  });
+
+  it('reads a reviewer’s paragraphs as comments where nothing is numbered', () => {
+    const letter = [
+      'Reviewer 3',
+      '',
+      'The paper is interesting but the contribution is unclear.',
+      '',
+      'The tables lack units.',
+    ].join('\n');
+    expect(codes(letter)).toEqual(['R3.1', 'R3.2']);
+  });
+
+  it('gives nothing for a letter without a reviewer heading or numbered comment', () => {
+    const read = readDecisionLetter('Thank you for your submission. We will be in touch.');
+    expect(read.items).toEqual([]);
+  });
+
+  it('stops at its limit of items and says it was cut', () => {
+    const many = [
+      'Reviewer 1',
+      ...Array.from({ length: MAX_ITEMS + 5 }, (_, at) => `${at + 1}. Comment ${at}.`),
+    ];
+    const read = readDecisionLetter(many.join('\n'));
+    expect(read.items).toHaveLength(MAX_ITEMS);
+    expect(read.cut).toBe(true);
+  });
+
+  it('reads CRLF, tabs, zero-width spaces and control characters as text', () => {
+    const letter = 'Reviewer 1\r\n1.\tThe​ sample\u0007 is small.\r\n2. Typo.';
+    const read = readDecisionLetter(letter);
+    expect(read.items.map((item) => item.comment)).toEqual(['The sample is small.', 'Typo.']);
+  });
+});
+
+describe('severity', () => {
+  it('reads the words of a comment', () => {
+    expect(severityOf('There is a typo in Table 2.')).toBe('editorial');
+    expect(severityOf('맞춤법을 확인해 주십시오.')).toBe('editorial');
+    expect(severityOf('A minor point: the axis label.')).toBe('minor');
+    expect(severityOf('The model is misspecified.')).toBe('major');
+  });
+
+  it('keeps the section’s, but makes a minor section’s typo editorial', () => {
+    expect(severityIn('major', 'There is a typo.')).toBe('major');
+    expect(severityIn('minor', 'There is a typo.')).toBe('editorial');
+    expect(severityIn('minor', 'Add a robustness test.')).toBe('minor');
+  });
+});
+
+describe('lines', () => {
+  it('cleans a letter to NFC with no control character and no lone surrogate', () => {
+    const text = cleanLetter('A\u0000B\uD800C가\r\nD\u0085');
+    expect(text).toBe('AB가\nD'.normalize('NFC').replace('B', 'BC'));
+  });
+
+  it('reads a numbered line, a bullet, a section and a source', () => {
+    expect(readLine('3) The sample.')).toMatchObject({ kind: 'numbered' });
+    expect(readLine('• The sample.')).toMatchObject({ kind: 'bullet' });
+    expect(readLine('Minor Comments')).toMatchObject({ kind: 'section', severity: 'minor' });
+    expect(readLine('Associate Editor')).toMatchObject({ kind: 'source', source: 'associate' });
+  });
+});

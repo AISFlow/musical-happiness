@@ -1,0 +1,74 @@
+/**
+ * The response letter in Markdown, for a file or the clipboard: a heading
+ * for the letter, its particulars, a heading for each source and each
+ * item, the comment quoted, the response after "Response.", the change to
+ * the manuscript quoted after where it was made. Every character Markdown
+ * would read as markup is escaped, so that what was written is what reads.
+ */
+import {
+  itemHeading,
+  manuscriptLine,
+  paragraphsOf,
+  type Letter,
+  type LetterItem,
+} from './letter.ts';
+
+/** `text` with what Markdown reads as markup escaped, at the start of a line too. */
+export function escapeMarkdown(text: string): string {
+  return text
+    .replace(/[\\`*_[\]<>|~&]/g, (char) => `\\${char}`)
+    .replace(/^(\s*)(\d+)([.)])/gm, '$1$2\\$3')
+    .replace(/^(\s*)([-=+#!])/gm, '$1\\$2');
+}
+
+/** A paragraph with its lines kept: a line's end a hard break. */
+const paragraph = (text: string): string => escapeMarkdown(text).split('\n').join('  \n');
+
+const quoted = (text: string): string =>
+  paragraphsOf(text)
+    .map((one) => paragraph(one).replace(/^/gm, '> '))
+    .join('\n>\n');
+
+function itemMarkdown(letter: Letter, item: LetterItem): string {
+  const { words } = letter;
+  const response = paragraphsOf(item.response);
+  const out = [`### ${escapeMarkdown(itemHeading(item))}`, '', quoted(item.comment), ''];
+  const said =
+    response.length > 0 ? response.map(paragraph) : [`*${escapeMarkdown(words.noResponse)}*`];
+  out.push(
+    `**${escapeMarkdown(words.response)}.** ${said[0] ?? ''}`,
+    '',
+    ...said.slice(1).flatMap((one) => [one, '']),
+  );
+  if (item.location) {
+    out.push(`**${escapeMarkdown(words.location)}:** ${escapeMarkdown(item.location)}`, '');
+  }
+  if (item.changes.trim() !== '') {
+    out.push(`**${escapeMarkdown(words.changes)}:**`, '', quoted(item.changes), '');
+  }
+  return out.join('\n');
+}
+
+/** The letter in Markdown. */
+export function letterMarkdown(letter: Letter): string {
+  const { meta, words } = letter;
+  const details = [
+    meta.journal.trim()
+      ? `**${escapeMarkdown(words.journal)}:** ${escapeMarkdown(meta.journal.trim())}`
+      : '',
+    manuscriptLine(meta)
+      ? `**${escapeMarkdown(words.manuscript)}:** ${escapeMarkdown(manuscriptLine(meta))}`
+      : '',
+    `**${escapeMarkdown(words.round)}:** ${escapeMarkdown(words.rounds[meta.round])}`,
+  ].filter((line) => line !== '');
+  const out = [`# ${escapeMarkdown(words.title)}`, '', details.join('  \n'), ''];
+  for (const one of paragraphsOf(meta.opening)) out.push(paragraph(one), '');
+  for (const group of letter.groups) {
+    out.push(`## ${escapeMarkdown(group.heading)}`, '');
+    for (const item of group.items) out.push(itemMarkdown(letter, item));
+  }
+  return `${out
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trimEnd()}\n`;
+}

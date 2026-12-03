@@ -1,0 +1,172 @@
+/**
+ * The R&R board in the state (state/rnr-board.ts, features/academic-rnr/
+ * materialize.ts): the template made with its six properties and three
+ * views; a letter's items added to another board, which is given the
+ * properties it lacks (its own "Status" kept and told apart), as one step
+ * of the history that undo takes back and redo brings again; the cards'
+ * bodies read back; and what a reader cannot do.
+ */
+import { describe, expect, it, vi } from 'vitest';
+
+import { HEADINGS_EN, sectionsOf } from '$lib/features/academic-rnr/body.ts';
+import { cardDraftOf, materialize } from '$lib/features/academic-rnr/materialize.ts';
+import { numbered, type RnrItem } from '$lib/features/academic-rnr/model.ts';
+import { isRnrBoard, rnrProperties, stageOfLabel } from '$lib/logic/rnr-schema.ts';
+import {
+  newRnrBoard,
+  readRnrBodies,
+  RNR_BATCH_LIMIT,
+  withRnrProperties,
+} from '$lib/state/rnr-board.ts';
+
+import { openFirstBoard, setup, STATUS } from './support.ts';
+
+/** The item of `key` among `items`. */
+function itemOf(key: string): RnrItem {
+  const found = items.find((item) => item.key === key);
+  if (!found) throw new Error(`no item ${key}`);
+  return found;
+}
+
+const items: RnrItem[] = numbered([
+  {
+    key: 'a',
+    source: 'reviewer1',
+    severity: 'major',
+    title: 'Endogeneity',
+    comment: 'Endogeneity. Control for returns.',
+    code: '',
+  },
+  {
+    key: 'b',
+    source: 'associate',
+    severity: 'minor',
+    title: 'Contribution',
+    comment: 'State the contribution.',
+    code: '',
+  },
+]);
+
+describe('the template', () => {
+  it('makes a board with the six properties and the three views, in the sidebar', async () => {
+    const { workspace } = setup();
+    await workspace.load();
+    const made = await newRnrBoard(workspace, { title: '', visibility: 'open' }, workspace.info);
+    expect(made?.title).toBe('Journal R&R Revision Matrix');
+    expect(made && isRnrBoard(made.cardProperties)).toBe(true);
+    const found = rnrProperties(made?.cardProperties ?? []);
+    expect(Object.keys(found).sort()).toEqual(
+      ['code', 'location', 'owner', 'severity', 'source', 'status'].sort(),
+    );
+    expect(found.source?.options.map((option) => option.label)).toEqual([
+      'Editor',
+      'Associate Editor',
+      'Reviewer 1',
+      'Reviewer 2',
+      'Reviewer 3',
+    ]);
+    expect(found.status?.options.map((option) => stageOfLabel(option.label))).toEqual([
+      'todo',
+      'analysis',
+      'revised',
+      'answered',
+    ]);
+    expect(workspace.sidebar.flatMap((entry) => entry.containers).map((one) => one.id)).toContain(
+      made?.id,
+    );
+    const board = await workspace.openBoard(made?.id ?? '');
+    const views = board.views.map((view) => [view.title, view.fields.viewType]);
+    expect(views).toEqual([
+      ['Board by reviewer', 'board'],
+      ['Response table', 'table'],
+      ['Progress kanban', 'board'],
+    ]);
+    expect(board.views[0]?.fields.groupBy).toBe(found.source?.id);
+    expect(board.views[1]?.fields.sort[0]?.propertyId).toBe(found.code?.id);
+    expect(board.views[2]?.fields.groupBy).toBe(found.status?.id);
+  });
+
+  it('makes nothing without a space', async () => {
+    const { workspace } = setup();
+    expect(
+      await newRnrBoard(workspace, { title: 'x', visibility: 'open' }, undefined),
+    ).toBeUndefined();
+  });
+});
+
+describe('a letter added to another board', () => {
+  it('keeps the board’s own Status and gives the R&R properties after it', () => {
+    const have = [{ id: STATUS, name: 'Status', type: 'select' as const, options: [] }];
+    const next = withRnrProperties(have);
+    expect(next[0]).toBe(have[0]);
+    expect(next.map((property) => property.name)).toContain('Status (R&R)');
+    expect(rnrProperties(next).status?.name).toBe('Status (R&R)');
+    expect(withRnrProperties(next)).toEqual(next);
+  });
+
+  it('adds its cards in one step: undo deletes them, redo brings them back', async () => {
+    const { board, workspace, backend } = await openFirstBoard();
+    const before = board.cards.length;
+    expect(await materialize(board, items)).toEqual({ ok: true, count: 2 });
+    const found = rnrProperties(board.board?.cardProperties ?? []);
+    expect(found.code && found.source && found.status).toBeTruthy();
+    const added = board.cards.filter((card) => card.title === 'Endogeneity');
+    expect(added).toHaveLength(1);
+    const values = added[0]?.fields.properties ?? {};
+    expect(values[found.code?.id ?? '']).toBe('R1.1');
+    const optionOf = (id: unknown) => found.source?.options.find((one) => one.id === id)?.label;
+    expect(optionOf(values[found.source?.id ?? ''])).toBe('Reviewer 1');
+    const bodies = await readRnrBodies(board, [added[0]?.id ?? ''], () => false);
+    expect(sectionsOf(bodies.get(added[0]?.id ?? ''))).toEqual({
+      comment: 'Endogeneity. Control for returns.',
+      response: '',
+      changes: '',
+    });
+    await workspace.undo.undo();
+    expect(board.cards).toHaveLength(before);
+    expect((await backend.cards(board.boardId)).length).toBe(before);
+    await workspace.undo.redo();
+    expect(board.cards).toHaveLength(before + 2);
+  });
+
+  it('keeps the cards it made when one is refused, and says how many', async () => {
+    const { board, backend } = await openFirstBoard();
+    const before = board.cards.length;
+    const create = backend.createCard.bind(backend);
+    let calls = 0;
+    const refused = vi.spyOn(backend, 'createCard').mockImplementation((boardId, draft) => {
+      calls += 1;
+      return calls === 2 ? Promise.reject(new Error('refused')) : create(boardId, draft);
+    });
+    expect(await materialize(board, items)).toEqual({ ok: true, count: 1 });
+    expect(board.cards).toHaveLength(before + 1);
+    // Made in the order of the letter: the associate editor's item, not the reviewer's after it.
+    expect(board.cards.some((card) => card.title === 'Contribution')).toBe(true);
+    expect(board.cards.some((card) => card.title === 'Endogeneity')).toBe(false);
+    expect(board.workspace.problems.map((problem) => problem.action)).toEqual(['save']);
+    refused.mockRestore();
+  });
+
+  it('writes its body under the headings of the reader’s language', () => {
+    const properties = withRnrProperties([]);
+    const draft = cardDraftOf(itemOf('a'), properties, HEADINGS_EN);
+    expect(draft.title).toBe('Endogeneity');
+    expect(sectionsOf(draft.body).comment).toBe('Endogeneity. Control for returns.');
+    expect(Object.keys(draft.properties ?? {})).toHaveLength(4);
+  });
+
+  it('refuses more than one batch, and a reader', async () => {
+    const { board } = await openFirstBoard();
+    const many = Array.from({ length: RNR_BATCH_LIMIT + 1 }, () => itemOf('a'));
+    expect(await materialize(board, many)).toEqual({ ok: false, problem: 'too-many' });
+    Object.defineProperty(board, 'canEdit', { get: () => false });
+    expect(await materialize(board, items)).toEqual({ ok: false, problem: 'read-only' });
+  });
+
+  it('reads no body once stopped', async () => {
+    const { board } = await openFirstBoard();
+    const ids = board.cards.map((card) => card.id);
+    const bodies = await readRnrBodies(board, ids, () => true);
+    expect(bodies.size).toBeLessThan(ids.length);
+  });
+});
