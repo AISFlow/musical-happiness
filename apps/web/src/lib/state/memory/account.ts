@@ -14,7 +14,7 @@ import { readDisplaySettings } from '../../logic/display.ts';
 import { readLanguageSettings } from '../../logic/language.ts';
 import { readNotifySettings } from '../../logic/notify-settings.ts';
 import { isTimeZone, readRegionalSettings } from '../../logic/regional.ts';
-import { readDisplayName } from '../../logic/users.ts';
+import { readDisplayName, REFUSED_IN_DISPLAY_NAME, trimWhiteSpace } from '../../logic/users.ts';
 import type { AccountSettings, AccountSettingsPatch, User } from '../backend.ts';
 
 import { fail } from './refuse.ts';
@@ -57,23 +57,22 @@ function credentials(value: unknown): PersonName['credentials'] {
   return read;
 }
 
-/** Characters a handle may not have: control, format and line or paragraph separators. */
-const HIDDEN_IN_HANDLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
-
 /**
- * A handle as the server reads it (`patchMe`): without the white space around
- * it, not blank, at most 64 characters, without `@` or what shows nothing, and
- * nobody else's in any letter case. Refused at `username`.
+ * A handle as the server reads it (`patchMe`): without `@` or the characters a
+ * display name refuses (asked first, so that a line break or a separator is not
+ * trimmed away as white space), then without the white space around it, not
+ * blank, at most 64 characters, and nobody else's in any letter case. Refused at
+ * `username`.
  */
 function handleOf(world: World, userId: string, value: unknown): string {
   const refuse = (status: 400 | 409, detail: string, reason: string): never =>
     fail(status, detail, { field: 'username', reason });
   if (typeof value !== 'string') return refuse(400, 'username must be a string', 'invalid');
-  const handle = value.trim();
-  if (handle === '') return refuse(400, 'username is required', 'required');
-  if (value.includes('@') || HIDDEN_IN_HANDLE.test(value)) {
+  if (value.includes('@') || REFUSED_IN_DISPLAY_NAME.test(value)) {
     return refuse(400, "username must not contain '@'", 'invalid_characters');
   }
+  const handle = trimWhiteSpace(value);
+  if (handle === '') return refuse(400, 'username is required', 'required');
   // Counted in characters, as the server counts.
   if (Array.from(handle).length > 64) return refuse(400, 'username is too long', 'too_long');
   const lower = handle.toLowerCase();

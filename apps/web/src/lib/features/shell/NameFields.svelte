@@ -57,12 +57,17 @@
    */
   // svelte-ignore state_referenced_locally (as the draft)
   let base = $state.raw<PersonName>(copied(stored));
-  /** The handle as stored, as the form started from it (as `base`), and as the reader types it. */
+  /** The handle as stored. */
   const username = $derived(workspace.me?.username ?? '');
-  // svelte-ignore state_referenced_locally (as the draft)
-  let handleBase = $state(username);
-  // svelte-ignore state_referenced_locally (as the draft)
-  let handle = $state(username);
+  /**
+   * The handle as the reader typed it, and the stored one they typed over (as
+   * `base`). None until they type: the field follows the stored handle then, so
+   * that one changed meanwhile elsewhere (another tab) shows, and is no edit of
+   * theirs to ask about or to send.
+   */
+  let typed = $state<{ value: string; over: string } | null>(null);
+  const handle = $derived(typed?.value ?? username);
+  const handleBase = $derived(typed?.over ?? username);
   let working = $state(false);
   let saved = $state(false);
   let problems = $state<
@@ -70,7 +75,7 @@
   >({});
 
   const changed = $derived(
-    JSON.stringify(draft) !== JSON.stringify(stored) || handle.trim() !== username,
+    JSON.stringify(draft) !== JSON.stringify(stored) || handle.trim() !== handleBase,
   );
   holdClose(() => (changed && !working ? 'unsaved' : undefined));
   const preview = $derived(shownName(draft) || handle.trim());
@@ -100,6 +105,11 @@
     return patch;
   }
 
+  /** Keeps what the reader typed in the handle's field, until it is the stored handle again. */
+  function typeHandle(value: string): void {
+    typed = value === username ? null : { value, over: typed?.over ?? username };
+  }
+
   /** The members of `draft` the reader changed from `from`. */
   function editedOf(draft: PersonName, from: PersonName): NameChange {
     const keys = Object.keys(draft) as (keyof PersonName)[];
@@ -125,8 +135,7 @@
       // As the server keeps it: without the white space around each part.
       draft = copied(storedOf(workspace));
       base = copied(draft);
-      handle = workspace.me?.username ?? '';
-      handleBase = handle;
+      typed = null;
       saved = true;
     } catch (error) {
       const refused = isBackendError(error) ? error.errors : [];
@@ -186,7 +195,7 @@
       <Input
         id="{uid}-username"
         name="username"
-        bind:value={handle}
+        bind:value={() => handle, typeHandle}
         readonly={working}
         autocomplete="off"
         autocapitalize="none"

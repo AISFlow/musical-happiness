@@ -71,26 +71,44 @@ describe('the @mention handle in the settings', () => {
     expect(handle).not.toHaveAttribute('aria-invalid');
   });
 
-  it('leaves a handle changed meanwhile in another tab as it is when only the name is saved', async () => {
+  it('follows a handle changed meanwhile in another tab, as no edit to ask about or to send', async () => {
     const { workspace, backend, name, handle } = await settings();
-    const started = workspace.me?.username;
+    const save = within(name).getByRole('button', { name: m.account_display_name_save() });
+    expect(save).toBeDisabled();
     await backend.patchMe({ username: 'elsewhere' });
     await waitFor(() => {
-      expect(workspace.me?.username).toBe('elsewhere');
+      expect(handle).toHaveValue('elsewhere');
     });
-    // The field keeps what the form started from, as the name's parts do.
-    expect(handle).toHaveValue(started);
+    // Nothing of the reader's is changed: nothing to save, nothing to ask before closing.
+    expect(save).toBeDisabled();
     await fireEvent.input(within(name).getByRole('textbox', { name: 'Name of your own' }), {
       target: { value: 'Ada' },
     });
-    await fireEvent.click(
-      within(name).getByRole('button', { name: m.account_display_name_save() }),
-    );
+    await fireEvent.click(save);
     await waitFor(() => {
       expect(workspace.me?.displayName).toBe('Ada');
     });
     expect(workspace.me?.username).toBe('elsewhere');
     expect(handle).toHaveValue('elsewhere');
+    expect(save).toBeDisabled();
+  });
+
+  it('keeps a handle the reader typed when another tab changes it meanwhile, and saves theirs', async () => {
+    const { workspace, backend, name, handle } = await settings();
+    const save = within(name).getByRole('button', { name: m.account_display_name_save() });
+    await fireEvent.input(handle, { target: { value: 'typed.here' } });
+    await backend.patchMe({ username: 'elsewhere' });
+    await waitFor(() => {
+      expect(workspace.me?.username).toBe('elsewhere');
+    });
+    expect(handle).toHaveValue('typed.here');
+    expect(save).toBeEnabled();
+    await fireEvent.click(save);
+    await waitFor(() => {
+      expect(workspace.me?.username).toBe('typed.here');
+    });
+    expect(handle).toHaveValue('typed.here');
+    expect(save).toBeDisabled();
   });
 
   it('says a blank handle is wanted, and sends nothing of the name with it', async () => {

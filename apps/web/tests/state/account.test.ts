@@ -81,6 +81,9 @@ describe('the @mention handle, in memory', () => {
     expect((await backend.me()).displayName).toBe('Ada');
     // The reader's own, in another case, is no collision.
     expect((await backend.patchMe({ username: 'ADA.L' })).username).toBe('ADA.L');
+    // A flag's tag characters are no format characters to refuse, as on the server.
+    const flag = '\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}';
+    expect((await backend.patchMe({ username: `ada${flag}` })).username).toBe(`ada${flag}`);
   });
 
   it('refuses what the server refuses, at the member, and changes nothing with it', async () => {
@@ -89,7 +92,24 @@ describe('the @mention handle, in memory', () => {
     for (const [username, reason] of [
       ['a@b.test', 'invalid_characters'],
       [`a${String.fromCharCode(0x202e)}b`, 'invalid_characters'],
+      // White space a handle may not hold is refused for itself, not trimmed away.
+      ['\n', 'invalid_characters'],
+      ['\r\n', 'invalid_characters'],
+      ['\t', 'invalid_characters'],
+      [' \n ', 'invalid_characters'],
+      ['\u0085', 'invalid_characters'],
+      ['\u2028', 'invalid_characters'],
+      ['\u2029', 'invalid_characters'],
+      ['\n'.repeat(100), 'invalid_characters'],
+      // What shows nothing, letter or not, as a display name refuses it.
+      ['\ufeff', 'invalid_characters'],
+      ['a\u3164b', 'invalid_characters'],
+      ['a\u115fb', 'invalid_characters'],
+      ['a\uffa0b', 'invalid_characters'],
+      ['a\u2800b', 'invalid_characters'],
+      ['a\u034fb', 'invalid_characters'],
       ['   ', 'required'],
+      ['\u00a0\u3000', 'required'],
       ['x'.repeat(65), 'too_long'],
     ] as const) {
       const refused = await rejection(backend.patchMe({ username, customName: 'Nope' }));

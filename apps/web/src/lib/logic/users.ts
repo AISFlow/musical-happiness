@@ -34,9 +34,9 @@ export const DISPLAY_NAME_MAX_LENGTH = 64;
  * server's rule): those that show nothing (the Hangul fillers and the blank
  * Braille pattern among them, which are letters), break a line or turn the
  * text around, with which a
- * name could look empty, or like another.
+ * name could look empty, or like another. A handle refuses them too.
  */
-const REFUSED_IN_DISPLAY_NAME =
+export const REFUSED_IN_DISPLAY_NAME =
   // The grapheme joiner (U+034F) combines, and so stands outside the class.
   // eslint-disable-next-line no-control-regex -- the control characters are what is refused
   /\u034f|[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff9-\ufffb]/u;
@@ -50,6 +50,11 @@ const SPACE =
 const LEADING_SPACE = new RegExp(`^${SPACE}+`, 'u');
 const TRAILING_SPACE = new RegExp(`${SPACE}+$`, 'u');
 
+/** `raw` without the white space around it, as the server trims it (`str::trim`). */
+export function trimWhiteSpace(raw: string): string {
+  return raw.replace(LEADING_SPACE, '').replace(TRAILING_SPACE, '');
+}
+
 /**
  * Reads a display name as the server does: without the white space around
  * it, empty for none. Answers the name to store, or why it is refused
@@ -58,7 +63,7 @@ const TRAILING_SPACE = new RegExp(`${SPACE}+$`, 'u');
 export function readDisplayName(
   raw: string,
 ): { name: string } | { refused: 'too_long' | 'invalid_characters' } {
-  const name = raw.replace(LEADING_SPACE, '').replace(TRAILING_SPACE, '');
+  const name = trimWhiteSpace(raw);
   if (name.length > DISPLAY_NAME_MAX_LENGTH) return { refused: 'too_long' };
   if (REFUSED_IN_DISPLAY_NAME.test(name)) return { refused: 'invalid_characters' };
   return { name };

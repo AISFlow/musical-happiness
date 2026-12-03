@@ -105,6 +105,22 @@ describe('the sign-in page', () => {
     ).toEqual(['email', 'displayName', 'password']);
   });
 
+  it('tells a password that is the handle the address makes as unmet, as the server refuses it', async () => {
+    signIn();
+    await fireEvent.click(await screen.findByRole('button', { name: m.account_to_register() }));
+    await fireEvent.input(screen.getByLabelText(m.account_email()), {
+      target: { value: 'alex.1234+work@example.com' },
+    });
+    const password = screen.getByLabelText(/^password$/i);
+    const distinct = screen.getByTestId('password-rule-distinct');
+    // Long enough and of three classes: only the handle `alex.1234` makes it unmet.
+    await fireEvent.input(password, { target: { value: 'Alex.1234' } });
+    expect(screen.getByTestId('password-rule-classes')).toHaveTextContent('✓');
+    expect(distinct).toHaveTextContent('•');
+    await fireEvent.input(password, { target: { value: 'alex.12345' } });
+    expect(distinct).toHaveTextContent('✓');
+  });
+
   it('puts the focus in the first field of the form it turns to', async () => {
     signIn();
     await fireEvent.click(await screen.findByRole('button', { name: m.account_to_register() }));

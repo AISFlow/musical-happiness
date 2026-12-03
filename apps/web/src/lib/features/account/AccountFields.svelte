@@ -12,7 +12,7 @@
 <script lang="ts">
   import NewPasswordFields from '$lib/components/password/NewPasswordFields.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
+  import { deriveHandleBase, type PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
 
@@ -34,6 +34,8 @@
   }: Props = $props();
 
   let passwordFields: PasswordConfirmHandle | null = null;
+  /** The handle the account is given, chose it none: a password may not be it either. */
+  const madeHandle = $derived(deriveHandleBase(email));
 
   export function resetConfirm(): void {
     passwordFields?.resetConfirm();
@@ -100,6 +102,7 @@
   confirmName="confirmPassword"
   label={m.account_password()}
   bind:value={password}
+  username={madeHandle}
   {email}
   problem={problems.password}
   problemTestid="problem-password"
