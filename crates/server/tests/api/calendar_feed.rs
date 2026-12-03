@@ -816,7 +816,14 @@ async fn calendar_feed_emits_rrule_for_due_anchored_recurring_cards_due_on_a_dat
         &fvoci_model::TimeZone::default(),
     )
     .expect("today");
-    let due_day = fvoci_model::add_days(&today_str, 3).expect("due_day");
+    // On one of its weekdays: a rule on weekdays from any other day is left out.
+    let due_day = fvoci_model::add_days(&today_str, 3)
+        .expect("due_day")
+        .parse::<jiff::civil::Date>()
+        .expect("a date")
+        .nth_weekday(1, jiff::civil::Weekday::Monday)
+        .expect("a Monday")
+        .to_string();
     let until_day = fvoci_model::add_days(&today_str, 30).expect("until_day");
     let expected_until = until_day.replace('-', "");
 
@@ -898,7 +905,8 @@ async fn calendar_feed_emits_rrule_for_due_anchored_recurring_cards_due_on_a_dat
         lines.iter().any(|line| line == "SUMMARY:Timed Weekly"),
         "the timed card is in the feed: {lines:?}"
     );
-    let expected_rrule = format!("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL={expected_until}");
+    let expected_rrule =
+        format!("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;WKST=MO;UNTIL={expected_until}");
     assert_eq!(
         lines
             .iter()
