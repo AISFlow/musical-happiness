@@ -39,13 +39,19 @@ async function openGraph(page: Page): Promise<void> {
   await expect(nodes(page).first()).toBeAttached();
 }
 
-/** A canvas view added to the welcome board, its cards drawn. */
+/**
+ * A canvas view added to the welcome board, its cards drawn, and the menu it was added
+ * from gone: on a phone its sheet fades out over the plane, and takes a pointer meant
+ * for the plane while it does.
+ */
 async function openCanvas(page: Page, info: Parameters<typeof openView>[1]): Promise<void> {
   await openView(page, info, ...WELCOME);
   await page.getByTestId('view-header').locator('[data-tool="views"]').click();
-  await page.getByRole('menuitem', { name: 'Add canvas view' }).click();
+  const add = page.getByRole('menuitem', { name: 'Add canvas view' });
+  await add.click();
   await expect(page.getByTestId('canvas-surface')).toBeVisible();
   await expect(cards(page).first()).toBeVisible();
+  await expect(add).toBeHidden();
 }
 
 /** Where a card is drawn on the plane: the offset of its transform, as the browser computes it. */
