@@ -5,7 +5,8 @@
   The outline lists the document's headings; a heading pressed takes the
   focus to it in the document. The figures count its characters, words and
   paragraphs, in figures of one width. Under them, the container the file is
-  in (a link back to it) and a button that copies the document's text.
+  in (a link back to it, which asks first as the header's Back does) and a
+  button that copies the document's text.
 
   The versions are the viewer's list (FileVersions.svelte): a version is
   shown in the edited one's place, to be read, downloaded, or gone back to.
@@ -32,13 +33,24 @@
     regional?: Regional | undefined;
     containerTitle: string | undefined;
     containerHref: string | undefined;
+    /** Goes back to the container, as the header's Back does (asked first where changes would be lost). */
+    onContainer: () => void;
     onTab: (tab: InspectorTab) => void;
     onJump: (heading: Heading) => void;
     onClose: () => void;
   }
 
-  let { doc, tab, regional, containerTitle, containerHref, onTab, onJump, onClose }: Props =
-    $props();
+  let {
+    doc,
+    tab,
+    regional,
+    containerTitle,
+    containerHref,
+    onContainer,
+    onTab,
+    onJump,
+    onClose,
+  }: Props = $props();
 
   const uid = $props.id();
   // What is shown: an older version in the edited one's place, to be read, or what is edited.
@@ -186,6 +198,18 @@
                 class="underline underline-offset-2"
                 href={containerHref}
                 data-testid="studio-container-link"
+                onclick={(event) => {
+                  // A press of its own (a new tab, a window) goes there as a link does.
+                  const own =
+                    event.button !== 0 ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.shiftKey ||
+                    event.altKey;
+                  if (own) return;
+                  event.preventDefault();
+                  onContainer();
+                }}
               >
                 {m.documentStudio_container({ container: containerTitle })}
               </a>

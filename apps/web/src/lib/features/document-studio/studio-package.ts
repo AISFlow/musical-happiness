@@ -19,7 +19,14 @@ import {
   type Block,
   type PackageFormat,
 } from './studio-blocks.ts';
-import { attributeOf, elementsOf, escapeText, readXml, type XmlElement } from './studio-xml.ts';
+import {
+  attributeOf,
+  elementsOf,
+  elementsUnder,
+  escapeText,
+  readXml,
+  type XmlElement,
+} from './studio-xml.ts';
 import { openArchive, readPart, rewriteArchive, type Archive } from './studio-zip.ts';
 
 export type { Block, PackageFormat };
@@ -54,13 +61,6 @@ async function readText(
   }
 }
 
-function* descendants(element: XmlElement): Generator<XmlElement> {
-  for (const child of elementsOf(element)) {
-    yield child;
-    yield* descendants(child);
-  }
-}
-
 const childNamed = (element: XmlElement | undefined, local: string): XmlElement | undefined =>
   element && elementsOf(element).find((each) => each.local === local);
 
@@ -91,7 +91,7 @@ function wordLevels(styles: XmlElement | undefined): (paragraph: XmlElement) => 
 function hangulLevels(header: XmlElement | undefined): (paragraph: XmlElement) => number {
   const byStyle = new Map<string, number>();
   const byShape = new Map<string, number>();
-  for (const element of header ? descendants(header) : []) {
+  for (const element of header ? elementsUnder(header) : []) {
     const id = attributeOf(element, 'id');
     if (id === undefined) continue;
     if (element.local === 'style') {

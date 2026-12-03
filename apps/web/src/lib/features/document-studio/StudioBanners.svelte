@@ -18,9 +18,11 @@
     doc: StudioDocument;
     /** Whether drafts of this file are kept on this device. */
     keepsDrafts: boolean;
+    /** Opens the newest version (asked first where the changes would be lost). */
+    onReload: () => void;
   }
 
-  let { doc, keepsDrafts }: Props = $props();
+  let { doc, keepsDrafts, onReload }: Props = $props();
 
   let copied = $state<'conflict' | 'stale'>();
 
@@ -90,14 +92,7 @@
   >
     {copied === 'stale' ? m.documentStudio_copied() : m.documentStudio_stale_copy()}
   </Button>
-  <Button
-    size="sm"
-    class="roomy:min-h-touch"
-    data-testid="studio-stale-reload"
-    onclick={() => {
-      void doc.reload();
-    }}
-  >
+  <Button size="sm" class="roomy:min-h-touch" data-testid="studio-stale-reload" onclick={onReload}>
     {m.documentStudio_stale_reload()}
   </Button>
 {/snippet}

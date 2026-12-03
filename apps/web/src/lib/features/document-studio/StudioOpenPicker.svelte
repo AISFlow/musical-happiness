@@ -1,14 +1,16 @@
 <!--
   "Open document": the files of the container of the document shown that the
   studio edits (Word, Hangul, Markdown and text), newest first, read from the
-  server when the dialog opens. One picked opens in a tab of its own, or goes
-  to its tab where it is open.
+  server when the dialog opens; no Hangul document where the server opens
+  none (`hangul.ts`). One picked opens in a tab of its own, or goes to its
+  tab where it is open.
 -->
 <script lang="ts">
   import FileTextIcon from '@lucide/svelte/icons/file-text';
   import { untrack } from 'svelte';
 
-  import { studioKindOf } from '$lib/file-viewer/studio.ts';
+  import { hangulAllowed } from '$lib/file-viewer/hangul.ts';
+  import { studioOffers } from '$lib/file-viewer/studio.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/format.ts';
   import type { ListedFile } from '$lib/state/file-versions.ts';
@@ -33,9 +35,9 @@
     files = undefined;
     failed = false;
     try {
-      const listed = await readFiles();
+      const [listed, hangul] = await Promise.all([readFiles(), hangulAllowed()]);
       if (turn !== asked) return;
-      files = listed.filter((file) => studioKindOf(file.name) !== undefined).reverse();
+      files = listed.filter((file) => studioOffers(file.name, hangul)).reverse();
     } catch {
       if (turn === asked) failed = true;
     }

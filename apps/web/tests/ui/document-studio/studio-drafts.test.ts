@@ -13,7 +13,7 @@ import {
   pickDrafts,
 } from '$lib/features/document-studio/studio-drafts.ts';
 
-import { forgetUnscoped } from '../../../src/app/last-workspace.ts';
+import { forgetStudioDrafts, forgetUnscoped, forgetUser } from '../../../src/app/last-workspace.ts';
 
 const PLACE = { userId: 'u1', containerId: 'b1', fileId: 'f1' };
 
@@ -73,14 +73,42 @@ describe('keeping drafts', () => {
     expect(draftsOf({ ...PLACE, fileId: 'f2' })).toHaveLength(1);
   });
 
-  it('is forgotten with everything of the studio on signing out', () => {
+  it('outlives a session that ends by itself (401); the tabs go', () => {
     keepDraft(PLACE, 1, { kind: 'text', text: 'one' });
     sessionStorage.setItem(`${STUDIO_KEYS}tabs:u1:w1`, '[]');
     localStorage.setItem('unrelated', 'kept');
     forgetUnscoped();
-    expect(draftsOf(PLACE)).toEqual([]);
+    expect(draftsOf(PLACE)).toEqual([
+      { base: 1, savedAt: expect.any(Number), body: { kind: 'text', text: 'one' } },
+    ]);
     expect(sessionStorage.getItem(`${STUDIO_KEYS}tabs:u1:w1`)).toBeNull();
     expect(localStorage.getItem('unrelated')).toBe('kept');
+  });
+
+  it('is forgotten on signing out, and on account deletion', () => {
+    keepDraft(PLACE, 1, { kind: 'text', text: 'one' });
+    keepDraft({ ...PLACE, userId: 'u2' }, 1, { kind: 'text', text: 'theirs' });
+    localStorage.setItem('unrelated', 'kept');
+    forgetStudioDrafts();
+    expect(draftsOf(PLACE)).toEqual([]);
+    expect(draftsOf({ ...PLACE, userId: 'u2' })).toEqual([]);
+    expect(localStorage.getItem('unrelated')).toBe('kept');
+    keepDraft(PLACE, 1, { kind: 'text', text: 'one' });
+    keepDraft({ ...PLACE, userId: 'u2' }, 1, { kind: 'text', text: 'theirs' });
+    forgetUser('u1');
+    expect(draftsOf(PLACE)).toEqual([]);
+    expect(draftsOf({ ...PLACE, userId: 'u2' })).toHaveLength(1);
+  });
+
+  it('of anyone else is forgotten once a reader signs in', () => {
+    keepDraft(PLACE, 1, { kind: 'text', text: 'mine' });
+    keepDraft({ ...PLACE, userId: 'u2' }, 1, { kind: 'text', text: 'theirs' });
+    // A user whose identifier starts with the reader's is someone else.
+    keepDraft({ ...PLACE, userId: 'u10' }, 1, { kind: 'text', text: 'also theirs' });
+    forgetStudioDrafts('u1');
+    expect(draftsOf(PLACE)).toHaveLength(1);
+    expect(draftsOf({ ...PLACE, userId: 'u2' })).toEqual([]);
+    expect(draftsOf({ ...PLACE, userId: 'u10' })).toEqual([]);
   });
 });
 

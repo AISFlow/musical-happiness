@@ -6,8 +6,8 @@
  * Only identifiers are kept (container and file), never a name or a line of
  * a document: the names are read from the server when the tabs are shown,
  * as the reader may read them then. The studio keeps no tab of a diary or of
- * the reader's own space (studio-drafts.ts `keeps`); signing out forgets the
- * tabs with everything else of the studio (`STUDIO_KEYS`).
+ * the reader's own space (studio-drafts.ts `keeps`); signing out, or a
+ * session that ends, forgets the tabs (`STUDIO_KEYS`, `forgetUnscoped`).
  */
 import { STUDIO_KEYS } from '$lib/file-viewer/studio.ts';
 

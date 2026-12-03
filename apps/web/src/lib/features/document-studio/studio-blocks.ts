@@ -12,7 +12,13 @@
  * edited (`locked`), and paragraphs in headers, footers, notes, text boxes
  * and shapes are not shown at all; they stay in the file as they were.
  */
-import { attributeOf, decodeText, elementsOf, type XmlElement } from './studio-xml.ts';
+import {
+  attributeOf,
+  decodeText,
+  elementsOf,
+  elementsUnder,
+  type XmlElement,
+} from './studio-xml.ts';
 
 export type PackageFormat = 'docx' | 'hwpx';
 
@@ -154,11 +160,9 @@ function inFlow(paragraph: XmlElement, path: ReadonlySet<string>): boolean {
  * and not its properties (whose tab stops are `w:tab` too).
  */
 function* own(element: XmlElement): Generator<XmlElement> {
-  for (const child of elementsOf(element)) {
-    if (child.local === 'pPr' || child.local === 'rPr') continue;
-    yield child;
-    if (child.local !== 'p') yield* own(child);
-  }
+  const properties = (child: XmlElement): boolean => child.local === 'pPr' || child.local === 'rPr';
+  for (const child of elementsUnder(element, (child) => child.local !== 'p' && !properties(child)))
+    if (!properties(child)) yield child;
 }
 
 function cellOf(paragraph: XmlElement): Block['cell'] {
@@ -276,27 +280,21 @@ export function wordBlocks(
   levelOf: (paragraph: XmlElement) => number,
 ): Block[] {
   const blocks: Block[] = [];
-  const walk = (element: XmlElement): void => {
-    for (const child of elementsOf(element)) {
-      if (isWord(child, 'p')) {
-        if (!inFlow(child, WORD_PATH)) continue;
-        const { segments, locked, shown } = wordRuns(xml, child);
-        blocks.push({
-          part,
-          text: shown,
-          level: levelOf(child),
-          cell: cellOf(child),
-          locked,
-          segments,
-          insertion: segments.length === 0 && !locked ? wordInsertion(child) : undefined,
-          layout: undefined,
-        });
-      } else {
-        walk(child);
-      }
-    }
-  };
-  walk(root);
+  // What a paragraph holds is its own (its runs): the walk goes no further into one.
+  for (const child of elementsUnder(root, (element) => !isWord(element, 'p'))) {
+    if (!isWord(child, 'p') || !inFlow(child, WORD_PATH)) continue;
+    const { segments, locked, shown } = wordRuns(xml, child);
+    blocks.push({
+      part,
+      text: shown,
+      level: levelOf(child),
+      cell: cellOf(child),
+      locked,
+      segments,
+      insertion: segments.length === 0 && !locked ? wordInsertion(child) : undefined,
+      layout: undefined,
+    });
+  }
   return blocks;
 }
 
@@ -363,31 +361,24 @@ export function hangulBlocks(
   levelOf: (paragraph: XmlElement) => number,
 ): Block[] {
   const blocks: Block[] = [];
-  const walk = (element: XmlElement): void => {
-    for (const child of elementsOf(element)) {
-      if (!isHangul(child, 'p') || !inFlow(child, HANGUL_PATH)) {
-        walk(child);
-        continue;
-      }
-      const { segments, locked, objects, runs, shown } = hangulRuns(xml, child);
-      // A paragraph that holds a table (or a picture) and no text of its own is where that is.
-      if (!(objects && shown === '')) {
-        const layout = elementsOf(child).find((each) => each.local === 'linesegarray');
-        blocks.push({
-          part,
-          text: shown,
-          level: levelOf(child),
-          cell: cellOf(child),
-          locked: locked || objects,
-          segments,
-          insertion: segments.length === 0 && !locked ? hangulInsertion(child, runs) : undefined,
-          layout: layout ? { start: layout.start, end: layout.end } : undefined,
-        });
-      }
-      walk(child);
-    }
-  };
-  walk(root);
+  // What a paragraph holds (a table, its cells' paragraphs) comes after it.
+  for (const child of elementsUnder(root)) {
+    if (!isHangul(child, 'p') || !inFlow(child, HANGUL_PATH)) continue;
+    const { segments, locked, objects, runs, shown } = hangulRuns(xml, child);
+    // A paragraph that holds a table (or a picture) and no text of its own is where that is.
+    if (objects && shown === '') continue;
+    const layout = elementsOf(child).find((each) => each.local === 'linesegarray');
+    blocks.push({
+      part,
+      text: shown,
+      level: levelOf(child),
+      cell: cellOf(child),
+      locked: locked || objects,
+      segments,
+      insertion: segments.length === 0 && !locked ? hangulInsertion(child, runs) : undefined,
+      layout: layout ? { start: layout.start, end: layout.end } : undefined,
+    });
+  }
   return blocks;
 }
 

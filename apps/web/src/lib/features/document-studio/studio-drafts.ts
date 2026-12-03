@@ -11,8 +11,10 @@
  * copied out. A draft goes once the file is saved, or thrown away.
  *
  * Nothing of a diary or of the reader's own space is kept here (`keeps`):
- * what they hold stays on the server alone. Signing out forgets every draft
- * (`STUDIO_KEYS`, `forgetUnscoped`).
+ * what they hold stays on the server alone. A session that ends by itself
+ * keeps the drafts, offered back once the reader signs in again; signing out
+ * forgets every draft, and someone else signing in here forgets those not
+ * theirs (app/last-workspace.ts `forgetStudioDrafts`).
  */
 import { STUDIO_KEYS } from '$lib/file-viewer/studio.ts';
 

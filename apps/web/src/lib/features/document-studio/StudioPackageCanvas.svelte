@@ -4,6 +4,8 @@
   order (StudioBlockField.svelte), and the paragraphs of a table's cells in
   the table's rows and cells. The page is never wider than the room it is in:
   on a phone it is the screen's width, and the zoom sets the size of its text.
+  A table wider than the page scrolls sideways in its own box: no column is
+  narrower than a few words.
 
   It draws the document edited, or an older version to be read (`readOnly`).
 -->
@@ -11,6 +13,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
 
   import type { Block } from './studio-package.ts';
+  import { refitOnWidth } from './studio-fit.ts';
   import { canvasItems, PAGE_WIDTHS, type PageWidth } from './studio-view.ts';
 
   import StudioBlockField from './StudioBlockField.svelte';
@@ -64,6 +67,7 @@
   style:font-size="{zoom}%"
   data-testid="studio-paper"
   data-width={width}
+  {@attach refitOnWidth}
 >
   {#each items as item (item.kind === 'block' ? `b${item.index}` : `t${item.key}`)}
     {#if item.kind === 'block'}
@@ -100,5 +104,9 @@
   }
   td {
     vertical-align: top;
+  }
+  /* On the cell's text, not the cell: a table's layout takes its columns' width from what they hold. */
+  td :global(.block-text) {
+    min-width: 6em;
   }
 </style>

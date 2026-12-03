@@ -6,12 +6,19 @@
  *
  * When the file got a newer version meanwhile, a save changes nothing of it
  * (`stale`): what was written stays here and in its draft, to be copied out
- * before the newest is opened. An older version can be shown in the edited
- * one's place, to be read (`older`).
+ * before the newest is opened. Nothing goes up to be refused: the list is
+ * read first, and a save pressed again over the same version waits for the
+ * newest to be opened. An older version can be shown in the edited one's
+ * place, to be read (`older`).
+ *
+ * A Hangul document is not opened where the server opens none (`hangul.ts`),
+ * as the viewer does not; and a document the studio cannot read, however it
+ * fails, says so rather than loading for ever.
  */
 import { SvelteMap } from 'svelte/reactivity';
 
 import { VIEW_LIMIT_BYTES } from '$lib/file-viewer/extensions.ts';
+import { hangulAllowed, isHangulName } from '$lib/file-viewer/hangul.ts';
 import { studioKindOf, type StudioKind } from '$lib/file-viewer/studio.ts';
 import {
   VersionsList,
@@ -41,14 +48,22 @@ export type OpenStatus =
   | { readonly name: 'ready' }
   | {
       readonly name: 'failed';
-      readonly reason: 'missing' | 'unreadable' | 'unsupported' | 'encoding' | 'too-large';
+      readonly reason:
+        | 'missing'
+        | 'unreadable'
+        | 'unsupported'
+        | 'encoding'
+        | 'too-large'
+        /** A Hangul document, where the server opens none: offered as a download. */
+        | 'hangul-off';
     };
 
 export type SaveStatus =
   | { readonly name: 'idle' }
   | { readonly name: 'saving' }
   | { readonly name: 'saved'; readonly version: number }
-  | { readonly name: 'stale' }
+  /** A newer version than `base` is there: saving over `base` again is refused before it goes. */
+  | { readonly name: 'stale'; readonly base: number }
   | { readonly name: 'failed'; readonly reason: 'export' | 'too-large' | 'upload' | 'refused' };
 
 /** What a version holds, read: its text, or its paragraphs. */
@@ -156,9 +171,13 @@ export class StudioDocument {
     return { kind: 'blocks', count: blocks.length, edits };
   }
 
+  /**
+   * Keeps what is edited as the draft of `base`, or forgets that draft where nothing is. Not
+   * while a draft is offered back and not answered: that one is kept as it is until then.
+   */
   #keep(): void {
     const place = this.#place;
-    if (!place || this.status.name !== 'ready') return;
+    if (!place || this.status.name !== 'ready' || this.offer) return;
     if (!this.dirty) {
       dropDraft(place, this.base);
       return;
@@ -166,8 +185,17 @@ export class StudioDocument {
     this.unkept = !keepDraft(place, this.base, this.#body());
   }
 
-  /** Reads the file as its newest version, and what drafts there are of it. */
+  /** Reads the file as its newest version, and what drafts there are of it; never throws. */
   async open(): Promise<void> {
+    try {
+      await this.#open();
+    } catch {
+      // Whatever it was (a document made to be too deep to read), it is said, with "Try again".
+      if (!this.#closed) this.status = { name: 'failed', reason: 'unreadable' };
+    }
+  }
+
+  async #open(): Promise<void> {
     this.status = { name: 'loading' };
     // The list's own first read serves the first open only; any later one (a retry after
     // a failure, a reload) reads the list again.
@@ -199,6 +227,11 @@ export class StudioDocument {
       this.status = { name: 'failed', reason: 'unreadable' };
       return;
     }
+    // Asked each time, as the viewer asks: the server's answer may have changed.
+    if (isHangulName(this.name) && !(await hangulAllowed())) {
+      if (!this.#closed) this.status = { name: 'failed', reason: 'hangul-off' };
+      return;
+    }
     const read = await this.#read(current);
     if (this.#closed) return;
     if (typeof read === 'string') {
@@ -212,6 +245,17 @@ export class StudioDocument {
 
   /** What a version holds; why it cannot be edited here, where it cannot. */
   async #read(
+    version: FileVersion,
+  ): Promise<ReadVersion | Extract<OpenStatus, { name: 'failed' }>['reason']> {
+    try {
+      return await this.#readVersion(version);
+    } catch {
+      // Not to be read here, whatever the reason (a document nested too deep to walk).
+      return 'unreadable';
+    }
+  }
+
+  async #readVersion(
     version: FileVersion,
   ): Promise<ReadVersion | Extract<OpenStatus, { name: 'failed' }>['reason']> {
     const limit = this.kind === 'text' ? TEXT_LIMIT_BYTES : VIEW_LIMIT_BYTES;
@@ -294,7 +338,7 @@ export class StudioDocument {
       this.kind === 'text'
         ? encoder.encode(this.text)
         : // eslint-disable-next-line svelte/prefer-svelte-reactivity -- the edits as they are at the save, read once
-          document && (await savePackage(document, new Map(this.edits)));
+          document && (await savePackage(document, new Map(this.edits)).catch(() => undefined));
     if (!bytes) return 'export';
     return bytes.byteLength > (this.kind === 'text' ? TEXT_LIMIT_BYTES : VIEW_LIMIT_BYTES)
       ? 'too-large'
@@ -308,11 +352,22 @@ export class StudioDocument {
       return;
     // Nothing to save, or an older version shown in its place (the header's button is off too).
     if (!this.dirty || this.older) return;
+    // A newer version is there already: saving over this one again would be refused as well,
+    // and leave one more file in the container. The banner says what to do.
+    if (this.saving.name === 'stale' && this.saving.base === this.base) return;
     this.saving = { name: 'saving' };
     this.#keeper.flush();
     // The version saved from, kept: reopened meanwhile (from the stale banner), `base` moves on,
     // and the server must still refuse a version over one this text was not written from.
     const base = this.base;
+    // A newer version found before anything goes up: refused here, and nothing is left behind.
+    // (One saved between this read and the save is refused by the server, its file left.)
+    await this.list?.read();
+    const newest = this.list?.current?.version;
+    if (newest !== undefined && newest > base) {
+      this.saving = { name: 'stale', base };
+      return;
+    }
     const text = this.text;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- the edits saved, to tell those typed since
     const edits = new Map(this.edits);
@@ -334,7 +389,7 @@ export class StudioDocument {
     } catch (error) {
       this.saving =
         source.refusalOf(error) === 'stale'
-          ? { name: 'stale' }
+          ? { name: 'stale', base }
           : { name: 'failed', reason: 'refused' };
       return;
     }
@@ -354,7 +409,8 @@ export class StudioDocument {
     edits: ReadonlyMap<number, string>,
   ): Promise<void> {
     if (this.#place) dropDraft(this.#place, base);
-    const document = this.kind === 'text' ? undefined : await openPackage(bytes);
+    const document =
+      this.kind === 'text' ? undefined : await openPackage(bytes).catch(() => undefined);
     if (this.kind !== 'text' && !document) {
       // Saved, but not to be read back here: the newest version is opened from the server.
       this.saving = { name: 'saved', version: version.version };
@@ -403,7 +459,7 @@ export class StudioDocument {
 
   /** The file got a version written in the list (gone back to one): read it, unless edits wait. */
   async written(): Promise<void> {
-    if (this.dirty) this.saving = { name: 'stale' };
+    if (this.dirty) this.saving = { name: 'stale', base: this.base };
     else await this.reload();
   }
 

@@ -2963,5 +2963,8 @@
   "documentStudio_leave_title": "저장하지 않고 나갈까요?",
   "documentStudio_leave_confirm": "나가기",
   "documentStudio_edit_attachment": "{name} 전용 편집 페이지에서 열기",
-  "documentStudio_stale_here_only": "그사이 다른 사람이 더 새 버전을 저장했습니다. 내 변경은 그 위에 덮어쓰지 않았고, 임시 본문 없이 여기에만 있습니다. 나가기 전에 복사해 두세요."
+  "documentStudio_stale_here_only": "그사이 다른 사람이 더 새 버전을 저장했습니다. 내 변경은 그 위에 덮어쓰지 않았고, 임시 본문 없이 여기에만 있습니다. 나가기 전에 복사해 두세요.",
+  "documentStudio_reload_title": "최신 버전을 열까요?",
+  "documentStudio_reload_lost": "여기서 한 변경은 다른 곳에 남아 있지 않아 사라집니다. 남기려면 먼저 복사해 두세요.",
+  "documentStudio_reload_confirm": "최신 버전 열기"
 }

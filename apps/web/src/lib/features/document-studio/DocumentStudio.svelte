@@ -16,12 +16,18 @@
   to a tab, Alt+W (⌃W) closes the one shown, the browser keeping Ctrl+W (⌘W);
   Escape takes the panel away on a narrow screen. Leaving the page with
   changes not saved asks first; leaving the studio inside the app keeps them
-  as drafts.
+  as drafts, or asks first where none is kept of them.
+
+  Back (the browser's, a phone's) takes away what is over the studio, one
+  thing at a time and the top one first: a question, the picker, the panel
+  over the document on a narrow screen. With nothing over it, it asks before
+  changes no draft is kept of would be lost.
 
   Printed, only the document is: the shell round it and the studio's own
   header, tabs, banners and panel are not.
 -->
 <script lang="ts">
+  import DownloadIcon from '@lucide/svelte/icons/download';
   import { tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
 
@@ -36,6 +42,7 @@
   import { page } from '$lib/layout/room.svelte.ts';
   import type { Regional } from '$lib/logic/regional.ts';
   import type { ListedFile } from '$lib/state/file-versions.ts';
+  import { saveBlob } from '$lib/save.ts';
   import { isOwnSpace, type Workspace } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
 
@@ -98,15 +105,20 @@
   );
   let tabs = $state<StudioTab[]>(untrack(() => (place ? readTabs(place) : [])));
   const docs = new SvelteMap<string, StudioDocument>();
-  /** Whether a document's changes have no draft kept: none is (a diary), or writing one failed. */
+  /**
+   * Whether a document's changes have no draft kept: none is (a diary), writing one failed, or
+   * the draft offered back is not answered yet (it is kept as it was until then).
+   */
   const draftless = (each: StudioDocument): boolean =>
-    !keepsOf(each.file.containerId) || each.unkept;
+    !keepsOf(each.file.containerId) || each.unkept || each.offer !== undefined;
   /** A tab whose changes would be lost if it went past the limit. */
   const pinned = (tab: StudioTab): boolean => {
     const each = docs.get(keyOf(tab));
     return !!each && (each.dirty || each.saving.name === 'saving') && draftless(each);
   };
-  const shown = $derived(withTab(tabs, active, pinned));
+  /** The tab shown, closed: not among the tabs while the address still names it, on its way out. */
+  let gone = $state.raw<StudioTab>();
+  const shown = $derived(gone && sameTab(gone, active) ? tabs : withTab(tabs, active, pinned));
   /** The names of tabs not opened yet, read from the server. */
   const names = new SvelteMap<string, string>();
   const doc = $derived(docs.get(keyOf(active)));
@@ -128,25 +140,45 @@
   let leaving = $state(false);
   /** Leaving was confirmed: Back asks no more. */
   let departing = $state(false);
+  /** The document asked about before its newest version is opened over changes no draft is kept of. */
+  let reloading = $state.raw<StudioDocument>();
   /** Changes not saved that are lost if the studio goes: no draft is kept of them. */
   const unkept = $derived([...docs.values()].some((each) => each.dirty && draftless(each)));
+  /** What Back takes away before anything else: a question, the picker, the panel over the document. */
+  const over = $derived(
+    reloading !== undefined ||
+      leaving ||
+      closing !== undefined ||
+      picking ||
+      (compact && panelShown),
+  );
+  /** Counts the steps Back took here: the studio's entry is put back after each, while it is held. */
+  let backTaken = $state(0);
+  /**
+   * While Back is the studio's to take (something is over it, or it would lose changes), what its
+   * entry is for: a new one after each step Back took, and on going to another tab (the router
+   * puts the tab's address in the entry's place).
+   */
+  const held = $derived(
+    !departing && (over || unkept) ? `${backTaken}:${keyOf(active)}` : undefined,
+  );
 
   // The studio is over the whole window: the shell round the pane takes no focus meanwhile.
   coverPane(() => true);
   coverShell(() => true);
-  // Back (the browser's, a phone's) asks first where changes would be lost, as the header's
-  // Back does; such a step goes nowhere else. Asked again on the next, if kept here.
+  // One entry in the history for all of it (FileEditor.svelte's way), so that one Back takes one
+  // thing away, the top first, and never opens a question over another. Put back after each step
+  // it took, and on going to another tab (the router puts the tab's address in its place).
   closeOnBack(
-    () => unkept && !leaving && !departing,
+    () => held !== undefined,
     () => {
-      leaving = true;
-    },
-  );
-  // Narrow, the panel is over the document: Back takes it away.
-  closeOnBack(
-    () => compact && panelShown,
-    () => {
-      inspectorOpen = false;
+      backTaken += 1;
+      if (reloading) reloading = undefined;
+      else if (leaving) leaving = false;
+      else if (closing) closing = undefined;
+      else if (picking) picking = false;
+      else if (compact && panelShown) inspectorOpen = false;
+      else if (unkept) leaving = true;
     },
   );
 
@@ -220,7 +252,14 @@
     docs.delete(keyOf(tab));
     const { tabs: rest, next } = withoutTab(shown, tab);
     tabs = rest;
+    // Kept at once: closing the last tab, the studio goes before its effects would run again.
+    if (place)
+      keepTabs(
+        place,
+        rest.filter((each) => keepsOf(each.containerId)),
+      );
     if (!sameTab(tab, active)) return;
+    gone = tab;
     if (next) onOpenTab(next);
     else onBack();
   }
@@ -231,9 +270,23 @@
     else onBack();
   }
 
+  /** Opens the newest version of the document shown; asked first where the changes would be lost. */
+  function reload(): void {
+    if (!doc) return;
+    if (doc.dirty && draftless(doc)) reloading = doc;
+    else void doc.reload();
+  }
+
+  /** The newest version of a document not opened here (a Hangul one, switched off), downloaded. */
+  async function download(each: StudioDocument): Promise<void> {
+    const current = each.list?.current;
+    const blob = current && (await each.source?.bytes(current.version).catch(() => undefined));
+    if (blob) saveBlob(blob, each.name);
+  }
+
   function onkeydown(event: KeyboardEvent): void {
     // A dialog over the studio has the keys.
-    if (event.defaultPrevented || picking || closing || leaving) return;
+    if (event.defaultPrevented || picking || closing || leaving || reloading) return;
     if (event.key === 'Escape' && compact && inspectorOpen && !isComposing(event)) {
       event.preventDefault();
       inspectorOpen = false;
@@ -280,12 +333,18 @@
   }
 
   const containerTitle = $derived(containerOf(containerId)?.title);
+  /** Whether the tab asked about would lose its changes, closed: none is kept of them. */
+  const closingLost = $derived.by(() => {
+    const each = docs.get(keyOf(closing ?? asked ?? active));
+    return each ? draftless(each) : !keepsOf((closing ?? asked ?? active).containerId);
+  });
   const FAILED = {
     missing: m.documentStudio_failed_missing,
     unreadable: m.documentStudio_failed_unreadable,
     unsupported: m.documentStudio_failed_unsupported,
     encoding: m.documentStudio_failed_encoding,
     'too-large': m.documentStudio_failed_too_large,
+    'hangul-off': m.viewer_hangul_off,
   } as const;
 </script>
 
@@ -337,7 +396,7 @@
     }}
   />
   {#if doc}
-    <StudioBanners {doc} keepsDrafts={keepsOf(containerId)} />
+    <StudioBanners {doc} keepsDrafts={keepsOf(containerId)} onReload={reload} />
   {/if}
 
   <div class="relative flex min-h-0 flex-1">
@@ -358,15 +417,31 @@
         >
           <div class="grid justify-items-center gap-3">
             <p class="font-medium">{FAILED[doc.status.reason]()}</p>
-            <Button
-              variant="outline"
-              class="roomy:min-h-touch"
-              onclick={() => {
-                void doc.reload();
-              }}
-            >
-              {m.documentStudio_retry()}
-            </Button>
+            {#if doc.status.reason === 'hangul-off'}
+              <!-- As the viewer says it (ViewerNotice.svelte): offered as a download only. -->
+              <p class="text-muted-foreground">{m.viewer_download_instead()}</p>
+              <Button
+                variant="outline"
+                class="roomy:min-h-touch"
+                data-testid="studio-download"
+                onclick={() => {
+                  void download(doc);
+                }}
+              >
+                <DownloadIcon data-icon="inline-start" aria-hidden="true" />
+                {m.viewer_download()}
+              </Button>
+            {:else}
+              <Button
+                variant="outline"
+                class="roomy:min-h-touch"
+                onclick={() => {
+                  void doc.reload();
+                }}
+              >
+                {m.documentStudio_retry()}
+              </Button>
+            {/if}
           </div>
         </div>
       {:else if doc.kind === 'text'}
@@ -409,6 +484,7 @@
           {regional}
           {containerTitle}
           containerHref={containerHref(containerId)}
+          onContainer={leave}
           onTab={(tab: InspectorTab) => {
             inspectorTab = tab;
           }}
@@ -443,9 +519,7 @@
     }
   }
   title={m.documentStudio_close_title({ name: nameOf(closing ?? asked ?? active) })}
-  description={keepsOf((closing ?? asked ?? active).containerId)
-    ? m.documentStudio_close_kept()
-    : m.documentStudio_close_lost()}
+  description={closingLost ? m.documentStudio_close_lost() : m.documentStudio_close_kept()}
   confirmLabel={m.documentStudio_close_confirm()}
   destructive
   onConfirm={() => {
@@ -465,5 +539,23 @@
     leaving = false;
     departing = true;
     onBack();
+  }}
+/>
+
+<ConfirmDialog
+  bind:open={
+    () => reloading !== undefined,
+    (open) => {
+      if (!open) reloading = undefined;
+    }
+  }
+  title={m.documentStudio_reload_title()}
+  description={m.documentStudio_reload_lost()}
+  confirmLabel={m.documentStudio_reload_confirm()}
+  destructive
+  onConfirm={() => {
+    const asked = reloading;
+    reloading = undefined;
+    void asked?.reload();
   }}
 />

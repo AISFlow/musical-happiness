@@ -221,6 +221,27 @@ export function elementsOf(element: XmlElement): XmlElement[] {
   return element.children.filter((child): child is XmlElement => child.type === 'element');
 }
 
+/**
+ * The elements under `element`, in the order of the document, walked without
+ * recursion: a part may nest as deep as it likes. `into` says whether to go on
+ * into an element met, once it was given.
+ */
+export function* elementsUnder(
+  element: XmlElement,
+  into: (element: XmlElement) => boolean = () => true,
+): Generator<XmlElement> {
+  const stack: XmlElement[] = [];
+  // One by one, not spread: a part may hold more children than a call takes arguments.
+  const add = (parent: XmlElement): void => {
+    for (const child of elementsOf(parent).reverse()) stack.push(child);
+  };
+  add(element);
+  for (let next = stack.pop(); next; next = stack.pop()) {
+    yield next;
+    if (into(next)) add(next);
+  }
+}
+
 /** An attribute by its local name, whatever its prefix. */
 export function attributeOf(element: XmlElement, local: string): string | undefined {
   for (const [name, value] of element.attributes) {

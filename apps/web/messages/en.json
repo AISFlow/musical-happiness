@@ -2963,5 +2963,8 @@
   "documentStudio_leave_title": "Leave without saving?",
   "documentStudio_leave_confirm": "Leave",
   "documentStudio_edit_attachment": "Edit {name} in the editing page",
-  "documentStudio_stale_here_only": "Someone saved a newer version meanwhile. Your changes were not saved over it; they stay only here, with no draft: copy them before leaving."
+  "documentStudio_stale_here_only": "Someone saved a newer version meanwhile. Your changes were not saved over it; they stay only here, with no draft: copy them before leaving.",
+  "documentStudio_reload_title": "Open the newest version?",
+  "documentStudio_reload_lost": "Your changes here are not kept anywhere else and will be lost. Copy them first to keep them.",
+  "documentStudio_reload_confirm": "Open the newest"
 }
