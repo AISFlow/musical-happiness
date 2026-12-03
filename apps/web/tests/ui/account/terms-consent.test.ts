@@ -43,7 +43,7 @@ async function registering(legalOf?: () => Promise<LegalLinks>) {
     },
   });
   await fireEvent.click(await screen.findByRole('button', { name: 'New here? Create an account' }));
-  await fill(/^user name$/i, 'grace');
+  await fill(/^username \(for sign-in\)$/i, 'grace');
   await fill(/email/i, 'grace@example.test');
   await fill(/^password$/i, 'a long password');
   await fill(/^confirm password$/i, 'a long password');
@@ -215,7 +215,7 @@ describe('the pages of the terms on the page of an invitation', () => {
       'target',
       '_blank',
     );
-    await fill(/^user name$/i, 'grace');
+    await fill(/^username \(for sign-in\)$/i, 'grace');
     await fill(/email/i, 'grace@example.test');
     await fill(/^password$/i, 'a long password');
     await fill(/^confirm password$/i, 'a long password');
@@ -313,7 +313,7 @@ describe('a password changed while the pages are read again as a registration is
       },
     });
     await screen.findByTestId('invite-summary');
-    await fill(/^user name$/i, 'grace');
+    await fill(/^username \(for sign-in\)$/i, 'grace');
     await fill(/email/i, 'grace@example.test');
     await fill(/^password$/i, 'a long password');
     await fill(/^confirm password$/i, 'a long password');

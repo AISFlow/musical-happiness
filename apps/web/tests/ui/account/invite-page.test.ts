@@ -139,8 +139,8 @@ describe('the page of an invitation', () => {
       },
     });
     await screen.findByTestId('invite-register-form');
-    await fill(/^user name$/i, ' grace ');
-    await fill(/^display name$/i, 'Grace Hopper');
+    await fill(/^username \(for sign-in\)$/i, ' grace ');
+    await fill(/^display name \(optional\)$/i, 'Grace Hopper');
     await fill(/email/i, ' grace@example.test ');
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
@@ -169,12 +169,12 @@ describe('the page of an invitation', () => {
         ),
     });
     await screen.findByTestId('invite-register-form');
-    await fill(/^user name$/i, 'grace');
+    await fill(/^username \(for sign-in\)$/i, 'grace');
     await fill(/email/i, 'grace@example.test');
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     expect(await screen.findByTestId('problem-username')).toHaveTextContent(
-      'That user name is taken.',
+      'That username is taken.',
     );
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(onJoined).not.toHaveBeenCalled();
@@ -184,7 +184,7 @@ describe('the page of an invitation', () => {
     const { accept, onSignIn, onJoined } = mount({});
     await screen.findByTestId('invite-register-form');
     await fireEvent.click(screen.getByRole('button', { name: 'Have an account? Sign in' }));
-    await fill(/user name or email/i, 'grace');
+    await fill(/username or email/i, 'grace');
     await fill(/^password$/i, 'a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Sign in and join' }));
     await waitFor(() => {
@@ -241,7 +241,7 @@ describe('the page of an invitation', () => {
   it('tells a good password apart from the single sign-on an organization asks for', async () => {
     const { onSignIn, onSso } = mount({ accept: () => Promise.reject(SSO_REQUIRED) });
     await fireEvent.click(await screen.findByRole('button', { name: 'Have an account? Sign in' }));
-    await fill(/User name or email address/, 'grace');
+    await fill(/Username or email address/, 'grace');
     await fill(/^Password/, 'the password');
     await fireEvent.click(screen.getByRole('button', { name: 'Sign in and join' }));
     expect(await screen.findByTestId('invite-sso')).toBeInTheDocument();
@@ -380,7 +380,7 @@ describe('the page of an invitation', () => {
     const view = render(InvitePage, { props: { ...props, token: 'tok-a' } });
     await screen.findByTestId('invite-register-form');
     await fireEvent.click(screen.getByRole('button', { name: 'Have an account? Sign in' }));
-    await fill(/user name or email/i, 'grace');
+    await fill(/username or email/i, 'grace');
     await fill(/^password$/i, 'a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Sign in and join' }));
     await waitFor(() => {
@@ -419,7 +419,7 @@ describe('the sign-in page and who may make an account', () => {
     );
     expect(await screen.findByTestId('register-solo')).toBeChecked();
     expect(screen.queryByLabelText(m.account_organization_name())).toBeNull();
-    await fill(/^user name$/i, 'ada');
+    await fill(/^username \(for sign-in\)$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
@@ -441,7 +441,7 @@ describe('the sign-in page and who may make an account', () => {
     );
     await fireEvent.click(await screen.findByTestId('register-together'));
     await fill(m.account_organization_name(), ' Acme ');
-    await fill(/^user name$/i, 'ada');
+    await fill(/^username \(for sign-in\)$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
@@ -463,7 +463,7 @@ describe('the sign-in page and who may make an account', () => {
     );
     await fireEvent.click(await screen.findByTestId('register-together'));
     await fill(m.account_organization_name(), '   ');
-    await fill(/^user name$/i, 'ada');
+    await fill(/^username \(for sign-in\)$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
     await fill(/^password$/i, 'a long password');
     await fireEvent.submit(screen.getByTestId('register-form'));
@@ -493,7 +493,7 @@ describe('the sign-in page and who may make an account', () => {
     );
     expect(screen.queryByTestId('register-use')).toBeNull();
     await fill(m.account_organization_name(), 'Acme');
-    await fill(/^user name$/i, 'ada');
+    await fill(/^username \(for sign-in\)$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
@@ -517,7 +517,7 @@ describe('the sign-in page and who may make an account', () => {
       await screen.findByRole('button', { name: 'New here? Create an account' }),
     );
     await screen.findByTestId('register-first');
-    await fill(/^user name$/i, 'ada');
+    await fill(/^username \(for sign-in\)$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
     await fillNewPassword('a long password');
     await fireEvent.submit(screen.getByTestId('register-form'));
@@ -547,7 +547,7 @@ describe('the sign-in page and who may make an account', () => {
 
       // Switch to register mode.
       await fireEvent.click(await screen.findByRole('button', { name: '처음인가요? 계정 만들기' }));
-      await fill('사용자 이름', 'ada_1234');
+      await fill('아이디 (로그인용)', 'ada_1234');
       await fill('이메일 주소', 'ada_1234@example.test');
       const pw = screen.getByLabelText('비밀번호');
       const confirm = screen.getByLabelText('비밀번호 확인');

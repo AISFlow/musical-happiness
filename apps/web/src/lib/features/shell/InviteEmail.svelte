@@ -10,6 +10,7 @@
     token,
     language,
     hint,
+    onSent,
   }: {
     mail: InvitationMail;
     workspaceId: string;
@@ -17,6 +18,8 @@
     language: string;
     /** What the addresses get: the same link, or a link of their own each. */
     hint: string;
+    /** The link went out by mail: the reader need not copy it. */
+    onSent?: (() => void) | undefined;
   } = $props();
   const uid = $props.id();
   const available = $derived(mail.available().catch(() => false));
@@ -57,6 +60,7 @@
       await mail.send(workspaceId, token, recipients, language);
       addresses = '';
       queued = true;
+      onSent?.();
     } catch (error) {
       problem = refusal(error);
     } finally {

@@ -186,6 +186,10 @@ describe('the people of a workspace', () => {
       expect(revoke).toBeEnabled();
     });
     await fireEvent.click(revoke);
+    const asked = await screen.findByRole('alertdialog');
+    expect(asked).toHaveTextContent('Revoke this link?');
+    expect(people.revokeInvitation).not.toHaveBeenCalled();
+    await fireEvent.click(within(asked).getByRole('button', { name: 'Revoke link' }));
     await waitFor(() => {
       expect(people.revokeInvitation).toHaveBeenCalledExactlyOnceWith('w1', 'l1');
     });

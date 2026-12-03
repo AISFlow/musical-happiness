@@ -38,11 +38,12 @@
     type NewAccount,
   } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
-
+  import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import { forgetInviteToken } from '$lib/fragment-token.ts';
   import type { LegalLinks as Links } from '$lib/logic/legal-links.ts';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
+  import { withRecoveryEmail } from '$lib/logic/recovery-links.ts';
   import AccountFields from './AccountFields.svelte';
   import CheckMailPage from './CheckMailPage.svelte';
   import InviteSignInFields from './InviteSignInFields.svelte';
@@ -291,13 +292,17 @@
     }
   }
 
-  function switchTo(next: 'register' | 'signIn'): void {
+  /** One form turned into the other, the focus at `at`: by default its first field. */
+  async function switchTo(next: 'register' | 'signIn', at?: string): Promise<void> {
     accountFields?.resetConfirm();
     mode = next;
     terms.problem = undefined;
     signedIn = false;
     problem = undefined;
     fieldProblems = {};
+    await tick();
+    const first = next === 'register' ? 'account-username' : 'account-login';
+    document.getElementById(at ?? first)?.focus();
   }
 
   /**
@@ -307,9 +312,7 @@
    */
   async function signUpAgain(): Promise<void> {
     waitingFor = undefined;
-    switchTo('register');
-    await tick();
-    document.getElementById('account-email')?.focus();
+    await switchTo('register', 'account-email');
   }
 </script>
 
@@ -456,19 +459,19 @@
               <ResendLink onResend={() => onResend({ username: named, email: named })} />
             {/if}
 
-            <Button type="submit" class="roomy:min-h-touch" disabled={working}>
+            <SubmitButton {working}>
               {#if working}
                 {m.account_working()}
               {:else}
                 {mode === 'register' ? m.invite_register() : m.invite_sign_in()}
               {/if}
-            </Button>
+            </SubmitButton>
 
             {#if mode === 'signIn' && forgotHref}
               {#await mails then enabled}
                 {#if enabled}
                   <a
-                    href={forgotHref}
+                    href={withRecoveryEmail(forgotHref, login)}
                     class="text-center text-sm underline underline-offset-4"
                     data-testid="invite-forgot"
                   >
@@ -483,9 +486,7 @@
                 variant="link"
                 class="roomy:min-h-touch"
                 disabled={working}
-                onclick={() => {
-                  switchTo(mode === 'register' ? 'signIn' : 'register');
-                }}
+                onclick={() => void switchTo(mode === 'register' ? 'signIn' : 'register')}
               >
                 {mode === 'register' ? m.invite_to_sign_in() : m.invite_to_register()}
               </Button>
