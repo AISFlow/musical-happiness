@@ -804,6 +804,28 @@ async fn heard(socket: &mut super::common::WebSocket) -> Vec<String> {
     messages
 }
 
+/// How long an answer that must come is waited for: under the parallel load of the
+/// tests it can come later than the quiet of [`heard`].
+const ANSWER_LIMIT: Duration = Duration::from_secs(5);
+
+/// What `socket` is answered with: its first text frame, waited for up to
+/// [`ANSWER_LIMIT`], and what follows it as [`heard`] reads it. Nothing, if no answer
+/// comes in that time.
+async fn answered(socket: &mut super::common::WebSocket) -> Vec<String> {
+    let deadline = tokio::time::Instant::now() + ANSWER_LIMIT;
+    loop {
+        match tokio::time::timeout_at(deadline, socket.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                let mut messages = vec![text.to_string()];
+                messages.extend(heard(socket).await);
+                return messages;
+            }
+            Ok(Some(Ok(_))) => {}
+            _ => return Vec::new(),
+        }
+    }
+}
+
 /// Reads text frames until every identifier in `expected` has appeared or `deadline`
 /// elapses, avoiding premature exit when parallel load spaces frames > 300ms apart.
 async fn heard_all(
@@ -848,7 +870,7 @@ async fn check_the_room_of_the_entry(
                 let mut answers = Vec::new();
                 for id in [target, UNKNOWN_ID] {
                     socket.send(join(under, id)).await.expect("sent");
-                    let answer = heard(socket).await.join("\n");
+                    let answer = answered(socket).await.join("\n");
                     answers.push(answer.replace(id, "ID"));
                 }
                 assert!(
@@ -860,7 +882,7 @@ async fn check_the_room_of_the_entry(
     }
     for target in [space.entry.id.as_str(), space.unit.id.as_str()] {
         owner.send(join(workspace, target)).await.expect("sent");
-        let joined = heard(owner).await;
+        let joined = answered(owner).await;
         assert!(
             !joined.is_empty() && !joined.iter().any(|message| message.contains("docRefused")),
             "the owner joins the room of {target}: {joined:?}"
@@ -870,7 +892,7 @@ async fn check_the_room_of_the_entry(
         .send(join(workspace, &space.chapter.id))
         .await
         .expect("sent");
-    let refused = heard(owner).await.join("\n");
+    let refused = answered(owner).await.join("\n");
     assert!(
         refused.contains("docRefused"),
         "a chapter has no room: {refused}"

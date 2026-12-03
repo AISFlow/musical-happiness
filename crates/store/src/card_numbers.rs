@@ -139,7 +139,8 @@ async fn take_next(scope: &mut Scope<'_>, container_id: &str) -> Result<u32, Sto
         scope.sql("UPDATE containers SET next_card_number = next_card_number + 1 WHERE id = ");
     sql.bind(Id(container_id))
         .push(" RETURNING next_card_number - 1")
-        .changing_no_access();
+        .changing_no_access()
+        .moving_only(crate::revisions::Counter::CardNumber);
     let row = scope.fetch_optional(sql).await?.ok_or_else(|| {
         StoreError::not_found(format_args!("board ID={container_id} of a numbered card"))
     })?;

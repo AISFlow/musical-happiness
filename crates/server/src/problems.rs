@@ -19,8 +19,10 @@ use crate::error::{AppError, ErrorKind, PROBLEMS_PATH, Reason, type_reference};
 use crate::error_response::problems_only;
 
 mod ai;
+mod geo;
 mod sign_in;
 use ai::describe_ai;
+use geo::describe_geo;
 use sign_in::describe_sign_in;
 
 /// What a kind of problem is the kind of: every error either has a reason, and is the
@@ -263,17 +265,18 @@ fn describe_reason(reason: Reason) -> &'static str {
         | Reason::AiUnavailable
         | Reason::AiRefused
         | Reason::AiRateLimited => describe_ai(reason).unwrap_or_default(),
-        // The rest are the reasons of uploads and archives, of the search of bodies, of
-        // the limits of a wiki's tree and of a body edited together, which the functions
-        // below name one by one: a reason that is none of theirs fails the tests.
+        // The rest are the reasons of uploads and archives, of the geo proxy, of the search
+        // of bodies, of the limits of a wiki's tree and of a body edited together, which
+        // the functions below name one by one: a reason that is none of theirs fails the tests.
         _ => describe_the_rest(reason),
     }
 }
 
-/// The description of a reason of uploads and archives, of the search of bodies, of the
-/// limits of a wiki's tree or of a body edited together.
+/// The description of a reason of uploads and archives, of the geo proxy, of the search of
+/// bodies, of the limits of a wiki's tree or of a body edited together.
 fn describe_the_rest(reason: Reason) -> &'static str {
-    describe_transfer(reason)
+    describe_geo(reason)
+        .or_else(|| describe_transfer(reason))
         .or_else(|| describe_search(reason))
         .or_else(|| describe_page_tree(reason))
         .or_else(|| describe_diary(reason))

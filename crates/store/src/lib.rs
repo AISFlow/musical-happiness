@@ -87,6 +87,7 @@ mod operator_compliance;
 mod operator_records;
 mod org_admin;
 mod org_ai;
+mod org_geo;
 mod org_leaving;
 mod page_copies;
 mod page_places;
@@ -96,6 +97,7 @@ mod password_reset;
 mod person_names;
 mod public_links;
 mod reactions;
+mod revisions;
 mod schema;
 mod search_docs;
 mod search_outbox;
@@ -104,6 +106,7 @@ mod server_lock;
 mod sessions;
 mod signups;
 mod snapshot;
+mod sql_writes;
 #[cfg(any(test, feature = "test-util"))]
 mod sqlite_seed;
 mod subscriptions;
@@ -113,6 +116,7 @@ pub mod testing;
 mod time_entries;
 mod today;
 mod trash;
+mod trips;
 mod unit_progress;
 mod unit_reviews;
 mod uploads;
@@ -208,11 +212,15 @@ pub use operator_compliance::{
 };
 pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{AI_PROVIDER_ANTHROPIC, ApiKeyChange, OrgAiChange, OrgAiSettings};
+pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};
 pub use pages::Written;
 pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;
 pub use reactions::Reacted;
+#[cfg(feature = "test-util")]
+pub use revisions::HeldWrite;
+pub use revisions::{Fence, ReadSet, Stamp};
 pub use schema::SchemaCheck;
 pub use search_docs::{SearchAttachmentRange, SearchDocument};
 pub use search_outbox::{SearchChange, SearchIndexMark, SearchOutboxCounts, SearchTarget};
@@ -227,6 +235,7 @@ pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
 pub use today::{DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, Purged};
+pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData};
 pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{OpenUploads, PartRecord, UploadUsage};
 pub use users::AdminChange;
@@ -292,6 +301,15 @@ impl Tenant {
     pub fn org_id(self) -> Option<String> {
         match self {
             Self::Org(org_id) => Some(org_id.hyphenated().to_string()),
+            Self::Unset | Self::System => None,
+        }
+    }
+
+    /// The organization whose rows these are, as an identifier; `None` for the rows of
+    /// none and of all.
+    pub(crate) fn org_uuid(self) -> Option<Uuid> {
+        match self {
+            Self::Org(org_id) => Some(org_id),
             Self::Unset | Self::System => None,
         }
     }
@@ -398,6 +416,7 @@ struct Inner {
     /// Who is told about the calls; see [`Store::observe`].
     observer: std::sync::OnceLock<Box<dyn Observer>>,
     visibility: visibility::Visibility,
+    revisions: revisions::Revisions,
     /// Whether rows name places of the file storage otherwise than the one way, once
     /// asked ([`Store::other_spellings_stored`]).
     other_spellings: tokio::sync::OnceCell<bool>,
@@ -687,8 +706,12 @@ impl Store {
     ) -> Result<T, StoreError> {
         let watch = self.watch(Access::Read);
         let visibility = self.inner.visibility.writing(self.tenant);
-        let (result, access) = self.on_conn(watch.as_ref(), &visibility, operation).await;
+        let auth = self.inner.revisions.writing(self.tenant.org_uuid());
+        let (result, access) = self
+            .on_conn(watch.as_ref(), &visibility, &auth, operation)
+            .await;
         drop(visibility);
+        drop(auth);
         if let Some(watch) = watch {
             watch.finish(access, &result);
         }
@@ -703,13 +726,17 @@ impl Store {
     ) -> Result<T, StoreError> {
         let watch = self.watch(Access::Write);
         let visibility = self.inner.visibility.writing(self.tenant);
+        let auth = self.inner.revisions.writing(self.tenant.org_uuid());
         let turn = match &self.inner.pool {
             Pool::Sqlite(_) => Some(self.inner.sqlite_writers.lock().await),
             Pool::Postgres(_) => None,
         };
-        let (result, access) = self.on_conn(watch.as_ref(), &visibility, operation).await;
+        let (result, access) = self
+            .on_conn(watch.as_ref(), &visibility, &auth, operation)
+            .await;
         drop(turn);
         drop(visibility);
+        drop(auth);
         if let Some(watch) = watch {
             watch.finish(access, &result);
         }
@@ -721,6 +748,7 @@ impl Store {
         &self,
         watch: Option<&Watch<'_>>,
         visibility: &visibility::Writing<'_>,
+        auth: &revisions::Writing<'_>,
         operation: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
     ) -> (Result<T, StoreError>, Access) {
         match &self.inner.pool {
@@ -730,10 +758,11 @@ impl Store {
                     Err(error) => return (Err(error.into()), Access::Read),
                 };
                 let mut scope = self
-                    .scope(ConnRef::Sqlite(&mut conn), visibility)
+                    .scope(ConnRef::Sqlite(&mut conn), visibility, auth)
                     .reporting_writes_to(watch.map(Watch::writes));
                 let result = operation(&mut scope).await;
                 visibility.settled();
+                auth.settled();
                 (result, Access::of(&scope))
             }
             Pool::Postgres(pool) => {
@@ -746,12 +775,12 @@ impl Store {
                     Err(error) => return (Err(error.into()), Access::Read),
                 };
                 let mut scope = self
-                    .scope(ConnRef::Postgres(&mut tx), visibility)
+                    .scope(ConnRef::Postgres(&mut tx), visibility, auth)
                     .reporting_writes_to(watch.map(Watch::writes));
                 let result = operation(&mut scope).await;
                 let access = Access::of(&scope);
                 if access == Access::Write {
-                    (finish(result, tx, visibility).await, access)
+                    (finish(result, tx, visibility, auth).await, access)
                 } else {
                     // Nothing to keep or to undo, so nothing to wait for. The dropped
                     // transaction is rolled back with the check the pool makes of
@@ -767,12 +796,13 @@ impl Store {
 
     /// A scope of this handle on `conn`, the same for a transaction and a lone
     /// connection: the store's clock, its notes for the search server, whom the
-    /// handle's writes of blocks tell and whose writes they are, and `visibility`, which
-    /// they move.
+    /// handle's writes of blocks tell and whose writes they are, and `visibility`/`auth`,
+    /// which they move.
     fn scope<'c>(
         &'c self,
         conn: ConnRef<'c>,
         visibility: &'c visibility::Writing<'c>,
+        auth: &'c revisions::Writing<'c>,
     ) -> Scope<'c> {
         Scope::new(conn, self.tenant, self.versions_kept())
             .with_clock(&self.inner.clock)
@@ -780,6 +810,7 @@ impl Store {
             .noting(self.noting)
             .acting(self.agent.clone())
             .tracking_visibility(visibility)
+            .tracking_revisions(auth)
     }
 
     /// Runs `operation` in a transaction, committing if it succeeds and rolling back if
@@ -790,10 +821,12 @@ impl Store {
     ) -> Result<T, StoreError> {
         let watch = self.watch(Access::Write);
         let visibility = self.inner.visibility.writing(self.tenant);
+        let auth = self.inner.revisions.writing(self.tenant.org_uuid());
         let result = self
-            .in_transaction(watch.as_ref(), &visibility, operation)
+            .in_transaction(watch.as_ref(), &visibility, &auth, operation)
             .await;
         drop(visibility);
+        drop(auth);
         if let Some(watch) = watch {
             watch.finish(Access::Write, &result);
         }
@@ -805,6 +838,7 @@ impl Store {
         &self,
         watch: Option<&Watch<'_>>,
         visibility: &visibility::Writing<'_>,
+        auth: &revisions::Writing<'_>,
         operation: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
         match &self.inner.pool {
@@ -821,15 +855,16 @@ impl Store {
                 // the same, and no busy timeout can resolve that.
                 let mut conn = Watch::acquire(watch, pool).await?;
                 let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
-                let result = operation(&mut self.scope(ConnRef::Sqlite(&mut tx), visibility)).await;
-                finish(result, tx, visibility).await
+                let result =
+                    operation(&mut self.scope(ConnRef::Sqlite(&mut tx), visibility, auth)).await;
+                finish(result, tx, visibility, auth).await
             }
             Pool::Postgres(pool) => {
                 let mut conn = Watch::acquire(watch, pool).await?;
                 let mut tx = conn.begin_with(self.tenant.begin_on_postgres()).await?;
                 let result =
-                    operation(&mut self.scope(ConnRef::Postgres(&mut tx), visibility)).await;
-                finish(result, tx, visibility).await
+                    operation(&mut self.scope(ConnRef::Postgres(&mut tx), visibility, auth)).await;
+                finish(result, tx, visibility, auth).await
             }
         }
     }
@@ -840,11 +875,13 @@ async fn finish<T, DB: sqlx::Database>(
     result: Result<T, StoreError>,
     tx: sqlx::Transaction<'_, DB>,
     visibility: &visibility::Writing<'_>,
+    auth: &revisions::Writing<'_>,
 ) -> Result<T, StoreError> {
     match result {
         Ok(value) => {
             tx.commit().await?;
             visibility.settled();
+            auth.settled();
             Ok(value)
         }
         Err(error) => {
@@ -859,6 +896,7 @@ async fn finish<T, DB: sqlx::Database>(
                 return Err(error);
             }
             visibility.settled();
+            auth.settled();
             Err(error)
         }
     }

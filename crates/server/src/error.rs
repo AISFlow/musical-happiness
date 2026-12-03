@@ -783,7 +783,9 @@ impl AppError {
             | ContainerError::DiaryNotPrivate
             | ContainerError::DiaryOffOwnSpace
             | ContainerError::TooManyDiaries { .. }
-            | ContainerError::CourseHasCardProperties => Self::not_of_its_kind(refused),
+            | ContainerError::CourseHasCardProperties
+            | ContainerError::TripIsTemplate
+            | ContainerError::TripHasCardProperties => Self::not_of_its_kind(refused),
             ContainerError::EmptyWorkspaceId => {
                 Self::from(anyhow::Error::from(StoreError::InvalidContainer(refused)))
             }

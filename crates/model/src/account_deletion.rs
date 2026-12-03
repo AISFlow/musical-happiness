@@ -106,7 +106,11 @@ pub struct LeavingOrganization {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub courses: Option<i64>,
-    /// How many files its boards, wikis, diaries and courses in use hold.
+    /// How many trips it has in use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub trips: Option<i64>,
+    /// How many files its boards, wikis, diaries, courses and trips in use hold.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub files: Option<i64>,
@@ -124,6 +128,7 @@ impl LeavingOrganization {
             wikis: None,
             diaries: None,
             courses: None,
+            trips: None,
             files: None,
         }
     }

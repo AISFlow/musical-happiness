@@ -3,8 +3,9 @@
 //! them: what their bodies name ([`GraphEdgeKind::BodyLink`]) and what a card relation
 //! of a card names ([`GraphEdgeKind::CardRelation`]).
 //!
-//! A diary is never in it, nor is anything of a container the reader does not read: a
-//! node is what the reader is told of anyway, and an edge is between two such nodes.
+//! A diary or a trip is never in it, nor is anything of a container the reader does not
+//! read: a node is what the reader is told of anyway, and an edge is between two such
+//! nodes.
 
 use std::fmt;
 use std::str::FromStr;
@@ -76,14 +77,15 @@ impl GraphNodeKind {
         }
     }
 
-    /// The node a container of `kind` is; none for a diary, which no graph shows.
+    /// The node a container of `kind` is; none for a diary or a trip, which no graph
+    /// shows.
     #[must_use]
     pub const fn of_container(kind: ContainerKind) -> Option<Self> {
         match kind {
             ContainerKind::Board => Some(Self::Board),
             ContainerKind::Wiki => Some(Self::Wiki),
             ContainerKind::Course => Some(Self::Course),
-            ContainerKind::Diary => None,
+            ContainerKind::Diary | ContainerKind::Trip => None,
         }
     }
 
@@ -138,8 +140,8 @@ impl fmt::Display for GraphNodeKind {
     }
 }
 
-/// The kind of a container a graph shows: a [`ContainerKind`] other than a diary, which
-/// no graph names, so that no node can say it is of one.
+/// The kind of a container a graph shows: a [`ContainerKind`] other than a diary or a
+/// trip, which no graph names, so that no node can say it is of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum GraphContainerKind {
@@ -152,14 +154,14 @@ pub enum GraphContainerKind {
 }
 
 impl GraphContainerKind {
-    /// The kind a graph shows a container of `kind` as; none for a diary.
+    /// The kind a graph shows a container of `kind` as; none for a diary or a trip.
     #[must_use]
     pub const fn of(kind: ContainerKind) -> Option<Self> {
         match kind {
             ContainerKind::Board => Some(Self::Board),
             ContainerKind::Wiki => Some(Self::Wiki),
             ContainerKind::Course => Some(Self::Course),
-            ContainerKind::Diary => None,
+            ContainerKind::Diary | ContainerKind::Trip => None,
         }
     }
 }
@@ -279,7 +281,7 @@ pub struct GraphNode {
     pub container_id: String,
     /// The title of that container.
     pub container_title: String,
-    /// The kind of that container: never a diary.
+    /// The kind of that container: never a diary or a trip.
     pub container_kind: GraphContainerKind,
     /// How many edges of this graph start or end at it.
     pub degree: u32,
@@ -335,10 +337,12 @@ mod tests {
     }
 
     #[test]
-    fn a_diary_is_no_node_and_an_entry_is_none() {
+    fn a_diary_or_a_trip_is_no_node_and_an_entry_is_none() {
         assert_eq!(GraphNodeKind::of_container(ContainerKind::Diary), None);
+        assert_eq!(GraphNodeKind::of_container(ContainerKind::Trip), None);
         assert_eq!(GraphNodeKind::of_block(BlockType::Entry), None);
         assert_eq!(GraphNodeKind::of_block(BlockType::Comment), None);
         assert!(!GraphKinds::ALL.reaches(ContainerKind::Diary));
+        assert!(!GraphKinds::ALL.reaches(ContainerKind::Trip));
     }
 }

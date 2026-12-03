@@ -120,7 +120,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 16] = [
+    const ALLOWED: [&str; 17] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -136,6 +136,8 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/operator_records.rs",
         "store/src/signups.rs",
         "store/src/visibility.rs",
+        // Its unit tests, in a file of their own: writes of no organization's handle.
+        "store/src/visibility/tests.rs",
         "server/src/app/housekeeping.rs",
     ];
     let crates = Path::new(env!("CARGO_MANIFEST_DIR"))

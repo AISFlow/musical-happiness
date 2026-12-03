@@ -79,7 +79,7 @@ async fn create_and_get_and_delete_session() {
 
     // "DeleteAndGetSession"
     let _ = store
-        .delete_session(&session.id)
+        .delete_session(&session.id, &user_id)
         .await
         .expect("the session is deleted");
     assert!(
@@ -87,11 +87,11 @@ async fn create_and_get_and_delete_session() {
         "a deleted session is gone"
     );
     let _ = store
-        .delete_session(&session.id)
+        .delete_session(&session.id, &user_id)
         .await
         .expect("deleting it again succeeds");
     let _ = store
-        .delete_session(&new_id())
+        .delete_session(&new_id(), &user_id)
         .await
         .expect("as does deleting one that never was");
 

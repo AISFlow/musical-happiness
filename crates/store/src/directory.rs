@@ -817,7 +817,7 @@ impl Store {
         self.system()
             .with_conn(async |scope| {
                 let mut sql = scope.sql(
-                    "SELECT t.org_id, s.token, b.kind FROM public_links AS s \
+                    "SELECT t.org_id, s.token, b.kind, o.owner_id FROM public_links AS s \
                      JOIN containers AS b ON b.id = s.container_id \
                      JOIN workspaces AS t ON t.id = b.workspace_id \
                      JOIN organizations AS o ON o.id = t.org_id WHERE s.container_id = ",
@@ -845,6 +845,7 @@ impl Store {
                 Ok(Some(SharedContainer {
                     org_id: row.id(0)?,
                     kind,
+                    owner_id: row.id(3)?,
                 }))
             })
             .await
@@ -858,6 +859,9 @@ pub struct SharedContainer {
     pub org_id: String,
     /// Which of the two it is.
     pub kind: ContainerKind,
+    /// The account whose own space the organization is, whose going closes the link;
+    /// empty for an organization that is no account's space.
+    pub owner_id: String,
 }
 
 impl Store {

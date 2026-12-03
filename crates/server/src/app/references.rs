@@ -280,12 +280,19 @@ impl App {
     ///
     /// A template the server ships with is every workspace's to read and of none: what
     /// is on it is not of this workspace, and no reference of this workspace shows it.
+    ///
+    /// Each board is asked of the store, never of what an earlier request read: a board
+    /// the user reads is kept and one they do not is not, and the reads of a question
+    /// would tell which of the boards it names the user reads.
     async fn container_read(
         &self,
         user_id: &str,
         container_id: &str,
     ) -> Result<Option<Container>, AppError> {
-        let access = self.container_access(user_id, container_id).await?;
+        let access = self
+            .asking_the_store()
+            .container_access(user_id, container_id)
+            .await?;
         Ok(access
             .filter(|access| {
                 access.grant.reads() && self.reaches_workspace(&access.container.workspace_id)

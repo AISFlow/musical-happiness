@@ -14,6 +14,25 @@ impl Sql {
         self
     }
 
+    /// Says that every row of an account's credentials (`sessions`, `api_tokens`,
+    /// `api_token_workspaces`, `users`) the statement writes is of `account`, which its
+    /// own text holds it to (`WHERE user_id = …`, the inserted row's `user_id`): only
+    /// that account's cached sessions and tokens are read anew after it. A statement
+    /// that does not say so moves the reads of every account
+    /// ([`crate::revisions`]).
+    pub(crate) fn of_account(&mut self, account: &str) -> &mut Self {
+        self.declared.account = sqlx::types::Uuid::try_parse(account).ok();
+        self
+    }
+
+    /// Says that the statement moves only `counter`, which no cached read holds: its
+    /// text is held to that ([`crate::revisions::Counter`]), and a statement that sets
+    /// anything more is a write as any other.
+    pub(crate) fn moving_only(&mut self, counter: crate::revisions::Counter) -> &mut Self {
+        self.declared.counter = Some(counter);
+        self
+    }
+
     /// The statement that asks the database how it would answer this one, which is a
     /// query: its plan, a line a row. PostgreSQL runs the query to say what it read.
     #[cfg(any(test, feature = "test-util"))]

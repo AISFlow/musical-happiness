@@ -3,9 +3,9 @@
 
 use fvoci_model::BlockFields;
 use fvoci_model::{
-    BlockType, ContainerKind, ContainerVisibility, DiaryDate, DueReminderKind, OrgKind, Recurrence,
-    TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry, TodayUnitEntry,
-    TodayWorkspaceMeta, WorkspaceRole, WorkspaceToday, days_between, new_id,
+    BlockType, ContainerKind, ContainerKinds, ContainerVisibility, DiaryDate, DueReminderKind,
+    OrgKind, Recurrence, TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry,
+    TodayUnitEntry, TodayWorkspaceMeta, WorkspaceRole, WorkspaceToday, days_between, new_id,
 };
 
 use crate::Store;
@@ -79,7 +79,8 @@ impl<F> std::fmt::Debug for TodayWindow<'_, F> {
 
 impl Store {
     /// Computes the `'Today'` summary for `user_id` inside `workspace_id` on an
-    /// organization-scoped handle.
+    /// organization-scoped handle. Its trips are those of a caller that reaches trips
+    /// (`kinds`): a token, which reaches no trip, gets none.
     ///
     /// # Errors
     ///
@@ -91,6 +92,7 @@ impl Store {
         workspace: TodayWorkspaceMeta,
         user_id: &str,
         window: &TodayWindow<'_, F>,
+        kinds: ContainerKinds,
     ) -> Result<WorkspaceToday, StoreError>
     where
         F: Fn(i64) -> Option<String>,
@@ -140,6 +142,13 @@ impl Store {
             )
             .await?;
 
+        let trip_today = if kinds.holds(ContainerKind::Trip) {
+            self.workspace_today_trips(workspace_id, &workspace, user_id, &today_str)
+                .await?
+        } else {
+            crate::trips::empty_today_trips()
+        };
+
         Ok(WorkspaceToday {
             today: today_str,
             workspace,
@@ -151,6 +160,10 @@ impl Store {
             has_more_reviews,
             meetings,
             has_more_meetings,
+            trips: trip_today.trips,
+            has_more_trips: trip_today.has_more_trips,
+            trip_cancel_warnings: trip_today.cancel_warnings,
+            has_more_trip_cancel_warnings: trip_today.has_more_cancel_warnings,
         })
     }
 
