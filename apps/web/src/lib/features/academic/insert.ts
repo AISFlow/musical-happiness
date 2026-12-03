@@ -19,6 +19,7 @@ import { prosemirrorJSONToYXmlFragment } from '@tiptap/y-tiptap';
 import { createSubscriber } from 'svelte/reactivity';
 import * as Y from 'yjs';
 
+import { BODY_FIELD } from '$lib/editor/body-editor.ts';
 import { dispatchIsolatedHistory } from '$lib/editor/body-tidy.ts';
 import { readMarkdown } from '$lib/editor/markdown-paste.ts';
 import type { DocNode } from '$lib/editor/schema.ts';
@@ -33,7 +34,8 @@ export const BODY_TABLE_LIMITS = { rows: MAX_TABLE_ROWS, columns: MAX_TABLE_COLU
 /**
  * The most bytes what the studio puts in may take, measured as `updateBytesOf`
  * does: the room's limit, less a margin for what the change itself adds
- * (where it goes in the document, the line it replaces).
+ * (where it goes in the document, the line it replaces), and for a writer
+ * whose clock has passed 2^28.
  */
 export const BODY_UPDATE_BYTES = ROOM_LIMITS.updateBytes - 8 * 1024;
 
@@ -81,18 +83,30 @@ export function canWriteNow(editor: Editor | undefined): editor is Editor {
 const LONGEST_CLIENT = 0xffff_ffff;
 
 /**
+ * A clock written in four bytes, as every clock from it to 2^28 is: what a
+ * client has written in one session, counted in characters and nodes.
+ */
+const LONG_CLOCK = 2 ** 21;
+
+/**
  * The bytes `content` (blocks of a body) takes as one change to a shared
- * body: what its room is sent, at most. Each part of an update names its
- * client in as many bytes as the client's random id needs (one to five), so
- * it is measured with the longest id.
+ * body: what its room is sent, at most. Each part of an update names the
+ * part it follows and the one it is in by their client and clock, each in
+ * as many bytes as it needs: the client's random id one to five, the clock
+ * more the more the client has written. So it is measured as written by
+ * the longest id, after one part of `LONG_CLOCK` (left out of the count):
+ * a body's own change is never larger, unless its writer has written
+ * 2^28 since joining.
  */
 export function updateBytesOf(schema: Schema, content: readonly DocNode[]): number {
   const doc = new Y.Doc();
   doc.clientID = LONGEST_CLIENT;
   try {
+    doc.getText('clock').insert(0, ' '.repeat(LONG_CLOCK));
+    const before = Y.encodeStateVector(doc);
     const body = { type: 'doc', content: [...content] };
-    prosemirrorJSONToYXmlFragment(schema, body, doc.getXmlFragment('body'));
-    return Y.encodeStateAsUpdate(doc).length;
+    prosemirrorJSONToYXmlFragment(schema, body, doc.getXmlFragment(BODY_FIELD));
+    return Y.encodeStateAsUpdate(doc, before).length;
   } finally {
     doc.destroy();
   }

@@ -36,12 +36,17 @@ afterEach(() => {
 const line = (text?: string): DocNode =>
   text ? { type: 'paragraph', content: [{ type: 'text', text }] } : { type: 'paragraph' };
 
+/** A client that has written `clock` characters before; its id is random (one to five bytes in an update) without `client`. */
+interface Writer {
+  client?: number;
+  clock?: number;
+}
+
 /**
  * An editor of a shared body "Before / (empty) / After", the caret on the
- * empty line, and the sizes of the updates it sends; its client's id is
- * `client` when given, random (one to five bytes in an update) otherwise.
+ * empty line, written by `writer`, and the sizes of the updates it sends.
  */
-function shared(client?: number): { editor: Editor; updates: number[] } {
+function shared({ client, clock = 0 }: Writer = {}): { editor: Editor; updates: number[] } {
   const doc = new Y.Doc();
   if (client !== undefined) doc.clientID = client;
   const editor = new Editor({
@@ -53,11 +58,15 @@ function shared(client?: number): { editor: Editor; updates: number[] } {
   });
   editors.push(editor);
   editor.commands.setContent({ type: 'doc', content: [line('Before'), line(), line('After')] });
+  if (clock > 0) doc.getText('elsewhere').insert(0, 'x'.repeat(clock));
   editor.commands.setTextSelection(9);
   const updates: number[] = [];
   doc.on('update', (update: Uint8Array) => updates.push(update.length));
   return { editor, updates };
 }
+
+/** Clocks written in one or two, three, and four bytes. */
+const CLOCKS = [0, 20_000, 2 ** 21];
 
 /** A descriptive table of `variables` rows as the studio writes one: a name, N and seven statistics. */
 function descriptive(variables: number): AcademicTable {
@@ -78,35 +87,40 @@ function descriptive(variables: number): AcademicTable {
 const blocksOf = (table: AcademicTable): DocNode[] => readMarkdown(tableMarkdown(table)).content;
 
 describe('what the studio puts into a shared body', () => {
-  it('is measured as its room is sent it, at most, whatever the length of the client id', () => {
+  it('is measured as its room is sent it, at most, whatever its client and how much it wrote', () => {
     for (const variables of [10, 30]) {
       // Ids of one, two, three, four and five bytes.
       for (const client of [1, 0x3fff, 0x1f_ffff, 0xfff_ffff, 0xffff_ffff]) {
-        const { editor, updates } = shared(client);
-        const content = blocksOf(descriptive(variables));
-        const measured = updateBytesOf(editor.schema, content);
-        expect(insertBlocks(editor, content)).toBe('inserted');
-        expect(updates).toHaveLength(1);
-        // The empty line it replaces is all the change adds.
-        expect(updates[0], `${variables} variables, client ${client}`).toBeLessThanOrEqual(
-          measured + 64,
-        );
-        // Measured with the longest id, it is the update itself.
-        if (client === 0xffff_ffff) expect(updates[0]).toBeGreaterThan(measured - 64);
+        for (const clock of CLOCKS) {
+          const { editor, updates } = shared({ client, clock });
+          const content = blocksOf(descriptive(variables));
+          const measured = updateBytesOf(editor.schema, content);
+          expect(insertBlocks(editor, content)).toBe('inserted');
+          expect(updates).toHaveLength(1);
+          const where = `${variables} variables, client ${client}, clock ${clock}`;
+          // The empty line it replaces is all the change adds.
+          expect(updates[0], where).toBeLessThanOrEqual(measured + 64);
+          // Written by the longest id at a long clock, it is the update itself.
+          if (client === 0xffff_ffff && clock === 2 ** 21) {
+            expect(updates[0], where).toBeGreaterThan(measured - 64);
+          }
+        }
       }
     }
   });
 
-  it('takes the largest table under the bound, and the room takes it', () => {
+  it('takes the largest table under the bound, and the room takes it from a writer who wrote much', () => {
     let variables = 1;
     const schema = shared().editor.schema;
     while (updateBytesOf(schema, blocksOf(descriptive(variables + 1))) <= BODY_UPDATE_BYTES) {
       variables += 1;
     }
-    const { editor, updates } = shared();
-    expect(insertBlocks(editor, blocksOf(descriptive(variables)))).toBe('inserted');
-    expect(updates[0]).toBeLessThanOrEqual(ROOM_LIMITS.updateBytes);
     expect(variables).toBeGreaterThan(40);
+    for (const clock of CLOCKS) {
+      const { editor, updates } = shared({ client: 0xffff_ffff, clock });
+      expect(insertBlocks(editor, blocksOf(descriptive(variables)))).toBe('inserted');
+      expect(updates[0], `clock ${clock}`).toBeLessThanOrEqual(ROOM_LIMITS.updateBytes);
+    }
   });
 
   it('refuses a table inside the grid that the room would take back, before anything changes', () => {
