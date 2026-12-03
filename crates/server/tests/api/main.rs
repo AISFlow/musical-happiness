@@ -41,6 +41,7 @@ mod body_versions_by_hand;
 mod body_versions_kept;
 mod body_versions_restore;
 mod calendar_feed;
+mod canvas;
 mod card_activity;
 mod card_attachments;
 mod card_hierarchy;
