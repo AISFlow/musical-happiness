@@ -5,7 +5,12 @@
  * revert gives cards their values and places back, and takes back the next
  * card a completion made, all or none.
  */
-import { boardLetsCardsRepeat, isDoneValue, type Recurrence } from '../../logic/recurrence.ts';
+import {
+  anew,
+  boardLetsCardsRepeat,
+  isDoneValue,
+  type Recurrence,
+} from '../../logic/recurrence.ts';
 import { cardProperty, cardRecurrence, type Container } from '../../logic/wire.ts';
 import type {
   CardMovesInput,
@@ -21,7 +26,12 @@ import { batchDeleteMemoryCards, requireBoardEditor } from './board-authority.ts
 import { noteCardChanged } from './card-activity.ts';
 import { placeAfter, placeCards } from './card-places.ts';
 import { keptAround } from './body-versions.ts';
-import { makeNextCard, restoreTasksBeforeCompletion, settleCardChange } from './card-recurrence.ts';
+import {
+  makeNextCard,
+  movesOffChain,
+  restoreTasksBeforeCompletion,
+  settleCardChange,
+} from './card-recurrence.ts';
 import { tellBlocks, type MemoryContainerContext } from './container-ops.ts';
 import { fail } from './refuse.ts';
 import { summaryOf } from './shapes.ts';
@@ -150,8 +160,9 @@ function completesInPlace(board: Container, card: StoredCard, patch: CardPatch):
 
 /**
  * Writes `patch` back on `card`. One that makes done a card that advances its own due date is
- * written without its rule, which then goes back as it was given or kept: its due date and body
- * stay as they are (the server's `write_back`).
+ * written without its rule, which then goes back as it was given or kept, its chain anew where
+ * the patch moves the due date off it: its due date and body stay as they are (the server's
+ * `write_back`).
  */
 function writeBack(
   ctx: MemoryContainerContext,
@@ -161,7 +172,9 @@ function writeBack(
   made: StoredCard[],
 ): StoredCard {
   if (!completesInPlace(board, card, patch)) return writeCard(ctx, board, card, patch, made);
-  const rule = cardRecurrence(applyCardPatch(card, patch));
+  const after = applyCardPatch(card, patch);
+  const given = cardRecurrence(after);
+  const rule = given && movesOffChain(ctx, board, card, after) ? anew(given) : given;
   const changed = writeCard(ctx, board, card, { ...patch, recurrence: null }, made);
   if (rule) changed.fields.recurrence = structuredClone(rule);
   return changed;

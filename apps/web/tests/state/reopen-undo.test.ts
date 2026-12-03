@@ -98,3 +98,28 @@ describe('the undo of reopening a done card that advances itself', () => {
     });
   }
 });
+
+describe('a set back to done that moves the due date', () => {
+  // As the server's `write_back`: one write of both would settle the chain so.
+  for (const [due, from] of [
+    ['2099-02-10', undefined],
+    ['2099-03-31', '2099-01-31'],
+  ] as const) {
+    it(`starts the chain anew off it, and keeps it on it (${due})`, async () => {
+      const { board, backend, cardId, read } = await doneAdvancing();
+      await backend.patchCard(board.boardId, cardId, { updatedProperties: { [STATUS]: 'todo' } });
+      await backend.patchCard(board.boardId, cardId, { updatedProperties: { [STATUS]: 'done' } });
+      const advanced = await read();
+      expect(cardProperty(advanced, DUE)).toEqual({ from: '2099-02-28' });
+      expect(cardRecurrence(advanced)?.from).toBe('2099-01-31');
+
+      await backend.revertCards(board.boardId, [
+        { cardId, updatedProperties: { [STATUS]: 'done', [DUE]: { from: due } } },
+      ]);
+      const set = await read();
+      expect(cardProperty(set, STATUS)).toBe('done');
+      expect(cardProperty(set, DUE), 'not advanced').toEqual({ from: due });
+      expect(cardRecurrence(set)?.from).toBe(from);
+    });
+  }
+});

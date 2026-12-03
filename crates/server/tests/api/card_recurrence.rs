@@ -924,3 +924,144 @@ async fn undoing_the_reopening_of_a_done_card_that_advances_itself_sets_it_back_
     );
     th.teardown().await;
 }
+
+/// A revert that sets a card that advances its own due date back to done and moves its
+/// due date settles its chain as one write of both would: a date off the chain the card
+/// repeats on starts the chain anew from it, a date on the chain keeps it. Its next
+/// completion counts from the chain so settled.
+#[tokio::test]
+async fn setting_a_card_back_to_done_on_another_due_date_settles_its_chain() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let status = |value: &str| json!({"updatedProperties": {STATUS: value}});
+    for (due, from, next) in [
+        ("2099-02-10", None, "2099-03-10"),
+        ("2099-03-31", Some("2099-01-31"), "2099-04-30"),
+    ] {
+        let card = advancing_card(&th.client, &board_id, "2099-01-31").await;
+        let advanced: Value = th
+            .client
+            .patch(&card_path(&card.id), &status("done"))
+            .await
+            .ok_json();
+        assert_eq!(advanced["properties"][DUE], json!({"from": "2099-02-28"}));
+        assert_eq!(
+            advanced["recurrence"]["from"],
+            json!("2099-01-31"),
+            "{advanced}"
+        );
+
+        let revert = json!({"cards": [{"cardId": card.id,
+            "updatedProperties": {STATUS: "done", DUE: {"from": due}}}]});
+        let reverted: Value = th
+            .client
+            .post(&revert_path(&board_id), &revert)
+            .await
+            .ok_json();
+        let set_back = &reverted["cards"][0];
+        assert_eq!(set_back["properties"][STATUS], json!("done"), "{reverted}");
+        assert_eq!(
+            set_back["properties"][DUE],
+            json!({"from": due}),
+            "done, not advanced: {reverted}"
+        );
+        assert_eq!(
+            set_back["recurrence"].get("from").and_then(Value::as_str),
+            from,
+            "the chain settled for {due}: {reverted}"
+        );
+
+        let _: Value = th
+            .client
+            .patch(&card_path(&card.id), &status("todo"))
+            .await
+            .ok_json();
+        let completed: Value = th
+            .client
+            .patch(&card_path(&card.id), &status("done"))
+            .await
+            .ok_json();
+        assert_eq!(
+            completed["properties"][DUE],
+            json!({"from": next}),
+            "{completed}"
+        );
+    }
+    th.teardown().await;
+}
+
+/// Setting back to done a card that makes its next card (`spawn_next`) completes it, and
+/// the revert tells of the next card made after the cards, as a write that completes it
+/// does: in a batch with a card that advances itself, placed again (`order`) or not.
+#[tokio::test]
+async fn setting_cards_back_to_done_tells_of_the_next_cards_they_make() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = chores(&th.client).await;
+    let me = th.client.me().await.id;
+    let advancing = json!({"every": 1, "unit": "month", "anchor": "due", "mode": "advance_due"});
+    for placed in [false, true] {
+        // A done card holds a rule where it was given one done: made so, then reopened.
+        let mut cards = Vec::new();
+        for (title, rule) in [("water", weekly()), ("close", advancing.clone())] {
+            let card: Card = th
+                .client
+                .post(
+                    &cards_path(&board_id),
+                    &json!({"title": title, "recurrence": rule,
+                            "properties": {STATUS: "done", DUE: {"from": "2099-01-15"}}}),
+                )
+                .await
+                .created_json();
+            let reopened: Value = th
+                .client
+                .patch(
+                    &card_path(&card.id),
+                    &json!({"updatedProperties": {STATUS: "todo"}}),
+                )
+                .await
+                .ok_json();
+            assert_eq!(reopened.get("recurredTo"), None, "{reopened}");
+            cards.push(reopened);
+        }
+        let mut socket = WorkspaceSocket::subscribe(&th, &th.client, TEST_WORKSPACE_ID, &me).await;
+
+        let items: Vec<Value> = cards
+            .iter()
+            .map(|card| {
+                let mut item = json!({"cardId": card["id"], "updatedProperties": {STATUS: "done"}});
+                if placed {
+                    item["order"] = card["order"].clone();
+                }
+                item
+            })
+            .collect();
+        let reverted: Value = th
+            .client
+            .post(&revert_path(&board_id), &json!({"cards": items}))
+            .await
+            .ok_json();
+        let next_id = reverted["cards"][0]["recurredTo"]
+            .as_str()
+            .expect("the card that makes its next names it")
+            .to_owned();
+        assert_eq!(
+            reverted["cards"][1].get("recurredTo"),
+            None,
+            "the card that advances itself makes none: {reverted}"
+        );
+        // The cards set back, then the next card made.
+        for card in &cards {
+            let id = card["id"].as_str().expect("an identifier");
+            socket.expect("blockChanged", "/block/id", id).await;
+        }
+        let told = socket.expect("blockChanged", "/block/id", &next_id).await;
+        assert_eq!(told["block"]["title"], "water", "{told}");
+        let made: Value = th.client.get(&card_path(&next_id)).await.ok_json();
+        assert_eq!(
+            made["properties"][DUE],
+            json!({"from": "2099-01-22"}),
+            "{made}"
+        );
+    }
+    th.teardown().await;
+}
