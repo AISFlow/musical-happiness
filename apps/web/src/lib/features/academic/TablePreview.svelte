@@ -19,10 +19,8 @@
 <figure class="grid min-w-0 gap-2" data-testid="academic-preview">
   <figcaption class="text-sm font-semibold">{table.caption}</figcaption>
   <div class="max-w-full overflow-x-auto overscroll-x-contain">
-    <table
-      class="w-max min-w-full border-collapse border-y-2 border-foreground text-sm tabular-nums"
-    >
-      <thead class="border-b border-foreground">
+    <table class="w-max min-w-full border-collapse text-sm tabular-nums">
+      <thead>
         {#each table.head as row, rowIndex (rowIndex)}
           <tr>
             {#each row as value, column (column)}
@@ -56,3 +54,14 @@
     <p class="text-xs text-muted-foreground">{note}</p>
   {/each}
 </figure>
+
+<style>
+  /* The three rules (scoped, so the boot stylesheet gains nothing): thick over and under, thin below the header. */
+  table {
+    border-block: 2px solid var(--foreground);
+  }
+
+  thead {
+    border-block-end: 1px solid var(--foreground);
+  }
+</style>

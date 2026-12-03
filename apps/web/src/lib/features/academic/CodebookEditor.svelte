@@ -27,7 +27,7 @@
       {#each studio.codebook as entry (entry.variable)}
         <li class="grid gap-2 rounded-lg border border-border p-2">
           <span class="font-mono text-sm break-all">{entry.variable}</span>
-          <div class="grid gap-2 sm:grid-cols-[2fr_1fr]">
+          <div class="grid gap-2 sm:grid-cols-2">
             <Input
               bind:value={entry.displayLabel}
               aria-label={m.academic_codebook_label_of({ variable: entry.variable })}

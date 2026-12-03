@@ -145,7 +145,7 @@
       <p class="text-sm font-medium">{m.academic_cite_list()}</p>
       <ol class="grid gap-1 text-sm break-words" data-testid="academic-bibliography">
         {#each list as entry, index (index)}
-          <li class="pl-6 -indent-6">
+          <li class="hanging">
             {#each entry as segment, at (at)}{#if segment.italic}<em>
                   {segment.text}
                 </em>{:else}{segment.text}{/if}{/each}
@@ -163,3 +163,11 @@
     </section>
   {/if}
 </div>
+
+<style>
+  /* A reference list's hanging indent (scoped, so the boot stylesheet gains nothing). */
+  .hanging {
+    padding-inline-start: 1.5rem;
+    text-indent: -1.5rem;
+  }
+</style>

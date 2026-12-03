@@ -68,7 +68,7 @@
     </Tabs.Root>
     <p
       role="status"
-      class="min-h-5 shrink-0 text-sm text-muted-foreground"
+      class="min-h-6 shrink-0 text-sm text-muted-foreground"
       data-testid="academic-status"
     >
       {said}
