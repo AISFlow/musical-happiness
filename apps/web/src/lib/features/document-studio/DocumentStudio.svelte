@@ -27,13 +27,11 @@
   header, tabs, banners and panel are not.
 -->
 <script lang="ts">
-  import DownloadIcon from '@lucide/svelte/icons/download';
   import { tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
 
   import './studio-print.css';
 
-  import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { isMarkdownName } from '$lib/file-viewer/studio.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
@@ -42,9 +40,7 @@
   import { page } from '$lib/layout/room.svelte.ts';
   import type { Regional } from '$lib/logic/regional.ts';
   import type { ListedFile } from '$lib/state/file-versions.ts';
-  import { saveBlob } from '$lib/save.ts';
   import { isOwnSpace, type Workspace } from '$lib/state/index.ts';
-  import { Button } from '$lib/ui/button/index.js';
 
   import { StudioDocument } from './studio-document.svelte.ts';
   import { keeps } from './studio-drafts.ts';
@@ -59,11 +55,13 @@
     type StudioTab,
   } from './studio-tabs.ts';
   import StudioBanners from './StudioBanners.svelte';
+  import StudioFailed from './StudioFailed.svelte';
   import StudioHeader from './StudioHeader.svelte';
   import { stepZoom, type InspectorTab, type PageWidth, type TextMode } from './studio-view.ts';
   import StudioInspectorDrawer from './StudioInspectorDrawer.svelte';
   import StudioOpenPicker from './StudioOpenPicker.svelte';
   import StudioPackageCanvas from './StudioPackageCanvas.svelte';
+  import StudioQuestions from './StudioQuestions.svelte';
   import StudioTabBar from './StudioTabBar.svelte';
   import StudioTextEditor from './StudioTextEditor.svelte';
 
@@ -140,17 +138,15 @@
   let leaving = $state(false);
   /** Leaving was confirmed: Back asks no more. */
   let departing = $state(false);
-  /** The document asked about before its newest version is opened over changes no draft is kept of. */
-  let reloading = $state.raw<StudioDocument>();
+  /** Asked about: opening the newest version over changes no draft is kept of (they are lost). */
+  let reloading = $state(false);
+  /** The document last asked about: the dialog clears `reloading` as it closes, before it confirms. */
+  let reloadAsked: StudioDocument | undefined;
   /** Changes not saved that are lost if the studio goes: no draft is kept of them. */
   const unkept = $derived([...docs.values()].some((each) => each.dirty && draftless(each)));
   /** What Back takes away before anything else: a question, the picker, the panel over the document. */
   const over = $derived(
-    reloading !== undefined ||
-      leaving ||
-      closing !== undefined ||
-      picking ||
-      (compact && panelShown),
+    reloading || leaving || closing !== undefined || picking || (compact && panelShown),
   );
   /** Counts the steps Back took here: the studio's entry is put back after each, while it is held. */
   let backTaken = $state(0);
@@ -173,7 +169,7 @@
     () => held !== undefined,
     () => {
       backTaken += 1;
-      if (reloading) reloading = undefined;
+      if (reloading) reloading = false;
       else if (leaving) leaving = false;
       else if (closing) closing = undefined;
       else if (picking) picking = false;
@@ -273,15 +269,10 @@
   /** Opens the newest version of the document shown; asked first where the changes would be lost. */
   function reload(): void {
     if (!doc) return;
-    if (doc.dirty && draftless(doc)) reloading = doc;
-    else void doc.reload();
-  }
-
-  /** The newest version of a document not opened here (a Hangul one, switched off), downloaded. */
-  async function download(each: StudioDocument): Promise<void> {
-    const current = each.list?.current;
-    const blob = current && (await each.source?.bytes(current.version).catch(() => undefined));
-    if (blob) saveBlob(blob, each.name);
+    if (doc.dirty && draftless(doc)) {
+      reloadAsked = doc;
+      reloading = true;
+    } else void doc.reload();
   }
 
   function onkeydown(event: KeyboardEvent): void {
@@ -338,14 +329,6 @@
     const each = docs.get(keyOf(closing ?? asked ?? active));
     return each ? draftless(each) : !keepsOf((closing ?? asked ?? active).containerId);
   });
-  const FAILED = {
-    missing: m.documentStudio_failed_missing,
-    unreadable: m.documentStudio_failed_unreadable,
-    unsupported: m.documentStudio_failed_unsupported,
-    encoding: m.documentStudio_failed_encoding,
-    'too-large': m.documentStudio_failed_too_large,
-    'hangul-off': m.viewer_hangul_off,
-  } as const;
 </script>
 
 <svelte:window {onkeydown} {onbeforeunload} {onpagehide} />
@@ -410,40 +393,7 @@
           {m.documentStudio_loading()}
         </p>
       {:else if doc.status.name === 'failed'}
-        <div
-          class="grid h-full place-items-center p-6 text-center"
-          role="alert"
-          data-testid="studio-failed"
-        >
-          <div class="grid justify-items-center gap-3">
-            <p class="font-medium">{FAILED[doc.status.reason]()}</p>
-            {#if doc.status.reason === 'hangul-off'}
-              <!-- As the viewer says it (ViewerNotice.svelte): offered as a download only. -->
-              <p class="text-muted-foreground">{m.viewer_download_instead()}</p>
-              <Button
-                variant="outline"
-                class="roomy:min-h-touch"
-                data-testid="studio-download"
-                onclick={() => {
-                  void download(doc);
-                }}
-              >
-                <DownloadIcon data-icon="inline-start" aria-hidden="true" />
-                {m.viewer_download()}
-              </Button>
-            {:else}
-              <Button
-                variant="outline"
-                class="roomy:min-h-touch"
-                onclick={() => {
-                  void doc.reload();
-                }}
-              >
-                {m.documentStudio_retry()}
-              </Button>
-            {/if}
-          </div>
-        </div>
+        <StudioFailed {doc} reason={doc.status.reason} />
       {:else if doc.kind === 'text'}
         <StudioTextEditor
           name={doc.name}
@@ -511,51 +461,24 @@
   }}
 />
 
-<ConfirmDialog
-  bind:open={
-    () => closing !== undefined,
-    (open) => {
-      if (!open) closing = undefined;
-    }
-  }
-  title={m.documentStudio_close_title({ name: nameOf(closing ?? asked ?? active) })}
-  description={closingLost ? m.documentStudio_close_lost() : m.documentStudio_close_kept()}
-  confirmLabel={m.documentStudio_close_confirm()}
-  destructive
-  onConfirm={() => {
+<StudioQuestions
+  bind:closing
+  bind:leaving
+  bind:reloading
+  closingName={nameOf(closing ?? asked ?? active)}
+  {closingLost}
+  onClose={() => {
     const tab = asked;
     asked = undefined;
     if (tab) close(tab, true);
   }}
-/>
-
-<ConfirmDialog
-  bind:open={leaving}
-  title={m.documentStudio_leave_title()}
-  description={m.documentStudio_close_lost()}
-  confirmLabel={m.documentStudio_leave_confirm()}
-  destructive
-  onConfirm={() => {
-    leaving = false;
+  onLeave={() => {
     departing = true;
     onBack();
   }}
-/>
-
-<ConfirmDialog
-  bind:open={
-    () => reloading !== undefined,
-    (open) => {
-      if (!open) reloading = undefined;
-    }
-  }
-  title={m.documentStudio_reload_title()}
-  description={m.documentStudio_reload_lost()}
-  confirmLabel={m.documentStudio_reload_confirm()}
-  destructive
-  onConfirm={() => {
-    const asked = reloading;
-    reloading = undefined;
+  onReload={() => {
+    const asked = reloadAsked;
+    reloadAsked = undefined;
     void asked?.reload();
   }}
 />
