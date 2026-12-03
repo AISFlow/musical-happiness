@@ -260,6 +260,18 @@ describe('what the second round of review found', () => {
       ['회사채 A', 50000],
       ['회사채 C', 30000],
     ]);
+    // Under a label spanning rows, a row starts with its column empty: its year is still the row's.
+    expect(
+      tableFigures(
+        '<table><tr><th>구분</th><th>만기</th><th>2026년</th><th>2025년</th></tr>' +
+          '<tr><td rowspan="2">회사채</td><td>2026</td><td>50,000</td><td>40,000</td></tr>' +
+          '<tr><td>2027</td><td>n/a</td><td>n/a</td></tr>' +
+          '<tr><td>차입금</td><td>2028</td><td>30,000</td><td>25,000</td></tr></table>',
+      ),
+    ).toEqual([
+      ['회사채', 50000],
+      ['차입금', 30000],
+    ]);
     const twoRows = figuresOf(
       '과목\t주석\t제57기말\t제56기말\n\t\t2026.12.31\t2025.12.31\n현금및현금성자산\t5\t1,200\t900',
     );

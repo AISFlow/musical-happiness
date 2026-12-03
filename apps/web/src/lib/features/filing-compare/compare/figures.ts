@@ -24,8 +24,8 @@
  * (units.ts); a change is given in that unit, or none when the units do
  * not convert. An amount per share is never in a table's thousands or
  * millions (`in millions, except per share data`, `(단위: 백만원)`): it
- * is compared as written. A
- * percentage is compared only with one, its change in points.
+ * is compared as written. A percentage is compared only with one, its
+ * change in points.
  */
 import { amountOf, formatAmount, formatChange, percentChange, type Amount } from './amounts.ts';
 import { sameUnit, scales, unitRatio } from './units.ts';
@@ -142,8 +142,9 @@ const yearAlone = (cell: string): boolean => YEAR_COLUMN.test(cell) || TERM_COLU
 
 /**
  * The columns a line of a table names when it is a header: a cell or more names a column and
- * none holds an amount. A row with its label and one year alone (`회사채 B\t2027\tn/a`, a
- * bond's maturity) is none. An empty cell of a header spans the column before it (`colspan`:
+ * none holds an amount. A year alone is a row's, a bond's maturity, and no header's: beside
+ * the row's label (`회사채 B\t2027\tn/a`), or under a column of years (`\t2027\tn/a` under
+ * `만기`, its label spanning rows above). An empty cell of a header spans the column before it (`colspan`:
  * a currency's cell and its amount's). A header whose first cells are empty
  * (`\t\t2026.12.31`) or cut (`2026.12.31\t2025.12.31`, its first cell a column's name) stands
  * under the header `above` it, the last of its columns, and names the columns over its cells,
@@ -164,6 +165,9 @@ function headerOf(
   }
   const under = own ? undefined : above;
   const from = first === '' || own ? 0 : Math.max(1, (above?.length ?? 0) - cells.length);
+  const maturity = (cell: string, at: number) =>
+    named[at] === undefined || (yearAlone(cell) && under?.[from + at] === 'skipped');
+  if (under && cells.every(maturity)) return undefined;
   const columns: Column[] = [];
   for (let at = 0; at < Math.max(under?.length ?? 0, from + cells.length); at += 1) {
     const cell = cells[at - from];
