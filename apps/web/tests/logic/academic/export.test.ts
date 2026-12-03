@@ -11,7 +11,13 @@ import { describe, expect, it } from 'vitest';
 import { readMarkdown } from '../../../src/lib/editor/markdown-paste.ts';
 import { tablesDocx } from '../../../src/lib/features/academic/export/docx.ts';
 import { tablesHwpx } from '../../../src/lib/features/academic/export/hwpx.ts';
-import { escapeTex, tableLatex } from '../../../src/lib/features/academic/export/latex.ts';
+import {
+  captionText,
+  escapeTex,
+  tableLatex,
+  tablesLatex,
+  texLabel,
+} from '../../../src/lib/features/academic/export/latex.ts';
 import {
   escapeMarkdown,
   tableMarkdown,
@@ -94,6 +100,78 @@ describe('LaTeX', () => {
     expect(rows.every((line) => line.startsWith('\\') || line.split(' & ').length === 3)).toBe(
       true,
     );
+  });
+});
+
+describe('LaTeX lines that \\\\ would read into', () => {
+  const lines = (tex: string): string[] => tex.split('\n');
+
+  it('keep every star of a legend and a row label that starts with * or [', () => {
+    const tex = tableLatex({
+      ...TABLE,
+      body: [
+        [cell('*adjusted roa'), cell('1'), cell('2')],
+        [cell(' [t-1] size'), cell('3'), cell('4')],
+      ],
+      notes: [
+        't-statistics in parentheses.',
+        '***, **, and * denote significance at the 1%, 5%, and 10% levels (two-tailed).',
+        '***, **, *는 각각 1%, 5%, 10% 수준에서 유의함을 나타낸다(양측검정).',
+        '[1] A note.',
+      ],
+    });
+    const all = lines(tex);
+    expect(all).toContain('{}*adjusted roa & 1 & 2 \\\\');
+    expect(all).toContain('{} [t-1] size & 3 & 4 \\\\');
+    expect(all).toContain(
+      '{}***, **, and * denote significance at the 1\\%, 5\\%, and 10\\% levels (two-tailed). \\\\',
+    );
+    expect(all).toContain(
+      '{}***, **, *는 각각 1\\%, 5\\%, 10\\% 수준에서 유의함을 나타낸다(양측검정). \\\\',
+    );
+    expect(all).toContain('{}[1] A note.');
+    // The rules stay as they are: no row ends in \\{} or \\\relax.
+    expect(tex).not.toMatch(/\\\\\{\}|\\relax/);
+    expect(all).toContain('t-statistics in parentheses. \\\\');
+  });
+
+  it('drop what a .tex file cannot hold, and keep a line a line', () => {
+    expect(escapeTex('a\u0000b\u0001c\u0007d\u001fe\u007ff\tg')).toBe('abcdef\tg');
+    expect(escapeTex('one\r\ntwo\rthree\nfour')).toBe('one two three four');
+  });
+});
+
+describe('LaTeX captions and labels', () => {
+  it('leave the number to \\caption, which prints its own', () => {
+    expect(captionText('Table 3. Regression results')).toBe('Regression results');
+    expect(captionText('표 1. 기술통계량')).toBe('기술통계량');
+    expect(captionText('Table A2: Robustness')).toBe('Robustness');
+    expect(captionText('Tablet sales by year')).toBe('Tablet sales by year');
+    expect(captionText('Table 1')).toBe('Table 1');
+    expect(tableLatex(TABLE)).toContain('\\caption{OLS of ROA\\_t on R\\&D 100\\% \\& 기업규모}');
+  });
+
+  it('give each caption a label of its own, Korean ones too', () => {
+    expect(texLabel('Table 3. Regression results')).toBe('tab:table-3-regression-results');
+    const korean = [
+      '표 1. 기술통계량',
+      '표 2. 상관관계 행렬',
+      '표 3. 회귀분석 결과',
+      '변수 정의',
+      '기업 특성',
+    ];
+    const labels = korean.map(texLabel);
+    expect(new Set(labels).size).toBe(korean.length);
+    for (const label of labels) expect(label).toMatch(/^tab:[a-z0-9-]+$/);
+    expect(texLabel('표 1. 기술통계량')).toBe(texLabel('표 1. 기술통계량'));
+    // Two tables of one caption in one export: two labels.
+    const tex = tablesLatex([
+      { ...TABLE, caption: '변수 정의' },
+      { ...TABLE, caption: '변수 정의' },
+    ]);
+    const found = [...tex.matchAll(/\\label\{([^}]+)\}/g)].map((match) => match[1]);
+    expect(found).toHaveLength(2);
+    expect(new Set(found).size).toBe(2);
   });
 });
 

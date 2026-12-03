@@ -7,14 +7,12 @@ import { fileName, saveBlob } from '$lib/save.ts';
 
 import { DOCX_TYPE, tablesDocx } from './export/docx.ts';
 import { HWPX_TYPE, tablesHwpx } from './export/hwpx.ts';
-import { tableLatex } from './export/latex.ts';
+import { tablesLatex } from './export/latex.ts';
 import type { AcademicTable } from './table/model.ts';
 
 export type FileKind = 'tex' | 'docx' | 'hwpx';
 
-/** The LaTeX of the tables, one after another. */
-export const tablesLatex = (tables: readonly AcademicTable[]): string =>
-  tables.map(tableLatex).join('\n');
+export { tablesLatex };
 
 /** Copies `text`; false when the browser refuses. */
 export async function copyText(text: string): Promise<boolean> {
