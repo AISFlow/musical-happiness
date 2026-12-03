@@ -124,7 +124,7 @@ pub(crate) struct ImportTripXlsxForm {
 async fn handle_list_trips(InTrip(ws): InTrip) -> ApiResult {
     let trips = ws
         .app
-        .list_trips(&ws.caller.user_id, &ws.workspace_id)
+        .list_trips(&ws.caller.user_id, &ws.workspace_id, ws.role)
         .await?;
     Ok(json_response(&trips))
 }

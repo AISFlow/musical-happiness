@@ -1,17 +1,12 @@
 //! Bringing a database to this server's schema, and refusing one it cannot use.
 //!
-//! The schema is a list of migrations per database kind, compiled into the binary and
-//! applied in order by sqlx's migrator, which records them in `_sqlx_migrations`. It
-//! checks the checksum of every applied migration, so an edited history is noticed; it
-//! refuses a database that holds a migration this binary does not know; and on
-//! PostgreSQL it takes an advisory lock, so two servers starting on one empty database
-//! do not both create it. Migrations only go forward.
-//!
-//! The two files of a migration describe one change and differ in the column types,
-//! in PostgreSQL's wall and in SQLite's triggers only. PostgreSQL keeps the rows of the
-//! organizations apart with row-level security, which SQLite does not have: every table
-//! of an organization gets its policy there, and SQLite holds one organization by its
-//! triggers instead.
+//! The schema is a list of migrations, compiled into the binary and applied in order by
+//! sqlx's migrator, which records them in `_sqlx_migrations`. It checks the checksum of
+//! every applied migration, so an edited history is noticed; it refuses a database that
+//! holds a migration this binary does not know; and it takes an advisory lock, so two
+//! servers starting on one empty database do not both create it. Migrations only go
+//! forward. Row-level security keeps the rows of the organizations apart: every table of
+//! an organization gets its policy (`org_wall`).
 //!
 //! The first migration is the baseline, the whole schema of a new database. A database
 //! whose record holds another first migration, as one made before the baseline was
@@ -27,10 +22,11 @@ use sqlx::migrate::{MigrateError, Migration, MigrationType, Migrator};
 pub(crate) use self::inspect::{
     SchemaState, may_change, refuse_unrecorded_schemas, state, ungranted_tables, whereabouts,
 };
+#[cfg(feature = "test-util")]
+pub(crate) use self::steps::digest;
 pub(crate) use self::steps::{STEPS, Step};
-use crate::db::Dialect;
+use crate::Store;
 use crate::error::StoreError;
-use crate::{Pool, Store};
 
 /// What [`Store::migrate`] would do to a database's schema, as [`Store::check_schema`]
 /// finds it.
@@ -46,7 +42,7 @@ pub enum SchemaCheck {
 /// The tables that are no organization's: the accounts and what is true of the
 /// installation. Every other table of the schema is one of [`ORG_TABLES`].
 #[cfg(any(test, feature = "test-util"))]
-pub(crate) const GLOBAL_TABLES: [&str; 18] = [
+pub(crate) const GLOBAL_TABLES: &[&str] = &[
     "_sqlx_migrations",
     "admin_privilege_log",
     "api_tokens",
@@ -67,12 +63,12 @@ pub(crate) const GLOBAL_TABLES: [&str; 18] = [
     "users",
 ];
 
-/// The tables that hold rows of organizations, and the organizations themselves. On
-/// PostgreSQL each is behind the wall: row-level security enabled and forced, with the
-/// policy `org_wall`. A test of the store reads the catalog to see that every table of
+/// The tables that hold rows of organizations, and the organizations themselves. Each
+/// is behind the wall: row-level security enabled and forced, with the policy
+/// `org_wall`. A test of the store reads the catalog to see that every table of
 /// the schema is in this list or in [`GLOBAL_TABLES`], and that it is so.
 #[cfg(any(test, feature = "test-util"))]
-pub(crate) const ORG_TABLES: [&str; 66] = [
+pub(crate) const ORG_TABLES: &[&str] = &[
     "api_token_workspaces",
     "audit_log",
     "blocks",
@@ -148,12 +144,8 @@ const MIGRATIONS_TABLE: &str = "_sqlx_migrations";
 /// migration record is told from an empty one.
 const A_SCHEMA_TABLE: &str = "blocks";
 
-/// Applies the migrations the database does not have yet.
-///
-/// SQLite's migrator holds no lock while it applies them, as PostgreSQL's holds one: of
-/// two openings at once, the second may take up a migration that the first is
-/// applying, and fail when the database has it. It reads the record again then, and
-/// goes on from where the first is.
+/// Applies the migrations the database does not have yet, under the migrator's
+/// advisory lock: of two openings at once, the second waits for the first.
 ///
 /// # Errors
 ///
@@ -164,26 +156,10 @@ const A_SCHEMA_TABLE: &str = "blocks";
 pub(crate) async fn migrate(store: &Store, steps: &[Step]) -> Result<(), StoreError> {
     store.with_conn(inspect::refuse_unrecorded_schemas).await?;
 
-    let migrator = migrator(store.dialect(), steps);
-    let mut tries = steps.len();
-    loop {
-        let result = match &store.inner.pool {
-            Pool::Sqlite(pool) => migrator.run(pool).await,
-            Pool::Postgres(pool) => migrator.run(pool).await,
-        };
-        let Err(error) = result else {
-            return Ok(());
-        };
-        tries = tries.saturating_sub(1);
-        if store.dialect() == Dialect::Sqlite {
-            match state(store, steps).await? {
-                SchemaState::Current => return Ok(()),
-                SchemaState::Behind if tries > 0 => continue,
-                _ => {}
-            }
-        }
-        return Err(migrate_error(error));
-    }
+    migrator(steps)
+        .run(&store.inner.pool)
+        .await
+        .map_err(migrate_error)
 }
 
 /// What a failure of the migrator is to the store.
@@ -205,19 +181,15 @@ fn migrate_error(error: MigrateError) -> StoreError {
 }
 
 /// The migrator of the migrations `steps`.
-fn migrator(dialect: Dialect, steps: &[Step]) -> Migrator {
+fn migrator(steps: &[Step]) -> Migrator {
     let migrations = steps
         .iter()
         .map(|step| {
-            let sql = match dialect {
-                Dialect::Sqlite => step.sqlite,
-                Dialect::Postgres => step.postgres,
-            };
             Migration::new(
                 step.version,
                 step.description.into(),
                 MigrationType::Simple,
-                sql.into_sql_str(),
+                step.sql.into_sql_str(),
                 false,
             )
         })
@@ -229,7 +201,7 @@ fn migrator(dialect: Dialect, steps: &[Step]) -> Migrator {
 mod tests {
     use super::*;
 
-    /// What a PostgreSQL migration after the wall begins with if it reads or changes
+    /// What a migration after the wall begins with if it reads or changes
     /// rows of an organization's table: the migrator's transaction names no
     /// organization, so without it the statements find no row, and say nothing.
     const SYSTEM_SCOPE: &str = "SELECT set_config('fvoci.system', 'on', true);";
@@ -278,18 +250,18 @@ mod tests {
         statement_lines(sql).next() == Some(SYSTEM_SCOPE)
     }
 
-    /// A PostgreSQL migration that reads or changes rows of an organization's table
+    /// A migration that reads or changes rows of an organization's table
     /// begins by reaching the rows of all: forced on the owner,
     /// the policies would otherwise leave its `UPDATE` and `DELETE` without a row and
     /// its `INSERT ... SELECT` without a source, with no error.
     #[test]
     fn a_migration_that_touches_an_organizations_rows_begins_in_the_system_scope() {
         for step in &STEPS {
-            let walled = walled_tables(step.postgres);
+            let walled = walled_tables(step.sql);
             assert!(
-                walled.is_empty() || begins_in_the_system_scope(step.postgres),
-                "migration {} ({}) reads or changes rows of {walled:?}; its PostgreSQL file \
-                 must begin with the line: {SYSTEM_SCOPE}",
+                walled.is_empty() || begins_in_the_system_scope(step.sql),
+                "migration {} ({}) reads or changes rows of {walled:?}; its file must begin \
+                 with the line: {SYSTEM_SCOPE}",
                 step.version,
                 step.description
             );
@@ -349,7 +321,7 @@ mod tests {
     #[test]
     fn the_two_lists_of_tables_share_no_table() {
         for table in ORG_TABLES {
-            assert!(!GLOBAL_TABLES.contains(&table), "{table} is in both lists");
+            assert!(!GLOBAL_TABLES.contains(table), "{table} is in both lists");
         }
     }
 }

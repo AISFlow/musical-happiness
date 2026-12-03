@@ -19,7 +19,7 @@ use fvoci_model::{
 use crate::body_docs::{self, TypedUpdate, TypingAgent};
 use crate::body_versions::AgentOfHandle;
 use crate::containers;
-use crate::db::{Dialect, Id, Noting, OptId, Param, Scope, Sql, Time};
+use crate::db::{Id, Noting, OptId, Param, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::{ByAgent, Store};
 
@@ -385,16 +385,12 @@ async fn watch_all(
         .filter(|user| fvoci_model::is_id(user))
         .collect();
     let now = scope.now_millis();
-    let postgres = scope.dialect() == Dialect::Postgres;
     for blocks in block_ids.chunks(BATCH) {
         for batch in users.chunks(BATCH) {
-            let mut sql = scope.sql(if postgres {
+            let mut sql = scope.sql(
                 "INSERT INTO subscriptions (org_id, block_type, block_id, \
-                 user_id, notified_at, created_at) SELECT b.org_id, b.type, b.id, u.id, "
-            } else {
-                "INSERT INTO subscriptions (block_type, block_id, \
-                 user_id, notified_at, created_at) SELECT b.type, b.id, u.id, "
-            });
+                 user_id, notified_at, created_at) SELECT b.org_id, b.type, b.id, u.id, ",
+            );
             sql.bind(Time(now))
                 .push_bind(", ", Time(now))
                 .push(" FROM blocks AS b JOIN containers AS bo ON bo.id = b.container_id")

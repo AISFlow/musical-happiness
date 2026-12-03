@@ -807,8 +807,7 @@ pub(crate) async fn save_member(
 /// the lock before it reads, so they queue up per board and read what the one before
 /// them left.
 ///
-/// On SQLite a transaction that writes holds the whole database from its start. On
-/// PostgreSQL the board's row is locked, in the mode that leaves alone rows of other
+/// The board's row is locked, in the mode that leaves alone rows of other
 /// tables that are stored for the board at the same time.
 pub(crate) async fn lock_container(
     scope: &mut Scope<'_>,

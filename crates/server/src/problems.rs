@@ -524,10 +524,9 @@ fn describe_transfer(reason: Reason) -> Option<&'static str> {
         }
         Reason::DatabaseBusy => {
             "Status 503. The database did not take a statement of the request in the time \
-             it had: another write held an SQLite file for longer than the busy timeout of \
-             `database_connection`, or no connection to the database was to be had (all in \
-             use, or the database not reached). That statement did nothing, and may be \
-             taken a moment later; what the request had done before it is done."
+             it had: no connection to the database was to be had (all in use, or the \
+             database not reached). That statement did nothing, and may be taken a moment \
+             later; what the request had done before it is done."
         }
         _ => return None,
     })

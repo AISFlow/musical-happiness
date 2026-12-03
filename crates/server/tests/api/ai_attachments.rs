@@ -17,8 +17,7 @@ use fvoci_model::{
     ContainerVisibility, FileRecord, Session, Workspace, new_id,
 };
 use fvoci_server::file_text::fixtures::{build_simple_docx, build_simple_hwp, build_simple_hwpx};
-use fvoci_store::testing::db_type_of_the_tests;
-use fvoci_store::{ApiKeyChange, DbType, OrgAiChange};
+use fvoci_store::{ApiKeyChange, OrgAiChange};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -232,12 +231,8 @@ async fn remove_card_body_files_keeping_version(client: &Client, card: &Place) {
         .check_ok();
 }
 
-async fn seed_other_org_card_with_file(
-    ts: &TestServer,
-    client: &Client,
-    user_id: &str,
-) -> (String, String) {
-    let (other_org_id, other_ws_id) = if db_type_of_the_tests() == DbType::Postgres {
+async fn seed_other_org_card_with_file(ts: &TestServer, user_id: &str) -> (String, String) {
+    let (other_org_id, other_ws_id) = {
         let other_ws = Workspace {
             id: new_id(),
             ..Workspace::default()
@@ -249,9 +244,6 @@ async fn seed_other_org_card_with_file(
             .await
             .expect("other org created");
         (other_org_id, other_ws.id)
-    } else {
-        let own = crate::own_space::own_workspace(client).await;
-        (own.org_id, own.id)
     };
     let other_store = ts
         .app
@@ -709,7 +701,7 @@ async fn cross_container_and_cross_org_attachments_never_mix_into_ai_context() {
         .created_json();
     let card_b_id = id_of(&card_b);
     let user_id = admin.me().await.id;
-    let (other_board_id, other_card_id) = seed_other_org_card_with_file(&ts, admin, &user_id).await;
+    let (other_board_id, other_card_id) = seed_other_org_card_with_file(&ts, &user_id).await;
 
     let _: AiAssistResult = assist_payload(
         admin,

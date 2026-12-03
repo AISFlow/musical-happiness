@@ -229,9 +229,6 @@ async fn export_of_a_board_without_blocks_round_trips() {
 /// the archive, which the server then imports, as it refuses an archive with it.
 #[tokio::test]
 async fn a_view_stored_with_a_retired_member_leaves_without_it_and_round_trips() {
-    use fvoci_store::DbType;
-    use fvoci_store::testing::db_type_of_the_tests;
-
     let ts = Setup::native().start().await.init_basic().await;
     let board = board_with_card(&ts, TEST_WORKSPACE_ID).await;
     let views = format!("{TEST_WS}/boards/{}/views", board.id);
@@ -244,10 +241,7 @@ async fn a_view_stored_with_a_retired_member_leaves_without_it_and_round_trips()
         .await
         .created_json();
     let view_id = made["view"]["id"].as_str().expect("a view").to_owned();
-    let set = match db_type_of_the_tests() {
-        DbType::Sqlite => "json_set(fields, '$.cardOrder', json('[\"a\"]'))".to_owned(),
-        DbType::Postgres => "jsonb_set(fields, '{cardOrder}', '[\"a\"]')".to_owned(),
-    };
+    let set = "jsonb_set(fields, '{cardOrder}', '[\"a\"]')".to_owned();
     ts.app
         .store()
         .system()

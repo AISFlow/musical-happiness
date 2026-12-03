@@ -5,11 +5,11 @@
 mod tabs;
 
 use fvoci_model::{
-    Container, ContainerKind, NewTripStop, NewTripTraveler, NewTripWishlistItem, PublicContainers,
+    Container, ContainerKind, NewTripStop, NewTripTraveler, NewTripWishlistItem,
     SharedTripSnapshot, TripBooking, TripContact, TripDayShiftRequest, TripDayShiftResult,
     TripExpense, TripPackingItem, TripSettings, TripSettingsUpdate, TripSnapshot, TripStop,
     TripStopDemoteRequest, TripStopPatch, TripTask, TripTraveler, TripTravelerPatch,
-    TripWishlistItem, TripWishlistItemPatch, TripWishlistPromoteRequest,
+    TripWishlistItem, TripWishlistItemPatch, TripWishlistPromoteRequest, WorkspaceRole,
     build_trip_days_and_enrich_stops, compute_trip_settlement,
 };
 
@@ -23,8 +23,9 @@ const READ_DENIED: &str = "access denied to trip";
 const EDIT_DENIED: &str = "access denied to edit trip";
 
 impl App {
-    /// Lists all `ContainerKind::Trip` containers readable by `user_id` in `workspace_id`,
-    /// ordered by `(createdAt DESC, id ASC)`.
+    /// Lists the `ContainerKind::Trip` containers `user_id` reads in `workspace_id` as `role`,
+    /// ordered by `(createdAt DESC, id ASC)`: those it is on and, unless it is a guest, the
+    /// open ones, read as every other kind is ([`App::readable_workspace_containers`]).
     ///
     /// # Errors
     ///
@@ -33,9 +34,10 @@ impl App {
         &self,
         user_id: &str,
         workspace_id: &str,
+        role: WorkspaceRole,
     ) -> Result<Vec<Container>, AppError> {
         let mut trips: Vec<Container> = self
-            .containers_for_user_and_workspace(user_id, workspace_id, PublicContainers::OpenToRead)
+            .readable_workspace_containers(user_id, workspace_id, role)
             .await?
             .into_iter()
             .filter(|c| c.kind == ContainerKind::Trip)

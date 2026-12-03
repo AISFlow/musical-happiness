@@ -64,6 +64,18 @@
     }
   }
 
+  /**
+   * Adds the references pasted, which are what the files chosen before them no longer have a say
+   * over, whether or not the paste held any: a file still being read would otherwise add its
+   * references over them (or a refusal of it come after), and a refusal of an earlier one would
+   * stand over what the paste says. The text is kept where none was found, to be mended.
+   */
+  function addPasted(): void {
+    reading += 1;
+    fileProblem = '';
+    if (studio.loadReferences(pasted) > 0) pasted = '';
+  }
+
   const SAID: Record<Inserted, () => string> = {
     inserted: m.academic_inserted,
     'too-large': m.academic_too_large_to_insert,
@@ -102,9 +114,7 @@
       variant="secondary"
       class="justify-self-start roomy:min-h-touch"
       disabled={pasted.trim() === ''}
-      onclick={() => {
-        if (studio.loadReferences(pasted) > 0) pasted = '';
-      }}
+      onclick={addPasted}
     >
       {m.academic_cite_load()}
     </Button>

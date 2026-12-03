@@ -20,8 +20,8 @@
 
   let { trip }: { trip: TripShown } = $props();
 
-  const days = $derived(tripDayDates(trip.settings, trip.stops));
-  const numberOf = $derived(dayNumbering(trip.settings, trip.stops));
+  const days = $derived(tripDayDates(trip.settings, trip.stops, trip.bookings));
+  const numberOf = $derived(dayNumbering(trip.settings, trip.stops, trip.bookings));
   const span = $derived(nightsAndDays(trip.settings, trip.days));
   const lineOf = (day: string): string =>
     dayItems(day, trip.stops, trip.bookings)

@@ -303,17 +303,13 @@ async fn the_operator_sets_the_password_of_an_account_that_waits() {
 }
 
 /// What is left of an erased account tells nobody when it came or went: whoever asks by
-/// its identifier, of its organization or (on PostgreSQL) of another, is answered the
+/// its identifier, of its organization or of another, is answered the
 /// identifier, no name and its three times zero.
 #[tokio::test]
 async fn an_erased_account_tells_nobody_when_it_came_or_went() {
     let (th, socket) = with_socket().await;
     let user2 = th.client2.me().await.id;
-    let elsewhere = if th.app.store().db_type() == fvoci_store::DbType::Postgres {
-        Some(of_another_organization(&th).await)
-    } else {
-        None
-    };
+    let elsewhere = Some(of_another_organization(&th).await);
     socket_request(&socket, "POST", &erase(USER2_USERNAME), "")
         .await
         .check_no_content();

@@ -133,19 +133,24 @@ export function swapped(
 
 /**
  * The numbers of a trip's days, as the server numbers them (`dayNumber`): from
- * its start date, else from the first day with a stop. So a day after days left
- * out (no end date, or past the days filled in) keeps its place: May 3 is Day 3
- * of a trip from May 1, with or without May 2 listed.
+ * its start date, else from the first day of the plan, a stop's or (where a
+ * booking comes before every stop) a booking's, so that with no start date no
+ * day of the plan is numbered 0 or less. A start date that is set is the first
+ * day whatever comes before it: a flight the night before is Day 0, as a stop
+ * there always was. A day after days left out (no end date, or past the days
+ * filled in) keeps its place: May 3 is Day 3 of a trip from May 1, with or
+ * without May 2 listed.
  */
 export function dayNumbering(
   settings: Pick<TripSettings, 'startDate'>,
   stops: readonly Pick<TripStop, 'dayDate'>[],
+  bookings: readonly TripBooking[] = [],
 ): (day: string) => number {
   const { startDate } = settings;
   const anchor =
     startDate && /^\d{4}-\d\d-\d\d$/.test(startDate)
       ? startDate
-      : stops.map((stop) => stop.dayDate).sort()[0];
+      : [...stops.map((stop) => stop.dayDate), ...bookings.flatMap(bookingDays)].sort()[0];
   return (day) => (anchor === undefined ? 1 : (daysBetween(anchor, day) ?? 0) + 1);
 }
 
@@ -330,14 +335,35 @@ export function parseMoney(text: string, currency: string): number | undefined {
 const MAX_FILLED_DAYS = 62;
 
 /**
+ * The days a booking is on the plan: those it puts a banner on (a flight's
+ * departure, a rental car's pick-up and return, a pass's start, a lodging's
+ * checkout) and the day a lodging is checked in, where it has a night to show
+ * (`lodgingTonight`: not one checked in and out on a date, or out before it
+ * was in). A booking with no date, or of a kind this app does not know, is on
+ * none, and every day it is on has something of it to show (`dayItems`).
+ */
+export function bookingDays(booking: TripBooking): string[] {
+  const days = [dayOf(booking.startAt), dayOf(booking.endAt)].flatMap((day) => {
+    if (day === undefined) return [];
+    const shown =
+      lodgingTonight(day, [booking]) !== undefined || bannersOn(day, booking).length > 0;
+    return shown ? [day] : [];
+  });
+  return [...new Set(days)];
+}
+
+/**
  * The days of the plan, in order: every day from the trip's start to its end
- * where both are set (not more than two months), and every day with a stop.
+ * where both are set (not more than two months), every day with a stop, and
+ * every day a booking is on (`bookingDays`), so that a flight, a rental car
+ * or a lodging shows on its day before any stop is put there.
  */
 export function tripDayDates(
   settings: Pick<TripSettings, 'startDate' | 'endDate'>,
   stops: readonly Pick<TripStop, 'dayDate'>[],
+  bookings: readonly TripBooking[] = [],
 ): string[] {
-  const dates = new Set(stops.map((stop) => stop.dayDate));
+  const dates = new Set([...stops.map((stop) => stop.dayDate), ...bookings.flatMap(bookingDays)]);
   const { startDate, endDate } = settings;
   if (
     startDate &&

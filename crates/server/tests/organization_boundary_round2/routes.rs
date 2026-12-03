@@ -13,15 +13,14 @@ use fvoci_model::{
     Block, BlockType, CategoryContainers, Container, ContainerMember, ContainerVisibility,
     UserWorkspace, Workspace, WorkspaceRole, new_id,
 };
-use fvoci_store::DbType;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+use super::answer;
 use super::common::ROOT_WS;
 use super::common::{
     Client, HIDDEN_WORKSPACE_ID, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, UNKNOWN_ID,
 };
-use super::{answer, db_type_of_the_tests};
 use reach::{REACHED_BY_ITEM, REFUSED_IN_REACH};
 
 pub(super) use inventory::WORKSPACE_ROUTES;
@@ -315,35 +314,34 @@ async fn every_workspace_route_hides_the_workspace_from_nonmembers_guests_and_ot
     )
     .await;
     violations.extend(compare_workspace_routes(&guest, &guest_id, Asker::Guest, HIDDEN).await);
-    if db_type_of_the_tests() == DbType::Postgres {
-        let user_id = ts.client2.me().await.id;
-        for table in ["workspace_members", "organization_members"] {
-            ts.app
-                .store()
-                .execute_unchecked(&format!("DELETE FROM {table} WHERE user_id = '{user_id}'"))
-                .await
-                .expect("the other user leaves the first org");
-        }
-        let workspace = Workspace {
-            id: new_id(),
-            ..Workspace::default()
-        };
-        let org = ts
-            .app
-            .store()
-            .create_organization("Other", &workspace)
-            .await
-            .expect("another organization");
+    let user_id = ts.client2.me().await.id;
+    for table in ["workspace_members", "organization_members"] {
         ts.app
             .store()
-            .for_org(&org)
-            .expect("an org ID")
-            .add_workspace_member(&workspace.id, &user_id, WorkspaceRole::Member)
+            .execute_unchecked(&format!("DELETE FROM {table} WHERE user_id = '{user_id}'"))
             .await
-            .expect("the user works elsewhere");
-        violations
-            .extend(compare_workspace_routes(&ts.client2, &user_id, Asker::Outsider, HIDDEN).await);
+            .expect("the other user leaves the first org");
     }
+    let workspace = Workspace {
+        id: new_id(),
+        ..Workspace::default()
+    };
+    let org = ts
+        .app
+        .store()
+        .create_organization("Other", &workspace)
+        .await
+        .expect("another organization");
+    ts.app
+        .store()
+        .for_org(&org)
+        .expect("an org ID")
+        .add_workspace_member(&workspace.id, &user_id, WorkspaceRole::Member)
+        .await
+        .expect("the user works elsewhere");
+    violations
+        .extend(compare_workspace_routes(&ts.client2, &user_id, Asker::Outsider, HIDDEN).await);
+
     ts.teardown().await;
     assert!(
         violations.is_empty(),
@@ -1097,10 +1095,9 @@ async fn identifier_only_inventory_hides_resources_of_an_unjoined_workspace() {
     let mut violations = compare_resource_routes(&ts.client, ROOT_WORKSPACE_ID, &items).await;
     violations.extend(compare_resource_routes(&guest, ROOT_WORKSPACE_ID, &items).await);
     // A role in another organization must not change the answer of any ID route.
-    if db_type_of_the_tests() == DbType::Postgres {
-        move_to_another_organization(&ts).await;
-        violations.extend(compare_resource_routes(&ts.client2, ROOT_WORKSPACE_ID, &items).await);
-    }
+    move_to_another_organization(&ts).await;
+    violations.extend(compare_resource_routes(&ts.client2, ROOT_WORKSPACE_ID, &items).await);
+
     ts.teardown().await;
     assert!(
         violations.is_empty(),

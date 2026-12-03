@@ -2,7 +2,7 @@
 # the web app's `check`, `test` (a job for each of its time zones), `build`,
 # `test:storybook`, `e2e`, `e2e:apple` and `e2e:live` do on a developer's machine, by
 # the same commands, and the store's tests on the other majors of PostgreSQL the
-# server supports, cut into 32 jobs for runners of four processors. At most 29 run at
+# server supports, cut into 29 jobs for runners of four processors. At most 26 run at
 # once (`plan` and `web build` end before the end-to-end jobs start, `ci-done` starts
 # after all): one run fits in the 40 jobs the account runs at once, and a second run
 # at the same time waits for runners as the first one's jobs end. `plan` says which
@@ -109,7 +109,7 @@ jobs:
       # xtask starts PostgreSQL and S3 itself, as on a developer's machine.
       - name: S3 storage tests
         if: ${{ !cancelled() }}
-        run: cargo xtask test --database s3
+        run: cargo xtask test --s3
       # What the jobs are cut for: four processors and 16 GB when this was written.
       - name: The runner's processors, memory and disk
         if: ${{ !cancelled() }}
@@ -147,29 +147,7 @@ jobs:
         run: |
           "$RUNNER_TEMP/bin/zizmor" --color always .github
 
-  rust-sqlite:
-    name: cargo xtask test (SQLite) (${{ matrix.shard }}/3)
-    needs: plan
-    if: ${{ !contains(needs.plan.outputs.skip, '"rust-sqlite"') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/rust
-        with:
-          cache: workspace-tests
-          # Shard 3 holds store, libs and the remaining workspace targets.
-          save: ${{ matrix.shard == 3 && 'true' || 'false' }}
-      - env:
-          PART: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: cargo xtask test --database sqlite --part "$PART"
-
+  # Every test of the workspace, on PostgreSQL 18.
   rust-postgres:
     name: cargo xtask test (PostgreSQL) (${{ matrix.shard }}/3)
     needs: plan
@@ -186,13 +164,13 @@ jobs:
           persist-credentials: false
       - uses: $/.github/actions/rust
         with:
-          cache: server-tests
-          # Shard 3 holds store, libs and the remaining server targets.
+          cache: workspace-tests
+          # Shard 3 holds store, libs and the remaining workspace targets.
           save: ${{ matrix.shard == 3 && 'true' || 'false' }}
       # xtask starts the PostgreSQL container itself, as on a developer's machine.
       - env:
           PART: ${{ matrix.shard }}/${{ strategy.job-total }}
-        run: cargo xtask test --database postgres --part "$PART"
+        run: cargo xtask test --part "$PART"
 
   # The store's integration tests (crates/store/tests/store: the catalog of the schema,
   # the plans, the locks, the roles) on the majors the server supports beside 18: 17
@@ -212,14 +190,14 @@ jobs:
       - id: setup
         uses: $/.github/actions/rust
         with:
-          cache: server-tests
+          cache: workspace-tests
       # Each start says which server runs, and fails unless it is of that major.
       - id: postgres17
         name: Start PostgreSQL 17
         run: .github/scripts/test-services.sh postgres-17
       - name: store on PostgreSQL 17
         if: ${{ steps.postgres17.outcome == 'success' }}
-        run: cargo xtask test --database postgres --unit store
+        run: cargo xtask test --unit store
       # Nothing after this reaches 17. A test that failed on 17 and passes on 19 is not
       # flaky: the run on 19 is not to read the time file of the run on 17.
       - name: Remove PostgreSQL 17 and the times of its run
@@ -234,7 +212,7 @@ jobs:
         run: .github/scripts/test-services.sh postgres-19
       - name: store on PostgreSQL 19
         if: ${{ !cancelled() && steps.postgres19.outcome == 'success' }}
-        run: cargo xtask test --database postgres --unit store
+        run: cargo xtask test --unit store
 
   # The commands that read the source, each on a runner of its own: the check, the
   # unit tests once per time zone (what tools/test-zones.ts runs one after another on a
@@ -400,11 +378,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-  # The real server, built here, serving the build of `web-build`. One worker, as
-  # playwright.live.config.ts says: the tests share one server and one database. Its
-  # two groups of servers share nothing, and each runs on a runner of its own
-  # (FVOCI_LIVE_SUITE): `sqlite`, the server of the first use and the tests that run
-  # beside it; `orgs`, the open server on PostgreSQL and the one that confirms
+  # The real server, built here, serving the build of `web-build`, each on a PostgreSQL
+  # database of its own. One worker, as playwright.live.config.ts says: the tests share
+  # one server and one database. Its two groups of servers share nothing, and each runs
+  # on a runner of its own (FVOCI_LIVE_SUITE): `first-use`, the server of the first use
+  # and the tests that run beside it; `orgs`, the open server and the one that confirms
   # registrations by mail.
   web-e2e-live:
     name: web e2e:live (${{ matrix.suite }})
@@ -415,14 +393,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [sqlite, orgs]
+        suite: [first-use, orgs]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: $/.github/actions/rust
         with:
-          cache: server-tests
+          cache: workspace-tests
       - name: Build the server and the fakes beside it
         run: cargo build --locked --package fvoci-server --bins --examples
       - uses: $/.github/actions/web
@@ -434,9 +412,7 @@ jobs:
           path: ${{ runner.temp }}
       - name: Unpack the build
         run: tar --extract --gzip --file "$RUNNER_TEMP/web-dist.tar.gz" --directory apps/web
-      # The server of the second organization runs on PostgreSQL.
-      - if: ${{ matrix.suite == 'orgs' }}
-        run: .github/scripts/test-services.sh postgres
+      - run: .github/scripts/test-services.sh postgres
       - env:
           FVOCI_LIVE_SUITE: ${{ matrix.suite }}
         run: pnpm --filter web run e2e:live
@@ -462,7 +438,6 @@ jobs:
     needs:
       - plan
       - rust-check
-      - rust-sqlite
       - rust-postgres
       - rust-postgres-versions
       - web-check

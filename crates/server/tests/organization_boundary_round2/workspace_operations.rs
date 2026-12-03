@@ -17,7 +17,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use fvoci_model::{OrgKind, User, UserWorkspace, new_id};
-use fvoci_store::DbType;
 use reqwest::{Method, RequestBuilder};
 use serde_json::{Value, json};
 
@@ -25,8 +24,8 @@ use super::common::{ApiResponse, Client, PASSWORD, Setup, TestServer};
 use super::fake_anthropic::FakeAnthropic;
 use super::fake_geo::FakeGeo;
 use super::fake_search::{FakeSearch, document};
+use super::open;
 use super::routes::WORKSPACE_ROUTES;
-use super::{db_type_of_the_tests, open};
 
 type Parameters<'a> = &'a [(&'a str, &'a str)];
 
@@ -289,9 +288,6 @@ impl Case {
 
 #[tokio::test]
 async fn every_contract_operation_is_exercised_by_both_founders() {
-    if db_type_of_the_tests() != DbType::Postgres {
-        return;
-    }
     let fake = super::fake_oidc::FakeProvider::start().await;
     let smtp = super::fake_smtp::FakeSmtp::start_on(0).await;
     let index = FakeSearch::start().await;

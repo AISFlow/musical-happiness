@@ -6,8 +6,7 @@
 //! that name a thing by its identifier under a workspace of the asker's own, the
 //! routes of an organization, a search, an archive, the audit log, the websocket, a
 //! public link, the operator's webhooks). The routes come from the contract and from
-//! the inventory beside this file, so one that is added is asked too. On SQLite, which
-//! has no wall between organizations, every row is run but the other organization's.
+//! the inventory beside this file, so one that is added is asked too.
 
 use std::time::Duration;
 
@@ -19,12 +18,13 @@ use fvoci_model::{
     UserWorkspace, Workspace, WorkspaceRole, new_id,
 };
 use fvoci_server::app::{App, ChangeNotification, FileToUpload};
-use fvoci_store::{DbType, Tenant};
+use fvoci_store::Tenant;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
+use super::answer;
 use super::common::{
     ApiResponse, Client, PASSWORD, ROOT_WORKSPACE_ID, Setup, TestServer, UNKNOWN_ID, carried_out,
 };
@@ -34,7 +34,6 @@ use super::routes::{
     Asker, Items, WORKSPACE_ROUTES, a_comment_on, a_page_in, archive_entries,
     compare_resource_routes, compare_workspace_routes, fill_with_nothing,
 };
-use super::{answer, db_type_of_the_tests};
 use fvoci_store::testing::time_sql;
 
 /// A word that is in the title of everything the space holds, and nowhere else.
@@ -777,11 +776,10 @@ async fn nobody_but_its_owner_reaches_a_space_by_a_route() {
         .check_ok();
     violations.extend(compare_for_who_waits(&waiting, &space).await);
 
-    if db_type_of_the_tests() == DbType::Postgres {
-        let (elsewhere, workspace) = an_administrator_elsewhere(&ts).await;
-        let who = ("an administrator of another organization", Asker::Outsider);
-        violations.extend(compare_routes(who, &elsewhere, (&space, &index), &workspace).await);
-    }
+    let (elsewhere, workspace) = an_administrator_elsewhere(&ts).await;
+    let who = ("an administrator of another organization", Asker::Outsider);
+    violations.extend(compare_routes(who, &elsewhere, (&space, &index), &workspace).await);
+
     check_the_owner_reaches_it(&space).await;
     ts.teardown().await;
     assert!(

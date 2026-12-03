@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 use crate::Store;
-use crate::db::{Dialect, Id, OptId, Param, Scope, Time};
+use crate::db::{Id, OptId, Param, Scope, Time};
 use crate::error::StoreError;
 use crate::sessions::{self, SessionsEnded};
 use crate::users;
@@ -518,21 +518,14 @@ impl Store {
                      processing_suspended_reason, terms_version, privacy_version \
                      FROM users WHERE erased_at IS NULL AND (",
                 );
-                let match_fn = match scope.dialect() {
-                    Dialect::Sqlite => "instr",
-                    Dialect::Postgres => "strpos",
-                };
                 if fvoci_model::is_id(&needle) {
                     sql.push_bind("id = ", Id(&needle)).push(" OR ");
                 }
-                sql.push(match_fn)
-                    .push_bind("(lower(username), ", needle.as_str())
+                sql.push_bind("strpos(lower(username), ", needle.as_str())
                     .push(") > 0 OR ")
-                    .push(match_fn)
-                    .push_bind("(lower(email), ", needle.as_str())
+                    .push_bind("strpos(lower(email), ", needle.as_str())
                     .push(") > 0 OR ")
-                    .push(match_fn)
-                    .push_bind("(lower(display_name), ", needle.as_str())
+                    .push_bind("strpos(lower(display_name), ", needle.as_str())
                     .push_bind(") > 0) ORDER BY created_at DESC, id DESC LIMIT ", cap);
                 let mut matched = Vec::new();
                 for row in scope.fetch_all(sql).await? {

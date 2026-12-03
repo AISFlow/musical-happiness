@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use fvoci_model::{PrivacyDestructionChannel, PrivacyDestructionKind, User};
 
 use crate::accounts::{self, Founding, FoundingPolicy};
-use crate::db::{Dialect, FromRow, Id, OptId, OptTime, Param, RowLock, Scope, Sql, Time, Unranked};
+use crate::db::{FromRow, Id, OptId, OptTime, Param, RowLock, Scope, Sql, Time, Unranked};
 use crate::directory::{self, OpenedWall};
 use crate::error::{StoreError, Taken};
 use crate::link_locks::{self, Turn};
@@ -24,7 +24,7 @@ pub const SIGNUP_LIFETIME_MILLIS: i64 = 7 * 24 * 60 * 60 * 1_000;
 /// The link of a registration's mail confirms it for a day, in milliseconds.
 pub const SIGNUP_LINK_LIFETIME_MILLIS: i64 = 24 * 60 * 60 * 1_000;
 
-/// The key of the lock that account names are claimed under on PostgreSQL: an account
+/// The key of the lock that account names are claimed under: an account
 /// and a registration are two tables, which no unique index holds together.
 const ACCOUNT_NAMES_LOCK: i64 = 0x6676_6f63_6e61_6d65;
 
@@ -482,8 +482,7 @@ impl Store {
 
 /// Holds the names of accounts until the transaction ends, against every other
 /// transaction that makes an account or a registration: whether a name is taken is
-/// asked of two tables, and one of them is written. SQLite's writers wait for each
-/// other already.
+/// asked of two tables, and one of them is written.
 pub(crate) async fn claim_account_names(scope: &mut Scope<'_>) -> Result<(), StoreError> {
     scope.wait_for_turn(ACCOUNT_NAMES_LOCK).await
 }
@@ -727,10 +726,9 @@ struct Wall(Option<OpenedWall>);
 /// was made by may be of another organization than the one a transaction that removes
 /// it works in. Nothing but the statement on that one link, which names it and its
 /// organization, runs while it is open. Only inside a transaction, whose setting it
-/// is; nothing to do where the transaction is the link's organization's, or on SQLite,
-/// which has no wall.
+/// is; nothing to do where the transaction is the link's organization's.
 async fn open_wall(scope: &mut Scope<'_>, org_id: &str) -> Result<Wall, StoreError> {
-    if scope.dialect() != Dialect::Postgres || scope.org_id().as_deref() == Some(org_id) {
+    if scope.org_id().as_deref() == Some(org_id) {
         return Ok(Wall(None));
     }
     Ok(Wall(Some(directory::open_wall(scope).await?)))
@@ -832,9 +830,7 @@ async fn hold_link_of(
     signup: &Signup,
     turn: Option<Turn>,
 ) -> Result<(), StoreError> {
-    if let (SignupStart::Invitation { id, org_id }, Dialect::Postgres) =
-        (&signup.start, scope.dialect())
-    {
+    if let SignupStart::Invitation { id, org_id } = &signup.start {
         let wall = open_wall(scope, org_id).await?;
         if turn.is_some() {
             link_locks::hold_organization(scope, org_id).await?;

@@ -24,7 +24,7 @@ use crate::db::{Id, Scope, SqlFragment};
 use crate::error::StoreError;
 
 /// How many identifiers one query of [`types_on_board`] asks for, twice (live and in the
-/// trash): within what either database binds in one statement.
+/// trash): within what PostgreSQL binds in one statement.
 const LOOKUP_CHUNK: usize = 500;
 
 /// The cards a relation value of a written block names that it did not name before:

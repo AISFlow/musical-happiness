@@ -764,35 +764,80 @@ fn the_takings_of_a_file_are_those_a_server_compiles() {
 /// took that connection for convenience would show nothing of the wall.
 #[test]
 fn few_tests_connect_as_a_superuser() {
-    // The last is this file, which names what it looks for.
-    const ALLOWED: [&str; 8] = [
+    // The harnesses that make the databases, the tests of a role that owns the tables or
+    // is past the wall and of the databases the store refuses (`common::empty_database`),
+    // and this file, which names what it looks for.
+    const ALLOWED: [&str; 10] = [
         "server/tests/api/common.rs",
         "server/tests/api/organizations.rs",
         "server/tests/api/table_owner.rs",
         "store/src/testing.rs",
+        "store/src/testing/databases.rs",
+        "store/tests/store/common.rs",
         "store/tests/store/postgres_catalog_security.rs",
         "store/tests/store/table_owner.rs",
         "store/tests/store/tenancy_sources.rs",
         "store/tests/store/tenancy_tables.rs",
     ];
+    let connecting = files_naming(&[
+        "create_as_superuser",
+        "create_as_role_with_bypassrls",
+        "create_owned_apart",
+        "connecting_as_superuser",
+        "SUPERUSER_CONN_STRING_ENV",
+    ]);
+    assert_eq!(connecting, ALLOWED, "the files that connect as a superuser");
+}
+
+/// The tests that act as the owner of a test database's tables (a superuser, whom no
+/// policy holds) beside the role of the tests: for what that role may not do, such as
+/// changing or analyzing a table, installing a trigger or writing the record of the
+/// migrations, and never to read or write rows past the wall.
+#[test]
+fn few_tests_act_as_the_owner_of_the_tables() {
+    // The harnesses that hand the owner's connection out, the tests named in
+    // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
+    // purpose, analyze it, or read its catalog past the wall; and this file.
+    const ALLOWED: [&str; 19] = [
+        "server/tests/api/common.rs",
+        "server/tests/api/email_verification_again.rs",
+        "server/tests/api/metrics_work.rs",
+        "server/tests/api/readiness.rs",
+        "server/tests/api/rooms_access.rs",
+        "server/tests/api/rooms_review.rs",
+        "server/tests/api/table_owner.rs",
+        "store/src/testing/databases.rs",
+        "store/tests/store/body_versions_budget.rs",
+        "store/tests/store/common.rs",
+        "store/tests/store/diary_schema.rs",
+        "store/tests/store/lock_gate.rs",
+        "store/tests/store/oidc_audit.rs",
+        "store/tests/store/postgres_catalog_security.rs",
+        "store/tests/store/setup.rs",
+        "store/tests/store/table_owner.rs",
+        "store/tests/store/tenancy_sources.rs",
+        "store/tests/store/tenancy_tables.rs",
+        "store/tests/store/trash_file_race.rs",
+    ];
+    let acting = files_naming(&["owner_database_connection", "execute_as_owner"]);
+    assert_eq!(
+        acting, ALLOWED,
+        "the files that act as the owner of the tables"
+    );
+}
+
+/// The source files under `crates/` that name any of `names`, by their paths from there.
+fn files_naming(names: &[&str]) -> Vec<String> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("the crates directory");
     let mut files = Vec::new();
     rust_sources(crates, &mut files);
-    let mut connecting: Vec<String> = files
+    let mut naming: Vec<String> = files
         .iter()
         .filter(|file| {
             let text = std::fs::read_to_string(file).expect("a source file");
-            [
-                "create_as_superuser",
-                "create_as_role_with_bypassrls",
-                "create_owned_apart",
-                "connecting_as_superuser",
-                "SUPERUSER_CONN_STRING_ENV",
-            ]
-            .iter()
-            .any(|name| text.contains(name))
+            names.iter().any(|name| text.contains(name))
         })
         .map(|file| {
             file.strip_prefix(crates)
@@ -801,8 +846,8 @@ fn few_tests_connect_as_a_superuser() {
                 .replace('\\', "/")
         })
         .collect();
-    connecting.sort();
-    assert_eq!(connecting, ALLOWED, "the files that connect as a superuser");
+    naming.sort();
+    naming
 }
 
 /// What leaves the server for an address its operator chose, the webhooks of
@@ -847,7 +892,7 @@ fn the_operators_webhooks_are_posted_from_one_place() {
 /// reads from an organization-scoped table (`ORG_TABLES`) must explicitly bind a scoping
 /// predicate (`org_id`, `workspace_id`, `container_id`, `recipient_id`, `user_id`,
 /// `owner_id`, `actor_id`, `subject_id`, `created_by`, `written_by`, or `token`) so
-/// SQLite personal spaces and shared organizations cannot mix (`1.4.3 H-5`).
+/// personal spaces and shared organizations cannot mix (`1.4.3 H-5`).
 #[test]
 fn system_queries_on_org_tables_scope_by_caller_or_open_organization() {
     const SYSTEM_READERS: [&str; 12] = [

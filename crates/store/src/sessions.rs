@@ -496,8 +496,7 @@ enum Proof {
 /// to be deleted) whose password hash is still `seen_password_hash`, till the end of
 /// the transaction, and says which of the two it is; `None` for anybody else, and for
 /// an account whose password is locked: the password was what proved it. A reset of
-/// the password waits for this, or this for it, and so does the link that locks it. On
-/// SQLite a transaction that writes holds the whole database.
+/// the password waits for this, or this for it, and so does the link that locks it.
 pub(crate) async fn hold_unchanged_account(
     scope: &mut Scope<'_>,
     user_id: &str,

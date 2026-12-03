@@ -21,7 +21,7 @@ use fvoci_model::{
     ContainerVisibility, FileRecord, Upload, UploadPurpose, new_id,
 };
 use fvoci_store::testing::time_sql;
-use fvoci_store::{DbType, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, Store};
+use fvoci_store::{SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, Store};
 
 fn body(text: &str) -> Body {
     Body::from_stored(serde_json::json!({
@@ -78,9 +78,6 @@ async fn other(test: &common::TestStore) -> Other {
 /// preceding review's composite-key tests did; it is not an HTTP injection test.
 #[tokio::test]
 async fn one_orgs_history_row_cannot_prevent_another_orgs_comment_edit() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let b = other(&test).await;
     // A comment is on a card of its board.
@@ -139,9 +136,6 @@ async fn one_orgs_history_row_cannot_prevent_another_orgs_comment_edit() {
 /// The same collision is possible for the references that outlive a deleted block.
 #[tokio::test]
 async fn one_orgs_file_reference_cannot_prevent_another_orgs_attachment_edit() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let b = other(&test).await;
     let b_card = block(&b.store, &b.board_id, "", BlockType::Card, &b.user_id).await;
@@ -190,9 +184,6 @@ async fn one_orgs_file_reference_cannot_prevent_another_orgs_attachment_edit() {
 /// from restoring it.
 #[tokio::test]
 async fn one_orgs_trash_row_cannot_prevent_another_orgs_deletion() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let b = other(&test).await;
     let card = block(&b.store, &b.board_id, "", BlockType::Card, &b.user_id).await;
@@ -242,9 +233,6 @@ async fn one_orgs_trash_row_cannot_prevent_another_orgs_deletion() {
 /// or workspace: the keys of the live tables refuse it.
 #[tokio::test]
 async fn a_trash_row_under_another_orgs_parent_is_neither_listed_nor_restored() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let user_id = common::user(&test, "A-owner").await;
     let ours = common::create_test_boards(&test, &test.workspace_id, &user_id, 2).await;
@@ -319,9 +307,6 @@ async fn a_trash_row_under_another_orgs_parent_is_neither_listed_nor_restored() 
 /// that no block shows: the file is collected as one that nothing of B shows.
 #[tokio::test]
 async fn one_orgs_file_reference_keeps_no_file_of_another_alive() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let user_id = common::user(&test, "A-owner").await;
     let ours = common::create_test_boards(&test, &test.workspace_id, &user_id, 1).await;
@@ -366,9 +351,6 @@ async fn one_orgs_file_reference_keeps_no_file_of_another_alive() {
 /// kept.
 #[tokio::test]
 async fn the_purge_forgets_a_row_whose_block_is_only_another_orgs() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let user_id = common::user(&test, "A-owner").await;
     let ours = common::create_test_boards(&test, &test.workspace_id, &user_id, 1).await;
@@ -434,9 +416,6 @@ async fn the_purge_forgets_a_row_whose_block_is_only_another_orgs() {
 /// the row is stored.
 #[tokio::test]
 async fn an_upload_names_a_board_or_a_workspace_of_its_own_organization() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let user_id = common::user(&test, "A-owner").await;
     let ours = common::create_test_boards(&test, &test.workspace_id, &user_id, 1).await;
@@ -490,9 +469,6 @@ async fn an_upload_names_a_board_or_a_workspace_of_its_own_organization() {
 /// organizations, once in each.
 #[tokio::test]
 async fn a_category_takes_a_board_of_its_organization_or_a_template() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let user_id = common::user(&test, "A-owner").await;
     let b = other(&test).await;
@@ -618,9 +594,6 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
 /// whose board cannot have a key are checked by a trigger when they are stored.
 #[tokio::test]
 async fn every_key_without_the_organization_is_one_of_the_few_that_need_none() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let mut conn = common::connect_past_the_store(&test.database_connection()).await;
     let keys: Vec<(String, String)> = sqlx::query_as(

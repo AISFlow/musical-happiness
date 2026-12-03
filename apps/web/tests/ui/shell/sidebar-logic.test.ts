@@ -9,6 +9,7 @@ import {
   filedIndex,
   filterSidebar,
   moveToEnd,
+  searchMoreOf,
 } from '$lib/features/shell/sidebar-logic.ts';
 import { createBoard, type Container } from '$lib/logic/wire.ts';
 import type { Category, SidebarCategory } from '$lib/state/index.ts';
@@ -80,6 +81,32 @@ describe('the search of the sidebar', () => {
   it('does not change the sidebar it was given', () => {
     filterSidebar(SIDEBAR, 'plan');
     expect(SIDEBAR[0]?.containers).toEqual([plan, notes]);
+  });
+});
+
+describe('what the search finds beyond the list', () => {
+  const here = { ...board('harbor', 'Harbor board'), workspaceId: 'workspace' };
+  const wiki = { ...board('harbor-wiki', 'Harbor wiki'), kind: 'wiki' as const };
+  const workspace = (containers: Container[], hidden: Container[] = []) => ({
+    info: { id: 'workspace' },
+    containers,
+    hiddenContainers: hidden,
+  });
+
+  it('has an open board waiting to be joined at once, before the backend answers, and once', () => {
+    const waiting = [here, wiki];
+    const before = searchMoreOf([], SIDEBAR, 'harbor', workspace([...waiting]), waiting);
+    expect(before.map((one) => one.id)).toEqual(['harbor', 'harbor-wiki']);
+    const after = searchMoreOf([here], SIDEBAR, 'harbor', workspace([...waiting]), waiting);
+    expect(after.map((one) => one.id)).toEqual(['harbor', 'harbor-wiki']);
+  });
+
+  it('has a hidden board, and nothing the list already shows', () => {
+    const listed = searchMoreOf([], SIDEBAR, 'plan', workspace([plan, notes], [plan]), [plan]);
+    expect(listed).toEqual([]);
+    const hiddenOnly = { ...board('quiet', 'Quiet plan'), workspaceId: 'workspace' };
+    const hidden = searchMoreOf([], SIDEBAR, 'plan', workspace([hiddenOnly], [hiddenOnly]), []);
+    expect(hidden.map((one) => one.id)).toEqual(['quiet']);
   });
 });
 

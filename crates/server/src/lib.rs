@@ -1,7 +1,7 @@
 //! The fvoci board server.
 //!
-//! The `/api/v1` REST API, the `/ws` websocket, and the static web app, backed by SQLite
-//! or PostgreSQL.
+//! The `/api/v1` REST API, the `/ws` websocket, and the static web app, backed by
+//! PostgreSQL 17 or later.
 
 mod ai;
 pub mod api;

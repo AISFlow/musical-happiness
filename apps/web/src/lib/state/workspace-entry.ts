@@ -127,19 +127,20 @@ async function rereadWithout(
 }
 
 /**
- * The boards, the wikis and the diaries of a workspace the reader can see,
- * the lists of the sidebar together (each is a board of its `kind`). Only the
- * reader's own space has diaries: they are not asked for of another, which
- * the server answers as one that is not there.
+ * The boards, the wikis, the diaries, the courses and the trips of a
+ * workspace the reader can see, the lists of the sidebar together (each is a
+ * board of its `kind`). Only the reader's own space has diaries: they are not
+ * asked for of another, which the server answers as one that is not there.
  */
 export async function modulesOf(backend: Backend, workspace: WorkspaceInfo): Promise<Container[]> {
-  const [boards, wikis, diaries, courses] = await Promise.all([
+  const [boards, wikis, diaries, courses, trips] = await Promise.all([
     backend.boards(workspace.id),
     backend.wiki?.wikis(workspace.id) ?? [],
     (isOwnSpace(workspace) && backend.diary?.diaries(workspace.id)) || [],
     backend.course?.courses(workspace.id) ?? [],
+    backend.tripList?.(workspace.id) ?? [],
   ]);
-  return [...boards, ...wikis, ...diaries, ...courses];
+  return [...boards, ...wikis, ...diaries, ...courses, ...trips];
 }
 
 /** The templates a board can be made from; none (told) when they cannot be read. */

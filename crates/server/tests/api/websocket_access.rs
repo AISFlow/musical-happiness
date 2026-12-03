@@ -530,7 +530,7 @@ impl fvoci_store::Observer for Reads {
         }
     }
 
-    fn waited_for_connection(&self, _: fvoci_store::DbType, _: Duration) {}
+    fn waited_for_connection(&self, _: Duration) {}
 }
 
 async fn updated(socket: &mut Socket, phase: &str) {
@@ -595,8 +595,7 @@ async fn warm_dispatch_reads_nothing(
     }
     let count = reads.0.load(Ordering::Relaxed);
     println!(
-        "dispatch measurement: db={:?}, messages=200, recipients=2, reads={count}, dispatch_us={}, elapsed_us={}",
-        ts.app.store().db_type(),
+        "dispatch measurement: messages=200, recipients=2, reads={count}, dispatch_us={}, elapsed_us={}",
         dispatch_time.as_micros(),
         started.elapsed().as_micros()
     );
@@ -907,10 +906,6 @@ async fn an_answer_written_after_the_barrier_is_read_as_the_subscriptions() {
 /// organization's revision keeps.
 #[tokio::test]
 async fn a_role_change_asks_another_organizations_workspace_anew() {
-    // An SQLite database holds one organization.
-    if fvoci_store::testing::db_type_of_the_tests() != fvoci_store::DbType::Postgres {
-        return;
-    }
     let ts = Setup::local_mode().start().await.init_basic().await;
     let user = ts.client.me().await.id;
     let (theirs, their_workspace, _board) = crate::workspaces::another_organization(&ts).await;

@@ -92,16 +92,17 @@ export function newStoredBlock(
   };
 }
 
-/** The boards of the workspace the reader reads, templates and other kinds left out. */
+/** The boards (or the containers of another `kind`) of the workspace the reader reads, templates aside. */
 export function boardsOfMemoryWorkspace(
   ctx: MemoryContainerContext,
   workspaceId: string,
+  kind: ContainerKind = 'board',
 ): Container[] {
   const mine = [...ctx.world.containers.values()].filter(
     (b) =>
       b.workspaceId === workspaceId &&
       !b.isTemplate &&
-      b.kind === 'board' &&
+      b.kind === kind &&
       reads(ctx.world, ctx.userId, b.id),
   );
   return scramble(mine).map(copy);

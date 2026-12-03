@@ -236,7 +236,7 @@ pub async fn keys(fetcher: &Fetcher, discovery: &Discovery) -> Result<Keys, Prov
 }
 
 /// What the server takes from an ID token that holds. No text of it holds U+0000, which
-/// PostgreSQL keeps in no text and SQLite would: both stores take the same sign-ins.
+/// PostgreSQL keeps in no text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IdClaims {
     /// The issuer the token names (`iss`), which is the provider's.

@@ -1,15 +1,54 @@
 /**
  * What the sidebar works out from the reader's categories: which boards a
- * search leaves, the order of the categories after one moved a step, and
- * where in a category a dropped board is filed.
+ * search leaves and what more it finds, the order of the categories after one
+ * moved a step, and where in a category a dropped board is filed.
  */
 import type { Destination, ListOrder } from '$lib/logic/drop-target.ts';
 import { foldCase } from '$lib/logic/text.ts';
+import type { Container } from '$lib/logic/wire.ts';
 import type { Category, SidebarCategory } from '$lib/state/index.ts';
 
 /** Whether a title has what was typed into the search of the sidebar, whatever the case. */
 export function titleHas(title: string, query: string): boolean {
   return foldCase(title).includes(foldCase(query.trim()));
+}
+
+/**
+ * Found by a search of the sidebar and not in the list as it is narrowed, each once: the boards
+ * the backend found that are hidden, have the words in another order, or are of another
+ * workspace (the server searches them all), linked at their own, one of this workspace as the
+ * workspace has it (deleted or renamed since the server answered); and, by their titles, the
+ * containers of every kind that are hidden or are open and wait to be joined (`waiting`): the
+ * backend searches boards only, and a board the reader is not on only after a pause, or never
+ * (in memory, which searches the reader's boards alone).
+ */
+export function searchMoreOf(
+  found: readonly Container[],
+  shown: readonly SidebarCategory[],
+  query: string,
+  workspace: {
+    readonly info: { readonly id: string } | undefined;
+    readonly containers: readonly Container[];
+    readonly hiddenContainers: readonly Container[];
+  },
+  waiting: readonly Container[],
+): Container[] {
+  const listed = new Set(shown.flatMap((entry) => entry.containers.map((one) => one.id)));
+  const more = new Map<string, Container>();
+  for (const board of found) {
+    if (board.workspaceId !== workspace.info?.id) {
+      more.set(board.id, board);
+      continue;
+    }
+    const known = workspace.containers.find((one) => one.id === board.id);
+    if (known && !listed.has(board.id)) more.set(board.id, known);
+  }
+  for (const container of [...workspace.hiddenContainers, ...waiting]) {
+    if (!listed.has(container.id) && !more.has(container.id) && titleHas(container.title, query)) {
+      more.set(container.id, container);
+    }
+  }
+  return [...more.values()];
 }
 
 /**

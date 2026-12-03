@@ -3,7 +3,7 @@
 //! statement for many cards wherever a statement for one would follow from the board.
 //!
 //! The board's row is held by the write, so a write of thousands of cards holds the
-//! board (and on SQLite every writer of the database) for as long as it takes: their
+//! board for as long as it takes: their
 //! values are checked, their numbers taken, their places given and their rows written
 //! in a few statements, not in one or more of each a card.
 

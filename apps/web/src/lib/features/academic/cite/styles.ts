@@ -17,6 +17,9 @@ import {
 
 export type CitationStyle = 'apa' | 'kci';
 
+/** What stands for the year of a work that has none (formatted alike in both styles). */
+export const UNDATED = 'n.d.';
+
 export interface Segment {
   text: string;
   italic?: boolean;
@@ -91,7 +94,7 @@ function apaSegments(reference: Reference, year: string): Segment[] {
   // "Kim, C. (Ed.)." for an edited book, its editors in the authors' place (APA 7th, 10.2).
   const authors =
     people && byEditors(reference) ? `${people}${editedBy(reference, 'Ed.', 'Eds.')}.` : people;
-  const when = `(${year || 'n.d.'}).`;
+  const when = `(${year || UNDATED}).`;
   // With no author the title takes the author's place, the date after it (APA 7th, 9.12).
   const lead = authors ? [plain(`${authors} ${when} `)] : [];
   const dated = authors ? '' : ` ${when}`;
@@ -134,7 +137,7 @@ function apaSegments(reference: Reference, year: string): Segment[] {
 function kciSegments(reference: Reference, year: string): Segment[] {
   const korean = isKorean(reference);
   const edited = korean ? (byEditors(reference) ? '(편)' : '') : editedBy(reference, 'ed.', 'eds.');
-  const lead = `${kciAuthors(creatorsOf(reference))}${edited}(${year || 'n.d.'}), `;
+  const lead = `${kciAuthors(creatorsOf(reference))}${edited}(${year || UNDATED}), `;
   const pages = reference.pages.replace(/–/g, '-');
   const source = (text: string): Segment => (korean ? plain(text) : italic(text));
   const published = [reference.place, reference.publisher].filter(Boolean).join(': ');

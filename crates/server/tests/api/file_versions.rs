@@ -5,8 +5,7 @@
 use fvoci_model::{Block, BlockType, Container, ContainerVisibility, FileRecord, JsonMap, new_id};
 use fvoci_server::app::ChangeNotification;
 use fvoci_server::auth::now_millis;
-use fvoci_store::testing::db_type_of_the_tests;
-use fvoci_store::{BlockFilter, DbType, VersionAdded};
+use fvoci_store::{BlockFilter, VersionAdded};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -967,10 +966,6 @@ async fn a_file_of_a_wiki_has_versions() {
 /// leaves the other's.
 #[tokio::test]
 async fn the_versions_of_two_organizations_stay_apart() {
-    // SQLite holds one organization.
-    if db_type_of_the_tests() != DbType::Postgres {
-        return;
-    }
     let ts = Setup::native().start().await.init_basic().await;
     let (theirs, their_workspace, their_board) = crate::workspaces::another_organization(&ts).await;
     let record = |name: &str| {

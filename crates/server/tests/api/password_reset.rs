@@ -201,7 +201,6 @@ async fn a_reset_password_does_not_open_an_organization_that_takes_none() {
 #[tokio::test]
 async fn the_operators_reset_link_is_recorded_in_each_organization_of_the_person() {
     use crate::fake_smtp::FakeSmtp;
-    use fvoci_store::DbType;
 
     let socket = crate::socket_path::socket_path("reset");
     let smtp = FakeSmtp::start_on(0).await;
@@ -215,11 +214,7 @@ async fn the_operators_reset_link_is_recorded_in_each_organization_of_the_person
     let user1 = th.client.me().await.id;
     let first_id = crate::oidc::org_of(&th).await;
     let first = th.app.store().for_org(&first_id).expect("organization");
-    let others = if fvoci_store::testing::db_type_of_the_tests() == DbType::Postgres {
-        Some(second_and_third(&th, &user1).await)
-    } else {
-        None
-    };
+    let others = Some(second_and_third(&th, &user1).await);
     let http = reqwest::Client::builder()
         .unix_socket(socket.as_path())
         .build()

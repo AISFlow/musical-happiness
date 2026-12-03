@@ -95,8 +95,7 @@ impl Store {
     /// deleted or not, has the name or the email address in any letter case, or
     /// (`Taken::WorkspaceName`) another workspace in use of the organization there is
     /// has the organization's name already;
-    /// and [`StoreError::Database`] if a statement fails, as it
-    /// does for [`Founding::New`] on an SQLite database, which holds one organization.
+    /// and [`StoreError::Database`] if a statement fails.
     pub async fn sign_up(
         &self,
         user: &mut User,
@@ -223,8 +222,7 @@ impl Store {
     ///
     /// Returns [`StoreError::TooManyOrganizations`] if the account made `limit`
     /// organizations that are in use; [`StoreError::UserNotFound`] if no account in
-    /// use has the identifier; and [`StoreError::Database`] if a statement fails, as
-    /// it does on an SQLite database that holds its one organization.
+    /// use has the identifier; and [`StoreError::Database`] if a statement fails.
     pub async fn start_organization(
         &self,
         user_id: &str,

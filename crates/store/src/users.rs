@@ -140,8 +140,8 @@ impl Store {
 
     /// Returns the user with the given email address, unless deleted.
     ///
-    /// The address is compared without regard to case, as the unique index on it is:
-    /// all letters on PostgreSQL, the ASCII letters on SQLite. It is the account's own
+    /// The address is compared without regard to case, as the unique index on it is
+    /// (`lower`, every letter). It is the account's own
     /// address: an account made through a provider has none, and the address the
     /// provider gave for it finds nothing here.
     ///
@@ -155,8 +155,8 @@ impl Store {
 
     /// Returns the user with the given name, unless deleted.
     ///
-    /// The name is compared without regard to case, as the unique index on it is: all
-    /// letters on PostgreSQL, the ASCII letters on SQLite.
+    /// The name is compared without regard to case, as the unique index on it is
+    /// (`lower`, every letter).
     ///
     /// # Errors
     ///
@@ -560,8 +560,8 @@ fn select_users(scope: &Scope<'_>) -> Sql {
 /// name (`PersonName::contains`) contains `search_query`, ignoring case; the ten oldest
 /// of them for an empty query.
 ///
-/// Compared here rather than in SQL, so that both databases fold every letter the same
-/// way and `%` and `_` are treated as literal characters.
+/// Compared here rather than in SQL, so that every letter folds as Rust folds it
+/// whatever the database's collation, and `%` and `_` are treated as literal characters.
 ///
 /// # Errors
 ///
@@ -790,7 +790,7 @@ pub(crate) fn unique_violation(error: sqlx::Error) -> StoreError {
     if !database_error.is_unique_violation() {
         return StoreError::Database(error);
     }
-    // PostgreSQL names the index; SQLite names the indexed expression.
+    // PostgreSQL names the index; the message stands in where it does not.
     let message = database_error.message();
     let of_index = database_error.constraint().unwrap_or(message);
     if of_index.contains("user_identities") {
@@ -899,8 +899,7 @@ pub(crate) async fn has_password(scope: &mut Scope<'_>, user_id: &str) -> Result
 }
 
 /// Holds the instance's row to the end of the transaction: the changes of who
-/// administers the instance are made one at a time. On SQLite a transaction that writes
-/// holds the whole database.
+/// administers the instance are made one at a time.
 pub(crate) async fn lock_instance<'c>(
     scope: &mut Scope<'c>,
 ) -> Result<InstanceHeld<'c>, StoreError> {

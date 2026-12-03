@@ -292,33 +292,6 @@ fn a_users_row_moves_the_revision_only_as_it_goes() {
     assert!(!affects_visibility("UPDATE blocks SET title = $1"));
 }
 
-#[tokio::test]
-async fn a_store_settles_for_twice_its_busy_timeout() {
-    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/visibility-tests")
-        .join(fvoci_model::new_id());
-    std::fs::create_dir_all(&directory).expect("a test directory");
-    let path = directory.join("settle.db");
-    let store = Store::open(
-        crate::DbType::Sqlite,
-        &format!("{}?busy_timeout_ms=120000", path.display()),
-    )
-    .await
-    .expect("a store");
-    assert_eq!(store.inner.visibility.settle, Duration::from_secs(240));
-    store.close().await;
-    std::fs::remove_dir_all(&directory).expect("the test directory goes");
-}
-
-#[test]
-fn the_settle_time_outlasts_the_longest_wait() {
-    assert_eq!(settle_after(Duration::from_secs(5)), SETTLE);
-    assert_eq!(
-        settle_after(Duration::from_secs(120)),
-        Duration::from_secs(240)
-    );
-}
-
 #[test]
 fn authorization_writers_cannot_enter_a_checked_dispatch() {
     let visibility = Visibility::default();
@@ -355,13 +328,12 @@ fn authorization_writers_cannot_enter_a_checked_dispatch() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_write_marked_as_changing_no_access_leaves_the_revision() {
     use crate::StoreError;
     use crate::testing::TestDatabase;
-    let directory =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/visibility-tests");
-    let database = TestDatabase::create(&directory).await;
-    let store = Store::connect(database.db_type(), database.database_connection())
+    let database = TestDatabase::create().await;
+    let store = Store::connect(database.database_connection())
         .await
         .expect("test store");
     let write = async |marked: bool| {
@@ -391,13 +363,12 @@ async fn a_write_marked_as_changing_no_access_leaves_the_revision() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn confirmed_rollback_is_settled_but_abandoned_transaction_is_not() {
     use crate::StoreError;
     use crate::testing::TestDatabase;
-    let directory =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/visibility-tests");
-    let database = TestDatabase::create(&directory).await;
-    let store = Store::connect(database.db_type(), database.database_connection())
+    let database = TestDatabase::create().await;
+    let store = Store::connect(database.database_connection())
         .await
         .expect("test store");
     let error: Result<(), StoreError> = store

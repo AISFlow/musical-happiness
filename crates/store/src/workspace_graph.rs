@@ -17,7 +17,7 @@ use crate::db::{Id, Row, Scope, Sql};
 use crate::error::StoreError;
 
 /// How many identifiers one statement is asked about: well under the parameters a
-/// statement of either database binds.
+/// statement of PostgreSQL binds.
 const ASKED_AT_ONCE: usize = 400;
 
 /// A card, a page or a unit as the graph shows it: no body, and no fields.
@@ -61,7 +61,7 @@ pub struct GraphLinks {
 const SHOWN_KINDS: &str = "('board', 'wiki', 'course')";
 
 /// The blocks a graph shows, as the literal a statement holds them to: also what lets
-/// either database take the partial index `blocks_container_titled_updated_at_idx`.
+/// the database take the partial index `blocks_container_titled_updated_at_idx`.
 const SHOWN_TYPES: &str = "('card', 'page', 'unit')";
 
 /// The columns of a [`GraphBlock`], read by [`graph_block`].

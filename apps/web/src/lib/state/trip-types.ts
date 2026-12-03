@@ -166,6 +166,12 @@ export interface Trips {
 
 /** What a trip's public link reads. */
 export interface TripsOfBackend {
+  /**
+   * The trips of the workspace the reader can read, listed with its boards
+   * (`modulesOf`): with the app's own code, as a board's list is, so that the
+   * sidebar has them before any trip is opened.
+   */
+  readonly tripList?: (workspaceId: string) => Promise<Container[]>;
   /** The trips' calls, fetched with their code the first time a trip is opened. */
   readonly trips?: () => Promise<Trips>;
   /** The trip of a public link, for a reader by the link (`SharedBackend`). */

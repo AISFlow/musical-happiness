@@ -1,8 +1,8 @@
 //! Workspaces: the workspaces of an organization.
 //!
 //! A statement here names the organization itself: the handle's
-//! ([`Tenant::Org`](crate::Tenant::Org)). SQLite has no policy that would keep the
-//! workspaces of the system organization out of an answer.
+//! ([`Tenant::Org`](crate::Tenant::Org)), and does not count on the wall alone to keep
+//! the workspaces of the system organization out of an answer.
 
 use fvoci_model::{
     Block, Container, ContainerKinds, ContainerVisibility, GuestInvitationsChange, OrgKind,

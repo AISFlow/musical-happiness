@@ -123,12 +123,11 @@ impl Running {
             .join("sso-record")
             .join(new_id());
         std::fs::create_dir_all(&directory).expect("the directory is made");
-        let database = TestDatabase::create(&directory).await;
+        let database = TestDatabase::create().await;
         let key = base64::engine::general_purpose::STANDARD.encode([9_u8; 32]);
         let config = Configuration {
             serve_admin_socket: cfg!(unix),
             admin_socket_path: socket_path::socket_path("operator").display().to_string(),
-            database_kind: database.db_type().as_str().to_owned(),
             database_connection: database.database_connection().to_owned(),
             file_storage: "local".to_owned(),
             file_storage_path: directory.join("uploads").display().to_string(),
@@ -375,7 +374,7 @@ async fn global_commands_stay_out_of_the_organizations_log(
         .timeout(Duration::from_secs(10))
         .build()
         .expect("socket client");
-    let other = if fvoci_store::testing::db_type_of_the_tests() == fvoci_store::DbType::Postgres {
+    let other = {
         let workspace = fvoci_model::Workspace {
             id: new_id(),
             ..fvoci_model::Workspace::default()
@@ -386,8 +385,6 @@ async fn global_commands_stay_out_of_the_organizations_log(
             .await
             .expect("another organization");
         Some(store.for_org(&org).expect("organization"))
-    } else {
-        None
     };
     let password = "operator-private-replacement-password";
     for (route, body, status) in [

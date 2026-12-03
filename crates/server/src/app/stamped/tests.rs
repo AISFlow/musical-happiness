@@ -1,4 +1,4 @@
-use fvoci_store::{DbType, ReadSet};
+use fvoci_store::ReadSet;
 
 use super::*;
 
@@ -9,18 +9,18 @@ const ROOMY: Limits = Limits {
     bytes: 1 << 20,
 };
 
+/// A store on the database of the tests' server, with no schema: a write of the boards
+/// is one of a table of its transaction alone ([`WRITE_OF_BOARDS`]).
 async fn store() -> Store {
-    let store = Store::open(DbType::Sqlite, ":memory:")
-        .await
-        .expect("an in-memory database opens");
-    store
-        .hold_write_for_test(&["CREATE TABLE containers (id TEXT)"])
-        .await
-        .release()
-        .await
-        .expect("the table is made");
-    store
+    fvoci_store::testing::store_on_the_server().await
 }
+
+/// A write of the boards (`containers`), held while it is under way: of a table that
+/// lives as long as its transaction.
+const WRITE_OF_BOARDS: &[&str] = &[
+    "CREATE TEMPORARY TABLE containers (id uuid) ON COMMIT DROP",
+    "UPDATE containers SET id = id",
+];
 
 fn stamp(store: &Store) -> Stamp {
     store
@@ -35,14 +35,13 @@ fn stamp(store: &Store) -> Stamp {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_read_is_answered_until_a_write_of_it_starts() {
     let store = store().await;
     let cache = Stamped::new(ROOMY, MaxAge::default());
     cache.insert(&store, "k".to_owned(), 1, stamp(&store), 0);
     assert_eq!(cache.get(&store, "k"), Some(1), "current");
-    let held = store
-        .hold_write_for_test(&["UPDATE containers SET id = id"])
-        .await;
+    let held = store.hold_write_for_test(WRITE_OF_BOARDS).await;
     assert_eq!(cache.get(&store, "k"), None, "a write is under way");
     held.release().await.expect("the write commits");
     assert_eq!(cache.get(&store, "k"), None, "and it ended");
@@ -50,6 +49,7 @@ async fn a_read_is_answered_until_a_write_of_it_starts() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_read_is_not_kept_past_its_greatest_age() {
     let store = store().await;
     let cache = Stamped::new(ROOMY, MaxAge::default());
@@ -68,6 +68,7 @@ fn value_at(cache: &Stamped<String, i32>, store: &Store, now: Instant) -> Option
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_read_is_as_old_as_when_it_began() {
     let store = store().await;
     let cache = Stamped::new(ROOMY, MaxAge::default());
@@ -94,6 +95,7 @@ async fn a_read_is_as_old_as_when_it_began() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_read_is_given_with_another_only_if_it_held_while_the_other_was_looked_up() {
     let store = store().await;
     let decisions = Stamped::new(ROOMY, MaxAge::default());
@@ -111,7 +113,7 @@ async fn a_read_is_given_with_another_only_if_it_held_while_the_other_was_looked
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async {
                 store
-                    .hold_write_for_test(&["UPDATE containers SET id = id"])
+                    .hold_write_for_test(WRITE_OF_BOARDS)
                     .await
                     .release()
                     .await
@@ -130,12 +132,13 @@ async fn a_read_is_given_with_another_only_if_it_held_while_the_other_was_looked
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_stamp_that_is_no_longer_current_keeps_nothing() {
     let store = store().await;
     let cache = Stamped::new(ROOMY, MaxAge::default());
     let late = stamp(&store);
     store
-        .hold_write_for_test(&["UPDATE containers SET id = id"])
+        .hold_write_for_test(WRITE_OF_BOARDS)
         .await
         .release()
         .await
@@ -150,6 +153,7 @@ async fn a_stamp_that_is_no_longer_current_keeps_nothing() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn the_entries_put_in_first_go_first() {
     let store = store().await;
     let cache = Stamped::new(
@@ -171,6 +175,7 @@ async fn the_entries_put_in_first_go_first() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_cache_holds_no_more_bytes_than_it_may() {
     let store = store().await;
     let one = size_of::<String>() * 2 + size_of::<u8>() + ENTRY_OVERHEAD + 1_000;
@@ -196,6 +201,7 @@ async fn a_cache_holds_no_more_bytes_than_it_may() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_change_in_place_keeps_the_stamp() {
     let store = store().await;
     let cache = Stamped::new(ROOMY, MaxAge::default());
@@ -207,6 +213,7 @@ async fn a_change_in_place_keeps_the_stamp() {
 }
 
 #[tokio::test]
+#[ignore = "needs PostgreSQL: cargo xtask test runs it"]
 async fn a_poisoned_cache_answers_nothing_and_does_not_panic() {
     let store = store().await;
     let cache = std::sync::Arc::new(Stamped::new(ROOMY, MaxAge::default()));

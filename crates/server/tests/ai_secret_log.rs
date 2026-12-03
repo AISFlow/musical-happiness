@@ -312,10 +312,9 @@ async fn the_keys_of_the_assistant_are_not_logged() {
         .join("ai-secret-log")
         .join(new_id());
     std::fs::create_dir_all(&directory).expect("the directory is made");
-    let database = TestDatabase::create(&directory).await;
+    let database = TestDatabase::create().await;
     let key_text = base64::engine::general_purpose::STANDARD.encode([9_u8; 32]);
     let config = Configuration {
-        database_kind: database.db_type().as_str().to_owned(),
         database_connection: database.database_connection().to_owned(),
         file_storage: "local".to_owned(),
         file_storage_path: directory.join("uploads").display().to_string(),
