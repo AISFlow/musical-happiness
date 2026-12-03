@@ -5,7 +5,9 @@
  * it as a second tab, the tabs gone through by key, a new version saved; the
  * panel's outline and versions; and the phone at 390 by 844, where nothing
  * goes past the screen's width and Back takes the panel away. A card's text
- * file, which the viewer does not show, opens in the studio from its row.
+ * file, which the viewer does not show, opens in the studio from its row, and
+ * prints once and whole. In a diary, where no draft is kept, the browser's
+ * Back asks before changes are lost.
  *
  * The preview's data live in the page: a file attached is gone when the page
  * loads again, and its identifiers are counted again from the start. After a
@@ -16,7 +18,10 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { hangulDocument, wordDocument } from '../tests/support/studio-files.ts';
 
+import { ON_A_DAY, switchTo } from './diary.support.ts';
 import { attach, openCard, viewer } from './file-viewer.support.ts';
+import { openApp, showSidebar, sidebar } from './shell.support.ts';
+import { goInside } from './wiki.support.ts';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const NOTES = '# Notes\n\nFirst line of the notes.\n\n## Part two\n\nMore of them.\n';
@@ -168,6 +173,52 @@ test.describe('document studio', () => {
     await expect(studio(page)).toHaveAttribute('data-status', 'ready');
     await expect(studio(page)).toHaveAttribute('data-kind', 'text');
     await expect(page.getByTestId('studio-text-field')).toHaveValue(NOTES);
+
+    // Printed, the text is there once and whole, in any mode: never the field.
+    const preview = page.getByTestId('studio-text-preview');
+    for (const mode of ['split', 'edit'] as const) {
+      await page.emulateMedia({ media: 'screen' });
+      await page.getByTestId(`studio-mode-${mode}`).click();
+      await page.emulateMedia({ media: 'print' });
+      await expect(page.getByTestId('studio-text-field'), mode).toBeHidden();
+      await expect(preview, mode).toBeVisible();
+      await expect(preview, mode).toContainText('More of them.');
+    }
+  });
+
+  test("asks before the browser's Back loses changes no draft is kept of (a diary)", async ({
+    page,
+  }) => {
+    await openApp(page);
+    await switchTo(page, 'My space');
+    await showSidebar(page);
+    await sidebar(page).getByTestId('open-diary').click();
+    await expect(page).toHaveURL(ON_A_DAY);
+    const [, diaryId = ''] = ON_A_DAY.exec(page.url()) ?? [];
+    const fileId = await uploadThroughApi(
+      page,
+      'diary-note.docx',
+      wordDocument(),
+      DOCX,
+      `/containers/${diaryId}/`,
+    );
+    const workspace = new URL(page.url()).pathname.split('/')[2] ?? '';
+    await goInside(page, `/w/${workspace}/containers/${diaryId}/files/${fileId}/studio`);
+    await expect(studio(page)).toHaveAttribute('data-status', 'ready');
+    await expect(page.getByTestId('studio-no-drafts')).toBeVisible();
+    await (await fieldOf(page, 'Hello world')).fill('Kept in this page only');
+    await expect(saveState(page)).toHaveAttribute('data-state', 'editing');
+
+    const asked = page.getByRole('alertdialog');
+    await page.goBack();
+    await expect(asked).toContainText('Leave without saving?');
+    await expect(studio(page)).toBeVisible();
+    await asked.getByRole('button', { name: 'Cancel' }).click();
+    await expect(await fieldOf(page, 'Kept in this page only')).toBeVisible();
+    // Asked again on the next Back; going ahead leaves the studio.
+    await page.goBack();
+    await asked.getByRole('button', { name: 'Leave' }).click();
+    await expect(studio(page)).toBeHidden();
   });
 
   test('opens a Hangul document, and on a phone nothing goes past the screen', async ({ page }) => {
@@ -231,14 +282,16 @@ test.describe('document studio', () => {
 });
 
 /**
- * Uploads a file into the studio's container (the card's board), as the
- * reader, through the preview's backend; says the identifier it was given.
+ * Uploads a file into a container, as the reader, through the preview's
+ * backend; says the identifier it was given. The container is the one in
+ * `path` (`/containers/{id}/`): by default the address shown, the studio's.
  */
 function uploadThroughApi(
   page: Page,
   name: string,
   bytes: Uint8Array,
   type: string,
+  path = new URL(page.url()).pathname,
 ): Promise<string> {
   return page.evaluate(
     async ({ name, bytes, type, path }) => {
@@ -251,6 +304,6 @@ function uploadThroughApi(
       const { fileId } = await backend.upload(decodeURIComponent(containerId), file);
       return fileId;
     },
-    { name, bytes: [...bytes], type, path: new URL(page.url()).pathname },
+    { name, bytes: [...bytes], type, path },
   );
 }

@@ -13,7 +13,7 @@ import { decodeText, escapeText, readXml } from '$lib/features/document-studio/s
 import { openArchive, readPart } from '$lib/features/document-studio/studio-zip.ts';
 import { storedZip } from '$lib/logic/zip-store.ts';
 
-import { hangulDocument, wordDocument } from '../../support/studio-files.ts';
+import { hangulDocument, wordDocument, wordDocumentOf } from '../../support/studio-files.ts';
 
 async function opened(bytes: Uint8Array): Promise<StudioPackage> {
   const document = await openPackage(bytes);
@@ -107,6 +107,43 @@ describe('a Word document in the studio', () => {
     expect(blockSplices(block, 'Hello world', 'docx')).toEqual([]);
     const bytes = await savePackage(document, new Map([[index, 'Help']]));
     expect(texts(await opened(bytes ?? new Uint8Array()))[index]).toBe('Help');
+  });
+});
+
+describe('a Word document edited at its edges', () => {
+  /** The saved document.xml, checked to parse, and the text of the paragraph edited read again. */
+  async function savedAs(paragraphs: string, edit: string): Promise<{ xml: string; text: string }> {
+    const document = await opened(wordDocumentOf(paragraphs));
+    const bytes = await savePackage(document, new Map([[0, edit]]));
+    if (!bytes) throw new Error('not saved');
+    const again = await opened(bytes);
+    const xml = again.parts.get('word/document.xml')?.xml ?? '';
+    const parsed = new DOMParser().parseFromString(xml, 'application/xml');
+    expect(parsed.getElementsByTagName('parsererror')).toHaveLength(0);
+    return { xml, text: again.blocks[0]?.text ?? '' };
+  }
+
+  it('writes over an xml:space that says otherwise, never a second one', async () => {
+    const { xml, text } = await savedAs(
+      '<w:p><w:r><w:t xml:space="default">Hello</w:t></w:r></w:p>',
+      ' Hello',
+    );
+    expect(text).toBe(' Hello');
+    expect(xml).toContain('<w:t xml:space="preserve"> Hello</w:t>');
+    expect(xml.match(/xml:space=/g)).toHaveLength(1);
+  });
+
+  it('keeps a character of two code units whole across runs', async () => {
+    const { text } = await savedAs(
+      '<w:p><w:r><w:t>A</w:t></w:r><w:r><w:t>😀</w:t></w:r></w:p>',
+      'B🈀',
+    );
+    expect(text).toBe('B🈀');
+    const again = await savedAs(
+      '<w:p><w:r><w:t>😀</w:t></w:r><w:r><w:t>z</w:t></w:r></w:p>',
+      '😃z',
+    );
+    expect(again.text).toBe('😃z');
   });
 });
 

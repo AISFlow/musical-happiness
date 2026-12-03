@@ -15,7 +15,8 @@ import {
   withoutTab,
   withTab,
 } from '$lib/features/document-studio/studio-tabs.ts';
-import { stepZoom } from '$lib/features/document-studio/studio-view.ts';
+import type { Block } from '$lib/features/document-studio/studio-package.ts';
+import { canvasItems, stepZoom } from '$lib/features/document-studio/studio-view.ts';
 
 const tab = (fileId: string) => ({ containerId: 'b1', fileId });
 const PLACE = { userId: 'u1', workspaceId: 'w1' };
@@ -33,6 +34,18 @@ describe('tabs', () => {
     expect(more).toHaveLength(TAB_LIMIT);
     expect(more[0]).toEqual(tab('f1'));
     expect(more.at(-1)).toEqual(tab('new'));
+  });
+
+  it('lets the oldest go that loses nothing: a tab whose changes keep no draft stays', () => {
+    const many = Array.from({ length: TAB_LIMIT }, (_, index) => tab(`f${index}`));
+    const pinned = (each: { fileId: string }) => each.fileId === 'f0' || each.fileId === 'f1';
+    const more = withTab(many, tab('new'), pinned);
+    expect(more).toHaveLength(TAB_LIMIT);
+    expect(more.slice(0, 3)).toEqual([tab('f0'), tab('f1'), tab('f3')]);
+    expect(more.at(-1)).toEqual(tab('new'));
+    // Every one pinned: the new tab still opens, past the limit, and none is lost.
+    const all = withTab(many, tab('new'), () => true);
+    expect(all).toHaveLength(TAB_LIMIT + 1);
   });
 
   it('shows the tab after one closed, else the one before, else none', () => {
@@ -142,6 +155,28 @@ describe('outline, figures and zoom', () => {
       words: 3,
       paragraphs: 2,
     });
+  });
+
+  it('draws each table where it first comes, telling apart two at the same place of two parts', () => {
+    const block = (part: string, table?: number, row = 0, column = 0) =>
+      ({
+        part,
+        cell: table === undefined ? undefined : { table, row, column },
+      }) as unknown as Block;
+    const items = canvasItems([
+      block('s0'),
+      block('s0', 40, 0, 0),
+      block('s0', 40, 0, 1),
+      block('s1', 40, 0, 0),
+      block('s1', 40, 2, 1),
+      block('s1'),
+    ]);
+    expect(items).toEqual([
+      { kind: 'block', index: 0 },
+      { kind: 'table', key: 's0#40', rows: [[[1], [2]]] },
+      { kind: 'table', key: 's1#40', rows: [[[3]], [], [[], [4]]] },
+      { kind: 'block', index: 5 },
+    ]);
   });
 
   it('zooms by steps between 80% and 150%', () => {

@@ -43,11 +43,25 @@ function isTab(value: unknown): value is StudioTab {
   );
 }
 
-/** The tabs with `tab` open: at the end, unless it is open already; the oldest go past the limit. */
-export function withTab(tabs: readonly StudioTab[], tab: StudioTab): StudioTab[] {
+/**
+ * The tabs with `tab` open: at the end, unless it is open already; the oldest
+ * go past the limit. A tab `pinned` (changes that would be lost: no draft is
+ * kept of it) does not go, the next oldest does; past the limit by as many as
+ * are pinned when no other can.
+ */
+export function withTab(
+  tabs: readonly StudioTab[],
+  tab: StudioTab,
+  pinned: (tab: StudioTab) => boolean = () => false,
+): StudioTab[] {
   if (tabs.some((each) => sameTab(each, tab))) return [...tabs];
   const next = [...tabs, { containerId: tab.containerId, fileId: tab.fileId }];
-  return next.slice(Math.max(0, next.length - TAB_LIMIT));
+  while (next.length > TAB_LIMIT) {
+    const oldest = next.findIndex((each, at) => at < next.length - 1 && !pinned(each));
+    if (oldest < 0) break;
+    next.splice(oldest, 1);
+  }
+  return next;
 }
 
 /**

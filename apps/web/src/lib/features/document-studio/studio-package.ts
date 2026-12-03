@@ -160,10 +160,18 @@ interface Splice {
   readonly insert: string;
 }
 
-/** Where the changed text starts and ends in the old: the parts both share at their ends stay. */
+const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number): boolean => code >= 0xdc00 && code <= 0xdfff;
+
+/**
+ * Where the changed text starts and ends in the old: the parts both share at
+ * their ends stay. Neither end falls inside a character written as two code
+ * units (an emoji): half of one would be left in one run and half put in another.
+ */
 function changedRange(old: string, next: string): { from: number; to: number; inserted: string } {
   let from = 0;
   while (from < old.length && from < next.length && old[from] === next[from]) from += 1;
+  if (from > 0 && isHighSurrogate(old.charCodeAt(from - 1))) from -= 1;
   let tail = 0;
   while (
     tail < old.length - from &&
@@ -172,6 +180,7 @@ function changedRange(old: string, next: string): { from: number; to: number; in
   ) {
     tail += 1;
   }
+  if (tail > 0 && isLowSurrogate(old.charCodeAt(old.length - tail))) tail -= 1;
   return { from, to: old.length - tail, inserted: next.slice(from, next.length - tail) };
 }
 
@@ -210,7 +219,9 @@ export function blockSplices(block: Block, wanted: string, format: PackageFormat
     if (text === segment.text) continue;
     splices.push({ start: segment.start, end: segment.end, insert: escapeText(text) });
     if (format === 'docx' && !segment.preserved && /^\s|\s$|\s\s/.test(text)) {
-      splices.push({ start: segment.tagEnd, end: segment.tagEnd, insert: ' xml:space="preserve"' });
+      // One that says otherwise ("default") is written over: an element has an attribute once.
+      const { start, end } = segment.space ?? { start: segment.tagEnd, end: segment.tagEnd };
+      splices.push({ start, end, insert: ' xml:space="preserve"' });
     }
   }
   return splices;

@@ -11,7 +11,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
 
   import type { Block } from './studio-package.ts';
-  import { PAGE_WIDTHS, type PageWidth } from './studio-view.ts';
+  import { canvasItems, PAGE_WIDTHS, type PageWidth } from './studio-view.ts';
 
   import StudioBlockField from './StudioBlockField.svelte';
 
@@ -28,38 +28,7 @@
 
   let { blocks, textOf, readOnly, width, zoom, onText }: Props = $props();
 
-  type Item =
-    | { readonly kind: 'block'; readonly index: number }
-    | { readonly kind: 'table'; readonly key: number; rows: number[][][] };
-
-  /** The paragraphs in order, those of a table's cells gathered in the table where it first comes. */
-  const items = $derived.by((): Item[] => {
-    const out: Item[] = [];
-    const tables: (number[][][] | undefined)[] = [];
-    blocks.forEach((block, index) => {
-      const cell = block.cell;
-      if (!cell) {
-        out.push({ kind: 'block', index });
-        return;
-      }
-      let rows = tables[cell.table];
-      if (!rows) {
-        rows = [];
-        tables[cell.table] = rows;
-        out.push({ kind: 'table', key: cell.table, rows });
-      }
-      const row = (rows[cell.row] ??= []);
-      (row[cell.column] ??= []).push(index);
-    });
-    // A row or cell with no paragraph shown (an object's anchor) is drawn empty, not skipped.
-    for (const item of out) {
-      if (item.kind !== 'table') continue;
-      item.rows = Array.from(item.rows, (row: number[][] | undefined) =>
-        Array.from(row ?? [], (cell: number[] | undefined) => cell ?? []),
-      );
-    }
-    return out;
-  });
+  const items = $derived(canvasItems(blocks));
 
   function labelOf(index: number): string {
     const block = blocks[index];

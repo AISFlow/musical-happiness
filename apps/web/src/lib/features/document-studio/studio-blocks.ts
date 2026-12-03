@@ -25,7 +25,12 @@ export interface Segment {
   /** Where its start tag ends, before `>`; and whether it says to keep its spaces. */
   readonly tagEnd: number;
   readonly preserved: boolean;
+  /** Where an `xml:space` it has that says otherwise is written in its start tag (with its space before). */
+  readonly space?: { readonly start: number; readonly end: number } | undefined;
 }
+
+/** An `xml:space` attribute in a start tag, with the white space before it. */
+const SPACE_ATTRIBUTE = /\sxml:space\s*=\s*(?:"[^"]*"|'[^']*')/;
 
 /** Where text is put into a paragraph that has no run of text yet. */
 export interface Insertion {
@@ -164,12 +169,19 @@ function segmentOf(xml: string, element: XmlElement): Segment | undefined | 'emp
     return undefined;
   }
   const raw = xml.slice(element.openEnd, element.closeStart);
+  const preserved = element.attributes.get('xml:space') === 'preserve';
+  const space = preserved
+    ? undefined
+    : SPACE_ATTRIBUTE.exec(xml.slice(element.start, element.openEnd - 1));
   return {
     start: element.openEnd,
     end: element.closeStart,
     text: decodeText(raw),
     tagEnd: element.openEnd - 1,
-    preserved: element.attributes.get('xml:space') === 'preserve',
+    preserved,
+    space: space
+      ? { start: element.start + space.index, end: element.start + space.index + space[0].length }
+      : undefined,
   };
 }
 

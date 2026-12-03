@@ -12,15 +12,20 @@ const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
 /** A Word document; `title` is its heading, `body` the text of its second run. */
 export function wordDocument(title = 'Studio report', body = 'world'): Uint8Array<ArrayBuffer> {
-  const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="${W}"><w:body>
-<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>${title}</w:t></w:r></w:p>
+  return wordDocumentOf(`<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>${title}</w:t></w:r></w:p>
 <w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Hello </w:t></w:r><w:r><w:t>${body}</w:t></w:r></w:p>
 <w:tbl><w:tr><w:tc><w:p><w:r><w:t>A1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B1</w:t></w:r></w:p></w:tc></w:tr>
 <w:tr><w:tc><w:p><w:r><w:t>A2 &amp; more</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>
 <w:p><w:r><w:t>Before</w:t></w:r><w:r><w:tab/><w:t>after tab</w:t></w:r></w:p>
 <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Second part</w:t></w:r></w:p>
-<w:p></w:p>
+<w:p></w:p>`);
+}
+
+/** A Word document whose body is `paragraphs` (the XML of its paragraphs and tables). */
+export function wordDocumentOf(paragraphs: string): Uint8Array<ArrayBuffer> {
+  const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="${W}"><w:body>
+${paragraphs}
 <w:sectPr/></w:body></w:document>`;
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="${W}"><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style>

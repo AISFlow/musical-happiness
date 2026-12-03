@@ -25,6 +25,8 @@
   import { tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
 
+  import './studio-print.css';
+
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { isMarkdownName } from '$lib/file-viewer/studio.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -95,8 +97,13 @@
       : undefined,
   );
   let tabs = $state<StudioTab[]>(untrack(() => (place ? readTabs(place) : [])));
-  const shown = $derived(withTab(tabs, active));
   const docs = new SvelteMap<string, StudioDocument>();
+  /** A tab whose changes would be lost if it went past the limit: none is kept as a draft. */
+  const pinned = (tab: StudioTab): boolean => {
+    const each = docs.get(keyOf(tab));
+    return !!each && (each.dirty || each.saving.name === 'saving') && !keepsOf(tab.containerId);
+  };
+  const shown = $derived(withTab(tabs, active, pinned));
   /** The names of tabs not opened yet, read from the server. */
   const names = new SvelteMap<string, string>();
   const doc = $derived(docs.get(keyOf(active)));
@@ -114,10 +121,24 @@
   let asked = $state.raw<StudioTab>();
   /** Going back, asked about where changes not saved have no draft kept (a diary, the own space). */
   let leaving = $state(false);
+  /** Leaving was confirmed: Back asks no more. */
+  let departing = $state(false);
+  /** Changes not saved that are lost if the studio goes: no draft is kept of them. */
+  const unkept = $derived(
+    [...docs.values()].some((each) => each.dirty && !keepsOf(each.file.containerId)),
+  );
 
   // The studio is over the whole window: the shell round the pane takes no focus meanwhile.
   coverPane(() => true);
   coverShell(() => true);
+  // Back (the browser's, a phone's) asks first where changes would be lost, as the header's
+  // Back does; such a step goes nowhere else. Asked again on the next, if kept here.
+  closeOnBack(
+    () => unkept && !leaving && !departing,
+    () => {
+      leaving = true;
+    },
+  );
   // Narrow, the panel is over the document: Back takes it away.
   closeOnBack(
     () => compact && inspectorOpen,
@@ -159,6 +180,19 @@
     }
   });
 
+  // A tab let go past the limit lets its document go too, keeping what waits as a draft.
+  $effect(() => {
+    const open = shown.map(keyOf);
+    untrack(() => {
+      for (const [key, each] of docs) {
+        if (open.includes(key)) continue;
+        each.close();
+        docs.delete(key);
+      }
+      for (const key of names.keys()) if (!open.includes(key)) names.delete(key);
+    });
+  });
+
   // Every document keeps what waits to be kept as the studio goes.
   $effect(() => () => {
     for (const each of docs.values()) each.close();
@@ -190,8 +224,7 @@
 
   /** Back to the file's container; asked first where changes not saved would be lost. */
   function leave(): void {
-    const lost = [...docs.values()].some((each) => each.dirty && !keepsOf(each.file.containerId));
-    if (lost) leaving = true;
+    if (unkept) leaving = true;
     else onBack();
   }
 
@@ -394,7 +427,7 @@
   readFiles={() => workspace.backend.fileVersions?.listFiles(containerId) ?? Promise.resolve([])}
   onPick={(file: ListedFile) => {
     const tab = { containerId, fileId: file.fileId };
-    tabs = withTab(shown, tab);
+    tabs = withTab(shown, tab, pinned);
     pick(tab);
   }}
 />
@@ -427,48 +460,7 @@
   destructive
   onConfirm={() => {
     leaving = false;
+    departing = true;
     onBack();
   }}
 />
-
-<style>
-  /*
-   * Printed, only the document: every element round the studio is let open
-   * (no fixed height, no scroll of its own), and all beside it hidden.
-   */
-  @media print {
-    :global(*:has(.document-studio)) {
-      display: block !important;
-      position: static !important;
-      overflow: visible !important;
-      height: auto !important;
-      min-height: 0 !important;
-      max-height: none !important;
-      width: auto !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      border: 0 !important;
-    }
-    :global(*:has(.document-studio) > *:not(.document-studio, :has(.document-studio))) {
-      display: none !important;
-    }
-    .document-studio {
-      position: static;
-      display: block;
-      padding: 0;
-    }
-    .document-studio :global(.studio-chrome) {
-      display: none !important;
-    }
-    .document-studio :global(.studio-scroll) {
-      overflow: visible;
-      padding: 0;
-      background: none;
-    }
-    .document-studio :global(.studio-paper) {
-      width: auto !important;
-      box-shadow: none !important;
-      padding: 0;
-    }
-  }
-</style>

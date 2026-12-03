@@ -5,6 +5,10 @@
   as a body is (BodyView.svelte), so that nothing of it is taken as markup to
   run; other text reads as itself. Split on a narrow screen, the two are one
   over the other.
+
+  Printed, the text is there once and whole: how it reads, never the field
+  (which shows only what fits in it); in "편집", where how it reads is not
+  drawn, the text as it is written.
 -->
 <script lang="ts">
   import BodyView from '$lib/editor/BodyView.svelte';
@@ -48,19 +52,20 @@
         onText(event.currentTarget.value);
       }}></textarea>
   {/if}
-  {#if mode !== 'edit'}
-    <section
-      class="studio-paper pane overflow-auto rounded-md bg-background p-4 shadow-sm ring-1 ring-border"
-      aria-label={m.documentStudio_preview()}
-      data-testid="studio-text-preview"
-    >
-      {#if preview}
-        <BodyView doc={preview} zoomImages={false} />
-      {:else}
-        <pre class="m-0 font-sans text-sm leading-relaxed whitespace-pre-wrap">{text}</pre>
-      {/if}
-    </section>
-  {/if}
+  <section
+    class={[
+      'studio-paper pane reads overflow-auto rounded-md bg-background p-4 shadow-sm ring-1 ring-border',
+      mode === 'edit' && 'print-only',
+    ]}
+    aria-label={m.documentStudio_preview()}
+    data-testid="studio-text-preview"
+  >
+    {#if preview}
+      <BodyView doc={preview} zoomImages={false} />
+    {:else}
+      <pre class="m-0 font-sans text-sm leading-relaxed whitespace-pre-wrap">{text}</pre>
+    {/if}
+  </section>
 </div>
 
 <style>
@@ -76,5 +81,22 @@
   }
   .pane {
     min-height: 12rem;
+  }
+  .print-only {
+    display: none;
+  }
+  @media print {
+    .studio-text {
+      display: block;
+      height: auto;
+    }
+    textarea {
+      display: none;
+    }
+    .reads {
+      display: block;
+      overflow: visible;
+      min-height: 0;
+    }
   }
 </style>
