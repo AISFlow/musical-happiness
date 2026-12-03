@@ -317,7 +317,7 @@ describe('the sidebar over a workspace', () => {
     // Said once the backend's search has found nothing either.
     await vi.waitFor(() => {
       expect(screen.getByRole('status')).toHaveTextContent(
-        'No board or wiki has that in its title.',
+        'No board, wiki, course, or trip has that in its title.',
       );
     });
 

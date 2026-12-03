@@ -96,6 +96,10 @@ describe('a trip in the trash', () => {
     for (const item of items) {
       expect(item.querySelector('[data-testid="trash-kind"]')).toHaveTextContent('trip');
     }
+    // What the trash holds is said with trips among the rest.
+    expect(
+      screen.getByText(/^Boards, wikis, diaries, courses, and trips you administered\./),
+    ).toBeInTheDocument();
   });
 });
 
@@ -111,12 +115,26 @@ describe('the search of the sidebar', () => {
     await fireEvent.input(screen.getByTestId('sidebar-search'), { target: { value: 'harbor' } });
     await settle();
     const more = screen.getByTestId('search-more');
+    expect(
+      screen.getByRole('list', { name: 'More boards, wikis, courses, and trips' }),
+    ).toBeInTheDocument();
     const names = [...more.querySelectorAll('a')].map((link) => link.getAttribute('aria-label'));
     expect(names.sort()).toEqual([
       'Harbor course, course',
       'Harbor trip, trip',
       'Harbor wiki, wiki',
     ]);
+  });
+
+  it('names what it keeps hidden as every kind it may hold', async () => {
+    const { workspace, backend, world } = setup(await loadTemplates());
+    const hidden = await createTrip(backend, world.workspace.id, { title: 'Quiet trip' });
+    await workspace.load();
+    await workspace.hideContainer(hidden.id);
+    show(workspace, true);
+    expect(
+      screen.getByRole('button', { name: 'Hidden boards, wikis, courses, and trips (1)' }),
+    ).toBeInTheDocument();
   });
 });
 
