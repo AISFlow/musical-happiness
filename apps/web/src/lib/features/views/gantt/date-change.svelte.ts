@@ -119,6 +119,11 @@ export function planAutoShiftWrites(
   return { writes, cycleDetected };
 }
 
+/** The key of one date property of one card: `\0` is in no identifier. */
+function dateKey(cardId: string, propertyId: string): string {
+  return `${cardId}\0${propertyId}`;
+}
+
 interface WrittenCardSnapshot {
   cardId: string;
   prior: PropertyValue | undefined;
@@ -177,6 +182,7 @@ export class GanttDateChange {
   /** The card last named to the picker: the picker forgets it as it closes. Not reactive. */
   #changed: string | undefined;
   #changeGen = 0;
+  /** The newest gesture to write each card's date, by `dateKey`: one card's two date properties apart. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal concurrency guard, never rendered
   readonly #cardGen = new Map<string, number>();
 
@@ -217,7 +223,7 @@ export class GanttDateChange {
               return;
             }
             const gen = ++this.#changeGen;
-            this.#cardGen.set(cardId, gen);
+            this.#cardGen.set(dateKey(cardId, propertyId), gen);
             await target.setCardProperty(cardId, propertyId, value, groupId);
           };
         }
@@ -264,7 +270,7 @@ export class GanttDateChange {
   ): Promise<void> {
     if (!board.canEdit || !datesWritable(template)) return;
     const gen = ++this.#changeGen;
-    this.#cardGen.set(rootCard.id, gen);
+    this.#cardGen.set(dateKey(rootCard.id, template.id), gen);
     this.status = '';
     const dependency = this.#source.dependency();
     if (!this.autoShift || !dependency) {
@@ -280,7 +286,7 @@ export class GanttDateChange {
       nextRootValue,
       timeZone,
     );
-    for (const { cardId } of writes) this.#cardGen.set(cardId, gen);
+    for (const { cardId } of writes) this.#cardGen.set(dateKey(cardId, template.id), gen);
     if (writes.length === 0) {
       await board.setCardProperty(rootCard.id, template.id, nextRootValue);
       if (gen !== this.#changeGen || !keptCardDate(board, rootCard.id, template.id, nextRootValue))
@@ -322,7 +328,7 @@ export class GanttDateChange {
     snap: WrittenCardSnapshot,
     gen: number,
   ): boolean {
-    if (this.#cardGen.get(snap.cardId) !== gen) return false;
+    if (this.#cardGen.get(dateKey(snap.cardId, propertyId)) !== gen) return false;
     // By the date alone: a remote edit to another field leaves the cascade's date to take back.
     return keptCardDate(board, snap.cardId, propertyId, snap.expected);
   }
@@ -338,7 +344,7 @@ export class GanttDateChange {
     const droppable: Step[] = [];
     const revert: WrittenCardSnapshot[] = [];
     for (const snap of committed) {
-      if (this.#cardGen.get(snap.cardId) !== gen) {
+      if (this.#cardGen.get(dateKey(snap.cardId, propertyId)) !== gen) {
         // Superseded by an overlapping local Gantt edit: keep `snap.step` so multi-step undo stays intact.
         continue;
       }
@@ -390,7 +396,7 @@ export class GanttDateChange {
         return { keptWrites: 0, rolledBack: false };
       }
       if (
-        this.#cardGen.get(rootCard.id) !== gen ||
+        this.#cardGen.get(dateKey(rootCard.id, propertyId)) !== gen ||
         !keptCardDate(board, rootCard.id, propertyId, nextRootValue)
       ) {
         return { keptWrites: 0, rolledBack: false };
@@ -398,18 +404,19 @@ export class GanttDateChange {
       // A successor a later local edit took over while the root was in flight keeps that edit.
       const outcomes = await Promise.all(
         writes.map(({ cardId, value }) =>
-          this.#cardGen.get(cardId) === gen
+          this.#cardGen.get(dateKey(cardId, propertyId)) === gen
             ? writeCascadeCard(board, groupId, cardId, propertyId, value)
             : Promise.resolve<CascadeWriteOutcome>({ kind: 'noop' }),
         ),
       );
       // A remote edit moved the root or a non-superseded successor meanwhile: the cascade no longer holds.
       const externallyOverwritten =
-        (this.#cardGen.get(rootCard.id) === gen &&
+        (this.#cardGen.get(dateKey(rootCard.id, propertyId)) === gen &&
           !keptCardDate(board, rootCard.id, propertyId, nextRootValue)) ||
         writes.some(
           ({ cardId, value }) =>
-            this.#cardGen.get(cardId) === gen && !keptCardDate(board, cardId, propertyId, value),
+            this.#cardGen.get(dateKey(cardId, propertyId)) === gen &&
+            !keptCardDate(board, cardId, propertyId, value),
         );
       if (!externallyOverwritten && outcomes.every((outcome) => outcome.kind !== 'failed')) {
         const keptWrites = writes.filter(({ cardId, value }) =>
