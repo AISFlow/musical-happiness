@@ -43,31 +43,48 @@ const ROLE_NAMES: Record<RnrRole, readonly string[]> = {
   owner: ['담당자', 'owner', 'assignee'],
 };
 
-/** Who asked: the editor, the associate editor, three reviewers. */
-export type RnrSource = 'editor' | 'associate' | 'reviewer1' | 'reviewer2' | 'reviewer3';
-export const RNR_SOURCES: readonly RnrSource[] = [
-  'editor',
-  'associate',
-  'reviewer1',
-  'reviewer2',
-  'reviewer3',
-];
+/** The most reviewers told apart: Reviewer 1 to Reviewer 9. */
+export const RNR_REVIEWERS = 9;
+type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export type RnrReviewer = `reviewer${Digit}`;
+/** Who asked: the editor, the associate editor, a reviewer. */
+export type RnrSource = 'editor' | 'associate' | RnrReviewer;
+
+const REVIEWERS = Array.from(
+  { length: RNR_REVIEWERS },
+  (_, at) => `reviewer${String(at + 1)}` as RnrReviewer,
+);
+export const RNR_SOURCES: readonly RnrSource[] = ['editor', 'associate', ...REVIEWERS];
+/** The sources a board from the template offers; a reviewer after the third is added when a letter names one. */
+export const TEMPLATE_SOURCES: readonly RnrSource[] = RNR_SOURCES.slice(0, 5);
+
+/** The source of the reviewer numbered `index`, if one is told apart. */
+export function reviewerSource(index: number): RnrSource | undefined {
+  return Number.isInteger(index) && index >= 1 && index <= RNR_REVIEWERS
+    ? REVIEWERS[index - 1]
+    : undefined;
+}
+
+/** A reviewer's number: 2 of `reviewer2`; undefined for an editor. */
+export const reviewerNumber = (source: RnrSource): number | undefined =>
+  source.startsWith('reviewer') ? Number(source.slice('reviewer'.length)) : undefined;
+
+const bySource = (editor: string, associate: string, reviewer: (n: number) => string) =>
+  Object.fromEntries(
+    RNR_SOURCES.map((source) => [
+      source,
+      source === 'editor'
+        ? editor
+        : source === 'associate'
+          ? associate
+          : reviewer(reviewerNumber(source) ?? 0),
+    ]),
+  ) as Record<RnrSource, string>;
+
 /** The options of the source select, the same in both languages. */
-export const SOURCE_LABELS: Record<RnrSource, string> = {
-  editor: 'Editor',
-  associate: 'Associate Editor',
-  reviewer1: 'Reviewer 1',
-  reviewer2: 'Reviewer 2',
-  reviewer3: 'Reviewer 3',
-};
+export const SOURCE_LABELS = bySource('Editor', 'Associate Editor', (n) => `Reviewer ${String(n)}`);
 /** The start of the codes of a source's items: `E.1`, `AE.1`, `R1.1`. */
-export const SOURCE_PREFIX: Record<RnrSource, string> = {
-  editor: 'E',
-  associate: 'AE',
-  reviewer1: 'R1',
-  reviewer2: 'R2',
-  reviewer3: 'R3',
-};
+export const SOURCE_PREFIX = bySource('E', 'AE', (n) => `R${String(n)}`);
 
 export type RnrSeverity = 'major' | 'minor' | 'editorial';
 export const RNR_SEVERITIES: readonly RnrSeverity[] = ['major', 'minor', 'editorial'];
@@ -112,7 +129,7 @@ export const RNR_MARK = ' (R&R)';
  */
 function isStageSelect(property: PropertyTemplate): boolean {
   return (
-    roleName(property.name) === 'status' &&
+    ['status', '상태'].includes(roleName(property.name)) &&
     property.options.some((option) => {
       const stage = stageOfLabel(option.label);
       return stage === 'analysis' || stage === 'revised';
@@ -152,17 +169,27 @@ export function isRnrBoard(properties: readonly PropertyTemplate[]): boolean {
   );
 }
 
-/** The source an option's label names: "Reviewer 2", "심사위원 2", "심사자 B". */
+/** A reviewer's mark in a label as a number: "2", "b" and "나" are the second. */
+function markNumber(mark: string): number {
+  const lettered = ['abcdefghi', '가나다라마바사아자']
+    .map((letters) => letters.indexOf(mark) + 1)
+    .find((at) => at > 0);
+  return lettered ?? Number(mark);
+}
+
+/** The source an option's label names: "Reviewer 2", "심사위원 2", "심사자 B", "제2심사위원". */
 export function sourceOfLabel(label: string): RnrSource | undefined {
   const text = lower(label);
-  if (/^(?:associate|handling)\s+editor$|^ae$|담당\s*편집위원/.test(text)) return 'associate';
+  if (/^(?:associate|handling|academic)\s+editor$|^ae$|담당\s*편집\s*위원/.test(text)) {
+    return 'associate';
+  }
   if (/^(?:the\s+)?editor(?:-in-chief)?$|편집위원장|편집장|^편집위원회?$/.test(text))
     return 'editor';
-  const reviewer = /^(?:reviewer|referee|심사위원|심사자)\s*#?\s*([1-3a-c가-다])$/.exec(text);
+  const reviewer =
+    /^(?:reviewer|referee|심사\s*위원|심사자)\s*#?\s*([1-9a-i가나다라마바사아자])$/.exec(text) ??
+    /^제\s*([1-9])\s*심사\s*(?:위원|자)$/.exec(text);
   const mark = reviewer?.[1];
-  if (mark === undefined) return undefined;
-  const index = '1a가'.includes(mark) ? 1 : '2b나'.includes(mark) ? 2 : 3;
-  return `reviewer${index}` as RnrSource;
+  return mark === undefined ? undefined : reviewerSource(markNumber(mark));
 }
 
 /** The severity an option's label names. */

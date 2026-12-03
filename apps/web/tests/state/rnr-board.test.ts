@@ -165,6 +165,21 @@ describe('a letter added to another board', () => {
     refused.mockRestore();
   });
 
+  it('gives the board an option for a fourth reviewer the letter names', async () => {
+    const { board } = await openFirstBoard();
+    const fourth = numbered([{ ...itemOf('a'), key: 'd', source: 'reviewer4' }]);
+    expect(await materialize(board, fourth)).toEqual({ ok: true, count: 1 });
+    const source = rnrProperties(board.board?.cardProperties ?? []).source;
+    const option = source?.options.find((one) => one.label === 'Reviewer 4');
+    expect(option).toBeDefined();
+    const made = board.cards.find(
+      (card) => card.fields.properties[source?.id ?? ''] === option?.id,
+    );
+    expect(
+      made?.fields.properties[rnrProperties(board.board?.cardProperties ?? []).code?.id ?? ''],
+    ).toBe('R4.1');
+  });
+
   it('writes its body under the headings of the reader’s language', () => {
     const properties = withRnrProperties([]);
     const draft = cardDraftOf(itemOf('a'), properties, HEADINGS_EN);

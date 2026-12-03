@@ -190,3 +190,63 @@ describe('lines', () => {
     expect(readLine('Associate Editor')).toMatchObject({ kind: 'source', source: 'associate' });
   });
 });
+
+describe('what a referee may write (R1 review)', () => {
+  const read = (text: string) =>
+    readDecisionLetter(text).items.map((item) => [item.code, item.severity, item.comment]);
+
+  it('closes a Korean letter at its sign-off', () => {
+    expect(read('심사위원 1\n1. 표본 기간을 늘려 주십시오.\n\n감사합니다.\n\n홍길동 드림')).toEqual(
+      [['R1.1', 'major', '표본 기간을 늘려 주십시오.']],
+    );
+    expect(read('심사위원 2\n표본이 작습니다.\n\n감사합니다.\n\n이상입니다.')).toEqual([
+      ['R2.1', 'major', '표본이 작습니다.'],
+    ]);
+  });
+
+  it('reads what follows the colon of a heading as a line of its own', () => {
+    expect(read('Reviewer 1\nMajor comments: 1. First issue.\n2. Second issue.')).toEqual([
+      ['R1.1', 'major', 'First issue.'],
+      ['R1.2', 'major', 'Second issue.'],
+    ]);
+    expect(read('Reviewer 1: Minor comments\n1. Clarify Table 1.')).toEqual([
+      ['R1.1', 'minor', 'Clarify Table 1.'],
+    ]);
+    expect(read('Reviewer 2: 1. A point.\n2. Another.')).toEqual([
+      ['R2.1', 'major', 'A point.'],
+      ['R2.2', 'major', 'Another.'],
+    ]);
+  });
+
+  it('tells a fourth and a fifth reviewer apart from the third', () => {
+    const letter =
+      'Reviewer 3\n1. R3 point.\n\nReviewer 4\n1. R4 first.\n2. R4 second.\n\n심사위원 5\n1. 다섯째.';
+    expect(read(letter).map(([code, , comment]) => [code, comment])).toEqual([
+      ['R3.1', 'R3 point.'],
+      ['R4.1', 'R4 first.'],
+      ['R4.2', 'R4 second.'],
+      ['R5.1', '다섯째.'],
+    ]);
+    expect(readLine('Referee D').kind).toBe('source');
+    expect(readLine('심사위원 라')).toEqual({ kind: 'source', source: 'reviewer4', rest: '' });
+  });
+
+  it('reads a letter of 150,000 numbered lines to its first 500 items', () => {
+    const many = `Reviewer 1\n${Array.from({ length: 150_000 }, () => '1. x').join('\n')}`;
+    const letter = readDecisionLetter(many);
+    expect(letter.items).toHaveLength(MAX_ITEMS);
+    expect(letter.cut).toBe(true);
+  });
+
+  it('reads a long line of brackets or spaces at once', () => {
+    for (const line of [
+      `(${' '.repeat(3000)}x`,
+      `[${' a'.repeat(3000)}`,
+      `comment${' '.repeat(30_000)}x`,
+    ]) {
+      const started = performance.now();
+      readLine(line);
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
+  });
+});

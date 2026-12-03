@@ -52,7 +52,8 @@ export function numbered(items: readonly RnrItem[], taken: readonly string[] = [
   const next = new Map<RnrSource, number>();
   for (const source of RNR_SOURCES) {
     const prefix = SOURCE_PREFIX[source];
-    const highest = Math.max(0, ...taken.map((code) => codeNumber(code, prefix) ?? 0));
+    // Folded, not spread: a board of many cards is no argument list.
+    const highest = taken.reduce((most, code) => Math.max(most, codeNumber(code, prefix) ?? 0), 0);
     next.set(source, highest);
   }
   return ordered.map((item) => {

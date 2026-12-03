@@ -21,10 +21,15 @@ export interface Package {
   readonly entries: readonly ZipEntry[];
 }
 
-/** The package the bytes are, or undefined for one this does not read. */
+/**
+ * The package the bytes are, or undefined for one this does not read. Two
+ * parts of one name are refused: the directory's sizes count each once,
+ * while a reader by name would unpack the first of them for each.
+ */
 export function openPackage(bytes: Uint8Array): Package | undefined {
   const entries = zipEntries(bytes);
   if (!entries || unpacksTooLarge(entries)) return undefined;
+  if (new Set(entries.map((entry) => entry.name)).size !== entries.length) return undefined;
   const readable = entries.every(
     (entry) => (entry.flags & 1) === 0 && (entry.method === STORED || entry.method === DEFLATED),
   );

@@ -33,6 +33,7 @@ import {
   isRnrBoard,
   optionFor,
   rnrProperties,
+  rnrProperty,
   sourceOfLabel,
   stageOfLabel,
   severityOfLabel,
@@ -256,5 +257,26 @@ describe('coverage', () => {
     expect(filtered(entries, 'open').map((entry) => entry.code)).toEqual(['R1.2', 'X.1']);
     expect(filtered(entries, 'empty').map((entry) => entry.code)).toEqual(['AE.1', 'R1.10']);
     expect(entriesOf(cards, PROPERTIES, NO_BODIES).every((entry) => !entry.read)).toBe(true);
+  });
+});
+
+describe('labels a board may already use (R1 review)', () => {
+  it('reads the academic editor, a fourth reviewer and 제N심사위원 as sources', () => {
+    expect(sourceOfLabel('Academic Editor')).toBe('associate');
+    expect(sourceOfLabel('Reviewer 4')).toBe('reviewer4');
+    expect(sourceOfLabel('제2심사위원')).toBe('reviewer2');
+    expect(sourceOfLabel('심사위원 라')).toBe('reviewer4');
+    expect(sourceOfLabel('Reviewer 10')).toBeUndefined();
+  });
+
+  it('takes a select named 상태 for the stage where its options name one', () => {
+    const select = (name: string, labels: string[]): PropertyTemplate => ({
+      id: name,
+      name,
+      type: 'select',
+      options: labels.map((label) => ({ id: label, label, color: 'default' })),
+    });
+    expect(rnrProperty([select('상태', ['미착수', '원고 반영'])], 'status')?.id).toBe('상태');
+    expect(rnrProperty([select('상태', ['할 일', '완료'])], 'status')).toBeUndefined();
   });
 });

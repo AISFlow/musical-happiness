@@ -39,21 +39,25 @@ interface Block {
   lines: Line[];
 }
 
-/** The letter's lines in blocks: one per referee's heading and per section's heading under it. */
+/**
+ * The letter's lines in blocks: one per referee's heading and per section's
+ * heading under it. What follows a heading's colon is read as a line of its
+ * own, once ("Reviewer 1: Minor comments", "Major comments: 1. ..."); what
+ * follows a colon in that is text.
+ */
 function blocksOf(lines: readonly Line[]): Block[] {
   const blocks: Block[] = [{ source: undefined, severity: undefined, lines: [] }];
-  const add = (source: RnrSource | undefined, severity: RnrSeverity | undefined, rest: string) => {
-    const block: Block = { source, severity, lines: [] };
-    if (rest) block.lines.push({ kind: 'text', text: rest });
-    blocks.push(block);
-  };
-  for (const line of lines) {
+  const place = (line: Line, inside: boolean): void => {
     const current = blocks.at(-1);
-    if (!current) continue;
-    if (line.kind === 'source') add(line.source, undefined, line.rest);
-    else if (line.kind === 'section') add(current.source, line.severity, line.rest);
-    else if (line.kind !== 'label') current.lines.push(line);
-  }
+    if (!current) return;
+    if (line.kind === 'source' || line.kind === 'section') {
+      const source = line.kind === 'source' ? line.source : current.source;
+      const severity = line.kind === 'section' ? line.severity : undefined;
+      blocks.push({ source, severity, lines: [] });
+      if (line.rest) place(inside ? { kind: 'text', text: line.rest } : readLine(line.rest), true);
+    } else if (line.kind !== 'label') current.lines.push(line);
+  };
+  for (const line of lines) place(line, false);
   return blocks.filter((block) => block.lines.some((line) => line.kind !== 'blank'));
 }
 
@@ -112,8 +116,9 @@ function markedComments(block: Block, start: 'numbered' | 'bullet'): [string[], 
   ];
 }
 
+/** A sign-off: `\b` ends only the Latin words (it sees no word in Hangul), the Korean ones a mark or the end. */
 const SIGN_OFF =
-  /^(?:sincerely|best(?:\s+(?:regards|wishes))?|kind(?:est)?\s+regards|regards|yours(?:\s+(?:sincerely|truly))?|thank\s+you|감사합니다|이상입니다)\b/iu;
+  /^(?:(?:sincerely|best(?:\s+(?:regards|wishes))?|kind(?:est)?\s+regards|regards|yours(?:\s+(?:sincerely|truly))?|thank\s+you)\b|(?:감사합니다|이상입니다)(?=$|[\s.,!]))/iu;
 const isSignOff = (paragraph: string): boolean =>
   paragraph.length <= 80 && SIGN_OFF.test(paragraph);
 
@@ -193,14 +198,15 @@ export function readDecisionLetter(text: string): ReadLetter {
   const sources = [...new Set(blocks.map((block) => block.source))];
   const items: RnrItem[] = [];
   let passedOver = 0;
+  let cut = long;
   for (const source of sources) {
     const [found, skipped] = commentsOf(blocks.filter((block) => block.source === source));
-    items.push(...found);
     passedOver += skipped;
+    // Taken one at a time to the limit: a letter of many thousand points is no argument list.
+    for (const item of found) {
+      if (items.length < MAX_ITEMS) items.push(item);
+      else cut = true;
+    }
   }
-  return {
-    items: numbered(items.slice(0, MAX_ITEMS)),
-    passedOver,
-    cut: long || items.length > MAX_ITEMS,
-  };
+  return { items: numbered(items), passedOver, cut };
 }

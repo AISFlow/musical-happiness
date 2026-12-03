@@ -7,7 +7,7 @@
  * the line itself is read: what it is among the others is
  * decision-letter.ts's business.
  */
-import type { RnrSeverity, RnrSource } from '$lib/logic/rnr-schema.ts';
+import { reviewerSource, type RnrSeverity, type RnrSource } from '$lib/logic/rnr-schema.ts';
 
 export type Line =
   | { kind: 'blank' }
@@ -24,9 +24,14 @@ function undecorated(line: string): string {
     .replace(/^#{1,6}\s+/, '')
     .replace(/^[■□▶▷◆◇●○◎※►▪]\s*/u, '')
     .replace(/^(\*\*|__|\*|_)(.+)\1(?=\s*[:：]?\s*$|\s*[:：])/u, '$2')
-    .replace(/^[[<【〈《(]\s*(.+?)\s*[\]>】〉》)]\s*(?=[:：]|$)/u, '$1')
+    .replace(/^[[<【〈《(]([^\]>】〉》)]+)[\]>】〉》)]\s*(?=[:：]|$)/u, (_, inside: string) =>
+      inside.trim(),
+    )
     .trim();
 }
+
+/** The longest line read as a heading: one longer is text, and no pattern of a heading is tried on it. */
+const HEADING_LINE = 200;
 
 /** A line's head and what follows its colon, where the colon comes early. */
 function splitColon(line: string): [string, string] {
@@ -51,12 +56,13 @@ function bare(head: string): string {
     .trim();
 }
 
-const ORDINAL: Record<string, number> = { a: 1, b: 2, c: 3, 가: 1, 나: 2, 다: 3 };
+/** A reviewer's letter as a number: Reviewer B is the second, 심사위원 라 the fourth. */
+const LETTERS = ['abcdefghi', '가나다라마바사아자'];
 
 function reviewer(mark: string | undefined): RnrSource | undefined {
   if (mark === undefined) return undefined;
-  const index = ORDINAL[mark] ?? Number(mark);
-  return index >= 1 && index <= 3 ? (`reviewer${index}` as RnrSource) : undefined;
+  const lettered = LETTERS.map((letters) => letters.indexOf(mark) + 1).find((at) => at > 0);
+  return reviewerSource(lettered ?? Number(mark));
 }
 
 /** The referee a bare head names. */
@@ -69,14 +75,14 @@ function sourceNamed(head: string, rest: string): RnrSource | undefined {
   ) {
     return 'editor';
   }
-  const english = /^(?:reviewer|referee)\s*(?:#|no\.)?\s*(\d{1,2}|[a-c])$/.exec(head);
+  const english = /^(?:reviewer|referee)\s*(?:#|no\.)?\s*(\d{1,2}|[a-i])$/.exec(head);
   if (english) return reviewer(english[1]);
-  const korean = /^(?:심사\s*위원|심사자)\s*#?\s*(\d{1,2}|[a-c가-다])$/u.exec(head);
+  const korean = /^(?:심사\s*위원|심사자)\s*#?\s*(\d{1,2}|[a-i가나다라마바사아자])$/u.exec(head);
   if (korean) return reviewer(korean[1]);
   const nth = /^제\s*(\d)\s*심사\s*(?:위원|자)$/u.exec(head);
   if (nth) return reviewer(nth[1]);
   // ScholarOne writes "Reviewer: 1".
-  const lone = /^(?:reviewer|referee)$/.test(head) ? /^#?\s*(\d{1,2}|[a-c])$/i.exec(rest) : null;
+  const lone = /^(?:reviewer|referee)$/.test(head) ? /^#?\s*(\d{1,2}|[a-i])$/i.exec(rest) : null;
   return lone ? reviewer(lone[1]?.toLowerCase()) : undefined;
 }
 
@@ -103,7 +109,7 @@ const LABEL =
   /^(?:(?:comments?|remarks?)\s+(?:to|for)\s+(?:the\s+)?(?:authors?|editors?)|(?:recommendation|decision|manuscript\s+(?:id|number|no\.?|title)|date|subject|re|to|from|cc)\s*[:：].*|(?:심사\s*)?(?:판정|결과)\s*[:：].*|-{3,}|={3,}|_{3,}|\*{3,})$/iu;
 
 const NUMBERED =
-  /^(?:\(?\d{1,3}[.)\]](?=\s|$)|\[\d{1,3}\]|\d{1,3}(?:\.\d{1,3})+(?=\s)|#\s?\d{1,3}[.:)]?(?=\s)|(?:comment|point|issue|concern|question|remark|query)\s*#?\s*\d{1,3}\s*[:.)\-–—]|(?:q|c)\s?\d{1,3}\s*[:.)]|(?:r\d|e|ae)\.\d{1,3}\s*[:.)]?(?=\s)|(?:의견|코멘트|지적\s*사항|질문|요청)\s*\d{1,3}\s*[:.)\-–—]?|[①-⑳]|[가-하][.)](?=\s))\s*/iu;
+  /^(?:\(?\d{1,3}[.)\]](?=\s|$)|\[\d{1,3}\]|\d{1,3}(?:\.\d{1,3})+(?=\s)|#\s?\d{1,3}[.:)]?(?=\s)|(?:comment|point|issue|concern|question|remark|query)\s*(?:#\s*)?\d{1,3}\s*[:.)\-–—]|(?:q|c)\s?\d{1,3}\s*[:.)]|(?:r\d|e|ae)\.\d{1,3}\s*[:.)]?(?=\s)|(?:의견|코멘트|지적\s*사항|질문|요청)\s*\d{1,3}\s*[:.)\-–—]?|[①-⑳]|[가-하][.)](?=\s))\s*/iu;
 const BULLET = /^[-*•·▪◦○●■□–]\s+/u;
 
 /** A line's emphasis taken off its marker: `**1.** text` reads as `1. text`. */
@@ -114,8 +120,8 @@ const unemphasized = (line: string): string =>
 export function readLine(raw: string): Line {
   const line = raw.trim();
   if (line === '') return { kind: 'blank' };
-  const plain = undecorated(line);
-  if (plain.length <= 160) {
+  const plain = line.length <= HEADING_LINE ? undecorated(line) : '';
+  if (plain !== '' && plain.length <= 160) {
     const [head, rest] = splitColon(plain);
     const source = sourceNamed(bare(head), rest);
     if (source) return { kind: 'source', source, rest: /^#?\s*\w$/.test(rest) ? '' : rest };

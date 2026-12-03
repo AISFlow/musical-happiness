@@ -15,7 +15,10 @@ import {
   plainText,
   readLetterFile,
 } from '../../../src/lib/features/academic-rnr/parse/letter-file.ts';
-import { packageText } from '../../../src/lib/features/academic-rnr/parse/package-text.ts';
+import {
+  packageText,
+  paragraphsOf,
+} from '../../../src/lib/features/academic-rnr/parse/package-text.ts';
 import { zip, type ZipMember } from '../../support/viewer-files.ts';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -194,5 +197,50 @@ describe('a file chosen', () => {
   it('gives a text file’s letter', async () => {
     const read = await readLetterFile(new File(['Reviewer 2\n1. Clarify.'], 'letter.txt'));
     expect(read).toEqual({ ok: true, text: 'Reviewer 2\n1. Clarify.' });
+  });
+});
+
+describe('a package made to be read slowly, or many times (R1 review)', () => {
+  it('is refused where two parts have one name', async () => {
+    const section = `${XML}<hs:sec xmlns:hs="h" xmlns:hp="${HP}">${hp('심사위원 1')}${hp('1. 하나.')}</hs:sec>`;
+    const twice = zip([
+      { name: 'mimetype', data: Buffer.from('application/hwp+zip'), stored: true },
+      { name: 'Contents/section0.xml', data: Buffer.from(section) },
+      { name: 'Contents/section0.xml', data: Buffer.from(section) },
+    ]);
+    expect(await packageText(twice, 'hwpx')).toBeUndefined();
+  });
+
+  it('reads tags left open in time proportional to the part', async () => {
+    const reading = {
+      paragraph: 'p',
+      text: 't',
+      tab: ['tab'],
+      lineBreak: ['br'],
+      mark: () => undefined,
+    };
+    for (const open of ['<a', '<!--', '<?', '<![CDATA[', '<a b="']) {
+      const started = performance.now();
+      paragraphsOf(`<w:body><w:p><w:t>ok</w:t></w:p>${open.repeat(60_000)}`, reading);
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
+    const started = performance.now();
+    await packageText(hwpx(['<hp:p '.repeat(60_000)]), 'hwpx');
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
+  it('reads on past a stray end of text, and numbers a paragraph at its own level', async () => {
+    const stray = await packageText(
+      docx('<w:p><w:r></w:t><w:t>Lost comment</w:t></w:r></w:p>'),
+      'docx',
+    );
+    expect(stray).toBe('Lost comment');
+    const levels = await packageText(
+      docx(
+        `<w:p><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr><w:r><w:t>Sub</w:t></w:r></w:p>${wp('Top', '<w:numPr><w:numId w:val="3"/></w:numPr>')}`,
+      ),
+      'docx',
+    );
+    expect(levels?.split('\n\n')).toEqual(['Sub', '1. Top']);
   });
 });

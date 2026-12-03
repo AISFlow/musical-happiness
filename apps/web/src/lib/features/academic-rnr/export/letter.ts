@@ -7,7 +7,27 @@
  * which may differ from the screen's: a Korean journal is answered in
  * Korean, an international one in English.
  */
-import type { RnrSeverity, RnrSource } from '$lib/logic/rnr-schema.ts';
+import {
+  RNR_SOURCES,
+  reviewerNumber,
+  type RnrSeverity,
+  type RnrSource,
+} from '$lib/logic/rnr-schema.ts';
+
+/** The headings of a letter's sources in one language: "Reviewer 4" of `reviewer` "Reviewer". */
+function sourceNames(
+  editor: string,
+  associate: string,
+  reviewer: string,
+  other: string,
+): Record<RnrSource | 'other', string> {
+  const named = RNR_SOURCES.map((source): [RnrSource, string] => {
+    if (source === 'editor') return [source, editor];
+    if (source === 'associate') return [source, associate];
+    return [source, `${reviewer} ${String(reviewerNumber(source))}`];
+  });
+  return { ...(Object.fromEntries(named) as Record<RnrSource, string>), other };
+}
 
 import type { RnrEntry } from '../coverage.ts';
 
@@ -57,14 +77,7 @@ export const LETTER_WORDS: Record<LetterLanguage, LetterWords> = {
     changes: 'Changes in the manuscript',
     location: 'Location in the manuscript',
     noResponse: '(Response to be written.)',
-    sources: {
-      editor: 'Editor',
-      associate: 'Associate Editor',
-      reviewer1: 'Reviewer 1',
-      reviewer2: 'Reviewer 2',
-      reviewer3: 'Reviewer 3',
-      other: 'Other Comments',
-    },
+    sources: sourceNames('Editor', 'Associate Editor', 'Reviewer', 'Other Comments'),
     severities: { major: 'Major', minor: 'Minor', editorial: 'Editorial' },
     columns: ['Item · Reviewer comment', 'Revision and response', 'Location in the manuscript'],
   },
@@ -79,14 +92,7 @@ export const LETTER_WORDS: Record<LetterLanguage, LetterWords> = {
     changes: '원고 수정 내용',
     location: '원고 반영 위치',
     noResponse: '(답변 작성 예정)',
-    sources: {
-      editor: '편집위원장',
-      associate: '담당 편집위원',
-      reviewer1: '심사위원 1',
-      reviewer2: '심사위원 2',
-      reviewer3: '심사위원 3',
-      other: '기타 의견',
-    },
+    sources: sourceNames('편집위원장', '담당 편집위원', '심사위원', '기타 의견'),
     severities: { major: '주요', minor: '경미', editorial: '편집' },
     columns: ['항목·심사자 의견', '수정 및 답변 내용', '원고 반영 위치'],
   },

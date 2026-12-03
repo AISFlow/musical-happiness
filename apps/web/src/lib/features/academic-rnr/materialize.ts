@@ -57,7 +57,10 @@ export async function materialize(
 ): Promise<Materialized> {
   if (!board.canEdit) return { ok: false, problem: 'read-only' };
   if (items.length > RNR_BATCH_LIMIT) return { ok: false, problem: 'too-many' };
-  const properties = await ensureRnrProperties(board);
+  const properties = await ensureRnrProperties(
+    board,
+    items.map((item) => item.source),
+  );
   const found = rnrProperties(properties);
   if (!found.code || !found.source) return { ok: false, problem: 'no-schema' };
   const headings = bodyHeadings();

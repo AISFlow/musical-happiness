@@ -4,10 +4,14 @@
  * text. A paragraph of an automatic list starts with what the list shows
  * before it as the parser knows it ("1. " for a numbered one, "- " for a
  * bulleted one): neither format writes the number into the text. Only the
- * text is read, by a scan of the tags: no part is built as a tree, a
- * document type (`<!DOCTYPE`) is refused, and only XML's own entities and
- * character references are read.
+ * text is read, by one pass over the tags that only goes forward (no
+ * pattern looks for the end of a tag left open again and again, so a part
+ * of any shape is read in time proportional to its length): no part is
+ * built as a tree, a document type (`<!DOCTYPE`) is refused, and only XML's
+ * own entities and character references are read. A Hangul document is
+ * read to the letter's length (`MAX_LETTER_CHARS`), no further.
  */
+import { MAX_LETTER_CHARS } from './decision-letter.ts';
 import { openPackage, partNames, partText, type Package } from './zip-read.ts';
 
 const ENTITY = /&(?:#(\d{1,7})|#x([0-9a-fA-F]{1,6})|(lt|gt|amp|quot|apos));/g;
@@ -21,9 +25,82 @@ function decoded(raw: string): string {
   });
 }
 
-/** A tag or a run of text of a part. */
-const TOKEN =
-  /<(\/?)([A-Za-z_][\w.-]*:)?([A-Za-z_][\w.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[([\s\S]*?)\]\]>|([^<]+)/g;
+interface Tag {
+  closing: boolean;
+  /** Its name without its prefix: `p` of `w:p`. */
+  local: string;
+  attributes: string;
+  selfClosing: boolean;
+}
+
+type Token = { tag: Tag } | { text: string };
+
+/** Where the tag whose name starts at `from` ends: its `>` outside quotes, a `<` that breaks it, or -1. */
+function tagEnd(xml: string, from: number): number {
+  for (let at = from; at < xml.length; at += 1) {
+    const char = xml[at];
+    if (char === '>' || char === '<') return at;
+    if (char === '"' || char === "'") {
+      const close = xml.indexOf(char, at + 1);
+      if (close < 0) return -1;
+      at = close;
+    }
+  }
+  return -1;
+}
+
+const NAME = /^(?:[A-Za-z_][\w.-]*:)?[A-Za-z_][\w.-]*$/;
+
+/** A tag from what is between its `<` and `>`; undefined for one that is no element's. */
+function tagOf(inner: string): Tag | undefined {
+  const closing = inner.startsWith('/');
+  const selfClosing = !closing && inner.endsWith('/');
+  const body = inner.slice(closing ? 1 : 0, selfClosing ? -1 : undefined);
+  const nameEnd = body.search(/[\s/]|$/);
+  const name = body.slice(0, nameEnd);
+  if (!NAME.test(name)) return undefined;
+  return {
+    closing,
+    local: name.slice(name.indexOf(':') + 1),
+    attributes: body.slice(nameEnd),
+    selfClosing,
+  };
+}
+
+/** Skips what starts at `at` with `opener` to its `closer`: where reading goes on, or -1 at the end. */
+function past(xml: string, at: number, opener: string, closer: string): number {
+  const end = xml.indexOf(closer, at + opener.length);
+  return end < 0 ? -1 : end + closer.length;
+}
+
+/** The tags and the runs of text of a part, in order; reading stops at a comment or a tag left open. */
+function* tokensOf(xml: string): Generator<Token> {
+  let at = 0;
+  while (at < xml.length) {
+    const open = xml.indexOf('<', at);
+    if (open < 0) {
+      yield { text: decoded(xml.slice(at)) };
+      return;
+    }
+    if (open > at) yield { text: decoded(xml.slice(at, open)) };
+    if (xml.startsWith('<![CDATA[', open)) {
+      at = past(xml, open, '<![CDATA[', ']]>');
+      if (at < 0) return;
+      yield { text: xml.slice(open + 9, at - 3) };
+    } else if (xml.startsWith('<!--', open)) at = past(xml, open, '<!--', '-->');
+    else if (xml.startsWith('<?', open)) at = past(xml, open, '<?', '?>');
+    else {
+      const end = tagEnd(xml, open + 1);
+      if (end >= 0 && xml[end] === '>') {
+        const tag = tagOf(xml.slice(open + 1, end));
+        if (tag) yield { tag };
+      }
+      // A tag broken by a `<` is passed over, and reading goes on from that `<`.
+      at = end < 0 ? -1 : xml[end] === '<' ? end : end + 1;
+    }
+    if (at < 0) return;
+  }
+}
 
 function attribute(attributes: string, local: string): string | undefined {
   const match = new RegExp(`(?:^|\\s)(?:[\\w.-]+:)?${local}\\s*=\\s*("([^"]*)"|'([^']*)')`).exec(
@@ -38,8 +115,10 @@ interface Reading {
   text: string;
   tab: readonly string[];
   lineBreak: readonly string[];
+  /** What a paragraph starts with, from its own start tag's attributes; undefined: nothing. */
+  start?: (attributes: string) => string | undefined;
   /** What a paragraph starts with, from a tag inside it (and its attributes); undefined: nothing. */
-  mark: (local: string, attributes: string) => string | undefined;
+  mark?: (local: string, attributes: string) => string | undefined;
 }
 
 /** The paragraphs of `xml`, a line each. */
@@ -48,65 +127,75 @@ export function paragraphsOf(xml: string, reading: Reading): string[] {
   const out: string[] = [];
   const open: { text: string; mark: string }[] = [];
   let inText = 0;
-  for (const token of xml.matchAll(TOKEN)) {
-    const [, closing, , local = '', attributes = '', selfClosing, cdata, raw] = token;
+  for (const token of tokensOf(xml)) {
     const current = open.at(-1);
-    if (raw !== undefined || cdata !== undefined) {
-      if (current && inText > 0) current.text += cdata ?? decoded(raw ?? '');
+    if ('text' in token) {
+      if (current && inText > 0) current.text += token.text;
       continue;
     }
+    const { closing, local, attributes, selfClosing } = token.tag;
     if (local === reading.paragraph) {
       if (closing) {
         const done = open.pop();
         if (done) out.push(`${done.mark}${done.text}`.replace(/[ \t]+/g, ' ').trim());
-      } else if (!selfClosing) open.push({ text: '', mark: '' });
+      } else if (!selfClosing) open.push({ text: '', mark: reading.start?.(attributes) ?? '' });
       continue;
     }
-    if (local === reading.text && !selfClosing) inText += closing ? -1 : 1;
+    // A stray end of text is passed over: it does not hide the text after it.
+    if (local === reading.text && !selfClosing)
+      inText = closing ? Math.max(0, inText - 1) : inText + 1;
     if (!current || closing) continue;
     if (reading.tab.includes(local)) current.text += ' ';
     else if (reading.lineBreak.includes(local)) current.text += '\n';
-    const mark = reading.mark(local, attributes);
+    const mark = reading.mark?.(local, attributes);
     if (mark !== undefined && current.mark === '') current.mark = mark;
   }
   return out;
+}
+
+/** The start tags of a part, with the end tags that close them as `closing`. */
+function* tagsOf(xml: string): Generator<Tag> {
+  for (const token of tokensOf(xml)) if ('tag' in token) yield token.tag;
 }
 
 /** Word's list formats, by `numId`: whether its first level is bulleted. */
 function wordBullets(numbering: string | undefined): (numId: string) => boolean {
   if (!numbering) return () => false;
   const bulletAbstract = new Set<string>();
-  for (const abstract of numbering.matchAll(
-    /<w:abstractNum\b([^>]*)>([\s\S]*?)<\/w:abstractNum>/g,
-  )) {
-    const id = attribute(abstract[1] ?? '', 'abstractNumId');
-    const first = /<w:lvl\b[^>]*w:ilvl="0"[^>]*>([\s\S]*?)<\/w:lvl>/.exec(abstract[2] ?? '');
-    const format = /<w:numFmt\b([^>]*)\/?>/.exec(first?.[1] ?? '');
-    if (id !== undefined && attribute(format?.[1] ?? '', 'val') === 'bullet')
-      bulletAbstract.add(id);
-  }
-  const bulleted = new Set<string>();
-  for (const num of numbering.matchAll(/<w:num\b([^>]*)>([\s\S]*?)<\/w:num>/g)) {
-    const id = attribute(num[1] ?? '', 'numId');
-    const abstract = /<w:abstractNumId\b([^>]*)\/?>/.exec(num[2] ?? '');
-    if (id !== undefined && bulletAbstract.has(attribute(abstract?.[1] ?? '', 'val') ?? '')) {
-      bulleted.add(id);
+  const abstractOf = new Map<string, string>();
+  let [abstractId, level, numId] = [undefined, undefined, undefined] as (string | undefined)[];
+  const inside = (tag: Tag, name: string): string | undefined =>
+    tag.closing || tag.selfClosing ? undefined : attribute(tag.attributes, name);
+  for (const tag of tagsOf(numbering)) {
+    if (tag.local === 'abstractNum') abstractId = inside(tag, 'abstractNumId');
+    else if (tag.local === 'lvl') level = inside(tag, 'ilvl');
+    else if (tag.local === 'num') numId = inside(tag, 'numId');
+    else if (tag.closing) continue;
+    else if (tag.local === 'numFmt' && abstractId !== undefined && level === '0') {
+      if (attribute(tag.attributes, 'val') === 'bullet') bulletAbstract.add(abstractId);
+    } else if (tag.local === 'abstractNumId' && numId !== undefined) {
+      abstractOf.set(numId, attribute(tag.attributes, 'val') ?? '');
     }
   }
-  return (numId) => bulleted.has(numId);
+  return (id) => bulletAbstract.has(abstractOf.get(id) ?? '');
 }
 
 async function docxText(pkg: Package): Promise<string | undefined> {
   const document = await partText(pkg, 'word/document.xml');
   if (document === undefined) return undefined;
   const bullet = wordBullets(await partText(pkg, 'word/numbering.xml'));
-  /** The level of the list the paragraph read last is in (`w:ilvl` comes before `w:numId`). */
+  /** The level of the list of the paragraph read now (`w:ilvl` comes before `w:numId`). */
   let level = '0';
   const paragraphs = paragraphsOf(document, {
     paragraph: 'p',
     text: 't',
     tab: ['tab'],
     lineBreak: ['br', 'cr'],
+    // A paragraph's level is its own: none carries over from the one before.
+    start: () => {
+      level = '0';
+      return undefined;
+    },
     mark: (local, attributes) => {
       if (local === 'ilvl') level = attribute(attributes, 'val') ?? '0';
       if (local !== 'numId') return undefined;
@@ -123,46 +212,43 @@ async function docxText(pkg: Package): Promise<string | undefined> {
 /** Hangul's paragraph shapes that number or bullet a paragraph, by id. */
 function hangulLists(header: string | undefined): Map<string, string> {
   const marks = new Map<string, string>();
-  for (const shape of (header ?? '').matchAll(/<hh:paraPr\b([^>]*)>([\s\S]*?)<\/hh:paraPr>/g)) {
-    const id = attribute(shape[1] ?? '', 'id');
-    const heading = /<hh:heading\b([^>]*)\/?>/.exec(shape[2] ?? '');
-    const type = attribute(heading?.[1] ?? '', 'type');
-    if (id === undefined) continue;
-    if (type === 'NUMBER' || type === 'OUTLINE') marks.set(id, '1. ');
-    else if (type === 'BULLET') marks.set(id, '- ');
+  let id: string | undefined;
+  for (const tag of tagsOf(header ?? '')) {
+    if (tag.local === 'paraPr') {
+      id = tag.closing || tag.selfClosing ? undefined : attribute(tag.attributes, 'id');
+    } else if (tag.local === 'heading' && !tag.closing && id !== undefined) {
+      const type = attribute(tag.attributes, 'type');
+      if (type === 'NUMBER' || type === 'OUTLINE') marks.set(id, '1. ');
+      else if (type === 'BULLET') marks.set(id, '- ');
+    }
   }
   return marks;
 }
 
 async function hwpxText(pkg: Package): Promise<string | undefined> {
-  const sections = partNames(pkg)
+  const sections = [...new Set(partNames(pkg))]
     .filter((name) => /^Contents\/section\d+\.xml$/.test(name))
     .sort((a, b) => Number(/\d+/.exec(a)?.[0]) - Number(/\d+/.exec(b)?.[0]));
   if (sections.length === 0) return undefined;
   const lists = hangulLists(await partText(pkg, 'Contents/header.xml'));
   const texts: string[] = [];
+  let length = 0;
   for (const name of sections) {
     const xml = await partText(pkg, name);
     if (xml === undefined) return undefined;
-    // A paragraph's shape is on its own start tag: it is read as a mark of the paragraph.
-    const marked = xml.replace(
-      /<hp:p\b([^>]*?)(\/?)>/g,
-      (whole, attributes: string, empty: string) => {
-        const mark = lists.get(attribute(attributes, 'paraPrIDRef') ?? '');
-        return empty || !mark
-          ? whole
-          : `${whole}<hp:listMark kind="${mark === '- ' ? 'b' : 'n'}"/>`;
-      },
-    );
-    const paragraphs = paragraphsOf(marked, {
+    const paragraphs = paragraphsOf(xml, {
       paragraph: 'p',
       text: 't',
       tab: ['tab'],
       lineBreak: ['lineBreak'],
-      mark: (local, attributes) =>
-        local === 'listMark' ? (attribute(attributes, 'kind') === 'b' ? '- ' : '1. ') : undefined,
+      // A paragraph's shape is on its own start tag: a list's marks it.
+      start: (attributes) => lists.get(attribute(attributes, 'paraPrIDRef') ?? ''),
     });
-    texts.push(paragraphs.join('\n\n'));
+    const text = paragraphs.join('\n\n');
+    texts.push(text);
+    length += text.length;
+    // The letter is read to its length: the sections after it are not unpacked.
+    if (length > MAX_LETTER_CHARS) break;
   }
   return texts.join('\n\n');
 }

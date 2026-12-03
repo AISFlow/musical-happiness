@@ -21,7 +21,9 @@ import {
   sourceOfLabel,
   SOURCE_LABELS,
   stageOfLabel,
+  TEMPLATE_SOURCES,
   type RnrRole,
+  type RnrSource,
 } from '../logic/rnr-schema.ts';
 import {
   createBoardView,
@@ -64,17 +66,41 @@ const option = (label: string, color: PropertyColor): PropertyOption => ({
   color,
 });
 
-const SOURCE_COLORS: readonly PropertyColor[] = ['purple', 'pink', 'blue', 'green', 'orange'];
+/** The editors', then each reviewer's: the template's five, then four to nine as a letter names them. */
+const SOURCE_COLORS: readonly PropertyColor[] = [
+  'purple',
+  'pink',
+  'blue',
+  'green',
+  'orange',
+  'yellow',
+  'brown',
+  'red',
+  'gray',
+  'blue',
+  'green',
+];
 const SEVERITY_COLORS: readonly PropertyColor[] = ['red', 'yellow', 'gray'];
 const STAGE_COLORS: readonly PropertyColor[] = ['gray', 'orange', 'blue', 'green'];
 
-/** The options a select of `role` has to have: those it lacks, in their order. */
-function missingOptions(role: RnrRole, have: readonly PropertyOption[]): PropertyOption[] {
+/**
+ * The options a select of `role` has to have: those it lacks, in their
+ * order. A source select has the template's (the editors, three reviewers)
+ * and those of `sources`, the items about to be added.
+ */
+function missingOptions(
+  role: RnrRole,
+  have: readonly PropertyOption[],
+  sources: readonly RnrSource[],
+): PropertyOption[] {
   const labels = have.map((one) => one.label);
   if (role === 'source') {
     const known = new Set(labels.map(sourceOfLabel));
+    const wanted = new Set([...TEMPLATE_SOURCES, ...sources]);
     return RNR_SOURCES.flatMap((source, at) =>
-      known.has(source) ? [] : [option(SOURCE_LABELS[source], SOURCE_COLORS[at] ?? 'default')],
+      known.has(source) || !wanted.has(source)
+        ? []
+        : [option(SOURCE_LABELS[source], SOURCE_COLORS[at] ?? 'default')],
     );
   }
   if (role === 'severity') {
@@ -96,16 +122,19 @@ function missingOptions(role: RnrRole, have: readonly PropertyOption[]): Propert
 
 /**
  * The card properties of a board with all of the R&R ones: those it has,
- * a select among them given the options it lacks, and the missing ones
- * after them under the reader's language's names. The same list when
- * nothing is missing.
+ * a select among them given the options it lacks (a reviewer of `sources`
+ * after the third too), and the missing ones after them under the reader's
+ * language's names. The same list when nothing is missing.
  */
-export function withRnrProperties(have: readonly PropertyTemplate[]): PropertyTemplate[] {
+export function withRnrProperties(
+  have: readonly PropertyTemplate[],
+  sources: readonly RnrSource[] = [],
+): PropertyTemplate[] {
   const found = rnrProperties(have);
   const kept = have.map((property) => {
     const role = RNR_ROLES.find((each) => found[each]?.id === property.id);
     if (!role || RNR_TYPES[role] !== 'select') return property;
-    const more = missingOptions(role, property.options);
+    const more = missingOptions(role, property.options, sources);
     return more.length > 0 ? { ...property, options: [...property.options, ...more] } : property;
   });
   const taken = new Set(have.map((property) => property.name.trim().toLowerCase()));
@@ -116,7 +145,7 @@ export function withRnrProperties(have: readonly PropertyTemplate[]): PropertyTe
       // A board's own "Status" keeps its name; the items' stage is told apart.
       name: taken.has(name.toLowerCase()) ? `${name}${RNR_MARK}` : name,
       type: RNR_TYPES[role],
-      options: missingOptions(role, []),
+      options: missingOptions(role, [], sources),
     };
   });
   return [...kept, ...added];
@@ -200,13 +229,17 @@ export async function newRnrBoard(
 }
 
 /**
- * Gives the board the R&R properties (and options) it lacks, as one step of
+ * Gives the board the R&R properties (and options, a reviewer of `sources`
+ * among them) it lacks, as one step of
  * the history; the properties it has then. Who may not change the board's
  * properties gets them as they are.
  */
-export async function ensureRnrProperties(board: BoardStore): Promise<PropertyTemplate[]> {
+export async function ensureRnrProperties(
+  board: BoardStore,
+  sources: readonly RnrSource[] = [],
+): Promise<PropertyTemplate[]> {
   const have = board.board?.cardProperties ?? [];
-  const next = withRnrProperties(have);
+  const next = withRnrProperties(have, sources);
   if (!addsToProperties(have, next) || !board.canManageProperties) return have;
   await board.changeBoard((container) => ({ ...container, cardProperties: next }), 'rnrProperties');
   return board.board?.cardProperties ?? have;
