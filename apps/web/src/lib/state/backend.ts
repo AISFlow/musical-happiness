@@ -62,7 +62,7 @@ import type { TrashReads } from './trash-reads.ts';
 import type { TripsOfBackend } from './trip-types.ts';
 import type { WatchesOfBackend } from './watch-types.ts';
 import type { WikisOfBackend } from './wiki-types.ts';
-import type { UserOrganization, WorkspaceInfo } from './workspace-types.ts';
+import type { UserOrganization, WorkspaceEntry, WorkspaceInfo } from './workspace-types.ts';
 
 export * from './authority-types.ts';
 export type * from './account-types.ts';
@@ -82,6 +82,7 @@ export {
   type OrgKind,
   type OrgRole,
   type UserOrganization,
+  type WorkspaceEntry,
   type WorkspaceInfo,
 } from './workspace-types.ts';
 export type * from './import-types.ts';
@@ -132,6 +133,12 @@ export interface Backend
   organizations(): Promise<UserOrganization[]>;
   /** The people of a workspace: who can be mentioned or set as a person. */
   users(workspaceId: string): Promise<User[]>;
+  /**
+   * What the reader enters a workspace with, read at once (`getWorkspaceEntry`):
+   * what `users`, `categories` and the lists of each kind answer. A backend
+   * without it is read list by list (`entryOf`).
+   */
+  workspaceEntry?(workspaceId: string): Promise<WorkspaceEntry>;
   /**
    * The people of a workspace with these identifiers: for the names `users`
    * did not bring (the server's list of a workspace is short). Whom the reader

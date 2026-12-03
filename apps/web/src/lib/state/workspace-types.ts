@@ -1,6 +1,8 @@
 /** A workspace of the reader's, as their list has it (part of `backend.ts`). */
 import type { Container } from '../logic/wire.ts';
 
+import type { User } from './backend-model.ts';
+import type { Category } from './category-types.ts';
 import type { WorkspaceRole } from './people-types.ts';
 import type { BackendError } from './problems.ts';
 
@@ -47,6 +49,17 @@ export interface WorkspaceInfo {
    * to, and makes none.
    */
   role?: WorkspaceRole;
+}
+
+/**
+ * What the reader enters a workspace with: its people (`users`), their
+ * sidebar (`categories`), and the boards, the wikis, the diaries, the courses
+ * and the trips of its lists (`modulesOf`), in that order of kinds.
+ */
+export interface WorkspaceEntry {
+  users: User[];
+  categories: Category[];
+  containers: Container[];
 }
 
 /**
