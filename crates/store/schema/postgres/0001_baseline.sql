@@ -6,18 +6,13 @@
 -- from an organization to its default workspace, which closes the circle of the two.
 --
 -- Identifiers are version 7 UUIDs; times are `timestamptz`, and a time that is not
--- there is NULL, never 0. The two
--- files of the baseline make the same tables and indexes, and each table has the same
--- columns, but that PostgreSQL's tables of an organization's rows also have the
--- organization (`org_id`), which their keys hold, and that PostgreSQL has two indexes
--- more: `workspace_members_scope_key`, a key with the organization, and
--- `loose_objects_path_idx`, by the place alone, which SQLite's key of that table is.
--- They differ besides in the column types, in PostgreSQL's wall and in SQLite's
--- triggers that hold one organization. A key from a row of an organization to another
--- begins with the organization, `(org_id, ...)`, and every key has an index its lookup
--- takes: one that begins with its columns, in any order, or with those of them that
--- alone name one row of the parent (a board's identifier, without the organization);
--- a partial one keeps every row where the key's column is not null.
+-- there is NULL, never 0; what is JSON is `jsonb`. The tables of an organization's rows
+-- have the organization (`org_id`), which their keys hold. A key from a row of an
+-- organization to another begins with the organization, `(org_id, ...)`, and every key
+-- has an index its lookup takes: one that begins with its columns, in any order, or
+-- with those of them that alone name one row of the parent (a board's identifier,
+-- without the organization); a partial one keeps every row where the key's column is
+-- not null.
 --
 -- The functions are the triggers' alone. Each reads the tables of the schema it is made
 -- in and nothing a caller's path or temporary schema puts before them: it keeps the path
@@ -598,6 +593,10 @@ CREATE TABLE blocks (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     number bigint,
     body_first_image text,
+    -- A card's deadline, from its date property: the day, `YYYY-MM-DD` (a year of four
+    -- digits, so that the text orders as the days do), and for a time of day the
+    -- instant too, whose day in UTC the day is. A deadline of a whole day has no
+    -- instant (`due_at` NULL): it is that day wherever one is.
     due_date text,
     due_at timestamptz,
     is_done boolean NOT NULL DEFAULT false,
@@ -706,7 +705,7 @@ CREATE TABLE body_versions (
     version bigint NOT NULL,
     body jsonb,
     body_digest bytea NOT NULL,
-    files text NOT NULL,
+    files jsonb NOT NULL,
     kept_at timestamptz NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     cause text NOT NULL DEFAULT 'auto',
@@ -875,7 +874,7 @@ CREATE TABLE comment_versions (
     block_id uuid NOT NULL,
     version bigint NOT NULL,
     body jsonb,
-    files text NOT NULL,
+    files jsonb NOT NULL,
     written_by uuid,
     written_at timestamptz NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
@@ -990,7 +989,7 @@ CREATE TABLE course_meetings (
     title text NOT NULL,
     starts_at timestamptz NOT NULL,
     location text NOT NULL DEFAULT '',
-    unit_ids text NOT NULL DEFAULT '[]',
+    unit_ids jsonb NOT NULL DEFAULT '[]',
     presenter_id uuid,
     host_id uuid,
     notes text NOT NULL DEFAULT '',
@@ -1367,8 +1366,8 @@ CREATE TABLE notifications (
     made_by uuid,
     updated_at timestamptz NOT NULL,
     times bigint NOT NULL DEFAULT 1,
-    doers text NOT NULL DEFAULT '[]',
-    counted text NOT NULL DEFAULT '[]',
+    doers jsonb NOT NULL DEFAULT '[]',
+    counted jsonb NOT NULL DEFAULT '[]',
     actor_token_name text,
     archived_at timestamptz,
     CONSTRAINT notifications_pkey PRIMARY KEY (org_id, id),
@@ -1758,7 +1757,7 @@ CREATE TABLE workspace_members (
     prior_role text,
     created_at timestamptz NOT NULL,
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    prior_container_roles text,
+    prior_container_roles jsonb,
     CONSTRAINT workspace_members_pkey PRIMARY KEY (workspace_id, user_id),
     CONSTRAINT workspace_members_prior_role_check
         CHECK (prior_role IN ('admin', 'member', 'guest')),

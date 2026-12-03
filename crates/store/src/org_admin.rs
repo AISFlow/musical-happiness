@@ -516,7 +516,7 @@ impl Store {
                 sql.bind(WorkspaceRole::Admin.as_str())
                     .push_bind(", via_org_admin = ", true)
                     .push_bind(", prior_role = ", prior.as_str())
-                    .push_bind(", prior_container_roles = ", held.as_str())
+                    .push_bind(", prior_container_roles = ", held)
                     .push_bind(" WHERE workspace_id = ", Id(workspace_id))
                     .push_bind(" AND user_id = ", Id(user_id));
                 scope.execute(sql).await?;
@@ -529,7 +529,7 @@ impl Store {
                     .push_bind(", ", Id(user_id))
                     .push_bind(", ", WorkspaceRole::Admin.as_str())
                     .push_bind(", ", true)
-                    .push_bind(", ", held.as_str())
+                    .push_bind(", ", held)
                     .push_bind(", ", Time(scope.now_millis()))
                     .push(")");
                 scope.execute(sql).await?;
@@ -765,8 +765,9 @@ async fn another_admin(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, Sto
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Joined {
     prior: Option<WorkspaceRole>,
-    /// Their roles on the workspace's boards then (`joinings::held_roles`).
-    held: String,
+    /// Their roles on the workspace's boards then (`joinings::held_roles`); `null` for
+    /// none kept.
+    held: serde_json::Value,
 }
 
 /// What the user is in the workspace and, if they joined it as the organization's
@@ -793,7 +794,7 @@ pub(crate) async fn membership(
             } else {
                 Some(role(&row, 2)?)
             },
-            held: row.text(3)?,
+            held: row.json(3, "workspace_members.prior_container_roles")?,
         })
     } else {
         None
@@ -869,7 +870,7 @@ async fn end_joinings(
             } else {
                 Some(role(row, 1)?)
             },
-            held: row.text(2)?,
+            held: row.json(2, "workspace_members.prior_container_roles")?,
         };
         end_joining(scope, &workspace_id, user_id, joined).await?;
         audit::record_entry(scope, &record(&workspace_id)).await?;
@@ -887,7 +888,7 @@ async fn end_joining(
     user_id: &str,
     joined: Joined,
 ) -> Result<(), StoreError> {
-    joinings::give_back_roles(scope, workspace_id, user_id, &joined.held).await?;
+    joinings::give_back_roles(scope, workspace_id, user_id, joined.held).await?;
     if joined.prior.is_none() || joined.prior == Some(WorkspaceRole::Guest) {
         crate::container_team_membership::remove_workspace_teams(scope, workspace_id, user_id)
             .await?;
