@@ -74,6 +74,7 @@ import { MemoryWatches } from './unit-watch.ts';
 import { usersAmong, usersMatching, usersNamed } from './users.ts';
 import { MemoryWikis } from './wikis.ts';
 import type { World } from './world.ts';
+import type { Trips } from '../trip-types.ts';
 
 export { LIMITS, memberOf };
 
@@ -90,6 +91,12 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly notifications = new MemoryNotifications(this, () => this.gate('notifications'));
   readonly watches = new MemoryWatches(this, () => this.gate('watches'));
   readonly favorites = new MemoryFavorites(this, () => this.gate('favorites'));
+  #trips: Promise<Trips> | undefined;
+  /** Built on demand (`trips.ts`), with the screen of a trip. */
+  readonly trips = (): Promise<Trips> =>
+    (this.#trips ??= import('./trips.ts').then(
+      ({ MemoryTrips }) => new MemoryTrips(this.world, this.userId, () => this.gate('trips')),
+    ));
   readonly markdown = new MemoryMarkdowns(this, (signal) => this.gate('markdown', signal));
   readonly reactions = new MemoryReactions(this, () => this.gate('reactions'));
   readonly time = new MemoryTime(this, () => this.gate('time'));

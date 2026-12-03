@@ -4,6 +4,7 @@
  */
 import type { MemberApiToken, OrgApiTokens } from '../api-tokens.ts';
 import type { OrgAi, OrgAiChange, OrgAiSettings, OrgAiTest } from '../assistant.ts';
+import type { OrgGeo, OrgGeoChange, OrgGeoSettings } from '../trip-types.ts';
 import type { OidcProvider, OidcSettings } from '../oidc.ts';
 import type {
   AuditRecord,
@@ -34,6 +35,7 @@ export class MemoryOrganizations implements Organizations {
 
   readonly apiTokens: OrgApiTokens;
   readonly ai: OrgAi;
+  readonly geo: OrgGeo;
 
   constructor(world: World, readerId: string) {
     this.#world = world;
@@ -93,6 +95,7 @@ export class MemoryOrganizations implements Organizations {
     this.#records = this.#initialRecords(world, readerId, now);
     this.apiTokens = this.#buildApiTokens();
     this.ai = this.#buildAi();
+    this.geo = this.#buildGeo();
   }
 
   #initialRecords(world: World, readerId: string, now: number): AuditRecord[] {
@@ -155,6 +158,55 @@ export class MemoryOrganizations implements Organizations {
           source: 'none',
           model: model || this.#aiSettings.defaultModel,
         });
+      },
+    };
+  }
+
+  /** The map service: the key is kept only as whether there is one and its last characters. */
+  #buildGeo(): OrgGeo {
+    const view = (): OrgGeoSettings => {
+      const geo = this.#world.tripGeo;
+      return {
+        enabled: geo.enabled,
+        hasOrgApiKey: geo.hasKey,
+        keyHint: geo.keyHint,
+        operatorKeyAvailable: false,
+        effectiveSource: geo.hasKey ? 'org' : 'none',
+        updatedAt: geo.updatedAt,
+      };
+    };
+    return {
+      settings: (orgId: string) => {
+        this.#requireOrg(orgId);
+        return Promise.resolve(view());
+      },
+      save: (orgId: string, change: OrgGeoChange) => {
+        this.#requireOrg(orgId);
+        if (change.apiKey && change.clearApiKey) {
+          throw new BackendError(400, {
+            type: 'bad_request',
+            detail: 'apiKey and clearApiKey together',
+          });
+        }
+        const geo = this.#world.tripGeo;
+        const key = change.apiKey?.trim();
+        this.#world.tripGeo = {
+          enabled: change.enabled,
+          hasKey: key ? true : change.clearApiKey ? false : geo.hasKey,
+          keyHint: key ? `…${key.slice(-4)}` : change.clearApiKey ? '' : geo.keyHint,
+          updatedAt: this.#world.now(),
+        };
+        return Promise.resolve(view());
+      },
+      remove: (orgId: string) => {
+        this.#requireOrg(orgId);
+        this.#world.tripGeo = {
+          enabled: false,
+          hasKey: false,
+          keyHint: '',
+          updatedAt: this.#world.now(),
+        };
+        return Promise.resolve(view());
       },
     };
   }

@@ -204,6 +204,14 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // Trip strings, shared by the trip page, its map, and the page of a shared trip:
+              // kept out of the board's group, which the first board loads.
+              name: 'i18n-trip',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]trip_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // Remaining shared board, card, view-header, and property strings.
               name: 'i18n-board',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,

@@ -22,6 +22,7 @@ import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
+import type { Trips } from '../state/trip-types.ts';
 
 import { AccountRequests } from './account-requests.ts';
 import { ServerApiTokens } from './api-tokens.ts';
@@ -102,6 +103,15 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly time: ServerTime;
   /** The AI assistant of the organizations the reader works in. */
   readonly assistant: ServerAssistant;
+  /** The trips' calls, fetched as their own chunk the first time a trip is opened (`trips.ts`). */
+  readonly trips = (): Promise<Trips> =>
+    (this.#trips ??= import('./trips.ts').then(
+      ({ ServerTrips }) =>
+        new ServerTrips(this.#http, (made) => {
+          this.learnPlaces(made);
+        }),
+    ));
+  #trips: Promise<Trips> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

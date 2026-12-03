@@ -245,6 +245,8 @@
         return createCourse(workspace, { ...draft, minimumRole: 'commenter' });
       case 'diary':
         return newDiary(workspace, draft.title);
+      case 'trip':
+        return import('$lib/state/trip-create.ts').then(({ newTrip }) => newTrip(workspace, draft));
     }
   }
   async function addFromTemplate(template: Container, draft: ContainerDraft): Promise<void> {

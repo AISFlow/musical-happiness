@@ -21,7 +21,7 @@ export function acceptedRoute(accepted: AcceptedInvitation): Route {
     case 'diary':
       return { kind: 'diary', workspaceId, diaryId: containerId };
     case 'trip':
-      return { kind: 'workspace', workspaceId };
+      return { kind: 'trip', workspaceId, tripId: containerId };
     default:
       return assertNeverContainerKind(kind);
   }

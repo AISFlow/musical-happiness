@@ -12,6 +12,7 @@
   const diaryPageChunk = new LazyChunk(() => import('./DiaryPage.svelte'));
   const myTimePageChunk = new LazyChunk(() => import('./MyTimePage.svelte'));
   const todayHubChunk = new LazyChunk(() => import('./TodayHubPage.svelte'));
+  const tripPageChunk = new LazyChunk(() => import('./TripPage.svelte'));
 </script>
 
 <script lang="ts">
@@ -251,6 +252,14 @@
       <CoursePage {workspace} {router} />
     {/snippet}
   </LazyView>
+{:else if router.route.kind === 'trip'}
+  {#key router.route.tripId}
+    <LazyView chunk={tripPageChunk}>
+      {#snippet children(TripPage)}
+        <TripPage {workspace} {router} />
+      {/snippet}
+    </LazyView>
+  {/key}
 {:else if router.route.kind === 'reviewsToday' || router.route.kind === 'learningToday'}
   <NotFound {router} />
 {:else if router.route.kind === 'diary'}

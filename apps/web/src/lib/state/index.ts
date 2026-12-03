@@ -70,6 +70,8 @@ export {
   type ReconsentRequest,
   type TodayCardItem,
   type TodayMeetingItem,
+  type TodayTripCancelWarning,
+  type TodayTripItem,
   type TodayReviewEntry,
   type TodayUnitEntry,
   type TodayWorkspaceMeta,

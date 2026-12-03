@@ -4,12 +4,14 @@ import type { Container, ContainerPatch, ContainerVisibility } from '../logic/wi
 import type { Workspace } from './workspace.svelte.ts';
 
 /** The kinds a new thing can be made as, each from one press. */
-export type NewKind = 'board' | 'wiki' | 'course' | 'diary';
+export type NewKind = 'board' | 'wiki' | 'course' | 'diary' | 'trip';
 
 /** A title (empty: the kind's own untitled name) and, in a shared space, who finds it. */
 export interface ContainerDraft {
   title: string;
   visibility: ContainerVisibility;
+  /** A trip read from this `.xlsx` workbook, for a trip. */
+  file?: File | undefined;
 }
 
 /**

@@ -1,0 +1,303 @@
+<!--
+  Adding a stop to a day, or changing one: its title, its day (another day
+  moves it there, last), when one arrives and leaves, where it is (a pasted
+  link or coordinates, or a name looked up), how one gets there from the stop
+  before, and what else is worth knowing (parking, a meal, a note, opening
+  hours, a reservation, the altitude, the weather). A stop already there also
+  has its vouchers, and can go to Plan B or be deleted.
+-->
+<script lang="ts">
+  import { untrack } from 'svelte';
+
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import type { TripStore } from '$lib/state/trip.svelte.ts';
+  import type { NewTripStop, TripStop, TripTransitMode } from '$lib/state/trip-types.ts';
+  import { Button } from '$lib/ui/button/index.js';
+  import { Input } from '$lib/ui/input/index.js';
+  import { Textarea } from '$lib/ui/textarea/index.js';
+
+  import PlaceInput from './PlaceInput.svelte';
+  import TripDrawer from './TripDrawer.svelte';
+  import type { TripFiles } from './trip-files.ts';
+  import { modeName, TRANSIT_MODES, type FoundPlace, type TripShown } from './trip-format.ts';
+  import Vouchers from './Vouchers.svelte';
+
+  interface Props {
+    open: boolean;
+    /** The stop to change; none to add one to `day`. */
+    stop: TripStop | undefined;
+    day: string;
+    trip: TripShown;
+    edit: TripStore;
+    files: TripFiles;
+    returnFocus: () => HTMLElement | null | undefined;
+  }
+
+  let { open = $bindable(), stop, day, trip, edit, files, returnFocus }: Props = $props();
+
+  const uid = $props.id();
+  const start = untrack(() => stop);
+  let title = $state(start?.title ?? '');
+  let dayDate = $state(start?.dayDate ?? untrack(() => day));
+  let arriveTime = $state(start?.arriveTime ?? '');
+  let departTime = $state(start?.departTime ?? '');
+  let transitMode = $state<TripTransitMode>(start?.transitMode ?? 'drive');
+  let place = $state<FoundPlace | undefined>();
+  let parking = $state(start?.parking ?? '');
+  let mealNote = $state(start?.mealNote ?? '');
+  let tipsNote = $state(start?.tipsNote ?? '');
+  let openHours = $state(start?.openHours ?? '');
+  let reservationTime = $state(start?.reservationTime ?? '');
+  let elevation = $state(
+    start?.elevationM === undefined || start.elevationM === null ? '' : String(start.elevationM),
+  );
+  let weatherUrl = $state(start?.weatherUrl ?? '');
+  let saving = $state(false);
+  let failed = $state(false);
+
+  const current = $derived(stop ? trip.stops.find((one) => one.id === stop.id) : undefined);
+  const geoAllowed = $derived(trip.geoStatus?.externalGeoAllowed === true);
+
+  async function search(query: string) {
+    const api = await edit.api();
+    return api.searchPlaces(edit.workspaceId, edit.tripId, query);
+  }
+
+  /** The fields of the form, as the server takes them. */
+  function fields(): NewTripStop {
+    const height = Number(elevation);
+    return {
+      title: title.trim(),
+      dayDate,
+      arriveTime: arriveTime || null,
+      departTime: departTime || null,
+      transitMode,
+      parking,
+      mealNote,
+      tipsNote,
+      openHours,
+      reservationTime: reservationTime || null,
+      elevationM: elevation.trim() === '' || !Number.isFinite(height) ? null : Math.round(height),
+      weatherUrl: weatherUrl.trim(),
+      ...(place
+        ? {
+            lat: place.lat,
+            lng: place.lng,
+            placeName: place.label ?? '',
+            ...(place.googlePlaceId ? { googlePlaceId: place.googlePlaceId } : {}),
+            ...(place.formattedAddress ? { formattedAddress: place.formattedAddress } : {}),
+            ...(place.countryCode ? { countryCode: place.countryCode } : {}),
+            ...(place.ianaTz ? { ianaTz: place.ianaTz } : {}),
+            ...(place.openHours && !openHours ? { openHours: place.openHours } : {}),
+            ...(place.mapsUrl ? { mapsUrl: place.mapsUrl } : {}),
+          }
+        : {}),
+    };
+  }
+
+  /** The order after the last stop of `date`, for a stop moved there. */
+  function lastOf(date: string): number {
+    return (
+      Math.max(0, ...trip.stops.filter((one) => one.dayDate === date).map((one) => one.sortOrder)) +
+      10
+    );
+  }
+
+  async function save(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!title.trim() || !dayDate || saving) return;
+    saving = true;
+    failed = false;
+    try {
+      const draft = fields();
+      if (stop) {
+        const moved = dayDate !== stop.dayDate;
+        await edit.patch('stops', stop.id, {
+          ...draft,
+          ...(moved ? { sortOrder: lastOf(dayDate) } : {}),
+        });
+      } else {
+        await edit.add('stops', draft);
+      }
+      open = false;
+    } catch {
+      failed = true;
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function act(run: () => Promise<unknown>): Promise<void> {
+    saving = true;
+    failed = false;
+    try {
+      await run();
+      open = false;
+    } catch {
+      failed = true;
+    } finally {
+      saving = false;
+    }
+  }
+</script>
+
+<TripDrawer
+  bind:open
+  title={stop ? m.trip_edit_stop() : m.trip_add_stop()}
+  {returnFocus}
+  testId="trip-stop-drawer"
+>
+  <form id={`${uid}-form`} class="form" onsubmit={(event) => void save(event)}>
+    <label class="field">
+      <span>{m.trip_stop_title()}</span>
+      <Input bind:value={title} required data-testid="trip-stop-title" />
+    </label>
+    <label class="field">
+      <span>{stop ? m.trip_move_to_day() : m.trip_stop_day()}</span>
+      <Input type="date" bind:value={dayDate} required data-testid="trip-stop-day" />
+    </label>
+    <div class="pair">
+      <label class="field">
+        <span>{m.trip_arrive()}</span>
+        <Input type="time" bind:value={arriveTime} data-testid="trip-stop-arrive" />
+      </label>
+      <label class="field">
+        <span>{m.trip_depart()}</span>
+        <Input type="time" bind:value={departTime} data-testid="trip-stop-depart" />
+      </label>
+    </div>
+    <div class="field">
+      <label for={`${uid}-place`}>{m.trip_place()}</label>
+      <PlaceInput
+        id={`${uid}-place`}
+        at={place ?? { lat: current?.lat, lng: current?.lng }}
+        search={geoAllowed ? search : undefined}
+        onPlace={(found: FoundPlace) => {
+          place = found;
+          if (!title.trim() && found.label) title = found.label;
+        }}
+      />
+    </div>
+    <label class="field">
+      <span>{m.trip_transit_mode()}</span>
+      <select class="select" bind:value={transitMode} data-testid="trip-stop-mode">
+        {#each TRANSIT_MODES as mode (mode)}
+          <option value={mode}>{modeName(mode)}</option>
+        {/each}
+      </select>
+    </label>
+    <details class="more">
+      <summary>{m.trip_more_fields()}</summary>
+      <div class="more-fields">
+        <label class="field"><span>{m.trip_parking()}</span><Input bind:value={parking} /></label>
+        <label class="field"><span>{m.trip_meal()}</span><Input bind:value={mealNote} /></label>
+        <label class="field">
+          <span>{m.trip_open_hours()}</span><Input
+            bind:value={openHours}
+            placeholder="09:00-18:00"
+          />
+        </label>
+        <label class="field">
+          <span>{m.trip_reservation_time()}</span>
+          <Input type="time" bind:value={reservationTime} />
+        </label>
+        <label class="field">
+          <span>{m.trip_elevation()}</span>
+          <Input type="number" inputmode="numeric" bind:value={elevation} />
+        </label>
+        <label class="field">
+          <span>{m.trip_weather_link()}</span><Input type="url" bind:value={weatherUrl} />
+        </label>
+        <label class="field">
+          <span>{m.trip_note()}</span><Textarea bind:value={tipsNote} rows={3} />
+        </label>
+      </div>
+    </details>
+    {#if current}
+      <div class="field">
+        <span>{m.trip_voucher()}</span>
+        <Vouchers
+          fileIds={current.fileIds}
+          {files}
+          onChange={(fileIds: string[]) => edit.patch('stops', current.id, { fileIds })}
+        />
+      </div>
+    {/if}
+    {#if failed}<p role="alert" class="failed">{m.trip_save_failed()}</p>{/if}
+  </form>
+  {#snippet footer()}
+    {#if stop}
+      <Button
+        variant="ghost"
+        class="roomy:min-h-touch"
+        disabled={saving}
+        data-testid="trip-stop-delete"
+        onclick={() => void act(() => edit.remove('stops', stop.id))}
+      >
+        {m.trip_delete()}
+      </Button>
+      <Button
+        variant="outline"
+        class="roomy:min-h-touch"
+        disabled={saving}
+        data-testid="trip-stop-demote"
+        onclick={() => void act(() => edit.demote(stop.id, {}))}
+      >
+        {m.trip_to_plan_b()}
+      </Button>
+    {/if}
+    <Button
+      type="submit"
+      form={`${uid}-form`}
+      class="roomy:min-h-touch"
+      disabled={saving}
+      data-testid="trip-stop-save"
+    >
+      {m.trip_save()}
+    </Button>
+  {/snippet}
+</TripDrawer>
+
+<style>
+  .form {
+    display: grid;
+    gap: 0.875rem;
+  }
+  .field {
+    display: grid;
+    gap: 0.25rem;
+    font-size: var(--text-sm);
+  }
+  .field > span,
+  .field > label {
+    color: var(--muted-foreground);
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+  }
+  .select {
+    min-height: 2.25rem;
+    padding: 0 0.5rem;
+    border: 1px solid var(--input-border);
+    border-radius: var(--radius-md);
+    background: var(--background);
+  }
+  .more > summary {
+    min-height: 2.75rem;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    font-size: var(--text-sm);
+    color: var(--muted-foreground);
+  }
+  .more-fields {
+    display: grid;
+    gap: 0.75rem;
+  }
+  .failed {
+    color: var(--destructive);
+    font-size: var(--text-sm);
+  }
+</style>

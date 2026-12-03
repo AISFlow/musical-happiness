@@ -43,12 +43,12 @@ export function routeOfPlace(router: Router, place: Place): RouteFields {
       case 'diary':
         return { workspaceId, diaryId: containerId };
       case 'trip':
-        return { workspaceId };
+        return { workspaceId, tripId: containerId };
       default:
         return assertNeverContainerKind(kind);
     }
   }
-  if (place.kind === 'trip') return { workspaceId };
+  if (place.kind === 'trip') return { workspaceId, tripId: containerId };
   if (place.kind === 'meeting') {
     return { workspaceId, courseId: containerId, courseTab: 'meetings', meetingId: id };
   }
@@ -94,13 +94,13 @@ export function goToPlace(router: Router, place: Place): void {
         });
         return;
       case 'trip':
-        router.go({ workspaceId: place.workspaceId });
+        router.go({ workspaceId: place.workspaceId, tripId: place.containerId });
         return;
       default:
         assertNeverContainerKind(kind);
     }
   } else if (place.kind === 'trip') {
-    router.go({ workspaceId: place.workspaceId });
+    router.go({ workspaceId: place.workspaceId, tripId: place.containerId });
   } else if (place.kind === 'page' && now.kind === 'wiki' && now.wikiId === place.containerId) {
     router.openPage(place.id);
   } else if (

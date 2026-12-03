@@ -29,6 +29,7 @@ import type { CardActivityLine } from '../activity-types.ts';
 import { reads } from './container-access.ts';
 import type { KeptOfCard } from './body-versions.ts';
 import type { StoredNotification } from './notifications.ts';
+import type { MemoryTripData } from './trip-rows.ts';
 import type { Reaction } from '../reaction-types.ts';
 import type { ContainerPlace } from './trash.ts';
 import type {
@@ -206,6 +207,10 @@ export class World {
   readonly favorites = new Map<string, string[]>();
   /** The reactions to each block that has any, by block (`reactions.ts`). */
   readonly reactions = new Map<string, Reaction[]>();
+  /** The plan of each trip, by trip (`trips.ts`). */
+  readonly trips = new Map<string, MemoryTripData>();
+  /** The organization's map service (`OrgGeo`): none until a key is stored. */
+  tripGeo = { enabled: false, hasKey: false, keyHint: '', updatedAt: 0 };
   /** Explicit unit watch overrides per user (`userId -> Map<unitId, boolean>`). */
   readonly unitWatchers = new Map<string, Map<string, boolean>>();
   /** Personal unit progress rows per user (`userId -> Map<unitId, UnitProgress>`). */

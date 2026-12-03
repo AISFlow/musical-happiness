@@ -57,6 +57,7 @@ import type { OfBodies } from './references.ts';
 import type { TimeOfBackend } from './time-types.ts';
 import type { AssistantOfBackend } from './assistant.ts';
 import type { TrashReads } from './trash-reads.ts';
+import type { TripsOfBackend } from './trip-types.ts';
 import type { WatchesOfBackend } from './watch-types.ts';
 import type { WikisOfBackend } from './wiki-types.ts';
 import type { UserOrganization, WorkspaceInfo } from './workspace-types.ts';
@@ -104,6 +105,7 @@ export interface Backend
     AssistantOfBackend,
     VersionsOfFiles,
     PrivacyOfBackend,
+    TripsOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;
