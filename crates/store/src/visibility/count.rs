@@ -1,6 +1,6 @@
 //! Per-scope writer counts and committed visibility revisions.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use sqlx::types::Uuid;
@@ -26,13 +26,13 @@ impl Count {
     }
 
     /// `count` writes end at `at`; abandoned ones leave reads uncached until
-    /// `unsettled_until`.
+    /// `unsettled_until`, or until a later time another abandoned write already set: an
+    /// abandoned write that ends after another, but whose time ran from earlier, does
+    /// not bring the other's forward. A write that settled (`None`) changes neither.
     pub(crate) fn end_many(&mut self, count: usize, unsettled_until: Option<Instant>, at: u64) {
         self.writers = self.writers.saturating_sub(count);
         self.revision = at;
-        if unsettled_until.is_some() {
-            self.unsettled_until = unsettled_until;
-        }
+        self.unsettled_until = self.unsettled_until.max(unsettled_until);
     }
 
     pub(crate) fn settled_at(self, now: Instant) -> bool {
@@ -55,8 +55,9 @@ impl AccessStamp {
     }
 }
 
-/// One count behind a lock of its own: a dispatch holds it while it queues.
-pub(super) type Guarded = Arc<Mutex<Count>>;
+/// One count behind a lock of its own: a dispatch reads it while it queues, and only
+/// the writers' starts and ends take it alone.
+pub(super) type Guarded = Arc<RwLock<Count>>;
 
 /// A committed authorization revision of what one organization reads (or of
 /// everything), and whether its reads may be cached.

@@ -424,11 +424,7 @@ fn statement_targets(statement: &[Token<'_>], tables: &mut Vec<String>) -> bool 
             },
             "update" => update_target(statement, at),
             "delete" => delete_target(statement, at),
-            "merge" => statement
-                .get(at + 1)
-                .filter(|next| next.is("into"))
-                .and_then(|_| name_at(statement, at + 2))
-                .map(|(name, _)| vec![name]),
+            "merge" => merge_target(statement, at),
             "truncate" => truncate_targets(statement, at),
             "copy" => match copy_target(statement, at) {
                 Copy::From(name) => Some(vec![name]),
@@ -474,6 +470,18 @@ fn update_target(statement: &[Token<'_>], at: usize) -> Option<Vec<String>> {
 }
 
 /// `DELETE FROM [ONLY] <table>`.
+/// The table of `MERGE INTO [ONLY] name`.
+fn merge_target(statement: &[Token<'_>], at: usize) -> Option<Vec<String>> {
+    if !statement.get(at + 1)?.is("into") {
+        return None;
+    }
+    let mut next = at + 2;
+    if statement.get(next)?.is("only") {
+        next += 1;
+    }
+    name_at(statement, next).map(|(name, _)| vec![name])
+}
+
 fn delete_target(statement: &[Token<'_>], at: usize) -> Option<Vec<String>> {
     if !statement.get(at + 1)?.is("from") {
         return None;

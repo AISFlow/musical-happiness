@@ -55,12 +55,78 @@ async fn a_read_is_not_kept_past_its_greatest_age() {
     let cache = Stamped::new(ROOMY, MaxAge::default());
     cache.insert(&store, "k".to_owned(), 1, stamp(&store), 0);
     let now = Instant::now();
-    assert_eq!(cache.get_at(&store, "k", now), Some(1), "young");
+    assert_eq!(value_at(&cache, &store, now), Some(1), "young");
     assert_eq!(
-        cache.get_at(&store, "k", now + MAX_AGE),
+        value_at(&cache, &store, now + MAX_AGE),
         None,
         "as old as it may be"
     );
+}
+
+fn value_at(cache: &Stamped<String, i32>, store: &Store, now: Instant) -> Option<i32> {
+    cache.get_at(store, "k", now).map(|(value, _)| value)
+}
+
+#[tokio::test]
+async fn a_read_is_as_old_as_when_it_began() {
+    let store = store().await;
+    let cache = Stamped::new(ROOMY, MaxAge::default());
+    let stamp = stamp(&store);
+    let began = stamp.read_at();
+    let just_before = began + MAX_AGE.saturating_sub(Duration::from_millis(1));
+    cache.insert_at(&store, ("k".to_owned(), 1), stamp, 0, began + MAX_AGE);
+    assert_eq!(
+        value_at(&cache, &store, began),
+        None,
+        "a read that came back as old as it may be is not kept"
+    );
+    cache.insert_at(&store, ("k".to_owned(), 1), stamp, 0, just_before);
+    assert_eq!(
+        value_at(&cache, &store, just_before),
+        Some(1),
+        "one that came back sooner is kept for the rest of its age"
+    );
+    assert_eq!(
+        value_at(&cache, &store, began + MAX_AGE),
+        None,
+        "and no longer than from when it began"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_is_given_with_another_only_if_it_held_while_the_other_was_looked_up() {
+    let store = store().await;
+    let decisions = Stamped::new(ROOMY, MaxAge::default());
+    let boards = Stamped::new(ROOMY, MaxAge::default());
+    decisions.insert(&store, "k".to_owned(), "may see", stamp(&store), 0);
+    boards.insert(&store, "k".to_owned(), "as it was", stamp(&store), 0);
+    assert_eq!(
+        decisions.get_together(&store, "k", || boards.get(&store, "k")),
+        Some(("may see", "as it was")),
+        "both current"
+    );
+    // Between the two lookups a write moves what the decision rests on, and the board
+    // is read again after it and kept: the decision is not given with that board.
+    let together = decisions.get_together(&store, "k", || {
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                store
+                    .hold_write_for_test(&["UPDATE containers SET id = id"])
+                    .await
+                    .release()
+                    .await
+                    .expect("the write commits");
+            });
+        });
+        boards.insert(&store, "k".to_owned(), "as it is now", stamp(&store), 0);
+        boards.get(&store, "k")
+    });
+    assert_eq!(
+        together, None,
+        "a decision read before the write is not paired with a board read after it"
+    );
+    assert_eq!(boards.get(&store, "k"), Some("as it is now"));
+    assert_eq!(decisions.get(&store, "k"), None, "nor current itself");
 }
 
 #[tokio::test]

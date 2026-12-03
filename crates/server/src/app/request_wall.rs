@@ -160,7 +160,9 @@ impl RequestWall {
     }
 
     /// The board and what the user may do on it, as last decided in `org_store`'s
-    /// organization, if both are current and `reuse` allows.
+    /// organization, if both are current together and `reuse` allows: the decision is
+    /// current still once the board is looked up, so that no decision read before a
+    /// write of who may see what is paired with a board kept after it.
     pub(super) fn container(
         &self,
         org_store: &Store,
@@ -173,8 +175,11 @@ impl RequestWall {
         }
         let org = org_store.tenant().org_id().as_deref().and_then(id)?;
         let (user, container) = id(user_id).zip(id(container_id))?;
-        let decision = self.decisions.get(org_store, &(org, user, container))?;
-        let board = self.containers.get(org_store, &(org, container))?;
+        let (decision, board) =
+            self.decisions
+                .get_together(org_store, &(org, user, container), || {
+                    self.containers.get(org_store, &(org, container))
+                })?;
         Some((board, decision))
     }
 
@@ -209,8 +214,9 @@ impl RequestWall {
             boards: org_id.as_deref(),
             ..access
         };
+        // The decision rests on the actor's read too: its age counts from the earlier.
         let (Some(stamp), Some(_)) = (
-            org_store.stamp(read, reads),
+            org_store.stamp(read.aged_from(actor_read), reads),
             org_store.stamp(actor_read, access),
         ) else {
             return;

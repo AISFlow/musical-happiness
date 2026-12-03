@@ -53,6 +53,10 @@ fn every_spelling_of_a_write_names_its_table() {
             "users",
         ),
         (
+            "MERGE INTO ONLY sessions AS s USING src ON s.id = src.id WHEN MATCHED THEN DELETE",
+            "sessions",
+        ),
+        (
             "INSERT INTO users (id) VALUES ($1) ON CONFLICT (id) DO UPDATE SET name = excluded.name",
             "users",
         ),
@@ -106,6 +110,7 @@ fn a_write_whose_target_cannot_be_placed_is_unknown() {
         "CREATE TRIGGER t AFTER INSERT ON users EXECUTE FUNCTION f()",
         "COPY sessions",
         "SELECT $tag$ never closed",
+        "MERGE INTO ONLY",
     ] {
         assert_eq!(written(text), Written::Unknown, "{text}");
     }

@@ -28,7 +28,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use sqlx::types::Uuid;
@@ -139,11 +139,13 @@ impl Visibility {
 
     /// The stamp of `org`'s access read after `fence`, if no write of it was under way
     /// since and none abandoned is unsettled: its own count's and the shared one's.
-    /// Never waits; `None` also where a lock was poisoned.
+    /// Never waits, not for a dispatch that reads the counts as it queues nor for a
+    /// writer that starts or ends: `None` where a count is taken, or its lock poisoned,
+    /// and the read is used once.
     pub(crate) fn stamp(&self, org: Uuid, fence: u64, now: Instant) -> Option<AccessStamp> {
-        let shared = self.shared.read().ok()?;
+        let shared = self.shared.try_read().ok()?;
         let count = self.org(org);
-        let own = count.lock().ok()?;
+        let own = count.try_read().ok()?;
         let idle =
             |count: &Count| count.writers == 0 && count.revision <= fence && count.settled_at(now);
         (idle(&shared) && idle(&own)).then_some(AccessStamp {
@@ -154,15 +156,16 @@ impl Visibility {
     }
 
     /// Whether nothing of `stamp`'s organization was written since it was taken, and
-    /// nothing is under way or unsettled.
+    /// nothing is under way or unsettled. Never waits, as [`Self::stamp`]: not current
+    /// where a count is taken or its lock poisoned.
     pub(crate) fn is_current(&self, stamp: AccessStamp, now: Instant) -> bool {
-        let Ok(shared) = self.shared.read() else {
+        let Ok(shared) = self.shared.try_read() else {
             return false;
         };
         let Some(count) = self.try_org(stamp.org) else {
             return false;
         };
-        let Ok(own) = count.lock() else {
+        let Ok(own) = count.try_read() else {
             return false;
         };
         let current = |count: &Count, revision: u64| {
@@ -176,7 +179,7 @@ impl Visibility {
     fn org(&self, org: Uuid) -> Guarded {
         match self.orgs.lock() {
             Ok(mut orgs) => Arc::clone(orgs.entry(org).or_default()),
-            Err(_) => Arc::new(Mutex::new(Count {
+            Err(_) => Arc::new(RwLock::new(Count {
                 writers: 1,
                 ..Count::default()
             })),
@@ -203,7 +206,7 @@ impl Visibility {
         match moves {
             Moves::Org(org) => {
                 let count = self.org(org);
-                let mut count = lock(&count);
+                let mut count = write(&count);
                 count.start(self.clock.tick());
             }
             Moves::All => {
@@ -215,7 +218,7 @@ impl Visibility {
 
     /// Starts a writer on `every`.
     fn start_every(&self) {
-        let mut every = lock(&self.every);
+        let mut every = write(&self.every);
         every.start(self.clock.tick());
     }
 
@@ -227,7 +230,7 @@ impl Visibility {
         match moves {
             Moves::Org(org) => {
                 if let Some(guarded) = self.try_org(org) {
-                    lock(&guarded).end_many(1, unsettled, self.clock.tick());
+                    write(&guarded).end_many(1, unsettled, self.clock.tick());
                 }
             }
             Moves::All => {
@@ -241,7 +244,7 @@ impl Visibility {
 
     /// Ends `writers` increments on `every`, poisoned or not.
     fn try_end_every(&self, writers: usize, unsettled: Option<Instant>) {
-        lock(&self.every).end_many(writers, unsettled, self.clock.tick());
+        write(&self.every).end_many(writers, unsettled, self.clock.tick());
     }
 
     /// Wakes readers waiting on active writers.
@@ -259,7 +262,7 @@ impl Visibility {
             Reach::Org(org) => {
                 let shared = self.shared.read().unwrap_or_else(PoisonError::into_inner);
                 let count = self.org(org);
-                let own = lock(&count);
+                let own = read(&count);
                 with(
                     shared.writers + own.writers,
                     VisibilityVersion {
@@ -271,7 +274,7 @@ impl Visibility {
                 )
             }
             Reach::Every => {
-                let every = lock(&self.every);
+                let every = read(&self.every);
                 with(
                     every.writers,
                     VisibilityVersion {
@@ -323,12 +326,20 @@ impl Visibility {
     }
 }
 
-/// A count's lock, poisoned or not: what a holder does under it leaves the count whole
-/// (its arithmetic, or a dispatch of [`Visibility::if_current`] that reads it), so the
-/// writers keep starting and ending exactly. A stamp of a request is not given and not
-/// current under a poisoned lock all the same ([`Visibility::stamp`]).
-fn lock(count: &Mutex<Count>) -> MutexGuard<'_, Count> {
-    count.lock().unwrap_or_else(PoisonError::into_inner)
+/// A count taken alone, by a writer that starts or ends: poisoned or not, for what a
+/// holder does under it (its arithmetic) leaves the count whole, so the writers keep
+/// starting and ending exactly. A stamp of a request is not given and not current under
+/// a poisoned lock all the same ([`Visibility::stamp`]).
+fn write(count: &RwLock<Count>) -> RwLockWriteGuard<'_, Count> {
+    count.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A count read by a dispatch ([`Visibility::if_current`]), which holds it while it
+/// queues: shared with the other dispatches and with the requests' stamps, which only
+/// try it, and keeping only the writers out. A panic of a dispatch under it poisons
+/// nothing, for a lock held shared is never poisoned.
+fn read(count: &RwLock<Count>) -> RwLockReadGuard<'_, Count> {
+    count.read().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Which counts a [`Writing`] actually incremented, so `Drop` releases only what

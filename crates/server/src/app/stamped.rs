@@ -88,12 +88,11 @@ pub(crate) struct Limits {
     pub(crate) bytes: usize,
 }
 
-/// One kept read.
+/// One kept read, as old as its stamp's read ([`Stamp::read_at`]).
 #[derive(Debug)]
 struct Entry<V> {
     value: V,
     stamp: Stamp,
-    filled_at: Instant,
     weight: usize,
     /// Which insertion of its key this is: the queue's older mentions of the key are
     /// of insertions that were replaced.
@@ -139,32 +138,68 @@ impl<K: Eq + Hash + Clone, V: Clone> Stamped<K, V> {
     }
 
     /// What was read for `key`, if it is still current and younger than its greatest
-    /// age ([`MAX_AGE`]).
+    /// age ([`MAX_AGE`]), counted from when the read began.
     pub(crate) fn get<Q>(&self, store: &Store, key: &Q) -> Option<V>
     where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
         self.get_at(store, key, Instant::now())
+            .map(|(value, _)| value)
     }
 
-    fn get_at<Q>(&self, store: &Store, key: &Q, now: Instant) -> Option<V>
+    /// What was read for `key`, as [`Self::get`], together with what `then` looks up
+    /// after it: only if the read is still current once `then` has looked. It was
+    /// current before `then` looked and after, and a write moves the revisions of what
+    /// it writes both when it starts and when it ends, so it was current all the while:
+    /// the two held together at the moment `then` looked, and no write between them
+    /// pairs what this read with what `then` read after that write.
+    pub(crate) fn get_together<Q, T>(
+        &self,
+        store: &Store,
+        key: &Q,
+        then: impl FnOnce() -> Option<T>,
+    ) -> Option<(V, T)>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        let (value, stamp) = self.get_at(store, key, Instant::now())?;
+        let other = then()?;
+        store.is_current(&stamp).then_some((value, other))
+    }
+
+    fn get_at<Q>(&self, store: &Store, key: &Q, now: Instant) -> Option<(V, Stamp)>
     where
         K: Borrow<Q>,
         Q: Hash + Eq + ?Sized,
     {
         let entries = self.entries.read().ok()?;
         let entry = entries.map.get(key)?;
-        let fresh = now.saturating_duration_since(entry.filled_at) < self.max_age.get();
-        (fresh && store.is_current(&entry.stamp)).then(|| entry.value.clone())
+        let fresh = now.saturating_duration_since(entry.stamp.read_at()) < self.max_age.get();
+        (fresh && store.is_current(&entry.stamp)).then(|| (entry.value.clone(), entry.stamp))
     }
 
     /// Keeps what was read for `key` under `stamp`, at the cost of `heap` bytes beyond
-    /// the key's and the value's own size. Kept only while the stamp is current, and in
-    /// place of what is kept for the key unless that was read later: a read that comes
-    /// back late keeps nothing.
+    /// the key's and the value's own size. Kept only while the stamp is current and the
+    /// read younger than its greatest age, counted from when it began, and in place of
+    /// what is kept for the key unless that was read later: a read that comes back late
+    /// keeps nothing, and one that took longer than it may be kept is not kept at all.
     pub(crate) fn insert(&self, store: &Store, key: K, value: V, stamp: Stamp, heap: usize) {
-        if !store.is_current(&stamp) {
+        self.insert_at(store, (key, value), stamp, heap, Instant::now());
+    }
+
+    fn insert_at(
+        &self,
+        store: &Store,
+        (key, value): (K, V),
+        stamp: Stamp,
+        heap: usize,
+        now: Instant,
+    ) {
+        if now.saturating_duration_since(stamp.read_at()) >= self.max_age.get()
+            || !store.is_current(&stamp)
+        {
             return;
         }
         let weight = heap
@@ -195,7 +230,6 @@ impl<K: Eq + Hash + Clone, V: Clone> Stamped<K, V> {
             Entry {
                 value,
                 stamp,
-                filled_at: Instant::now(),
                 weight,
                 generation,
             },

@@ -73,6 +73,23 @@ impl Clock {
 pub struct Fence {
     pub(crate) visibility: u64,
     pub(crate) revisions: u64,
+    /// When it was taken: the age of what is read after it counts from here, so that
+    /// what was changed past the store's writes before a read that came back late is
+    /// not kept any longer for it.
+    pub(crate) at: Instant,
+}
+
+impl Fence {
+    /// This fence, for a read that also rests on another made after `earlier`: the
+    /// writes it may not have seen are still those after this fence, and its age counts
+    /// from the earlier of the two.
+    #[must_use]
+    pub fn aged_from(self, earlier: Self) -> Self {
+        Self {
+            at: self.at.min(earlier.at),
+            ..self
+        }
+    }
 }
 
 /// What a cached read depends on, by identifier. A part that is not a valid
@@ -93,14 +110,23 @@ pub struct Stamp {
     access: Option<AccessStamp>,
     account: Option<BucketStamp>,
     boards: Option<BucketStamp>,
+    read_at: Instant,
 }
 
 impl Stamp {
+    /// When the read began ([`Fence`]): its age counts from here.
+    #[must_use]
+    pub fn read_at(&self) -> Instant {
+        self.read_at
+    }
+
     /// Whether this stamp was taken after `other`, of the same things, at revisions that
-    /// moved on since: a read under it is the newer of the two.
+    /// moved on since or the same, by a read that began no sooner: a read under it is
+    /// the newer of the two.
     #[must_use]
     pub fn supersedes(&self, other: &Self) -> bool {
         self != other
+            && self.read_at >= other.read_at
             && newer_or_same(self.access, other.access, AccessStamp::newer_or_same)
             && newer_or_same(self.account, other.account, BucketStamp::newer_or_same)
             && newer_or_same(self.boards, other.boards, BucketStamp::newer_or_same)
@@ -294,7 +320,11 @@ impl Revisions {
 #[derive(Debug)]
 pub(crate) struct Writing<'a> {
     revisions: &'a Revisions,
-    /// The organization of the handle, whose boards its writes of boards are.
+    /// The organization of the handle, whose boards its writes of boards are: a handle
+    /// of an organization reaches no other's rows, for its wall is never open (only
+    /// [`crate::Tenant::System`]'s is, which names none and so moves every
+    /// organization's), and the one organization it may move its wall to is one it is
+    /// making, of which nothing was read yet (`Scope::in_new_organization`).
     org: Option<Uuid>,
     /// The counts this write moved on as it started, each once.
     started: Mutex<Vec<(Kind, Key)>>,
@@ -379,6 +409,7 @@ impl Store {
         Fence {
             visibility: self.inner.visibility.clock_now(),
             revisions: self.inner.revisions.clock.now(),
+            at: Instant::now(),
         }
     }
 
@@ -416,6 +447,7 @@ impl Store {
             access,
             account,
             boards,
+            read_at: fence.at,
         })
     }
 

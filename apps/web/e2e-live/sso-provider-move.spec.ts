@@ -70,6 +70,9 @@ test('an administrator moves the organization to another provider, and a member 
   browser,
   baseURL,
 }) => {
+  // Some 25 seconds on CI's machines, and up to five more while the server's kept read
+  // of the aged session (below) runs out.
+  test.setTimeout(60_000);
   const base = baseURL ?? '';
   const api = await signedIn(base, ADMIN);
   const [workspace] = (await (

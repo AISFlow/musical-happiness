@@ -59,10 +59,26 @@ async fn a_dispatch_requires_the_same_settled_revision() {
 
 #[tokio::test]
 async fn an_abandoned_write_stops_caching_for_a_while_but_not_dispatch() {
-    let visibility = Visibility::settling_for(Duration::from_millis(50));
+    // Longer than any test runs: the times are read from the count, not waited out.
+    const SETTLE: Duration = Duration::from_secs(3600);
+    let visibility = Visibility::settling_for(SETTLE);
+    let unsettled_until = || {
+        visibility
+            .every
+            .read()
+            .expect("unpoisoned")
+            .unsettled_until
+            .expect("an abandoned write is unsettled")
+    };
     let writing = visibility.writing(Tenant::Unset);
     writing.statement("DELETE FROM public_links");
+    let abandoned = Instant::now();
     drop(writing);
+    let until = unsettled_until();
+    assert!(
+        until >= abandoned + SETTLE && until <= Instant::now() + SETTLE,
+        "unsettled for the settle time from when it was given up"
+    );
     let unsettled = visibility.version(Tenant::Unset).await;
     assert!(!unsettled.cacheable(), "its outcome may still land");
     let mut sent = false;
@@ -79,10 +95,37 @@ async fn an_abandoned_write_stops_caching_for_a_while_but_not_dispatch() {
         !visibility.version(Tenant::Unset).await.cacheable(),
         "another successful write does not prove the abandoned one settled"
     );
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(unsettled_until(), until, "nor moves its time");
+    let every = *visibility.every.read().expect("unpoisoned");
+    let just_before = until
+        .checked_sub(Duration::from_millis(1))
+        .expect("an instant");
+    assert!(!every.settled_at(just_before));
     assert!(
-        visibility.version(Tenant::Unset).await.cacheable(),
+        every.settled_at(until),
         "after the settle time reads are cached again"
+    );
+}
+
+#[test]
+fn an_abandoned_write_that_ends_last_brings_no_others_time_forward() {
+    let now = Instant::now();
+    let (early, late) = (now + Duration::from_secs(1), now + Duration::from_secs(2));
+    let mut count = count::Count::default();
+    count.start(1);
+    count.start(2);
+    count.end_many(1, Some(late), 3);
+    count.end_many(1, Some(early), 4);
+    assert!(
+        !count.settled_at(early),
+        "the one given up first, but ended last, does not end the other's time"
+    );
+    assert!(count.settled_at(late));
+    count.start(5);
+    count.end_many(1, None, 6);
+    assert!(
+        !count.settled_at(early),
+        "a write that settled ends no abandoned one's time"
     );
 }
 
@@ -396,34 +439,95 @@ async fn confirmed_rollback_is_settled_but_abandoned_transaction_is_not() {
 }
 
 #[tokio::test]
-async fn a_poisoned_organization_lock_keeps_its_writers_exact_and_caches_nothing() {
+async fn a_dispatch_holds_up_no_request_and_one_that_panics_poisons_nothing() {
     let visibility = Visibility::default();
-    let poisoned_org = Uuid::from_u128(1);
-    let healthy_org = Uuid::from_u128(2);
-    let version = visibility.version(Tenant::Org(poisoned_org)).await;
+    let (dispatched, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let version = visibility.version(Tenant::Org(dispatched)).await;
+
+    // A request's read is stamped, and its stamp checked, while a dispatch queues
+    // under the counts: from the very thread, which would never come back if either
+    // waited for the dispatch.
+    let mut stamped_meanwhile = false;
+    assert!(visibility.if_current(version, || {
+        stamped_meanwhile = visibility
+            .stamp(dispatched, visibility.clock_now(), Instant::now())
+            .is_some_and(|stamp| visibility.is_current(stamp, Instant::now()));
+    }));
+    assert!(
+        stamped_meanwhile,
+        "a request is stamped while a dispatch queues"
+    );
+
     let panic_in_send = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         visibility.if_current(version, || panic!("caller callback panicked"));
     }));
     assert!(panic_in_send.is_err(), "callback panic propagates");
 
-    // A write of the poisoned organization starts and ends, and one of another
-    // organization that names it too: neither panics, on its way or as it drops.
-    let writing = visibility.writing(Tenant::Org(poisoned_org));
+    // A write of that organization starts and ends, and one of another that names it
+    // too: neither panics, on its way or as it drops.
+    let writing = visibility.writing(Tenant::Org(dispatched));
     writing.invalidate();
     writing.settled();
     drop(writing);
-    let writing = visibility.writing(Tenant::Org(healthy_org));
+    let writing = visibility.writing(Tenant::Org(other));
     writing.invalidate();
-    writing.invalidate_of(poisoned_org);
+    writing.invalidate_of(dispatched);
     writing.settled();
     drop(writing);
 
     // Every writer ended: nothing waits for one, and the broadcasts go on.
-    for tenant in [
-        Tenant::Org(poisoned_org),
-        Tenant::Org(healthy_org),
-        Tenant::Unset,
-    ] {
+    for tenant in [Tenant::Org(dispatched), Tenant::Org(other), Tenant::Unset] {
+        let version = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            visibility.version(tenant),
+        )
+        .await
+        .expect("no writer is left started");
+        assert!(version.cacheable(), "{tenant:?} is settled");
+    }
+    // The dispatch's panic poisoned nothing: both organizations' reads are stamped.
+    let fence = visibility.clock_now();
+    let now = Instant::now();
+    let stamp = visibility
+        .stamp(dispatched, fence, now)
+        .expect("the panic of a dispatch poisons nothing");
+    assert!(visibility.stamp(other, fence, now).is_some());
+
+    // A count a writer has taken, as it starts or ends, gives a request no stamp and
+    // keeps none current, at once: the request asks the store.
+    let count = visibility.org(dispatched);
+    let taken = count.write().expect("unpoisoned");
+    assert_eq!(visibility.stamp(dispatched, fence, now), None);
+    assert!(!visibility.is_current(stamp, now));
+    drop(taken);
+    assert!(visibility.is_current(stamp, now), "and it was only taken");
+}
+
+#[tokio::test]
+async fn a_poisoned_organization_count_keeps_its_writers_exact_and_caches_nothing() {
+    let visibility = Visibility::default();
+    let (poisoned, healthy) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    let count = visibility.org(poisoned);
+    let panicked = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let _taken = count.write().expect("unpoisoned");
+                panic!("a writer panics with the count taken");
+            })
+            .join()
+    });
+    assert!(panicked.is_err() && count.is_poisoned());
+
+    let writing = visibility.writing(Tenant::Org(poisoned));
+    writing.invalidate();
+    writing.settled();
+    drop(writing);
+    let writing = visibility.writing(Tenant::Org(healthy));
+    writing.invalidate();
+    writing.invalidate_of(poisoned);
+    writing.settled();
+    drop(writing);
+    for tenant in [Tenant::Org(poisoned), Tenant::Org(healthy), Tenant::Unset] {
         let version = tokio::time::timeout(
             std::time::Duration::from_millis(100),
             visibility.version(tenant),
@@ -435,6 +539,6 @@ async fn a_poisoned_organization_lock_keeps_its_writers_exact_and_caches_nothing
     // A request's read of the poisoned organization is never stamped; another's is.
     let fence = visibility.clock_now();
     let now = Instant::now();
-    assert_eq!(visibility.stamp(poisoned_org, fence, now), None);
-    assert!(visibility.stamp(healthy_org, fence, now).is_some());
+    assert_eq!(visibility.stamp(poisoned, fence, now), None);
+    assert!(visibility.stamp(healthy, fence, now).is_some());
 }
