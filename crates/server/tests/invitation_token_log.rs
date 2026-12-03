@@ -228,9 +228,8 @@ async fn the_token_of_an_invitation_is_not_logged_stored_or_answered_again() {
         "<html><body>the app</body></html>",
     )
     .expect("the index page is written");
-    let database = TestDatabase::create(&directory).await;
+    let database = TestDatabase::create().await;
     let config = Configuration {
-        database_kind: database.db_type().as_str().to_owned(),
         database_connection: database.database_connection().to_owned(),
         web_app_path: web_app_path.display().to_string(),
         file_storage: "local".to_owned(),

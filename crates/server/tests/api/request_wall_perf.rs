@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use fvoci_model::{ContainerVisibility, IssuedApiToken};
 use fvoci_server::app::Reuse;
 use fvoci_store::testing::{share_a_count_of_accounts, share_a_count_of_boards, time_sql};
-use fvoci_store::{Access, Call, DbType, Observer, Store, Tenant};
+use fvoci_store::{Access, Call, Observer, Store, Tenant};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Method, StatusCode};
 use serde_json::json;
@@ -54,7 +54,7 @@ impl Observer for CallCounter {
         };
     }
 
-    fn waited_for_connection(&self, _db: DbType, _waited: Duration) {}
+    fn waited_for_connection(&self, _waited: Duration) {}
 }
 
 /// Counts the calls of `ts`'s store from here on. What its caches keep is kept for an
@@ -364,12 +364,11 @@ async fn assertion_b_concurrency_throughput_and_p99_against_8_conn_pool() {
     let cached_rps = total / cached_wall.as_secs_f64();
     let uncached_rps = total / uncached_wall.as_secs_f64();
     println!(
-        "REQUEST_WALL_BENCH db={} pool=8 concurrency={CONCURRENCY} total={TOTAL_REQUESTS} \
+        "REQUEST_WALL_BENCH pool=8 concurrency={CONCURRENCY} total={TOTAL_REQUESTS} \
          uncached_calls={uncached_calls} cached_calls={cached_calls} \
          uncached_rps={uncached_rps:.1} cached_rps={cached_rps:.1} speedup={:.2}x \
          uncached_p50_us={} uncached_p95_us={} uncached_p99_us={} \
          cached_p50_us={} cached_p95_us={} cached_p99_us={}",
-        ts.app.store().db_type().as_str(),
         cached_rps / uncached_rps,
         percentile_us(&uncached_lats, 50),
         percentile_us(&uncached_lats, 95),
@@ -611,8 +610,7 @@ async fn a_request_that_changes_something_asks_the_store() {
         "a server that holds its lock reuses"
     );
 
-    let kind = ts.app.store().db_type();
-    let elsewhere = Store::open(kind, &ts.config.database_connection)
+    let elsewhere = Store::open(&ts.config.database_connection)
         .await
         .expect("another process opens the database");
     let user1 = ts.client.me().await.id;

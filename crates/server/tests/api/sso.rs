@@ -1359,12 +1359,6 @@ pub(crate) async fn two_organizations(fake: &FakeProvider) -> Two {
 /// told nothing of its taking no password.
 #[tokio::test]
 async fn one_organizations_wall_is_not_anothers() {
-    use fvoci_store::DbType;
-    use fvoci_store::testing::db_type_of_the_tests;
-    if db_type_of_the_tests() != DbType::Postgres {
-        // An SQLite database holds one organization.
-        return;
-    }
     let fake = FakeProvider::start().await;
     let Two {
         ts,
@@ -1436,12 +1430,6 @@ async fn one_organizations_wall_is_not_anothers() {
 /// told of what is not theirs: that it is not there.
 #[tokio::test]
 async fn who_has_no_place_in_the_organization_learns_nothing_of_its_wall() {
-    use fvoci_store::DbType;
-    use fvoci_store::testing::db_type_of_the_tests;
-    if db_type_of_the_tests() != DbType::Postgres {
-        // An SQLite database holds one organization.
-        return;
-    }
     let fake = FakeProvider::start().await;
     let Two {
         ts,
@@ -1506,12 +1494,6 @@ async fn who_has_no_place_in_the_organization_learns_nothing_of_its_wall() {
 #[tokio::test]
 async fn a_link_into_an_organization_that_takes_no_password_lets_no_password_in() {
     use fvoci_model::User;
-    use fvoci_store::DbType;
-    use fvoci_store::testing::db_type_of_the_tests;
-    if db_type_of_the_tests() != DbType::Postgres {
-        // An SQLite database holds one organization.
-        return;
-    }
     let fake = FakeProvider::start().await;
     let Two {
         ts, ours, theirs, ..

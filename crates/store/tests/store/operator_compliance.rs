@@ -1,5 +1,5 @@
 //! Korean PIPA statutory register immutability, automatic legal logging, PII-free
-//! destruction ledger, and personal-space exclusion invariants (SQLite and PostgreSQL).
+//! destruction ledger, and personal-space exclusion invariants.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -11,7 +11,7 @@ use fvoci_model::{
 };
 use fvoci_store::testing::time_sql;
 use fvoci_store::{
-    AgeConfirmation, AuditListScope, DbType, Erasing, ErasureAudit, ErasureEnd, ErasureInitiator,
+    AgeConfirmation, AuditListScope, Erasing, ErasureAudit, ErasureEnd, ErasureInitiator,
     NewAdminPrivilege, NewOperatorAudit, ReconsentInput, RegisterQuery, Signup, SignupStart,
     SuspensionAction, SuspensionOutcome,
 };
@@ -615,106 +615,6 @@ async fn statutory_logs_enforce_on_delete_restrict() {
     test.teardown().await;
 }
 
-/// On SQLite, `PRAGMA recursive_triggers = ON` ensures `INSERT OR REPLACE` fires
-/// `BEFORE DELETE` immutability triggers on all four statutory tables.
-#[tokio::test]
-async fn sqlite_insert_or_replace_blocked_on_immutable_registers() {
-    if common::db_type() != DbType::Sqlite {
-        return;
-    }
-    let test = common::setup().await;
-    let now = wall_now_ms();
-    let admin = common::user(&test, "sqlite_replace_admin").await;
-
-    let audit_id = test
-        .record_operator_audit(&NewOperatorAudit {
-            actor_user_id: Some(&admin),
-            actor_channel: OperatorAuditChannel::WebAdmin,
-            client_ip: "127.0.0.1",
-            user_agent: "test",
-            action: "users_search",
-            subject_user_id: None,
-            target_org_id: None,
-            reason: "original audit",
-            outcome: OperatorAuditOutcome::Succeeded,
-            detail: json!({}),
-            created_at: now,
-        })
-        .await
-        .expect("audit inserted");
-    assert!(
-        test.execute_unchecked(&format!(
-            "INSERT OR REPLACE INTO operator_audit_log (id, actor_user_id, actor_channel, \
-             client_ip, user_agent, action, reason, outcome, detail, created_at) VALUES \
-             ('{audit_id}', '{admin}', 'web_admin', '', '', 'users_search', 'replaced', \
-             'succeeded', '{{}}', {now})"
-        ))
-        .await
-        .is_err(),
-        "INSERT OR REPLACE on operator_audit_log must be blocked by recursive trigger"
-    );
-
-    let priv_id = new_id();
-    test.execute_unchecked(&format!(
-        "INSERT INTO admin_privilege_log (id, actor_user_id, actor_channel, target_user_id, \
-         granted, reason, client_ip, created_at) VALUES ('{priv_id}', '{admin}', 'web_admin', \
-         '{admin}', 1, 'original', '', {now})"
-    ))
-    .await
-    .expect("privilege inserted");
-    assert!(
-        test.execute_unchecked(&format!(
-            "INSERT OR REPLACE INTO admin_privilege_log (id, actor_user_id, actor_channel, \
-             target_user_id, granted, reason, client_ip, created_at) VALUES ('{priv_id}', \
-             '{admin}', 'web_admin', '{admin}', 0, 'replaced', '', {now})"
-        ))
-        .await
-        .is_err(),
-        "INSERT OR REPLACE on admin_privilege_log must be blocked by recursive trigger"
-    );
-
-    let dest_id = new_id();
-    test.execute_unchecked(&format!(
-        "INSERT INTO privacy_destruction_log (id, subject_ref, kind, actor_channel, \
-         actor_user_id, reason, destroyed_items, created_at) VALUES ('{dest_id}', \
-         'sha256:orig', 'account_erased_operator', 'web_admin', '{admin}', \
-         'operator_erasure', '{{}}', {now})"
-    ))
-    .await
-    .expect("destruction inserted");
-    assert!(
-        test.execute_unchecked(&format!(
-            "INSERT OR REPLACE INTO privacy_destruction_log (id, subject_ref, kind, \
-             actor_channel, actor_user_id, reason, destroyed_items, created_at) VALUES \
-             ('{dest_id}', 'sha256:tampered', 'account_erased_operator', 'web_admin', \
-             '{admin}', 'operator_erasure', '{{}}', {now})"
-        ))
-        .await
-        .is_err(),
-        "INSERT OR REPLACE on privacy_destruction_log must be blocked by recursive trigger"
-    );
-
-    let consent_id = new_id();
-    test.execute_unchecked(&format!(
-        "INSERT INTO user_consent_log (id, user_id, terms_version, privacy_version, \
-         age_confirmed, source, created_at) VALUES ('{consent_id}', '{admin}', '2026-01', \
-         '2026-01', 1, 'signup', {now})"
-    ))
-    .await
-    .expect("consent inserted");
-    assert!(
-        test.execute_unchecked(&format!(
-            "INSERT OR REPLACE INTO user_consent_log (id, user_id, terms_version, \
-             privacy_version, age_confirmed, source, created_at) VALUES ('{consent_id}', \
-             '{admin}', 'tampered', '2026-01', 0, 'signup', {now})"
-        ))
-        .await
-        .is_err(),
-        "INSERT OR REPLACE on user_consent_log must be blocked by recursive trigger"
-    );
-    test.teardown().await;
-}
-
 /// Persisted erasure initiator metadata survives a crash between `begin_account_erasure`
 /// and `finish_account_erasure`, so default housekeeping recovery still logs the original
 /// operator erasure kind, channel, actor, and canonical reason code.
@@ -1029,7 +929,7 @@ async fn suspended_user_excluded_from_background_notification_queries() {
 }
 
 /// `privacy_destruction_log.reason` is locked by a SQL `CHECK` constraint to the three
-/// canonical PII-free reason codes on both SQLite and PostgreSQL.
+/// canonical PII-free reason codes.
 #[tokio::test]
 async fn privacy_destruction_log_reason_check_rejects_arbitrary_values() {
     let test = common::setup().await;

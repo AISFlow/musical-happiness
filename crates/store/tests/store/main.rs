@@ -1,10 +1,9 @@
 //! Integration tests for `fvoci-store`, exercising the store operations and schema on
-//! both SQLite and PostgreSQL.
+//! PostgreSQL.
 //!
-//! They run against SQLite by default. Set `FVOCI_STORE_TEST_DB_TYPE=postgres` and
-//! `FVOCI_STORE_TEST_CONN_STRING` to a PostgreSQL URL to run them against PostgreSQL; each
-//! test then works in a schema of its own. The role of the URL and the third variable
-//! one test needs are described in `fvoci_store::testing`.
+//! `cargo xtask test` runs them on a PostgreSQL server it starts: each test works in a
+//! database of its own, a copy of a template the superuser migrated. The two URLs they
+//! need are described in `fvoci_store::testing`.
 
 #![expect(
     clippy::disallowed_methods,
@@ -98,7 +97,6 @@ mod sessions;
 mod setup;
 mod signup_lock_order;
 mod signups;
-mod sqlite_wal;
 mod subscriptions;
 mod table_owner;
 mod tenancy;

@@ -189,10 +189,6 @@ async fn invitation_mail_requires_smtp_but_plain_links_still_work() {
 
 #[tokio::test]
 async fn invitation_mail_cannot_use_another_organizations_token() {
-    // Several organizations are a PostgreSQL deployment; SQLite refuses that mode.
-    if fvoci_store::testing::db_type_of_the_tests() != fvoci_store::DbType::Postgres {
-        return;
-    }
     let smtp = FakeSmtp::start_on(0).await;
     let th = Setup::native()
         .smtp(smtp.settings())

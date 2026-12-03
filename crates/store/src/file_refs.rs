@@ -19,7 +19,7 @@ use crate::Store;
 use crate::block_derived::Refreshing;
 use crate::body_versions;
 use crate::comment_versions;
-use crate::db::{Dialect, FromRow, Id, LockRank, RowLock, Scope, Sql, SqlFragment, Time, Unranked};
+use crate::db::{FromRow, Id, LockRank, RowLock, Scope, Sql, SqlFragment, Time, Unranked};
 use crate::error::StoreError;
 use crate::files::{FILE_COLUMN_COUNT, FILE_COLUMNS};
 use crate::loose_objects;
@@ -165,10 +165,9 @@ pub(crate) async fn refresh(
 
 /// Holds the records of the files that the images and file blocks of a block's body
 /// name and that it did not show before (`before`), until the transaction ends;
-/// refuses the block if its board has no record of one. On PostgreSQL the collector skips a record this
+/// refuses the block if its board has no record of one. The collector skips a record this
 /// lock holds ([`Store::collect_unreferenced_files`]), and a record it deleted first is
-/// not found here once its transaction ended; on SQLite the transaction is the only
-/// writer.
+/// not found here once its transaction ended.
 async fn hold_new_body_files(
     scope: &mut Scope<'_>,
     block: &Block,
@@ -333,19 +332,12 @@ pub(crate) async fn mark(
     changing
         .push_fragment(&scope.same_organization(&[("r", "files")]))
         .push("))");
-    if scope.dialect() == Dialect::Postgres {
-        let ids = hold_marks(scope, only, &changing).await?;
-        for batch in ids.chunks(MARK_BATCH) {
-            let mut sql = mark_statement(scope, &changing);
-            sql.push(" AND id IN (")
-                .bind_list(batch.iter().map(|id| Id(id)))
-                .push(")");
-            scope.execute(sql).await?;
-        }
-    } else {
-        // SQLite's transaction is already the only writer.
+    let ids = hold_marks(scope, only, &changing).await?;
+    for batch in ids.chunks(MARK_BATCH) {
         let mut sql = mark_statement(scope, &changing);
-        narrow_marks(&mut sql, only);
+        sql.push(" AND id IN (")
+            .bind_list(batch.iter().map(|id| Id(id)))
+            .push(")");
         scope.execute(sql).await?;
     }
     Ok(())

@@ -1,6 +1,5 @@
 //! Integration tests for attachment `search_text`, `file_refs.in_block` GC/search
-//! separation, version-update `search_outbox` enqueueing, and DB `search_text` matching
-//! (on both SQLite and PostgreSQL).
+//! separation, version-update `search_outbox` enqueueing, and DB `search_text` matching.
 
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -10,8 +9,8 @@ use fvoci_model::{
     DuplicateAs, FileRecord, JsonMap, new_id,
 };
 use fvoci_store::{
-    CopyChanges, CopyTitles, DbType, RestoredCopy, SearchDocument, SearchTarget, Store, Tenant,
-    TextFound, TextSearch, VersionAdded, VersionRestored, VersionSearchText,
+    CopyChanges, CopyTitles, RestoredCopy, SearchDocument, SearchTarget, Store, Tenant, TextFound,
+    TextSearch, VersionAdded, VersionRestored, VersionSearchText,
 };
 use serde_json::json;
 
@@ -559,25 +558,23 @@ async fn attachment_search_enforces_template_and_organization_isolation() {
         EMPTY_DOCS
     );
 
-    if store.db_type() == DbType::Postgres {
-        let (store_b, ws_b, card_b_id) = seed_second_org_attachment_card(store).await;
-        assert_finds_card(&store_b, &ws_b, &["타조직비밀키워드"], &card_b_id).await;
-        assert_eq!(
-            run_text_search(store, &ws_a, &["타조직비밀키워드"]).await,
-            EMPTY_IDS
-        );
-        assert_eq!(
-            run_text_search(store, &ws_b, &["타조직비밀키워드"]).await,
-            EMPTY_IDS
-        );
-        assert_eq!(
-            store
-                .search_documents(&[card_b_id.as_str()])
-                .await
-                .expect("cross-org search_documents"),
-            EMPTY_DOCS
-        );
-    }
+    let (store_b, ws_b, card_b_id) = seed_second_org_attachment_card(store).await;
+    assert_finds_card(&store_b, &ws_b, &["타조직비밀키워드"], &card_b_id).await;
+    assert_eq!(
+        run_text_search(store, &ws_a, &["타조직비밀키워드"]).await,
+        EMPTY_IDS
+    );
+    assert_eq!(
+        run_text_search(store, &ws_b, &["타조직비밀키워드"]).await,
+        EMPTY_IDS
+    );
+    assert_eq!(
+        store
+            .search_documents(&[card_b_id.as_str()])
+            .await
+            .expect("cross-org search_documents"),
+        EMPTY_DOCS
+    );
 
     test.teardown().await;
 }

@@ -59,15 +59,7 @@ async fn without_the_database_the_server_is_alive_and_not_ready_and_says_no_more
     let response = ready(&server).await;
     response.check_error(StatusCode::SERVICE_UNAVAILABLE, "not ready: database");
     let text = response.text().to_lowercase();
-    for cause in [
-        "pool",
-        "closed",
-        "sqlx",
-        "sqlite",
-        "postgres",
-        "error",
-        "127.0.0.1",
-    ] {
+    for cause in ["pool", "closed", "sqlx", "postgres", "error", "127.0.0.1"] {
         assert!(!text.contains(cause), "no cause in the answer: {text}");
     }
     let body = scrape(&server).await;
@@ -90,12 +82,7 @@ async fn without_the_database_the_server_is_alive_and_not_ready_and_says_no_more
 #[tokio::test]
 async fn readiness_refuses_a_database_missing_a_required_table() {
     let server = Setup::native().start().await;
-    server
-        .app
-        .store()
-        .execute_unchecked("DROP TABLE sessions")
-        .await
-        .expect("the test removes a required table");
+    server.execute_as_owner("DROP TABLE sessions").await;
     assert!(
         server.app.store().count_live_sessions(1, 0).await.is_err(),
         "session operations cannot run with the incomplete schema"

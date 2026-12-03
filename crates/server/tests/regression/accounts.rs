@@ -33,19 +33,13 @@ pub(crate) async fn system(s: &mut Session) {
         .collect();
     members.sort();
     s.note("ping members", &json!(members));
-    let db_type = ping["dbType"].as_str().unwrap_or_default();
-    assert!(
-        ["sqlite", "postgres"].contains(&db_type),
-        "ping names the database kind, got {db_type:?}"
-    );
-    // The database kind differs between the two test runs, and the version between
-    // releases: the snapshot keeps neither.
+    // The version differs between releases: the snapshot does not keep it.
     assert_eq!(
         ping["version"],
         json!(env!("CARGO_PKG_VERSION")),
         "ping gives the server's version"
     );
-    s.note("ping version", &json!(["<version>", "<db>"]));
+    s.note("ping version", &json!(["<version>"]));
     s.get("client config", &format!("{API}/client-config"))
         .await;
     s.get(

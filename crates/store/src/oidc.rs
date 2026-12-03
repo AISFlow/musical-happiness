@@ -432,9 +432,9 @@ impl Store {
 }
 
 /// Holds the provider of the transaction's organization, there or not, until the
-/// transaction ends: changes and removals of it are one after the other. On PostgreSQL
-/// the organization's row is held (no key of it changes, so its references are not held
-/// up); on SQLite a transaction that writes holds the database.
+/// transaction ends: changes and removals of it are one after the other. The
+/// organization's row is held (no key of it changes, so its references are not held
+/// up).
 pub(crate) async fn hold_provider_of_organization<'c>(
     scope: &mut Scope<'c>,
 ) -> Result<OrganizationHeld<'c>, StoreError> {
@@ -452,7 +452,7 @@ pub(crate) async fn hold_provider_of_organization<'c>(
 /// ([`LockRank::Provider`]). A trial of pending settings, which writes the provider and
 /// holds the account of its trier, holds the provider first, as a sign-in and a token
 /// through it hold it before their account: the other way round, a trial and a token
-/// would wait for each other. On SQLite a transaction that writes holds the database.
+/// would wait for each other.
 pub(crate) async fn hold_provider_row(
     scope: &mut Scope<'_>,
     provider_id: &str,

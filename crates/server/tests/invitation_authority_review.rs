@@ -11,8 +11,7 @@ mod common;
 use std::time::Duration;
 
 use fvoci_model::{Container, Invitation, new_id};
-use fvoci_store::testing::db_type_of_the_tests;
-use fvoci_store::{DbType, Store, StoreError};
+use fvoci_store::{Store, StoreError};
 use reqwest::StatusCode;
 use serde_json::json;
 use tokio::task::JoinHandle;
@@ -118,9 +117,6 @@ async fn private_board(client: &Client, title: &str) -> Container {
 
 #[tokio::test]
 async fn acceptance_rechecks_the_inviter_after_waiting_for_its_link() {
-    if db_type_of_the_tests() != DbType::Postgres {
-        return;
-    }
     let th = Setup::native().start().await.init_basic().await;
     let maker = th.client2.me().await.id;
     th.client
@@ -191,9 +187,6 @@ enum MembershipLoss {
 }
 
 async fn a_new_board_keeps_an_admin_during(loss: MembershipLoss) {
-    if db_type_of_the_tests() != DbType::Postgres {
-        return;
-    }
     let th = Setup::native().start().await.init_basic().await;
     let admin = th.client.me().await.id;
     let leaving = th.client2.me().await.id;
@@ -253,9 +246,6 @@ async fn a_board_created_during_guest_demotion_is_handed_over() {
 #[tokio::test]
 async fn a_board_made_after_a_removal_listed_the_boards_keeps_an_admin() {
     const TITLE: &str = "Made after the boards were listed";
-    if db_type_of_the_tests() != DbType::Postgres {
-        return;
-    }
     let th = Setup::native().start().await.init_basic().await;
     let admin = th.client.me().await.id;
     let leaving = th.client2.me().await.id;

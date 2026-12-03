@@ -421,20 +421,19 @@ async fn a_comment_that_names_nobody_or_someone_unseen_is_kept_and_read_without_
     let agent = agent_writing(&th, &th.client).await;
     let mut named = vec![(UNKNOWN_ID.to_owned(), "ghost".to_owned())];
     // An account of another organization is somebody, whom the reader does not see.
-    if fvoci_store::testing::db_type_of_the_tests() == fvoci_store::DbType::Postgres {
-        let (theirs, _, _) = crate::workspaces::another_organization(&th).await;
-        let mut stranger = fvoci_model::User {
-            id: fvoci_model::new_id(),
-            username: "stranger.elsewhere".to_owned(),
-            email: "stranger.elsewhere@sample.com".to_owned(),
-            ..fvoci_model::User::default()
-        };
-        theirs
-            .create_user(&mut stranger)
-            .await
-            .expect("their user is stored");
-        named.push((stranger.id, stranger.username));
-    }
+    let (theirs, _, _) = crate::workspaces::another_organization(&th).await;
+    let mut stranger = fvoci_model::User {
+        id: fvoci_model::new_id(),
+        username: "stranger.elsewhere".to_owned(),
+        email: "stranger.elsewhere@sample.com".to_owned(),
+        ..fvoci_model::User::default()
+    };
+    theirs
+        .create_user(&mut stranger)
+        .await
+        .expect("their user is stored");
+    named.push((stranger.id, stranger.username));
+
     let on_the_card = json!({"workspaceId": TEST_WORKSPACE_ID, "kind": "card",
                              "containerId": board.id, "itemId": card["id"]});
     for (id, name) in &named {

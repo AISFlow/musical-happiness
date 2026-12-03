@@ -74,7 +74,7 @@ pub(crate) async fn note_created(
 }
 
 /// How many lines [`note_created_many`] writes in one statement: eleven values a line,
-/// well within what either database binds in one.
+/// well within what PostgreSQL binds in one.
 const CREATED_PER_STATEMENT: usize = 500;
 
 /// Notes that the cards among `blocks`, which were just stored new, were made, as
