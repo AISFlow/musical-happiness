@@ -4,18 +4,20 @@
   numeric ones); the 1%/99% winsorizing switch; and the codebook of the
   numeric variables. Files are read here, in the browser, and go nowhere:
   one over the limit is refused before it is read, and one read after
-  another was chosen is let go.
+  another was chosen, cells were pasted, or the example was taken is let
+  go. The file field is a plain one, nothing bound to its value: it is
+  cleared at once, so the same file can be chosen again.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Button } from '$lib/ui/button/index.js';
-  import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import CodebookEditor from './CodebookEditor.svelte';
   import { exampleCsv } from './data/example.ts';
   import { LIMITS, type DelimitedProblem } from './data/delimited.ts';
+  import { FILE_FIELD } from './file-field.ts';
   import type { StudioState } from './studio.svelte.ts';
 
   interface Props {
@@ -27,7 +29,7 @@
   const uid = $props.id();
   let pasted = $state('');
   let unreadable = $state(false);
-  /** The file chosen last: what an earlier choice reads after it is not loaded. */
+  /** What was loaded last, a file chosen or not: what an earlier choice reads after it is not loaded. */
   let reading = 0;
 
   const PROBLEMS: Record<DelimitedProblem, () => string> = {
@@ -68,21 +70,28 @@
   }
 
   function loadPasted(): void {
+    reading += 1;
     unreadable = false;
     if (studio.load(pasted, m.academic_data_pasted())) pasted = '';
+  }
+
+  function loadExample(): void {
+    reading += 1;
+    unreadable = false;
+    studio.load(exampleCsv(), m.academic_data_example_name());
   }
 </script>
 
 <div class="grid min-w-0 gap-4">
   <div class="grid gap-1.5">
     <Label for="{uid}-file">{m.academic_data_file()}</Label>
-    <Input
+    <input
       id="{uid}-file"
       type="file"
       accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
-      class="roomy:min-h-touch"
+      class={FILE_FIELD}
       data-testid="academic-data-file"
-      onchange={(event: Event & { currentTarget: HTMLInputElement }) => void chooseFile(event)}
+      onchange={(event) => void chooseFile(event)}
     />
   </div>
 
@@ -105,14 +114,7 @@
       >
         {m.academic_data_load()}
       </Button>
-      <Button
-        variant="outline"
-        class="roomy:min-h-touch"
-        onclick={() => {
-          unreadable = false;
-          studio.load(exampleCsv(), m.academic_data_example_name());
-        }}
-      >
+      <Button variant="outline" class="roomy:min-h-touch" onclick={loadExample}>
         {m.academic_data_example()}
       </Button>
     </div>

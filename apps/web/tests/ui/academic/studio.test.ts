@@ -18,10 +18,12 @@ import { bodyExtensions } from '$lib/editor/extensions.ts';
 import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
 import AcademicStudio from '$lib/features/academic/AcademicStudio.svelte';
 import { AcademicStudioOpener } from '$lib/features/academic/opener.svelte.ts';
+import { exampleCsv } from '$lib/features/academic/data/example.ts';
 import { tablesDocx } from '$lib/features/academic/export/docx.ts';
 import { tableMarkdown } from '$lib/features/academic/export/markdown.ts';
 import { fitsInBody, insertMarkdown, insertText } from '$lib/features/academic/insert.ts';
 import { MAX_CORRELATED, StudioState } from '$lib/features/academic/studio.svelte.ts';
+import { studioNumbers, studioTable } from '$lib/features/academic/table-words.ts';
 import { cell, type AcademicTable } from '$lib/features/academic/table/model.ts';
 
 import { doc, paragraph, text } from '../../support/body-docs.ts';
@@ -263,6 +265,47 @@ describe('the studio', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
   });
 
+  it('lets go of a file read that ends after cells were pasted or the example was taken', async () => {
+    render(AcademicStudio, { props: { open: true, opener: new AcademicStudioOpener() } });
+    const input = await screen.findByTestId<HTMLInputElement>('academic-data-file');
+    const summary = () => screen.getByTestId('academic-data-summary').textContent;
+    /** Chooses a file whose read ends when the returned function is called. */
+    const chooseSlow = async (): Promise<() => Promise<void>> => {
+      const slow = new File(['a,b\n1,2\n3,4\n5,6'], 'slow.csv');
+      let finish: (text: string) => void = () => undefined;
+      vi.spyOn(slow, 'text').mockReturnValue(
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      Object.defineProperty(input, 'files', { value: [slow], configurable: true, writable: true });
+      await fireEvent.change(input);
+      return async () => {
+        finish('a,b\n1,2\n3,4\n5,6');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      };
+    };
+    let finish = await chooseSlow();
+    await fireEvent.input(screen.getByTestId('academic-data-paste'), {
+      target: { value: 'x\ty\n1\t2\n3\t4' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Load' }));
+    expect(summary()).toContain('Pasted cells: 2 rows');
+    await finish();
+    expect(summary()).toContain('Pasted cells: 2 rows');
+    finish = await chooseSlow();
+    await fireEvent.click(screen.getByRole('button', { name: 'Use example data' }));
+    expect(summary()).toContain('Example firm-years: 48 rows');
+    await finish();
+    expect(summary()).toContain('Example firm-years: 48 rows');
+    // A read nothing came after is loaded.
+    finish = await chooseSlow();
+    await finish();
+    await waitFor(() => {
+      expect(summary()).toContain('slow.csv: 3 rows');
+    });
+  });
+
   it('cites pasted BibTeX in APA and in KCI', async () => {
     render(AcademicStudio, { props: { open: true, opener: new AcademicStudioOpener() } });
     await fireEvent.click(await screen.findByRole('tab', { name: 'Citations' }));
@@ -303,5 +346,22 @@ describe('the state of the studio', () => {
     expect(studio.variables).toEqual(names.slice(0, MAX_CORRELATED));
     studio.toggleVariable('v20', true);
     expect(studio.variables).toHaveLength(MAX_CORRELATED);
+  });
+
+  it('heads each model with the number the editor gives it, an empty one before it left out', () => {
+    const studio = new StudioState();
+    expect(studio.load(exampleCsv(), 'example.csv')).toBe(true);
+    studio.setKind('regression');
+    studio.addModel();
+    studio.addModel();
+    const [first, , third] = studio.models;
+    if (!first || !third) throw new Error('no models');
+    first.regressors = [];
+    third.regressors = [];
+    const built = studioTable(studio, studioNumbers(studio));
+    expect(built?.table.head[0]?.map((each) => each.text)).toEqual(['', '(2)']);
+    third.regressors = ['size'];
+    const both = studioTable(studio, studioNumbers(studio));
+    expect(both?.table.head[0]?.map((each) => each.text)).toEqual(['', '(2)', '(3)']);
   });
 });

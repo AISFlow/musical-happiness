@@ -11,13 +11,13 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Button } from '$lib/ui/button/index.js';
-  import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import { BIB_LIMITS } from './cite/bibtex.ts';
   import { bibliography, bibliographyBlocks, inlineCitation, yearLabels } from './cite/format.ts';
   import { fullName } from './cite/reference.ts';
+  import { FILE_FIELD } from './file-field.ts';
   import { canWriteNow, insertBlocks, insertText, type Inserted } from './insert.ts';
   import type { StudioState } from './studio.svelte.ts';
 
@@ -78,14 +78,14 @@
 <div class="grid min-w-0 gap-4">
   <div class="grid gap-1.5">
     <Label for="{uid}-file">{m.academic_cite_file()}</Label>
-    <Input
+    <input
       id="{uid}-file"
       type="file"
       multiple
       accept=".bib,.ris,.txt"
-      class="roomy:min-h-touch"
+      class={FILE_FIELD}
       data-testid="academic-cite-file"
-      onchange={(event: Event & { currentTarget: HTMLInputElement }) => void chooseFile(event)}
+      onchange={(event) => void chooseFile(event)}
     />
   </div>
   <div class="grid gap-1.5">

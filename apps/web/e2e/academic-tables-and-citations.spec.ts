@@ -5,8 +5,10 @@
  * files saved; a CSV file read into a card's descriptive table; BibTeX
  * pasted and cited in APA and KCI, its reference list put in; a table
  * inside the body's grid but too large for its room refused before it goes
- * in, the studio working on; and on a phone (390 × 844) every field at least 16 px, nothing wider than the
- * screen, while on a desktop (1280 × 800) the table shows whole.
+ * in, the studio working on, and one refused in the middle of a long line
+ * whose rest it would send too; and on a phone (390 × 844) every field at
+ * least 16 px, nothing wider than the screen, while on a desktop
+ * (1280 × 800) the table shows whole.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -270,4 +272,55 @@ test('a table too large for the body is refused before it goes in, and the studi
   await expect(body.locator('table')).toHaveCount(1);
   await expect(body.locator('table')).toContainText('roa');
   await expect(page.getByText('was too large to send')).toHaveCount(0);
+});
+
+test('a table that fits alone is refused in the middle of a long line, whose rest it would send too', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  const body = await newPage(page);
+  await body.click();
+  await page.keyboard.press('ControlOrMeta+End');
+  const tail = 'the rest of the line. '.repeat(1000).slice(0, 20_000);
+  await page.keyboard.type('Before ');
+  await page.keyboard.insertText(tail);
+  await page.keyboard.press('ControlOrMeta+Home');
+  await expect(body.locator('p').first()).toHaveText(`Before ${tail}`);
+  // After "Before ", where a slash opens the menu.
+  for (const key of Array.from('Before ', () => 'ArrowRight')) await page.keyboard.press(key);
+  await slash(page, 'academic', 'Academic table or citation');
+  await expect(studio(page)).toBeVisible();
+
+  // Ten variables of long names: under what the room takes at once, but not with 20 KB more.
+  const names = Array.from({ length: 10 }, (_, at) => `v${at}_${'x'.repeat(4000)}`);
+  const rows = Array.from({ length: 5 }, (_, row) => names.map((_, at) => row * at).join(','));
+  // As a script sets a file, the field's input and change events in one task.
+  await page.getByTestId('academic-data-file').setInputFiles({
+    name: 'long.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from([names.join(','), ...rows].join('\n')),
+  });
+  await expect(page.getByTestId('academic-data-summary')).toContainText('5 rows, 10 columns');
+  await studio(page).getByRole('tab', { name: 'Table' }).click();
+  await studio(page).getByRole('button', { name: 'Insert into body' }).click();
+  await expect(page.getByTestId('academic-status')).toHaveText(
+    'This table is too large to put into the body at once. Save this one as a file instead.',
+  );
+  await expect(body.locator('table')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(studio(page)).toHaveCount(0);
+  await expect(body.locator('p').first()).toHaveText(`Before ${tail}`);
+
+  // On a line of its own the same table goes in, and stays.
+  await openStudio(page, body);
+  await studio(page).getByRole('tab', { name: 'Table' }).click();
+  await studio(page).getByRole('button', { name: 'Insert into body' }).click();
+  await expect(page.getByTestId('academic-status')).toHaveText('Put into the body.');
+  await page.keyboard.press('Escape');
+  await expect(body.locator('table')).toHaveCount(1);
+  await expect(body.locator('p').first()).toHaveText(`Before ${tail}`);
+  await expect(page.getByText('was too large to send')).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
