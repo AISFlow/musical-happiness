@@ -9,7 +9,7 @@ use fvoci_store::{
 };
 use tokio::sync::Barrier;
 
-use crate::common::{self};
+use crate::common;
 
 fn signup(username: &str, email: &str, now: i64) -> Signup {
     Signup {

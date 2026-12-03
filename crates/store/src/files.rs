@@ -11,8 +11,7 @@ use fvoci_model::{Block, BlockType, ContainerKinds, FileRecord};
 use crate::Store;
 use crate::container_kinds;
 use crate::db::{
-    Dialect, FromRow, Id, LockRank, OptId, OptTime, Param, Row, RowLock, Scope, Sql, SqlFragment,
-    Time,
+    FromRow, Id, LockRank, OptId, OptTime, Param, Row, RowLock, Scope, Sql, SqlFragment, Time,
 };
 use crate::error::StoreError;
 
@@ -186,51 +185,16 @@ impl Store {
     /// [`StoreError::Database`] if the query fails.
     pub async fn organization_storage_bytes(&self) -> Result<i64, StoreError> {
         self.with_conn(async |scope| {
-            let org = scope.org()?;
-            let sql = match scope.dialect() {
-                Dialect::Postgres => scope.sql(
-                    "SELECT CAST(\
-                     COALESCE((SELECT SUM(size) FROM files), 0) + \
-                     COALESCE((SELECT SUM(size) FROM file_versions), 0) + \
-                     COALESCE((SELECT SUM(size) FROM uploads WHERE closed_at IS NULL), 0) \
-                     AS BIGINT)",
-                ),
-                Dialect::Sqlite => {
-                    let mut sql = scope.sql(
-                        "SELECT \
-                         COALESCE((SELECT SUM(f.size) FROM files AS f \
-                           JOIN containers AS c ON c.id = f.container_id \
-                           JOIN workspaces AS w ON w.id = c.workspace_id \
-                           WHERE w.org_id = ",
-                    );
-                    sql.bind(org.clone())
-                        .push_bind(
-                            "), 0) + \
-                             COALESCE((SELECT SUM(fv.size) FROM file_versions AS fv \
-                               JOIN files AS f ON f.id = fv.file_id \
-                               JOIN containers AS c ON c.id = f.container_id \
-                               JOIN workspaces AS w ON w.id = c.workspace_id \
-                               WHERE w.org_id = ",
-                            org.clone(),
-                        )
-                        .push_bind(
-                            "), 0) + \
-                             COALESCE((SELECT SUM(u.size) FROM uploads AS u \
-                               WHERE u.closed_at IS NULL AND (\
-                                 u.container_id IN (SELECT c.id FROM containers AS c \
-                                   JOIN workspaces AS w ON w.id = c.workspace_id \
-                                   WHERE w.org_id = ",
-                            org.clone(),
-                        )
-                        .push_bind(
-                            ") OR u.container_id IN (SELECT w.id FROM workspaces AS w \
-                               WHERE w.org_id = ",
-                            org,
-                        )
-                        .push("))), 0)");
-                    sql
-                }
-            };
+            // The wall keeps the sums to the handle's organization; one it does not
+            // name is refused, not answered with nothing.
+            scope.org()?;
+            let sql = scope.sql(
+                "SELECT CAST(\
+                 COALESCE((SELECT SUM(size) FROM files), 0) + \
+                 COALESCE((SELECT SUM(size) FROM file_versions), 0) + \
+                 COALESCE((SELECT SUM(size) FROM uploads WHERE closed_at IS NULL), 0) \
+                 AS BIGINT)",
+            );
             Ok(scope.first(sql).await?.unwrap_or(0))
         })
         .await
@@ -296,10 +260,6 @@ pub(crate) fn check_new_path(path: &str) -> Result<(), StoreError> {
 pub(crate) async fn other_spellings(scope: &mut Scope<'_>) -> Result<Vec<String>, StoreError> {
     let trashed_path = scope.json_element_text("f", "path");
     let trashed_files = scope.json_elements("d.files", "f");
-    let (bs_fn, bs_arg) = match scope.dialect() {
-        Dialect::Sqlite => ("instr(", ", char(92)) > 0"),
-        Dialect::Postgres => ("strpos(", ", chr(92)) > 0"),
-    };
     let rough = |p: &SqlFragment| -> SqlFragment {
         let mut rough = SqlFragment::new();
         rough.push_fragment(p).push(" <> '' AND (");
@@ -310,7 +270,10 @@ pub(crate) async fn other_spellings(scope: &mut Scope<'_>) -> Result<Vec<String>
                 .push(pattern)
                 .push(" OR ");
         }
-        rough.push(bs_fn).push_fragment(p).push(bs_arg).push(")");
+        rough
+            .push("strpos(")
+            .push_fragment(p)
+            .push(", chr(92)) > 0)");
         rough
     };
     let rough_path = rough(&SqlFragment::of(&["path"]));
@@ -439,25 +402,12 @@ fn build_block_attachments_sql(
     kinds: ContainerKinds,
     budget_i64: i64,
 ) -> Sql {
-    let (org_col, trim_expr, byte_len_expr, take_expr, take_tail) = match scope.dialect() {
-        Dialect::Sqlite => (
-            "",
-            "trim(f.search_text, char(9, 10, 13, 32))",
-            "length(CAST(trim(f.search_text, char(9, 10, 13, 32)) AS BLOB))",
-            "substr(CAST(trimmed_text AS BLOB), 1, ",
-            " - prior_bytes)",
-        ),
-        Dialect::Postgres => (
-            ", r.org_id",
-            r"btrim(f.search_text, E' \t\r\n')",
-            r"octet_length(btrim(f.search_text, E' \t\r\n'))",
-            "substring(convert_to(trimmed_text, 'UTF8') FROM 1 FOR CAST(",
-            " - prior_bytes AS INTEGER))",
-        ),
-    };
-    let mut sql = scope.sql(["SELECT original_name, ", take_expr]);
+    let trim_expr = r"btrim(f.search_text, E' \t\r\n')";
+    let byte_len_expr = r"octet_length(btrim(f.search_text, E' \t\r\n'))";
+    let mut sql = scope
+        .sql("SELECT original_name, substring(convert_to(trimmed_text, 'UTF8') FROM 1 FOR CAST(");
     sql.bind(budget_i64)
-        .push([take_tail, ", (total_bytes > "])
+        .push(" - prior_bytes AS INTEGER)), (total_bytes > ")
         .bind(budget_i64)
         .push([
             ") AS truncated FROM (SELECT f.id, f.original_name, ",
@@ -469,9 +419,7 @@ fn build_block_attachments_sql(
              SUM(",
             byte_len_expr,
             ") OVER () AS total_bytes \
-             FROM (SELECT r.container_id, r.name",
-            org_col,
-            " FROM file_refs AS r \
+             FROM (SELECT r.container_id, r.name, r.org_id FROM file_refs AS r \
              JOIN blocks AS b ON b.id = r.block_id AND b.container_id = r.container_id",
         ])
         .push(&scope.same_organization(&[("b", "r")]))
@@ -485,12 +433,10 @@ fn build_block_attachments_sql(
         .push_bind(" AND w.org_id = ", org.clone())
         .push(" AND w.deleted_at IS NULL");
     container_kinds::push_kinds(&mut sql, "c.kind", kinds);
-    sql.push([
-        " UNION SELECT r.container_id, r.name",
-        org_col,
-        " FROM blocks AS att \
+    sql.push(
+        " UNION SELECT r.container_id, r.name, r.org_id FROM blocks AS att \
          JOIN blocks AS p ON p.id = att.parent_id AND p.container_id = att.container_id",
-    ])
+    )
     .push(&scope.same_organization(&[("p", "att")]))
     .push(" JOIN containers AS c ON c.id = p.container_id")
     .push(&scope.same_organization(&[("c", "p")]))

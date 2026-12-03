@@ -730,9 +730,8 @@ struct Beside {
 }
 
 /// Adds the rows of `csv` to `board` as `options` maps them while a writer keeps adding a
-/// card: on SQLite, where every writer of the server waits for the write, to another
-/// board; on PostgreSQL, where only the writers of the board do, to the same. Every
-/// write beside it is stored, and the import adds `rows` cards.
+/// card to the same board, whose writers alone wait for the import. Every write beside
+/// it is stored, and the import adds `rows` cards.
 #[expect(clippy::print_stderr, reason = "the measurements are for the report")]
 async fn import_beside(
     ts: &TestServer,
@@ -741,12 +740,7 @@ async fn import_beside(
     options: Value,
     rows: u32,
 ) -> Beside {
-    let on_sqlite = fvoci_store::testing::db_type_of_the_tests() == fvoci_store::DbType::Sqlite;
-    let beside = if on_sqlite {
-        board_with_status(ts, ContainerVisibility::Private).await.id
-    } else {
-        board.id.clone()
-    };
+    let beside = board.id.clone();
     let started = std::time::Instant::now();
     let importing = {
         let (client, board_id) = (ts.client.clone(), board.id.clone());
@@ -771,12 +765,8 @@ async fn import_beside(
         longest: took.iter().max().copied().unwrap_or_default(),
     };
     eprintln!(
-        "{rows} rows on {}: import {:?}, {} writes to {} board beside it, the longest {:?}",
-        if on_sqlite { "SQLite" } else { "PostgreSQL" },
-        beside.import_took,
-        beside.writes,
-        if on_sqlite { "another" } else { "the same" },
-        beside.longest,
+        "{rows} rows: import {:?}, {} writes to the same board beside it, the longest {:?}",
+        beside.import_took, beside.writes, beside.longest,
     );
     beside
 }
@@ -806,7 +796,7 @@ async fn a_writer_waits_briefly_while_five_thousand_rows_are_written() {
     let beside = import_beside(&ts, &board, csv, options, 5_000).await;
     // About a second alone on a fast machine in a debug build, ten among the other tests:
     // the bound is half the store's lock timeout, which the writes of one card at a time
-    // went past (19 s on SQLite, 44-78 s of the board held on PostgreSQL).
+    // went past (44-78 s of the board held).
     assert!(
         beside.longest < std::time::Duration::from_secs(30),
         "a writer waits well under the store's lock timeout, not {:?}",

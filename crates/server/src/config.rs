@@ -16,6 +16,9 @@ use serde_json::{Map, Value};
 /// The prefix of the environment variables that override configuration keys.
 pub const ENV_PREFIX: &str = "FVOCI_";
 
+/// The `database_kind` the server runs on, and its default: PostgreSQL, 17 to 19.
+pub const DATABASE_KIND: &str = "postgres";
+
 /// The default of `max_request_bytes`: 12 MiB. The largest block the model accepts, a
 /// title of 16,383 characters and fields of 800,000, takes up to about 3.3 MB as UTF-8,
 /// and a card's body up to 8 MiB with it, so every single valid block fits. Requests of
@@ -130,9 +133,9 @@ pub struct Configuration {
     pub server_url: String,
     /// The port to listen on.
     pub port: u16,
-    /// The database kind: `sqlite` or `postgres`.
+    /// The database kind: `postgres`, the one fvoci runs on (PostgreSQL 17 to 19).
     pub database_kind: String,
-    /// The database connection: the path of an SQLite file, or a PostgreSQL URL.
+    /// The database connection: a PostgreSQL URL.
     pub database_connection: String,
     /// Maximum connections in the server's database pool: 20 unless set. At least 1.
     pub database_max_connections: u32,

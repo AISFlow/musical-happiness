@@ -8,8 +8,8 @@ use fvoci_model::{
     OrgRole, Workspace, WorkspaceRole, new_id,
 };
 use fvoci_store::{
-    AuditEntry, AuditPlace, DbType, Joining, LooseState, OrgRoleChange, Paging, Purged, Standing,
-    Store, StoreError, Taken, Tenant, WorkspaceTrashing,
+    AuditEntry, AuditPlace, Joining, LooseState, OrgRoleChange, Paging, Purged, Standing, Store,
+    StoreError, Taken, Tenant, WorkspaceTrashing,
 };
 
 use crate::common::{self, TestStore};
@@ -759,10 +759,6 @@ async fn the_instance_and_the_organization_keep_one_administration() {
 /// administering it stops administering the instance.
 #[tokio::test]
 async fn the_instance_is_administered_through_its_own_organization_only() {
-    // An SQLite database holds one organization.
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     // The only administrator of the instance, through the test's organization (the
     // oldest), and a plain member of the other.

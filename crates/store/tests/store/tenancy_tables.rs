@@ -3,7 +3,6 @@
 //! hangs on, and what two organizations store in every table.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use fvoci_model::{
     AttendanceStatus, AuditAction, BlockType, Category, CompletionChange, Container, ContainerKind,
@@ -14,7 +13,7 @@ use fvoci_model::{
 };
 use fvoci_store::testing::{GLOBAL_TABLES, ORG_TABLES};
 use fvoci_store::{
-    AuditEntry, DbType, GrantedWorkspace, Issuance, SYSTEM_ORG_ID, Store, Tenant, TokenToIssue,
+    AuditEntry, GrantedWorkspace, Issuance, SYSTEM_ORG_ID, Store, Tenant, TokenToIssue,
 };
 use sqlx::Connection as _;
 
@@ -22,48 +21,81 @@ use crate::common;
 use crate::tenancy::board;
 use fvoci_store::testing::time_sql;
 
-/// The policies hold the role the tests connect as, on tables it owns: a table whose
-/// row-level security is forced and that has no policy reads as empty to it. A
-/// superuser, a role with `BYPASSRLS`, and the owner of a table whose row-level
-/// security is not forced read every row; as one of those, every test of the wall
-/// would pass with the wall gone.
+/// The role the tests connect as is the role the server runs as: it logs in, is no
+/// superuser, has no `BYPASSRLS`, owns no table and may make none, and the wall holds
+/// it. Every table of an organization has its row-level security enabled and forced.
+/// As a superuser, a role with `BYPASSRLS`, or the owner of a table whose row-level
+/// security is not forced, every test of the wall would pass with the wall gone.
 #[tokio::test]
-async fn the_policies_hold_the_role_the_tests_connect_as() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
-    let database = common::empty_database().await;
-    let mut conn = common::connect_past_the_store(database.database_connection()).await;
-    sqlx::raw_sql(
-        "CREATE TABLE probe (x INT); INSERT INTO probe VALUES (1); \
-         ALTER TABLE probe ENABLE ROW LEVEL SECURITY",
+async fn the_role_of_the_tests_owns_nothing_and_is_held_by_the_wall() {
+    let database = fvoci_store::testing::TestDatabase::create().await;
+    let mut conn = sqlx::PgConnection::connect(database.database_connection())
+        .await
+        .expect("the role of the tests connects");
+    let (login, superuser, bypass, create_db, create_role): (bool, bool, bool, bool, bool) =
+        sqlx::query_as(
+            "SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole \
+             FROM pg_roles WHERE rolname = current_user",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .expect("the role is in the catalog");
+    assert!(login, "the role logs in");
+    assert!(!superuser, "the role is no superuser");
+    assert!(!bypass, "the role has no BYPASSRLS");
+    assert!(
+        !create_db && !create_role,
+        "the role makes no database or role"
+    );
+    let owned: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::text FROM pg_class AS c \
+         JOIN pg_namespace AS n ON n.oid = c.relnamespace \
+         WHERE n.nspname = current_schema() AND pg_has_role(c.relowner, 'USAGE') \
+         ORDER BY 1",
     )
-    .execute(&mut conn)
+    .fetch_all(&mut conn)
     .await
-    .expect("the probe is made");
-    let not_forced: i64 = sqlx::query_scalar("SELECT count(*) FROM probe")
+    .expect("the owners are in the catalog");
+    assert_eq!(
+        owned,
+        Vec::<String>::new(),
+        "the role owns nothing of the schema"
+    );
+    let may_create: bool =
+        sqlx::query_scalar("SELECT has_schema_privilege(current_schema(), 'CREATE')")
+            .fetch_one(&mut conn)
+            .await
+            .expect("the privilege is read");
+    assert!(!may_create, "the role makes no table in the schema");
+    let unforced: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::text FROM pg_class AS c \
+         JOIN pg_namespace AS n ON n.oid = c.relnamespace \
+         WHERE n.nspname = current_schema() AND c.relname = ANY($1) \
+         AND NOT (c.relrowsecurity AND c.relforcerowsecurity) ORDER BY 1",
+    )
+    .bind(ORG_TABLES)
+    .fetch_all(&mut conn)
+    .await
+    .expect("the tables are in the catalog");
+    assert_eq!(unforced, Vec::<String>::new(), "row-level security forced");
+    // The system's workspace is in every database: behind the wall, without an
+    // organization named, the role reads none of it, and its owner, past it, does.
+    let held: i64 = sqlx::query_scalar("SELECT count(*) FROM workspaces")
         .fetch_one(&mut conn)
         .await
-        .expect("the probe is read");
-    sqlx::raw_sql("ALTER TABLE probe FORCE ROW LEVEL SECURITY")
-        .execute(&mut conn)
-        .await
-        .expect("row-level security is forced");
-    let forced: i64 = sqlx::query_scalar("SELECT count(*) FROM probe")
-        .fetch_one(&mut conn)
-        .await
-        .expect("the probe is read");
+        .expect("the workspaces are read");
     conn.close().await.expect("the connection closes");
+    let mut administrator = sqlx::PgConnection::connect(database.owner_database_connection())
+        .await
+        .expect("the owner connects");
+    let past: i64 = sqlx::query_scalar("SELECT count(*) FROM workspaces")
+        .fetch_one(&mut administrator)
+        .await
+        .expect("the workspaces are read");
+    administrator.close().await.expect("the connection closes");
     database.remove().await;
-
-    assert_eq!(
-        not_forced, 1,
-        "the role owns its tables: without FORCE the policies do not hold it"
-    );
-    assert_eq!(
-        forced, 0,
-        "with FORCE and no policy the table reads as empty"
-    );
+    assert_eq!(held, 0, "the wall holds the role");
+    assert!(past > 0, "the owner, a superuser, reads past it: {past}");
 }
 
 /// The tables of the test's schema, by name.
@@ -169,9 +201,6 @@ async fn assert_behind_the_wall(
 /// table. A table that a later migration adds and forgets here fails this test.
 #[tokio::test]
 async fn every_table_is_no_organizations_or_behind_the_wall() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let all = tables(&test.database_connection()).await;
     for global in GLOBAL_TABLES {
@@ -713,9 +742,6 @@ async fn a_body_edited_together(store: &Store, board_id: &str, user_id: &str) {
 /// that names no organization reaches none, and the system's reaches all.
 #[tokio::test]
 async fn what_two_organizations_store_stays_apart_in_every_table() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let unset = test.scoped(Tenant::Unset);
     let (other_org, _) = common::organization(&unset, "the other").await;
@@ -792,9 +818,6 @@ async fn what_two_organizations_store_stays_apart_in_every_table() {
 /// handle is not gone. The server purges as the system, which reaches all of it.
 #[tokio::test]
 async fn one_organization_does_not_purge_the_trash_of_another() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let unset = test.scoped(Tenant::Unset);
     let (other_org, _) = common::organization(&unset, "the other").await;
@@ -1087,7 +1110,7 @@ async fn seed_course_meetings_and_exams(
 }
 
 /// The store tells whether the wall holds the role it connects as: the role of the
-/// tests it does, a superuser it does not, and SQLite has no role to ask about.
+/// tests it does, a superuser it does not.
 #[tokio::test]
 async fn the_store_names_a_role_that_is_past_the_wall() {
     let test = common::setup().await;
@@ -1098,12 +1121,8 @@ async fn the_store_names_a_role_that_is_past_the_wall() {
     );
     test.teardown().await;
 
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
-    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("store-tests");
-    let database = fvoci_store::testing::TestDatabase::create_as_superuser(&directory).await;
-    let store = Store::connect(database.db_type(), database.database_connection())
+    let database = fvoci_store::testing::TestDatabase::create_as_superuser().await;
+    let store = Store::connect(database.database_connection())
         .await
         .expect("a store connects as the superuser");
     let role = store.role_past_the_wall().await.expect("the role is read");
@@ -1151,9 +1170,6 @@ async fn a_row_is_held_to_the_organization_of_what_it_hangs_on() {
     // A category takes a built-in template, which is the system organization's: a
     // trigger checks the board when the row is stored (organization_boundary_round2.rs).
     const NOT_HELD: [(&str, &str); 1] = [("category_containers", "container_id")];
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let mut conn = common::connect_past_the_store(&test.database_connection()).await;
     let keys = foreign_keys(&mut conn).await;
@@ -1220,9 +1236,6 @@ async fn a_row_is_held_to_the_organization_of_what_it_hangs_on() {
 /// board opens nothing.
 #[tokio::test]
 async fn a_row_of_one_organization_under_anothers_parent_counts_for_nothing() {
-    if common::db_type() != DbType::Postgres {
-        return;
-    }
     let test = common::setup().await;
     let user_id = common::user(&test, "anybody").await;
     let (other_org, their_workspace) = common::organization(&test, "the other").await;
@@ -1250,14 +1263,14 @@ async fn a_row_of_one_organization_under_anothers_parent_counts_for_nothing() {
         assert!(refused.to_string().contains("foreign key"), "{refused}");
     }
 
-    let mut conn = common::connect_past_the_store(&test.database_connection()).await;
+    let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
     sqlx::raw_sql(
         "ALTER TABLE workspace_members DROP CONSTRAINT workspace_members_workspace_org_fkey; \
          ALTER TABLE public_links DROP CONSTRAINT public_links_container_org_fkey",
     )
     .execute(&mut conn)
     .await
-    .expect("the keys are dropped in the test's own schema");
+    .expect("the owner drops the keys in the test's own database");
     conn.close().await.expect("the connection closes");
 
     for forged in &forgeries {

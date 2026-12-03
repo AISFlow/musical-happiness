@@ -1,5 +1,5 @@
 //! The revisions a server keeps its cached reads in step with ([`Store::stamp`],
-//! [`Store::is_current`]), on SQLite and PostgreSQL: what each write moves, that a
+//! [`Store::is_current`]): what each write moves, that a
 //! write under way leaves nothing stamped and keeps nobody waiting, and that an
 //! abandoned one leaves its scope uncached.
 

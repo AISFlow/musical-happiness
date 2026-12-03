@@ -47,7 +47,7 @@ esac
 EOF
 chmod +x "$WORK/bin/gh"
 
-RUST='"rust-postgres","rust-postgres-versions","rust-sqlite"'
+RUST='"rust-postgres","rust-postgres-versions"'
 WEB='"web-check","web-e2e","web-e2e-apple","web-storybook","web-unit"'
 BUILD='"web-build","web-e2e","web-e2e-apple","web-e2e-live"'
 # Artifacts as GitHub lists them: of a run (11) of this repository's branch, of a fork's
@@ -373,14 +373,14 @@ expect_verdict() {
 needs() {
   jq --null-input --compact-output --arg plan "$1" --arg skip "$2" --arg a "$3" --arg b "$4" \
     '{plan: {result: $plan, outputs: (if $skip == "-" then {} else {skip: $skip} end)},
-      "rust-sqlite": {result: $a, outputs: {}}, "web-e2e": {result: $b, outputs: {}}}'
+      "rust-postgres": {result: $a, outputs: {}}, "web-e2e": {result: $b, outputs: {}}}'
 }
 
 expect_verdict "all passed" 0 "$(needs success '[]' success success)"
 expect_verdict "one failed" 1 "$(needs success '[]' success failure)"
 expect_verdict "one was cancelled" 1 "$(needs success '[]' cancelled success)"
 expect_verdict "one skipped by the plan" 0 "$(needs success '["web-e2e"]' success skipped)"
-expect_verdict "one skipped that the plan ran" 1 "$(needs success '["rust-sqlite"]' success skipped)"
+expect_verdict "one skipped that the plan ran" 1 "$(needs success '["rust-postgres"]' success skipped)"
 expect_verdict "one skipped by the plan ran anyway" 0 "$(needs success '["web-e2e"]' success success)"
 expect_verdict "the plan failed" 1 "$(needs failure - skipped skipped)"
 expect_verdict "the plan was cancelled" 1 "$(needs cancelled - skipped skipped)"
@@ -431,22 +431,21 @@ full_needs() {
 }
 
 expect_verdict "every Rust job skipped by a web-only plan" 0 \
-  "$(full_needs "[$RUST]" rust-sqlite=skipped rust-postgres=skipped rust-postgres-versions=skipped)"
+  "$(full_needs "[$RUST]" rust-postgres=skipped rust-postgres-versions=skipped)"
 expect_verdict "a sharded Rust job whose matrix failed fails ci-done" 1 \
   "$(full_needs '[]' rust-postgres=failure)"
 expect_verdict "the store's tests on PostgreSQL 17 or 19 failing fails ci-done" 1 \
   "$(full_needs '[]' rust-postgres-versions=failure)"
 expect_verdict "the store's tests on PostgreSQL 17 and 19 skipped without the plan fail ci-done" 1 \
-  "$(full_needs '["rust-sqlite","rust-postgres"]' rust-sqlite=skipped rust-postgres=skipped \
-    rust-postgres-versions=skipped)"
+  "$(full_needs '["rust-postgres"]' rust-postgres=skipped rust-postgres-versions=skipped)"
 expect_verdict "every web job skipped by a Rust-only plan" 0 \
   "$(full_needs "[$WEB]" web-check=skipped web-unit=skipped web-storybook=skipped \
     web-e2e=skipped web-e2e-apple=skipped)"
 expect_verdict "the unit tests failing in one time zone fail ci-done" 1 \
   "$(full_needs '[]' web-unit=failure)"
 expect_verdict "the stories skipped without the plan fail ci-done" 1 \
-  "$(full_needs "[$RUST]" rust-sqlite=skipped rust-postgres=skipped \
-    rust-postgres-versions=skipped web-storybook=skipped)"
+  "$(full_needs "[$RUST]" rust-postgres=skipped rust-postgres-versions=skipped \
+    web-storybook=skipped)"
 expect_verdict "one group of the live servers failing fails ci-done" 1 \
   "$(full_needs '[]' web-e2e-live=failure)"
 

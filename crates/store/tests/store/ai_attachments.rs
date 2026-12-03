@@ -1,5 +1,4 @@
-//! Store integration tests for [`Store::block_attachment_texts`] across both SQLite and
-//! PostgreSQL: direct body references + child `attachment` blocks, deduplication,
+//! Store integration tests for [`Store::block_attachment_texts`]: direct body references + child `attachment` blocks, deduplication,
 //! `file_refs.in_block = true` enforcement (history-only refs excluded), empty-text
 //! skipping, `ContainerKinds::SHARED` diary exclusion, SQL cumulative byte budget,
 //! container mismatch isolation, and cross-organization isolation.
@@ -9,7 +8,7 @@ use fvoci_model::{
     ContainerVisibility, DiaryDate, DiaryMaking, ENTRIES_PER_DIARY, FileRecord, JsonMap,
     NewDiaryEntry, new_id,
 };
-use fvoci_store::{BlockAttachmentText, DbType, Store, StoreError, Tenant};
+use fvoci_store::{BlockAttachmentText, Store, StoreError, Tenant};
 use serde_json::json;
 
 use crate::common;
@@ -323,11 +322,9 @@ async fn cross_organization_and_unscoped_handles_cannot_read_block_attachment_te
         .await
         .remove(0);
 
-    let (theirs, their_ws) = if common::db_type() == DbType::Postgres {
+    let (theirs, their_ws) = {
         let (other_org, other_ws) = common::organization(&unset, "other-org").await;
         (test.for_org(&other_org).expect("other org store"), other_ws)
-    } else {
-        common::in_own_space(&test, &user_id).await
     };
     let their_board = common::create_test_boards(&theirs, &their_ws, &user_id, 1)
         .await

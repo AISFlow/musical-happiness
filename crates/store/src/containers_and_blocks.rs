@@ -225,7 +225,6 @@ impl Store {
             files::check_new_path(&file.path)?;
         }
         self.transaction(async |scope| {
-            // On SQLite the transaction holds the database from its start.
             scope.wait_for_turn(BUILTIN_TEMPLATES_LOCK).await?;
             // Under READ COMMITTED, the default, the read below sees what the transaction
             // that held the lock before committed. A stricter isolation level would take

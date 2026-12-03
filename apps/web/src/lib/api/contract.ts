@@ -14059,9 +14059,7 @@ export interface components {
             buildDate: string;
             /** @description The commit the server was built from; empty unless set at build time. */
             commit: string;
-            /** @description The database kind: `sqlite` or `postgres`. */
-            dbType: string;
-            /** @description The database's version string. */
+            /** @description The version string of the PostgreSQL the server runs on. */
             dbVersion: string;
             /** @description The version of the server, the one the contract's `info.version` gives too. */
             version: string;

@@ -3,21 +3,19 @@
 use fvoci_model::{ContainerKind, SearchHit, SearchKind, SnippetPart};
 
 use crate::Store;
-use crate::db::{Dialect, Id, Scope, Sql};
+use crate::db::{Id, Scope, Sql};
 use crate::error::StoreError;
 
 /// Maximum number of trip hits returned per search request.
 const MAX_TRIP_SEARCH_LIMIT: usize = 100;
 
-/// Adds a case-insensitive substring check using `instr` (SQLite) or `strpos` (PostgreSQL),
-/// never `LIKE`, avoiding wildcard interpretation and quadratic pattern backtracking.
-fn push_contains(sql: &mut Sql, dialect: Dialect, column: &'static str, word: &str) {
+/// Adds a case-insensitive substring check using `strpos`, never `LIKE`, avoiding
+/// wildcard interpretation and quadratic pattern backtracking. ASCII letters alone are
+/// put in lower case, as `lower` does under the collation `C`.
+fn push_contains(sql: &mut Sql, column: &'static str, word: &str) {
     let needle = word.to_ascii_lowercase();
-    match dialect {
-        Dialect::Sqlite => sql.push_bind(["instr(lower(", column, "), "], needle),
-        Dialect::Postgres => sql.push_bind(["strpos(lower(", column, " COLLATE \"C\"), "], needle),
-    };
-    sql.push(") > 0");
+    sql.push_bind(["strpos(lower(", column, " COLLATE \"C\"), "], needle)
+        .push(") > 0");
 }
 
 /// Builds snippet parts highlighting the first occurrence of any query word.
@@ -153,7 +151,6 @@ async fn search_trip_titles(
     limit: i64,
     hits: &mut Vec<SearchHit>,
 ) -> Result<(), StoreError> {
-    let dialect = scope.dialect();
     let mut sql = scope.sql(
         "SELECT c.id, c.title FROM containers AS c \
          WHERE c.workspace_id = ",
@@ -166,7 +163,7 @@ async fn search_trip_titles(
         .push(")");
     for word in words {
         sql.push(" AND ");
-        push_contains(&mut sql, dialect, "c.title", word);
+        push_contains(&mut sql, "c.title", word);
     }
     sql.push(" ORDER BY c.updated_at DESC, c.id ASC")
         .push_bind(" LIMIT ", limit);
@@ -195,7 +192,6 @@ async fn search_trip_stops(
     limit: i64,
     hits: &mut Vec<SearchHit>,
 ) -> Result<(), StoreError> {
-    let dialect = scope.dialect();
     let mut sql = scope.sql(
         "SELECT s.id, s.container_id, c.title, s.title, s.place_name, s.formatted_address \
          FROM trip_stops AS s \
@@ -211,11 +207,11 @@ async fn search_trip_stops(
         .push(")");
     for word in words {
         sql.push(" AND (");
-        push_contains(&mut sql, dialect, "s.title", word);
+        push_contains(&mut sql, "s.title", word);
         sql.push(" OR ");
-        push_contains(&mut sql, dialect, "s.place_name", word);
+        push_contains(&mut sql, "s.place_name", word);
         sql.push(" OR ");
-        push_contains(&mut sql, dialect, "s.formatted_address", word);
+        push_contains(&mut sql, "s.formatted_address", word);
         sql.push(")");
     }
     sql.push(" ORDER BY s.updated_at DESC, s.id ASC")
@@ -260,7 +256,6 @@ async fn search_trip_bookings(
     limit: i64,
     hits: &mut Vec<SearchHit>,
 ) -> Result<(), StoreError> {
-    let dialect = scope.dialect();
     let mut sql = scope.sql(
         "SELECT b.id, b.container_id, c.title, b.provider, b.code_or_flight_no, \
          b.confirmation_no FROM trip_bookings AS b \
@@ -276,11 +271,11 @@ async fn search_trip_bookings(
         .push(")");
     for word in words {
         sql.push(" AND (");
-        push_contains(&mut sql, dialect, "b.provider", word);
+        push_contains(&mut sql, "b.provider", word);
         sql.push(" OR ");
-        push_contains(&mut sql, dialect, "b.code_or_flight_no", word);
+        push_contains(&mut sql, "b.code_or_flight_no", word);
         sql.push(" OR ");
-        push_contains(&mut sql, dialect, "b.confirmation_no", word);
+        push_contains(&mut sql, "b.confirmation_no", word);
         sql.push(")");
     }
     sql.push(" ORDER BY b.updated_at DESC, b.id ASC")

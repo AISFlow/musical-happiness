@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use fvoci_model::{BlockType, ContainerKind, SearchKind};
 
 use crate::Store;
-use crate::db::{Dialect, FromRow, Id, Row, Scope, Sql};
+use crate::db::{FromRow, Id, Row, Scope, Sql};
 use crate::error::StoreError;
 
 /// Bounded parameters however many identifiers are asked for.
@@ -224,51 +224,33 @@ async fn attach_files(
 /// Builds a bounded query that deduplicates active attachment links before joining `files`
 /// and suppresses `search_text` payloads in SQL once a parent's cumulative budget is spent.
 fn build_attachments_sql(scope: &Scope<'_>, chunk: &[SearchDocument]) -> Sql {
-    let dialect = scope.dialect();
     let budget_i64 = i64::try_from(MAX_DOC_ATTACHMENT_TEXT_BYTES).unwrap_or(i64::MAX);
-    let (org_col, trim_expr, byte_len_expr, take_expr, take_tail) = match dialect {
-        Dialect::Sqlite => (
-            "",
-            "trim(f.search_text, char(9, 10, 13, 32))",
-            "length(CAST(trim(f.search_text, char(9, 10, 13, 32)) AS BLOB))",
-            "substr(trimmed_text, 1, ",
-            " - prior_bytes) ELSE '' END",
-        ),
-        Dialect::Postgres => (
-            ", r.org_id",
-            r"btrim(f.search_text, E' \t\r\n')",
-            r"octet_length(btrim(f.search_text, E' \t\r\n'))",
-            "substr(trimmed_text, 1, CAST(",
-            " - prior_bytes AS INTEGER)) ELSE '' END",
-        ),
-    };
-    let mut sql = scope.sql(["SELECT parent_id, id, original_name, CASE WHEN prior_bytes < "]);
+    let trim_expr = r"btrim(f.search_text, E' \t\r\n')";
+    let byte_len_expr = r"octet_length(btrim(f.search_text, E' \t\r\n'))";
+    let mut sql = scope.sql("SELECT parent_id, id, original_name, CASE WHEN prior_bytes < ");
     sql.bind(budget_i64)
-        .push([" THEN ", take_expr])
+        .push(" THEN substr(trimmed_text, 1, CAST(")
         .bind(budget_i64)
         .push([
-            take_tail,
-            ", created_at FROM (SELECT a.parent_id, f.id, f.original_name, ",
+            " - prior_bytes AS INTEGER)) ELSE '' END, created_at FROM (SELECT a.parent_id, f.id, f.original_name, ",
             trim_expr,
             " AS trimmed_text, f.created_at, COALESCE(SUM(",
             byte_len_expr,
             ") OVER (PARTITION BY a.parent_id ORDER BY f.created_at, f.id \
              ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prior_bytes \
-             FROM (SELECT r.block_id AS parent_id, r.container_id, r.name",
-            org_col,
-            " FROM file_refs AS r \
+             FROM (SELECT r.block_id AS parent_id, r.container_id, r.name, r.org_id \
+             FROM file_refs AS r \
              JOIN blocks AS b ON b.id = r.block_id AND b.container_id = r.container_id",
         ])
         .push(&scope.same_organization(&[("b", "r")]))
         .push_bind(" WHERE r.in_block = ", true)
         .push(" AND r.block_id IN (")
         .bind_list(chunk.iter().map(|doc| Id(&doc.id)))
-        .push([
-            ") UNION SELECT att.parent_id AS parent_id, r.container_id, r.name",
-            org_col,
-            " FROM blocks AS att \
+        .push(
+            ") UNION SELECT att.parent_id AS parent_id, r.container_id, r.name, r.org_id \
+             FROM blocks AS att \
              JOIN blocks AS p ON p.id = att.parent_id AND p.container_id = att.container_id",
-        ])
+        )
         .push(&scope.same_organization(&[("p", "att")]))
         .push(" JOIN file_refs AS r ON r.block_id = att.id AND r.container_id = att.container_id")
         .push(&scope.same_organization(&[("r", "att")]))

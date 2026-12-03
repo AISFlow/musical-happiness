@@ -148,7 +148,7 @@ impl Store {
 
     /// Records in the handle's organization's audit log that `actor_id` copied
     /// `container_id` out to another organization or personal space (`detail`). Locks the
-    /// organization row (`FOR SHARE` on PostgreSQL, write transaction on SQLite) and
+    /// organization row (`FOR SHARE`) and
     /// re-checks `allow_copy_out` atomically so concurrent admin disabling blocks the copy.
     ///
     /// # Errors
@@ -678,8 +678,7 @@ pub(crate) async fn lock_organization<'c>(
 
 /// Holds the handle's organization's row to the end of the transaction, whether it is
 /// in use or not: the changes of who administers it, of its workspaces and of the
-/// boards they hold, are made one at a time. On SQLite a transaction that writes holds
-/// the whole database.
+/// boards they hold, are made one at a time.
 pub(crate) async fn hold_organization_row<'c>(
     scope: &mut Scope<'c>,
 ) -> Result<OrganizationHeld<'c>, StoreError> {

@@ -5,8 +5,7 @@
 //! running timer per account across every organization. Cross-organization operations
 //! (`active`, `start`, `stop`, `list`, `patch`, `delete`) run with the system's reach,
 //! bind every statement strictly to `user_id = reader.user_id`, serialize per-user timer
-//! transitions on the user's row (`FOR NO KEY UPDATE` on PostgreSQL, `BEGIN IMMEDIATE` on
-//! SQLite), and fail closed against any organization the session does not open
+//! transitions on the user's row (`FOR NO KEY UPDATE`), and fail closed against any organization the session does not open
 //! ([`SessionTaken`]).
 
 mod workspace;

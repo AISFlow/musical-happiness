@@ -392,9 +392,6 @@ async fn a_server_of_one_organization_drops_the_other_registrations_once_it_has_
 
 #[tokio::test]
 async fn a_server_of_several_organizations_starts_one_for_each_confirmed_registration() {
-    if fvoci_store::testing::db_type_of_the_tests() != fvoci_store::DbType::Postgres {
-        return;
-    }
     let smtp = FakeSmtp::start_on(0).await;
     let th = Setup::native()
         .smtp(smtp.settings())

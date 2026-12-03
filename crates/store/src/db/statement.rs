@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use super::{Bound, Dialect, IntoSql, Param, Sql};
+use super::{Bound, IntoSql, Param, Sql};
 
 impl Sql {
     /// Marks a statement that writes only what no check of access reads, such as the
@@ -34,14 +34,10 @@ impl Sql {
     }
 
     /// The statement that asks the database how it would answer this one, which is a
-    /// query: its plan, a line a row. PostgreSQL runs the query to say what it read.
+    /// query: its plan, a line a row. The query runs, to say what it read.
     #[cfg(any(test, feature = "test-util"))]
     pub(crate) fn explained(mut self) -> Self {
-        let asked = match self.dialect {
-            Dialect::Sqlite => "EXPLAIN QUERY PLAN ",
-            Dialect::Postgres => "EXPLAIN (ANALYZE, BUFFERS) ",
-        };
-        self.text.insert_str(0, asked);
+        self.text.insert_str(0, "EXPLAIN (ANALYZE, BUFFERS) ");
         self
     }
 
@@ -65,10 +61,9 @@ impl Sql {
             self.invalid_time = invalid_time;
         }
         let index = self.params.len() + 1;
-        // PostgreSQL needs the type of a JSON parameter spelled out; SQLite stores JSON as
-        // plain text and would mangle the value if asked to cast it.
-        let cast = match (&param, self.dialect) {
-            (Param::Jsonb(_) | Param::OptJsonb(_), Dialect::Postgres) => "::jsonb",
+        // PostgreSQL needs the type of a JSON parameter spelled out.
+        let cast = match &param {
+            Param::Jsonb(_) | Param::OptJsonb(_) => "::jsonb",
             _ => "",
         };
         // Writing to a String cannot fail.

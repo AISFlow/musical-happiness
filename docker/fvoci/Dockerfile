@@ -8,9 +8,11 @@
 #       --build-arg FVOCI_BUILD_DATE=$(git log -1 --format=%cI) .
 #   (without the two, ping's commit and buildDate are empty)
 #   docker run --init -p 127.0.0.1:8080:8000 -e FVOCI_SERVER_URL=http://localhost:8080 \
+#       -e FVOCI_DATABASE_CONNECTION=postgres://fvoci:<password>@<host>:5432/fvoci \
 #       -v fvoci-data:/data fvoci-server
 #
-# Alone it serves SQLite under /data. Settings are FVOCI_* variables or a file mounted
+# It runs on a PostgreSQL 17 to 19 that FVOCI_DATABASE_CONNECTION names, and keeps the
+# files under /data. Settings are FVOCI_* variables or a file mounted
 # over /opt/fvoci/config.json; --init lets a stop end a server that is still starting.
 # With the argument --migrate it brings a database's schema up to date as the role of
 # FVOCI_DATABASE_CONNECTION, the owner of the tables, and exits. docker/compose.yaml runs it with

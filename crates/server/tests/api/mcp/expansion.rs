@@ -1,6 +1,6 @@
 //! Integration tests for Wave 11E MCP tools (`list_time_entries`, `save_time_entry`,
 //! `delete_time_entry`, `list_unit_reviews`, `record_unit_review`, `get_file_text`),
-//! covering SQLite and PostgreSQL 18 isolation, attachment search, UTF-8 boundary
+//! covering organization isolation, attachment search, UTF-8 boundary
 //! truncation, and 0% personal diary exposure.
 
 use fvoci_model::{
@@ -9,7 +9,6 @@ use fvoci_model::{
 };
 use fvoci_server::config::search::SearchSettings;
 use fvoci_server::file_text::fixtures::{build_docx, build_simple_hwpx};
-use fvoci_store::DbType;
 use serde_json::{Value, json};
 
 use super::{agent_of, call, called, refused, request, send};
@@ -216,23 +215,21 @@ async fn assert_time_isolation(
         assert_eq!(p["status"], 404, "{bad_target}: {p}");
     }
 
-    if fvoci_store::testing::db_type_of_the_tests() == DbType::Postgres {
-        let other_org_ws = join_another_org(th).await;
-        for (tool, args) in [
-            ("list_time_entries", json!({"workspaceId": other_org_ws})),
-            (
-                "save_time_entry",
-                json!({"workspaceId": other_org_ws, "kind": "work",
-                       "startedAt": 1000, "endedAt": 2000}),
-            ),
-            (
-                "delete_time_entry",
-                json!({"workspaceId": other_org_ws, "entryId": UNKNOWN_ID}),
-            ),
-        ] {
-            let p = refused(writer, tool, &args).await;
-            assert_eq!(p["status"], 404, "{tool}: {p}");
-        }
+    let other_org_ws = join_another_org(th).await;
+    for (tool, args) in [
+        ("list_time_entries", json!({"workspaceId": other_org_ws})),
+        (
+            "save_time_entry",
+            json!({"workspaceId": other_org_ws, "kind": "work",
+                   "startedAt": 1000, "endedAt": 2000}),
+        ),
+        (
+            "delete_time_entry",
+            json!({"workspaceId": other_org_ws, "entryId": UNKNOWN_ID}),
+        ),
+    ] {
+        let p = refused(writer, tool, &args).await;
+        assert_eq!(p["status"], 404, "{tool}: {p}");
     }
 }
 
@@ -522,16 +519,14 @@ async fn assert_review_isolation(
         assert_eq!(p["status"], 404, "{tool} {args}: {p}");
     }
 
-    if fvoci_store::testing::db_type_of_the_tests() == DbType::Postgres {
-        let other_org_ws = join_another_org(th).await;
-        let p = refused(
-            reader,
-            "list_unit_reviews",
-            &json!({"workspaceId": other_org_ws}),
-        )
-        .await;
-        assert_eq!(p["status"], 404, "{p}");
-    }
+    let other_org_ws = join_another_org(th).await;
+    let p = refused(
+        reader,
+        "list_unit_reviews",
+        &json!({"workspaceId": other_org_ws}),
+    )
+    .await;
+    assert_eq!(p["status"], 404, "{p}");
 }
 
 async fn assert_review_validation_edges(scene: &ReviewScene, writer: &Client, reader: &Client) {
@@ -1017,17 +1012,15 @@ async fn assert_attachment_isolation(
     .await;
     assert_eq!(no_own["status"], 404, "{no_own}");
 
-    if fvoci_store::testing::db_type_of_the_tests() == DbType::Postgres {
-        let other_org_ws = join_another_org(th).await;
-        let p = refused(
-            reader,
-            "get_file_text",
-            &json!({"workspaceId": other_org_ws, "containerId": UNKNOWN_ID,
-                    "fileId": UNKNOWN_ID}),
-        )
-        .await;
-        assert_eq!(p["status"], 404, "{p}");
-    }
+    let other_org_ws = join_another_org(th).await;
+    let p = refused(
+        reader,
+        "get_file_text",
+        &json!({"workspaceId": other_org_ws, "containerId": UNKNOWN_ID,
+                "fileId": UNKNOWN_ID}),
+    )
+    .await;
+    assert_eq!(p["status"], 404, "{p}");
 
     let nul_container = call(
         reader,

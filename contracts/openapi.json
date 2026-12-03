@@ -10673,12 +10673,8 @@
             "description": "The commit the server was built from; empty unless set at build time.",
             "type": "string"
           },
-          "dbType": {
-            "description": "The database kind: `sqlite` or `postgres`.",
-            "type": "string"
-          },
           "dbVersion": {
-            "description": "The database's version string.",
+            "description": "The version string of the PostgreSQL the server runs on.",
             "type": "string"
           },
           "version": {
@@ -10690,7 +10686,6 @@
           "version",
           "commit",
           "buildDate",
-          "dbType",
           "dbVersion"
         ],
         "type": "object"

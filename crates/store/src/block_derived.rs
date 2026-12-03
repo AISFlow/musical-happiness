@@ -12,7 +12,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
-use crate::db::{Dialect, Id, OptTime, Param, Scope};
+use crate::db::{Id, OptTime, Param, Scope};
 use crate::error::StoreError;
 use crate::file_refs::{self, NewBodyFiles};
 use crate::search_outbox;
@@ -196,11 +196,9 @@ pub(crate) async fn forget_block(
         }
         scope.execute(sql).await?;
     }
-    // A card's activity names its organization on PostgreSQL alone: a SQLite database
-    // holds one, and its rows name none (schema/sqlite/0001_baseline.sql).
     let mut events = scope.sql("DELETE FROM card_events WHERE card_id = ");
     events.changing_no_access().bind(Id(block_id));
-    if let Some(org) = org.filter(|_| scope.dialect() == Dialect::Postgres) {
+    if let Some(org) = org {
         events.push_bind(" AND org_id = ", org);
     }
     scope.execute(events).await?;
