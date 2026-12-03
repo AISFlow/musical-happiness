@@ -1,4 +1,6 @@
 /** A workspace of the reader's, as their list has it (part of `backend.ts`). */
+import type { Container } from '../logic/wire.ts';
+
 import type { WorkspaceRole } from './people-types.ts';
 import type { BackendError } from './problems.ts';
 
@@ -66,4 +68,20 @@ export interface Problem {
   id: number;
   action: ProblemAction;
   error: BackendError | undefined;
+}
+
+/**
+ * A trip on the page as the shell knows it (`TripStore`, which comes with the
+ * code of a trip and is not imported here): which one, the trip as read, and
+ * what the reader may do with it.
+ */
+export interface ActiveTrip {
+  readonly kind: 'trip';
+  readonly tripId: string;
+  /** The trip as last read; none before the first read. */
+  readonly trip: Container | undefined;
+  readonly canDelete: boolean;
+  /** Open, and the reader not on it. */
+  readonly joinable: boolean;
+  close(): void;
 }

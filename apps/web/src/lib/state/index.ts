@@ -398,6 +398,7 @@ export type {
 export {
   Workspace,
   type ActiveContainer,
+  type ActiveTrip,
   type LoadStatus,
   type Problem,
   type ProblemAction,

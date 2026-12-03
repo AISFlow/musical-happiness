@@ -104,9 +104,14 @@
     const active = workspace.activeContainer;
     return active?.kind === 'diary' && active.diaryId === containerId ? active : undefined;
   });
+  /** The open trip, where the page is one. */
+  const trip = $derived.by(() => {
+    const active = workspace.activeContainer;
+    return active?.kind === 'trip' && active.tripId === containerId ? active : undefined;
+  });
   /** The container as it is read where it is open, else as the list has it. */
   const container = $derived(
-    store?.board ?? wiki?.wiki ?? course?.course ?? diary?.diary ?? listed,
+    store?.board ?? wiki?.wiki ?? course?.course ?? diary?.diary ?? trip?.trip ?? listed,
   );
   /** Whether an open wiki already renders its own `<h1>` (an open page or its not-found screen). */
   const wikiHasHeading = $derived(
@@ -115,6 +120,8 @@
         wiki.page(wiki.openPage.pageId) !== undefined ||
         wiki.openPage.meta !== undefined),
   );
+  /** Whether the page renders its own `<h1>`: an open wiki's, or a trip's as it is read (`TripScreen`). */
+  const pageHasHeading = $derived(wikiHasHeading || trip?.trip !== undefined);
   /** Sharing is for the board's admins; a template is shared as it is made, never joined. */
   const canShare = $derived(store?.canShare === true && store.board?.isTemplate !== true);
   /** The trash of cards is for the board's editors, as the server has it. */
@@ -255,7 +262,7 @@
         title={container.title}
         locale={workspace.locale}
       />
-      {#if wikiHasHeading}
+      {#if pageHasHeading}
         <span class="flex min-w-0 shrink text-base font-semibold @columns/pane:text-lg">
           <span data-testid="board-title-text" class="min-w-0 truncate px-1.5">
             {shownTitle(container)}

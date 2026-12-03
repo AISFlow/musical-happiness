@@ -331,7 +331,9 @@ test.describe('boards in the sidebar', () => {
 
     await search.fill('no such board');
     await expect(sidebar(page).getByRole('link')).toHaveCount(0);
-    await expect(sidebar(page).getByText('No board or wiki has that in its title.')).toBeVisible();
+    await expect(
+      sidebar(page).getByText('No board, wiki, course, or trip has that in its title.'),
+    ).toBeVisible();
 
     // The first Escape empties the field and leaves the drawer, if it is one, open.
     await search.press('Escape');
