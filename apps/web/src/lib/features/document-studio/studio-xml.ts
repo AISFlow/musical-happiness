@@ -90,30 +90,37 @@ function tagEnd(xml: string, at: number): number {
   return -1;
 }
 
+/**
+ * The namespaces in scope, by prefix: what each element open declared, and
+ * what that hid, put back as it closes. A prefix is found at once, however
+ * deep the element: a part nested deep is read in a time that grows with its
+ * length, not with its length times its depth.
+ */
 class Scope {
-  readonly #stack: Map<string, string>[] = [
-    new Map([['xml', 'http://www.w3.org/XML/1998/namespace']]),
-  ];
+  readonly #current = new Map<string, string>([['xml', 'http://www.w3.org/XML/1998/namespace']]);
+  /** For each element open, the prefixes it declared and what they were before. */
+  readonly #hidden: (readonly [string, string | undefined])[][] = [];
 
   push(attributes: ReadonlyMap<string, string>): void {
-    const declared = new Map<string, string>();
+    const hidden: (readonly [string, string | undefined])[] = [];
     for (const [name, value] of attributes) {
-      if (name === 'xmlns') declared.set('', value);
-      else if (name.startsWith('xmlns:')) declared.set(name.slice(6), value);
+      const prefix = name === 'xmlns' ? '' : name.startsWith('xmlns:') ? name.slice(6) : undefined;
+      if (prefix === undefined) continue;
+      hidden.push([prefix, this.#current.get(prefix)]);
+      this.#current.set(prefix, value);
     }
-    this.#stack.push(declared);
+    this.#hidden.push(hidden);
   }
 
   pop(): void {
-    this.#stack.pop();
+    for (const [prefix, before] of (this.#hidden.pop() ?? []).reverse()) {
+      if (before === undefined) this.#current.delete(prefix);
+      else this.#current.set(prefix, before);
+    }
   }
 
   resolve(prefix: string): string {
-    for (let index = this.#stack.length - 1; index >= 0; index -= 1) {
-      const found = this.#stack[index]?.get(prefix);
-      if (found !== undefined) return found;
-    }
-    return '';
+    return this.#current.get(prefix) ?? '';
   }
 }
 
