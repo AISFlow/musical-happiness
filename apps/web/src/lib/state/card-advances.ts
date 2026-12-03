@@ -9,7 +9,15 @@
  * left it. A completion of the last occurrence (the next would be past `until`) ends the series
  * instead, in either mode: the server takes the rule away, and the undo gives it back.
  */
-import { duePropertyOf, isDoneValue, type Recurrence } from '../logic/recurrence.ts';
+import { handedOn, isOnChain, nextDueValue } from '../logic/recurrence-dates.ts';
+import {
+  anew,
+  duePropertyOf,
+  isDoneValue,
+  sameRecurrence,
+  type Recurrence,
+} from '../logic/recurrence.ts';
+import { isTimeZone } from '../logic/regional.ts';
 import {
   cardProperty,
   cardRecurredTo,
@@ -22,6 +30,7 @@ import {
 import type { CardPatch, CardRevertInput, CardSummary } from './backend.ts';
 import type { BoardStore } from './board.svelte.ts';
 import { sameValue } from './inverse-values.ts';
+import { applyCardPatch } from './patches.ts';
 
 /** Whether `after`, the change of `before`, completes a card that advances its own due date. */
 export function completesAdvancing(
@@ -112,6 +121,89 @@ export function advancedFrom(
     was: was === undefined ? undefined : structuredClone(was),
     unchecked: tasksDone(before) > 0 && tasksDone(after) === 0,
   };
+}
+
+/** A day, in milliseconds. */
+const DAY = 86_400_000;
+
+/**
+ * When, and in the days of which time zone, the server counts the next date of a completion:
+ * now, in the zone of the user's settings, UTC while it follows the device (`auto`) or names
+ * none this runtime knows, as the server reads it (`time_zone_of`).
+ */
+export interface Reckoning {
+  readonly now: number;
+  readonly timeZone: string;
+}
+
+/** The {@link Reckoning} of a completion now, by the user of `settings`. */
+export function reckoningOf(settings: { readonly timeZone: string }, now = Date.now()): Reckoning {
+  const zone = settings.timeZone;
+  return { now, timeZone: zone !== 'auto' && isTimeZone(zone) ? zone : 'UTC' };
+}
+
+/**
+ * Whether `read` is the card `sent` (a card due `due` that repeats as `rule`) advanced in place
+ * by a completion counted as `reckoning` says: due on the date the rule gives next, and on the
+ * chain such a completion hands on. A rule counted from the day it is done gives that date by
+ * the day of the completion, which may be the day before or after this one (a midnight passed
+ * since, the server's clock): those are taken too.
+ */
+function advancedTo(
+  rule: Recurrence,
+  due: PropertyValue | undefined,
+  read: Card,
+  dueId: string,
+  { now, timeZone }: Reckoning,
+): boolean {
+  const handed = handedOn(rule, due, timeZone);
+  const repeats = cardRecurrence(read);
+  if (!sameRecurrence(repeats, handed) || repeats?.from !== handed.from) return false;
+  const shifts = rule.anchor === 'done' ? [0, -DAY, DAY] : [0];
+  return shifts.some((shift) =>
+    sameValue(nextDueValue(rule, due, now + shift, timeZone), cardProperty(read, dueId)),
+  );
+}
+
+/**
+ * Whether `read`, `before` read again after `patch`, a write whose answer was lost, holds that
+ * write as a completion that advanced it in place (`advance_due`), counted as `reckoning` says:
+ * the write made the card done; the server sent it anew (another `updatedAt`), not done again;
+ * every other value the write names holds; and it is due on the date its rule gives next, on
+ * the chain such a completion hands on ({@link advancedTo}). The write was then stored, though
+ * the values read are not the ones written.
+ *
+ * Another client's move of the due date is told apart: the card is due on another date, or it
+ * keeps another chain, since a due date moved off its chain starts the chain anew (`from` goes,
+ * where an advance hands one on). A move onto exactly the next date of the chain keeps it, and
+ * cannot be told from the completion: its values are the ones a completion stored would leave,
+ * task items aside.
+ */
+export function storedAsAdvance(
+  board: Container | undefined,
+  before: Card | undefined,
+  read: Card,
+  patch: CardPatch,
+  reckoning: Reckoning,
+): boolean {
+  const rule = board?.doneWhen;
+  const due = board && duePropertyOf(board);
+  if (!rule || !due || before === undefined || patch.recurrence !== undefined) return false;
+  // As the write leaves the card before the server settles it: a due date it names is the
+  // one the completion counts from, and starts the chain anew where it is off it.
+  const sent = applyCardPatch(before, patch);
+  const repeats = cardRecurrence(sent);
+  if (repeats?.mode !== 'advance_due' || read.updatedAt === before.updatedAt) return false;
+  if (!isDoneValue(rule, patch.updatedProperties?.[rule.propertyId])) return false;
+  if (isDoneValue(rule, cardProperty(read, rule.propertyId))) return false;
+  const named = propertiesOf(patch);
+  const others = named.filter((id) => id !== rule.propertyId && id !== due.id);
+  if (!others.every((id) => sameValue(cardProperty(read, id), cardProperty(sent, id)))) {
+    return false;
+  }
+  const dueSent = cardProperty(sent, due.id);
+  const moved = named.includes(due.id) && !isOnChain(repeats, dueSent, reckoning.timeZone);
+  return advancedTo(moved ? anew(repeats) : repeats, dueSent, read, due.id, reckoning);
 }
 
 /**

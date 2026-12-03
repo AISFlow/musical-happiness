@@ -18,8 +18,14 @@ impl App {
     /// none in one transaction under the board's lock (`Store::revert_cards`): the
     /// `Collab` gate is held first, and where the batch takes back next cards, the
     /// documents of those are written and let go before they go to the trash. The cards
-    /// set back are told as changed, the next cards taken back as deleted, and the other
-    /// cards numbered anew to make room as changed too.
+    /// set back are told as changed, the next cards taken back as deleted, the other
+    /// cards numbered anew to make room as changed too, and the next cards made by cards
+    /// set back to done (`spawn_next`) last, as a write that completes them tells them.
+    ///
+    /// A card set back to done that advances its own due date (`advance_due`) is done
+    /// again as it was, not completed anew (`Store::revert_cards`): its due date stays and
+    /// its body is not written, so nothing is written past the documents its editors
+    /// have open.
     ///
     /// # Errors
     ///
@@ -92,7 +98,8 @@ impl App {
             Changes::in_workspace(&container.workspace_id)
                 .changed(reverted.cards)
                 .deleted(deleted_cards)
-                .changed(reverted.renumbered),
+                .changed(reverted.renumbered)
+                .reread(reverted.made_next_ids),
         );
         Ok(RevertedCards {
             cards,

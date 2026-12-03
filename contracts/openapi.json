@@ -4246,6 +4246,107 @@
         ],
         "type": "object"
       },
+      "GraphContainerKind": {
+        "description": "The kind of a container a graph shows: a `ContainerKind` other than a diary or a\ntrip, which no graph names, so that no node can say it is of one.",
+        "enum": [
+          "board",
+          "wiki",
+          "course"
+        ],
+        "type": "string"
+      },
+      "GraphEdge": {
+        "description": "An edge of the graph, between two of its nodes.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/GraphEdgeKind",
+            "description": "What the edge stands for."
+          },
+          "relationKind": {
+            "$ref": "#/components/schemas/RelationKind",
+            "description": "The dependency kind of a card relation; absent for a body link."
+          },
+          "sourceId": {
+            "description": "The node that links: whose body names, or whose card relation does.",
+            "type": "string"
+          },
+          "targetId": {
+            "description": "The node linked to.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "sourceId",
+          "targetId"
+        ],
+        "type": "object"
+      },
+      "GraphEdgeKind": {
+        "description": "What an edge of the graph stands for.",
+        "enum": [
+          "body_link",
+          "card_relation"
+        ],
+        "type": "string"
+      },
+      "GraphNode": {
+        "description": "A node of the graph: a board, a wiki or a course, or a card, a page or a unit on one.",
+        "properties": {
+          "containerId": {
+            "description": "The board, wiki or course it is, or is on: for a container, its own identifier.",
+            "type": "string"
+          },
+          "containerKind": {
+            "$ref": "#/components/schemas/GraphContainerKind",
+            "description": "The kind of that container: never a diary or a trip."
+          },
+          "containerTitle": {
+            "description": "The title of that container.",
+            "type": "string"
+          },
+          "degree": {
+            "description": "How many edges of this graph start or end at it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "The identifier of the container or of the block.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GraphNodeKind",
+            "description": "What it is."
+          },
+          "title": {
+            "description": "Its title; empty for one without.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "containerId",
+          "containerKind",
+          "containerTitle",
+          "degree",
+          "id",
+          "kind",
+          "title"
+        ],
+        "type": "object"
+      },
+      "GraphNodeKind": {
+        "description": "What a node of the graph is.",
+        "enum": [
+          "board",
+          "card",
+          "wiki",
+          "page",
+          "course",
+          "unit"
+        ],
+        "type": "string"
+      },
       "GuestInvitationsChange": {
         "description": "A request to turn the invitations of guests to a workspace's boards on or off.",
         "properties": {
@@ -5612,7 +5713,7 @@
           },
           "viewType": {
             "$ref": "#/components/schemas/ViewType",
-            "description": "Layout kind (`board`, `table`, `gallery`, `calendar`, `gantt`)."
+            "description": "Layout kind (`board`, `table`, `gallery`, `calendar`, `gantt`, `canvas`)."
           }
         },
         "required": [
@@ -10139,6 +10240,16 @@
           "password"
         ],
         "type": "object"
+      },
+      "RelationKind": {
+        "description": "Dependency kind between a predecessor card and a successor card.",
+        "enum": [
+          "fs",
+          "ss",
+          "ff",
+          "sf"
+        ],
+        "type": "string"
       },
       "RequestEmailChange": {
         "properties": {
@@ -15271,7 +15382,8 @@
           "table",
           "gallery",
           "calendar",
-          "gantt"
+          "gantt",
+          "canvas"
         ],
         "type": "string"
       },
@@ -15335,6 +15447,35 @@
           "settings",
           "title",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "WorkspaceGraph": {
+        "description": "The knowledge graph of a workspace as the reader is told of it.",
+        "properties": {
+          "edges": {
+            "description": "The edges between the nodes, each once.",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            },
+            "type": "array"
+          },
+          "nodes": {
+            "description": "The nodes: the most linked first.",
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "Whether there was more to show than the limit let in: a narrower graph (a\ncontainer, fewer kinds) shows more of what is there.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edges",
+          "nodes",
+          "truncated"
         ],
         "type": "object"
       },
@@ -32320,6 +32461,78 @@
         "tags": [
           "sidebar"
         ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/graph": {
+      "get": {
+        "description": "The boards, wikis and courses of this workspace the user reads (as `getCard`,\n`getPage` and `getUnit` ask), the cards, pages and units on them, and the edges\nbetween those: what the body of one, or of a comment on it, names (`body_link`, to a\ncard, a page or a unit by a reference, or to a board by a board view of one of its\nviews), and what a card relation of a card names (`card_relation`, with its\n`relationKind`). A diary and its entries are never in it, nor a template, a card that\nis a template of its board's cards, or anything in the trash; an edge is told only\nbetween two nodes of the answer. The workspace of the user's own space has no graph\n(404, as a workspace the user is no member of).\n\nAt most `limit` nodes: the cards, pages and units the most linked first, then those\nchanged last, each with its container, then the other containers. `truncated` says\nwhether there was more to show than that, of what the user reads: a graph of one\ncontainer (`containerId`) or of fewer kinds (`kinds`) shows more of it.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "operationId": "getWorkspaceGraph",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kinds of node the graph shows, separated by commas: `board`, `card`, `wiki`, `page`, `course` and `unit`. Left out or empty, every kind. Any other word is refused (400).",
+            "in": "query",
+            "name": "kinds",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Centers the graph on this board, wiki or course: what is on it, and what links with that. 404 unless it is one of the workspace the user reads, of the kinds asked for: a diary, a container in the trash or of another workspace, one the user does not read and an identifier of nothing are answered alike.",
+            "in": "query",
+            "name": "containerId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The most nodes the graph has, from 1 to 500; left out, 250. Any other value is refused (400).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceGraph"
+                }
+              }
+            },
+            "description": "The graph."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "The knowledge graph of a workspace",
+        "tags": [
+          "references"
+        ],
+        "x-fvoci-api-token": "read"
       }
     },
     "/api/v1/w/{workspaceId}/guest-invitations": {

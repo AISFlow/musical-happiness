@@ -38,6 +38,7 @@ mod favorites;
 mod file_leases;
 mod file_versions;
 mod files;
+mod graph;
 mod invitation_mail;
 mod invitations;
 mod items;
@@ -206,6 +207,7 @@ fn routes() -> Routes {
         .merge(organizations::routes())
         .merge(overview::routes())
         .merge(references::routes())
+        .merge(graph::routes())
         .merge(search::routes())
         .merge(content_search::routes())
         .merge(public_links::routes())

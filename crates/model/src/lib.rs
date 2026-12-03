@@ -44,6 +44,7 @@ mod file_lease;
 mod file_version;
 mod files;
 mod geo;
+mod graph;
 mod handle;
 mod id;
 mod invitation;
@@ -81,6 +82,7 @@ mod unit_progress;
 mod unit_review;
 mod upload;
 mod user;
+mod view_canvas;
 mod view_fields;
 mod workspace;
 
@@ -248,6 +250,10 @@ pub use geo::{
     TripPlacesSearchRequest, TripPlacesSearchResponse, TripRouteSource, geo_key_hint,
     is_geo_api_key,
 };
+pub use graph::{
+    GRAPH_DEFAULT_LIMIT, GRAPH_MAX_LIMIT, GraphContainerKind, GraphEdge, GraphEdgeKind, GraphKinds,
+    GraphNode, GraphNodeKind, ParseGraphNodeKindError, WorkspaceGraph,
+};
 pub use handle::{
     FALLBACK_HANDLE, HANDLE_BASE_MAX_LENGTH, LAST_NUMBERED_HANDLE, derive_handle_base, handle,
     handle_member, numbered_handles, random_handle,
@@ -375,6 +381,10 @@ pub use unit_review::{
 };
 pub use upload::{MAX_UPLOAD_PARTS, Upload, UploadPart, UploadPurpose};
 pub use user::{ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User};
+pub use view_canvas::{
+    CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CANVAS_VIEWPORT_FIELD,
+    CANVAS_ZOOM_MAX, CANVAS_ZOOM_MIN, CanvasPoint, CanvasViewport,
+};
 pub use view_fields::{
     BoardViewDuplicate, BoardViewMove, BoardViewWrite, FILTER_DATE_TODAY, FILTER_PERSON_ME,
     GanttZoom, NewBoardView, ParseViewTypeError, SHARED_VIEW_MEMBERS, VIEW_ORDER_MAX_CHARS,

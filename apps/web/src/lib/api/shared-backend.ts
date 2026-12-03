@@ -102,6 +102,8 @@ export class SharedBackend implements Backend {
   readonly cardActivity = undefined;
   readonly watches = undefined;
   readonly favorites = undefined;
+  /** A board read by its link is no workspace: it has no graph. */
+  readonly graph = undefined;
   /** Nothing is taken out in Markdown through a public link: the board is read where it is. */
   readonly markdown = undefined;
   /** A reaction names who reacted, which a reader by the link is not told. */

@@ -214,6 +214,11 @@ pub(super) async fn compare_workspace_routes(
             hidden.status == StatusCode::OK
                 && answer(&hidden).1 == json!([])
                 && absent.status == StatusCode::NOT_FOUND
+        } else if *operation == "getWorkspaceGraph" && asker == Asker::Guest {
+            // The graph of what the guest reads here: nothing.
+            hidden.status == StatusCode::OK
+                && answer(&hidden).1 == json!({"nodes": [], "edges": [], "truncated": false})
+                && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "getCategories" && asker == Asker::Guest {
             // The guest's own sidebar: the default category, with no board here.
             hidden.status == StatusCode::OK

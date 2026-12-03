@@ -72,6 +72,7 @@ async fn boards(case: &mut Case, board: &str) {
     case.present("getWorkspaceBoards", &[], board).await;
     case.present("listWorkspaceContainers", &[], board).await;
     case.present("getWorkspaceOverview", &[], board).await;
+    case.present("getWorkspaceGraph", &[], board).await;
     case.present("getContainer", at, board).await;
     case.run("getMyContainerPermissions", at, json!({})).await;
     let ws = case.workspace.clone();

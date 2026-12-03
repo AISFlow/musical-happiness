@@ -174,6 +174,10 @@
   const openTodayHub = (): void => {
     router.go({ todayHub: true });
   };
+  const openGraph = (): void => {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ kind: 'graph', workspaceId });
+  };
   const openOperatorAdmin = (): void => {
     router.go({ operatorAdmin: true });
   };
@@ -254,6 +258,9 @@
         (router.route.kind === 'learningToday' || router.route.kind === 'reviewsToday')),
     onOpen: openTodayHub,
   }}
+  graph={workspace.backend.graph
+    ? { active: router.route.kind === 'graph', onOpen: openGraph }
+    : undefined}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
   favoritePlaces={workspace.backend.favorites
     ? favoritePlaces(router, () => workspace.info?.id)
