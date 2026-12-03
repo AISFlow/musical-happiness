@@ -29,6 +29,7 @@ import {
   openDialogs,
   openStudio,
   panel,
+  refuseDrafts,
   studio,
   studioKeys,
   studioPath,
@@ -396,14 +397,7 @@ test.describe('document studio: tabs, Back and versions before a draft is kept',
       const fileId = await upload(page, boardId, 'full.md', '# Full\n');
       await openStudio(page, studioPath(workspaceId, boardId, fileId));
       await page.getByTestId('studio-mode-edit').click();
-      // A storage that is full: every draft is refused.
-      await page.evaluate((prefix) => {
-        const { setItem } = Object.getOwnPropertyDescriptors(Storage.prototype);
-        Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
-          if (key.startsWith(prefix)) throw new DOMException('full', 'QuotaExceededError');
-          (setItem.value as (key: string, value: string) => void).call(this, key, value);
-        };
-      }, DRAFTS);
+      await refuseDrafts(page);
       await typeThenBack(page, back, `# Full\n\n${back}\n`);
       await expect(asked(page), back).toContainText('Leave without saving?');
       await expect(page.getByTestId('studio-text-field')).toHaveValue(`# Full\n\n${back}\n`);

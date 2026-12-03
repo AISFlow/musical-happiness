@@ -36,7 +36,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
-  import { closeOnBack, stepBack } from '$lib/layout/back.svelte.ts';
+  import { closeOnBack, stepBackThen } from '$lib/layout/back.svelte.ts';
   import { coverPane, coverShell } from '$lib/layout/over-pane.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
   import type { Regional } from '$lib/logic/regional.ts';
@@ -138,7 +138,7 @@
   let asked = $state.raw<StudioTab>();
   /** Going back, asked about where changes not saved have no draft kept (a diary, the own space). */
   let leaving = $state(false);
-  /** Leaving was confirmed: Back asks no more. */
+  /** Leaving was confirmed, or Back goes on a step: the studio's entry is not put back meanwhile. */
   let departing = $state(false);
   /** Asked about: opening the newest version over changes no draft is kept of (they are lost). */
   let reloading = $state(false);
@@ -186,13 +186,14 @@
   /**
    * Back with nothing over the studio, over changes not saved: what waits is kept as a draft at
    * once, then asked first where none could be; else Back goes on, one step, as it would have.
+   * Landed on an earlier address of the studio (a task later), Back is the studio's again.
    */
   function goneBack(): void {
     keepAll();
     if (unkept) leaving = true;
     else {
       departing = true;
-      stepBack();
+      stepBackThen(1, () => setTimeout(() => (departing = false)));
     }
   }
 

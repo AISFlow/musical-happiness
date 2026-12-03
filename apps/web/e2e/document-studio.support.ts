@@ -157,3 +157,14 @@ export function typeThenBack(page: Page, back: 'header' | 'browser', text?: stri
     { back, text },
   );
 }
+
+/** A storage that is full: every draft the studio keeps is refused from now on. */
+export function refuseDrafts(page: Page): Promise<void> {
+  return page.evaluate((prefix) => {
+    const { setItem } = Object.getOwnPropertyDescriptors(Storage.prototype);
+    Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
+      if (key.startsWith(prefix)) throw new DOMException('full', 'QuotaExceededError');
+      (setItem.value as (key: string, value: string) => void).call(this, key, value);
+    };
+  }, DRAFTS);
+}

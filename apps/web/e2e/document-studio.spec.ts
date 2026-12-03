@@ -22,10 +22,13 @@ import { hangulDocument, wordDocument, wordDocumentOf } from '../tests/support/s
 
 import { ON_A_DAY, switchTo } from './diary.support.ts';
 import {
+  asked,
   boot,
   changedInDiary,
   openStudio as openAt,
+  refuseDrafts,
   studioPath,
+  typeThenBack,
   upload,
   writeOver,
 } from './document-studio.support.ts';
@@ -343,6 +346,37 @@ test.describe('document studio: banners on a phone, tables in tables', () => {
       .locator('textarea[data-studio-block]')
       .evaluateAll((all) => all.map((one) => (one as HTMLTextAreaElement).value));
     expect(values).toEqual(['before', 'nested', 'after']);
+  });
+});
+
+test.describe('document studio: Back from one address of it to another', () => {
+  test("lands on the address before, kept, and Back is the studio's there again", async ({
+    page,
+  }) => {
+    const { workspaceId, boardId } = await boot(page);
+    const a = await upload(page, boardId, 'back-a.md', '# A\n');
+    const b = await upload(page, boardId, 'back-b.md', '# B\n');
+    // B's address after A's, as a link in the app goes: an entry of its own (a tab's replaces it).
+    await openAt(page, studioPath(workspaceId, boardId, a));
+    await goInside(page, studioPath(workspaceId, boardId, b));
+    await expect(page.getByTestId('studio-title')).toHaveText('back-b.md');
+    await page.getByTestId('studio-mode-edit').click();
+    await page.getByTestId('studio-text-field').fill('# B\n\nkept\n');
+    // Back over changes kept as a draft: one step, to the address before.
+    await page.goBack();
+    await expect(page.getByTestId('studio-title')).toHaveText('back-a.md');
+    await expect(tabs(page)).toHaveCount(2);
+    // There Back takes the picker away, and nothing more.
+    await page.getByTestId('studio-open').click();
+    await expect(page.getByTestId('studio-open-file').first()).toBeVisible();
+    await page.goBack();
+    await expect(page.getByTestId('studio-open-file')).toHaveCount(0);
+    await expect(page.getByTestId('studio-title')).toHaveText('back-a.md');
+    // And it asks before changes no draft could be kept of are lost.
+    await page.getByTestId('studio-mode-edit').click();
+    await refuseDrafts(page);
+    await typeThenBack(page, 'browser', '# A\n\nnot kept\n');
+    await expect(asked(page)).toContainText('Leave without saving?');
   });
 });
 
