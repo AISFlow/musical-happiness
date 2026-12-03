@@ -6,18 +6,24 @@
   routes and draw a picture of the map. Off by default in one's own space,
   where nothing leaves unless this is turned on; links and coordinates pasted
   in are read on the device either way.
+
+  Saving sends only what was changed here, so that what another changed
+  meanwhile stays; a new home currency carries the rates over to it
+  (`rebasedRates`), or clears them where it has none.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { rebasedRates } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
+  import type { TripSettingsUpdate } from '$lib/state/trip-types.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
 
   import TripDrawer from './TripDrawer.svelte';
-  import type { TripShown } from './trip-format.ts';
+  import { changedFields, type TripShown } from './trip-format.ts';
 
   interface Props {
     open: boolean;
@@ -45,20 +51,41 @@
   const geo = $derived(trip.geoStatus);
   const serviceReady = $derived(geo !== undefined && geo.effectiveSource !== 'none');
 
+  /** The settings as written here. */
+  function written(): TripSettingsUpdate {
+    return {
+      startDate: startDate || null,
+      endDate: endDate || null,
+      homeCurrency: homeCurrency.trim().toUpperCase(),
+      defaultTripCurrency: tripCurrency.trim().toUpperCase(),
+      shareHideExpenses: hideExpenses,
+      shareHideSensitiveNotes: hideNotes,
+      allowExternalGeo: externalGeo,
+    };
+  }
+  /** What saving at once would send: a save sends only what differs from it. */
+  const opened = untrack(written);
+
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    const changes = changedFields(written(), opened);
+    if (changes.homeCurrency) {
+      // The rates are to the home currency: they move with it, as they are now.
+      const now = edit.snapshot?.settings ?? start;
+      changes.exchangeRates = rebasedRates(
+        now.exchangeRates,
+        now.homeCurrency,
+        changes.homeCurrency,
+      );
+    }
+    if (Object.keys(changes).length === 0) {
+      open = false;
+      return;
+    }
     saving = true;
     failed = false;
     try {
-      await edit.putSettings({
-        startDate: startDate || null,
-        endDate: endDate || null,
-        homeCurrency: homeCurrency.trim().toUpperCase(),
-        defaultTripCurrency: tripCurrency.trim().toUpperCase(),
-        shareHideExpenses: hideExpenses,
-        shareHideSensitiveNotes: hideNotes,
-        allowExternalGeo: externalGeo,
-      });
+      await edit.putSettings(changes);
       open = false;
     } catch {
       failed = true;

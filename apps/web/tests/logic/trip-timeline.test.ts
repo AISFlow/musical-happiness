@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
   bannerPlace,
   dayItems,
+  dayNumbering,
   legUnchanged,
   staleLegs,
   swapped,
@@ -120,11 +121,21 @@ describe('moving a stop up or down', () => {
     expect(swapped(stops, c, 1)).toBeUndefined();
   });
 
-  it('parts two stops of one order by a step', () => {
+  it('numbers the day afresh where stops share an order, moving only the two', () => {
     const [a, b] = [stop('a', 10), stop('b', 10)];
-    expect(swapped([a, b], a, 1)).toEqual([
-      ['a', 11],
+    expect(swapped([a, b], a, 1)).toEqual([['a', 20]]);
+    // Three of one order: a moved down once is b, a, c — not past the whole group.
+    const [x, y, z] = [stop('a', 10), stop('b', 10), stop('c', 10)];
+    expect(swapped([x, y, z], x, 1)).toEqual([
+      ['a', 20],
+      ['c', 30],
+    ]);
+    // A tie elsewhere on the day that trading would break.
+    const [p, q, r] = [stop('a', 10), stop('b', 20), stop('c', 20)];
+    expect(swapped([p, q, r], p, 1)).toEqual([
       ['b', 10],
+      ['a', 20],
+      ['c', 30],
     ]);
   });
 });
@@ -157,5 +168,20 @@ describe('measured legs a change of the stops makes another', () => {
   it('leave a leg with nothing measured alone', () => {
     const plain = stop('b', 20);
     expect(staleLegs([a, plain], [a, { ...plain, lat: 34 }])).toEqual([]);
+  });
+});
+
+describe('the number of a day', () => {
+  it('counts from the start date, a day left out keeping its place', () => {
+    const numberOf = dayNumbering({ startDate: '2031-05-01' }, [{ dayDate: '2031-05-03' }]);
+    expect(numberOf('2031-05-01')).toBe(1);
+    expect(numberOf('2031-05-03')).toBe(3);
+  });
+
+  it('counts from the first day with a stop without a start date, as the server does', () => {
+    const stops = [{ dayDate: '2031-05-04' }, { dayDate: '2031-05-02' }];
+    expect(dayNumbering({ startDate: null }, stops)('2031-05-04')).toBe(3);
+    expect(dayNumbering({ startDate: 'soon' }, stops)('2031-05-02')).toBe(1);
+    expect(dayNumbering({ startDate: null }, [])('2031-05-02')).toBe(1);
   });
 });

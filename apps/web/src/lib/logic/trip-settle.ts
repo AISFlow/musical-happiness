@@ -237,3 +237,25 @@ export function computeSettlement(
     unassignedExpenseIds: unassignedIds,
   };
 }
+
+/**
+ * The rates to a new home currency from those to the old one. A rate is how
+ * much of the home currency one of another buys, so each is divided by the new
+ * home's rate, and the old home's is one over it. Without a rate for the new
+ * home none can be worked out: there are none, to be asked for again.
+ */
+export function rebasedRates(
+  rates: Readonly<Record<string, number>>,
+  from: string,
+  to: string,
+): Record<string, number> {
+  if (from === to) return { ...rates };
+  const pivot = rates[to];
+  if (pivot === undefined || !(pivot > 0)) return {};
+  const rounded = (rate: number): number => Number(rate.toPrecision(6));
+  const next: Record<string, number> = { [from]: rounded(1 / pivot) };
+  for (const [code, rate] of Object.entries(rates)) {
+    if (code !== to && code !== from) next[code] = rounded(rate / pivot);
+  }
+  return next;
+}

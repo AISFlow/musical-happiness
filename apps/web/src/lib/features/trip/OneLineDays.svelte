@@ -10,12 +10,13 @@
 
   interface Props {
     days: readonly string[];
-    allDays: readonly string[];
+    /** A day's number in the trip (`dayNumbering`). */
+    numberOf: (day: string) => number;
     items: ReadonlyMap<string, readonly DayItem[]>;
     summaries: readonly TripDaySummary[];
   }
 
-  let { days, allDays, items, summaries }: Props = $props();
+  let { days, numberOf, items, summaries }: Props = $props();
 
   function lineOf(day: string): string {
     const stops = (items.get(day) ?? []).flatMap((item) =>
@@ -30,7 +31,7 @@
     {@const summary = summaries.find((one) => one.dayDate === day)}
     <li class="line" data-testid="trip-one-line-day">
       <strong class="line-day">
-        {m.trip_day_label({ number: allDays.indexOf(day) + 1, date: shortDate(day) })}
+        {m.trip_day_label({ number: numberOf(day), date: shortDate(day) })}
       </strong>
       <span class="line-stops">{lineOf(day)}</span>
       {#if summary && summary.totalTransitMinutes > 0}

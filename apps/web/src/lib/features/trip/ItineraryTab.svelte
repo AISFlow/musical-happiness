@@ -24,6 +24,7 @@
   import { pane } from '$lib/layout/room.svelte.ts';
   import {
     dayItems,
+    dayNumbering,
     legUnchanged,
     lodgingTonight,
     swapped,
@@ -74,6 +75,7 @@
 
   const canEdit = $derived(edit?.canEdit ?? false);
   const days = $derived(tripDayDates(trip.settings, trip.stops));
+  const numberOf = $derived(dayNumbering(trip.settings, trip.stops));
   const shownDays = $derived(shownDay && days.includes(shownDay) ? [shownDay] : days);
   const items = $derived(
     new Map(shownDays.map((day) => [day, dayItems(day, trip.stops, trip.bookings)])),
@@ -204,7 +206,7 @@
 
 <div class={['plan', !narrow && !mapFolded && 'plan-columns']} data-testid="trip-plan">
   <div class="plan-list" inert={mapOut}>
-    <DayPills {days} shown={shownDay} onShow={(day: string | undefined) => (shownDay = day)} />
+    <DayPills {days} {numberOf} shown={shownDay} onShow={(day?: string) => (shownDay = day)} />
     <div class="plan-bar">
       <label class="plan-switch">
         <Switch bind:checked={oneLine} data-testid="trip-one-line" />
@@ -263,12 +265,12 @@
         {/if}
       </div>
     {:else if oneLine}
-      <OneLineDays days={shownDays} allDays={days} {items} summaries={trip.days} />
+      <OneLineDays days={shownDays} {numberOf} {items} summaries={trip.days} />
     {:else}
       {#each shownDays as day (day)}
         <DaySection
           {day}
-          number={days.indexOf(day) + 1}
+          number={numberOf(day)}
           summary={trip.days.find((one) => one.dayDate === day)}
           items={items.get(day) ?? []}
           {selected}

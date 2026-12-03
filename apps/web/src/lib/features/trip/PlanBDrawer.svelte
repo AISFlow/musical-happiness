@@ -6,7 +6,7 @@
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { shortDate } from '$lib/logic/trip-timeline.ts';
+  import { dayNumbering, shortDate } from '$lib/logic/trip-timeline.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripWishlistCategory, TripWishlistItem } from '$lib/state/trip-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -95,7 +95,7 @@
     void run(() => store.promote(item.id, { dayDate: into }));
   }
 
-  const dayNumber = (date: string): number => days.indexOf(date) + 1;
+  const dayNumber = $derived(dayNumbering(trip.settings, trip.stops));
 </script>
 
 <TripDrawer

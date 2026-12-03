@@ -104,9 +104,11 @@ export function dayStops(day: string, stops: readonly TripStop[]): TripStop[] {
 }
 
 /**
- * The orders of a stop and of its neighbour on its day (`step` before or after
- * it) swapped, as `[stop id, sortOrder]`; none at either end of the day. Two
- * stops of one order are parted by a step.
+ * A stop moved past its neighbour on its day (`step` before or after it), as the
+ * orders to save, `[stop id, sortOrder]`; none at either end of the day. The two
+ * trade orders where that leaves every other stop in its place; where it does
+ * not (stops of one order), the day is numbered afresh in tens, so that only the
+ * two change places.
  */
 export function swapped(
   stops: readonly TripStop[],
@@ -114,13 +116,37 @@ export function swapped(
   step: -1 | 1,
 ): [string, number][] | undefined {
   const day = dayStops(stop.dayDate, stops);
-  const other = day[day.findIndex((one) => one.id === stop.id) + step];
+  const at = day.findIndex((one) => one.id === stop.id);
+  const other = day[at + step];
   if (!other) return undefined;
-  const mine = stop.sortOrder === other.sortOrder ? other.sortOrder + step : other.sortOrder;
-  return [
-    [stop.id, mine],
-    [other.id, stop.sortOrder],
-  ];
+  const order = day.map((one, index) => (index === at ? other : index === at + step ? stop : one));
+  const traded = order.map((one) =>
+    one === stop ? other.sortOrder : one === other ? stop.sortOrder : one.sortOrder,
+  );
+  const rising = traded.every((value, index) => index === 0 || value > (traded[index - 1] ?? 0));
+  const orders = rising ? traded : order.map((_, index) => (index + 1) * 10);
+  return order.flatMap((one, index): [string, number][] => {
+    const sortOrder = orders[index] ?? one.sortOrder;
+    return sortOrder === one.sortOrder ? [] : [[one.id, sortOrder]];
+  });
+}
+
+/**
+ * The numbers of a trip's days, as the server numbers them (`dayNumber`): from
+ * its start date, else from the first day with a stop. So a day after days left
+ * out (no end date, or past the days filled in) keeps its place: May 3 is Day 3
+ * of a trip from May 1, with or without May 2 listed.
+ */
+export function dayNumbering(
+  settings: Pick<TripSettings, 'startDate'>,
+  stops: readonly Pick<TripStop, 'dayDate'>[],
+): (day: string) => number {
+  const { startDate } = settings;
+  const anchor =
+    startDate && /^\d{4}-\d\d-\d\d$/.test(startDate)
+      ? startDate
+      : stops.map((stop) => stop.dayDate).sort()[0];
+  return (day) => (anchor === undefined ? 1 : (daysBetween(anchor, day) ?? 0) + 1);
 }
 
 /** A leg whose route was asked for: its stop, the stop before it, their places, the way. */
@@ -163,17 +189,8 @@ function legsOf(stops: readonly TripStop[]): Map<string, string> {
     const day = dayStops(date, stops);
     day.forEach((stop, index) => {
       const previous = day[index - 1];
-      legs.set(
-        stop.id,
-        JSON.stringify([
-          previous?.id,
-          previous?.lat,
-          previous?.lng,
-          stop.lat,
-          stop.lng,
-          stop.transitMode,
-        ]),
-      );
+      const parts = [previous?.id, previous?.lat, previous?.lng, stop.lat, stop.lng];
+      legs.set(stop.id, [...parts, stop.transitMode].join('|'));
     });
   }
   return legs;

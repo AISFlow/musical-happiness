@@ -9,12 +9,14 @@
 
   interface Props {
     days: readonly string[];
+    /** A day's number in the trip (`dayNumbering`). */
+    numberOf: (day: string) => number;
     /** The day shown, or undefined for all of them. */
     shown: string | undefined;
     onShow: (day: string | undefined) => void;
   }
 
-  let { days, shown, onShow }: Props = $props();
+  let { days, numberOf, shown, onShow }: Props = $props();
 </script>
 
 <div class="day-pills" role="toolbar" aria-label={m.trip_days()} data-testid="trip-day-pills">
@@ -29,7 +31,7 @@
   >
     {m.trip_all_days()}
   </button>
-  {#each days as day, index (day)}
+  {#each days as day (day)}
     <button
       type="button"
       class="day-pill"
@@ -40,7 +42,7 @@
         onShow(day);
       }}
     >
-      {m.trip_day_label({ number: index + 1, date: shortDate(day) })}
+      {m.trip_day_label({ number: numberOf(day), date: shortDate(day) })}
     </button>
   {/each}
 </div>

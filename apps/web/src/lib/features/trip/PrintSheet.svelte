@@ -9,6 +9,7 @@
   import {
     circled,
     dayItems,
+    dayNumbering,
     lodgingTonight,
     nightsAndDays,
     shortDate,
@@ -20,6 +21,7 @@
   let { trip }: { trip: TripShown } = $props();
 
   const days = $derived(tripDayDates(trip.settings, trip.stops));
+  const numberOf = $derived(dayNumbering(trip.settings, trip.stops));
   const span = $derived(nightsAndDays(trip.settings, trip.days));
   const lineOf = (day: string): string =>
     dayItems(day, trip.stops, trip.bookings)
@@ -52,10 +54,10 @@
   <h2>{m.trip_tab_plan()}</h2>
   <table>
     <tbody>
-      {#each days as day, index (day)}
+      {#each days as day (day)}
         {@const lodging = lodgingTonight(day, trip.bookings)}
         <tr>
-          <th class="print-day">Day {index + 1} · {shortDate(day)}</th>
+          <th class="print-day">Day {numberOf(day)} · {shortDate(day)}</th>
           <td>{lineOf(day)}</td>
           <td>{lodging ? `🏨 ${lodging.provider}` : ''}</td>
         </tr>

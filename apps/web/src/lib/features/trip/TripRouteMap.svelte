@@ -147,7 +147,10 @@
     pictureFailed = false;
     try {
       const blob = await ask(Math.round(box.width), Math.round(box.height));
-      if (mine === pictureTurn && allowed) shot = { key, url: URL.createObjectURL(blob) };
+      // Kept only for the days still shown: a slow answer for others does not replace theirs.
+      if (mine === pictureTurn && allowed && key === fitKey) {
+        shot = { key, url: URL.createObjectURL(blob) };
+      }
     } catch {
       if (mine !== pictureTurn) return;
       pictureFailed = true;

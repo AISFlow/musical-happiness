@@ -627,6 +627,45 @@ test('today shows the trip under way and a free cancellation ending soon', async
   await expect(page).toHaveURL(new RegExp(`/trips/${trip.tripId}$`));
 });
 
+test('settings: a save keeps what another changed meanwhile, and rates follow the home currency', async ({
+  page,
+}) => {
+  const trip = await openSeededTrip(page);
+  await page.getByTestId('trip-settings').click();
+  const drawer = page.getByTestId('trip-settings-drawer');
+  await expect(drawer.getByTestId('trip-home-currency')).toHaveValue('KRW');
+  // Another hides the expenses from the public link while the drawer is open.
+  await page.evaluate(async ({ workspaceId, tripId }) => {
+    const dev = (
+      window as unknown as {
+        fvociDev: {
+          backend: { trips(): Promise<{ putSettings(...args: unknown[]): Promise<unknown> }> };
+        };
+      }
+    ).fvociDev;
+    await (await dev.backend.trips()).putSettings(workspaceId, tripId, { shareHideExpenses: true });
+  }, trip);
+  await drawer.getByTestId('trip-home-currency').fill('USD');
+  await drawer.getByTestId('trip-settings-save').click();
+  await expect(drawer).toBeHidden();
+  type Settings = {
+    settings: {
+      homeCurrency: string;
+      shareHideExpenses: boolean;
+      exchangeRates: Record<string, number>;
+    };
+  };
+  await expect
+    .poll(async () => (await snapshotOf<Settings>(page, trip)).settings)
+    .toMatchObject({
+      homeCurrency: 'USD',
+      shareHideExpenses: true,
+      exchangeRates: { KRW: 0.000740741 },
+    });
+  const { exchangeRates } = (await snapshotOf<Settings>(page, trip)).settings;
+  expect(exchangeRates).not.toHaveProperty('USD');
+});
+
 test('the companions’ link, and the trip read by it without signing in', async ({ page }) => {
   const trip = await openSeededTrip(page);
   await page.getByTestId('trip-share').click();

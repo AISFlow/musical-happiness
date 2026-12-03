@@ -335,6 +335,11 @@ describe('a trip in memory', () => {
     await vi.waitFor(() => {
       expect(store.canEdit).toBe(false);
     });
+    // So is a role in the workspace (the reader's own, as told), given back.
+    tell?.({ kind: 'workspaceRole' });
+    await vi.waitFor(() => {
+      expect(store.canEdit).toBe(true);
+    });
   });
 
   it('asks for the trip chunk again after it failed to load', async () => {

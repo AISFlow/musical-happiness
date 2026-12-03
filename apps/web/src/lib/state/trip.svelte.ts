@@ -104,8 +104,8 @@ export class TripStore {
         this.#soon();
         // The trip's sharing may have changed with it: who may edit is asked again.
         if (change.kind !== 'trip') this.#readPermissions();
-      } else if (change.kind === 'members') {
-        // A role given or taken: who may edit is asked again.
+      } else if (change.kind === 'members' || change.kind === 'workspaceRole') {
+        // A role given or taken, on the trip or in its workspace: who may edit is asked again.
         this.#readPermissions();
       } else if (change.kind === 'containerDeleted' && change.containerId === this.tripId) {
         // Gone: a read already on its way is not to bring it back.

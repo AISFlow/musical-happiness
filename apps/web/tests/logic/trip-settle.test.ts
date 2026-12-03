@@ -4,6 +4,7 @@ import {
   computeSettlement,
   currencyExponent,
   minimizeTransfers,
+  rebasedRates,
   splitEqual,
   toHomeMinor,
 } from '../../src/lib/logic/trip-settle.ts';
@@ -155,5 +156,22 @@ describe('settling up', () => {
       ['Bom', 'Ari', 50],
       ['Cho', 'Ari', 20],
     ]);
+  });
+});
+
+describe('rates when the home currency changes', () => {
+  it('carries each rate over to the new home, the old home one over the new one', () => {
+    expect(rebasedRates({ USD: 1350, JPY: 9 }, 'KRW', 'USD')).toEqual({
+      KRW: 0.000740741,
+      JPY: 0.00666667,
+    });
+    // 100 JPY stays worth what it was: ₩900, now $0.67.
+    const back = rebasedRates({ USD: 1350, JPY: 9 }, 'KRW', 'USD');
+    expect(100 * (back.JPY ?? 0) * 1350).toBeCloseTo(900, 0);
+  });
+
+  it('clears them where the new home has no rate, and keeps them where home stays', () => {
+    expect(rebasedRates({ USD: 1350 }, 'KRW', 'EUR')).toEqual({});
+    expect(rebasedRates({ USD: 1350 }, 'KRW', 'KRW')).toEqual({ USD: 1350 });
   });
 });
