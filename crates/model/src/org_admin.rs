@@ -229,11 +229,15 @@ pub enum AuditAction {
     /// target is the organization). `detail` says what changed, by name, and never the
     /// key: `enabled`, `model`, `key_set` or `key_cleared`, comma-separated.
     OrgAiUpdated,
+    /// An administrator changed the organization's Google Maps geo proxy settings (the
+    /// target is the organization). `detail` says what changed, by name, and never the
+    /// key: `enabled`, `key_set` or `key_cleared`, comma-separated.
+    OrgGeoUpdated,
 }
 
 impl AuditAction {
     /// Every action, in the order of the declaration.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::SelfAddedToContainer,
         Self::AddedToContainer,
         Self::OrgAdminJoined,
@@ -270,6 +274,7 @@ impl AuditAction {
         Self::ApiTokensDisabled,
         Self::ApiTokenRevoked,
         Self::OrgAiUpdated,
+        Self::OrgGeoUpdated,
     ];
 
     /// The wire and database form.
@@ -312,6 +317,7 @@ impl AuditAction {
             Self::ApiTokensDisabled => "api_tokens_disabled",
             Self::ApiTokenRevoked => "api_token_revoked",
             Self::OrgAiUpdated => "org_ai_updated",
+            Self::OrgGeoUpdated => "org_geo_updated",
         }
     }
 }

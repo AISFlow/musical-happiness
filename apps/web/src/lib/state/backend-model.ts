@@ -156,6 +156,12 @@ export interface CardPatch extends RecurrenceChange {
   updatedProperties?: Card['fields']['properties'];
   /** Properties to clear. */
   deletedProperties?: string[];
+  /**
+   * The `updatedAt` of the card as it was read: the change is refused (409) if the card
+   * changed since. Sent with the completion of a card that advances its own due date, so
+   * that two completions of one occurrence advance it once.
+   */
+  readAt?: number;
 }
 
 export interface ViewDraft {

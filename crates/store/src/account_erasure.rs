@@ -470,6 +470,7 @@ impl Store {
                 scope.execute(sql).await?;
                 crate::api_tokens::forget_names_of_tokens_of(scope, user_id).await?;
                 crate::card_events::forget_actor(scope, user_id).await?;
+                crate::trips::forget_erased_traveler(scope, user_id).await?;
                 let counts = personal::delete_personal_rows(scope, user_id).await?;
                 let mut sql = scope.sql(
                     "UPDATE users SET username = '', email = '', email_verified_at = NULL, \
@@ -849,7 +850,7 @@ pub(crate) async fn leave_organization<'c>(
     // Their stars on every workspace of it, as soon as they leave it: not only once
     // the account is erased for good (`PERSONAL_DELETES`).
     crate::favorites::forget_user_in_organization(scope, user_id).await?;
-    let mut due_sql = scope.sql("DELETE FROM card_due_notices WHERE user_id = ");
+    let mut due_sql = scope.sql("DELETE FROM due_reminder_sent WHERE user_id = ");
     due_sql
         .bind(Id(user_id))
         .push_bind(" AND org_id = ", scope.org()?);

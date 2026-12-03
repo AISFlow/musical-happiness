@@ -307,10 +307,13 @@ pub(super) struct SaveCardArguments {
     pub(super) append_markdown: Option<String>,
     /// How the card repeats: `{"every": 1, "unit": "week", "anchor": "due"}` (`every`
     /// 1 to 365; `unit` `day`, `week`, `month` or `year`; counted from the due date,
-    /// `due`, or from the day it is completed, `done`); `null` makes it stop. When a
-    /// card that repeats is completed, the server makes the next card, due one period
-    /// on. Only on a board with a rule of done and a named due date property
-    /// (`recurrence_needs_board_rules`). Left out, a card that is changed keeps its own.
+    /// `due`, or from the day it is completed, `done`; optional `byWeekday` for `week`,
+    /// optional `until` as `YYYY-MM-DD`, optional `mode` `spawn_next` or `advance_due`);
+    /// `null` makes it stop. When a card that repeats is completed, the server either
+    /// creates the next card (`spawn_next`, default) or advances this card's due date
+    /// and reopens it (`advance_due`). Only on a board with a rule of done and a named
+    /// due date property (`recurrence_needs_board_rules`). Left out, a card that is
+    /// changed keeps its own.
     #[serde(default, deserialize_with = "given_or_null")]
     #[schema(value_type = Option<RecurrenceShape>, inline)]
     #[expect(
@@ -324,6 +327,7 @@ pub(super) struct SaveCardArguments {
 // The shape of a `Recurrence` in an input schema, which refers to no other: what
 // `save_card` reads it as is the model's.
 #[derive(ToSchema)]
+#[serde(rename_all = "camelCase")]
 #[expect(dead_code, reason = "only its schema is used")]
 struct RecurrenceShape {
     #[schema(minimum = 1, maximum = 365)]
@@ -332,6 +336,14 @@ struct RecurrenceShape {
     unit: fvoci_model::RecurrenceUnit,
     #[schema(inline)]
     anchor: fvoci_model::RecurrenceAnchor,
+    /// Weekdays (`mon`..`sun`) for weekly rules (`unit = "week"` only).
+    #[schema(inline)]
+    by_weekday: Option<Vec<fvoci_model::RecurrenceWeekday>>,
+    /// Inclusive end date (`YYYY-MM-DD`) after which the series stops.
+    until: Option<String>,
+    /// What completing a card does (`spawn_next` default, or `advance_due`).
+    #[schema(inline)]
+    mode: Option<fvoci_model::RecurrenceMode>,
 }
 
 /// A member that may be left out (`None`), `null` (`Some(None)`) or a value.

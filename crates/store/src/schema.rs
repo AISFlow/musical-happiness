@@ -72,7 +72,7 @@ pub(crate) const GLOBAL_TABLES: [&str; 18] = [
 /// policy `org_wall`. A test of the store reads the catalog to see that every table of
 /// the schema is in this list or in [`GLOBAL_TABLES`], and that it is so.
 #[cfg(any(test, feature = "test-util"))]
-pub(crate) const ORG_TABLES: [&str; 55] = [
+pub(crate) const ORG_TABLES: [&str; 66] = [
     "api_token_workspaces",
     "audit_log",
     "blocks",
@@ -82,7 +82,6 @@ pub(crate) const ORG_TABLES: [&str; 55] = [
     "body_version_editors",
     "body_versions",
     "card_assignees",
-    "card_due_notices",
     "card_events",
     "categories",
     "category_containers",
@@ -96,6 +95,7 @@ pub(crate) const ORG_TABLES: [&str; 55] = [
     "deleted_blocks",
     "deleted_containers",
     "diary_days",
+    "due_reminder_sent",
     "exam_scores",
     "favorites",
     "file_refs",
@@ -112,6 +112,7 @@ pub(crate) const ORG_TABLES: [&str; 55] = [
     "oidc_pending_providers",
     "oidc_providers",
     "org_ai_settings",
+    "org_geo_settings",
     "organization_members",
     "organizations",
     "public_links",
@@ -121,6 +122,16 @@ pub(crate) const ORG_TABLES: [&str; 55] = [
     "team_members",
     "teams",
     "time_entries",
+    "trip_bookings",
+    "trip_contacts",
+    "trip_expense_splits",
+    "trip_expenses",
+    "trip_packing_items",
+    "trip_settings",
+    "trip_stops",
+    "trip_tasks",
+    "trip_travelers",
+    "trip_wishlist",
     "unit_notes",
     "unit_progress",
     "unit_reviews",

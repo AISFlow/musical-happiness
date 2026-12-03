@@ -25,7 +25,7 @@ use super::contract::params::{
 use super::contract::tag;
 use super::delegated::{Admits, NotAWall, Wall, sessions_only};
 use super::query::{PagingQuery, QueryParams};
-use super::session::caller_of;
+use super::session::{caller_of, reading};
 use super::{ApiResult, MAX_USER_IDS, RequiredSession, decode_json, json_response};
 use super::{Delegated, Read};
 
@@ -125,7 +125,7 @@ impl InWorkspace {
             .find(|(name, _)| *name == WORKSPACE_ID)
             .map(|(_, value)| value.to_owned())
             .ok_or_else(|| AppError::internal("the route names no workspace"))?;
-        Self::enter_as(app, caller, workspace_id).await
+        Self::enter_as(&reading(app, &parts.extensions), caller, workspace_id).await
     }
 }
 
@@ -156,7 +156,11 @@ impl InWorkspace {
             // says otherwise (`InWiki`, `InContainer`).
             app: entered
                 .app
-                .in_workspace_with_actor(&workspace_id, &caller.user_id, actor)
+                .in_workspace_with_actor(
+                    &workspace_id,
+                    &caller.user_id,
+                    (actor, entered.read_after),
+                )
                 .reaching(ContainerKinds::BOARDS),
             caller,
             workspace_id,
@@ -327,6 +331,13 @@ delegable_wall!(
 );
 
 session_wall!(
+    /// A workspace as an operation on a trip container and its 4-tab data enters it:
+    /// [`InWorkspace`] that reaches trips (`ContainerKind::Trip`) and nothing else
+    /// (zero diary/board/wiki/course access, session-only).
+    InTrip => TRIPS
+);
+
+session_wall!(
     /// A workspace as an operation enters it that is about the people of a shared
     /// container (members, joining, leaving, groups, invitations): [`InWorkspace`] that
     /// reaches boards, wikis and courses. A diary, which is its owner's alone, is not
@@ -350,6 +361,7 @@ session_wall!(
 // works on the people of a container or copies it whole, however their declarations
 // are changed.
 const _: () = <InDiary as NotAWall<_>>::CHECKED;
+const _: () = <InTrip as NotAWall<_>>::CHECKED;
 const _: () = <InShared as NotAWall<_>>::CHECKED;
 const _: () = <InCopied as NotAWall<_>>::CHECKED;
 

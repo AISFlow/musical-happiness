@@ -187,6 +187,7 @@ async fn verify_card_moves_and_batch_ops(
                 group_property_id: Some(status_id.clone()),
                 group_value: Some(json!(done_id)),
                 after_card_id: Some(String::new()),
+                ..CardMovesRequest::default()
             },
             alice,
         )

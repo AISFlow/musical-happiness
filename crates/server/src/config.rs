@@ -27,6 +27,7 @@ mod check;
 pub mod collab;
 mod defaults;
 mod environment;
+pub mod geo;
 mod keys;
 pub mod legal;
 pub mod mail;
@@ -322,6 +323,9 @@ pub struct Configuration {
     /// The keys `anthropic_*` and `ai_*` (the AI assistant).
     #[serde(flatten)]
     pub ai: ai::AiSettings,
+    /// The keys `google_maps_*`, `google_*_api_url`, and `geo_*` (Trip geo proxy).
+    #[serde(flatten)]
+    pub geo: geo::GeoSettings,
     /// Whether to skip importing the built-in templates at startup. Not a configuration
     /// file key; the test harness sets it so a server that does not need templates
     /// starts quickly.
@@ -457,6 +461,7 @@ impl Configuration {
             .chain(wiki::ENV_KEYS)
             .chain(legal::ENV_KEYS)
             .chain(ai::ENV_KEYS)
+            .chain(geo::ENV_KEYS)
         {
             let name = env_name(key);
             if let Some(text) = env(&name)
@@ -471,6 +476,7 @@ impl Configuration {
         mail::check_secrets_are_text(&keys)?;
         search::check_secrets_are_text(&keys)?;
         ai::check_secrets_are_text(&keys)?;
+        geo::check_secrets_are_text(&keys)?;
         let secret_key = secret_key::read(&keys, &env, is_unset)?;
         let mut config: Self = serde_json::from_value(Value::Object(keys))
             .context("a key has a value of the wrong type")?;

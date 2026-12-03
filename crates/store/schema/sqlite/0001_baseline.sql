@@ -177,7 +177,8 @@ CREATE TABLE audit_log (
         'oidc_provider_pending_applied', 'oidc_provider_pending_discarded',
         'password_reset_link_made', 'password_set_by_operator', 'oidc_former_provider_kept',
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
-        'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated')),
+        'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
+        'org_geo_updated')),
     target_id TEXT NOT NULL,
     subject_id TEXT,
     created_at INTEGER NOT NULL,
@@ -194,7 +195,8 @@ CREATE TABLE audit_log (
         'oidc_provider_pending_applied', 'oidc_provider_pending_discarded',
         'password_reset_link_made', 'password_set_by_operator', 'oidc_former_provider_kept',
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
-        'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated'))
+        'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
+        'org_geo_updated'))
 ) STRICT;
 CREATE INDEX audit_log_actor_identity_idx
     ON audit_log (actor_id) WHERE identity IS NOT NULL;
@@ -222,7 +224,7 @@ CREATE TABLE containers (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     next_card_number INTEGER NOT NULL DEFAULT 1,
-    kind TEXT NOT NULL DEFAULT 'board' CHECK (kind IN ('board', 'wiki', 'diary', 'course')),
+    kind TEXT NOT NULL DEFAULT 'board' CHECK (kind IN ('board', 'wiki', 'diary', 'course', 'trip')),
     visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('open', 'private')),
     due_date_property_id TEXT,
     done_when TEXT
@@ -349,18 +351,22 @@ CREATE INDEX card_assignees_user_idx
     ON card_assignees (user_id);
 CREATE INDEX card_assignees_card_idx ON card_assignees (card_id);
 
-CREATE TABLE card_due_notices (
-    org_id TEXT NOT NULL DEFAULT '',
-    card_id TEXT NOT NULL,
+CREATE TABLE due_reminder_sent (
+    org_id TEXT NOT NULL DEFAULT '' REFERENCES organizations (id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    due_key TEXT NOT NULL,
-    notified_at INTEGER NOT NULL,
-    PRIMARY KEY (org_id, card_id, user_id, due_key)
+    block_id TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('day_before', 'due_day')),
+    sent_at INTEGER NOT NULL,
+    due_at INTEGER,
+    PRIMARY KEY (org_id, user_id, block_id, due_date, kind)
 ) STRICT;
-CREATE INDEX card_due_notices_card_idx
-    ON card_due_notices (card_id);
-CREATE INDEX card_due_notices_user_idx
-    ON card_due_notices (user_id);
+CREATE INDEX due_reminder_sent_block_idx
+    ON due_reminder_sent (block_id);
+CREATE INDEX due_reminder_sent_user_idx
+    ON due_reminder_sent (user_id);
+CREATE INDEX due_reminder_sent_sent_at_idx
+    ON due_reminder_sent (sent_at);
 
 CREATE TABLE card_events (
     id TEXT NOT NULL PRIMARY KEY,
@@ -528,7 +534,8 @@ CREATE TABLE deleted_containers (
     files TEXT NOT NULL,
     places TEXT NOT NULL DEFAULT '[]',
     team_roles TEXT NOT NULL DEFAULT '[]',
-    next_card_number INTEGER NOT NULL DEFAULT 1
+    next_card_number INTEGER NOT NULL DEFAULT 1,
+    trip_snapshot TEXT
 ) STRICT;
 CREATE INDEX deleted_containers_deleted_at_idx ON deleted_containers (deleted_at);
 CREATE INDEX deleted_containers_workspace_id_idx ON deleted_containers (workspace_id, deleted_at);
@@ -694,7 +701,7 @@ CREATE INDEX meeting_attendance_user_idx
 CREATE TABLE notification_outbox (
     org_id TEXT NOT NULL,
     recipient_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon', 'added_to_container')),
+    kind TEXT NOT NULL CHECK (kind IN ('mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon', 'due_today', 'added_to_container')),
     source_id TEXT NOT NULL,
     block_id TEXT NOT NULL,
     container_id TEXT NOT NULL,
@@ -724,7 +731,7 @@ CREATE TABLE notifications (
     times INTEGER NOT NULL DEFAULT 1,
     doers TEXT NOT NULL DEFAULT '[]',
     counted TEXT NOT NULL DEFAULT '[]',
-    kind TEXT NOT NULL DEFAULT 'mention' CHECK (kind IN ('mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon', 'added_to_container')),
+    kind TEXT NOT NULL DEFAULT 'mention' CHECK (kind IN ('mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon', 'due_today', 'added_to_container')),
     actor_token_name TEXT,
     archived_at INTEGER,
     PRIMARY KEY (org_id, id)
@@ -822,6 +829,16 @@ CREATE TABLE org_ai_settings (
     updated_by TEXT REFERENCES users (id) ON DELETE SET NULL
 ) STRICT;
 CREATE INDEX org_ai_settings_updated_by_idx ON org_ai_settings (updated_by) WHERE updated_by IS NOT NULL;
+
+CREATE TABLE org_geo_settings (
+    org_id TEXT NOT NULL PRIMARY KEY REFERENCES organizations (id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+    encrypted_api_key TEXT,
+    key_hint TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    updated_by TEXT REFERENCES users (id) ON DELETE SET NULL
+) STRICT;
+CREATE INDEX org_geo_settings_updated_by_idx ON org_geo_settings (updated_by) WHERE updated_by IS NOT NULL;
 
 CREATE TABLE organization_members (
     org_id TEXT NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
@@ -1180,6 +1197,234 @@ CREATE TABLE user_consent_log (
 ) STRICT;
 CREATE INDEX user_consent_log_user_created_idx
     ON user_consent_log (user_id, created_at DESC, id DESC);
+
+CREATE TABLE trip_settings (
+    container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    org_id TEXT NOT NULL DEFAULT '',
+    start_date TEXT,
+    end_date TEXT,
+    home_currency TEXT NOT NULL DEFAULT 'KRW',
+    default_trip_currency TEXT NOT NULL DEFAULT 'USD',
+    exchange_rates_json TEXT NOT NULL DEFAULT '{}',
+    principles_json TEXT NOT NULL DEFAULT '[]',
+    allow_external_geo INTEGER NOT NULL DEFAULT 0 CHECK (allow_external_geo IN (0, 1)),
+    share_hide_expenses INTEGER NOT NULL DEFAULT 0 CHECK (share_hide_expenses IN (0, 1)),
+    share_hide_sensitive_notes INTEGER NOT NULL DEFAULT 1 CHECK (share_hide_sensitive_notes IN (0, 1)),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (container_id, org_id)
+) STRICT;
+
+CREATE TABLE trip_travelers (
+    id TEXT NOT NULL PRIMARY KEY,
+    org_id TEXT NOT NULL DEFAULT '',
+    container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    user_id TEXT REFERENCES users (id) ON DELETE SET NULL,
+    role TEXT NOT NULL DEFAULT '',
+    active_from TEXT,
+    active_until TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX trip_travelers_container_idx
+    ON trip_travelers (container_id, sort_order, id);
+CREATE INDEX trip_travelers_user_id_idx
+    ON trip_travelers (user_id) WHERE user_id IS NOT NULL;
+
+CREATE TABLE trip_stops (
+    id TEXT NOT NULL PRIMARY KEY,
+    org_id TEXT NOT NULL DEFAULT '',
+    container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    day_date TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL,
+    place_name TEXT NOT NULL DEFAULT '',
+    maps_url TEXT NOT NULL DEFAULT '',
+    arrive_time TEXT,
+    depart_time TEXT,
+    open_hours TEXT NOT NULL DEFAULT '',
+    reservation_time TEXT,
+    transit_mode TEXT NOT NULL DEFAULT 'none'
+        CHECK (transit_mode IN ('drive', 'walk', 'transit', 'flight', 'ferry', 'none')),
+    transit_minutes INTEGER CHECK (transit_minutes IS NULL OR transit_minutes >= 0),
+    distance_km REAL CHECK (distance_km IS NULL OR distance_km >= 0),
+    route_text TEXT NOT NULL DEFAULT '',
+    transit_maps_url TEXT NOT NULL DEFAULT '',
+    route_polyline TEXT,
+    lat REAL CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
+    lng REAL CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
+    formatted_address TEXT NOT NULL DEFAULT '',
+    google_place_id TEXT,
+    country_code TEXT,
+    iana_tz TEXT,
+    elevation_m INTEGER,
+    parking TEXT NOT NULL DEFAULT '',
+    meal_note TEXT NOT NULL DEFAULT '',
+    tips_note TEXT NOT NULL DEFAULT '',
+    gas_note TEXT NOT NULL DEFAULT '',
+    weather_note TEXT NOT NULL DEFAULT '',
+    weather_url TEXT NOT NULL DEFAULT '',
+    file_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    CHECK ((lat IS NULL) = (lng IS NULL))
+) STRICT;
+CREATE INDEX trip_stops_container_day_idx
+    ON trip_stops (container_id, day_date, sort_order, id);
+
+CREATE TABLE trip_wishlist (
+    id TEXT NOT NULL PRIMARY KEY,
+    org_id TEXT NOT NULL DEFAULT '',
+    container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    category TEXT NOT NULL DEFAULT 'other'
+        CHECK (category IN ('restaurant', 'attraction', 'indoor_backup', 'cafe', 'other')),
+    region TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    maps_url TEXT NOT NULL DEFAULT '',
+    lat REAL CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
+    lng REAL CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
+    formatted_address TEXT,
+    google_place_id TEXT,
+    country_code TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    CHECK ((lat IS NULL) = (lng IS NULL))
+) STRICT;
+CREATE INDEX trip_wishlist_container_idx
+    ON trip_wishlist (container_id, sort_order, id);
+
+CREATE TABLE trip_bookings (
+    id TEXT NOT NULL PRIMARY KEY,
+    org_id TEXT NOT NULL DEFAULT '',
+    container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    booking_kind TEXT NOT NULL DEFAULT 'lodging'
+        CHECK (booking_kind IN ('flight', 'rental_car', 'lodging', 'transit_or_pass')),
+    provider TEXT NOT NULL,
+    code_or_flight_no TEXT NOT NULL DEFAULT '',
+    confirmation_no TEXT NOT NULL DEFAULT '',
+    start_at TEXT NOT NULL DEFAULT '',
+    end_at TEXT NOT NULL DEFAULT '',
+    origin_or_region TEXT NOT NULL DEFAULT '',
+    destination_or_address TEXT NOT NULL DEFAULT '',
+    lat REAL CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
+    lng REAL CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
+    google_place_id TEXT,
+    country_code TEXT,
+    terminal_or_room TEXT NOT NULL DEFAULT '',
+    baggage_note TEXT NOT NULL DEFAULT '',
+    guests_or_drivers TEXT NOT NULL DEFAULT '',
+    total_cost_minor INTEGER CHECK (total_cost_minor IS NULL
+        OR (total_cost_minor >= 0 AND total_cost_minor <= 1000000000000000)),
+    currency TEXT NOT NULL DEFAULT '',
+    free_cancel_until TEXT,
+    policy_note TEXT NOT NULL DEFAULT '',
+    file_ids_json TEXT NOT NULL DEFAULT '[]',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    CHECK ((lat IS NULL) = (lng IS NULL))
+) STRICT;
+CREATE INDEX trip_bookings_container_idx
+    ON trip_bookings (container_id, start_at, sort_order, id);
+CREATE INDEX trip_bookings_cancel_idx
+    ON trip_bookings (container_id, free_cancel_until) WHERE free_cancel_until IS NOT NULL;
+
+CREATE TABLE trip_expenses (
+    id TEXT NOT NULL PRIMARY KEY,
+    org_id TEXT NOT NULL DEFAULT '',
+    container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    expense_date TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'other'
+        CHECK (category IN ('lodging', 'transport', 'food', 'tickets', 'shopping', 'insurance', 'other')),
+    title TEXT NOT NULL,
+    paid_by_traveler_id TEXT REFERENCES trip_travelers (id) ON DELETE SET NULL,
+    amount_minor INTEGER NOT NULL
+        CHECK (amount_minor >= 0 AND amount_minor <= 1000000000000000),
+    currency TEXT NOT NULL,
+    split_mode TEXT NOT NULL DEFAULT 'all_active_on_date'
+        CHECK (split_mode IN ('all_active_on_date', 'equal_selected', 'exact_amounts')),
+    notes TEXT NOT NULL DEFAULT '',
+    file_ids_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX trip_expenses_container_idx
+    ON trip_expenses (container_id, expense_date, created_at, id);
+CREATE INDEX trip_expenses_payer_idx
+    ON trip_expenses (paid_by_traveler_id) WHERE paid_by_traveler_id IS NOT NULL;
+
+CREATE TABLE trip_expense_splits (
+    expense_id TEXT NOT NULL REFERENCES trip_expenses (id) ON DELETE CASCADE,
+    traveler_id TEXT NOT NULL REFERENCES trip_travelers (id) ON DELETE CASCADE,
+    org_id TEXT NOT NULL DEFAULT '',
+    container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    share_minor INTEGER NOT NULL DEFAULT 0
+        CHECK (share_minor >= 0 AND share_minor <= 1000000000000000),
+    weight INTEGER NOT NULL DEFAULT 1 CHECK (weight >= 1),
+    PRIMARY KEY (expense_id, traveler_id)
+) STRICT;
+CREATE INDEX trip_expense_splits_container_idx ON trip_expense_splits (container_id);
+CREATE INDEX trip_expense_splits_traveler_idx ON trip_expense_splits (traveler_id);
+
+CREATE TABLE trip_tasks (
+    id TEXT NOT NULL PRIMARY KEY,
+    org_id TEXT NOT NULL DEFAULT '',
+    container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    due_date TEXT,
+    assignee_traveler_id TEXT REFERENCES trip_travelers (id) ON DELETE SET NULL,
+    done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
+    notes TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX trip_tasks_container_idx
+    ON trip_tasks (container_id, done, sort_order, id);
+CREATE INDEX trip_tasks_assignee_idx
+    ON trip_tasks (assignee_traveler_id) WHERE assignee_traveler_id IS NOT NULL;
+
+CREATE TABLE trip_packing_items (
+    id TEXT NOT NULL PRIMARY KEY,
+    org_id TEXT NOT NULL DEFAULT '',
+    container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    scope TEXT NOT NULL DEFAULT 'shared' CHECK (scope IN ('shared', 'personal')),
+    assignee_traveler_id TEXT REFERENCES trip_travelers (id) ON DELETE SET NULL,
+    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+    packed INTEGER NOT NULL DEFAULT 0 CHECK (packed IN (0, 1)),
+    notes TEXT NOT NULL DEFAULT '',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX trip_packing_items_container_idx
+    ON trip_packing_items (container_id, scope, sort_order, id);
+CREATE INDEX trip_packing_items_assignee_idx
+    ON trip_packing_items (assignee_traveler_id) WHERE assignee_traveler_id IS NOT NULL;
+
+CREATE TABLE trip_contacts (
+    id TEXT NOT NULL PRIMARY KEY,
+    org_id TEXT NOT NULL DEFAULT '',
+    container_id TEXT NOT NULL REFERENCES containers (id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    role_or_label TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    needs_input INTEGER NOT NULL DEFAULT 0 CHECK (needs_input IN (0, 1)),
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX trip_contacts_container_idx
+    ON trip_contacts (container_id, needs_input, sort_order, id);
 
 INSERT INTO instance (id, bootstrapped) VALUES (1, FALSE);
 INSERT INTO organizations (id, name, is_system, settings, created_at, updated_at)

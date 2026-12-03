@@ -491,7 +491,8 @@ CREATE TABLE audit_log (
         'oidc_provider_pending_applied', 'oidc_provider_pending_discarded',
         'password_reset_link_made', 'password_set_by_operator', 'oidc_former_provider_kept',
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
-        'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated')),
+        'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
+        'org_geo_updated')),
     CONSTRAINT audit_log_actor_check CHECK ((actor_kind = 'person' AND actor_id IS NOT NULL)
         OR (actor_kind IN ('server_operator', 'server') AND actor_id IS NULL)),
     CONSTRAINT audit_log_actor_kind_check
@@ -506,7 +507,8 @@ CREATE TABLE audit_log (
         'oidc_provider_pending_applied', 'oidc_provider_pending_discarded',
         'password_reset_link_made', 'password_set_by_operator', 'oidc_former_provider_kept',
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
-        'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated')),
+        'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
+        'org_geo_updated')),
     CONSTRAINT audit_log_org_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT audit_log_workspace_org_fkey
@@ -551,7 +553,7 @@ CREATE TABLE containers (
     done_when jsonb,
     CONSTRAINT containers_pkey PRIMARY KEY (id),
     CONSTRAINT containers_id_org_id_key UNIQUE (id, org_id),
-    CONSTRAINT containers_kind_check CHECK (kind IN ('board', 'wiki', 'diary', 'course')),
+    CONSTRAINT containers_kind_check CHECK (kind IN ('board', 'wiki', 'diary', 'course', 'trip')),
     CONSTRAINT containers_minimum_role_check
         CHECK (minimum_role IN ('viewer', 'commenter', 'editor')),
     CONSTRAINT containers_visibility_check CHECK (visibility IN ('open', 'private')),
@@ -758,21 +760,27 @@ CREATE POLICY org_wall ON card_assignees USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
-CREATE TABLE card_due_notices (
+CREATE TABLE due_reminder_sent (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    card_id uuid NOT NULL,
     user_id uuid NOT NULL,
-    due_key text NOT NULL,
-    notified_at timestamptz NOT NULL,
-    CONSTRAINT card_due_notices_pkey PRIMARY KEY (org_id, card_id, user_id, due_key),
-    CONSTRAINT card_due_notices_user_id_fkey
+    block_id uuid NOT NULL,
+    due_date text NOT NULL,
+    kind text NOT NULL,
+    sent_at timestamptz NOT NULL,
+    due_at timestamptz,
+    CONSTRAINT due_reminder_sent_pkey PRIMARY KEY (org_id, user_id, block_id, due_date, kind),
+    CONSTRAINT due_reminder_sent_kind_check CHECK (kind IN ('day_before', 'due_day')),
+    CONSTRAINT due_reminder_sent_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT due_reminder_sent_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
-CREATE INDEX card_due_notices_card_idx ON card_due_notices (card_id);
-CREATE INDEX card_due_notices_user_idx ON card_due_notices (user_id);
-ALTER TABLE card_due_notices ENABLE ROW LEVEL SECURITY;
-ALTER TABLE card_due_notices FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_wall ON card_due_notices USING (
+CREATE INDEX due_reminder_sent_block_idx ON due_reminder_sent (block_id);
+CREATE INDEX due_reminder_sent_user_idx ON due_reminder_sent (user_id);
+CREATE INDEX due_reminder_sent_sent_at_idx ON due_reminder_sent (sent_at);
+ALTER TABLE due_reminder_sent ENABLE ROW LEVEL SECURITY;
+ALTER TABLE due_reminder_sent FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON due_reminder_sent USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -1057,6 +1065,7 @@ CREATE TABLE deleted_containers (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     team_roles jsonb NOT NULL DEFAULT '[]',
     next_card_number bigint NOT NULL DEFAULT 1,
+    trip_snapshot jsonb,
     CONSTRAINT deleted_containers_pkey PRIMARY KEY (id, org_id)
 );
 CREATE INDEX deleted_containers_deleted_at_idx ON deleted_containers (deleted_at);
@@ -1333,7 +1342,7 @@ CREATE TABLE notification_outbox (
     CONSTRAINT notification_outbox_pkey PRIMARY KEY (org_id, recipient_id, kind, source_id),
     CONSTRAINT notification_outbox_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'added_to_container'))
+        'due_today', 'added_to_container'))
 ) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX notification_outbox_block_idx ON notification_outbox (block_id);
 CREATE INDEX notification_outbox_container_idx ON notification_outbox (container_id);
@@ -1365,7 +1374,7 @@ CREATE TABLE notifications (
     CONSTRAINT notifications_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT notifications_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'added_to_container'))
+        'due_today', 'added_to_container'))
 );
 CREATE INDEX notifications_block_idx ON notifications (block_id);
 CREATE INDEX notifications_container_idx ON notifications (container_id);
@@ -1526,6 +1535,27 @@ CREATE INDEX org_ai_settings_updated_by_idx ON org_ai_settings (updated_by)
 ALTER TABLE org_ai_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE org_ai_settings FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON org_ai_settings USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE org_geo_settings (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    enabled boolean NOT NULL DEFAULT false,
+    encrypted_api_key text,
+    key_hint text NOT NULL DEFAULT '',
+    updated_at timestamptz NOT NULL,
+    updated_by uuid,
+    CONSTRAINT org_geo_settings_pkey PRIMARY KEY (org_id),
+    CONSTRAINT org_geo_settings_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT org_geo_settings_updated_by_fkey
+        FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX org_geo_settings_updated_by_idx ON org_geo_settings (updated_by)
+    WHERE updated_by IS NOT NULL;
+ALTER TABLE org_geo_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_geo_settings FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON org_geo_settings USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -1805,6 +1835,349 @@ CREATE INDEX time_entries_user_started_idx ON time_entries (user_id, started_at 
 ALTER TABLE time_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE time_entries FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON time_entries USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE trip_settings (
+    container_id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    start_date text,
+    end_date text,
+    home_currency text NOT NULL DEFAULT 'KRW',
+    default_trip_currency text NOT NULL DEFAULT 'USD',
+    exchange_rates_json jsonb NOT NULL DEFAULT '{}',
+    principles_json jsonb NOT NULL DEFAULT '[]',
+    allow_external_geo boolean NOT NULL DEFAULT false,
+    share_hide_expenses boolean NOT NULL DEFAULT false,
+    share_hide_sensitive_notes boolean NOT NULL DEFAULT true,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT trip_settings_pkey PRIMARY KEY (container_id, org_id),
+    CONSTRAINT trip_settings_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+);
+ALTER TABLE trip_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_settings FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON trip_settings USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE trip_travelers (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    sort_order bigint NOT NULL DEFAULT 0,
+    name text NOT NULL,
+    user_id uuid,
+    role text NOT NULL DEFAULT '',
+    active_from text,
+    active_until text,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT trip_travelers_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT trip_travelers_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT trip_travelers_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX trip_travelers_container_idx
+    ON trip_travelers (container_id, sort_order, id);
+CREATE INDEX trip_travelers_user_id_idx
+    ON trip_travelers (user_id) WHERE user_id IS NOT NULL;
+ALTER TABLE trip_travelers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_travelers FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON trip_travelers USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE trip_stops (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    day_date text NOT NULL,
+    sort_order bigint NOT NULL DEFAULT 0,
+    title text NOT NULL,
+    place_name text NOT NULL DEFAULT '',
+    maps_url text NOT NULL DEFAULT '',
+    arrive_time text,
+    depart_time text,
+    open_hours text NOT NULL DEFAULT '',
+    reservation_time text,
+    transit_mode text NOT NULL DEFAULT 'none',
+    transit_minutes bigint,
+    distance_km double precision,
+    route_text text NOT NULL DEFAULT '',
+    transit_maps_url text NOT NULL DEFAULT '',
+    route_polyline text,
+    lat double precision,
+    lng double precision,
+    formatted_address text NOT NULL DEFAULT '',
+    google_place_id text,
+    country_code text,
+    iana_tz text,
+    elevation_m bigint,
+    parking text NOT NULL DEFAULT '',
+    meal_note text NOT NULL DEFAULT '',
+    tips_note text NOT NULL DEFAULT '',
+    gas_note text NOT NULL DEFAULT '',
+    weather_note text NOT NULL DEFAULT '',
+    weather_url text NOT NULL DEFAULT '',
+    file_ids_json jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT trip_stops_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT trip_stops_transit_mode_check
+        CHECK (transit_mode IN ('drive', 'walk', 'transit', 'flight', 'ferry', 'none')),
+    CONSTRAINT trip_stops_transit_minutes_check
+        CHECK (transit_minutes IS NULL OR transit_minutes >= 0),
+    CONSTRAINT trip_stops_distance_km_check
+        CHECK (distance_km IS NULL OR distance_km >= 0),
+    CONSTRAINT trip_stops_lat_check CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
+    CONSTRAINT trip_stops_lng_check CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
+    CONSTRAINT trip_stops_coords_pair_check CHECK ((lat IS NULL) = (lng IS NULL)),
+    CONSTRAINT trip_stops_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX trip_stops_container_day_idx
+    ON trip_stops (container_id, day_date, sort_order, id);
+ALTER TABLE trip_stops ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_stops FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON trip_stops USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE trip_wishlist (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    category text NOT NULL DEFAULT 'other',
+    region text NOT NULL DEFAULT '',
+    title text NOT NULL,
+    maps_url text NOT NULL DEFAULT '',
+    lat double precision,
+    lng double precision,
+    formatted_address text,
+    google_place_id text,
+    country_code text,
+    notes text NOT NULL DEFAULT '',
+    sort_order bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT trip_wishlist_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT trip_wishlist_category_check
+        CHECK (category IN ('restaurant', 'attraction', 'indoor_backup', 'cafe', 'other')),
+    CONSTRAINT trip_wishlist_lat_check CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
+    CONSTRAINT trip_wishlist_lng_check CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
+    CONSTRAINT trip_wishlist_coords_pair_check CHECK ((lat IS NULL) = (lng IS NULL)),
+    CONSTRAINT trip_wishlist_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX trip_wishlist_container_idx
+    ON trip_wishlist (container_id, sort_order, id);
+ALTER TABLE trip_wishlist ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_wishlist FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON trip_wishlist USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE trip_bookings (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    booking_kind text NOT NULL DEFAULT 'lodging',
+    provider text NOT NULL,
+    code_or_flight_no text NOT NULL DEFAULT '',
+    confirmation_no text NOT NULL DEFAULT '',
+    start_at text NOT NULL DEFAULT '',
+    end_at text NOT NULL DEFAULT '',
+    origin_or_region text NOT NULL DEFAULT '',
+    destination_or_address text NOT NULL DEFAULT '',
+    lat double precision,
+    lng double precision,
+    google_place_id text,
+    country_code text,
+    terminal_or_room text NOT NULL DEFAULT '',
+    baggage_note text NOT NULL DEFAULT '',
+    guests_or_drivers text NOT NULL DEFAULT '',
+    total_cost_minor bigint,
+    currency text NOT NULL DEFAULT '',
+    free_cancel_until text,
+    policy_note text NOT NULL DEFAULT '',
+    file_ids_json jsonb NOT NULL DEFAULT '[]',
+    sort_order bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT trip_bookings_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT trip_bookings_kind_check
+        CHECK (booking_kind IN ('flight', 'rental_car', 'lodging', 'transit_or_pass')),
+    CONSTRAINT trip_bookings_cost_check
+        CHECK (total_cost_minor IS NULL
+            OR (total_cost_minor >= 0 AND total_cost_minor <= 1000000000000000)),
+    CONSTRAINT trip_bookings_lat_check CHECK (lat IS NULL OR (lat >= -90 AND lat <= 90)),
+    CONSTRAINT trip_bookings_lng_check CHECK (lng IS NULL OR (lng >= -180 AND lng <= 180)),
+    CONSTRAINT trip_bookings_coords_pair_check CHECK ((lat IS NULL) = (lng IS NULL)),
+    CONSTRAINT trip_bookings_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX trip_bookings_container_idx
+    ON trip_bookings (container_id, start_at, sort_order, id);
+CREATE INDEX trip_bookings_cancel_idx
+    ON trip_bookings (container_id, free_cancel_until) WHERE free_cancel_until IS NOT NULL;
+ALTER TABLE trip_bookings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_bookings FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON trip_bookings USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE trip_expenses (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    expense_date text NOT NULL,
+    category text NOT NULL DEFAULT 'other',
+    title text NOT NULL,
+    paid_by_traveler_id uuid,
+    amount_minor bigint NOT NULL,
+    currency text NOT NULL,
+    split_mode text NOT NULL DEFAULT 'all_active_on_date',
+    notes text NOT NULL DEFAULT '',
+    file_ids_json jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT trip_expenses_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT trip_expenses_category_check
+        CHECK (category IN ('lodging', 'transport', 'food', 'tickets', 'shopping', 'insurance', 'other')),
+    CONSTRAINT trip_expenses_amount_check
+        CHECK (amount_minor >= 0 AND amount_minor <= 1000000000000000),
+    CONSTRAINT trip_expenses_split_mode_check
+        CHECK (split_mode IN ('all_active_on_date', 'equal_selected', 'exact_amounts')),
+    CONSTRAINT trip_expenses_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT trip_expenses_payer_org_fkey
+        FOREIGN KEY (org_id, paid_by_traveler_id) REFERENCES trip_travelers (org_id, id)
+        ON DELETE SET NULL (paid_by_traveler_id)
+);
+CREATE INDEX trip_expenses_container_idx
+    ON trip_expenses (container_id, expense_date, created_at, id);
+CREATE INDEX trip_expenses_payer_idx
+    ON trip_expenses (org_id, paid_by_traveler_id) WHERE paid_by_traveler_id IS NOT NULL;
+ALTER TABLE trip_expenses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_expenses FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON trip_expenses USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE trip_expense_splits (
+    expense_id uuid NOT NULL,
+    traveler_id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    share_minor bigint NOT NULL DEFAULT 0,
+    weight bigint NOT NULL DEFAULT 1,
+    CONSTRAINT trip_expense_splits_pkey PRIMARY KEY (org_id, expense_id, traveler_id),
+    CONSTRAINT trip_expense_splits_share_check
+        CHECK (share_minor >= 0 AND share_minor <= 1000000000000000),
+    CONSTRAINT trip_expense_splits_weight_check CHECK (weight >= 1),
+    CONSTRAINT trip_expense_splits_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT trip_expense_splits_expense_org_fkey
+        FOREIGN KEY (org_id, expense_id) REFERENCES trip_expenses (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT trip_expense_splits_traveler_org_fkey
+        FOREIGN KEY (org_id, traveler_id) REFERENCES trip_travelers (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX trip_expense_splits_container_idx ON trip_expense_splits (container_id);
+CREATE INDEX trip_expense_splits_traveler_idx ON trip_expense_splits (org_id, traveler_id);
+ALTER TABLE trip_expense_splits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_expense_splits FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON trip_expense_splits USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE trip_tasks (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    title text NOT NULL,
+    category text NOT NULL DEFAULT '',
+    due_date text,
+    assignee_traveler_id uuid,
+    done boolean NOT NULL DEFAULT false,
+    notes text NOT NULL DEFAULT '',
+    sort_order bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT trip_tasks_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT trip_tasks_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT trip_tasks_assignee_org_fkey
+        FOREIGN KEY (org_id, assignee_traveler_id) REFERENCES trip_travelers (org_id, id)
+        ON DELETE SET NULL (assignee_traveler_id)
+);
+CREATE INDEX trip_tasks_container_idx
+    ON trip_tasks (container_id, done, sort_order, id);
+CREATE INDEX trip_tasks_assignee_idx
+    ON trip_tasks (org_id, assignee_traveler_id) WHERE assignee_traveler_id IS NOT NULL;
+ALTER TABLE trip_tasks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_tasks FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON trip_tasks USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE trip_packing_items (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    title text NOT NULL,
+    category text NOT NULL DEFAULT '',
+    scope text NOT NULL DEFAULT 'shared',
+    assignee_traveler_id uuid,
+    quantity bigint NOT NULL DEFAULT 1,
+    packed boolean NOT NULL DEFAULT false,
+    notes text NOT NULL DEFAULT '',
+    sort_order bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT trip_packing_items_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT trip_packing_items_scope_check CHECK (scope IN ('shared', 'personal')),
+    CONSTRAINT trip_packing_items_quantity_check CHECK (quantity >= 1),
+    CONSTRAINT trip_packing_items_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT trip_packing_items_assignee_org_fkey
+        FOREIGN KEY (org_id, assignee_traveler_id) REFERENCES trip_travelers (org_id, id)
+        ON DELETE SET NULL (assignee_traveler_id)
+);
+CREATE INDEX trip_packing_items_container_idx
+    ON trip_packing_items (container_id, scope, sort_order, id);
+CREATE INDEX trip_packing_items_assignee_idx
+    ON trip_packing_items (org_id, assignee_traveler_id) WHERE assignee_traveler_id IS NOT NULL;
+ALTER TABLE trip_packing_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_packing_items FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON trip_packing_items USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE trip_contacts (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    name text NOT NULL,
+    role_or_label text NOT NULL DEFAULT '',
+    phone text NOT NULL DEFAULT '',
+    email text NOT NULL DEFAULT '',
+    address text NOT NULL DEFAULT '',
+    notes text NOT NULL DEFAULT '',
+    needs_input boolean NOT NULL DEFAULT false,
+    sort_order bigint NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT trip_contacts_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT trip_contacts_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX trip_contacts_container_idx
+    ON trip_contacts (container_id, needs_input, sort_order, id);
+ALTER TABLE trip_contacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE trip_contacts FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON trip_contacts USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 

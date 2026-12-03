@@ -95,7 +95,7 @@ async fn every_call_is_told_with_whether_it_wrote_and_how_it_ended() {
     );
     // One statement that writes, on one connection.
     let _ = store
-        .delete_session(&new_id())
+        .delete_session(&new_id(), &user_id)
         .await
         .expect("no such session is deleted");
     store
@@ -172,8 +172,13 @@ async fn a_cancelled_statement_that_started_writing_is_observed_as_a_write() {
     let recorder = Recorder::default();
     assert!(store.observe(Box::new(recorder.clone())), "the observer");
     let database_connection = store.database_connection();
-    let session_id = new_id();
-    let delete = || tokio::time::timeout(Duration::from_secs(1), store.delete_session(&session_id));
+    let (session_id, user_id) = (new_id(), new_id());
+    let delete = || {
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            store.delete_session(&session_id, &user_id),
+        )
+    };
     let given_up = match common::db_type() {
         DbType::Sqlite => {
             let mut holder = SqliteConnectOptions::new()

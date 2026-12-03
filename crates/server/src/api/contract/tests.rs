@@ -131,7 +131,7 @@ const NO_SESSION: [&str; 18] = [
     "startOidcLogin",
 ];
 /// The operations that read a shared container with its read token, and look at no session.
-const READ_TOKEN: [&str; 10] = [
+const READ_TOKEN: [&str; 11] = [
     "getSharedBlocks",
     "getSharedCardPreviews",
     "getSharedCards",
@@ -140,6 +140,7 @@ const READ_TOKEN: [&str; 10] = [
     "getSharedFileRecord",
     "getSharedPage",
     "getSharedPageTree",
+    "getSharedTrip",
     "getSharedUnit",
     "getSharedUnitTree",
 ];
@@ -671,6 +672,42 @@ const ORDERS: &[(&str, &str)] = &[
         "Ordered by `scheduledDate` ascending",
     ),
     ("listMyUnitNotes", "Ordered by `createdAt` descending"),
+    (
+        "listTripBookings",
+        "ordered by `startAt` ascending, then `sortOrder`, then `id`",
+    ),
+    (
+        "listTripContacts",
+        "ordered by `needsInput` descending, then `sortOrder`, then `id`",
+    ),
+    (
+        "listTripExpenses",
+        "ordered by `expenseDate` ascending, then `createdAt`, then `id`",
+    ),
+    (
+        "listTripPackingItems",
+        "ordered by `scope` ascending, then `sortOrder`, then `id`",
+    ),
+    (
+        "listTripStops",
+        "ordered by `dayDate` ascending, then `sortOrder`, then `id`",
+    ),
+    (
+        "listTripTasks",
+        "ordered by `done` ascending, then `sortOrder`, then `id`",
+    ),
+    (
+        "listTripTravelers",
+        "ordered by `sortOrder` ascending, then by `id`",
+    ),
+    (
+        "listTripWishlist",
+        "ordered by `sortOrder` ascending, then by `id`",
+    ),
+    (
+        "listTrips",
+        "ordered by `createdAt` descending, then by `id`",
+    ),
     ("listWorkspaceContainers", "Oldest first"),
     ("reorderCardProperties", "in their new order"),
     ("reorderCategories", "in their new order"),

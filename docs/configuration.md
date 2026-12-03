@@ -347,6 +347,19 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `ai_requests_per_user_hour` | `FVOCI_AI_REQUESTS_PER_USER_HOUR` | 정수 | `30` | 한 사람이 한 시간에 할 수 있는 도우미 요청(키 시험 포함, 모든 조직을 합쳐). 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
 | `ai_requests_per_org_hour` | `FVOCI_AI_REQUESTS_PER_ORG_HOUR` | 정수 | `200` | 한 조직의 구성원이 함께 한 시간에 할 수 있는 도우미 요청. `0`이면 한도가 없다 |
 
+## 키: 여행 지도·지리 프록시 (Google Maps Platform)
+
+여행(`Trip`) 컨테이너의 장소 검색(Places API New), 경로 계산(Routes API), 정적 지도(Maps Static API)는 브라우저의 엄격한 CSP(`script-src 'self'`, `connect-src 'self'`, `img-src 'self' blob:`)를 유지한 채 서버가 대행(프록시)한다. 조직 관리자가 `PUT /api/v1/org/{orgId}/geo-settings`로 조직 키(BYOK, `FVOCI_SECRET_KEY` AES-256-GCM 봉인)를 저장하거나 운영자 키(`google_maps_api_key`)를 쓰며, 조직 키가 있으면 운영자 키보다 우선한다. 개인 공간(`OrgKind::Personal`)의 여행은 기본으로 외부 전송이 꺼져 있고(`allow_external_geo = false`), 본인이 명시적으로 켤 때만 프록시를 부른다. 경로 계산은 키가 없거나 외부 전송이 꺼져 있어도 순수 Rust Haversine 추정으로 자동 폴백한다.
+
+| 키 | 환경 변수 | 형 | 기본값 | 뜻 |
+|---|---|---|---|---|
+| `google_maps_api_key` | `FVOCI_GOOGLE_MAPS_API_KEY` | 문자열 | `""` | 운영자의 Google Maps Platform API 키. 조직 BYOK 키가 없을 때 사용한다. 비우면 조직 키만 사용한다. 공백 없는 ASCII 512자까지이며 로그·오류·`Debug`에 남기지 않는다 |
+| `google_places_api_url` | `FVOCI_GOOGLE_PLACES_API_URL` | 문자열 | `"https://places.googleapis.com"` | Google Places API (New) 기준 주소(`https://호스트[:포트]`, `http`는 루프백 IP만 허용) |
+| `google_routes_api_url` | `FVOCI_GOOGLE_ROUTES_API_URL` | 문자열 | `"https://routes.googleapis.com"` | Google Routes API 기준 주소(`https://호스트[:포트]`, `http`는 루프백 IP만 허용) |
+| `google_static_maps_api_url` | `FVOCI_GOOGLE_STATIC_MAPS_API_URL` | 문자열 | `"https://maps.googleapis.com"` | Google Maps Static API 기준 주소(`https://호스트[:포트]`, `http`는 루프백 IP만 허용) |
+| `geo_requests_per_user_hour` | `FVOCI_GEO_REQUESTS_PER_USER_HOUR` | 정수 | `60` | 운영자 키 사용 시 한 사람이 한 시간에 할 수 있는 지리 프록시 요청 수. 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
+| `geo_requests_per_org_hour` | `FVOCI_GEO_REQUESTS_PER_ORG_HOUR` | 정수 | `300` | 운영자 키 사용 시 한 조직이 함께 한 시간에 할 수 있는 지리 프록시 요청 수. `0`이면 한도가 없다 |
+
 ## 명령줄 인자
 
 | 인자 | 기본값 | 뜻 |

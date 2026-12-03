@@ -114,12 +114,22 @@ impl<'c> Scope<'c> {
         }
     }
 
+    pub(crate) fn tracking_revisions(self, revisions: &'c crate::revisions::Writing<'c>) -> Self {
+        Self {
+            revisions: Some(revisions),
+            ..self
+        }
+    }
+
     /// Notes that a statement that may write starts.
     pub(super) fn starts_writing(&mut self, sql: &Sql) {
         if let Some(visibility) = self.visibility
             && !sql.changes_no_access
         {
             visibility.statement(&sql.text);
+        }
+        if let Some(revisions) = self.revisions {
+            revisions.statement(&sql.text, sql.declared);
         }
         self.wrote = true;
         if let Some(writes) = self.writes {
@@ -206,20 +216,6 @@ impl<'c> Scope<'c> {
         a_millisecond_after(self.dialect(), column)
     }
 
-    /// The time in `column` as its milliseconds since the Unix epoch, a `BIGINT`: the
-    /// column on SQLite, which keeps them so, and `CAST(FLOOR(EXTRACT(EPOCH FROM column) *
-    /// 1000) AS BIGINT)` on PostgreSQL, whose `timestamptz` it counts down to the
-    /// millisecond as the store reads one ([`Row::time`](super::Row::time)), before the
-    /// epoch too: a cast alone would round a part of a millisecond to the nearer one. For a
-    /// time written into text, as a key that Rust writes from the milliseconds too.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `column` is no column.
-    pub(crate) fn time_in_millis(&self, column: &'static str) -> SqlFragment {
-        time_in_millis(self.dialect(), column)
-    }
-
     /// The target of an `ON CONFLICT` on a table whose rows carry their organization,
     /// by the columns of its key besides `org_id`: on PostgreSQL the key holds the
     /// organization too, and `org_id` is put after `columns` (an `ON CONFLICT` target
@@ -288,6 +284,7 @@ impl<'c> Scope<'c> {
             invalid_id: None,
             invalid_time: None,
             changes_no_access: false,
+            declared: crate::revisions::Declared::default(),
             may_lock: false,
         }
     }
@@ -302,6 +299,7 @@ impl<'c> Scope<'c> {
             invalid_id: None,
             invalid_time: None,
             changes_no_access: false,
+            declared: crate::revisions::Declared::default(),
             may_lock: true,
         }
     }
@@ -338,19 +336,6 @@ fn a_millisecond_after(dialect: Dialect, column: &'static str) -> SqlFragment {
     match dialect {
         Dialect::Sqlite => SqlFragment::of(&[column, " + 1"]),
         Dialect::Postgres => SqlFragment::of(&[column, " + interval '1 millisecond'"]),
-    }
-}
-
-/// See [`Scope::time_in_millis`].
-fn time_in_millis(dialect: Dialect, column: &'static str) -> SqlFragment {
-    assert_column(column);
-    match dialect {
-        Dialect::Sqlite => SqlFragment::of(&[column]),
-        Dialect::Postgres => SqlFragment::of(&[
-            "CAST(FLOOR(EXTRACT(EPOCH FROM ",
-            column,
-            ") * 1000) AS BIGINT)",
-        ]),
     }
 }
 
@@ -395,7 +380,7 @@ mod tests {
     use super::super::IntoSql as _;
     use super::{
         Dialect, a_millisecond_after, greatest_of, greatest_open, id_as_text, tenant_conflict,
-        tenant_update_guard, time_in_millis,
+        tenant_update_guard,
     };
 
     fn text(fragment: &super::SqlFragment) -> String {
@@ -433,18 +418,6 @@ mod tests {
         assert_eq!(
             text(&a_millisecond_after(Dialect::Postgres, "blocks.updated_at")),
             "blocks.updated_at + interval '1 millisecond'"
-        );
-    }
-
-    #[test]
-    fn a_time_in_milliseconds_is_the_column_on_sqlite_and_its_epoch_on_postgres() {
-        assert_eq!(
-            text(&time_in_millis(Dialect::Sqlite, "b.due_at")),
-            "b.due_at"
-        );
-        assert_eq!(
-            text(&time_in_millis(Dialect::Postgres, "b.due_at")),
-            "CAST(FLOOR(EXTRACT(EPOCH FROM b.due_at) * 1000) AS BIGINT)"
         );
     }
 

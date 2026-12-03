@@ -16,7 +16,7 @@ use crate::operator_compliance::ErasedCounts;
 const PERSONAL_DELETES: [&str; 24] = [
     "DELETE FROM notifications WHERE recipient_id = ",
     "DELETE FROM notification_outbox WHERE recipient_id = ",
-    "DELETE FROM card_due_notices WHERE user_id = ",
+    "DELETE FROM due_reminder_sent WHERE user_id = ",
     "DELETE FROM card_assignees WHERE user_id = ",
     "DELETE FROM time_entries WHERE user_id = ",
     "DELETE FROM user_identities WHERE user_id = ",

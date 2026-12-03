@@ -43,6 +43,7 @@ mod favorite;
 mod file_lease;
 mod file_version;
 mod files;
+mod geo;
 mod id;
 mod invitation;
 mod linked;
@@ -71,6 +72,9 @@ mod table_grid;
 mod team;
 mod time_entry;
 mod today;
+mod trip;
+mod trip_geo;
+mod trip_settlement;
 mod unit;
 mod unit_progress;
 mod unit_review;
@@ -125,7 +129,7 @@ pub use board_ops::{
     CardMovesRequest, CardMovesResult, CategoryContainerUpdate, CategoryPatch,
     ContainerPermissions, CopiedContainerResult, CopyContainerToWorkspaceRequest, DoneWhen,
     DuplicateAs, MAX_CARD_BATCH, NewCardAttachment, RestoredCards, default_blank_board_scaffolding,
-    extract_card_due_point, is_card_done,
+    extract_card_due_first_date, extract_card_due_point, is_card_done,
 };
 pub use body::{
     BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_VERSION, Body,
@@ -180,7 +184,7 @@ pub use container::{
     Container, ContainerError, ContainerKind, ContainerKinds, ContainerMember,
     ContainerMemberPatch, ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility,
     MemberRef, MinimumRole, ParseContainerKindError, ParseContainerSearchFieldError,
-    ParseContainerVisibilityError,
+    ParseContainerVisibilityError, due_date_property_of,
 };
 pub use container_copy::{
     ContainerCopy, CopiedSchedule, CopyTitle, ScheduleNote, move_copied_days,
@@ -235,6 +239,14 @@ pub use file_version::{
     FileVersionDiffLineKind, NewFileVersion,
 };
 pub use files::{FileKey, FileRecord, ListedFile, is_storage_path};
+pub use geo::{
+    GEO_KEY_HINT_CHARS, GEO_MAX_API_KEY_CHARS, GEO_MAX_LANGUAGE_CHARS, GEO_MAX_PLACES_RESULTS,
+    GEO_MAX_QUERY_CHARS, GEO_MAX_REGION_CHARS, GeoKeySource, GeoPoint, OrgGeoSettingsChange,
+    OrgGeoSettingsView, TripComputeRouteRequest, TripComputeRouteResponse, TripGeoStatus,
+    TripLocationParseRequest, TripLocationSource, TripParsedLocation, TripPlaceCandidate,
+    TripPlacesSearchRequest, TripPlacesSearchResponse, TripRouteSource, geo_key_hint,
+    is_geo_api_key,
+};
 pub use id::{is_id, new_id};
 pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
@@ -243,8 +255,9 @@ pub use invitation::{
 pub use linked::{LinkedBlock, LinkedKind};
 pub use name::{Named, required_name};
 pub use notification::{
-    Notification, NotificationFilter, NotificationKind, NotificationSubject,
-    UnknownNotificationKind, UnreadNotifications,
+    DueReminderKind, DueReminderTarget, Notification, NotificationFilter, NotificationKind,
+    NotificationSubject, UnknownDueReminderKind, UnknownNotificationKind, UnreadNotifications,
+    classify_due_reminder,
 };
 pub use oidc::{
     LinkedIdentity, LoginOptions, LoginOrganization, OIDC_CLIENT_FIELD_MAX_BYTES,
@@ -280,7 +293,8 @@ pub use reaction::{
 };
 pub use recurrence::{
     InvalidRecurrence, MOST_PERIODS, RECURRED_TO_FIELD, RECURRED_TO_NUMBER_FIELD, RECURRENCE_FIELD,
-    Recurrence, RecurrenceAnchor, RecurrenceUnit, not_done_value, with_tasks_unchecked,
+    Recurrence, RecurrenceAnchor, RecurrenceMode, RecurrenceUnit, RecurrenceWeekday,
+    not_done_value, with_tasks_unchecked,
 };
 pub use refusal::{NAME_SHOWN_CHARS, Refusal, RefusalReason, Refusals, shown_name};
 pub use relation::{
@@ -309,7 +323,34 @@ pub use time_entry::{
 };
 pub use today::{
     AccountToday, TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry,
+    TodayTripCancelWarning, TodayTripCheckinSummary, TodayTripItem, TodayTripStopSummary,
     TodayUnitEntry, TodayWorkspaceMeta, WorkspaceToday,
+};
+pub use trip::{
+    NewTripBooking, NewTripContact, NewTripExpense, NewTripPackingItem, NewTripStop, NewTripTask,
+    NewTripTraveler, NewTripWishlistItem, ParseTripEnumError, SharedTripSnapshot,
+    TRIP_MAX_AMOUNT_MINOR, TRIP_MAX_CURRENCY_CHARS, TRIP_MAX_FILE_IDS, TRIP_MAX_NOTE_CHARS,
+    TRIP_MAX_POLYLINE_CHARS, TRIP_MAX_PRINCIPLES, TRIP_MAX_SHORT_CHARS, TRIP_MAX_SORT_ORDER,
+    TRIP_MAX_SPLITS_PER_EXPENSE, TRIP_MAX_TITLE_CHARS, TRIP_MAX_URL_CHARS, TripBooking,
+    TripBookingKind, TripBookingPatch, TripContact, TripContactPatch, TripDayShiftRequest,
+    TripDayShiftResult, TripExpense, TripExpenseCategory, TripExpensePatch, TripExpenseSplit,
+    TripExpenseSplitInput, TripExpenseSplitMode, TripImportCounts, TripImportResult, TripList,
+    TripPackingItem, TripPackingItemPatch, TripPackingScope, TripSettings, TripSettingsUpdate,
+    TripSnapshot, TripStop, TripStopDemoteRequest, TripStopPatch, TripTask, TripTaskPatch,
+    TripTransitMode, TripTraveler, TripTravelerPatch, TripWishlistCategory, TripWishlistItem,
+    TripWishlistItemPatch, TripWishlistPromoteRequest, is_trip_date_time, is_web_url,
+    validate_expense_splits,
+};
+pub use trip_geo::{
+    LONG_DRIVE_FUEL_THRESHOLD_KM, ShiftedStopTimes, TripDaySummary, TripShiftError,
+    build_trip_days_and_enrich_stops, compute_stay_minutes, decode_polyline,
+    estimate_route_haversine, format_hhmm, haversine_km, parse_hhmm, parse_location_text,
+    plan_day_shift,
+};
+pub use trip_settlement::{
+    TripCategoryTotal, TripCurrencyTotal, TripDayExpenseTotal, TripSettlementSummary,
+    TripSettlementTransfer, TripTravelerBalance, compute_trip_settlement, convert_to_home_minor,
+    currency_minor_exponent, is_traveler_active_on, split_equal_minor,
 };
 pub use unit::{
     CHAPTERS_PER_COURSE, COURSE_DEPTH, CourseLimits, DeletedUnit, NewUnit, NotUnitBlockError,

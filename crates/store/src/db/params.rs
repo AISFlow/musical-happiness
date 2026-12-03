@@ -21,6 +21,8 @@ pub(crate) enum Param {
     /// JSON text for a `jsonb` column (`TEXT` on SQLite) that may be `NULL`. `None`
     /// binds `NULL`.
     OptJsonb(Option<String>),
+    /// A floating-point number that may be `NULL`.
+    OptFloat(Option<f64>),
     /// An integer that may be `NULL`.
     OptInt(Option<i64>),
     /// Text that may be `NULL`.
