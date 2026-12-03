@@ -107,7 +107,8 @@
   function onView(event: MouseEvent, attachment: Attachment): void {
     if (!plainPress(event)) return;
     event.preventDefault();
-    const { id, fileId, name, size } = attachment;
+    const { id, fileId, size } = attachment;
+    const name = attachment.name.normalize('NFC');
     const file = { name, size, read: (signal?: AbortSignal) => card.fileBytes(fileId, signal) };
     // Closed, the viewer gives the focus back to the name it was opened from.
     const back = () =>
@@ -126,7 +127,7 @@
     void card
       .fileBytes(fileId)
       .then((bytes) => {
-        if (bytes) saveBlob(bytes, name);
+        if (bytes) saveBlob(bytes, name.normalize('NFC'));
       })
       .finally(() => {
         downloading = downloading.filter((id) => id !== fileId);
@@ -253,6 +254,7 @@
       <ul class="flex flex-col gap-2">
         {#each card.attachments as attachment (attachment.id)}
           {@const url = card.fileUrl(attachment.fileId)}
+          {@const displayName = attachment.name.normalize('NFC')}
           <li
             class="flex items-center gap-3 rounded-lg border py-1 pr-1 pl-3"
             data-attachment={attachment.id}
@@ -262,17 +264,17 @@
               {#if url}
                 <a
                   href={url}
-                  download={attachment.name}
+                  download={displayName}
                   onclick={(event) => {
                     onView(event, attachment);
                   }}
-                  title={m.card_attachment_view({ name: attachment.name })}
+                  title={m.card_attachment_view({ name: displayName })}
                   class="block truncate underline-offset-2 hover:underline roomy:py-1"
                 >
-                  {attachment.name}
+                  {displayName}
                 </a>
               {:else}
-                <p class="truncate">{attachment.name}</p>
+                <p class="truncate">{displayName}</p>
               {/if}
               <!-- 0: an attachment another client made may say no size. -->
               {#if attachment.size > 0}
@@ -281,10 +283,10 @@
             </div>
             {#if url}
               <IconButton
-                label={m.card_attachment_download({ name: attachment.name })}
+                label={m.card_attachment_download({ name: displayName })}
                 aria-busy={downloading.includes(attachment.fileId)}
                 onclick={() => {
-                  download(attachment.fileId, attachment.name);
+                  download(attachment.fileId, displayName);
                 }}
               >
                 <DownloadIcon aria-hidden="true" />
@@ -292,7 +294,7 @@
             {/if}
             {#if editable}
               <IconButton
-                label={m.card_attachment_delete({ name: attachment.name })}
+                label={m.card_attachment_delete({ name: displayName })}
                 onclick={() => void card.deleteAttachment(attachment.id)}
               >
                 <Trash2Icon aria-hidden="true" />

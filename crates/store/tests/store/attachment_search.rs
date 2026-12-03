@@ -1188,3 +1188,89 @@ async fn file_versions_backfill_empty_extraction_sets_sentinel_and_blocks_overwr
 
     fx.test.teardown().await;
 }
+
+/// One row of the NFC/NFD search matrix: what holds the word, in which form it is
+/// stored, and the word as it is stored.
+struct StoredForm {
+    case: &'static str,
+    id: String,
+    word: String,
+}
+
+/// A word asked for in NFC or in NFD finds the cards and pages that hold it in NFC (as
+/// the server writes text now) and those that hold it in NFD (as text pasted on macOS
+/// was written before), in a title or in a body.
+#[tokio::test]
+async fn text_search_finds_nfc_and_nfd_stored_titles_and_bodies_by_either_form() {
+    use unicode_normalization::UnicodeNormalization as _;
+
+    let test = common::setup().await;
+    let store = &test.store;
+    let user_id = common::user(store, "nfc_nfd_matrix").await;
+    let workspace_id = common::workspace(store).await;
+    common::works_in(store, &workspace_id, &user_id).await;
+    let board = common::create_test_boards(store, &workspace_id, &user_id, 1)
+        .await
+        .remove(0);
+    let wiki = crate::pages::stored(store, &workspace_id, &user_id, ContainerKind::Wiki).await;
+    let nfd = |word: &str| -> String { word.nfd().collect() };
+
+    let mut rows = Vec::new();
+    for (case, word, stored) in [
+        ("card title, NFC", "회의록", "회의록".to_owned()),
+        ("card title, NFD", "결재안", nfd("결재안")),
+        ("card body, NFC", "예산서", "예산서".to_owned()),
+        ("card body, NFD", "계약서", nfd("계약서")),
+        ("page title, NFC", "기획안", "기획안".to_owned()),
+        ("page title, NFD", "보고서", nfd("보고서")),
+    ] {
+        let id = if case.starts_with("page") {
+            let new = fvoci_model::NewPage {
+                title: stored.clone(),
+                ..fvoci_model::NewPage::default()
+            };
+            store
+                .create_page(&wiki.id, &new, fvoci_model::PageLimits::default(), &user_id)
+                .await
+                .expect("the page is made")
+                .first
+                .id
+        } else if case.contains("title") {
+            insert_card_with_files(store, &board.id, &user_id, &stored, "본문", &[])
+                .await
+                .id
+        } else {
+            insert_card_with_files(store, &board.id, &user_id, "card", &stored, &[])
+                .await
+                .id
+        };
+        let read_back = store.get_block(&id).await.expect("the block reads back");
+        let held = format!(
+            "{} {}",
+            read_back.title,
+            read_back.body.as_ref().map_or_default(Body::text)
+        );
+        assert!(
+            held.contains(&stored),
+            "{case}: stored as given, not normalized on the way: {held:?}"
+        );
+        assert_eq!(stored == nfd(word), case.ends_with("NFD"), "{case}");
+        rows.push(StoredForm {
+            case,
+            id,
+            word: word.to_owned(),
+        });
+    }
+
+    for row in &rows {
+        for (form, asked) in [("NFC", row.word.clone()), ("NFD", nfd(&row.word))] {
+            assert_eq!(
+                run_text_search(store, &workspace_id, &[&asked]).await,
+                std::slice::from_ref(&row.id),
+                "{} asked for in {form}",
+                row.case
+            );
+        }
+    }
+    test.teardown().await;
+}

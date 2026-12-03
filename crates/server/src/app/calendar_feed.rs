@@ -254,21 +254,37 @@ fn append_workspace_events(
 }
 
 fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
-    let (time, sort_key_millis) = if let Some(start_millis) = card.due_at_millis {
+    // Only a card due on a date repeats in the feed: one due at a time keeps its
+    // wall-clock time where it is completed, which no rule from a UTC `DTSTART` keeps
+    // (`Recurrence::to_rrule`). Its event is its next due point, and moves with it.
+    let (time, sort_key_millis, rrule) = if let Some(start_millis) = card.due_at_millis {
         (
             CalendarEventTime::Timed {
                 start_millis,
                 end_millis: start_millis.saturating_add(TIMED_EVENT_DURATION_MILLIS),
             },
             start_millis,
+            None,
         )
     } else {
         let sort_key = date_midnight_utc_millis(&card.due_date)?;
+        // The chain of a range counts from its first day: the rule is the range's.
+        let last = card.due_date.parse::<jiff::civil::Date>().ok();
+        let first = match card.due_first_date.as_deref() {
+            Some(day) => day.parse::<jiff::civil::Date>().ok(),
+            None => last,
+        };
+        let rrule = card
+            .recurrence
+            .as_ref()
+            .zip(first.zip(last))
+            .and_then(|(rule, (first, last))| rule.to_rrule_of_range(first, last));
         (
             CalendarEventTime::AllDay {
                 date: card.due_date,
             },
             sort_key,
+            rrule,
         )
     };
     let summary = if card.title.is_empty() {
@@ -294,6 +310,7 @@ fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
         location: None,
         categories: "CARD",
         time,
+        rrule,
         updated_at: card.updated_at,
         sort_key_millis,
     })
@@ -328,6 +345,7 @@ fn event_from_meeting(meeting: CalendarFeedMeeting) -> CalendarEvent {
                 .starts_at
                 .saturating_add(TIMED_EVENT_DURATION_MILLIS),
         },
+        rrule: None,
         updated_at: meeting.updated_at,
         sort_key_millis: meeting.starts_at,
     }
@@ -360,6 +378,7 @@ fn event_from_exam(exam: CalendarFeedExam) -> Option<CalendarEvent> {
         time: CalendarEventTime::AllDay {
             date: exam.exam_date,
         },
+        rrule: None,
         updated_at: exam.updated_at,
         sort_key_millis,
     })
@@ -388,6 +407,7 @@ fn event_from_review(review: CalendarFeedReview) -> Option<CalendarEvent> {
         time: CalendarEventTime::AllDay {
             date: review.scheduled_date,
         },
+        rrule: None,
         updated_at: review.updated_at,
         sort_key_millis,
     })

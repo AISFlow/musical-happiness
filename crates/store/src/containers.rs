@@ -473,7 +473,9 @@ fn minimum_role_from_text(text: &str) -> Result<MinimumRole, StoreError> {
 }
 
 /// Reads the card property definitions of a board. JSON `null` reads as no definitions.
-fn card_properties_from_json(value: Value) -> Result<Vec<CardPropertyDefinition>, StoreError> {
+pub(crate) fn card_properties_from_json(
+    value: Value,
+) -> Result<Vec<CardPropertyDefinition>, StoreError> {
     let definitions: Option<Vec<CardPropertyDefinition>> =
         serde_json::from_value(value).map_err(|error| StoreError::Corrupt {
             column: "card_properties",

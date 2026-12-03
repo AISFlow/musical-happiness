@@ -805,3 +805,259 @@ async fn calendar_feed_excludes_trashed_cards_trashed_containers_and_removed_mem
             .contains("Card Before Org Removal")
     );
 }
+
+#[tokio::test]
+async fn calendar_feed_emits_rrule_for_due_anchored_recurring_cards_due_on_a_date_only() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let me = th.client.me().await;
+    let board_id = create_due_board(&th.client, ROOT_WS, "private", "Recurring Feed").await;
+    let today_str = fvoci_model::day_at(
+        fvoci_server::auth::now_millis(),
+        &fvoci_model::TimeZone::default(),
+    )
+    .expect("today");
+    let due_day = fvoci_model::add_days(&today_str, 3).expect("due_day");
+    let until_day = fvoci_model::add_days(&today_str, 30).expect("until_day");
+    let expected_until = until_day.replace('-', "");
+
+    th.client
+        .post(
+            &format!("{ROOT_WS}/boards/{board_id}/cards"),
+            &json!({
+                "title": "Standup Due Anchored",
+                "properties": {
+                    "assignee": me.id,
+                    "due": {"from": due_day},
+                    "status": "todo"
+                },
+                "recurrence": {
+                    "every": 2,
+                    "unit": "week",
+                    "anchor": "due",
+                    "byWeekday": ["mon", "wed"],
+                    "until": until_day
+                }
+            }),
+        )
+        .await
+        .check_created();
+
+    th.client
+        .post(
+            &format!("{ROOT_WS}/boards/{board_id}/cards"),
+            &json!({
+                "title": "Chore Done Anchored",
+                "properties": {
+                    "assignee": me.id,
+                    "due": {"from": due_day},
+                    "status": "todo"
+                },
+                "recurrence": {
+                    "every": 1,
+                    "unit": "week",
+                    "anchor": "done"
+                }
+            }),
+        )
+        .await
+        .check_created();
+
+    // Due at a time, it keeps its wall-clock time and weekday where it is completed,
+    // which no rule from its UTC `DTSTART` keeps: its event is its next due point alone.
+    th.client
+        .post(
+            &format!("{ROOT_WS}/boards/{board_id}/cards"),
+            &json!({
+                "title": "Timed Weekly",
+                "properties": {
+                    "assignee": me.id,
+                    "due": {"from": fvoci_server::auth::now_millis() + 3 * 86_400_000},
+                    "status": "todo"
+                },
+                "recurrence": {
+                    "every": 1,
+                    "unit": "week",
+                    "anchor": "due",
+                    "byWeekday": ["mon"]
+                }
+            }),
+        )
+        .await
+        .check_created();
+
+    let issued: IssuedCalendarFeed = th
+        .client
+        .post("/users/me/calendar-feed", &json!({}))
+        .await
+        .created_json();
+    let feed_path = extract_feed_path(&issued.https_url);
+    let (status, _, ics) = fetch_ics(&th.base_url, feed_path).await;
+    assert_eq!(status, StatusCode::OK);
+    let lines = unfold_ics(&ics);
+    assert!(
+        lines.iter().any(|line| line == "SUMMARY:Timed Weekly"),
+        "the timed card is in the feed: {lines:?}"
+    );
+    let expected_rrule = format!("RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL={expected_until}");
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.starts_with("RRULE:"))
+            .count(),
+        1,
+        "only the due-anchored card due on a date should emit RRULE: {lines:?}"
+    );
+    assert!(
+        lines.contains(&expected_rrule),
+        "expected {expected_rrule} in {lines:?}"
+    );
+    th.teardown().await;
+}
+
+/// The `RRULE` of each card of the feed by its title, `None` for an event without one.
+fn rules_by_summary(lines: &[String]) -> std::collections::BTreeMap<String, Option<String>> {
+    let mut rules = std::collections::BTreeMap::new();
+    let (mut summary, mut rule) = (None, None);
+    for line in lines {
+        if line == "BEGIN:VEVENT" {
+            (summary, rule) = (None, None);
+        } else if let Some(title) = line.strip_prefix("SUMMARY:") {
+            summary = Some(title.to_owned());
+        } else if let Some(value) = line.strip_prefix("RRULE:") {
+            rule = Some(value.to_owned());
+        } else if line == "END:VEVENT"
+            && let Some(title) = summary.take()
+        {
+            rules.insert(title, rule.take());
+        }
+    }
+    rules
+}
+
+/// A card titled `title` assigned to `assignee`, due from `first` to `last` (on `first`
+/// where the two are one day) and repeating by `recurrence`.
+fn ranged_card(
+    title: &str,
+    recurrence: &Value,
+    first: jiff::civil::Date,
+    last: jiff::civil::Date,
+    assignee: &str,
+) -> Value {
+    let due = if first == last {
+        json!({"from": first.to_string()})
+    } else {
+        json!({"from": first.to_string(), "to": last.to_string()})
+    };
+    json!({
+        "title": title,
+        "properties": {"assignee": assignee, "due": due, "status": "todo"},
+        "recurrence": recurrence,
+    })
+}
+
+/// A card due on a range of dates repeats in the feed by the rule of its deadlines (the
+/// range's last days), or by none where no rule counted from its last day gives them: a
+/// rule of Mondays for a card whose deadlines are Wednesdays would put every one of them
+/// on the wrong day.
+#[tokio::test]
+async fn calendar_feed_gives_a_ranged_card_the_rule_of_its_deadlines_or_none() {
+    use jiff::civil::{Date, Weekday};
+
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let me = th.client.me().await;
+    let board_id = create_due_board(&th.client, ROOT_WS, "private", "Ranged Feed").await;
+    let today: Date = fvoci_model::day_at(
+        fvoci_server::auth::now_millis(),
+        &fvoci_model::TimeZone::default(),
+    )
+    .expect("today")
+    .parse()
+    .expect("a date");
+    let after = |days: i64| {
+        today
+            .checked_add(jiff::Span::new().days(days))
+            .expect("a day")
+    };
+    let on = |weekday: Weekday| after(7).nth_weekday(1, weekday).expect("a weekday");
+    let monday = on(Weekday::Monday);
+    let friday = on(Weekday::Friday);
+    let month = after(40).first_of_month();
+    let day = |date: Date, days: i64| {
+        date.checked_add(jiff::Span::new().days(days))
+            .expect("a day")
+    };
+    let cases = [
+        (
+            "Monday rule Mon-Wed",
+            json!({"every": 1, "unit": "week", "anchor": "due", "byWeekday": ["mon"]}),
+            monday,
+            day(monday, 2),
+            None,
+        ),
+        (
+            "Friday fortnight Fri-Mon",
+            json!({"every": 2, "unit": "week", "anchor": "due", "byWeekday": ["fri"]}),
+            friday,
+            day(friday, 3),
+            None,
+        ),
+        (
+            "Monthly across a month's end",
+            json!({"every": 1, "unit": "month", "anchor": "due"}),
+            day(month, 24),
+            day(month, 33),
+            None,
+        ),
+        (
+            "Monthly within a month",
+            json!({"every": 1, "unit": "month", "anchor": "due"}),
+            day(month, 9),
+            day(month, 11),
+            Some("FREQ=MONTHLY"),
+        ),
+        (
+            "Weekly Mon-Wed",
+            json!({"every": 1, "unit": "week", "anchor": "due"}),
+            monday,
+            day(monday, 2),
+            Some("FREQ=WEEKLY"),
+        ),
+        (
+            "Monday rule one Monday",
+            json!({"every": 1, "unit": "week", "anchor": "due", "byWeekday": ["mon"]}),
+            monday,
+            monday,
+            Some("FREQ=WEEKLY;BYDAY=MO"),
+        ),
+    ];
+    for (title, recurrence, first, last, _) in &cases {
+        let card = ranged_card(title, recurrence, *first, *last, &me.id);
+        th.client
+            .post(&format!("{ROOT_WS}/boards/{board_id}/cards"), &card)
+            .await
+            .check_created();
+    }
+
+    let issued: IssuedCalendarFeed = th
+        .client
+        .post("/users/me/calendar-feed", &json!({}))
+        .await
+        .created_json();
+    let (status, _, ics) = fetch_ics(&th.base_url, extract_feed_path(&issued.https_url)).await;
+    assert_eq!(status, StatusCode::OK);
+    let lines = unfold_ics(&ics);
+    let rules = rules_by_summary(&lines);
+    for (title, _, _, last, expected) in &cases {
+        assert_eq!(
+            rules.get(*title),
+            Some(&expected.map(str::to_owned)),
+            "{title} (due until {last}): {lines:?}"
+        );
+        let start = format!("DTSTART;VALUE=DATE:{}", last.strftime("%Y%m%d"));
+        assert!(
+            lines.contains(&start),
+            "{title} starts on its deadline {last}: {lines:?}"
+        );
+    }
+    th.teardown().await;
+}

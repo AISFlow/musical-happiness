@@ -177,6 +177,7 @@ pub(crate) struct Setup {
     search: Option<fvoci_server::config::search::SearchSettings>,
     ai: Option<fvoci_server::config::ai::AiSettings>,
     geo: Option<fvoci_server::config::geo::GeoSettings>,
+    s3: Option<fvoci_server::config::S3Config>,
     tls_files: Option<TlsFiles>,
     database_role: DatabaseRole,
     database: Database,
@@ -306,6 +307,12 @@ impl Setup {
         self
     }
 
+    /// Points the server at an S3-compatible file store.
+    pub(crate) fn s3(mut self, settings: fvoci_server::config::S3Config) -> Self {
+        self.s3 = Some(settings);
+        self
+    }
+
     /// Opens the administration socket at `path` (`serve_admin_socket`).
     pub(crate) fn admin_socket(mut self, path: &Path) -> Self {
         self.admin_socket = Some(path.to_owned());
@@ -327,20 +334,18 @@ impl Setup {
             .expect("the test server starts")
     }
 
-    /// Starts the server, or returns why it would not start.
-    pub(crate) async fn try_start(self) -> anyhow::Result<TestServer> {
-        let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join("api-tests")
-            .join(new_id());
-        let web_app_path = directory.join("web");
-        write_test_web_app(&web_app_path);
-
-        let database = test_database(self.database_role, &directory).await;
+    /// Builds the server [`Configuration`] from this setup.
+    fn build_config(
+        &mut self,
+        directory: &Path,
+        database: &TestDatabase,
+        web_app_path: &Path,
+    ) -> Configuration {
         let mut config = Configuration {
             database_kind: database.db_type().as_str().to_owned(),
             database_connection: database.database_connection().to_owned(),
             web_app_path: web_app_path.display().to_string(),
-            file_storage: "local".to_owned(),
+            file_storage: if self.s3.is_some() { "s3" } else { "local" }.to_owned(),
             file_storage_path: directory.join("uploads").display().to_string(),
             allow_public_links: self.allow_public_links,
             // Pings are tested on their own; elsewhere they would only be noise.
@@ -367,9 +372,6 @@ impl Setup {
                 )),
                 ..CollabSettings::default()
             },
-            oidc_extra_root_certificates: self.oidc_roots,
-            ai: self.ai.unwrap_or_default(),
-            geo: self.geo.unwrap_or_default(),
             ..Configuration::default()
         };
         if let Some(path) = &self.admin_socket {
@@ -379,18 +381,39 @@ impl Setup {
         if let Some(address) = &self.metrics_at {
             address.clone_into(&mut config.metrics_address);
         }
-        if let Some(smtp) = self.smtp {
+        config
+            .oidc_extra_root_certificates
+            .clone_from(&self.oidc_roots);
+        if let Some(smtp) = self.smtp.take() {
             config.smtp = smtp;
         }
-        if let Some(mail) = self.mail {
+        if let Some(mail) = self.mail.take() {
             config.mail = mail;
         }
-        if let Some(search) = self.search {
+        if let Some(search) = self.search.take() {
             config.search = search;
+        }
+        config.ai = self.ai.take().unwrap_or_default();
+        config.geo = self.geo.take().unwrap_or_default();
+        if let Some(s3) = self.s3.take() {
+            config.file_storage_s3 = s3;
         }
         for change in &self.configure {
             change(&mut config);
         }
+        config
+    }
+
+    /// Starts the server, or returns why it would not start.
+    pub(crate) async fn try_start(mut self) -> anyhow::Result<TestServer> {
+        let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("api-tests")
+            .join(new_id());
+        let web_app_path = directory.join("web");
+        write_test_web_app(&web_app_path);
+
+        let database = test_database(self.database_role, &directory).await;
+        let config = self.build_config(&directory, &database, &web_app_path);
 
         let seeded = if self.database == Database::Seeded {
             Some(seed_workspaces(&config).await)

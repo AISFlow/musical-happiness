@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use fvoci_model::{
     Block, BlockPatch, BlockType, CardRevertBatch, CardRevertItem, PropertyChanges,
-    RECURRED_TO_FIELD, RECURRENCE_FIELD, RefusalReason, Refusals,
+    RECURRED_TO_FIELD, RECURRENCE_FIELD, Recurrence, RefusalReason, Refusals,
 };
 use serde_json::Value;
 
@@ -230,8 +230,10 @@ async fn take_back_next(
 }
 
 /// The patch that sets `item` back: its values, and how it `repeats` where it repeats
-/// again.
+/// again, as its next card taken back says or as the rule given back
+/// (`CardRevertItem::recurrence`) does.
 fn patch_of(item: &CardRevertItem, repeats: Option<Value>) -> BlockPatch {
+    let repeats = repeats.or_else(|| item.recurrence.as_ref().map(Recurrence::to_value));
     let mut patch = BlockPatch {
         property_changes: PropertyChanges {
             updated: item.updated_properties.clone(),

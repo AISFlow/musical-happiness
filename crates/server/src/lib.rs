@@ -361,6 +361,7 @@ impl Server {
         let restock = app::start_template_restock(&self.app);
         let search = search::start_upkeep(&self.app);
         let telling = app::start_notification_upkeep(&self.app);
+        let due_reminders = app::start_due_reminders_upkeep(&self.app);
 
         let service = self
             .router()
@@ -433,6 +434,9 @@ impl Server {
         search::stop_upkeep(search).await;
         if let Some(telling) = telling {
             telling.cancel().await;
+        }
+        if let Some(due_reminders) = due_reminders {
+            due_reminders.cancel().await;
         }
         served.context("serving HTTP")
     }
@@ -532,8 +536,8 @@ pub async fn keep_house(app: &App) {
     if let Err(error) = app.notify_upcoming_meetings(auth::now_millis()).await {
         tracing::warn!(%error, "upcoming course meeting notifications were not sent");
     }
-    if let Err(error) = app.notify_due_soon_cards(auth::now_millis()).await {
-        tracing::warn!(%error, "due-soon card notifications were not sent");
+    if let Err(error) = app.notify_due_reminders(auth::now_millis()).await {
+        tracing::warn!(%error, "due-date reminder notifications were not sent");
     }
     // What became of each job is the metrics' to count, where the tasks run them.
     let _ = purge_trash(app).await;
@@ -699,7 +703,6 @@ fn start_session_clean_up(app: &App) -> RecurringTask {
                 tracing::warn!(%error, "upcoming course meeting notifications were not sent");
             }
             app.notify_due_reviews_upkeep().await;
-            app.notify_due_soon_cards_upkeep().await;
             app.metrics().job_ran(Job::CleanUpSessions, cleaned);
         }
     })

@@ -10,6 +10,7 @@ import {
   type LegalLinks,
   type LegalPolicy,
 } from '../logic/legal-links.ts';
+import { readRecurrence } from '../logic/recurrence.ts';
 import type {
   BlockPatch,
   BoardView,
@@ -34,7 +35,7 @@ import type {
   CardMovesInput,
   CardMovesOutput,
   CardPatch,
-  CardPropertiesPatch,
+  CardBatchWrite,
   CardRevertInput,
   CardSummary,
   CardTelling,
@@ -54,6 +55,7 @@ import type {
   PersonalPrivacy,
   PublicLink,
   PublicLinkChange,
+  TodayCardItem,
   UploadedFile,
   UploadOptions,
   User,
@@ -275,12 +277,13 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
         workspaceId: unit.workspace.workspaceId,
       })),
     ]);
-    return today;
+    return { ...today, cards: today.cards.map(todayCardOf) };
   }
-  workspaceToday(workspaceId: string): Promise<WorkspaceToday> {
-    return this.#http.request<Schemas['WorkspaceToday']>(underWorkspace('/today'), {
+  async workspaceToday(workspaceId: string): Promise<WorkspaceToday> {
+    const today = await this.#http.request<Schemas['WorkspaceToday']>(underWorkspace('/today'), {
       workspaceId,
     });
+    return { ...today, cards: today.cards.map(todayCardOf) };
   }
 
   categories(workspaceId: string): Promise<Category[]> {
@@ -360,7 +363,7 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   revertCards(b: string, cards: readonly CardRevertInput[], t?: CardTelling) {
     return this.#bulk.revertCards(b, cards, t);
   }
-  batchPatchCards(b: string, ids: readonly string[], p: CardPropertiesPatch, t?: CardTelling) {
+  batchPatchCards(b: string, ids: readonly string[], p: CardBatchWrite, t?: CardTelling) {
     return this.#bulk.batchPatchCards(b, ids, p, t);
   }
   batchDeleteCards(boardId: string, cardIds: readonly string[]): Promise<void> {
@@ -435,4 +438,10 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
     super.enter(workspaceId);
     this.#live.enter(workspaceId);
   }
+}
+
+function todayCardOf(card: Schemas['TodayCardItem']): TodayCardItem {
+  const { recurrence: raw, ...rest } = card;
+  const recurrence = readRecurrence(raw);
+  return recurrence ? { ...rest, recurrence } : rest;
 }

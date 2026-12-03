@@ -850,7 +850,7 @@ pub(crate) async fn leave_organization<'c>(
     // Their stars on every workspace of it, as soon as they leave it: not only once
     // the account is erased for good (`PERSONAL_DELETES`).
     crate::favorites::forget_user_in_organization(scope, user_id).await?;
-    let mut due_sql = scope.sql("DELETE FROM card_due_notices WHERE user_id = ");
+    let mut due_sql = scope.sql("DELETE FROM due_reminder_sent WHERE user_id = ");
     due_sql
         .bind(Id(user_id))
         .push_bind(" AND org_id = ", scope.org()?);

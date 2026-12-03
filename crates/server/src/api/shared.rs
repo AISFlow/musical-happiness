@@ -19,8 +19,8 @@
 
 use axum::extract::rejection::RawPathParamsRejection;
 use axum::extract::{FromRequestParts, Path, RawPathParams};
-use axum::http::HeaderMap;
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, Method};
 use fvoci_model::{
     Block, BlockType, Card, CardPreviewEntry, Container, ContainerKind, FileRecord, Page, PageNode,
     PersonProperties, SharedTripSnapshot, Unit, UnitNode,
@@ -37,7 +37,7 @@ use super::contract::params::{
     PerPage, Preview, SharedReadToken, UnitId,
 };
 use super::contract::tag;
-use super::files::{container_file_record, serve_container_file};
+use super::files::{FileRequest, container_file_record, serve_container_file};
 use super::query::{QueryParams, non_empty_opt, paging_from_strings, parse_query_map};
 use super::{ApiResult, json_response};
 use crate::app::App;
@@ -389,9 +389,14 @@ async fn handle_get_shared_file(
     shared: InSharedContainer,
     Path((_, file_id)): Path<(String, String)>,
     QueryParams(_): QueryParams<SharedTokenQuery>,
+    method: Method,
     headers: HeaderMap,
 ) -> ApiResult {
-    serve_container_file(&shared.app, &shared.container_id, &file_id, &headers).await
+    let asked = FileRequest {
+        method: &method,
+        headers: &headers,
+    };
+    serve_container_file(&shared.app, &shared.container_id, &file_id, asked).await
 }
 
 /// What is known about a file of a shared board, wiki or course

@@ -5,6 +5,7 @@ use fvoci_model::{
     BLOCK_TITLE_MAX_CHARS, Body, NewPage, Page, TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid,
 };
 use serde_json::{Map, Value, json};
+use unicode_normalization::UnicodeNormalization as _;
 
 use crate::app::blocks::ChangeAction;
 use crate::app::{App, CREATE_PAGE_DENIED, Reached};
@@ -66,16 +67,17 @@ pub(crate) fn derive_import_title(explicit_title: Option<&str>, filename: &str) 
     if let Some(explicit) = explicit_title {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
-            return trimmed.to_owned();
+            return trimmed.nfc().collect();
         }
     }
-    let base = filename.rsplit(['/', '\\']).next().unwrap_or("");
+    let normalized_filename: String = filename.nfc().collect();
+    let base = normalized_filename.rsplit(['/', '\\']).next().unwrap_or("");
     let stem = strip_document_extension(base);
     let cleaned: String = stem
         .chars()
         .filter(|ch| *ch != '\0' && !ch.is_control())
         .collect();
-    cleaned.trim().chars().take(BLOCK_TITLE_MAX_CHARS).collect()
+    cleaned.trim().nfc().take(BLOCK_TITLE_MAX_CHARS).collect()
 }
 
 fn strip_document_extension(name: &str) -> &str {
@@ -443,6 +445,18 @@ mod tests {
         );
         assert_eq!(derive_import_title(None, "docs/주간보고.DOCX"), "주간보고");
         assert_eq!(derive_import_title(None, "C:\\tmp\\안내문.hwp"), "안내문");
+        let nfd_file = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}.hwpx";
+        assert_eq!(
+            derive_import_title(None, nfd_file),
+            "회의록",
+            "NFD filename stem normalizes to NFC"
+        );
+        let nfd_title = "  \u{110E}\u{1169}\u{110B}\u{1161}\u{11AB}  ";
+        assert_eq!(
+            derive_import_title(Some(nfd_title), "ignored.hwp"),
+            "초안",
+            "explicit NFD title normalizes to NFC"
+        );
     }
 
     #[test]

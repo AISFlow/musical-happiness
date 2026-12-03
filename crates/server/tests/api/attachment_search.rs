@@ -774,3 +774,62 @@ async fn imported_native_and_notion_archives_and_board_copies_are_attachment_sea
     verify_notion_docx_import(&th.client).await;
     th.teardown().await;
 }
+
+/// Uploading a macOS NFD `.hwpx` containing NFD Korean body text indexes both filename and
+/// body as NFC so `⌘K` search hits under both NFC and NFD queries with an NFC snippet.
+#[tokio::test]
+async fn db_search_matches_macos_nfd_uploaded_attachment_filename_and_body() {
+    let th = Setup::native()
+        .search(SearchSettings {
+            search_requests_per_second: 0,
+            ..SearchSettings::default()
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let board: Container = th
+        .client
+        .create_board(&new_board(
+            TEST_WORKSPACE_ID,
+            ContainerVisibility::Open,
+            "NFC Search Board",
+        ))
+        .await
+        .created_json();
+
+    let nfd_name = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}.hwpx";
+    let nfd_keyword =
+        "\u{110E}\u{1169}\u{110B}\u{1161}\u{11AB}\u{1100}\u{1165}\u{11B7}\u{1110}\u{1169}";
+    let payload = build_simple_hwpx(&[&format!("부서 {nfd_keyword} 결과")]);
+    let file_id = upload_ok(&th.client, &board.id, nfd_name, &payload).await;
+    let card: Card = th
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "검색 카드", "body": body_with_files("개요", &[&file_id])}),
+        )
+        .await
+        .created_json();
+
+    for query in [
+        "회의록",
+        "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}",
+        "초안검토",
+        nfd_keyword,
+    ] {
+        let found = hits(&th.client, TEST_WS, query).await;
+        assert_eq!(
+            found.len(),
+            1,
+            "query {query:?} must match NFC-normalized attachment"
+        );
+        assert_eq!(found[0].id, card.id, "matched card id for {query:?}");
+        let snip = joined_snippet(&found[0]);
+        assert!(
+            snip.starts_with("[회의록.hwpx]"),
+            "snippet uses NFC filename for {query:?}: {snip:?}"
+        );
+    }
+    th.teardown().await;
+}

@@ -129,7 +129,7 @@ pub use board_ops::{
     CardMovesRequest, CardMovesResult, CategoryContainerUpdate, CategoryPatch,
     ContainerPermissions, CopiedContainerResult, CopyContainerToWorkspaceRequest, DoneWhen,
     DuplicateAs, MAX_CARD_BATCH, NewCardAttachment, RestoredCards, default_blank_board_scaffolding,
-    extract_card_due_point, is_card_done,
+    extract_card_due_first_date, extract_card_due_point, is_card_done,
 };
 pub use body::{
     BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_VERSION, Body,
@@ -184,7 +184,7 @@ pub use container::{
     Container, ContainerError, ContainerKind, ContainerKinds, ContainerMember,
     ContainerMemberPatch, ContainerPatch, ContainerRole, ContainerSearchField, ContainerVisibility,
     MemberRef, MinimumRole, ParseContainerKindError, ParseContainerSearchFieldError,
-    ParseContainerVisibilityError,
+    ParseContainerVisibilityError, due_date_property_of,
 };
 pub use container_copy::{
     ContainerCopy, CopiedSchedule, CopyTitle, ScheduleNote, move_copied_days,
@@ -255,8 +255,9 @@ pub use invitation::{
 pub use linked::{LinkedBlock, LinkedKind};
 pub use name::{Named, required_name};
 pub use notification::{
-    Notification, NotificationFilter, NotificationKind, NotificationSubject,
-    UnknownNotificationKind, UnreadNotifications,
+    DueReminderKind, DueReminderTarget, Notification, NotificationFilter, NotificationKind,
+    NotificationSubject, UnknownDueReminderKind, UnknownNotificationKind, UnreadNotifications,
+    classify_due_reminder,
 };
 pub use oidc::{
     LinkedIdentity, LoginOptions, LoginOrganization, OIDC_CLIENT_FIELD_MAX_BYTES,
@@ -292,7 +293,8 @@ pub use reaction::{
 };
 pub use recurrence::{
     InvalidRecurrence, MOST_PERIODS, RECURRED_TO_FIELD, RECURRED_TO_NUMBER_FIELD, RECURRENCE_FIELD,
-    Recurrence, RecurrenceAnchor, RecurrenceUnit, not_done_value, with_tasks_unchecked,
+    Recurrence, RecurrenceAnchor, RecurrenceMode, RecurrenceUnit, RecurrenceWeekday,
+    not_done_value, with_tasks_unchecked,
 };
 pub use refusal::{NAME_SHOWN_CHARS, Refusal, RefusalReason, Refusals, shown_name};
 pub use relation::{

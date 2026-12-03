@@ -231,6 +231,11 @@ export class BoardStore {
     return changeBoardCard(this, this.#runtime.cardWrites, cardId, change, description, groupId);
   }
 
+  /** Resolves once no write of one of `cardIds` alone is under way: what is read then is what it stored. */
+  async settled(cardIds: Iterable<string>): Promise<void> {
+    await Promise.all([...cardIds].map((cardId) => this.#runtime.cardWrites.settled(cardId)));
+  }
+
   async setCardProperty(
     cardId: string,
     propertyId: string,

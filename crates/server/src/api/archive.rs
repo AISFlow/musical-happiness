@@ -6,6 +6,7 @@ use axum::extract::{ConnectInfo, Path, State};
 use axum::response::{IntoResponse, Response};
 use fvoci_model::{Container, ContainerKind, ContainerKinds, Session, UploadPurpose};
 use serde::Deserialize;
+use unicode_normalization::UnicodeNormalization as _;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -393,7 +394,9 @@ fn archive_response(
 ) -> Response {
     let stall = app.config().export_stall();
     let size = archive.size;
-    let filename = export_filename(crate::auth::now_millis(), offered);
+    let filename: String = export_filename(crate::auth::now_millis(), offered)
+        .nfc()
+        .collect();
     (
         [
             ("content-type", offered.content_type.to_owned()),

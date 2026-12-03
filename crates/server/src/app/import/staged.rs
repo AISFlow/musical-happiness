@@ -15,6 +15,7 @@ use fvoci_model::{
     Block, BlockType, Container, ContainerKind, ContainersAndBlocks, ContainersAndBlocksError,
     FileRecord, WorkspaceRole, renew_containers_and_blocks_ids,
 };
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::bundle::{BundleEntry, SafeBundle};
 use super::files::StagedFiles;
@@ -404,10 +405,11 @@ fn bind_staged_files(
 /// Ensures a file name from a bundle satisfies [`check_file_name`], preserving its plain
 /// extension when falling back.
 fn sanitize_upload_name(name: &str) -> String {
-    if check_file_name(name).is_ok() {
-        return name.to_owned();
+    let normalized: String = name.nfc().collect();
+    if check_file_name(&normalized).is_ok() {
+        return normalized;
     }
-    let ext = stored_extension(name);
+    let ext = stored_extension(&normalized);
     format!("attachment{ext}")
 }
 

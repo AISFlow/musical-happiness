@@ -38,6 +38,9 @@ pub(crate) struct CalendarEvent {
     pub(crate) categories: &'static str,
     /// Start and end timing.
     pub(crate) time: CalendarEventTime,
+    /// Optional RFC 5545 `RRULE` value (without the `RRULE:` prefix), emitted for
+    /// due-anchored recurring cards due on a date (`Recurrence::to_rrule`).
+    pub(crate) rrule: Option<String>,
     /// Last modification time in milliseconds since the Unix epoch.
     pub(crate) updated_at: i64,
     /// UTC milliseconds used for deterministic ordering and prioritizing upcoming items.
@@ -203,6 +206,9 @@ fn push_event(out: &mut String, dtstamp: &str, event: &CalendarEvent) {
     push_folded_line(out, &format!("DTSTAMP:{dtstamp}"));
     push_folded_line(out, &dtstart_line);
     push_folded_line(out, &dtend_line);
+    if let Some(rrule) = event.rrule.as_deref().filter(|s| !s.is_empty()) {
+        push_folded_line(out, &format!("RRULE:{rrule}"));
+    }
     push_folded_line(out, &format!("SUMMARY:{}", escape_text(&event.summary)));
     if let Some(description) = event.description.as_deref().filter(|s| !s.is_empty()) {
         push_folded_line(out, &format!("DESCRIPTION:{}", escape_text(description)));
@@ -304,6 +310,7 @@ mod tests {
             time: CalendarEventTime::AllDay {
                 date: "2026-12-31".to_owned(),
             },
+            rrule: None,
             updated_at: 1_764_633_600_000,
             sort_key_millis: 1_764_633_600_000,
         };
@@ -328,6 +335,7 @@ mod tests {
                 start_millis: 1_764_633_600_000,
                 end_millis: 1_764_637_200_000,
             },
+            rrule: None,
             updated_at: 1_764_633_600_000,
             sort_key_millis: 1_764_633_600_000,
         };
@@ -376,6 +384,7 @@ mod tests {
                         start_millis: sort_key,
                         end_millis: sort_key + 1000,
                     },
+                    rrule: None,
                     updated_at: now,
                     sort_key_millis: sort_key,
                 }
@@ -417,6 +426,7 @@ mod tests {
                 time: CalendarEventTime::AllDay {
                     date: yesterday.to_owned(),
                 },
+                rrule: None,
                 updated_at: now,
                 sort_key_millis: yesterday_midnight,
             },
@@ -429,6 +439,7 @@ mod tests {
                 time: CalendarEventTime::AllDay {
                     date: today.to_owned(),
                 },
+                rrule: None,
                 updated_at: now,
                 sort_key_millis: today_midnight,
             },
@@ -446,6 +457,7 @@ mod tests {
                     start_millis: start,
                     end_millis: start + 3_600_000,
                 },
+                rrule: None,
                 updated_at: now,
                 sort_key_millis: start,
             });
@@ -466,6 +478,30 @@ mod tests {
             events.last().map(|e| e.uid.as_str()),
             Some("future-0498@fvoci"),
             "furthest future events past the 500 cap are trimmed"
+        );
+    }
+
+    #[test]
+    fn emits_rrule_for_recurring_card_events() {
+        let event = CalendarEvent {
+            uid: "card-rec@fvoci".to_owned(),
+            summary: "Weekly standup".to_owned(),
+            description: None,
+            location: None,
+            categories: "CARD",
+            time: CalendarEventTime::AllDay {
+                date: "2026-04-06".to_owned(),
+            },
+            rrule: Some("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20260630".to_owned()),
+            updated_at: 1_764_633_600_000,
+            sort_key_millis: 1_764_633_600_000,
+        };
+        let ics = render_calendar("fvoci", 1_764_633_600_000, &[event]);
+        assert_strict_rfc5545_lines(&ics);
+        let lines = unfold(&ics);
+        assert!(
+            lines.contains(&"RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20260630".to_owned()),
+            "expected RRULE line in {lines:?}"
         );
     }
 }
