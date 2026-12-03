@@ -63,7 +63,7 @@
     data-slot="relation-kind-select"
     aria-label={m.property_relation_kind_for({ title })}
     value={link.kind}
-    class="h-6 rounded-sm border border-input bg-background px-1 text-base font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-xs"
+    class="relation-field h-6 min-w-0 rounded-sm border border-input bg-background pr-7 pl-1 text-base font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
     onchange={(event) => {
       onUpdate({ kind: event.currentTarget.value as RelationKind });
     }}
@@ -80,7 +80,7 @@
     aria-describedby={lagValid ? undefined : `${uid}-lag-error`}
     title={lagValid ? undefined : rangeHint}
     bind:value={lagText}
-    class="h-6 w-14 rounded-sm border border-input bg-background px-1 text-right text-base text-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive md:text-xs"
+    class="relation-field h-6 w-14 rounded-sm border border-input bg-background px-1 text-right text-base text-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
     onchange={commitLag}
     onblur={commitLag}
     onkeydown={(event) => {
@@ -104,3 +104,17 @@
     <XIcon class="size-3.5" aria-hidden="true" />
   </button>
 </li>
+
+<style>
+  /*
+   * The kind and the lag are 16px, which iOS Safari does not zoom into when
+   * they take the focus; a mouse on a window as wide as `md` keeps the row's
+   * small type (`fine:md:` with `text-xs`, which the boot style sheet lacks).
+   */
+  @media (pointer: fine) and (width >= 48rem) {
+    .relation-field {
+      font-size: var(--text-xs);
+      line-height: var(--line-ui);
+    }
+  }
+</style>

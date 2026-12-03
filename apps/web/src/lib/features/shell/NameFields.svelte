@@ -278,7 +278,7 @@
     <Label for="{uid}-title" class="font-medium">{m.account_name_title()}</Label>
     <select
       id="{uid}-title"
-      class="h-8 max-w-full rounded-md border border-input-border bg-background px-2 text-base fine:md:text-sm roomy:h-touch"
+      class="h-8 max-w-full min-w-0 rounded-lg border border-input-border bg-transparent pr-8 pl-2 text-base text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
       disabled={working}
       value={draft.title ?? ''}
       aria-invalid={problems.title ? 'true' : undefined}

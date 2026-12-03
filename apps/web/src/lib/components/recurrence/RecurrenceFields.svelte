@@ -115,7 +115,9 @@
   }
 
   const fieldClass =
-    'h-8 rounded-lg border border-input-border bg-transparent px-1.5 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 md:text-sm dark:bg-input/30 group-data-[presentation=sheet]/surface:h-touch group-data-[presentation=sheet]/surface:px-3';
+    'h-8 max-w-full min-w-0 rounded-lg border border-input-border bg-transparent px-1.5 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30 fine:md:text-sm group-data-[presentation=sheet]/surface:h-touch group-data-[presentation=sheet]/surface:px-3';
+  /** A list to pick from keeps room at its end for its arrow. */
+  const selectClass = `${fieldClass} pr-8`;
 </script>
 
 <div role="group" aria-labelledby="{uid}-label" data-slot="recurrence" class="flex flex-col gap-2">
@@ -123,10 +125,10 @@
     class="flex min-h-8 items-center justify-between gap-2 px-2 group-data-[presentation=sheet]/surface:min-h-touch"
   >
     <label for="{uid}-choice" id="{uid}-label" class="text-sm">{m.property_date_repeat()}</label>
-    <div class="flex items-center gap-1">
+    <div class="flex min-w-0 items-center gap-1">
       <select
         id="{uid}-choice"
-        class={fieldClass}
+        class={selectClass}
         value={choice}
         disabled={!allowed && !recurrence}
         onchange={choose}
@@ -168,7 +170,7 @@
         onchange={setEvery}
       />
       <select
-        class={fieldClass}
+        class={selectClass}
         aria-label={m.property_date_repeat_unit()}
         value={recurrence.unit}
         onchange={(event) => {
@@ -180,7 +182,7 @@
         {/each}
       </select>
       <select
-        class={fieldClass}
+        class={selectClass}
         aria-label={m.property_date_repeat_from()}
         value={recurrence.anchor}
         onchange={(event) => {
@@ -226,11 +228,11 @@
       </div>
     {/if}
 
-    <div class="flex items-center justify-between gap-2 px-2">
+    <div class="flex flex-wrap items-center justify-between gap-2 px-2">
       <label for="{uid}-until" class="text-xs text-muted-foreground">
         {m.property_date_repeat_until()}
       </label>
-      <div class="flex items-center gap-1">
+      <div class="flex min-w-0 items-center gap-1">
         <input
           id="{uid}-until"
           type="date"
@@ -254,13 +256,13 @@
       </div>
     </div>
 
-    <div class="flex items-center justify-between gap-2 px-2">
+    <div class="flex flex-wrap items-center justify-between gap-2 px-2">
       <label for="{uid}-mode" class="text-xs text-muted-foreground">
         {m.property_date_repeat_mode()}
       </label>
       <select
         id="{uid}-mode"
-        class={fieldClass}
+        class={selectClass}
         data-slot="recurrence-mode"
         value={modeOf(recurrence)}
         onchange={(event) => {
