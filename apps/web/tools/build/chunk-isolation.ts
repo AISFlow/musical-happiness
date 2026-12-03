@@ -9,7 +9,10 @@
  *       `VerifyEmailApp`, `RevertEmailApp`, `ConfirmEmailApp`) statically reach
  *       `WorkspaceShellHost`, `BoardPage`, or `i18n-{shell,board,org,docs,file-versions}`, or
  *   (d) lazy-split UI modules leak back into `WorkspaceShellHost` or `BoardPage`'s
- *       static import closures.
+ *       static import closures, or
+ *   (e) a lazy feature's folder (`LAZY_FEATURES`) has a module in the boot's, a
+ *       pre-auth entry's or `WorkspaceShellHost`'s closure, or one other than
+ *       what opens it in `BoardPage`'s, `WikiPage`'s or `FileViewer`'s.
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -65,6 +68,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-org',
   'i18n-docs',
   'i18n-file-versions',
+  'i18n-rnr',
 ]);
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
@@ -122,6 +126,16 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/trips.ts',
   'src/lib/api/shared-trip.ts',
   'src/lib/state/memory/trips.ts',
+  'src/lib/features/academic-rnr/AcademicRnrStudio.svelte',
+  'src/lib/features/academic-rnr/studio.svelte.ts',
+  'src/lib/features/academic-rnr/coverage.ts',
+  'src/lib/features/academic-rnr/parse/decision-letter.ts',
+  'src/lib/features/academic-rnr/parse/package-text.ts',
+  'src/lib/features/academic-rnr/export/latex.ts',
+  'src/lib/features/academic-rnr/export/docx.ts',
+  'src/lib/features/academic-rnr/export/hwpx.ts',
+  'src/lib/features/academic-rnr/export/markdown.ts',
+  'src/lib/state/rnr-board.ts',
   'src/app/DocumentStudioPage.svelte',
   'src/lib/features/document-studio/DocumentStudio.svelte',
   'src/lib/features/document-studio/studio-package.ts',
@@ -218,6 +232,51 @@ export function parseModulePreloads(indexHtml: string): string[] {
   return hrefs;
 }
 
+/**
+ * Features fetched only when a body's `/` opens them, kept out by folder: no
+ * module of one is in the static closure of the boot or a pre-auth entry
+ * (`PREAUTH_ENTRIES`) or of `WorkspaceShellHost`; the pages whose bodies open
+ * one (`BoardPage`, `WikiPage`, `FileViewer`) hold only the modules that
+ * open it (`opens`, a host and its opener), never the feature itself.
+ */
+export const LAZY_FEATURES = [
+  {
+    directory: 'src/lib/features/filing-compare/',
+    opens: ['FilingCompareHost.svelte', 'opener.svelte.ts'],
+  },
+] as const;
+
+/** The chunk stems whose closures hold no module of a lazy feature. */
+const WITHOUT_LAZY_FEATURES = [...PREAUTH_ENTRIES, 'WorkspaceShellHost'] as const;
+/** The chunk stems whose closures hold only what opens a lazy feature. */
+const OPENING_LAZY_FEATURES = ['BoardPage', 'WikiPage', 'FileViewer'] as const;
+
+/** Where a lazy feature's modules are in a closure they must stay out of (`LAZY_FEATURES`). */
+export function lazyFeatureLeaks(chunks: readonly ChunkGraphNode[]): string[] {
+  const problems: string[] = [];
+  const byFile = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+  const stems = [...WITHOUT_LAZY_FEATURES, ...OPENING_LAZY_FEATURES];
+  for (const stem of stems) {
+    const roots = chunks.filter((chunk) => chunkStem(chunk.fileName) === stem);
+    const opening = (OPENING_LAZY_FEATURES as readonly string[]).includes(stem);
+    for (const reached of staticClosure(roots, byFile)) {
+      for (const rawId of reached.moduleIds) {
+        const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
+        for (const { directory, opens } of LAZY_FEATURES) {
+          const at = norm.indexOf(directory);
+          if (at < 0) continue;
+          const inside = norm.slice(at + directory.length);
+          if (opening && (opens as readonly string[]).includes(inside)) continue;
+          problems.push(
+            `"${stem}" static closure leaks lazy feature module "${directory}${inside}" via "${reached.fileName}"`,
+          );
+        }
+      }
+    }
+  }
+  return problems;
+}
+
 /** Verifies chunk cycles, `index.html` preloads, pre-auth closures, and lazy-split boundaries. */
 export function verifyChunkIsolation(
   chunks: readonly ChunkGraphNode[],
@@ -269,6 +328,8 @@ export function verifyChunkIsolation(
       }
     }
   }
+
+  problems.push(...lazyFeatureLeaks(chunks));
 
   for (const hostStem of ['WorkspaceShellHost', 'BoardPage', 'WikiPage', 'FileViewer'] as const) {
     const roots = byStem.get(hostStem) ?? [];

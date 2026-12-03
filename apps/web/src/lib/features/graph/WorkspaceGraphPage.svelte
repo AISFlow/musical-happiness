@@ -162,7 +162,7 @@
     <select
       id="{uid}-center"
       data-testid="graph-center"
-      class="h-8 max-w-48 min-w-0 rounded-md border bg-background px-2 text-sm roomy:h-touch"
+      class="h-8 max-w-48 min-w-0 rounded-lg border border-input-border bg-transparent pr-8 pl-2 text-base text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
       value={center ?? ''}
       onchange={(event: Event) => {
         const value = (event.currentTarget as HTMLSelectElement).value;
@@ -187,7 +187,7 @@
         aria-describedby="{uid}-search-hint"
         placeholder={m.graph_search()}
         data-testid="graph-search"
-        class="h-8 w-full rounded-md border bg-background pr-2 pl-8 text-sm roomy:h-touch"
+        class="h-8 w-full rounded-lg border border-input-border bg-transparent pr-2 pl-8 text-base text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
       />
       <span id="{uid}-search-hint" class="sr-only">{m.graph_keyboard_hint()}</span>
     </form>

@@ -23,7 +23,7 @@
 
   import NewKindCards from './NewKindCards.svelte';
   import NewVisibility from './NewVisibility.svelte';
-  import TemplateRows from './TemplateRows.svelte';
+  import TemplateRows, { type LocalTemplate } from './TemplateRows.svelte';
 
   interface Props {
     open: boolean;
@@ -99,6 +99,17 @@
   function draft(): ContainerDraft {
     return { title: title.trim(), visibility: alone ? 'private' : visibility };
   }
+
+  /** The templates made in the browser: a journal's R&R board (`state/rnr-board.ts`). */
+  const local = $derived<LocalTemplate[]>([
+    {
+      key: 'academic-rnr',
+      kind: 'board',
+      icon: '🎓',
+      title: m.new_template_rnr(),
+      description: m.new_template_rnr_description(),
+    },
+  ]);
 </script>
 
 <Dialog.Root bind:open>
@@ -197,11 +208,17 @@
       {:else}
         <TemplateRows
           {templates}
+          {local}
           locale={workspace.locale}
           onUse={(template: Container) => {
             const asked = draft();
             open = false;
             onFromTemplate(template, asked);
+          }}
+          onUseLocal={() => {
+            const asked: ContainerDraft = { ...draft(), template: 'academic-rnr' };
+            open = false;
+            onCreate('board', asked);
           }}
           onEdit={(template: Container) => {
             open = false;

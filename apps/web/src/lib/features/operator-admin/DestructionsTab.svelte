@@ -127,7 +127,7 @@
     </div>
   {/if}
 
-  <div class="overflow-x-auto rounded-md border">
+  <div class="overflow-x-auto rounded-md border" style="-webkit-overflow-scrolling: touch">
     <table class="w-full min-w-160 border-collapse text-left text-xs">
       <thead class="border-b bg-muted/50 text-muted-foreground">
         <tr>
@@ -151,7 +151,7 @@
         {:else}
           {#each store.destructionEntries as entry (entry.id)}
             <tr>
-              <td class="px-3 py-2 whitespace-nowrap">
+              <td class="px-3 py-2 whitespace-nowrap tabular-nums">
                 {formatOperatorTimestamp(entry.createdAt, locale, timeZone, m.operator_none())}
               </td>
               <td class="px-3 py-2 whitespace-nowrap">
@@ -161,7 +161,9 @@
               <td class="max-w-48 truncate px-3 py-2 font-mono" title={entry.subjectRef}>
                 {entry.subjectRef}
               </td>
-              <td class="px-3 py-2 font-mono">{destroyedItemsSummary(entry.destroyedItems)}</td>
+              <td class="px-3 py-2 font-mono tabular-nums">
+                {destroyedItemsSummary(entry.destroyedItems)}
+              </td>
               <td class="max-w-64 truncate px-3 py-2" title={entry.reason}>
                 {entry.reason || m.operator_none()}
               </td>

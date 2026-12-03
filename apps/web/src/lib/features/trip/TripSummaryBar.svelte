@@ -99,14 +99,19 @@
 </div>
 
 <style>
+  /* On a phone the sums and the tools wrap onto as many lines as they need, none past the edge. */
   .trip-sums {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
     align-items: center;
+    min-width: 0;
     font-size: var(--text-sm);
     color: var(--muted-foreground);
     font-variant-numeric: tabular-nums;
+  }
+  .trip-sum {
+    min-width: 0;
   }
   .trip-ready {
     display: inline-flex;
@@ -128,8 +133,12 @@
   }
   .trip-tools {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: 0.25rem;
     align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+    max-width: 100%;
     margin-inline-start: auto;
   }
 </style>

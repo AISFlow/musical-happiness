@@ -51,7 +51,7 @@
     showCloseButton={false}
     data-testid={testId}
     class={[
-      'gap-0 p-0 outline-none',
+      'gap-0 overflow-hidden p-0 outline-none',
       compact
         ? 'max-h-[calc(100dvh-var(--safe-top)-var(--keyboard)-3rem)] rounded-t-2xl pb-(--safe-bottom) data-[side=bottom]:bottom-(--keyboard)'
         : 'w-full sm:max-w-md',
@@ -64,9 +64,9 @@
     }}
   >
     <div class="drawer">
-      <Sheet.Header class="drawer-head">
-        <div class="drawer-titles">
-          <Sheet.Title class="text-base font-semibold">{title}</Sheet.Title>
+      <Sheet.Header class={description ? 'drawer-head described' : 'drawer-head'}>
+        <div class={['drawer-titles', { described: description }]}>
+          <Sheet.Title class="pr-0 text-base font-semibold">{title}</Sheet.Title>
           {#if description}
             <Sheet.Description class="text-muted-foreground">{description}</Sheet.Description>
           {/if}
@@ -116,29 +116,70 @@
       font-size: var(--text-sm);
     }
   }
+  /*
+   * The lists of the trip's forms look as `<Input>` does beside them: its
+   * outline, corners, fill and ring. The arrow and its room are the base
+   * layer's (app.css).
+   */
+  .drawer :global(select.select) {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: 2rem;
+    padding-block: 0.25rem;
+    padding-inline-start: 0.625rem;
+    border: 1px solid var(--input-border);
+    border-radius: var(--radius-lg);
+    background-color: transparent;
+    color: var(--foreground);
+    outline: none;
+    transition:
+      border-color 150ms,
+      box-shadow 150ms;
+  }
+  :global(.dark) .drawer :global(select.select) {
+    background-color: color-mix(in oklab, var(--input) 30%, transparent);
+  }
+  .drawer :global(select.select:focus-visible) {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
+  }
   .drawer {
     display: flex;
     flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     min-height: 0;
     height: 100%;
   }
+  /* A title alone sits level with the button that closes; one with a description, at its top. */
   .drawer :global(.drawer-head) {
     display: flex;
     flex-direction: row;
     gap: 0.5rem;
-    align-items: flex-start;
-    padding: 0.5rem 0.5rem 0.5rem 1rem;
+    align-items: center;
+    min-height: 3.25rem;
+    padding: 0.375rem 0.5rem 0.375rem 1rem;
     border-bottom: 1px solid var(--border);
+  }
+  .drawer :global(.drawer-head.described) {
+    align-items: flex-start;
+    padding-block: 0.5rem;
   }
   .drawer-titles {
     flex: 1;
     min-width: 0;
+  }
+  .drawer-titles.described {
     padding-top: 0.25rem;
   }
   .drawer-body {
     flex: 1;
+    min-width: 0;
     min-height: 0;
     padding: 1rem;
+    overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
@@ -146,8 +187,13 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem;
+    align-items: center;
     justify-content: flex-end;
     padding: 0.75rem 1rem;
     border-top: 1px solid var(--border);
+  }
+  /* What throws away (delete) stands at the start of the footer, apart from what keeps. */
+  .drawer-foot :global(.drawer-foot-start) {
+    margin-inline-end: auto;
   }
 </style>

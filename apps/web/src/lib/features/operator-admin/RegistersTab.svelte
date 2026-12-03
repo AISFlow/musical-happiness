@@ -144,7 +144,7 @@
       </div>
     {/if}
 
-    <div class="overflow-x-auto rounded-md border">
+    <div class="overflow-x-auto rounded-md border" style="-webkit-overflow-scrolling: touch">
       <table class="w-full min-w-160 border-collapse text-left text-xs">
         <thead class="border-b bg-muted/50 text-muted-foreground">
           <tr>
@@ -169,7 +169,7 @@
           {:else}
             {#each store.auditEntries as entry (entry.id)}
               <tr>
-                <td class="px-3 py-2 whitespace-nowrap">
+                <td class="px-3 py-2 whitespace-nowrap tabular-nums">
                   {formatOperatorTimestamp(entry.createdAt, locale, timeZone, m.operator_none())}
                 </td>
                 <td class="px-3 py-2 font-mono">{entry.action}</td>
@@ -293,7 +293,7 @@
       </div>
     {/if}
 
-    <div class="overflow-x-auto rounded-md border">
+    <div class="overflow-x-auto rounded-md border" style="-webkit-overflow-scrolling: touch">
       <table class="w-full min-w-140 border-collapse text-left text-xs">
         <thead class="border-b bg-muted/50 text-muted-foreground">
           <tr>
@@ -317,7 +317,7 @@
           {:else}
             {#each store.privilegeEntries as entry (entry.id)}
               <tr>
-                <td class="px-3 py-2 whitespace-nowrap">
+                <td class="px-3 py-2 whitespace-nowrap tabular-nums">
                   {formatOperatorTimestamp(entry.createdAt, locale, timeZone, m.operator_none())}
                 </td>
                 <td class="px-3 py-2 whitespace-nowrap">

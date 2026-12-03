@@ -176,14 +176,14 @@
           />
         </div>
 
-        <div class="grid gap-1.5">
+        <div class="grid min-w-0 gap-1.5">
           <Label for="{uid}-parent">{m.wiki_import_parent_label()}</Label>
           <select
             id="{uid}-parent"
             bind:value={parentId}
             disabled={submitting}
             data-testid="import-document-parent"
-            class="h-9 w-full rounded-md border border-input bg-background px-3 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 fine:md:text-sm roomy:min-h-touch"
+            class="h-9 w-full max-w-full min-w-0 rounded-lg border border-input-border bg-transparent pr-8 pl-2.5 text-base text-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
             onchange={() => {
               errorText = undefined;
             }}
