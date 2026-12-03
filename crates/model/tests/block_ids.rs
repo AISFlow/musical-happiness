@@ -619,7 +619,7 @@ fn renew_block_ids_places_the_copies_of_the_cards_a_canvas_placed() {
         json!({
             kept[1].id.clone(): {"x": 1, "y": 2},
             kept[2].id.clone(): {"x": 3, "y": 4},
-            outside.clone(): {"x": 5, "y": 6},
+            outside: {"x": 5, "y": 6},
             kept[3].id.clone(): {"x": 7, "y": 8},
         }),
         "a request renames the blocks it carries and keeps what it names outside"

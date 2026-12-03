@@ -198,19 +198,7 @@ async fn only_the_boards_editors_write_its_canvas() {
     all_answered(&answered, StatusCode::NOT_FOUND, "a guest on an open board");
     unchanged("a guest on an open board").await;
 
-    let (other_board, other_view, other_first, _) = canvas_board(&th, "private").await;
-    let other_was = stored_view(&th, &other_board, &other_view).await["fields"].clone();
-    crate::workspace_admin::workspace_admin(&th).await;
-    let answered = canvas_writes(&th.client2, &other_board, &other_view, &other_first).await;
-    all_answered(
-        &answered,
-        StatusCode::NOT_FOUND,
-        "an administrator not on the board",
-    );
-    assert_eq!(
-        stored_view(&th, &other_board, &other_view).await["fields"],
-        other_was
-    );
+    an_administrator_not_on_the_board_is_refused(&th).await;
 
     let answered = canvas_writes(&th.anonymous(), &board, &view, &first).await;
     all_answered(&answered, StatusCode::UNAUTHORIZED, "nobody signed in");
@@ -218,17 +206,29 @@ async fn only_the_boards_editors_write_its_canvas() {
     th.teardown().await;
 }
 
-/// What a canvas write may hold: every malformed place, viewport or member is 400 and
-/// changes nothing, never 500; what is within bounds is stored, as is a view made with it.
-#[tokio::test]
-async fn a_canvas_holds_only_places_and_a_viewport_within_bounds() {
-    let th = Setup::native().start().await.init_basic().await;
-    let (board, view, first, second) = canvas_board(&th, "open").await;
-    let path = view_path(&board, &view);
-    let seed = json!({"updatedFields": {"canvasPositions": {first.clone(): {"x": 1, "y": 1}}}});
-    th.client.patch(&path, &seed).await.check_ok();
-    let was = stored_view(&th, &board, &view).await["fields"].clone();
+/// The second user, made an administrator of the workspace, writes nothing to the canvas
+/// of a private board they are not on: it is not found to them, and stays as it was.
+async fn an_administrator_not_on_the_board_is_refused(th: &TestServer) {
+    let (board, view, first, _) = canvas_board(th, "private").await;
+    let was = stored_view(th, &board, &view).await["fields"].clone();
+    crate::workspace_admin::workspace_admin(th).await;
+    let answered = canvas_writes(&th.client2, &board, &view, &first).await;
+    all_answered(
+        &answered,
+        StatusCode::NOT_FOUND,
+        "an administrator not on the board",
+    );
+    assert_eq!(
+        stored_view(th, &board, &view).await["fields"],
+        was,
+        "the canvas an administrator not on the board wrote to"
+    );
+}
 
+/// Raw bodies of canvas writes the server refuses (400), each with what is wrong with it:
+/// places out of bounds or not numbers, members missing or too many, keys that are no card
+/// identifier, more places than a view keeps, zooms out of bounds, an unknown member.
+fn malformed_canvas_bodies(first: &str) -> Vec<(&'static str, String)> {
     let place = |x: &str, y: &str| {
         format!(r#"{{"updatedFields":{{"canvasPositions":{{"{first}":{{"x":{x},"y":{y}}}}}}}}}"#)
     };
@@ -240,7 +240,7 @@ async fn a_canvas_holds_only_places_and_a_viewport_within_bounds() {
     let too_many: Map<String, Value> = (0..5001)
         .map(|_| (new_id(), json!({"x": 0, "y": 0})))
         .collect();
-    let refused = [
+    vec![
         ("x 1e999", place("1e999", "0")),
         ("x -1e999", place("-1e999", "0")),
         ("x NaN", place("NaN", "0")),
@@ -295,7 +295,66 @@ async fn a_canvas_holds_only_places_and_a_viewport_within_bounds() {
             "an unknown member",
             r#"{"updatedFields":{"canvasNodes":{}}}"#.to_owned(),
         ),
-    ];
+    ]
+}
+
+/// Canvas writes within bounds, each with what it tries: the bounds themselves, fractions, a
+/// card not on the board, as many places as a view keeps, clearing and removing.
+fn canvas_bodies_within_bounds(first: &str, second: &str) -> Vec<(&'static str, Value)> {
+    let most: Map<String, Value> = (0..5000)
+        .map(|_| (new_id(), json!({"x": -999_999.5, "y": 999_999.25})))
+        .collect();
+    vec![
+        (
+            "the bounds",
+            json!({"updatedFields": {"canvasPositions": {
+                first: {"x": -1_000_000, "y": 1_000_000},
+                second: {"x": 1e6, "y": -1e6},
+            }}}),
+        ),
+        (
+            "fractions",
+            json!({"updatedFields": {"canvasPositions": {first: {"x": 0.1, "y": -0.5}}}}),
+        ),
+        (
+            "a card that is not there",
+            json!({"updatedFields": {"canvasPositions": {UNKNOWN_ID: {"x": 3, "y": 4}}}}),
+        ),
+        (
+            "5000 places",
+            json!({"updatedFields": {"canvasPositions": most}}),
+        ),
+        (
+            "null clears",
+            json!({"updatedFields": {"canvasPositions": null}}),
+        ),
+        (
+            "the zoom bounds",
+            json!({"updatedFields": {"canvasViewport": {"x": -1e6, "y": 1e6, "zoom": 0.1}}}),
+        ),
+        (
+            "the other zoom bound",
+            json!({"updatedFields": {"canvasViewport": {"x": 0, "y": 0, "zoom": 4}}}),
+        ),
+        (
+            "removed",
+            json!({"deletedFields": ["canvasPositions", "canvasViewport"]}),
+        ),
+    ]
+}
+
+/// What a canvas write may hold: every malformed place, viewport or member is 400 and
+/// changes nothing, never 500; what is within bounds is stored, as is a view made with it.
+#[tokio::test]
+async fn a_canvas_holds_only_places_and_a_viewport_within_bounds() {
+    let th = Setup::native().start().await.init_basic().await;
+    let (board, view, first, second) = canvas_board(&th, "open").await;
+    let path = view_path(&board, &view);
+    let seed = json!({"updatedFields": {"canvasPositions": {first.clone(): {"x": 1, "y": 1}}}});
+    th.client.patch(&path, &seed).await.check_ok();
+    let was = stored_view(&th, &board, &view).await["fields"].clone();
+
+    let refused = malformed_canvas_bodies(&first);
     for (what, body) in &refused {
         let answered = th.client.send_raw_body(Method::PATCH, &path, body).await;
         assert_eq!(
@@ -327,46 +386,7 @@ async fn a_canvas_holds_only_places_and_a_viewport_within_bounds() {
         made_bad.text()
     );
 
-    let most: Map<String, Value> = (0..5000)
-        .map(|_| (new_id(), json!({"x": -999_999.5, "y": 999_999.25})))
-        .collect();
-    let taken = [
-        (
-            "the bounds",
-            json!({"updatedFields": {"canvasPositions": {
-                first.clone(): {"x": -1_000_000, "y": 1_000_000},
-                second.clone(): {"x": 1e6, "y": -1e6},
-            }}}),
-        ),
-        (
-            "fractions",
-            json!({"updatedFields": {"canvasPositions": {first.clone(): {"x": 0.1, "y": -0.5}}}}),
-        ),
-        (
-            "a card that is not there",
-            json!({"updatedFields": {"canvasPositions": {UNKNOWN_ID: {"x": 3, "y": 4}}}}),
-        ),
-        (
-            "5000 places",
-            json!({"updatedFields": {"canvasPositions": most}}),
-        ),
-        (
-            "null clears",
-            json!({"updatedFields": {"canvasPositions": null}}),
-        ),
-        (
-            "the zoom bounds",
-            json!({"updatedFields": {"canvasViewport": {"x": -1e6, "y": 1e6, "zoom": 0.1}}}),
-        ),
-        (
-            "the other zoom bound",
-            json!({"updatedFields": {"canvasViewport": {"x": 0, "y": 0, "zoom": 4}}}),
-        ),
-        (
-            "removed",
-            json!({"deletedFields": ["canvasPositions", "canvasViewport"]}),
-        ),
-    ];
+    let taken = canvas_bodies_within_bounds(&first, &second);
     for (what, body) in &taken {
         let answered = th.client.patch(&path, body).await;
         assert_eq!(
