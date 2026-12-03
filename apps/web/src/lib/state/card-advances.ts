@@ -127,9 +127,8 @@ export function storedAsAdvance(
   patch: CardPatch,
 ): boolean {
   const rule = board?.doneWhen;
+  if (!rule || before === undefined) return false;
   return (
-    rule !== undefined &&
-    before !== undefined &&
     read.updatedAt !== before.updatedAt &&
     isDoneValue(rule, patch.updatedProperties?.[rule.propertyId]) &&
     !isDoneValue(rule, cardProperty(read, rule.propertyId)) &&
