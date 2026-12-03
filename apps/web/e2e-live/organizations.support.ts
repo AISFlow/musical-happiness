@@ -10,7 +10,15 @@ import {
   type TestInfo,
 } from '@playwright/test';
 
-import { boardLink, boardMenu, category, chooseFromMenu, sidebar } from '../e2e/shell.support.ts';
+import {
+  boardLink,
+  boardMenu,
+  category,
+  chooseFromMenu,
+  searchFromSidebar,
+  searchPlace,
+  sidebar,
+} from '../e2e/shell.support.ts';
 
 import { apiClient, person, placeOf, watchErrors, type Person, type Schemas } from './support.ts';
 
@@ -134,12 +142,14 @@ export async function fileUnderCategory(
   const searching = page.waitForResponse((response) =>
     response.url().includes(`/w/${workspace}/boards/search?`),
   );
-  await sidebar(page).getByTestId('sidebar-search').fill('Second planning');
+  await searchFromSidebar(page, 'Second planning');
   const found = await searching;
   expect(found.ok()).toBe(true);
   expect(await found.text()).toContain(title);
+  await expect(searchPlace(page, 'jumps', title)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('search-dialog')).toHaveCount(0);
   await expect(boardLink(page, title)).toBeVisible();
-  await sidebar(page).getByTestId('sidebar-search').fill('');
 }
 
 export async function archiveRoundTrip(

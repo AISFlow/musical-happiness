@@ -1,4 +1,4 @@
-/** What the sidebar works out: the search, the order of categories, and where a dropped board is filed. */
+/** What the sidebar works out: the order of categories, and where a dropped board is filed. */
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -7,9 +7,7 @@ import {
   dragOrder,
   dragZones,
   filedIndex,
-  filterSidebar,
   moveToEnd,
-  searchMoreOf,
 } from '$lib/features/shell/sidebar-logic.ts';
 import { createBoard, type Container } from '$lib/logic/wire.ts';
 import type { Category, SidebarCategory } from '$lib/state/index.ts';
@@ -52,63 +50,6 @@ const SIDEBAR: SidebarCategory[] = [
   entry('personal', [goals], { collapsed: true }),
   entry('boards', [untitled], { type: 'system' }),
 ];
-
-describe('the search of the sidebar', () => {
-  it('an empty query, or one of spaces, changes nothing', () => {
-    expect(filterSidebar(SIDEBAR, '')).toBe(SIDEBAR);
-    expect(filterSidebar(SIDEBAR, '   ')).toBe(SIDEBAR);
-  });
-
-  it('keeps the boards whose title has the text, whatever the case', () => {
-    const found = filterSidebar(SIDEBAR, 'PLAN');
-    expect(found.map((one) => one.category.id)).toEqual(['workspace']);
-    expect(found[0]?.containers).toEqual([plan]);
-  });
-
-  it('leaves out a category without a match, and finds a board of a folded one', () => {
-    const found = filterSidebar(SIDEBAR, 'goal');
-    expect(found.map((one) => one.category.id)).toEqual(['personal']);
-  });
-
-  it('matches full-width letters and ignores the spaces around the query', () => {
-    expect(filterSidebar(SIDEBAR, '  ｍｅｅｔｉｎｇ ')[0]?.containers).toEqual([notes]);
-  });
-
-  it('a board without a title is found by nothing', () => {
-    expect(filterSidebar(SIDEBAR, 'untitled')).toEqual([]);
-  });
-
-  it('does not change the sidebar it was given', () => {
-    filterSidebar(SIDEBAR, 'plan');
-    expect(SIDEBAR[0]?.containers).toEqual([plan, notes]);
-  });
-});
-
-describe('what the search finds beyond the list', () => {
-  const here = { ...board('harbor', 'Harbor board'), workspaceId: 'workspace' };
-  const wiki = { ...board('harbor-wiki', 'Harbor wiki'), kind: 'wiki' as const };
-  const workspace = (containers: Container[], hidden: Container[] = []) => ({
-    info: { id: 'workspace' },
-    containers,
-    hiddenContainers: hidden,
-  });
-
-  it('has an open board waiting to be joined at once, before the backend answers, and once', () => {
-    const waiting = [here, wiki];
-    const before = searchMoreOf([], SIDEBAR, 'harbor', workspace([...waiting]), waiting);
-    expect(before.map((one) => one.id)).toEqual(['harbor', 'harbor-wiki']);
-    const after = searchMoreOf([here], SIDEBAR, 'harbor', workspace([...waiting]), waiting);
-    expect(after.map((one) => one.id)).toEqual(['harbor', 'harbor-wiki']);
-  });
-
-  it('has a hidden board, and nothing the list already shows', () => {
-    const listed = searchMoreOf([], SIDEBAR, 'plan', workspace([plan, notes], [plan]), [plan]);
-    expect(listed).toEqual([]);
-    const hiddenOnly = { ...board('quiet', 'Quiet plan'), workspaceId: 'workspace' };
-    const hidden = searchMoreOf([], SIDEBAR, 'plan', workspace([hiddenOnly], [hiddenOnly]), []);
-    expect(hidden.map((one) => one.id)).toEqual(['quiet']);
-  });
-});
 
 describe('moving a category a step', () => {
   const ids = ['a', 'b', 'c'];

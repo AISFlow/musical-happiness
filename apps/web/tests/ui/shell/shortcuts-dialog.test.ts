@@ -237,13 +237,13 @@ describe('AppShell shortcuts keyboard triggers and modal collision guard', () =>
         sharedHref: () => '/shared/test',
         onOpenContainer: () => undefined,
         children: createRawSnippet(() => ({
-          render: () => '<div data-testid="pane-stub">Pane</div>',
+          render: () => '<div data-testid="pane-stub"><input data-testid="pane-field" /></div>',
         })),
       },
     });
 
-    // `?` inside sidebar search input must NOT open shortcuts dialog.
-    const searchInput = screen.getByTestId('sidebar-search');
+    // `?` inside a field of the page must NOT open shortcuts dialog.
+    const searchInput = screen.getByTestId('pane-field');
     await fireEvent.keyDown(searchInput, { key: '?', shiftKey: true });
     await settle();
     expect(screen.queryByTestId('shortcuts-dialog')).toBeNull();

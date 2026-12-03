@@ -1,8 +1,8 @@
 /**
  * A trip in the shell as a board, wiki or course is: its mark in the sidebar,
  * its words when it has no title, its kind in the trash, its place among the
- * recently opened, and the search of the sidebar finding the open ones the
- * reader has not joined.
+ * recently opened, and among the hidden ones. (The search of the workspace
+ * finding the open ones the reader has not joined: `search-places.test.ts`.)
  * And the sidebar as a phone's drawer: the knowledge graph beside Today, the
  * tools of the workspace at the foot of the list that scrolls, so that the
  * list keeps its room; beside the board, all at the foot as before.
@@ -20,7 +20,7 @@ import type { ContainerPlace } from '$lib/logic/urls.ts';
 import type { Workspace } from '$lib/state/index.ts';
 import { createTrip, TripStore } from '$lib/state/trip.svelte.ts';
 
-import { loadTemplates, settle, setup } from '../../state/support.ts';
+import { loadTemplates, setup } from '../../state/support.ts';
 
 afterEach(() => {
   cleanup();
@@ -171,29 +171,7 @@ describe('deleting a trip', () => {
   });
 });
 
-describe('the search of the sidebar', () => {
-  it('finds the open wikis, courses and trips the reader has not joined, each once', async () => {
-    const { workspace, other, world } = setup(await loadTemplates());
-    const shared = world.workspace.id;
-    await other.wiki.createWiki(shared, { title: 'Harbor wiki', visibility: 'open' });
-    await other.course.createCourse(shared, { title: 'Harbor course', visibility: 'open' });
-    await createTrip(other, shared, { title: 'Harbor trip', visibility: 'open' });
-    await workspace.load();
-    show(workspace, true);
-    await fireEvent.input(screen.getByTestId('sidebar-search'), { target: { value: 'harbor' } });
-    await settle();
-    const more = screen.getByTestId('search-more');
-    expect(
-      screen.getByRole('list', { name: 'More boards, wikis, courses, and trips' }),
-    ).toBeInTheDocument();
-    const names = [...more.querySelectorAll('a')].map((link) => link.getAttribute('aria-label'));
-    expect(names.sort()).toEqual([
-      'Harbor course, course',
-      'Harbor trip, trip',
-      'Harbor wiki, wiki',
-    ]);
-  });
-
+describe('the hidden ones of the sidebar', () => {
   it('names what it keeps hidden as every kind it may hold', async () => {
     const { workspace, backend, world } = setup(await loadTemplates());
     const hidden = await createTrip(backend, world.workspace.id, {

@@ -1,8 +1,9 @@
 /**
- * The search of the sidebar asked of the backend as well: what it finds
- * that the sidebar does not show (a hidden board; a title that has the
- * words in another order). Asked a moment after the typing stops; of two
- * answers, only the one to the latest query counts.
+ * The boards of every open workspace whose title has the words, asked of the
+ * backend while the search is open: what the titles of this workspace do not
+ * offer (a board of another workspace; a title that has the words in another
+ * order). Asked a moment after the typing stops; of two answers, only the one
+ * to the latest query counts.
  */
 import type { Container } from '$lib/logic/wire.ts';
 
@@ -33,17 +34,23 @@ export class BoardSearch {
     }
     this.pending = true;
     this.#timer = setTimeout(() => {
-      void this.#search(query).then((found) => {
+      const answer = (found: Container[]): void => {
         if (asked !== this.#asked) return;
         this.found = found;
         this.pending = false;
+      };
+      // A refusal finds nothing more: the titles of the workspace are still offered.
+      void this.#search(query).then(answer, () => {
+        answer([]);
       });
     }, PAUSE);
   }
 
+  /** Nothing more is asked, and nothing found is kept. */
   stop(): void {
     clearTimeout(this.#timer);
     this.#asked += 1;
+    this.found = [];
     this.pending = false;
   }
 }

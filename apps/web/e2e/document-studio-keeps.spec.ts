@@ -332,6 +332,16 @@ test.describe('document studio: where Hangul documents are switched off', () => 
     expect(listed.some((name) => name.includes('.hwpx'))).toBe(false);
     expect(listed.some((name) => name.includes('beside.docx'))).toBe(true);
     await page.keyboard.press('Escape');
+    // Closed, and its entry of the history gone: else WebKit's late step back
+    // lands after the address below and goes back to beside.docx.
+    await expect(page.getByTestId('studio-open-file')).toHaveCount(0);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (history.state as { fvociOverlay?: unknown } | null)?.fvociOverlay ?? null,
+        ),
+      )
+      .toBeNull();
 
     await goInside(page, studioPath(workspaceId, boardId, hwpx));
     await expect(studio(page)).toHaveAttribute('data-status', 'failed');
