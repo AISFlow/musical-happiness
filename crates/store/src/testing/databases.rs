@@ -1,9 +1,12 @@
 //! The databases of the tests: one a test, copied from a template of this build's
 //! schema, or empty for the tests of a migration ([`TestDatabase`]).
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use fvoci_model::new_id;
 use sqlx::Connection as _;
 use sqlx::postgres::PgConnection;
+use sqlx::types::Uuid;
 
 use super::{CONN_STRING_ENV, SUPERUSER_CONN_STRING_ENV};
 use crate::Store;
@@ -270,6 +273,7 @@ async fn make_template() -> String {
         )
         .await;
     }
+    remove_left_behind(&mut server).await;
     run(
         &mut server,
         "SELECT pg_advisory_unlock(hashtext('fvoci test template'))".to_owned(),
@@ -277,6 +281,51 @@ async fn make_template() -> String {
     .await;
     drop(server.close().await);
     name
+}
+
+/// How old a test database is before a later run takes it for one left behind: by a
+/// test that panicked, or ended without removing it.
+const LEFT_BEHIND_AFTER: Duration = Duration::from_hours(1);
+
+/// Removes the test databases left behind: older than [`LEFT_BEHIND_AFTER`] by the time
+/// of the identifier their name ends with ([`database_name`]), and with no session
+/// connected. One still in use, which `DROP DATABASE` refuses, is left alone.
+async fn remove_left_behind(server: &mut PgConnection) {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT datname::text FROM pg_database \
+         WHERE datname LIKE 'fvoci\\_test\\_%' AND NOT datistemplate",
+    )
+    .fetch_all(&mut *server)
+    .await
+    .unwrap_or_else(|error| panic!("listing the test databases: {error}"));
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    for name in names {
+        let Some(id) = name
+            .strip_prefix("fvoci_test_")
+            .and_then(|id| Uuid::parse_str(&id.replace('_', "-")).ok())
+        else {
+            continue;
+        };
+        // Only a name this file makes, written again from its identifier: nothing but
+        // hex digits and underscores reaches the statement.
+        if name != format!("fvoci_test_{}", id.hyphenated()).replace('-', "_") {
+            continue;
+        }
+        let made = id.get_timestamp().map(|at| {
+            let (seconds, nanos) = at.to_unix();
+            Duration::new(seconds, nanos)
+        });
+        if made.is_some_and(|made| now.saturating_sub(made) > LEFT_BEHIND_AFTER) {
+            // Refused while a session is connected: that one is in use after all.
+            drop(
+                sqlx::raw_sql(sqlx::AssertSqlSafe(format!("DROP DATABASE {name}")))
+                    .execute(&mut *server)
+                    .await,
+            );
+        }
+    }
 }
 
 /// The statements by which the tables and sequences that `owner` makes in the schema
