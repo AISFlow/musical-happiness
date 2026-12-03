@@ -135,6 +135,7 @@ describe('what drafts come to', () => {
   const draft = (base: number) => ({
     base,
     savedAt: base,
+    writer: '',
     body: { kind: 'text', text: `${base}` } as const,
   });
 
