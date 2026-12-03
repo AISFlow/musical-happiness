@@ -775,33 +775,41 @@ async fn undoing_a_completion_keeps_what_was_typed_since() {
 }
 
 /// The undo of the completion of a card's last occurrence, which took its rule away,
-/// gives the rule back, the first date of its chain with it; a rule given back comes
-/// alone, not with a next card to take back.
+/// gives the rule back, the first date of its chain with it (the card was advanced
+/// before, so it is not its due date); a rule given back comes alone, not with a next
+/// card to take back; completing the card again ends the series again.
 #[tokio::test]
 async fn undoing_the_completion_of_the_last_occurrence_gives_the_rule_back() {
     let th = Setup::native().start().await.init_basic().await;
     let board_id = assigned_recurring_board(&th.client).await;
-    let rule = json!({
-        "every": 1, "unit": "month", "anchor": "due", "from": "2099-01-31",
-        "until": "2099-02-15", "mode": "advance_due",
-    });
     let card: Card = th
         .client
         .post(
             &cards_path(&board_id),
             &json!({
-                "title": "closing", "recurrence": rule,
+                "title": "closing",
+                "recurrence": {
+                    "every": 1, "unit": "month", "anchor": "due",
+                    "until": "2099-03-15", "mode": "advance_due",
+                },
                 "properties": {STATUS: "todo", DUE: {"from": "2099-01-31"}}
             }),
         )
         .await
         .created_json();
+    let complete = |read_at: i64| json!({"updatedProperties": {STATUS: "done"}, "readAt": read_at});
+    let advanced: Value = th
+        .client
+        .patch(&card_path(&card.id), &complete(card.updated_at))
+        .await
+        .ok_json();
+    assert_eq!(advanced["properties"][DUE], json!({"from": "2099-02-28"}));
+    let rule = advanced["recurrence"].clone();
+    assert_eq!(rule["from"], json!("2099-01-31"), "{advanced}");
+    let updated_at = advanced["updatedAt"].as_i64().expect("a time");
     let done: Value = th
         .client
-        .patch(
-            &card_path(&card.id),
-            &json!({"updatedProperties": {STATUS: "done"}, "readAt": card.updated_at}),
-        )
+        .patch(&card_path(&card.id), &complete(updated_at))
         .await
         .ok_json();
     assert_eq!(done["recurrence"], Value::Null, "the series ends: {done}");
@@ -825,6 +833,18 @@ async fn undoing_the_completion_of_the_last_occurrence_gives_the_rule_back() {
     assert_eq!(reverted["cards"][0]["recurrence"], rule, "{reverted}");
     let undone: Card = th.client.get(&card_path(&card.id)).await.ok_json();
     assert_eq!(undone.properties[STATUS], json!("todo"));
-    assert_eq!(undone.properties[DUE], json!({"from": "2099-01-31"}));
+    assert_eq!(undone.properties[DUE], json!({"from": "2099-02-28"}));
+
+    let redone: Value = th
+        .client
+        .patch(&card_path(&card.id), &complete(undone.updated_at))
+        .await
+        .ok_json();
+    assert_eq!(redone["properties"][STATUS], json!("done"), "{redone}");
+    assert_eq!(
+        redone["recurrence"],
+        Value::Null,
+        "the series ends again: {redone}"
+    );
     th.teardown().await;
 }
