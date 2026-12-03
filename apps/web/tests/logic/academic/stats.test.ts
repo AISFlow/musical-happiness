@@ -118,7 +118,7 @@ describe('correlations', () => {
       [1e-170, 1e-170],
       [1e200, 1e-200],
       [1e-300, 1e300],
-    ]) {
+    ] as const) {
       const found = correlate(
         [1, 2, 3].map((v) => v * sx),
         [1, 3, 2].map((v) => v * sy),
