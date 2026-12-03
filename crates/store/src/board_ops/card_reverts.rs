@@ -52,7 +52,7 @@ impl Store {
     ///
     /// A card set back to done is no completion where it advances its own due date
     /// (`advance_due`): it is done again as it was, its due date, body and rule as they
-    /// are ([`write_back`]).
+    /// are (`write_back`).
     ///
     /// # Errors
     ///
