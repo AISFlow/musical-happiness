@@ -7,7 +7,10 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { readDecisionLetter } from '../../../src/lib/features/academic-rnr/parse/decision-letter.ts';
+import {
+  MAX_LETTER_CHARS,
+  readDecisionLetter,
+} from '../../../src/lib/features/academic-rnr/parse/decision-letter.ts';
 import {
   letterKind,
   letterText,
@@ -209,6 +212,14 @@ describe('a package made to be read slowly, or many times (R1 review)', () => {
       { name: 'Contents/section0.xml', data: Buffer.from(section) },
     ]);
     expect(await packageText(twice, 'hwpx')).toBeUndefined();
+  });
+
+  it('reads no section after the letter’s length', async () => {
+    const long = hp('x'.repeat(MAX_LETTER_CHARS + 1));
+    const read = await packageText(hwpx([long, hp('MARKER')]), 'hwpx');
+    expect(read?.length).toBe(MAX_LETTER_CHARS + 1);
+    expect(read).not.toContain('MARKER');
+    expect(await packageText(hwpx([hp('short'), hp('MARKER')]), 'hwpx')).toBe('short\n\nMARKER');
   });
 
   it('reads tags left open in time proportional to the part', async () => {

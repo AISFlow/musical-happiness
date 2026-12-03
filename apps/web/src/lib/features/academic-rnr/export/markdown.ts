@@ -27,8 +27,9 @@ export function escapeMarkdown(text: string): string {
     .replace(/^(\s*)([-=+#!])/gm, '$1\\$2');
 }
 
-/** A field of one line (a heading, a place, a name): its line ends and tabs a space each. */
-const oneLine = (text: string): string => escapeMarkdown(text.replace(/[\r\n\t]+/g, ' '));
+/** A field of one line (a heading, a place, a name): a run of spaces with a line end or a tab in it is one space. */
+const oneLine = (text: string): string =>
+  escapeMarkdown(text.replace(/\s+/g, (run) => (/[\r\n\t]/.test(run) ? ' ' : run)));
 
 /** A paragraph with its lines kept: a line's end a hard break. */
 const paragraph = (text: string): string => escapeMarkdown(text).split('\n').join('  \n');

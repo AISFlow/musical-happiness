@@ -145,7 +145,7 @@ function inlineText(nodes: readonly DocNode[] | undefined, names: InlineNames): 
       }
       if (node.type === 'reference') {
         const id = idOf(node.attrs?.id);
-        return names.reference(id) ?? `[${id}]`;
+        return names.reference(id) ?? (id === '' ? '' : `[${id}]`);
       }
       const label = node.attrs?.label ?? node.attrs?.latex ?? node.attrs?.title;
       return typeof label === 'string' ? label : '';

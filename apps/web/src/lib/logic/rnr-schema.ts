@@ -169,13 +169,26 @@ export function isRnrBoard(properties: readonly PropertyTemplate[]): boolean {
   );
 }
 
-/** A reviewer's mark in a label as a number: "2", "b" and "나" are the second. */
-function markNumber(mark: string): number {
-  const lettered = ['abcdefghi', '가나다라마바사아자']
-    .map((letters) => letters.indexOf(mark) + 1)
-    .find((at) => at > 0);
-  return lettered ?? Number(mark);
+/**
+ * A reviewer's mark, lower case: a number, a Roman numeral to ix, a letter
+ * to h, or a Korean letter to 자. "i" is the Roman one, the first: no
+ * letter is read as a ninth reviewer.
+ */
+export const REVIEWER_MARK = String.raw`\d{1,2}|ix|iv|v?i{1,3}|v|[a-h]|[가나다라마바사아자]`;
+const ROMAN = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'];
+const LETTERS = ['abcdefgh', '가나다라마바사아자'];
+
+/** The reviewer a mark (`REVIEWER_MARK`) names: "2", "ii", "b" and "나" the second. */
+export function reviewerOfMark(mark: string): RnrSource | undefined {
+  if (mark === '') return undefined;
+  const roman = ROMAN.indexOf(mark) + 1;
+  const lettered = LETTERS.map((letters) => letters.indexOf(mark) + 1).find((at) => at > 0);
+  return reviewerSource(roman || lettered || Number(mark));
 }
+
+const LABELLED_REVIEWER = new RegExp(
+  String.raw`^(?:reviewer|referee|심사\s*위원|심사자)\s*(?:#\s*)?(${REVIEWER_MARK})$`,
+);
 
 /** The source an option's label names: "Reviewer 2", "심사위원 2", "심사자 B", "제2심사위원". */
 export function sourceOfLabel(label: string): RnrSource | undefined {
@@ -185,11 +198,9 @@ export function sourceOfLabel(label: string): RnrSource | undefined {
   }
   if (/^(?:the\s+)?editor(?:-in-chief)?$|편집위원장|편집장|^편집위원회?$/.test(text))
     return 'editor';
-  const reviewer =
-    /^(?:reviewer|referee|심사\s*위원|심사자)\s*#?\s*([1-9a-i가나다라마바사아자])$/.exec(text) ??
-    /^제\s*([1-9])\s*심사\s*(?:위원|자)$/.exec(text);
+  const reviewer = LABELLED_REVIEWER.exec(text) ?? /^제\s*([1-9])\s*심사\s*(?:위원|자)$/.exec(text);
   const mark = reviewer?.[1];
-  return mark === undefined ? undefined : reviewerSource(markNumber(mark));
+  return mark === undefined ? undefined : reviewerOfMark(mark);
 }
 
 /** The severity an option's label names. */

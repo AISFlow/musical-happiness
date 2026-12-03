@@ -268,6 +268,8 @@ describe('labels a board may already use (R1 review)', () => {
     expect(sourceOfLabel('제2심사위원')).toBe('reviewer2');
     expect(sourceOfLabel('심사위원 라')).toBe('reviewer4');
     expect(sourceOfLabel('Reviewer 10')).toBeUndefined();
+    expect(sourceOfLabel('Reviewer II')).toBe('reviewer2');
+    expect(sourceOfLabel('Referee I')).toBe('reviewer1');
   });
 
   it('takes a select named 상태 for the stage where its options name one', () => {

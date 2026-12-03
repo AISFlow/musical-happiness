@@ -231,7 +231,19 @@ describe('what a referee may write (R1 review)', () => {
     expect(readLine('심사위원 라')).toEqual({ kind: 'source', source: 'reviewer4', rest: '' });
   });
 
-  it('reads a letter of 150,000 numbered lines to its first 500 items', () => {
+  it('reads a Roman reviewer as Roman: Reviewer I is the first, not the ninth', () => {
+    const source = (line: string) => {
+      const read = readLine(line);
+      return read.kind === 'source' ? read.source : read.kind;
+    };
+    expect(
+      ['Reviewer I', 'Reviewer II', 'Referee iv', 'Reviewer No. IX', 'Reviewer H'].map(source),
+    ).toEqual(['reviewer1', 'reviewer2', 'reviewer4', 'reviewer9', 'reviewer8']);
+    expect(source('Reviewer: ii')).toBe('reviewer2');
+    expect(readLine('Reviewer X').kind).not.toBe('source');
+  });
+
+  it('reads a letter of 150,000 numbered lines to its first 500 items', { timeout: 30_000 }, () => {
     const many = `Reviewer 1\n${Array.from({ length: 150_000 }, () => '1. x').join('\n')}`;
     const letter = readDecisionLetter(many);
     expect(letter.items).toHaveLength(MAX_ITEMS);

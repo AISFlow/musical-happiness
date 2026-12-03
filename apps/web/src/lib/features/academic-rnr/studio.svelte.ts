@@ -202,6 +202,8 @@ export function namesOf(board: BoardStore): InlineNames {
   return {
     user: (userId) => board.workspace.userName(userId),
     reference: (id) => {
+      // A reference a reader by a link may not follow has no id: there is nothing to ask.
+      if (id === '') return undefined;
       const linked = titles.of(id);
       if (!linked) return undefined;
       if (linked.title.trim() !== '') return linked.title;

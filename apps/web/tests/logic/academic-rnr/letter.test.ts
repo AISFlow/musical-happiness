@@ -316,7 +316,7 @@ describe('what a letter may hold that its files may not (R1 review)', () => {
     expect(escapeMarkdown('a\u0000b\ud800c\uffffd\r\ne\u000bf')).toBe('abcd\nef');
     const md = letterMarkdown(
       one(
-        { title: 'Two\nlines', location: 'p. 3,\n## line 4\t(top)' },
+        { title: 'Two\nlines', location: 'p. 3,\n    ## line 4\t(top)' },
         { journal: 'J\nof\tX', manuscriptId: 'ID\r\n1' },
       ),
     );

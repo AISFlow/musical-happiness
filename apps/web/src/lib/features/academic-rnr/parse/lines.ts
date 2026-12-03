@@ -7,7 +7,12 @@
  * the line itself is read: what it is among the others is
  * decision-letter.ts's business.
  */
-import { reviewerSource, type RnrSeverity, type RnrSource } from '$lib/logic/rnr-schema.ts';
+import {
+  REVIEWER_MARK,
+  reviewerOfMark,
+  type RnrSeverity,
+  type RnrSource,
+} from '$lib/logic/rnr-schema.ts';
 
 export type Line =
   | { kind: 'blank' }
@@ -56,14 +61,15 @@ function bare(head: string): string {
     .trim();
 }
 
-/** A reviewer's letter as a number: Reviewer B is the second, 심사위원 라 the fourth. */
-const LETTERS = ['abcdefghi', '가나다라마바사아자'];
+const reviewer = (mark: string | undefined): RnrSource | undefined =>
+  mark === undefined ? undefined : reviewerOfMark(mark);
 
-function reviewer(mark: string | undefined): RnrSource | undefined {
-  if (mark === undefined) return undefined;
-  const lettered = LETTERS.map((letters) => letters.indexOf(mark) + 1).find((at) => at > 0);
-  return reviewerSource(lettered ?? Number(mark));
-}
+/** "Reviewer 2", "Referee #B", "Reviewer No. II"; "심사위원 2", "심사자 나"; a mark alone after a colon. */
+const ENGLISH = new RegExp(
+  String.raw`^(?:reviewer|referee)\s*(?:(?:#|no\.)\s*)?(${REVIEWER_MARK})$`,
+);
+const KOREAN = new RegExp(String.raw`^(?:심사\s*위원|심사자)\s*(?:#\s*)?(${REVIEWER_MARK})$`, 'u');
+const LONE_MARK = new RegExp(String.raw`^(?:#\s*)?(${REVIEWER_MARK})$`, 'i');
 
 /** The referee a bare head names. */
 function sourceNamed(head: string, rest: string): RnrSource | undefined {
@@ -75,14 +81,14 @@ function sourceNamed(head: string, rest: string): RnrSource | undefined {
   ) {
     return 'editor';
   }
-  const english = /^(?:reviewer|referee)\s*(?:#|no\.)?\s*(\d{1,2}|[a-i])$/.exec(head);
+  const english = ENGLISH.exec(head);
   if (english) return reviewer(english[1]);
-  const korean = /^(?:심사\s*위원|심사자)\s*#?\s*(\d{1,2}|[a-i가나다라마바사아자])$/u.exec(head);
+  const korean = KOREAN.exec(head);
   if (korean) return reviewer(korean[1]);
   const nth = /^제\s*(\d)\s*심사\s*(?:위원|자)$/u.exec(head);
   if (nth) return reviewer(nth[1]);
   // ScholarOne writes "Reviewer: 1".
-  const lone = /^(?:reviewer|referee)$/.test(head) ? /^#?\s*(\d{1,2}|[a-i])$/i.exec(rest) : null;
+  const lone = /^(?:reviewer|referee)$/.test(head) ? LONE_MARK.exec(rest) : null;
   return lone ? reviewer(lone[1]?.toLowerCase()) : undefined;
 }
 
