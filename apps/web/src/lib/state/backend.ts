@@ -5,7 +5,7 @@
 import type { CardPreview } from '../editor/card-preview.ts';
 import type { FileDetails } from '../editor/files.ts';
 import type { DocNode } from '../editor/schema.ts';
-import type { NameChange } from '../logic/person-names.ts';
+import type { AccountPatch } from '../logic/person-names.ts';
 import type {
   BlockPatch,
   BoardView,
@@ -115,10 +115,10 @@ export interface Backend
   // The reader and the people around them.
   me(): Promise<User>;
   /**
-   * Changes what the patch names of the reader's name, as the server reads it
-   * (`patchMe`); the user as they are now, `displayName` made anew.
+   * Changes what the patch names of the reader's name and handle, as the server
+   * reads it (`patchMe`); the user as they are now, `displayName` made anew.
    */
-  patchMe(patch: NameChange): Promise<User>;
+  patchMe(patch: AccountPatch): Promise<User>;
   /**
    * Gives the account's password in the session the reader has: their own
    * space, closed to it until then (`passwordRequired`), opens to it for as

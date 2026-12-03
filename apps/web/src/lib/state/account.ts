@@ -1,5 +1,5 @@
 /** The reader's own account: what the workspace changes of it beside the settings. */
-import type { NameChange } from '../logic/person-names.ts';
+import type { AccountPatch } from '../logic/person-names.ts';
 
 import {
   BackendError,
@@ -13,11 +13,13 @@ import {
 import type { Workspace } from './workspace.svelte.ts';
 
 /**
- * Changes what the patch names of the reader's name. Every list of people
- * the workspace holds then has the new name. A refusal is thrown, for the
- * field to say what is wrong (`errors` at the member, `/firstName`).
+ * Changes what the patch names of the reader's name and handle, all of it or
+ * none. Every list of people the workspace holds then has the new name. A
+ * refusal is thrown, for the field to say what is wrong (`errors` at the
+ * member, `/firstName`; `/username` with `username_taken` for a handle
+ * somebody else has).
  */
-export async function changeName(workspace: Workspace, patch: NameChange): Promise<void> {
+export async function changeName(workspace: Workspace, patch: AccountPatch): Promise<void> {
   takeUser(workspace, await workspace.backend.patchMe(patch));
 }
 

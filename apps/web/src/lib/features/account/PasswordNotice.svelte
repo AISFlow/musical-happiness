@@ -8,7 +8,9 @@
   A session too old to vouch for the account is refused: the notice says to
   sign in through the provider again and offers that (`onSignInAgain`, which
   comes back to the page). "Don't show again" closes it for good
-  (`onDismiss`); set, it says how to sign in from now on and closes.
+  (`onDismiss`); set, it says how to sign in from now on and closes: at the
+  account's email address, or, for an account that has none of its own yet
+  (the provider's is its identity's), once it adds one in the settings.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -25,9 +27,12 @@
   import { setPasswordProblemOf, type SetPasswordProblem } from './password-notice.ts';
 
   interface Props {
-    /** The name the account signs in with by its password from now on. */
+    /** The account's handle, which the password may not be. */
     username: string;
-    /** The account's email address, checked against the Korean PIPA identity rule. */
+    /**
+     * The account's own email address, which the password may not be either, and
+     * where it signs in with it; empty or left out where it has none yet.
+     */
     email?: string | undefined;
     /** Sets the account's first password; a refusal rejects. */
     onSet: (password: string) => Promise<void>;
@@ -104,7 +109,13 @@
   </h2>
   {#if done || problem?.had}
     <p class="text-sm" role="status" data-testid="password-notice-done">
-      {done ? m.password_notice_done({ username }) : m.password_notice_already()}
+      {#if !done}
+        {m.password_notice_already()}
+      {:else if email}
+        {m.password_notice_done({ email })}
+      {:else}
+        {m.password_notice_done_no_email()}
+      {/if}
     </p>
     <Button bind:ref={closeButton} class="justify-self-end roomy:min-h-touch" onclick={onClose}>
       {m.ui_close()}

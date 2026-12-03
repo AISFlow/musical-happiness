@@ -51,13 +51,13 @@
         "readOnlyHint": true,
         "title": "Find people"
       },
-      "description": "Up to ten people of the workspace whose login name or name holds q, as the caller sees them (no email): the ids to give a card's people property or mention in Markdown as @[name](fvoci-user://<id>).",
+      "description": "Up to ten people of the workspace whose handle or name holds q, as the caller sees them (no email): the ids to give a card's people property or mention in Markdown as @[name](fvoci-user://<id>).",
       "inputSchema": {
         "additionalProperties": false,
         "description": "People to find in a workspace.",
         "properties": {
           "q": {
-            "description": "Text their login name or name holds, in any case; left out, the ten oldest\naccounts.",
+            "description": "Text their handle or name holds, in any case; left out, the ten oldest\naccounts.",
             "type": [
               "string",
               "null"

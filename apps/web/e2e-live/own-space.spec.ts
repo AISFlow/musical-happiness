@@ -330,12 +330,15 @@ test('an account of single sign-on only is asked once in its own space to set a 
     // Read before the password is set: the session's cookie changes twice on the way, and
     // a reading of the test's own sent between the two is refused.
     const me = (await (await page.request.get('/api/v1/users/me')).json()) as Schemas['Me'];
+    // The provider's address is its identity's, not the account's own.
+    expect(me.email).toBe('');
     await notice(page).getByRole('button', { name: 'Set password' }).click();
     // Set, My space takes only a session that has shown the password, and this one shows
-    // the one it was just given: the notice says it is set and by what name to sign in, the
-    // board is where it was, and nothing asks for the password, not for a moment either.
+    // the one it was just given: the notice says it is set, and that an account the provider
+    // made signs in by it once it has an address of its own; the board is where it was, and
+    // nothing asks for the password, not for a moment either.
     await expect(page.getByTestId('password-notice-done')).toContainText(
-      `Your password is set. Your username is ${me.username}.`,
+      'add your email address in the settings first',
     );
     await expect(page.getByTestId('board-page')).toBeVisible();
     await expect(page.getByTestId('own-space-locked')).toHaveCount(0);
@@ -391,7 +394,7 @@ test('an account of single sign-on only is asked once in its own space to set a 
     const locked = later.getByTestId('own-space-locked');
     await expect(locked).toBeVisible();
     await expect(later.getByTestId('own-space-locked-password')).toBeFocused();
-    await expect(later.getByTestId('own-space-locked-user')).toHaveText(`Username: ${me.username}`);
+    await expect(later.getByTestId('own-space-locked-user')).toHaveText(`Handle: ${me.username}`);
     const refused = await later.request.get(`/api/v1/w/${ownId}/boards`);
     expect(refused.status()).toBe(401);
     expect(((await refused.json()) as { reason?: string }).reason).toBe(

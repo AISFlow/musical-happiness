@@ -1,5 +1,5 @@
 <!--
-  The fields to sign in with on the page of an invitation: the name or address
+  The fields to sign in with on the page of an invitation: the email address
   and the password of an account that exists. What is wrong with either is said
   beside it; typing in either says so, for a sign-in made is not made again for
   other words.
@@ -41,10 +41,11 @@
   <Label for="account-login">{m.account_login()}</Label>
   <Input
     id="account-login"
-    name="login"
+    type="email"
+    name="email"
     bind:value={login}
     oninput={onType}
-    autocomplete="username"
+    autocomplete="email"
     autocapitalize="none"
     autocorrect="off"
     spellcheck={false}

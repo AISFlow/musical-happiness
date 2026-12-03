@@ -130,7 +130,7 @@ async fn signed_in(base: &str) -> (Session, String, String) {
     let login = http
         .post(api("/login"))
         .header("X-Requested-With", "XMLHttpRequest")
-        .json(&json!({ "username": "admin", "password": "Pa$$word1" }))
+        .json(&json!({ "email": "admin@example.com", "password": "Pa$$word1" }))
         .send()
         .await
         .expect("signed in");

@@ -640,7 +640,7 @@ impl TestServer {
                 .await
                 .check_created();
         }
-        let client = self.login(username, password).await;
+        let client = self.login(email, password).await;
         self.let_into_the_second_workspace(&client.me().await.id)
             .await;
         client
@@ -724,11 +724,27 @@ impl TestServer {
         user
     }
 
-    /// `Login`: returns a client signed in as an existing user.
-    pub(crate) async fn login(&self, username: &str, password: &str) -> Client {
+    /// `Login`: returns a client signed in as an existing user, named by its email
+    /// address or by its handle, whose address is looked up: a login is by the address.
+    pub(crate) async fn login(&self, who: &str, password: &str) -> Client {
+        let email = self.email_of(who).await;
         let mut client = self.anonymous();
-        client.login(username, password).await.check_no_content();
+        client.login(&email, password).await.check_no_content();
         client
+    }
+
+    /// The email address of the account `who` names: an address as it is, a handle by
+    /// the account that has it.
+    pub(crate) async fn email_of(&self, who: &str) -> String {
+        if who.contains('@') {
+            return who.to_owned();
+        }
+        self.app
+            .store()
+            .account_by_username(who)
+            .await
+            .unwrap_or_else(|error| panic!("an account has the handle {who:?}: {error}"))
+            .email
     }
 
     /// Makes one more account, which a link for members lets in, and signs it in.
@@ -1117,11 +1133,10 @@ impl Client {
         Self::send(self.request(method, path).body(body.to_owned())).await
     }
 
-    /// `Login`: signs in and keeps the session token.
-    pub(crate) async fn login(&mut self, username: &str, password: &str) -> ApiResponse {
+    /// `Login`: signs in by the account's email address and keeps the session token.
+    pub(crate) async fn login(&mut self, email: &str, password: &str) -> ApiResponse {
         let request = LoginRequest {
-            username: username.to_owned(),
-            email: String::new(),
+            email: email.to_owned(),
             password: password.to_owned(),
         };
         let response = self.post("/login", &request).await;

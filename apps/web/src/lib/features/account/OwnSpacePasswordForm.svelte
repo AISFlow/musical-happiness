@@ -1,6 +1,6 @@
 <!--
   The password that opens the reader's own space, asked for under the account's
-  user name: what `OwnSpaceLocked` shows in place of the space, and what a dialog
+  handle: what `OwnSpaceLocked` shows in place of the space, and what a dialog
   asking for it holds (the hub of today, a session wall). A dialog names it with
   its own title (`title`), so it has one heading and keeps the window's name.
 
@@ -22,7 +22,7 @@
   import { problemOf } from './problems.ts';
 
   interface Props {
-    /** The user name of the account, whose password is asked for. */
+    /** The handle of the account, whose password is asked for. */
     username: string;
     /** Gives the password, and opens the own space; a refusal rejects. */
     onConfirm: (password: string) => Promise<void>;

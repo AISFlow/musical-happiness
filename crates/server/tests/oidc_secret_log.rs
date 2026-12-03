@@ -173,7 +173,7 @@ async fn the_client_secret_and_the_key_are_not_logged() {
     let login = http
         .post(api("/login"))
         .header("X-Requested-With", "XMLHttpRequest")
-        .json(&json!({ "username": "admin", "password": "Pa$$word1" }))
+        .json(&json!({ "email": "admin@example.com", "password": "Pa$$word1" }))
         .send()
         .await
         .expect("signed in");

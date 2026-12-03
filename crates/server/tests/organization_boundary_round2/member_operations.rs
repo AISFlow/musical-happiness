@@ -889,7 +889,10 @@ async fn sign_up(server: &TestServer, name: &str) -> Client {
 async fn log_in(server: &TestServer, name: &str) -> Client {
     let logged_in = server
         .anonymous()
-        .post("/login", &json!({"username": name, "password": PASSWORD}))
+        .post(
+            "/login",
+            &json!({"email": format!("{name}@example.test"), "password": PASSWORD}),
+        )
         .await;
     assert_eq!(logged_in.status.as_u16(), 204, "{name} signs in");
     Client::new(

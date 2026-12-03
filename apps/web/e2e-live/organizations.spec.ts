@@ -127,7 +127,6 @@ test('an account made on its own starts in its own space and starts organization
   const form = page.getByTestId('register-form');
   await expect(form.getByTestId('register-solo')).toBeChecked();
   await expect(form.getByTestId('register-organization-name')).toHaveCount(0);
-  await form.getByLabel(/^username \(for sign-in\)$/i).fill(owner.username);
   await form.getByLabel(/email/i).fill(owner.email);
   await form.getByLabel(/^password$/i).fill(owner.password);
   await form.getByLabel(/^confirm password$/i).fill(owner.password);
@@ -178,7 +177,6 @@ test('an organization started on a Korean screen begins on the welcome board in 
   const form = page.getByTestId('register-form');
   await form.getByLabel('팀과 함께 쓰기').check();
   await form.getByLabel('팀 이름', { exact: true }).fill('한국어 조직');
-  await form.getByLabel('아이디 (로그인용)', { exact: true }).fill(owner.username);
   await form.getByLabel('이메일 주소', { exact: true }).fill(owner.email);
   await form.getByLabel('비밀번호', { exact: true }).fill(owner.password);
   await form.getByLabel('비밀번호 확인').fill(owner.password);

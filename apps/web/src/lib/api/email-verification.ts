@@ -11,11 +11,7 @@ export class ServerEmailVerification implements EmailVerification {
   }
 
   async resend(waiting: WaitingAccount, language: string): Promise<void> {
-    const json: Schemas['RequestEmailVerification'] = {
-      username: waiting.username ?? '',
-      email: waiting.email ?? '',
-      language,
-    };
+    const json: Schemas['RequestEmailVerification'] = { email: waiting.email, language };
     await this.#http.request('/api/v1/email-verification/request', {}, { method: 'POST', json });
   }
 

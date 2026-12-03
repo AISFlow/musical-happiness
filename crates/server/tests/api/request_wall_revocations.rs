@@ -266,7 +266,7 @@ pub(crate) async fn login_client(
         .anonymous()
         .post(
             "/login",
-            &json!({"username": username, "password": password}),
+            &json!({"email": ts.email_of(username).await, "password": password}),
         )
         .await;
     response.check_no_content();

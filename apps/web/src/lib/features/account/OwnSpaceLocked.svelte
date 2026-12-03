@@ -1,7 +1,7 @@
 <!--
   What the reader's own space shows to a session made through a provider once
   the account has a password: that it opens to the password, and the password
-  asked for here, under the account's user name (`OwnSpacePasswordForm`). Given
+  asked for here, under the account's handle (`OwnSpacePasswordForm`). Given
   (`onConfirm`), the own space opens where it is: the reader stays signed in as
   they were, and what their single sign-on opens stays open.
 
@@ -16,7 +16,7 @@
   import OwnSpacePasswordForm from './OwnSpacePasswordForm.svelte';
 
   interface Props {
-    /** The user name of the account, whose password is asked for. */
+    /** The handle of the account, whose password is asked for. */
     username: string;
     /** Gives the password, and opens the own space; a refusal rejects. */
     onConfirm: (password: string) => Promise<void>;

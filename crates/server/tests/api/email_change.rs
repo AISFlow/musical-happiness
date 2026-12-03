@@ -418,7 +418,7 @@ async fn a_change_that_waits_ends_with_the_password_and_the_account() {
         .anonymous()
         .post(
             "/login",
-            &json!({"username": USER2_USERNAME, "password": PASSWORD}),
+            &json!({"email": "user2@sample.com", "password": PASSWORD}),
         )
         .await;
     let leaving = th.client_with_token(&leaving.session_cookie().expect("a cookie"));

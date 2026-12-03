@@ -31,7 +31,7 @@ function mount(options: {
   preview?: () => Promise<InvitationPreview>;
   accept?: (token: string, account?: NewAccount) => Promise<AcceptedInvitation>;
   signedInAs?: string;
-  onSignIn?: (login: string, password: string) => Promise<void>;
+  onSignIn?: (email: string, password: string) => Promise<void>;
   onSso?: (orgId: string) => Promise<void>;
   optionsOf?: (orgId: string | undefined) => Promise<LoginOptions>;
   forgotHref?: string;
@@ -139,21 +139,20 @@ describe('the page of an invitation', () => {
       },
     });
     await screen.findByTestId('invite-register-form');
-    await fill(/^username \(for sign-in\)$/i, ' grace ');
-    await fill(/^display name \(optional\)$/i, 'Grace Hopper');
+    await fill(/^name \(optional\)$/i, 'Grace Hopper');
     await fill(/email/i, ' grace@example.test ');
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
     await waitFor(() => {
       expect(onJoined).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'w1', containerId: 'b1' });
     });
+    // No handle: the server makes one of the address.
     expect(accept).toHaveBeenCalledExactlyOnceWith('the-token', {
-      username: 'grace',
       displayName: 'Grace Hopper',
       email: 'grace@example.test',
       password: 'a long password',
     });
-    expect(onSignIn).toHaveBeenCalledExactlyOnceWith('grace', 'a long password');
+    expect(onSignIn).toHaveBeenCalledExactlyOnceWith('grace@example.test', 'a long password');
     expect(order).toEqual(['accept', 'signIn']);
   });
 
@@ -163,18 +162,17 @@ describe('the page of an invitation', () => {
         Promise.reject(
           new BackendError(409, {
             detail: 'taken',
-            reason: 'username_taken',
-            errors: [{ pointer: '/account/username', detail: 'taken', reason: 'username_taken' }],
+            reason: 'email_taken',
+            errors: [{ pointer: '/account/email', detail: 'taken', reason: 'email_taken' }],
           }),
         ),
     });
     await screen.findByTestId('invite-register-form');
-    await fill(/^username \(for sign-in\)$/i, 'grace');
     await fill(/email/i, 'grace@example.test');
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account and join' }));
-    expect(await screen.findByTestId('problem-username')).toHaveTextContent(
-      'That username is taken.',
+    expect(await screen.findByTestId('problem-email')).toHaveTextContent(
+      'An account with that email address exists already.',
     );
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(onJoined).not.toHaveBeenCalled();
@@ -184,13 +182,13 @@ describe('the page of an invitation', () => {
     const { accept, onSignIn, onJoined } = mount({});
     await screen.findByTestId('invite-register-form');
     await fireEvent.click(screen.getByRole('button', { name: 'Have an account? Sign in' }));
-    await fill(/username or email/i, 'grace');
+    await fill(/^email address$/i, ' grace@example.test ');
     await fill(/^password$/i, 'a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Sign in and join' }));
     await waitFor(() => {
       expect(onJoined).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'w1' });
     });
-    expect(onSignIn).toHaveBeenCalledExactlyOnceWith('grace', 'a long password');
+    expect(onSignIn).toHaveBeenCalledExactlyOnceWith('grace@example.test', 'a long password');
     expect(accept).toHaveBeenCalledExactlyOnceWith('the-token');
   });
 
@@ -241,11 +239,11 @@ describe('the page of an invitation', () => {
   it('tells a good password apart from the single sign-on an organization asks for', async () => {
     const { onSignIn, onSso } = mount({ accept: () => Promise.reject(SSO_REQUIRED) });
     await fireEvent.click(await screen.findByRole('button', { name: 'Have an account? Sign in' }));
-    await fill(/Username or email address/, 'grace');
+    await fill(/^Email address$/, 'grace@example.test');
     await fill(/^Password/, 'the password');
     await fireEvent.click(screen.getByRole('button', { name: 'Sign in and join' }));
     expect(await screen.findByTestId('invite-sso')).toBeInTheDocument();
-    expect(onSignIn).toHaveBeenCalledExactlyOnceWith('grace', 'the password');
+    expect(onSignIn).toHaveBeenCalledExactlyOnceWith('grace@example.test', 'the password');
     expect(screen.queryByText(/name or password/i)).not.toBeInTheDocument();
     await fireEvent.click(screen.getByRole('button', { name: 'Continue with single sign-on' }));
     expect(onSso).toHaveBeenCalledExactlyOnceWith('org-a');
@@ -380,7 +378,7 @@ describe('the page of an invitation', () => {
     const view = render(InvitePage, { props: { ...props, token: 'tok-a' } });
     await screen.findByTestId('invite-register-form');
     await fireEvent.click(screen.getByRole('button', { name: 'Have an account? Sign in' }));
-    await fill(/username or email/i, 'grace');
+    await fill(/^email address$/i, 'grace@example.test');
     await fill(/^password$/i, 'a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Sign in and join' }));
     await waitFor(() => {
@@ -419,15 +417,13 @@ describe('the sign-in page and who may make an account', () => {
     );
     expect(await screen.findByTestId('register-solo')).toBeChecked();
     expect(screen.queryByLabelText(m.account_organization_name())).toBeNull();
-    await fill(/^username \(for sign-in\)$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
     await waitFor(() => {
-      expect(onSignIn).toHaveBeenCalledExactlyOnceWith('ada', 'a long password');
+      expect(onSignIn).toHaveBeenCalledExactlyOnceWith('ada@example.test', 'a long password');
     });
     expect(onRegister).toHaveBeenCalledExactlyOnceWith({
-      username: 'ada',
       displayName: '',
       email: 'ada@example.test',
       password: 'a long password',
@@ -441,14 +437,12 @@ describe('the sign-in page and who may make an account', () => {
     );
     await fireEvent.click(await screen.findByTestId('register-together'));
     await fill(m.account_organization_name(), ' Acme ');
-    await fill(/^username \(for sign-in\)$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
     await waitFor(() => {
       expect(onRegister).toHaveBeenCalledExactlyOnceWith({
         organizationName: 'Acme',
-        username: 'ada',
         displayName: '',
         email: 'ada@example.test',
         password: 'a long password',
@@ -463,7 +457,6 @@ describe('the sign-in page and who may make an account', () => {
     );
     await fireEvent.click(await screen.findByTestId('register-together'));
     await fill(m.account_organization_name(), '   ');
-    await fill(/^username \(for sign-in\)$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
     await fill(/^password$/i, 'a long password');
     await fireEvent.submit(screen.getByTestId('register-form'));
@@ -493,13 +486,12 @@ describe('the sign-in page and who may make an account', () => {
     );
     expect(screen.queryByTestId('register-use')).toBeNull();
     await fill(m.account_organization_name(), 'Acme');
-    await fill(/^username \(for sign-in\)$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
     await fillNewPassword('a long password');
     await fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
     await waitFor(() => {
       expect(onRegister).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ organizationName: 'Acme', username: 'ada' }),
+        expect.objectContaining({ organizationName: 'Acme', email: 'ada@example.test' }),
       );
     });
   });
@@ -517,13 +509,12 @@ describe('the sign-in page and who may make an account', () => {
       await screen.findByRole('button', { name: 'New here? Create an account' }),
     );
     await screen.findByTestId('register-first');
-    await fill(/^username \(for sign-in\)$/i, 'ada');
     await fill(/email/i, 'ada@example.test');
     await fillNewPassword('a long password');
     await fireEvent.submit(screen.getByTestId('register-form'));
     await waitFor(() => {
       expect(onRegister).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ organizationName: '', username: 'ada' }),
+        expect.objectContaining({ organizationName: '', email: 'ada@example.test' }),
       );
     });
   });
@@ -547,7 +538,6 @@ describe('the sign-in page and who may make an account', () => {
 
       // Switch to register mode.
       await fireEvent.click(await screen.findByRole('button', { name: '처음인가요? 계정 만들기' }));
-      await fill('아이디 (로그인용)', 'ada_1234');
       await fill('이메일 주소', 'ada_1234@example.test');
       const pw = screen.getByLabelText('비밀번호');
       const confirm = screen.getByLabelText('비밀번호 확인');

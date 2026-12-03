@@ -34,6 +34,7 @@
   import { TreeOpen } from '$lib/features/wiki/tree-open.svelte.ts';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { afterOwnSteps } from '$lib/layout/back.svelte.ts';
   import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { courseTreeRules, type PagePlace } from '$lib/logic/page-moves.ts';
@@ -150,13 +151,20 @@
               onTrash: () => {
                 page.openTrash(store);
               },
+              // Opened once the tab's entry is in: on a phone the bar's menu steps
+              // back as it closes, and the tab waits for that, so a dialog opened at
+              // once would take its entry under the tab's, and "back" would leave it.
               onNewMeeting: () => {
                 router.openCourseTab('meetings');
-                page.makingMeeting = true;
+                afterOwnSteps(() => {
+                  page.makingMeeting = true;
+                });
               },
               onNewExam: () => {
                 router.openCourseTab('exams');
-                page.makingExam = true;
+                afterOwnSteps(() => {
+                  page.makingExam = true;
+                });
               },
               onEdit: () => {
                 page.settingsOpen = true;

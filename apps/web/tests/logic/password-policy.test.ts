@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   MAXIMUM_PASSWORD_BYTES,
   checkNewPassword,
+  deriveHandleBase,
   evaluatePassword,
 } from '$lib/logic/password-policy.ts';
 
@@ -114,5 +115,40 @@ describe('evaluatePassword and checkNewPassword (Korean PIPA rules)', () => {
         email: 'a1@example.com',
       }),
     ).toBe(undefined);
+  });
+});
+
+describe('deriveHandleBase, as the server makes the handle of an address', () => {
+  it('takes the part before the @ in lower case, without a +tag', () => {
+    expect(deriveHandleBase('young@companyA.com')).toBe('young');
+    expect(deriveHandleBase('  Young.Kim@b.test ')).toBe('young.kim');
+    expect(deriveHandleBase('ada_l-1@y.z')).toBe('ada_l-1');
+    expect(deriveHandleBase('young+a+b@a.com')).toBe('young');
+    expect(deriveHandleBase('alex.1234+work@example.com')).toBe('alex.1234');
+  });
+
+  it('makes a run of other characters one dash, none at either end, and falls back to user', () => {
+    expect(deriveHandleBase('a%$#b@x.test')).toBe('a-b');
+    expect(deriveHandleBase('a-%b@x.test')).toBe('a-b');
+    expect(deriveHandleBase('kim한글@x.test')).toBe('kim');
+    expect(deriveHandleBase('a한b@x.test')).toBe('a-b');
+    expect(deriveHandleBase('._-young-._@x.test')).toBe('young');
+    for (const email of ['', '@x.test', '+tag@a.com', '한글@x.test', '._-@x.test']) {
+      expect(deriveHandleBase(email), email).toBe('user');
+    }
+  });
+
+  it('leaves room for the longest suffix, and no separator where it is cut', () => {
+    expect(deriveHandleBase(`${'a'.repeat(200)}@x.test`)).toBe('a'.repeat(59));
+    expect(deriveHandleBase(`${'a'.repeat(58)}.b@x.test`)).toBe('a'.repeat(58));
+  });
+
+  it('refuses a password that is the handle made of the address, in any case', () => {
+    const email = 'alex.1234+work@example.com';
+    const identity = { email, username: deriveHandleBase(email) };
+    // Long enough, of three classes, and not the address's own local part.
+    expect(evaluatePassword('alex.1234', { email }).ok).toBe(true);
+    expect(evaluatePassword('alex.1234', identity).notMatchesIdentity).toBe(false);
+    expect(checkNewPassword(' ALEX.1234 ', identity)).toBe('invalid_format');
   });
 });

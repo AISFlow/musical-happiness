@@ -230,10 +230,16 @@ pub(crate) struct AdminChange {
     is_admin: bool,
 }
 
-/// What a user changes of their name. A member that is left out stays as it is.
+/// What a user changes of their handle and name. A member that is left out stays as it
+/// is.
 #[derive(Debug, ToSchema)]
 #[schema(rename_all = "camelCase")]
 pub(crate) struct AccountChange {
+    /// The handle others @mention the user by: not blank, at most 64 characters, without
+    /// `@`, control characters and characters that show nothing, break a line or turn the
+    /// text around; white space around it is dropped. Not `null`.
+    #[schema(min_length = 1, max_length = 64, nullable = false)]
+    username: Option<String>,
     /// The given name, in the letters the person writes it in: at most 64 UTF-16 code
     /// units without control characters. Empty or `null` for none.
     first_name: Option<String>,

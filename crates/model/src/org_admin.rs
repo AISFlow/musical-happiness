@@ -66,7 +66,7 @@ pub const MAX_NAME_CHARS: usize = 100;
 pub struct OrgMember {
     /// The user's identifier.
     pub user_id: String,
-    /// The user's login name.
+    /// The user's handle.
     pub username: String,
     /// The name the user shows; empty for none.
     pub display_name: String,
@@ -344,7 +344,7 @@ impl FromStr for AuditAction {
 pub struct AuditPerson {
     /// The user's identifier.
     pub id: String,
-    /// The user's login name; empty if the account is gone.
+    /// The user's handle; empty if the account is gone.
     pub username: String,
     /// The name the user shows; empty for none.
     pub display_name: String,
