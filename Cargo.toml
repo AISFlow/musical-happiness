@@ -31,8 +31,11 @@ base64 = "0.23"
 # already). License: BSD-3-Clause AND MIT.
 brotli = "9"
 bytes = "1"
-# Streaming RFC 4180 CSV reader, for Notion database imports. License: Unlicense OR MIT.
+# Streaming RFC 4180 CSV reader, for Notion database and spreadsheet imports. License: Unlicense OR MIT.
 csv = "1"
+# Character encodings besides UTF-8 (CP949/EUC-KR, UTF-16), for spreadsheet imports.
+# License: (Apache-2.0 OR MIT) AND BSD-3-Clause.
+encoding_rs = "0.8"
 # The pure-Rust DEFLATE backend (miniz_oxide) that `zip` uses. License: MIT OR Apache-2.0.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = "0.3"

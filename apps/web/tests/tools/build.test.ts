@@ -309,6 +309,8 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'i18n-org',
       'i18n-file-versions',
       'i18n-docs',
+      'i18n-public-link',
+      'i18n-trip',
       'i18n-board',
     ]);
     for (const group of groups) {
@@ -561,6 +563,22 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
           : node,
       );
       expect(verifyChunkIsolation(leaked)[0]).toContain('ImportDocumentDialog.svelte');
+    }
+
+    // (g2) The spreadsheet import, dialog and mapping, stays out of App, WorkspaceShellHost
+    // and BoardPage: a board's "…" loads it on first open.
+    for (const mod of [
+      '/repo/apps/web/src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
+      '/repo/apps/web/src/lib/features/board-import/spreadsheet-mapping.ts',
+    ]) {
+      for (const prefix of ['static/App-', 'static/WorkspaceShellHost-', 'static/BoardPage-']) {
+        const leaked = cleanGraph.map((node) =>
+          node.fileName.startsWith(prefix)
+            ? { ...node, moduleIds: [...node.moduleIds, mod] }
+            : node,
+        );
+        expect(verifyChunkIsolation(leaked)[0]).toContain(path.posix.basename(mod));
+      }
     }
 
     // (h) FileVersionDiffDialog must remain lazy-split out of App, WorkspaceShellHost,

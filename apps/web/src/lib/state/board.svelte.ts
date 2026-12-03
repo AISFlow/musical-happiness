@@ -182,6 +182,10 @@ export class BoardStore {
   resume(): Promise<void> {
     return this.#runtime.resume();
   }
+  /** Reads the board, its views and its cards again, keeping what is being written. */
+  refresh(): Promise<void> {
+    return this.#runtime.refresh();
+  }
   close(): void {
     this.#runtime.close();
   }

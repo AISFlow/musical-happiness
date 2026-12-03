@@ -700,7 +700,7 @@ async fn read_import_form(
     })
 }
 
-async fn read_file_field_bounded(
+pub(super) async fn read_file_field_bounded(
     mut field: Field<'_>,
     max_bytes: u64,
 ) -> Result<Vec<u8>, AppError> {
@@ -720,7 +720,7 @@ async fn read_file_field_bounded(
     Ok(out)
 }
 
-async fn read_text_field_bounded(
+pub(super) async fn read_text_field_bounded(
     mut field: Field<'_>,
     max_bytes: usize,
     name: &str,

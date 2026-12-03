@@ -44,6 +44,8 @@ export async function changeBoardCard(
   const [forward, backward] = cardPatches(target, current);
   if (isEmptyCardPatch(forward)) return;
   const completing = completesAdvancing(store.board, current, target);
+  // Its undo sets the card back to done as it was, which a patch would complete anew.
+  const reopening = completesAdvancing(store.board, target, current);
   let said = false;
   /** The next card the last redo made (completing a card that repeats): its undo takes it back. */
   let made: MadeNext | undefined;
@@ -70,7 +72,7 @@ export async function changeBoardCard(
       said = true;
     },
     async () => {
-      if (!made && !advanced && !ended) {
+      if (!made && !advanced && !ended && !reopening) {
         await cardWrites.write(cardId, backward, forward, true);
         return;
       }

@@ -250,6 +250,13 @@
         return createCourse(workspace, { ...draft, minimumRole: 'commenter' });
       case 'diary':
         return newDiary(workspace, draft.title);
+      case 'trip': {
+        // The space is the one shown now, not when the chunk has come.
+        const into = workspace.info;
+        return import('$lib/state/trip-create.ts').then(({ newTrip }) =>
+          newTrip(workspace, draft, into),
+        );
+      }
     }
   }
   async function addFromTemplate(template: Container, draft: ContainerDraft): Promise<void> {

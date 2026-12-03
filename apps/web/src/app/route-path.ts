@@ -6,9 +6,11 @@ import { readBasePath } from '$lib/chunk-reload.svelte.ts';
 import { buildUrl, type ContainerPlace } from '$lib/logic/urls.ts';
 import { assertNeverContainerKind } from '$lib/logic/wire.ts';
 
+import { tripPath, tripRoute, type TripRoute, type TripTab } from './trip-route.ts';
 import { diaryYear, workspaceRoute } from './workspace-route.ts';
 
 export { readBasePath };
+export type { TripTab };
 
 export type CourseTab = 'units' | 'meetings' | 'exams';
 
@@ -61,6 +63,7 @@ export type Route =
       readonly courseTab?: Exclude<CourseTab, 'units'>;
       readonly meetingId?: string;
     }
+  | TripRoute
   | { readonly kind: 'learningToday'; readonly workspaceId: string }
   | { readonly kind: 'reviewsToday'; readonly workspaceId: string }
   /** A file of a board, wiki, course or diary open in the document studio, over the whole window. */
@@ -100,6 +103,8 @@ export interface RouteFields {
   readonly unitId?: string | undefined;
   readonly courseTab?: Exclude<CourseTab, 'units'> | undefined;
   readonly meetingId?: string | undefined;
+  readonly tripId?: string | undefined;
+  readonly tripTab?: TripTab | undefined;
   readonly reviewsToday?: boolean | undefined;
   readonly learningToday?: boolean | undefined;
   readonly invitation?: string | undefined;
@@ -134,6 +139,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'wiki':
     case 'diary':
     case 'course':
+    case 'trip':
     case 'learningToday':
     case 'reviewsToday':
     case 'studio':
@@ -156,6 +162,8 @@ export function shownContainerId(route: Route): string | undefined {
       return route.diaryId;
     case 'course':
       return route.courseId;
+    case 'trip':
+      return route.tripId;
     default:
       return undefined;
   }
@@ -223,9 +231,7 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (segments[0] === 'me' && segments[1] === 'time' && segments.length === 2) {
     return { kind: 'meTime' };
   }
-  if (segments[0] === 'today' && segments.length === 1) {
-    return { kind: 'todayHub' };
-  }
+  if (segments[0] === 'today' && segments.length === 1) return { kind: 'todayHub' };
   return workspaceRoute(segments, search);
 }
 
@@ -295,6 +301,7 @@ export function settled(target: RouteTarget): Route {
       ...(meetingId ? { meetingId } : {}),
     };
   }
+  if (route.tripId) return tripRoute(workspaceId, route.tripId, route.tripTab);
   if (route.kind === 'reviewsToday' || route.reviewsToday) {
     return { kind: 'reviewsToday', workspaceId };
   }
@@ -329,7 +336,7 @@ export function placeRoute(container: ContainerPlace): Route {
     case 'course':
       return { kind: 'course', workspaceId, courseId: id };
     case 'trip':
-      return { kind: 'workspace', workspaceId };
+      return { kind: 'trip', workspaceId, tripId: id };
     default:
       return assertNeverContainerKind(kind);
   }
@@ -382,6 +389,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       );
     case 'learningToday':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/learning/today`, basePath);
+    case 'trip':
+      return tripPath(next, basePath);
     case 'studio': {
       const [containerId, fileId] = encodeParts([next.containerId, next.fileId]);
       const container = `/w/${encodeURIComponent(next.workspaceId)}/containers/${containerId}`;

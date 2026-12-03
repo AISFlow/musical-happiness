@@ -1,5 +1,6 @@
-/** What follows `/w/{workspace}` in an address: a board, wiki, diary, course, graph or studio (`route-path.ts`). */
+/** What follows `/w/{workspace}` in an address: a board, wiki, diary, course, trip, graph or studio (`route-path.ts`). */
 import type { Route } from './route-path.ts';
+import { tripAddress } from './trip-route.ts';
 
 /** A four-digit year (`0001`–`9999`) for a diary page's `?year=YYYY` query; undefined for anything else. */
 export function diaryYear(raw: string | null | undefined): string | undefined {
@@ -53,6 +54,7 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
       ...(meetingId ? { meetingId } : {}),
     };
   }
+  if (section === 'trips') return tripAddress(workspaceId, boardId, viewId, search);
   if (section === 'learning' && boardId === 'today' && viewId === undefined) {
     return { kind: 'learningToday', workspaceId };
   }
