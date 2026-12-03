@@ -52,17 +52,35 @@ export function titleOf(comment: string): string {
  * board has given that source's codes already (`taken`), so items read
  * into a board a second time do not take codes it has.
  */
+/**
+ * The highest code number counted in numbering after a board's codes: one
+ * above it is passed over (and not given again), so that the numbers after
+ * the highest stay exact, far below 2^53.
+ */
+const HIGHEST_COUNTED = 999_999_999_999_999;
+
 export function numbered(items: readonly RnrItem[], taken: readonly string[] = []): RnrItem[] {
   const ordered = RNR_SOURCES.flatMap((source) => items.filter((item) => item.source === source));
   const next = new Map<RnrSource, number>();
+  const had = new Map<RnrSource, Set<number>>();
   for (const source of RNR_SOURCES) {
-    const prefix = SOURCE_PREFIX[source];
+    const numbers = new Set<number>();
+    for (const code of taken) {
+      const number = codeNumber(code, SOURCE_PREFIX[source]);
+      if (number !== undefined) numbers.add(number);
+    }
+    had.set(source, numbers);
     // Folded, not spread: a board of many cards is no argument list.
-    const highest = taken.reduce((most, code) => Math.max(most, codeNumber(code, prefix) ?? 0), 0);
+    let highest = 0;
+    for (const number of numbers)
+      if (number <= HIGHEST_COUNTED) highest = Math.max(highest, number);
     next.set(source, highest);
   }
   return ordered.map((item) => {
-    const number = (next.get(item.source) ?? 0) + 1;
+    const numbers = had.get(item.source);
+    let number = (next.get(item.source) ?? 0) + 1;
+    // A code above the highest counted may be among them: none is given twice.
+    while (numbers?.has(number)) number += 1;
     next.set(item.source, number);
     return { ...item, code: `${SOURCE_PREFIX[item.source]}.${number}` };
   });

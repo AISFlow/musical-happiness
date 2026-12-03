@@ -369,6 +369,19 @@ describe('what the letter says it does not know, and a heading’s last # (CodeR
     expect(JSON.stringify(readMarkdown(markdown).content)).toContain('R1.1 — Check #');
   });
 
+  it('escapes a heading’s last # once, so that it reads back as it was', () => {
+    for (const [code, title, heading] of [
+      ['', '#', '#'],
+      ['R1.1', 'Check ##', 'R1.1 — Check ##'],
+      ['R1.1', 'C\\#', 'R1.1 — C\\#'],
+    ] as const) {
+      const markdown = letterMarkdown(
+        letterOf([entry(code, { title, severity: undefined })], META),
+      );
+      expect(JSON.stringify(readMarkdown(markdown).content)).toContain(JSON.stringify(heading));
+    }
+  });
+
   it('prints in xelatex the character its font has, and the fallback where it has none', () => {
     expect(letterLatex(english)).toContain(
       '\\DeclareRobustCommand{\\rnrchar}[2]{\\ifnum\\XeTeXcharclass`#1=0 \\begingroup\\selectfont\\iffontchar\\font`#1 \\endgroup#1\\else\\endgroup#2\\fi\\else#1\\fi}',

@@ -366,4 +366,20 @@ describe('a code past the safe integers (CodeRabbit)', () => {
     ).map((one) => one.code);
     expect(codes).toEqual(['R1.5', 'R1.6']);
   });
+
+  it('counts a long code it gave, and gives no code that is taken', () => {
+    const codes = (taken: string[]): string[] =>
+      numbered([item('reviewer1', 'One.'), item('reviewer1', 'Two.')], taken).map(
+        (one) => one.code,
+      );
+    expect(codes(['R1.999999999'])).toEqual(['R1.1000000000', 'R1.1000000001']);
+    expect(codes(['R1.999999999', 'R1.1000000000', 'R1.1000000001'])).toEqual([
+      'R1.1000000002',
+      'R1.1000000003',
+    ]);
+    expect(codes(['R1.999999999999999', 'R1.1000000000000000', 'R1.1000000000000002'])).toEqual([
+      'R1.1000000000000001',
+      'R1.1000000000000003',
+    ]);
+  });
 });

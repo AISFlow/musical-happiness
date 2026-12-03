@@ -31,12 +31,20 @@ export function escapeMarkdown(text: string): string {
 const oneLine = (text: string): string =>
   escapeMarkdown(text.replace(/\s+/g, (run) => (/[\r\n\t]/.test(run) ? ' ' : run)));
 
-/** A heading's text: one line, a # at its end escaped (CommonMark reads it as the heading's close). */
+/**
+ * A heading's text: one line, the run of # at its end with its first one
+ * escaped (CommonMark reads a run after a space as the heading's close; one
+ * after a character, the escaped #, is text). A run that the line's start
+ * escaped already (an odd count of \\ before it) is left as it is.
+ */
 function headingText(text: string): string {
   const line = oneLine(text).trimEnd();
   let at = line.length;
   while (at > 0 && line[at - 1] === '#') at -= 1;
-  return `${line.slice(0, at)}${'\\#'.repeat(line.length - at)}`;
+  let slashes = 0;
+  while (at - slashes > 0 && line[at - slashes - 1] === '\\') slashes += 1;
+  if (at === line.length || slashes % 2 === 1) return line;
+  return `${line.slice(0, at)}\\${line.slice(at)}`;
 }
 
 /** A paragraph with its lines kept: a line's end a hard break. */

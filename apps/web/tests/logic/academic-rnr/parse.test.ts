@@ -322,6 +322,27 @@ describe('a sign-off, and a comment that starts as one (CodeRabbit)', () => {
     ]);
   });
 
+  it('keeps a thanks with more said after it, in a block of paragraphs too', () => {
+    expect(comments('Reviewer 1\nThank you for adding Table 4.\nPlease also report N.')).toEqual([
+      'Thank you for adding Table 4. Please also report N.',
+    ]);
+    expect(
+      comments('Reviewer 1\n\nThank you for adding Table 4.\n\nPlease also report N.'),
+    ).toEqual(['Thank you for adding Table 4.', 'Please also report N.']);
+    expect(comments('Reviewer 1\n1. The IV is weak.\n\nThank you. Please also report N.')).toEqual([
+      'The IV is weak.\n\nThank you. Please also report N.',
+    ]);
+  });
+
+  it('drops a thanks at the end of a block of paragraphs, or just before its closing', () => {
+    expect(
+      comments(
+        'Reviewer 1\n\nReport N.\n\nThank you for your consideration.\n\nSincerely,\nThe Editor',
+      ),
+    ).toEqual(['Report N.']);
+    expect(comments('Reviewer 1\n\nReport N.\n\nThank you for your time.')).toEqual(['Report N.']);
+  });
+
   it('drops the thanks that come just before the closing', () => {
     expect(
       comments(

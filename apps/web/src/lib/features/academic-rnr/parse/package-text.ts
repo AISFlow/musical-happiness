@@ -119,6 +119,8 @@ interface Reading {
   start?: (attributes: string) => string | undefined;
   /** What a paragraph starts with, from a tag inside it (and its attributes); undefined: nothing. */
   mark?: (local: string, attributes: string) => string | undefined;
+  /** Elements whose insides are asked nothing of (`mark`): a tracked change's old properties. */
+  skip?: readonly string[];
   /** What a paragraph starts with, known only at its end (asked of each that `start` began); undefined: nothing. */
   end?: () => string | undefined;
 }
@@ -129,6 +131,8 @@ export function paragraphsOf(xml: string, reading: Reading): string[] {
   const out: string[] = [];
   const open: { text: string; mark: string }[] = [];
   let inText = 0;
+  /** How deep in elements to `skip` the reading is; a paragraph's ending ends them. */
+  let skipped = 0;
   for (const token of tokensOf(xml)) {
     const current = open.at(-1);
     if ('text' in token) {
@@ -137,6 +141,7 @@ export function paragraphsOf(xml: string, reading: Reading): string[] {
     }
     const { closing, local, attributes, selfClosing } = token.tag;
     if (local === reading.paragraph) {
+      skipped = 0;
       if (closing) {
         const done = open.pop();
         if (!done) continue;
@@ -149,7 +154,11 @@ export function paragraphsOf(xml: string, reading: Reading): string[] {
     // A stray end of text is passed over: it does not hide the text after it.
     if (local === reading.text && !selfClosing)
       inText = closing ? Math.max(0, inText - 1) : inText + 1;
-    if (!current || closing) continue;
+    if (reading.skip?.includes(local) && !selfClosing) {
+      skipped = closing ? Math.max(0, skipped - 1) : skipped + 1;
+      continue;
+    }
+    if (!current || closing || skipped > 0) continue;
     if (reading.tab.includes(local)) current.text += ' ';
     else if (reading.lineBreak.includes(local)) current.text += '\n';
     const mark = reading.mark?.(local, attributes);
@@ -202,12 +211,17 @@ const STYLE_DEPTH = 10;
 function wordStyleLists(styles: string | undefined): Map<string, WordList> {
   const own = new Map<string, WordList & { basedOn?: string }>();
   let style: (WordList & { basedOn?: string }) | undefined;
+  /** How deep in a tracked change's old properties the reading is: what it had is not read. */
+  let changed = 0;
   for (const tag of tagsOf(styles ?? '')) {
     if (tag.local === 'style') {
       const id = tag.closing || tag.selfClosing ? undefined : attribute(tag.attributes, 'styleId');
       style = id === undefined ? undefined : {};
+      changed = 0;
       if (id !== undefined && style) own.set(id, style);
-    } else if (style && !tag.closing) {
+    } else if (tag.local === 'pPrChange' && !tag.selfClosing) {
+      changed = tag.closing ? Math.max(0, changed - 1) : changed + 1;
+    } else if (style && !tag.closing && changed === 0) {
       const value = attribute(tag.attributes, 'val');
       if (tag.local === 'basedOn') style.basedOn ??= value;
       else if (tag.local === 'numId') style.numId ??= value;
@@ -242,6 +256,7 @@ async function docxText(pkg: Package): Promise<string | undefined> {
     text: 't',
     tab: ['tab'],
     lineBreak: ['br', 'cr'],
+    skip: ['pPrChange'],
     start: () => {
       open.push({});
       return undefined;
@@ -250,7 +265,7 @@ async function docxText(pkg: Package): Promise<string | undefined> {
       const paragraph = open.at(-1);
       const value = attribute(attributes, 'val');
       if (!paragraph) return undefined;
-      // The first wins: a tracked change (`w:pPrChange`) keeps the old properties after the new.
+      // The first wins (a paragraph has one of each; what a tracked change had is skipped).
       if (local === 'pStyle') paragraph.style ??= value;
       else if (local === 'ilvl') paragraph.level ??= value;
       else if (local === 'numId') paragraph.numId ??= value;

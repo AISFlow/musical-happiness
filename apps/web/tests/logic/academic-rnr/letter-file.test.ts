@@ -262,6 +262,7 @@ describe('a Word list numbered by its paragraph style (CodeRabbit)', () => {
 <w:style w:type="paragraph" w:styleId="ListNumber"><w:basedOn w:val="Normal"/><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr></w:style>
 <w:style w:type="paragraph" w:styleId="Comment"><w:basedOn w:val="ListNumber"/></w:style>
 <w:style w:type="paragraph" w:styleId="Loop"><w:basedOn w:val="Loop"/></w:style>
+<w:style w:type="paragraph" w:styleId="WasList"><w:pPr><w:pPrChange w:id="3"><w:pPr><w:numPr><w:numId w:val="3"/></w:numPr></w:pPr></w:pPrChange></w:pPr></w:style>
 </w:styles>`;
   const styled = (style: string, text: string, more = ''): string =>
     `<w:p><w:pPr><w:pStyle w:val="${style}"/>${more}</w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
@@ -287,6 +288,19 @@ describe('a Word list numbered by its paragraph style (CodeRabbit)', () => {
       'docx',
     );
     expect(read).toBe('No longer listed');
+  });
+
+  it('reads no list that only a tracked change had, in a paragraph or its style', async () => {
+    const old =
+      '<w:pPrChange w:id="2"><w:pPr><w:pStyle w:val="ListNumber"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr></w:pPrChange>';
+    const read = await packageText(
+      docx(
+        `<w:p><w:pPr>${old}</w:pPr><w:r><w:t>Plain now</w:t></w:r></w:p>${styled('WasList', 'Plain style')}${styled('ListNumber', 'Listed')}`,
+        { extra: [{ name: 'word/styles.xml', data: Buffer.from(STYLES) }] },
+      ),
+      'docx',
+    );
+    expect(read?.split('\n\n')).toEqual(['Plain now', 'Plain style', '1. Listed']);
   });
 
   it('takes the paragraph’s own list over its style’s', async () => {

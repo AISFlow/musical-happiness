@@ -137,7 +137,9 @@ function isClosing(paragraph: string): boolean {
   return closing !== null && AFTER_CLOSING.test(paragraph.slice(closing[0].length));
 }
 
-const isThanks = (paragraph: string): boolean => paragraph.length <= 80 && THANKS.test(paragraph);
+/** A thanks said alone, on one line in one sentence: "Thank you for your consideration." */
+const isThanks = (paragraph: string): boolean =>
+  paragraph.length <= 80 && THANKS.test(paragraph) && !/\n|[.!?]\s+\S/u.test(paragraph);
 
 /**
  * A comment without the closing that may end the letter after it, and what
@@ -152,13 +154,21 @@ function withoutSignOff(comment: string): string {
   return paragraphs.slice(0, end).join('\n\n');
 }
 
-/** A paragraph of each item, where the block numbers nothing; sign-offs aside. */
+/**
+ * A paragraph of each item, where the block numbers nothing: a closing
+ * aside, and a thanks with nothing after it but thanks and closings, as in
+ * `withoutSignOff`.
+ */
 function paragraphComments(block: Block): [string[], number] {
   const text = joined(
     block.lines.map((line) => (line.kind === 'blank' ? undefined : textOf(line))),
   );
   const paragraphs = text === '' ? [] : text.split('\n\n');
-  const comments = paragraphs.filter((one) => !isClosing(one) && !isThanks(one));
+  const aside = paragraphs.map(isClosing);
+  for (let at = paragraphs.length - 1; at >= 0; at -= 1) {
+    if (!aside[at] && (aside[at + 1] ?? true) && isThanks(paragraphs[at] ?? '')) aside[at] = true;
+  }
+  const comments = paragraphs.filter((_, at) => !aside[at]);
   return [comments, paragraphs.length - comments.length];
 }
 
