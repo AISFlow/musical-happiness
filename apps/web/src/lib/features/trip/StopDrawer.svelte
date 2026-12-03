@@ -19,7 +19,13 @@
   import PlaceInput from './PlaceInput.svelte';
   import TripDrawer from './TripDrawer.svelte';
   import type { TripFiles } from './trip-files.ts';
-  import { modeName, TRANSIT_MODES, type FoundPlace, type TripShown } from './trip-format.ts';
+  import {
+    changedFields,
+    modeName,
+    TRANSIT_MODES,
+    type FoundPlace,
+    type TripShown,
+  } from './trip-format.ts';
   import Vouchers from './Vouchers.svelte';
 
   interface Props {
@@ -114,7 +120,7 @@
       if (stop) {
         const moved = dayDate !== stop.dayDate;
         await edit.patch('stops', stop.id, {
-          ...draft,
+          ...changedFields(draft, start),
           ...(moved ? { sortOrder: lastOf(dayDate) } : {}),
         });
       } else {
@@ -212,7 +218,11 @@
           />
         </label>
         <label class="field">
-          <span>{m.trip_weather_link()}</span><Input type="url" bind:value={weatherUrl} />
+          <span>{m.trip_weather_link()}</span><Input
+            inputmode="url"
+            bind:value={weatherUrl}
+            data-testid="trip-stop-weather"
+          />
         </label>
         <label class="field">
           <span>{m.trip_note()}</span><Textarea bind:value={tipsNote} rows={3} />

@@ -102,7 +102,7 @@
     {/if}
   </header>
   <ol class="day-items">
-    {#each items as item, index (item.kind === 'stop' ? item.stop.id : `${item.kind}-${item.booking.id}-${String(index)}`)}
+    {#each items as item (item.kind === 'stop' ? item.stop.id : `${item.kind}-${item.booking.id}`)}
       <li>
         {#if item.kind === 'stop'}
           {@const at = stops.indexOf(item.stop)}

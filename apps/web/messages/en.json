@@ -3155,5 +3155,9 @@
   "today_trip_under_way": "Under way · day {day}",
   "today_trip_free_cancel": "Free cancellation ends in {days} days ({date})",
   "trip_imported": "Read from the sheet: {stops} stops, {bookings} bookings, {expenses} expenses, {travelers} travelers, {items} packing items.",
-  "trip_import_skipped": "Part of the sheet was not read ({count})"
+  "trip_import_skipped": "Part of the sheet was not read ({count})",
+  "trip_rates": "Exchange rates",
+  "trip_rate_line": "1 {currency} = {rate} {home}",
+  "trip_rate_invalid": "Write the rate as a number above 0, like 1350 or 0.92.",
+  "trip_amount_invalid": "Write the amount as a number of this currency, like 120 or 120.50."
 }

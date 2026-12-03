@@ -69,23 +69,34 @@
   let notes = $state(start?.notes ?? '');
   let saving = $state(false);
   let failed = $state(false);
+  /** The amount or a share does not read as an amount: nothing is saved. */
+  let invalid = $state(false);
 
   const current = $derived(
     expense ? edit.snapshot?.expenses.find((one) => one.id === expense.id) : undefined,
   );
 
+  /** A set share as minor units: empty is 0, anything else must read as an amount. */
+  const shareOf = (text: string | undefined, upper: string): number | undefined =>
+    text?.trim() ? parseMoney(text, upper) : 0;
+
+  /** The expense as written, or undefined while its amount or a share is not an amount. */
   function fields(): NewTripExpense | undefined {
-    const minor = parseMoney(amount, code);
-    if (minor === undefined || !title.trim() || !expenseDate) return undefined;
     const upper = code.trim().toUpperCase();
+    const minor = parseMoney(amount, upper);
+    if (minor === undefined || !title.trim() || !expenseDate) return undefined;
+    const exact = travelers.map((one) => ({
+      travelerId: one.id,
+      shareMinor: shareOf(shares[one.id], upper),
+    }));
+    if (splitMode === 'exact_amounts' && exact.some((split) => split.shareMinor === undefined)) {
+      return undefined;
+    }
     const splits =
       splitMode === 'equal_selected'
         ? chosen.map((travelerId) => ({ travelerId }))
         : splitMode === 'exact_amounts'
-          ? travelers.map((one) => ({
-              travelerId: one.id,
-              shareMinor: parseMoney(shares[one.id] ?? '0', upper) ?? 0,
-            }))
+          ? exact.map((split) => ({ ...split, shareMinor: split.shareMinor ?? 0 }))
           : [];
     return {
       title: title.trim(),
@@ -116,10 +127,8 @@
   function save(event: SubmitEvent): void {
     event.preventDefault();
     const draft = fields();
-    if (!draft) {
-      failed = true;
-      return;
-    }
+    invalid = draft === undefined;
+    if (!draft) return;
     void run(() =>
       expense ? edit.patch('expenses', expense.id, draft) : edit.add('expenses', draft),
     );
@@ -215,7 +224,9 @@
         <div class="who">
           {#each travelers as one (one.id)}
             <label class="radio">
-              <input type="checkbox" bind:group={chosen} value={one.id} />{one.name}
+              <input type="checkbox" bind:group={chosen} value={one.id} /><span class="name">
+                {one.name}
+              </span>
             </label>
           {/each}
         </div>
@@ -223,7 +234,10 @@
         <div class="who">
           {#each travelers as one (one.id)}
             <label class="share">
-              <span>{one.name}</span><Input inputmode="decimal" bind:value={shares[one.id]} />
+              <span class="name">{one.name}</span><Input
+                inputmode="decimal"
+                bind:value={shares[one.id]}
+              />
             </label>
           {/each}
         </div>
@@ -241,7 +255,11 @@
         />
       </div>
     {/if}
-    {#if failed}<p role="alert" class="failed">{m.trip_save_failed()}</p>{/if}
+    {#if invalid}
+      <p role="alert" class="failed" data-testid="trip-expense-invalid">
+        {m.trip_amount_invalid()}
+      </p>
+    {:else if failed}<p role="alert" class="failed">{m.trip_save_failed()}</p>{/if}
   </form>
   {#snippet footer()}
     {#if expense}
@@ -287,6 +305,10 @@
     gap: 0.75rem;
   }
   .select {
+    /* As wide as its field, however long a traveler's name in it. */
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
     min-height: 2.25rem;
     padding: 0 0.5rem;
     border: 1px solid var(--input-border);
@@ -297,7 +319,13 @@
     display: flex;
     gap: 0.5rem;
     align-items: center;
+    min-width: 0;
     min-height: 2.75rem;
+  }
+  /* A name of up to 200 letters without a space wraps rather than widening the drawer. */
+  .name {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .who {
     display: grid;
@@ -306,7 +334,8 @@
   }
   .share {
     display: grid;
-    grid-template-columns: 6rem 1fr;
+    grid-template-columns: minmax(0, 6rem) minmax(0, 1fr);
+    min-width: 0;
     gap: 0.5rem;
     align-items: center;
   }

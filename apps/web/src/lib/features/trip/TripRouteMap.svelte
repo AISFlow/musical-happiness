@@ -43,6 +43,11 @@
     picture?: ((width: number, height: number) => Promise<Blob>) | undefined;
   }
 
+  interface Shot {
+    key: string;
+    url: string;
+  }
+
   let { stops, numbers, lodgings, planB, selected, onSelect, fitKey, picture }: Props = $props();
 
   const box = new Room();
@@ -54,13 +59,23 @@
   );
   const everything = $derived<GeoPoint[]>([...placed, ...lodgings, ...planB]);
   const fitted = $derived(fitView(everything, box.width || 320, box.height || 320));
-  const reset = (_key: string, _points: number): MapView | undefined => undefined;
-  /** Where the reader moved the map to; forgotten when other days are shown. */
-  let moved = $derived<MapView | undefined>(reset(fitKey, everything.length));
+  const reset = (_shown: string): MapView | undefined => undefined;
+  /** The days shown and how many points: a string, so a new reading of the same is no change. */
+  const shownKey = $derived(`${fitKey}:${String(everything.length)}`);
+  /** Where the reader moved the map to; forgotten when other days (or points) are shown. */
+  let moved = $derived<MapView | undefined>(reset(shownKey));
   const view = $derived(moved ?? fitted);
-  let showPicture = $state(false);
+  /**
+   * Whether the trip may show the service's picture. `picture` is made anew with
+   * every reading of the trip, so its being there, not its identity, is what
+   * counts: withdrawn, the picture is put away and the vectors are the map.
+   */
+  const allowed = $derived(picture !== undefined);
+  const off = (_allowed: boolean): boolean => false;
+  const none = (_allowed: boolean): Shot | undefined => undefined;
+  let showPicture = $derived(off(allowed));
   /** The last picture come, and the days (`fitKey`) it is of. */
-  let shot = $state.raw<{ key: string; url: string }>();
+  let shot = $derived(none(allowed));
   /** A picture is of the days it was asked for: other days shown, it is not theirs. */
   const pictureUrl = $derived(shot?.key === fitKey ? shot.url : undefined);
   let pictureFailed = $state(false);
@@ -132,7 +147,7 @@
     pictureFailed = false;
     try {
       const blob = await ask(Math.round(box.width), Math.round(box.height));
-      if (mine === pictureTurn) shot = { key, url: URL.createObjectURL(blob) };
+      if (mine === pictureTurn && allowed) shot = { key, url: URL.createObjectURL(blob) };
     } catch {
       if (mine !== pictureTurn) return;
       pictureFailed = true;

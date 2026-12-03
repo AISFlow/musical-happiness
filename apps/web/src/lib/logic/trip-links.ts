@@ -2,7 +2,7 @@
  * Addresses that open a place or a route in a map app: Google Maps and Apple
  * Maps everywhere, Naver Map and Kakao Map for a place in Korea. Each is a
  * plain `https://` link the device hands to the app (or its web page); nothing
- * is fetched from here.
+ * is fetched from here. And a phone's `tel:`.
  */
 import type { TripTransitMode } from './trip-wire.ts';
 
@@ -112,6 +112,19 @@ export function kakaoMapUrl(place: LinkPlace): string | undefined {
     return `https://map.kakao.com/link/map/${name},${place.lat.toFixed(6)},${place.lng.toFixed(6)}`;
   }
   return label ? `https://map.kakao.com/link/search/${encodeURIComponent(label)}` : undefined;
+}
+
+/**
+ * A `tel:` address for the first number of a phone as typed: its leading `+`
+ * and digits, up to what is not part of a number (an extension, `;`, `/`, a
+ * second number). None for fewer than three digits (112, 119 and 911 have
+ * three) or more than the fifteen of E.164, so that no wrong number is dialled.
+ */
+export function telUrl(phone: string): string | undefined {
+  const run = /\+?\d[\d\s().-]*/.exec(phone)?.[0] ?? '';
+  const digits = run.replace(/\D/g, '');
+  if (digits.length < 3 || digits.length > 15) return undefined;
+  return `tel:${run.startsWith('+') ? '+' : ''}${digits}`;
 }
 
 /** Whether a place is in Korea, where Naver Map and Kakao Map are offered too. */

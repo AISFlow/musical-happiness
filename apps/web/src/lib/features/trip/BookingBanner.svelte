@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { clockOf, type DayItem } from '$lib/logic/trip-timeline.ts';
+  import { bannerPlace, clockOf, type DayItem } from '$lib/logic/trip-timeline.ts';
   import type { TripBooking } from '$lib/state/trip-types.ts';
 
   import MapLinks from './MapLinks.svelte';
@@ -24,12 +24,8 @@
   let { item, files }: Props = $props();
 
   const booking = $derived(item.booking);
-  const place = $derived({
-    lat: booking.lat,
-    lng: booking.lng,
-    label: booking.destinationOrAddress || booking.provider,
-    googlePlaceId: booking.googlePlaceId ?? undefined,
-  });
+  /** A rental's pick-up at its origin, its return at its destination; a lodging at its address. */
+  const where = $derived(bannerPlace(item.kind, booking));
 
   function heading(): string {
     switch (item.kind) {
@@ -78,12 +74,12 @@
       </span>
     {/if}
   {:else if item.kind === 'pickup' || item.kind === 'return'}
-    <p class="banner-line">{booking.originOrRegion || booking.destinationOrAddress}</p>
+    <p class="banner-line" data-testid="trip-rental-place">{where.address}</p>
   {/if}
   <div class="banner-tools">
     {#if booking.confirmationNo}<PnrCopy code={booking.confirmationNo} />{/if}
     {#if item.kind === 'lodging' || item.kind === 'pickup' || item.kind === 'return'}
-      <MapLinks {place} countryCode={booking.countryCode} directions="drive" />
+      <MapLinks place={where.place} countryCode={booking.countryCode} directions="drive" />
     {/if}
     {#if booking.fileIds.length > 0}<Vouchers fileIds={booking.fileIds} {files} />{/if}
   </div>

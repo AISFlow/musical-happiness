@@ -55,7 +55,7 @@
       {#each days as day, index (day)}
         {@const lodging = lodgingTonight(day, trip.bookings)}
         <tr>
-          <th>Day {index + 1} · {shortDate(day)}</th>
+          <th class="print-day">Day {index + 1} · {shortDate(day)}</th>
           <td>{lineOf(day)}</td>
           <td>{lodging ? `🏨 ${lodging.provider}` : ''}</td>
         </tr>
@@ -95,6 +95,8 @@
       width: 100%;
       max-height: 270mm;
       overflow: hidden;
+      /* Long text without a space (a name, a reference) wraps inside the page. */
+      overflow-wrap: anywhere;
       font-size: 9.5pt;
       line-height: 1.35;
       color: var(--foreground);
@@ -121,12 +123,13 @@
       border-bottom: 0.3pt solid var(--border);
     }
     th {
-      white-space: nowrap;
       font-weight: 600;
+    }
+    .print-day {
+      white-space: nowrap;
     }
     .print-phone {
       font-variant-numeric: tabular-nums;
-      white-space: nowrap;
       font-weight: 600;
     }
     .print-meta {

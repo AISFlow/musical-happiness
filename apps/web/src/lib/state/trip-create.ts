@@ -27,12 +27,16 @@ export function takeImportNote(tripId: string): TripImportNote | undefined {
   return note;
 }
 
-/** Makes the trip in the workspace shown and puts it in the sidebar; undefined where refused (told). */
+/**
+ * Makes the trip in `into` (the space shown when it was asked for) and puts it
+ * in the sidebar; undefined where refused (told).
+ */
 export async function newTrip(
   workspace: Workspace,
   draft: ContainerDraft,
+  into: Workspace['info'],
 ): Promise<Container | undefined> {
-  const shown = workspace.info;
+  const shown = into;
   const trips = workspace.backend.trips;
   if (!shown || !trips) return undefined;
   try {
@@ -45,7 +49,17 @@ export async function newTrip(
         draft.file,
         draft.title,
       );
-      made = container;
+      // The import takes no visibility: the one chosen is given at once, as a
+      // template's copy is (`createFromTemplate`); refused, the trip stands (told).
+      made =
+        container.visibility === draft.visibility
+          ? container
+          : await workspace.backend
+              .patchContainer(container.id, { visibility: draft.visibility })
+              .catch((error: unknown) => {
+                workspace.report('save', error);
+                return container;
+              });
       notes.set(made.id, { counts, warnings });
     } else {
       made = await api.createTrip(shown.id, {

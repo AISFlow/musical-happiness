@@ -17,7 +17,7 @@
 
   import PlaceInput from './PlaceInput.svelte';
   import TripDrawer from './TripDrawer.svelte';
-  import { bookingKindName, type FoundPlace } from './trip-format.ts';
+  import { bookingKindName, changedFields, type FoundPlace } from './trip-format.ts';
 
   interface Props {
     open: boolean;
@@ -68,11 +68,16 @@
   let place = $state<FoundPlace | undefined>();
   let saving = $state(false);
   let failed = $state(false);
+  let costInvalid = $state(false);
 
   const KINDS: readonly TripBookingKind[] = ['flight', 'rental_car', 'lodging', 'transit_or_pass'];
 
-  function fields(): NewTripBooking {
-    const minor = cost.trim() ? parseMoney(cost, costCurrency) : undefined;
+  /** The booking as written, or undefined while its cost is not an amount of its currency. */
+  function fields(): NewTripBooking | undefined {
+    const upper = costCurrency.trim().toUpperCase();
+    // Empty is no cost; anything else must read as an amount, never be dropped in silence.
+    const minor = cost.trim() ? parseMoney(cost, upper) : null;
+    if (minor === undefined) return undefined;
     return {
       bookingKind,
       provider: provider.trim(),
@@ -87,12 +92,17 @@
       baggageNote: baggage.trim(),
       guestsOrDrivers: guests.trim(),
       policyNote: policy.trim(),
-      currency: costCurrency.trim().toUpperCase(),
-      totalCostMinor: minor ?? null,
+      currency: upper,
+      totalCostMinor: minor,
+      // A new place replaces the old one whole: what it does not have is cleared.
       ...(place
-        ? { lat: place.lat, lng: place.lng, googlePlaceId: place.googlePlaceId ?? null }
+        ? {
+            lat: place.lat,
+            lng: place.lng,
+            googlePlaceId: place.googlePlaceId ?? null,
+            countryCode: place.countryCode ?? null,
+          }
         : {}),
-      ...(place?.countryCode ? { countryCode: place.countryCode } : {}),
     };
   }
 
@@ -113,8 +123,12 @@
     event.preventDefault();
     if (!provider.trim() || saving) return;
     const draft = fields();
+    costInvalid = draft === undefined;
+    if (!draft) return;
     void run(() =>
-      booking ? edit.patch('bookings', booking.id, draft) : edit.add('bookings', draft),
+      booking
+        ? edit.patch('bookings', booking.id, changedFields(draft, start))
+        : edit.add('bookings', draft),
     );
   }
 </script>
@@ -224,12 +238,28 @@
     </div>
     <div class="pair">
       <label class="field">
-        <span>{m.trip_cost()}</span><Input inputmode="decimal" bind:value={cost} />
+        <span>{m.trip_cost()}</span><Input
+          inputmode="decimal"
+          bind:value={cost}
+          aria-invalid={costInvalid || undefined}
+          aria-describedby={costInvalid ? `${uid}-cost-invalid` : undefined}
+          data-testid="trip-booking-cost"
+        />
       </label>
       <label class="field">
         <span>{m.trip_currency()}</span><Input bind:value={costCurrency} maxlength={3} />
       </label>
     </div>
+    {#if costInvalid}
+      <p
+        id={`${uid}-cost-invalid`}
+        role="alert"
+        class="failed"
+        data-testid="trip-booking-cost-invalid"
+      >
+        {m.trip_amount_invalid()}
+      </p>
+    {/if}
     <label class="field"><span>{m.trip_policy()}</span><Input bind:value={policy} /></label>
     <div class="field">
       <label for={`${uid}-place`}>{m.trip_place()}</label>

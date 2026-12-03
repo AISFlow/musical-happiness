@@ -26,18 +26,23 @@ interface TripsApi {
   snapshot(workspaceId: string, tripId: string): Promise<unknown>;
 }
 interface Dev {
-  backend: { trips(): Promise<TripsApi>; accountToday(): Promise<{ today: string }> };
+  backend: {
+    trips(): Promise<TripsApi>;
+    accountToday(): Promise<{ today: string }>;
+    myPermissions(id: string): Promise<Record<string, boolean>>;
+  };
 }
 
 /**
  * Opens the app, makes the trip in the shared workspace, and opens it on `tab`.
  * With `opened`, the app is already open (its memory world kept): the trip is
- * made in the workspace the app goes back to.
+ * made in the workspace the app goes back to. With `readOnly`, the reader may
+ * read the trip and not change it, as a member of the role that only reads.
  */
 export async function openSeededTrip(
   page: Page,
   tab = '',
-  { opened = false }: { opened?: boolean } = {},
+  { opened = false, readOnly = false }: { opened?: boolean; readOnly?: boolean } = {},
 ): Promise<SeededTrip> {
   if (opened) {
     await goInside(page, '/');
@@ -78,6 +83,8 @@ export async function openSeededTrip(
     await add('bookings', {
       bookingKind: 'rental_car',
       provider: 'Example Cars',
+      originOrRegion: 'Sample Airport desk',
+      destinationOrAddress: 'Made-up Harbor desk',
       confirmationNo: 'CAR-0001',
       startAt: `${days[0]}T11:30`,
       endAt: `${days[2]}T17:00`,
@@ -151,6 +158,17 @@ export async function openSeededTrip(
     await add('contacts', { name: 'Consulate', needsInput: true });
     return { tripId: id, today, days };
   }, workspaceId);
+  if (readOnly) {
+    await page.evaluate((tripId) => {
+      const { backend } = (window as unknown as { fvociDev: Dev }).fvociDev;
+      const asked = backend.myPermissions.bind(backend);
+      backend.myPermissions = async (id: string) => {
+        if (id !== tripId) return asked(id);
+        (window as unknown as { readOnlyAsked?: boolean }).readOnlyAsked = true;
+        return { ...(await asked(id)), canEdit: false, canShare: false };
+      };
+    }, seeded.tripId);
+  }
   await goInside(page, `/w/${workspaceId}/trips/${seeded.tripId}${tab ? `?tab=${tab}` : ''}`);
   await expect(page.getByTestId('trip-screen')).toBeVisible();
   return { workspaceId, ...seeded };

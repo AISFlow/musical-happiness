@@ -9,14 +9,17 @@
  * as text: never through `Date`, which would put them in a time zone.
  */
 import { addDays, daysBetween } from './trip-days.ts';
+import type { LinkPlace } from './trip-links.ts';
 import { currencyExponent } from './trip-settle.ts';
 import type {
+  GeoPoint,
   TripBooking,
   TripDaySummary,
   TripPackingItem,
   TripSettings,
   TripStop,
   TripTask,
+  TripTransitMode,
 } from './trip-wire.ts';
 
 export type DayItem =
@@ -54,7 +57,94 @@ function bannersOn(day: string, booking: TripBooking): DayItem[] {
       return starts ? [{ kind: 'pass', booking, at: clockOf(booking.startAt) }] : [];
     case 'lodging':
       return ends && !starts ? [{ kind: 'checkout', booking, at: clockOf(booking.endAt) }] : [];
+    default:
+      // A kind this app does not know yet (a newer server's) puts nothing on the days.
+      return [];
   }
+}
+
+/**
+ * Where a booking's banner points: a rental car's pick-up at its origin and its
+ * return at its destination (each at the other where only one is named), a
+ * lodging at its address. A booking has one place on the map, of its
+ * destination where one is named (as the server's exports pair them), so the
+ * other end of a one-way rental is found by its name alone.
+ */
+export function bannerPlace(
+  kind: DayItem['kind'],
+  booking: TripBooking,
+): { address: string; place: LinkPlace } {
+  const origin = booking.originOrRegion.trim();
+  const destination = booking.destinationOrAddress.trim();
+  const address =
+    kind === 'pickup'
+      ? origin || destination
+      : kind === 'return'
+        ? destination || origin
+        : destination;
+  const pinned = (kind !== 'pickup' && kind !== 'return') || address === (destination || origin);
+  return {
+    address,
+    place: pinned
+      ? {
+          lat: booking.lat,
+          lng: booking.lng,
+          label: address || booking.provider,
+          googlePlaceId: booking.googlePlaceId ?? undefined,
+        }
+      : { label: address },
+  };
+}
+
+/** The stops of a day in their order (`sortOrder`, then their ids). */
+export function dayStops(day: string, stops: readonly TripStop[]): TripStop[] {
+  return stops
+    .filter((stop) => stop.dayDate === day)
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
+}
+
+/**
+ * The orders of a stop and of its neighbour on its day (`step` before or after
+ * it) swapped, as `[stop id, sortOrder]`; none at either end of the day. Two
+ * stops of one order are parted by a step.
+ */
+export function swapped(
+  stops: readonly TripStop[],
+  stop: TripStop,
+  step: -1 | 1,
+): [string, number][] | undefined {
+  const day = dayStops(stop.dayDate, stops);
+  const other = day[day.findIndex((one) => one.id === stop.id) + step];
+  if (!other) return undefined;
+  const mine = stop.sortOrder === other.sortOrder ? other.sortOrder + step : other.sortOrder;
+  return [
+    [stop.id, mine],
+    [other.id, stop.sortOrder],
+  ];
+}
+
+/** A leg whose route was asked for: its stop, the stop before it, their places, the way. */
+export interface AskedLeg {
+  readonly stopId: string;
+  readonly previousId: string;
+  readonly from: GeoPoint;
+  readonly to: GeoPoint;
+  readonly mode: TripTransitMode;
+}
+
+/**
+ * Whether a leg is still the one its route was asked for: the same two stops
+ * one after the other on a day, at the same places, by the same way. If not,
+ * the route that comes is of a leg no longer there.
+ */
+export function legUnchanged(stops: readonly TripStop[], leg: AskedLeg): boolean {
+  const at = (stop: TripStop, point: GeoPoint): boolean =>
+    stop.lat === point.lat && stop.lng === point.lng;
+  const stop = stops.find((one) => one.id === leg.stopId);
+  if (stop?.transitMode !== leg.mode || !at(stop, leg.to)) return false;
+  const day = dayStops(stop.dayDate, stops);
+  const previous = day[day.indexOf(stop) - 1];
+  return previous?.id === leg.previousId && at(previous, leg.from);
 }
 
 /** The lodging of the night that begins on `day`: checked in that day or before, out after. */
@@ -83,9 +173,7 @@ export function dayItems(
   const banners = bookings.flatMap((booking) => bannersOn(day, booking));
   const checkouts = banners.filter((item) => item.kind === 'checkout');
   const timed = banners.filter((item) => item.kind !== 'checkout');
-  const ordered = stops
-    .filter((stop) => stop.dayDate === day)
-    .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
+  const ordered = dayStops(day, stops);
   const items: DayItem[] = [...checkouts];
   const waiting = [...timed].sort((a, b) => clockKey(a).localeCompare(clockKey(b)));
   ordered.forEach((stop, index) => {

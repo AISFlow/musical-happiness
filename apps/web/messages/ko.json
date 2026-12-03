@@ -3155,5 +3155,9 @@
   "today_trip_under_way": "여행 중 · Day {day}",
   "today_trip_free_cancel": "무료 취소 마감 D-{days} ({date})",
   "trip_imported": "시트에서 읽었습니다: 장소 {stops}곳, 예약 {bookings}건, 지출 {expenses}건, 일행 {travelers}명, 준비물 {items}개.",
-  "trip_import_skipped": "시트의 일부를 읽지 못했습니다({count})"
+  "trip_import_skipped": "시트의 일부를 읽지 못했습니다({count})",
+  "trip_rates": "환율",
+  "trip_rate_line": "1 {currency} = {rate} {home}",
+  "trip_rate_invalid": "환율은 1350이나 0.92처럼 0보다 큰 숫자로 적으세요.",
+  "trip_amount_invalid": "금액은 그 통화의 숫자로 적으세요. 예: 120, 120.50"
 }

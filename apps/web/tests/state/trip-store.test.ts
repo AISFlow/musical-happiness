@@ -3,14 +3,34 @@
  * trip keeps its places (no map service until its owner opts in), changes
  * show at once and are read back, a refused change is told and undone, a
  * change elsewhere is read again, and a read that a change (or the trip's
- * deletion) overtook is dropped rather than shown. Every name and place is made up.
+ * deletion) overtook is dropped rather than shown. A refused change leaves the
+ * screen even when the read after it fails; rates are saved one after another;
+ * who may edit is asked again when the trip's sharing changes. A trip's copy
+ * takes its plan, and its files are well formed. Every name and place is made up.
  */
+
+/** A backend over `trips`, telling its changes to `tell`, with `permissions` asked by turns. */
+function stubBackend(
+  trips: Trips,
+  permissions: (id: string) => Promise<unknown> = () => new Promise(() => undefined),
+  tell?: (listen: (change: { kind: string }) => void) => void,
+): Backend {
+  return {
+    trips: () => Promise.resolve(trips),
+    watchContainer: (_id: string, listen: (change: { kind: string }) => void) => {
+      tell?.(listen);
+      return () => undefined;
+    },
+    myPermissions: permissions,
+  } as unknown as Backend;
+}
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { isBackendError, type Backend } from '$lib/state/index.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import { seedWorld } from '$lib/state/memory/seed.ts';
 import { ownSpaceOf } from '$lib/state/memory/spaces.ts';
+import { exportText } from '$lib/state/memory/trip-exports.ts';
 import { createTrip, TripStore } from '$lib/state/trip.svelte.ts';
 import type { TripSnapshot, Trips } from '$lib/state/trip-types.ts';
 
@@ -207,5 +227,141 @@ describe('a trip in memory', () => {
     await vi.waitFor(() => {
       expect(store.snapshot?.settings.homeCurrency).toBe('JPY');
     });
+  });
+
+  it('takes a refused change off the trip at once, even when the read after it fails', async () => {
+    const { backend, shared } = makeEnv();
+    const real = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Ridge', visibility: 'open' });
+    const made = await real.add(shared, trip.id, 'stops', { title: 'Pass', dayDate: '2031-07-01' });
+    let reads = 0;
+    let finish: (() => void) | undefined;
+    // The first read answers; the rest fail (offline). A title is taken late, parking never.
+    const offline = {
+      snapshot: (...args: Parameters<Trips['snapshot']>) => {
+        reads += 1;
+        return reads === 1 ? real.snapshot(...args) : Promise.reject(new Error('offline'));
+      },
+      patch: (_w: string, _t: string, _l: string, _id: string, patch: { title?: string }) =>
+        patch.title
+          ? new Promise((resolve) => {
+              finish = () => {
+                resolve({});
+              };
+            })
+          : Promise.reject(new Error('refused')),
+    } as unknown as Trips;
+    const store = await openStore(stubBackend(offline), shared, trip.id);
+    const titled = store.patch('stops', made.id, { title: 'Summit' });
+    const refused = await store
+      .patch('stops', made.id, { parking: 'Lot C' })
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(Error);
+    const shown = () => store.snapshot?.stops.find((one) => one.id === made.id);
+    // The refused parking is gone; the title still on its way stays.
+    expect(shown()?.parking).toBe('');
+    expect(shown()?.title).toBe('Summit');
+    finish?.();
+    await titled;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(shown()?.title).toBe('Summit');
+    expect(store.status).toBe('ready');
+  });
+
+  it('saves rates one after another, each over the rates saved before it', async () => {
+    const { backend, shared } = makeEnv();
+    const real = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Bay', visibility: 'open' });
+    const sent: Record<string, number>[] = [];
+    let release: (() => void) | undefined;
+    const slow = {
+      snapshot: (...args: Parameters<Trips['snapshot']>) => real.snapshot(...args),
+      putSettings: async (
+        workspaceId: string,
+        tripId: string,
+        update: { exchangeRates: Record<string, number> },
+      ) => {
+        sent.push({ ...update.exchangeRates });
+        if (sent.length === 1) await new Promise<void>((resolve) => (release = resolve));
+        return real.putSettings(workspaceId, tripId, update);
+      },
+    } as unknown as Trips;
+    const store = await openStore(stubBackend(slow), shared, trip.id);
+    const usd = store.setRate('USD', 1350);
+    const jpy = store.setRate('JPY', 9.1);
+    await vi.waitFor(() => {
+      expect(release).toBeDefined();
+    });
+    // The second waits for the first, rather than racing it with a map that lacks USD.
+    expect(sent).toEqual([{ USD: 1350 }]);
+    release?.();
+    await Promise.all([usd, jpy]);
+    expect(sent[1]).toEqual({ USD: 1350, JPY: 9.1 });
+    expect((await real.snapshot(shared, trip.id)).settings.exchangeRates).toEqual({
+      USD: 1350,
+      JPY: 9.1,
+    });
+  });
+
+  it('asks again who may edit when the sharing of the trip changes', async () => {
+    const { backend, shared } = makeEnv();
+    const real = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Pier', visibility: 'open' });
+    let tell: ((change: { kind: string }) => void) | undefined;
+    let asked = 0;
+    const store = await openStore(
+      stubBackend(
+        real,
+        () => {
+          asked += 1;
+          return Promise.resolve({ canEdit: asked > 1, canShare: false });
+        },
+        (listen) => (tell = listen),
+      ),
+      shared,
+      trip.id,
+    );
+    await vi.waitFor(() => {
+      expect(store.permissions).toBeDefined();
+    });
+    expect(store.canEdit).toBe(false);
+    tell?.({ kind: 'container' });
+    await vi.waitFor(() => {
+      expect(store.canEdit).toBe(true);
+    });
+  });
+});
+
+describe('a trip copied and exported in memory', () => {
+  it('copies a trip with its plan, so that the copy opens', async () => {
+    const { backend, shared } = makeEnv();
+    const trips = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Delta', visibility: 'open' });
+    await trips.add(shared, trip.id, 'stops', { title: 'Lookout', dayDate: '2031-05-01' });
+    const copy = await backend.duplicateContainer(trip.id, false, shared);
+    const read = await trips.snapshot(shared, copy.id);
+    expect(read.stops.map((one) => one.title)).toEqual(['Lookout']);
+    expect(read.settings.containerId).toBe(copy.id);
+    expect(read.stops[0]?.containerId).toBe(copy.id);
+  });
+
+  it('writes GPX in its namespace and events with a stamp and an end only after the start', async () => {
+    const { backend, shared } = makeEnv();
+    const trips = await backend.trips();
+    const trip = await createTrip(backend, shared, { title: 'Hills', visibility: 'open' });
+    await trips.add(shared, trip.id, 'stops', {
+      title: 'Pass\rView',
+      dayDate: '2031-05-01',
+      arriveTime: '09:00',
+      lat: 33.4,
+      lng: 126.5,
+    });
+    const snapshot = await trips.snapshot(shared, trip.id);
+    expect(exportText(snapshot, 'gpx')).toContain('xmlns="http://www.topografix.com/GPX/1/1"');
+    const ics = exportText(snapshot, 'ics');
+    expect(ics).toMatch(/\r\nDTSTAMP:\d{8}T\d{6}Z\r\n/);
+    expect(ics).toContain('DTSTART:20310501T090000');
+    expect(ics).not.toContain('DTEND');
+    expect(ics).toContain('SUMMARY:Pass\\nView');
   });
 });

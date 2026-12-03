@@ -110,6 +110,11 @@ export class ServerRequests extends AccountRequests implements TrashReads {
         new ServerTrips(this.#http, (made) => {
           this.learnPlaces(made);
         }),
+      (error: unknown) => {
+        // Not kept: the next trip opened asks for the chunk again.
+        this.#trips = undefined;
+        throw error;
+      },
     ));
   #trips: Promise<Trips> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */

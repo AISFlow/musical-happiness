@@ -13,6 +13,7 @@
   import { Input } from '$lib/ui/input/index.js';
 
   import TripDrawer from './TripDrawer.svelte';
+  import { changedFields } from './trip-format.ts';
 
   interface Props {
     open: boolean;
@@ -61,7 +62,9 @@
       needsInput,
     };
     void run(() =>
-      contact ? edit.patch('contacts', contact.id, draft) : edit.add('contacts', draft),
+      contact
+        ? edit.patch('contacts', contact.id, changedFields(draft, start))
+        : edit.add('contacts', draft),
     );
   }
 </script>

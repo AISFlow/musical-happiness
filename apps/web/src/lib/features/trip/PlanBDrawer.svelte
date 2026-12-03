@@ -36,6 +36,7 @@
   let category = $state<TripWishlistCategory>('restaurant');
   let place = $state<FoundPlace | undefined>();
   let busy = $state(false);
+  let added = $state(0);
   let failed = $state(false);
 
   const CATEGORIES: readonly { id: TripWishlistCategory; label: () => string }[] = [
@@ -64,7 +65,7 @@
 
   async function add(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (!edit || !title.trim()) return;
+    if (!edit || !title.trim() || busy) return;
     const store = edit;
     const made = await run(() =>
       store.add('wishlist', {
@@ -83,6 +84,8 @@
     if (made) {
       title = '';
       place = undefined;
+      // The place field starts again empty too, not showing the place just added.
+      added += 1;
     }
   }
 
@@ -170,11 +173,13 @@
         </label>
         <div class="field">
           <label for={`${uid}-place`}>{m.trip_place()}</label>
-          <PlaceInput
-            id={`${uid}-place`}
-            at={place ?? {}}
-            onPlace={(found: FoundPlace) => (place = found)}
-          />
+          {#key added}
+            <PlaceInput
+              id={`${uid}-place`}
+              at={place ?? {}}
+              onPlace={(found: FoundPlace) => (place = found)}
+            />
+          {/key}
         </div>
         <Button
           type="submit"

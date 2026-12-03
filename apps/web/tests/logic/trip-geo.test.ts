@@ -85,6 +85,22 @@ describe('the map projection', () => {
     }
   });
 
+  it('fits two points across the date line as the 2 degrees between them', () => {
+    const points = [
+      { lat: -17.7, lng: 179.2 },
+      { lat: -13.8, lng: -171.8 },
+    ];
+    const view = fitView(points, 400, 300, 20);
+    const [west, east] = points.map((point) => toScreen(point, view, 400, 300));
+    // Fiji's west and Samoa's east: side by side on the screen, not a world apart.
+    expect(Math.abs((east?.x ?? 0) - (west?.x ?? 0))).toBeLessThanOrEqual(360);
+    for (const at of [west, east]) {
+      expect(at?.x).toBeGreaterThanOrEqual(19.9);
+      expect(at?.x).toBeLessThanOrEqual(380.1);
+    }
+    expect(view.scale).toBeGreaterThan(256 * 2 ** 3);
+  });
+
   it('shows one point close up, centered', () => {
     const view = fitView([{ lat: 37.5, lng: 127 }], 300, 300);
     const at = toScreen({ lat: 37.5, lng: 127 }, view, 300, 300);

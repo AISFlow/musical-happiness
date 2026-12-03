@@ -8,7 +8,11 @@ import type { TripExportFormat, TripSnapshot } from '../trip-types.ts';
 const xml = (text: string): string =>
   text.replace(/[<>&"']/g, (c) => `&#${String(c.codePointAt(0))};`);
 const ics = (text: string): string =>
-  text.replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
+  text
+    .replace(/[\\;,]/g, (c) => `\\${c}`)
+    .replace(/\r\n?|\n/g, '\\n')
+    // eslint-disable-next-line no-control-regex -- control characters are what is dropped
+    .replace(/[\u0000-\u001f\u007f]/g, '');
 const stamp = (date: string, clock?: string | null): string =>
   `${date.replaceAll('-', '')}T${(clock ?? '00:00').replace(':', '')}00`;
 
@@ -37,7 +41,7 @@ export function exportText(trip: TripSnapshot, format: TripExportFormat): string
           `<wpt lat="${String(s.lat)}" lon="${String(s.lng)}"><name>${xml(s.title)}</name></wpt>`,
       )
       .join('');
-    return `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="fvoci">${points}</gpx>`;
+    return `<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="fvoci" xmlns="http://www.topografix.com/GPX/1/1">${points}</gpx>`;
   }
   const events = [
     ...trip.stops
@@ -57,13 +61,16 @@ export function exportText(trip: TripSnapshot, format: TripExportFormat): string
         b.provider,
       ]),
   ];
+  // RFC 5545: every event has its stamp (UTC), and an end only after its start.
+  const now = `${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`;
   const body = events
     .map(([id = '', start = '', end = '', title = '']) =>
       [
         'BEGIN:VEVENT',
         `UID:${id}@fvoci`,
+        `DTSTAMP:${now}`,
         `DTSTART:${start}`,
-        `DTEND:${end}`,
+        ...(end > start ? [`DTEND:${end}`] : []),
         `SUMMARY:${ics(title)}`,
         'END:VEVENT',
       ].join('\r\n'),

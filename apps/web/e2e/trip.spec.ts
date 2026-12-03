@@ -117,6 +117,13 @@ test('the plan: sticky days, booking banners, stops apart from legs, a short leg
   await expect(day.getByTestId('trip-banner-flight')).toContainText('XX123');
   await expect(day.getByTestId('trip-banner-flight')).toContainText('SYN4PN');
   await expect(day.getByTestId('trip-banner-pickup')).toContainText('Example Cars');
+  // A one-way rental: picked up at its origin, returned at its destination.
+  await expect(day.getByTestId('trip-banner-pickup').getByTestId('trip-rental-place')).toHaveText(
+    'Sample Airport desk',
+  );
+  await expect(
+    dayOf(page, last).getByTestId('trip-banner-return').getByTestId('trip-rental-place'),
+  ).toHaveText('Made-up Harbor desk');
   await expect(day.getByTestId('trip-banner-lodging')).toContainText('Example Inn');
   await expect(day.getByTestId('trip-free-cancel')).toBeVisible();
   const order = await day
@@ -291,10 +298,20 @@ test('bookings: filters, the reference to copy, and a voucher in the file viewer
   await expect(page.getByTestId('file-viewer')).toBeHidden();
   await page.getByTestId('trip-filter-all').click();
   await expect(page.getByTestId('trip-booking')).toHaveCount(3);
+
+  // A cost that is not an amount of its currency is told, not saved as no cost.
+  await page.getByTestId('trip-booking-edit').first().click();
+  const drawer = page.getByTestId('trip-booking-drawer');
+  await drawer.getByTestId('trip-booking-cost').fill('12.345');
+  await drawer.getByTestId('trip-booking-save').click();
+  await expect(drawer.getByTestId('trip-booking-cost-invalid')).toBeVisible();
+  await expect(drawer.getByTestId('trip-booking-cost')).toHaveAttribute('aria-invalid', 'true');
+  await drawer.getByTestId('trip-drawer-close').click();
+  await expect(drawer).toBeHidden();
 });
 
 test('expenses: a day is shared among those there that day', async ({ page }) => {
-  await openSeededTrip(page, 'expenses');
+  const trip = await openSeededTrip(page, 'expenses');
   const balances = page.getByTestId('trip-balances');
   await expect(balances).toContainText('Cho');
   await expect(balances).toContainText('₩30,000');
@@ -303,6 +320,76 @@ test('expenses: a day is shared among those there that day', async ({ page }) =>
   await expect(transfers.first()).toContainText('Cho');
   await expect(transfers.first()).toContainText('₩15,000');
   await expect(page.getByTestId('trip-settle-total')).toContainText('₩180,000');
+
+  // A saved rate can be put right; one that is not a rate is told and not saved.
+  const usd = page.locator('[data-testid="trip-rate"][data-currency="USD"]');
+  const rate = usd.getByTestId('trip-rate-input');
+  await expect(rate).toHaveValue('1350');
+  await rate.fill('abc');
+  await usd.getByTestId('trip-rate-save').click();
+  await expect(usd.getByTestId('trip-rate-problem')).toBeVisible();
+  await rate.fill('1,400');
+  await usd.getByTestId('trip-rate-save').click();
+  await expect(usd.getByTestId('trip-rate-problem')).toHaveCount(0);
+  await expect
+    .poll(
+      async () =>
+        (await snapshotOf<{ settings: { exchangeRates: Record<string, number> } }>(page, trip))
+          .settings.exchangeRates.USD,
+    )
+    .toBe(1400);
+});
+
+test('a member who may only read gets the details of a stop and no control to change', async ({
+  page,
+}) => {
+  await openSeededTrip(page, '', { readOnly: true });
+  await expect
+    .poll(() => page.evaluate(() => (window as { readOnlyAsked?: boolean }).readOnlyAsked))
+    .toBe(true);
+  await expect(page.getByTestId('trip-add-stop')).toHaveCount(0);
+  await stopCard(page, 'Sample Lookout').locator('button.stop-main').click();
+  const details = page.getByTestId('trip-stop-details');
+  await expect(details.getByTestId('trip-stop-notes')).toContainText('Lot B behind the kiosk');
+  await expect(page.getByTestId('trip-stop-drawer')).toHaveCount(0);
+  await details.getByTestId('trip-drawer-close').click();
+  await page.getByTestId('trip-planb-open').click();
+  const planB = page.getByTestId('trip-planb-drawer');
+  await expect(planB.getByTestId('trip-planb-item')).toContainText('Hidden Falls');
+  for (const absent of ['trip-planb-promote', 'trip-planb-add', 'trip-planb-day']) {
+    await expect(planB.getByTestId(absent)).toHaveCount(0);
+  }
+  await planB.getByTestId('trip-drawer-close').click();
+  await page.getByTestId('trip-tab-expenses').click();
+  await expect(page.locator('[data-testid="trip-rate"][data-currency="USD"]')).toContainText(
+    '1 USD = 1350 KRW',
+  );
+  await expect(page.getByTestId('trip-rate-input')).toHaveCount(0);
+});
+
+test('a booking of a kind this app does not know leaves the trip open', async ({ page }) => {
+  const trip = await openSeededTrip(page);
+  await page.evaluate(async ({ workspaceId, tripId, today }) => {
+    const dev = (
+      window as unknown as {
+        fvociDev: { backend: { trips(): Promise<{ add(...args: unknown[]): Promise<unknown> }> } };
+      }
+    ).fvociDev;
+    const trips = await dev.backend.trips();
+    await trips.add(workspaceId, tripId, 'bookings', {
+      bookingKind: 'car_ferry',
+      provider: 'Example Ferry',
+      startAt: `${today}T07:00`,
+    });
+  }, trip);
+  await goInside(page, '/');
+  await goInside(page, `/w/${trip.workspaceId}/trips/${trip.tripId}`);
+  await expect(page.getByTestId('trip-stop')).toHaveCount(5);
+  await page.getByTestId('trip-tab-bookings').click();
+  await expect(page.getByTestId('trip-booking')).toHaveCount(4);
+  await expect(page.getByTestId('trip-booking').filter({ hasText: 'Example Ferry' })).toContainText(
+    'car_ferry',
+  );
 });
 
 test('prep: shared and own packing, whom to call', async ({ page }) => {
@@ -340,8 +427,12 @@ test.describe('on a phone', () => {
   }) => {
     await openSeededTrip(page);
     const small: string[] = [];
+    let selects = 0;
     const sweep = async (where: string, within?: string) => {
       small.push(...(await smallTargets(page, within)).map((one) => `${where}: ${one}`));
+      const fonts = await smallFonts(page, within);
+      selects += fonts.selects;
+      small.push(...fonts.small.map((one) => `${where}: ${one}`));
     };
     /** Opens a drawer by `opener`, sweeps it, and closes it. */
     const drawer = async (opener: Locator, id: string) => {
@@ -373,6 +464,46 @@ test.describe('on a phone', () => {
     await page.getByTestId('trip-tab-prep').click();
     await drawer(page.getByTestId('trip-add-contact'), 'trip-contact-drawer');
     expect(small).toEqual([]);
+    // Every list to pick from of the drawers was seen at 16 px (none zooms the phone).
+    expect(selects).toBe(6);
+  });
+
+  test('a traveler’s long name stays inside the expense drawer', async ({ page }) => {
+    const trip = await openSeededTrip(page);
+    await page.evaluate(async ({ workspaceId, tripId }) => {
+      const dev = (
+        window as unknown as {
+          fvociDev: {
+            backend: { trips(): Promise<{ add(...args: unknown[]): Promise<unknown> }> };
+          };
+        }
+      ).fvociDev;
+      const trips = await dev.backend.trips();
+      await trips.add(workspaceId, tripId, 'travelers', { name: 'Synthetic'.repeat(20) });
+    }, trip);
+    await goInside(page, '/');
+    await goInside(page, `/w/${trip.workspaceId}/trips/${trip.tripId}?tab=expenses`);
+    await page.getByTestId('trip-add-expense').click();
+    const drawer = page.getByTestId('trip-expense-drawer');
+    await expect(drawer).toBeVisible();
+    /** How far anything in the drawer reaches past its right edge, in pixels. */
+    const past = () =>
+      drawer.evaluate((sheet) => {
+        const edge = sheet.getBoundingClientRect().right;
+        return Math.max(
+          ...[...sheet.querySelectorAll('*')].map(
+            (one) => one.getBoundingClientRect().right - edge,
+          ),
+        );
+      });
+    const longest = await drawer.getByTestId('trip-expense-payer').locator('option').count();
+    await drawer.getByTestId('trip-expense-payer').selectOption({ index: longest - 1 });
+    expect(await past()).toBeLessThanOrEqual(0.5);
+    for (const mode of ['trip-split-selected', 'trip-split-exact']) {
+      await drawer.getByTestId(mode).check();
+      expect(await past()).toBeLessThanOrEqual(0.5);
+    }
+    expect(await overflowOf(page)).toBeLessThanOrEqual(0);
   });
 });
 
@@ -542,6 +673,32 @@ async function sharedJson(page: Page, trip: SeededTrip) {
       updatedAt: 1,
     },
   };
+}
+
+/** The fields under 16 px (a phone zooms into them), and how many lists to pick from were seen. */
+function smallFonts(
+  page: Page,
+  within = 'trip-screen',
+): Promise<{ small: string[]; selects: number }> {
+  return page.evaluate((root) => {
+    const fields = [
+      ...document.querySelectorAll<HTMLElement>(
+        `[data-testid="${root}"] :is(select, textarea, input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]))`,
+      ),
+    ].filter((field) => {
+      const box = field.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && !field.closest('[inert], .sr-only');
+    });
+    return {
+      selects: fields.filter((field) => field.tagName === 'SELECT').length,
+      small: fields.flatMap((field) => {
+        const size = parseFloat(getComputedStyle(field).fontSize);
+        if (size >= 16) return [];
+        const name = field.dataset.testid ?? field.tagName.toLowerCase();
+        return [`${name} ${String(size)}px`];
+      }),
+    };
+  }, within);
 }
 
 /** The controls of the trip shorter or narrower than a finger, named by test id or text. */

@@ -1,8 +1,10 @@
 <!--
   Settling up, in the home currency: the whole spent, by currency and by
   kind; who paid and who owes what (a table); and the fewest transfers that
-  settle it, `A → B: 금액`. Currencies without a rate are named, with a field
-  for the rate for one who may change the trip.
+  settle it, `A → B: 금액`. Then the rates to the home currency: those saved
+  and those missing (named, as their expenses are left out of the sums), each
+  in a field for one who may change the trip, so a mistyped rate is put right;
+  a rate that is not one, or that could not be saved, is told.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -23,19 +25,40 @@
 
   let { settlement, rates, edit, locale }: Props = $props();
 
+  const uid = $props.id();
   const home = $derived(settlement.homeCurrency);
   const money = (minor: number): string => formatMoney(minor, home, locale);
-  let rateDrafts = $state<Record<string, string>>({});
+  /** Every currency with a rate or wanting one, but the home currency. */
+  const codes = $derived(
+    [...new Set([...Object.keys(rates), ...settlement.unmappedCurrencies])]
+      .filter((code) => code !== home)
+      .sort(),
+  );
+  /** What is typed for a rate, until it is saved. */
+  let rateDrafts = $state<Record<string, string | undefined>>({});
+  /** The rate refused (not a number above 0) or not saved, and why. */
+  let rateProblem = $state<{ code: string; message: () => string }>();
+  const savedRate = (code: string): string => (code in rates ? String(rates[code]) : '');
 
-  function saveRate(code: string): void {
-    const rate = Number((rateDrafts[code] ?? '').replace(/,/g, ''));
-    if (!edit || !Number.isFinite(rate) || rate <= 0) return;
-    void edit.putSettings({ exchangeRates: { ...rates, [code]: rate } }).catch(() => undefined);
+  async function saveRate(code: string): Promise<void> {
+    if (!edit) return;
+    const rate = Number((rateDrafts[code] ?? savedRate(code)).replace(/,/g, '').trim());
+    if (!Number.isFinite(rate) || rate <= 0) {
+      rateProblem = { code, message: m.trip_rate_invalid };
+      return;
+    }
+    rateProblem = undefined;
+    try {
+      await edit.setRate(code, rate);
+      rateDrafts[code] = undefined;
+    } catch {
+      rateProblem = { code, message: m.trip_save_failed };
+    }
   }
 </script>
 
-<section class="settle" aria-labelledby="settle-title" data-testid="trip-settlement">
-  <h2 id="settle-title" class="settle-title">{m.trip_settle_title()}</h2>
+<section class="settle" aria-labelledby={`${uid}-title`} data-testid="trip-settlement">
+  <h2 id={`${uid}-title`} class="settle-title">{m.trip_settle_title()}</h2>
   <p class="settle-total" data-testid="trip-settle-total">
     {m.trip_settle_total({ amount: money(settlement.totalHomeMinor) })}
   </p>
@@ -60,33 +83,6 @@
       </ul>
     </div>
   {/if}
-  {#each settlement.unmappedCurrencies as code (code)}
-    <div class="settle-rate" role="status" data-testid="trip-rate-missing">
-      <span>{m.trip_rate_missing({ currency: code, home })}</span>
-      {#if edit?.canEdit}
-        <form
-          class="settle-rate-form"
-          onsubmit={(event) => {
-            event.preventDefault();
-            saveRate(code);
-          }}
-        >
-          <label class="sr-only" for={`rate-${code}`}>
-            {m.trip_rate_label({ currency: code, home })}
-          </label>
-          <Input
-            id={`rate-${code}`}
-            inputmode="decimal"
-            bind:value={rateDrafts[code]}
-            placeholder={`1 ${code} = ? ${home}`}
-          />
-          <Button type="submit" variant="outline" size="sm" class="roomy:min-h-touch">
-            {m.trip_save()}
-          </Button>
-        </form>
-      {/if}
-    </div>
-  {/each}
   {#if settlement.travelerBalances.length > 0}
     <table class="settle-table" data-testid="trip-balances">
       <thead>
@@ -120,6 +116,60 @@
       <li class="muted">{m.trip_transfers_none()}</li>
     {/each}
   </ul>
+  {#if codes.length > 0}
+    <h3 class="settle-sub">{m.trip_rates()}</h3>
+    <ul class="settle-rates" data-testid="trip-rates">
+      {#each codes as code (code)}
+        <li class="settle-rate" data-testid="trip-rate" data-currency={code}>
+          {#if !(code in rates)}
+            <span role="status" data-testid="trip-rate-missing">
+              {m.trip_rate_missing({ currency: code, home })}
+            </span>
+          {/if}
+          {#if edit?.canEdit}
+            <form
+              class="settle-rate-form"
+              onsubmit={(event) => {
+                event.preventDefault();
+                void saveRate(code);
+              }}
+            >
+              <label class="settle-rate-label" for={`${uid}-rate-${code}`}>
+                {m.trip_rate_label({ currency: code, home })}
+              </label>
+              <Input
+                id={`${uid}-rate-${code}`}
+                inputmode="decimal"
+                bind:value={
+                  () => rateDrafts[code] ?? savedRate(code),
+                  (text: string) => (rateDrafts[code] = text)
+                }
+                placeholder={`1 ${code} = ? ${home}`}
+                aria-invalid={rateProblem?.code === code || undefined}
+                data-testid="trip-rate-input"
+              />
+              <Button
+                type="submit"
+                variant="outline"
+                size="sm"
+                class="roomy:min-h-touch"
+                data-testid="trip-rate-save"
+              >
+                {m.trip_save()}
+              </Button>
+            </form>
+            {#if rateProblem?.code === code}
+              <p role="alert" class="settle-failed" data-testid="trip-rate-problem">
+                {rateProblem.message()}
+              </p>
+            {/if}
+          {:else if code in rates}
+            <span>{m.trip_rate_line({ currency: code, rate: savedRate(code), home })}</span>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
   {#if settlement.unassignedExpenseIds.length > 0}
     <p class="muted">
       {m.trip_unassigned({
@@ -173,9 +223,22 @@
     background: var(--muted);
     font-size: var(--text-sm);
   }
-  .settle-rate-form {
-    display: flex;
+  .settle-rates {
+    display: grid;
     gap: 0.5rem;
+  }
+  .settle-rate-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.25rem 0.5rem;
+    align-items: center;
+  }
+  .settle-rate-label {
+    grid-column: 1 / -1;
+    color: var(--muted-foreground);
+  }
+  .settle-failed {
+    color: var(--destructive);
   }
   .settle-table {
     width: 100%;

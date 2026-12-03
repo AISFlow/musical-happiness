@@ -35,6 +35,7 @@
     // A new text: a search still on its way was for another, and what it found is gone.
     turn += 1;
     searching = false;
+    searchFailed = false;
     candidates = [];
     const parsed = parseLocationText(value);
     if (!parsed) {
@@ -119,10 +120,10 @@
   <p class="place-note" aria-live="polite" data-testid="trip-place-found">
     {#if found}
       {m.trip_place_found({ place: found })}
-    {:else if typeof at.lat === 'number' && typeof at.lng === 'number'}
-      {m.trip_place_now({ place: `${at.lat.toFixed(5)}, ${at.lng.toFixed(5)}` })}
     {:else if searchFailed}
       {m.trip_place_search_failed()}
+    {:else if typeof at.lat === 'number' && typeof at.lng === 'number'}
+      {m.trip_place_now({ place: `${at.lat.toFixed(5)}, ${at.lng.toFixed(5)}` })}
     {:else if !search}
       {m.trip_place_private_hint()}
     {/if}

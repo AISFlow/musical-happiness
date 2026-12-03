@@ -64,6 +64,14 @@ export class TripStore {
   #closed = false;
   /** Deleted, as heard: no later read shows it again. */
   #gone = false;
+  /** The trip as last read, with the writes the server has taken since. */
+  #confirmed: TripSnapshot | undefined;
+  /** Changes shown before the server has taken them, in the order they were made. */
+  readonly #shown: ((snapshot: TripSnapshot) => TripSnapshot)[] = [];
+  /** Reads of the permissions asked; an answer to an older one than the last is dropped. */
+  #askedPermissions = 0;
+  /** The last save of a rate on its way: the next waits for it (`setRate`). */
+  #rates: Promise<unknown> = Promise.resolve();
 
   constructor(backend: Backend, workspaceId: string, tripId: string) {
     this.#backend = backend;
@@ -80,6 +88,8 @@ export class TripStore {
     this.#stop = this.#backend.watchContainer(this.tripId, (change) => {
       if (change.kind === 'trip' || change.kind === 'resync' || change.kind === 'container') {
         this.#soon();
+        // The trip's sharing may have changed with it: who may edit is asked again.
+        if (change.kind !== 'trip') this.#readPermissions();
       } else if (change.kind === 'containerDeleted' && change.containerId === this.tripId) {
         // Gone: a read already on its way is not to bring it back.
         this.#gone = true;
@@ -90,9 +100,15 @@ export class TripStore {
       }
     });
     void this.load();
+    this.#readPermissions();
+  }
+
+  #readPermissions(): void {
+    this.#askedPermissions += 1;
+    const asked = this.#askedPermissions;
     void this.#backend.myPermissions(this.tripId).then(
       (permissions) => {
-        if (!this.#closed) this.permissions = permissions;
+        if (!this.#closed && asked === this.#askedPermissions) this.permissions = permissions;
       },
       () => undefined,
     );
@@ -132,6 +148,7 @@ export class TripStore {
         if (this.pending === 0) this.#soon();
         return;
       }
+      this.#confirmed = read;
       this.snapshot = read;
       this.status = 'ready';
     } catch (error) {
@@ -152,17 +169,36 @@ export class TripStore {
     this.#generation += 1;
     this.pending += 1;
     this.problem = undefined;
-    if (local && this.snapshot) this.snapshot = local(this.snapshot);
+    if (local && this.snapshot) {
+      this.#shown.push(local);
+      this.snapshot = local(this.snapshot);
+    }
     try {
-      return await run(await this.#api());
+      const done = await run(await this.#api());
+      if (local && this.#unshow(local) && this.#confirmed) {
+        this.#confirmed = local(this.#confirmed);
+      }
+      return done;
     } catch (error) {
       this.problem = error;
+      // Refused: the change leaves what is shown now, not only once a read succeeds; the
+      // changes still on their way stay shown over what the server has taken.
+      if (local && this.#unshow(local) && this.#confirmed) {
+        this.snapshot = this.#shown.reduce((shown, change) => change(shown), this.#confirmed);
+      }
       throw error;
     } finally {
       this.#generation += 1;
       this.pending -= 1;
       if (this.pending === 0) void this.load();
     }
+  }
+
+  /** Takes a change off the list of those shown; whether it was there. */
+  #unshow(change: (snapshot: TripSnapshot) => TripSnapshot): boolean {
+    const at = this.#shown.indexOf(change);
+    if (at >= 0) this.#shown.splice(at, 1);
+    return at >= 0;
   }
 
   add<L extends TripListName>(list: L, draft: TripLists[L]['draft']): Promise<TripLists[L]['row']> {
@@ -192,6 +228,22 @@ export class TripStore {
       (api) => api.putSettings(this.workspaceId, this.tripId, update),
       (snapshot) => ({ ...snapshot, settings: settingsAfter(snapshot.settings, update) }),
     );
+  }
+
+  /**
+   * Saves the rate of one currency to the home one. Rates are saved as one map,
+   * so each save waits for the one before it and is made over the rates as they
+   * are then: two saves never undo each other's currency.
+   */
+  setRate(currency: string, rate: number): Promise<void> {
+    const saving = this.#rates
+      .catch(() => undefined)
+      .then(async () => {
+        const rates = this.snapshot?.settings.exchangeRates ?? {};
+        await this.putSettings({ exchangeRates: { ...rates, [currency]: rate } });
+      });
+    this.#rates = saving;
+    return saving;
   }
 
   shiftDay(dayDate: string, fromStopId: string, delta: number) {

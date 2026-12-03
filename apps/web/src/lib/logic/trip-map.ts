@@ -49,7 +49,7 @@ export function fitView(
 ): MapView {
   if (points.length === 0) return { center: { x: 0.5, y: 0.5 }, scale: MIN_SCALE };
   const projected = points.map(project);
-  const xs = projected.map((p) => p.x);
+  const xs = acrossTheDateLine(projected.map((p) => p.x));
   const ys = projected.map((p) => p.y);
   const [minX, maxX] = [Math.min(...xs), Math.max(...xs)];
   const [minY, maxY] = [Math.min(...ys), Math.max(...ys)];
@@ -66,6 +66,25 @@ export function fitView(
   return { center, scale: clampScale(scale) };
 }
 
+/**
+ * The points' x as one run round the world: across the date line (179° and
+ * −179° are 2° apart) when that is the shorter way, the west of the widest
+ * gap between them moved a world east.
+ */
+function acrossTheDateLine(xs: readonly number[]): number[] {
+  const sorted = [...xs].sort((a, b) => a - b);
+  let gap = (sorted[0] ?? 0) + 1 - (sorted.at(-1) ?? 0);
+  let cut = -Infinity;
+  for (let i = 1; i < sorted.length; i += 1) {
+    const between = (sorted[i] ?? 0) - (sorted[i - 1] ?? 0);
+    if (between > gap) {
+      gap = between;
+      cut = sorted[i] ?? 0;
+    }
+  }
+  return xs.map((x) => (x < cut ? x + 1 : x));
+}
+
 /** Where a point is drawn in a box of `width`×`height` under `view`. */
 export function toScreen(
   point: GeoPoint,
@@ -74,8 +93,10 @@ export function toScreen(
   height: number,
 ): { x: number; y: number } {
   const world = project(point);
+  // The copy of the point nearest the middle of the view, the world being round.
+  const dx = world.x - view.center.x;
   return {
-    x: (world.x - view.center.x) * view.scale + width / 2,
+    x: (dx - Math.round(dx)) * view.scale + width / 2,
     y: (world.y - view.center.y) * view.scale + height / 2,
   };
 }

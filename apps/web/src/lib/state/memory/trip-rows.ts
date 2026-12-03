@@ -29,6 +29,24 @@ export interface MemoryTripData {
   wishlist: TripLists['wishlist']['row'][];
 }
 
+/**
+ * A copy of a trip's plan for its copy (`duplicate_trip`): every tab's rows
+ * as they are, under the new trip; into someone's own space, with the map
+ * service off until its owner turns it on.
+ */
+export function copiedTrip(
+  data: MemoryTripData,
+  containerId: string,
+  personal: boolean,
+): MemoryTripData {
+  const copy = structuredClone(data);
+  const { settings, ...lists } = copy;
+  settings.containerId = containerId;
+  if (personal) settings.allowExternalGeo = false;
+  for (const rows of Object.values(lists)) for (const row of rows) row.containerId = containerId;
+  return copy;
+}
+
 export function emptyTrip(containerId: string, now: number, personal: boolean): MemoryTripData {
   return {
     settings: {

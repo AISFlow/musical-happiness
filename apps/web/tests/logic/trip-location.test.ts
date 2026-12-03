@@ -8,6 +8,7 @@ import {
   isKorea,
   kakaoMapUrl,
   naverMapUrl,
+  telUrl,
 } from '../../src/lib/logic/trip-links.ts';
 import { parseLocationText } from '../../src/lib/logic/trip-location.ts';
 
@@ -125,5 +126,29 @@ describe('links to map apps', () => {
     expect(isKorea('kr')).toBe(true);
     expect(isKorea('JP')).toBe(false);
     expect(isKorea(null)).toBe(false);
+  });
+});
+
+describe('a phone as typed, to call', () => {
+  it('dials the first number only, up to an extension or a second number', () => {
+    expect(telUrl('02-123-4567 ext. 89')).toBe('tel:021234567');
+    expect(telUrl('+82 10-1111-2222 / +82 10-3333-4444')).toBe('tel:+821011112222');
+    expect(telUrl('+1 (555) 010-0000;ext=22')).toBe('tel:+15550100000');
+    expect(telUrl('555-0100 x12')).toBe('tel:5550100');
+    expect(telUrl('Front desk: 064-000-0000')).toBe('tel:0640000000');
+    expect(telUrl('+82 2-000-0000')).toBe('tel:+8220000000');
+  });
+
+  it('keeps the three-digit emergency numbers', () => {
+    expect(telUrl('119')).toBe('tel:119');
+    expect(telUrl('112')).toBe('tel:112');
+    expect(telUrl('911')).toBe('tel:911');
+  });
+
+  it('makes no link from words, a number too short, or numbers run together', () => {
+    expect(telUrl('ask at the desk')).toBeUndefined();
+    expect(telUrl('room 5')).toBeUndefined();
+    expect(telUrl('010 1111 2222 010 3333 4444')).toBeUndefined();
+    expect(telUrl('')).toBeUndefined();
   });
 });

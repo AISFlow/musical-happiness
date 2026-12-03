@@ -7,6 +7,7 @@
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { telUrl } from '$lib/logic/trip-links.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripContact, TripPackingScope } from '$lib/state/trip-types.ts';
   import { Input } from '$lib/ui/input/index.js';
@@ -70,7 +71,10 @@
     const title = newTask.trim();
     if (!edit || !title) return;
     newTask = '';
-    void edit.add('tasks', { title }).catch(() => undefined);
+    // Refused, what was typed comes back (unless something else is typed meanwhile).
+    void edit.add('tasks', { title }).catch(() => {
+      newTask ||= title;
+    });
   }
 
   function addItem(event: SubmitEvent): void {
@@ -80,7 +84,9 @@
     newItem = '';
     void edit
       .add('packing', { title, scope, category: newCategory.trim() || (category ?? '') })
-      .catch(() => undefined);
+      .catch(() => {
+        newItem ||= title;
+      });
   }
 
   function openContact(contact: TripContact | undefined, from: HTMLElement): void {
@@ -246,13 +252,13 @@
               </span>{/if}
           </div>
           {#if contact.phone}
-            <a
-              class="call"
-              href={`tel:${contact.phone.replace(/[^\d+]/g, '')}`}
-              data-testid="trip-call"
-            >
-              📞 {contact.phone}
-            </a>
+            {@const tel = telUrl(contact.phone)}
+            {#if tel}
+              <a class="call" href={tel} data-testid="trip-call">📞 {contact.phone}</a>
+            {:else}
+              <!-- No number to dial in what was written: shown as it is, not a link. -->
+              <span class="phone" data-testid="trip-phone">{contact.phone}</span>
+            {/if}
           {/if}
           {#if canEdit}
             <button
@@ -444,5 +450,9 @@
     color: var(--primary-foreground);
     font-variant-numeric: tabular-nums;
     text-decoration: none;
+  }
+  .phone {
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
   }
 </style>

@@ -94,6 +94,9 @@ export function bookingKindName(kind: TripBookingKind): string {
       return m.trip_booking_lodging();
     case 'transit_or_pass':
       return m.trip_booking_pass();
+    default:
+      // A kind this app does not know yet is named as the server names it.
+      return String(kind);
   }
 }
 
@@ -133,6 +136,33 @@ export interface MapMark {
   lat: number;
   lng: number;
   title: string;
+}
+
+/**
+ * What of a row's form differs from the row as the form was opened with it: a
+ * change sends only that, so what someone else changed meanwhile in a field
+ * left alone here is kept. A field absent from the row is as one set to null.
+ */
+export function changedFields<T extends object>(draft: T, opened: object | undefined): Partial<T> {
+  const before = (opened ?? {}) as Record<string, unknown>;
+  const same = (a: unknown, b: unknown): boolean =>
+    (a ?? null) === (b ?? null) ||
+    (typeof a === 'object' && a !== null && JSON.stringify(a) === JSON.stringify(b));
+  return Object.fromEntries(
+    Object.entries(draft).filter(([key, value]) => !same(value, before[key])),
+  ) as Partial<T>;
+}
+
+/** The rows that have a place, as marks on the route map. */
+export function mapMarks<T extends { id: string; lat?: number | null; lng?: number | null }>(
+  rows: readonly T[],
+  title: (row: T) => string,
+): MapMark[] {
+  return rows.flatMap((row) =>
+    typeof row.lat === 'number' && typeof row.lng === 'number'
+      ? [{ id: row.id, lat: row.lat, lng: row.lng, title: title(row) }]
+      : [],
+  );
 }
 
 export const EXPENSE_CATEGORIES: readonly TripExpenseCategory[] = [

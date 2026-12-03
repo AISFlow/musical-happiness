@@ -68,7 +68,8 @@
     }
   }
 
-  onMount(() => {
+  /** Reads the settings: at first, and again by `Try again` after a read that failed. */
+  function load(): void {
     void run(
       async () => {
         accept(await read());
@@ -76,7 +77,9 @@
       (error) =>
         isBackendError(error) && error.status === 404 ? m.org_missing() : m.app_problem_load(),
     );
-  });
+  }
+
+  onMount(load);
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -155,6 +158,17 @@
   {/if}
   {#if problem}
     <p class="text-sm text-destructive" role="alert" data-testid="org-geo-problem">{problem}</p>
+    {#if !settings}
+      <Button
+        variant="outline"
+        class="self-start roomy:min-h-touch"
+        disabled={busy}
+        data-testid="org-geo-retry"
+        onclick={load}
+      >
+        {m.app_retry()}
+      </Button>
+    {/if}
   {:else if notice}
     <p class="text-sm text-muted-foreground" role="status" data-testid="org-geo-notice">
       {notice}

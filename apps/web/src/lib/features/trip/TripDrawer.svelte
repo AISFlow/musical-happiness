@@ -103,6 +103,19 @@
       min-height: 2.75rem;
     }
   }
+  /*
+   * A list to pick from is written as an input is (`text-base fine:md:text-sm`):
+   * 16 px, but beside a mouse on a wide screen, so that a phone does not zoom
+   * into it when it takes the focus.
+   */
+  .drawer :global(select) {
+    font-size: var(--text-base);
+  }
+  @media (pointer: fine) and (min-width: 48rem) {
+    .drawer :global(select) {
+      font-size: var(--text-sm);
+    }
+  }
   .drawer {
     display: flex;
     flex-direction: column;

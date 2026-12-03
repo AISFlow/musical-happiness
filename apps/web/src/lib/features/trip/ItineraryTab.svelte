@@ -14,7 +14,7 @@
 </script>
 
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
 
   import { focusRevealed } from '$lib/focus.ts';
@@ -22,7 +22,14 @@
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { coverPane } from '$lib/layout/over-pane.svelte.ts';
   import { pane } from '$lib/layout/room.svelte.ts';
-  import { dayItems, lodgingTonight, tripDayDates } from '$lib/logic/trip-timeline.ts';
+  import {
+    dayItems,
+    legUnchanged,
+    lodgingTonight,
+    swapped,
+    tripDayDates,
+    type AskedLeg,
+  } from '$lib/logic/trip-timeline.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripStop } from '$lib/state/trip-types.ts';
   import { Switch } from '$lib/ui/switch/index.js';
@@ -35,7 +42,7 @@
   import StopDetails from './StopDetails.svelte';
   import StopDrawer from './StopDrawer.svelte';
   import type { TripFiles } from './trip-files.ts';
-  import type { MapMark, TripShown } from './trip-format.ts';
+  import { mapMarks, type TripShown } from './trip-format.ts';
 
   interface Props {
     trip: TripShown;
@@ -85,22 +92,13 @@
       ),
     ),
   );
-  const marked = <T extends { id: string; lat?: number | null; lng?: number | null }>(
-    rows: readonly T[],
-    title: (row: T) => string,
-  ): MapMark[] =>
-    rows.flatMap((row) =>
-      typeof row.lat === 'number' && typeof row.lng === 'number'
-        ? [{ id: row.id, lat: row.lat, lng: row.lng, title: title(row) }]
-        : [],
-    );
   const lodgings = $derived(
-    marked(
+    mapMarks(
       [...new Set(shownDays.flatMap((day) => lodgingTonight(day, trip.bookings) ?? []))],
       (booking) => booking.provider,
     ),
   );
-  const planB = $derived(showPlanB ? marked(trip.wishlist, (item) => item.title) : []);
+  const planB = $derived(showPlanB ? mapMarks(trip.wishlist, (item) => item.title) : []);
   const selectedStop = $derived(trip.stops.find((stop) => stop.id === selected));
   const narrow = $derived(pane.measured && !pane.columns);
   const mapOut = $derived(narrow && mapOpen);
@@ -140,36 +138,37 @@
 
   async function move(stop: TripStop, step: -1 | 1): Promise<void> {
     const store = edit;
-    if (!store) return;
-    const day = trip.stops
-      .filter((one) => one.dayDate === stop.dayDate)
-      .sort((a, b) => a.sortOrder - b.sortOrder);
-    const other = day[day.findIndex((one) => one.id === stop.id) + step];
-    if (!other) return;
-    const [mine, theirs] =
-      stop.sortOrder === other.sortOrder
-        ? [other.sortOrder + step, stop.sortOrder]
-        : [other.sortOrder, stop.sortOrder];
-    await Promise.all([
-      store.patch('stops', stop.id, { sortOrder: mine }),
-      store.patch('stops', other.id, { sortOrder: theirs }),
-    ]).catch(() => undefined);
+    const swap = swapped(trip.stops, stop, step);
+    if (!store || !swap) return;
+    const patches = swap.map(([id, sortOrder]) => store.patch('stops', id, { sortOrder }));
+    await Promise.all(patches).catch(() => undefined);
   }
+
+  /** Whether the plan is still shown: a route that comes after it is closed is dropped. */
+  let shown = true;
+  onDestroy(() => {
+    shown = false;
+  });
 
   async function measure(stop: TripStop, previous: TripStop): Promise<void> {
     const store = edit;
     if (!store || typeof stop.lat !== 'number' || typeof stop.lng !== 'number') return;
     if (typeof previous.lat !== 'number' || typeof previous.lng !== 'number') return;
+    const to = { lat: stop.lat, lng: stop.lng };
+    const from = { lat: previous.lat, lng: previous.lng };
+    const leg: AskedLeg = {
+      stopId: stop.id,
+      previousId: previous.id,
+      from,
+      to,
+      mode: stop.transitMode,
+    };
     measuring.add(stop.id);
     try {
       const api = await store.api();
-      const route = await api.computeRoute(
-        store.workspaceId,
-        store.tripId,
-        { lat: previous.lat, lng: previous.lng },
-        { lat: stop.lat, lng: stop.lng },
-        stop.transitMode,
-      );
+      const route = await api.computeRoute(store.workspaceId, store.tripId, from, to, leg.mode);
+      // A stop moved, the way changed or the order did while it was asked: the route is of no leg now.
+      if (!shown || !legUnchanged(store.snapshot?.stops ?? [], leg)) return;
       await store.patch('stops', stop.id, {
         distanceKm: route.distanceKm,
         transitMinutes: route.transitMinutes,
@@ -381,7 +380,14 @@
     <StopDetails bind:open={reading.open} stop={readStop} {files} returnFocus={() => opener} />
   {/key}
 {/if}
-<PlanBDrawer bind:open={planBOpen} {trip} {edit} {days} day={shownDay} returnFocus={() => opener} />
+<PlanBDrawer
+  bind:open={planBOpen}
+  {trip}
+  edit={canEdit ? edit : undefined}
+  {days}
+  day={shownDay}
+  returnFocus={() => opener}
+/>
 
 <style>
   .plan {
