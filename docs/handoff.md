@@ -116,7 +116,7 @@ cargo xtask docker   # 이미지 둘(서버+웹앱, 검색 서버)을 빌드해 
 - 같은 이름의 컨테이너가 다른 포트에 게시돼 있으면 xtask가 거절한다. 여러 묶음을 나란히 돌릴 때는 `FVOCI_TEST_PG_CONTAINER`·`FVOCI_TEST_PG_PORT`·`FVOCI_TEST_S3_CONTAINER`·`FVOCI_TEST_S3_PORT`를 묶음마다 다르게 준다.
 - 패닉으로 끝났거나 치우지 않고 끝난 테스트는 PostgreSQL에 `fvoci_test_*` 데이터베이스(하나에 8 MB쯤)를 남긴다. 다음 테스트 프로세스가 틀을 찾을 때, 이름의 UUIDv7로 한 시간이 지났고 붙은 세션이 없는 것을 지운다(`crates/store/src/testing/databases.rs`의 `remove_left_behind`). 컨테이너를 지워도 함께 없어진다. 틀(`fvoci_template_*`)은 이주가 같은 동안 실행끼리 함께 쓴다.
 - `/tmp`가 RAM인 기기에서는 빌드 산출물과 큰 파일을 워크트리의 `target/` 아래에 둔다.
-- **빌드 크기.** `[profile.dev]`의 `debug = "line-tables-only"`: 디버그 정보 전부보다 빌드가 빠르고 `target`과 서버 바이너리가 절반 아래다. 줄 번호는 남는다.
+- **빌드 크기.** `[profile.dev]`의 `debug = "line-tables-only"`: 디버그 정보 전부보다 빌드가 빠르고 `target`과 서버 바이너리가 절반 아래다. 줄 번호는 남는다. `[profile.release]`(이미지의 빌드도 이것)는 `lto = "thin"`·`codegen-units = 1`·`strip = "symbols"`: 서버 바이너리가 기본값의 99 MB에서 57 MB로 줄고, 릴리스 빌드는 처음부터 5분에서 13분으로, 링크의 메모리는 1.1 GB에서 2.8 GB로 는다(32코어). 심볼이 없으니 패닉의 백트레이스는 함수 이름 없이 주소만 남는다: 메시지와 파일·줄은 남는다.
 
 ## 3. 걸렸던 함정
 

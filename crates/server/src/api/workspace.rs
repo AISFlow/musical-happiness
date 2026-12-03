@@ -12,7 +12,7 @@ use axum::extract::{FromRequestParts, Path, RawPathParams, State};
 use axum::http::request::Parts;
 use fvoci_model::{
     AuditRecord, Container, ContainerKinds, OrgKind, OrgRole, User, UserWorkspace, Workspace,
-    WorkspaceRole,
+    WorkspaceEntry, WorkspaceRole,
 };
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
@@ -45,6 +45,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_my_workspaces))
         .routes(routes!(handle_get_workspace_boards))
+        .routes(routes!(handle_get_workspace_entry))
         .routes(routes!(handle_get_workspace))
         .routes(routes!(
             handle_get_workspace_users,
@@ -433,6 +434,38 @@ async fn handle_get_workspace_boards(Delegated(ws, ..): Delegated<Read, InWorksp
         .workspace_containers(&ws.caller.user_id, &ws.workspace_id, ws.role)
         .await?;
     Ok(json_response(&boards))
+}
+
+/// A workspace as its member enters it
+///
+/// What a client reads of a workspace on entering it, in one answer read in one snapshot
+/// of the database: the people the user sees there (`users`), as `getWorkspaceUsers`
+/// lists them without a search; their sidebar (`categories`), as `getCategories` has it,
+/// the default category made first if they have none; and the containers they list
+/// (`containers`): the boards, the wikis, the diaries, the courses and the trips, in
+/// that order of kinds, those of a kind as `getWorkspaceBoards`, `getWikis`,
+/// `getDiaries`, `getCourses` and `listTrips` list them (oldest first, the trips the
+/// newest first). Diaries in the user's own space alone. A session's alone, as the
+/// diaries and the trips are: a personal API token is refused (403, reason
+/// `token_forbidden_endpoint`). 404 unless the user is a member of the workspace.
+#[utoipa::path(
+    get,
+    path = "/w/{workspaceId}/entry",
+    operation_id = "getWorkspaceEntry",
+    tag = tag::WORKSPACES,
+    params(MemberWorkspaceId),
+    responses((
+        status = 200,
+        description = "The people, the sidebar and the containers.",
+        body = WorkspaceEntry,
+    )),
+)]
+async fn handle_get_workspace_entry(InContainer(ws): InContainer) -> ApiResult {
+    let entry = ws
+        .app
+        .workspace_entry(&ws.caller.user_id, &ws.workspace_id, ws.role, ws.kind)
+        .await?;
+    Ok(json_response(&entry))
 }
 
 /// A workspace

@@ -14,6 +14,7 @@ import {
   type Paging,
   type TrashReads,
   type User,
+  type WorkspaceEntry,
 } from '../state/backend.ts';
 import type { ApiTokens } from '../state/api-tokens.ts';
 import type { CalendarFeed } from '../state/calendar-feed.ts';
@@ -30,7 +31,7 @@ import { ServerApiTokens } from './api-tokens.ts';
 import { ServerBodyVersions } from './body-versions.ts';
 import { ServerCalendarFeed } from './calendar-feed.ts';
 import { ServerCardActivity } from './card-activity.ts';
-import { containerOf, userOf, type Schemas } from './convert.ts';
+import { categoryOf, containerOf, userOf, type Schemas } from './convert.ts';
 import { ServerCourses } from './courses.ts';
 import { ServerDiaries } from './diaries.ts';
 import { downloadWithProgress } from './download.ts';
@@ -279,6 +280,22 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     });
     this.learnPlaces(boards);
     return boards.map(containerOf);
+  }
+
+  /**
+   * The people, the sidebar and the containers of the lists of a workspace in
+   * one request, read in one snapshot (`getWorkspaceEntry`).
+   */
+  async workspaceEntry(workspaceId: string): Promise<WorkspaceEntry> {
+    const entry = await this.#http.request<Schemas['WorkspaceEntry']>(underWorkspace('/entry'), {
+      workspaceId,
+    });
+    this.learnPlaces(entry.containers);
+    return {
+      users: entry.users.map(userOf),
+      categories: entry.categories.map(categoryOf),
+      containers: entry.containers.map(containerOf),
+    };
   }
 
   /** The trips of the workspace (`listTrips`), without the code of a trip (`trips.ts`). */

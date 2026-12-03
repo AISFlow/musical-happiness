@@ -59,6 +59,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("CopiedContainerResult", Members::All),
     ("AccountToday", Members::All),
     ("WorkspaceToday", Members::All),
+    ("WorkspaceEntry", Members::All),
     ("TodayWorkspaceMeta", Members::All),
     (
         "TodayCardItem",

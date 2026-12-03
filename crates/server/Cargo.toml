@@ -77,6 +77,9 @@ fvoci-collab = { workspace = true, features = ["test-util"] }
 fvoci-server = { path = ".", features = ["test-util"] }
 fvoci-store = { workspace = true, features = ["test-util"] }
 rcgen.workspace = true
+# The errors of the database as the store hands them over, for the tests of what the
+# server answers with them.
+sqlx.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
 zip.workspace = true

@@ -22,6 +22,15 @@ const READ_DENIED: &str = "access denied to trip";
 /// Denial text for modifying a trip container's tabs or settings.
 const EDIT_DENIED: &str = "access denied to edit trip";
 
+/// Puts trips in the order [`App::list_trips`] lists them: `(createdAt DESC, id ASC)`.
+pub(super) fn newest_trip_first(trips: &mut [Container]) {
+    trips.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
 impl App {
     /// Lists the `ContainerKind::Trip` containers `user_id` reads in `workspace_id` as `role`,
     /// ordered by `(createdAt DESC, id ASC)`: those it is on and, unless it is a guest, the
@@ -42,11 +51,7 @@ impl App {
             .into_iter()
             .filter(|c| c.kind == ContainerKind::Trip)
             .collect();
-        trips.sort_by(|a, b| {
-            b.created_at
-                .cmp(&a.created_at)
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        newest_trip_first(&mut trips);
         Ok(trips)
     }
 

@@ -135,7 +135,7 @@ pub enum Sight<'a> {
 }
 
 /// Pushes the condition that the user `id` is one `sight` sees.
-fn push_seen(sql: &mut Sql, scope: &Scope<'_>, sight: Sight<'_>) {
+pub(crate) fn push_seen(sql: &mut Sql, scope: &Scope<'_>, sight: Sight<'_>) {
     match sight {
         Sight::InWorkspace {
             seer_id,
@@ -149,28 +149,37 @@ fn push_seen(sql: &mut Sql, scope: &Scope<'_>, sight: Sight<'_>) {
             )
             .bind(Id(workspace_id))
             .push_bind(" AND seer.user_id = ", Id(seer_id))
-            .push_bind(") AND (id = ", Id(seer_id))
-            // On a board of the workspace with the seer, and in the workspace still.
-            .push(
-                " OR id IN (SELECT other.user_id FROM container_members AS mine \
-                 JOIN containers AS b ON b.id = mine.container_id \
-                 JOIN ",
-            )
-            .push(&container_team_access::directory_members(scope))
-            .push(
-                " AS other ON other.container_id = mine.container_id \
-                 JOIN workspace_members AS them \
-                 ON them.workspace_id = b.workspace_id AND them.user_id = other.user_id \
-                 WHERE mine.user_id = ",
-            )
-            .bind(Id(seer_id))
-            .push_bind(" AND b.workspace_id = ", Id(workspace_id))
-            .push(&scope.same_organization(&[("mine", "b"), ("other", "b"), ("them", "b")]))
-            .push(")");
-            if reach == Reach::Workspace {
-                sql.push(" OR id IN (SELECT wm.user_id FROM workspace_members AS wm WHERE wm.workspace_id = ")
-                    .bind(Id(workspace_id))
+            .push_bind(") AND (id = ", Id(seer_id));
+            match reach {
+                // Every member of the workspace. Who is on a board of it with the seer
+                // and in it still is one of them: their boards' people are not read
+                // again, which made the planner walk every membership of the
+                // organization (a people list of 118,499 memberships: 471 ms, 7 ms
+                // without).
+                Reach::Workspace => {
+                    sql.push(" OR id IN (SELECT wm.user_id FROM workspace_members AS wm WHERE wm.workspace_id = ")
+                        .bind(Id(workspace_id))
+                        .push(")");
+                }
+                // On a board of the workspace with the seer, and in the workspace still.
+                Reach::SharedContainers => {
+                    sql.push(
+                        " OR id IN (SELECT other.user_id FROM container_members AS mine \
+                         JOIN containers AS b ON b.id = mine.container_id \
+                         JOIN ",
+                    )
+                    .push(&container_team_access::directory_members(scope))
+                    .push(
+                        " AS other ON other.container_id = mine.container_id \
+                         JOIN workspace_members AS them \
+                         ON them.workspace_id = b.workspace_id AND them.user_id = other.user_id \
+                         WHERE mine.user_id = ",
+                    )
+                    .bind(Id(seer_id))
+                    .push_bind(" AND b.workspace_id = ", Id(workspace_id))
+                    .push(&scope.same_organization(&[("mine", "b"), ("other", "b"), ("them", "b")]))
                     .push(")");
+                }
             }
             if looking == Looking::ByName {
                 push_writer(sql, scope, seer_id, Some((workspace_id, reach)));

@@ -33,6 +33,14 @@ pub(crate) fn refuse_old_server(version_num: i64, version: &str) -> Result<(), S
     )))
 }
 
+/// How many prepared statements a connection keeps, the least recently used given up
+/// first: more than sqlx's 100, which the store's few hundred distinct statements of a
+/// mixed load (each list of binds its own) push out of the cache, to be parsed and
+/// planned again the next time they run. A kept statement holds its parse tree and plan
+/// in the connection's server process, some kilobytes, so the 20 connections of the
+/// pool keep ten thousand at most.
+pub(crate) const STATEMENT_CACHE_CAPACITY: usize = 512;
+
 /// Connection settings for PostgreSQL derived from a `database_connection`.
 #[derive(Debug, Clone)]
 pub(crate) struct PostgresSettings {
@@ -52,9 +60,11 @@ pub(crate) fn postgres_settings(connection: &str) -> Result<PostgresSettings, St
         ));
     }
     let (base, query) = connection.split_once('?').unwrap_or((connection, ""));
-    let mut options = PgConnectOptions::from_str(base).map_err(|error| {
-        StoreError::Config(format!("database_connection is not a valid URL: {error}"))
-    })?;
+    let mut options = PgConnectOptions::from_str(base)
+        .map_err(|error| {
+            StoreError::Config(format!("database_connection is not a valid URL: {error}"))
+        })?
+        .statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
 
     let mut connect_timeout = None;
     for (key, value) in query_pairs(query) {
@@ -146,6 +156,19 @@ mod tests {
 
         postgres_settings("postgresql://u@h/db?search_path=s&application_name=a")
             .expect("search_path and application_name are supported");
+    }
+
+    /// sqlx has no getter for it; its options say it in their `Debug`.
+    #[test]
+    fn a_connection_keeps_more_statements_than_sqlx_by_default() {
+        let settings = postgres_settings("postgres://u@h/db").expect("a URL");
+        let options = format!("{:?}", settings.options);
+        assert!(
+            options.contains(&format!(
+                "statement_cache_capacity: {STATEMENT_CACHE_CAPACITY}"
+            )),
+            "{options}"
+        );
     }
 
     #[test]

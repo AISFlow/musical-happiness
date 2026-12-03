@@ -86,7 +86,7 @@ pub(super) fn take_kept(block: &mut Value) -> Result<Vec<StoredWatcher>, StoreEr
 
 /// Removes `user_id` from the entries kept under `key` (each an object with its
 /// `userId`) of the trashed blocks selected by `sql` (`SELECT id, block FROM
-/// deleted_blocks WHERE ...`), pre-filtering in SQL with `instr`/`strpos` so trashed
+/// deleted_blocks WHERE ...`), pre-filtering in SQL with `strpos` so trashed
 /// blocks without `key` or `user_id` never deserialize their full JSON payloads, and
 /// writing back only rows that actually named `user_id`.
 pub(super) async fn forget_kept(

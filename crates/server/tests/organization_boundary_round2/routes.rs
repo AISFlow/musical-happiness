@@ -229,6 +229,14 @@ pub(super) async fn compare_workspace_routes(
                 && answer(&hidden).1["containers"] == json!([])
                 && answer(&hidden).1["workspace"]["myWorkspaceRole"] == "guest"
                 && absent.status == StatusCode::NOT_FOUND
+        } else if *operation == "getWorkspaceEntry" && asker == Asker::Guest {
+            // What the guest enters it with: itself, its own sidebar, no container here.
+            let entry = answer(&hidden).1;
+            hidden.status == StatusCode::OK
+                && entry["users"].as_array().map(Vec::len) == Some(1)
+                && entry["categories"][0]["containerMetadata"] == json!([])
+                && entry["containers"] == json!([])
+                && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "getWorkspaceLearningToday" && asker == Asker::Guest {
             // A guest not enrolled in any course sees empty today/overdue lists.
             hidden.status == StatusCode::OK
@@ -293,8 +301,8 @@ pub(super) async fn compare_workspace_routes(
 /// Every route under `/w/{workspaceId}` answers for a workspace the asker is not in, a
 /// workspace of another organization, and a workspace the asker is a guest of as for one
 /// that does not exist; but `getWorkspaceBoards`, `getCategories`, `exportWorkspaceArchive`,
-/// the overview and the users of the workspace, which let a guest see, file and export the
-/// boards it is on and their people.
+/// the overview, the entry and the users of the workspace, which let a guest see, file and
+/// export the boards it is on and their people.
 #[tokio::test]
 async fn every_workspace_route_hides_the_workspace_from_nonmembers_guests_and_other_org_users() {
     const HIDDEN: &str = HIDDEN_WORKSPACE_ID;
