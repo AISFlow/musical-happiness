@@ -433,9 +433,11 @@ test.describe('document studio: tabs, Back and versions before a draft is kept',
   }) => {
     const { workspaceId, boardId } = await boot(page);
     const a = await upload(page, boardId, 'first.md', '# First\n');
-    const b = await upload(page, boardId, 'second.md', '# Second\n');
-    await openStudio(page, studioPath(workspaceId, boardId, b));
-    await goInside(page, studioPath(workspaceId, boardId, a));
+    await upload(page, boardId, 'second.md', '# Second\n');
+    await openStudio(page, studioPath(workspaceId, boardId, a));
+    await page.getByTestId('studio-open').click();
+    await page.getByTestId('studio-open-file').filter({ hasText: 'second.md' }).click();
+    await tab(page, 'first.md').click();
     await expect(page.getByTestId('studio-title')).toHaveText('first.md');
     // The next version written takes three seconds.
     await page.evaluate(() => {
