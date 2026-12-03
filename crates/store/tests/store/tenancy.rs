@@ -466,6 +466,7 @@ async fn the_organization_of_a_shared_board_is_for_the_holder_of_its_token() {
         Some(SharedContainer {
             org_id: test.org_id.clone(),
             kind: ContainerKind::Wiki,
+            owner_id: String::new(),
         })
     );
     assert_eq!(

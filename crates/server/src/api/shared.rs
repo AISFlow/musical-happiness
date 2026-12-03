@@ -134,7 +134,10 @@ impl FromRequestParts<App> for InSharedContainer {
             .get(READ_TOKEN)
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let Some(app) = app.enter_shared_container(&container_id, token).await? else {
+        let Some(app) = super::session::reading(app, &parts.extensions)
+            .enter_shared_container(&container_id, token)
+            .await?
+        else {
             app.shared_reads().failed(address);
             return Err(not_shared());
         };
