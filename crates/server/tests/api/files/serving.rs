@@ -84,8 +84,8 @@ async fn a_head_of_a_file_is_answered_from_its_record_without_reading_it() {
 }
 
 /// A record whose size is not the length of its stored bytes is refused with a 500,
-/// whole or in part, rather than sent cut short or past its `Content-Length`; a `HEAD`
-/// reads no bytes and answers from the record.
+/// whole or in part and on every route that sends it, rather than sent cut short or past
+/// its `Content-Length`; a `HEAD` reads no bytes and answers from the record.
 #[tokio::test]
 async fn a_file_unlike_its_record_is_refused_not_sent_cut() {
     let ts = Setup::local_mode().start().await.init_basic().await;
@@ -101,7 +101,8 @@ async fn a_file_unlike_its_record_is_refused_not_sent_cut() {
 #[tokio::test]
 async fn s3_a_file_unlike_its_record_is_refused_not_sent_cut() {
     let s3 = crate::fake_s3::FakeS3::start().await;
-    let ts = Setup::native()
+    // Public links on, for the shared file.
+    let ts = Setup::local_mode()
         .s3(s3.config())
         .start()
         .await
@@ -138,8 +139,10 @@ async fn s3_a_file_unlike_its_record_is_refused_not_sent_cut() {
 }
 
 /// Plants files whose records say another size than their 10 stored bytes, and checks
-/// what `getFile` answers.
+/// what `getFile`, `getFileVersion` and `getSharedFile` answer.
 async fn assert_mismatched_sizes_are_refused(ts: &TestServer, board_id: &str) {
+    let read_token = ts.share(board_id).await;
+    let anonymous = ts.anonymous();
     for (recorded, whole, ranged) in [
         (10, StatusCode::OK, StatusCode::PARTIAL_CONTENT),
         (
@@ -163,25 +166,39 @@ async fn assert_mismatched_sizes_are_refused(ts: &TestServer, board_id: &str) {
             .expect("the object is written");
         save_raw_file_record(ts, board_id, &file_id, path, recorded, "plain.txt", ".txt").await;
         let url = format!("{TEST_WS}/containers/{board_id}/files/{file_id}");
+        let routes = [
+            ("getFile", &ts.client, url.clone()),
+            ("getFileVersion", &ts.client, format!("{url}/versions/1")),
+            (
+                "getSharedFile",
+                &anonymous,
+                format!("/shared/{board_id}/files/{file_id}?readToken={read_token}"),
+            ),
+        ];
 
-        let response = ts.client.get(&url).await;
-        response.check_status(whole);
-        if whole == StatusCode::OK {
-            assert_eq!(response.body, b"0123456789", "a record that agrees");
+        for (route, client, target) in routes {
+            let case = format!("{route}, a record of {recorded} bytes");
+            let response = Client::send(client.request(Method::GET, &target)).await;
+            assert_eq!(response.status, whole, "{case}: {}", response.text());
+            response.check_status(whole);
+            if whole == StatusCode::OK {
+                assert_eq!(response.body, b"0123456789", "{case}: a record that agrees");
+            }
+            let part = Client::send(
+                client
+                    .request(Method::GET, &target)
+                    .header("Range", "bytes=1-3"),
+            )
+            .await;
+            assert_eq!(part.status, ranged, "{case}, a range: {}", part.text());
+            part.check_status(ranged);
+            let head = Client::send(client.request(Method::HEAD, &target)).await;
+            assert_eq!(head.status, StatusCode::OK, "{case}, a HEAD");
+            assert_eq!(
+                head.header("content-length"),
+                recorded.to_string(),
+                "{case}: a HEAD answers from the record"
+            );
         }
-        Client::send(
-            ts.client
-                .request(Method::GET, &url)
-                .header("Range", "bytes=1-3"),
-        )
-        .await
-        .check_status(ranged);
-        let head = Client::send(ts.client.request(Method::HEAD, &url)).await;
-        head.check_status(StatusCode::OK);
-        assert_eq!(
-            head.header("content-length"),
-            recorded.to_string(),
-            "a HEAD answers from the record ({recorded})"
-        );
     }
 }

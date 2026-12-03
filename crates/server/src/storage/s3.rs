@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures_util::{StreamExt as _, TryStreamExt as _};
+use futures_util::StreamExt as _;
 use object_store::aws::{AmazonS3, AmazonS3Builder, AmazonS3ConfigKey};
 use object_store::buffered::BufWriter;
 use object_store::multipart::{MultipartStore, PartId};
@@ -17,13 +17,13 @@ use object_store::{
 };
 use tokio::io::{AsyncRead, AsyncWriteExt as _};
 
-use self::watched_writer::WatchedWriter;
+use self::watched::{WatchedStream, WatchedWriter};
 use super::measure::measured;
 use super::{ObjectListing, OpenedFile, StorageError, StoredObject, UNANSWERED_FOR};
 use crate::config::S3Config;
 use crate::metrics::{FilesBackend, FilesOperation, Metrics};
 
-mod watched_writer;
+mod watched;
 
 /// How long a request may take to connect to the object store.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -261,15 +261,12 @@ impl S3Files {
             }
         };
         let mut writer = guard.writer.take().expect("writer still held");
-        let ended = WatchedWriter::new(&mut writer, Arc::clone(&self.failure_epoch))
+        // A writer whose end failed has nothing left to abort: `object_store` aborts an
+        // upload in parts itself when its end fails, and `BufWriter::abort` panics once the
+        // writer was shut down.
+        WatchedWriter::new(&mut writer, Arc::clone(&self.failure_epoch))
             .shutdown()
-            .await;
-        if let Err(error) = ended {
-            if let Err(abort) = writer.abort().await {
-                tracing::warn!(error = %abort, path, "cannot abort the unfinished upload");
-            }
-            return Err(error.into());
-        }
+            .await?;
         Ok(written)
     }
 
@@ -309,9 +306,10 @@ impl S3Files {
     }
 
     /// Opens the object at `path` with one `GET`, of `range` or the whole, and returns
-    /// its bytes with the length of the whole object as the answer gave it. Only the
-    /// wait for the answer is watched ([`Self::watched`]): the bytes may take as long as
-    /// the reader does.
+    /// its bytes with the length of the whole object as the answer gave it. The waits on
+    /// the bucket are watched: for the head of the answer ([`Self::watched`]), then for
+    /// each next part of its bytes ([`WatchedStream`]). The time the reader takes between
+    /// two parts is not: the bytes may take as long as the reader does.
     pub(super) async fn open(
         &self,
         path: &str,
@@ -331,17 +329,8 @@ impl S3Files {
             })
             .await?;
         let size = result.meta.size;
-        let failure_epoch = Arc::clone(&self.failure_epoch);
-        let stream = result
-            .into_stream()
-            .map_err(move |error| {
-                let error = StorageError::ObjectStore(error);
-                if super::is_storage_failure(&error) {
-                    failure_epoch.fetch_add(1, Ordering::Release);
-                }
-                error
-            })
-            .boxed();
+        let stream =
+            WatchedStream::new(result.into_stream(), Arc::clone(&self.failure_epoch)).boxed();
         Ok(OpenedFile { stream, size })
     }
 

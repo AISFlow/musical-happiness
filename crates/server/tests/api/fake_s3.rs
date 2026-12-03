@@ -41,6 +41,7 @@ struct Inner {
     next_upload: AtomicUsize,
     failing: AtomicBool,
     stalled: AtomicBool,
+    holding: AtomicBool,
     heads: AtomicUsize,
     gets: AtomicUsize,
     get_bytes: AtomicUsize,
@@ -114,11 +115,20 @@ impl FakeS3 {
         self.inner.failing.store(true, Ordering::SeqCst);
     }
 
-    /// Restores normal S3 request handling after [`Self::fail_requests`] and
-    /// [`Self::stall_requests`]: the requests held by a stall are answered.
+    /// Restores normal S3 request handling after [`Self::fail_requests`],
+    /// [`Self::stall_requests`] and [`Self::hold_bodies`]: the requests and the bytes
+    /// held are answered.
     pub(crate) fn recover_requests(&self) {
         self.inner.failing.store(false, Ordering::SeqCst);
         self.inner.stalled.store(false, Ordering::SeqCst);
+        self.inner.holding.store(false, Ordering::SeqCst);
+    }
+
+    /// Answers every `GET` of a whole object with its head and the first half of its
+    /// bytes, and holds the rest until [`Self::recover_requests`], as a bucket whose
+    /// metadata answers while the nodes that hold the data do not.
+    pub(crate) fn hold_bodies(&self) {
+        self.inner.holding.store(true, Ordering::SeqCst);
     }
 
     /// Holds every S3 request without an answer, as a bucket that stops answering
@@ -143,6 +153,25 @@ async fn wait_while_stalled(inner: &Inner) {
     while inner.stalled.load(Ordering::SeqCst) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+/// The bytes of a whole object while the bucket holds bodies ([`FakeS3::hold_bodies`]):
+/// the first half at once, the rest once it holds them no more.
+fn held_body(inner: &Arc<Inner>, data: &[u8]) -> axum::body::Body {
+    let (first, rest) = data.split_at(data.len() / 2);
+    let first = Bytes::copy_from_slice(first);
+    let rest = Bytes::copy_from_slice(rest);
+    let inner = Arc::clone(inner);
+    let rest = async move {
+        while inner.holding.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, std::io::Error>(rest)
+    };
+    axum::body::Body::from_stream(futures_util::StreamExt::chain(
+        futures_util::stream::iter([Ok(first)]),
+        futures_util::stream::once(rest),
+    ))
 }
 
 impl Drop for FakeS3 {
@@ -404,7 +433,7 @@ fn handle_head(inner: &Inner, key: &str) -> Response {
         .into_response()
 }
 
-fn handle_get(inner: &Inner, key: &str, headers: &HeaderMap) -> Response {
+fn handle_get(inner: &Arc<Inner>, key: &str, headers: &HeaderMap) -> Response {
     if is_ready_key(key) {
         inner.ready_gets.fetch_add(1, Ordering::SeqCst);
     } else {
@@ -465,6 +494,11 @@ fn handle_get(inner: &Inner, key: &str, headers: &HeaderMap) -> Response {
     if counted {
         inner.get_bytes.fetch_add(data.len(), Ordering::SeqCst);
     }
+    let body = if inner.holding.load(Ordering::SeqCst) {
+        held_body(inner, data)
+    } else {
+        axum::body::Body::from(data.clone())
+    };
     (
         StatusCode::OK,
         [
@@ -478,7 +512,7 @@ fn handle_get(inner: &Inner, key: &str, headers: &HeaderMap) -> Response {
                 HeaderValue::from_static("Wed, 01 Jan 2025 00:00:00 GMT"),
             ),
         ],
-        data.clone(),
+        body,
     )
         .into_response()
 }
