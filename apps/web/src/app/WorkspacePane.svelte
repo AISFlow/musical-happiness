@@ -21,12 +21,15 @@
   import OwnSpaceLocked from '$lib/features/account/OwnSpaceLocked.svelte';
   import SignInNotice from '$lib/features/account/SignInNotice.svelte';
   import SsoRequired from '$lib/features/account/SsoRequired.svelte';
+  import { nameOfWorkspace } from '$lib/components/workspace-name.ts';
+  import { invitesPeople, peopleOpener } from '$lib/features/shell/people-opener.svelte.ts';
   import WorkspaceStart from '$lib/features/shell/WorkspaceStart.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     confirmPassword,
     isOwnSpace,
     followDeviceTimeZone,
+    newKinds,
     type Workspace,
     type WorkspaceInfo,
   } from '$lib/state/index.ts';
@@ -70,6 +73,8 @@
     onOpenSettings,
   }: Props = $props();
 
+  /** The shell's opener of the people dialog, which an empty workspace offers its administrator. */
+  const people = peopleOpener();
   const routeWorkspaceId = $derived(workspaceIdOf(router.route));
   const shown = $derived(
     workspace.entered === 'ready' && workspace.info?.id === routeWorkspaceId
@@ -271,5 +276,17 @@
     </LazyView>
   {/key}
 {:else}
-  <WorkspaceStart own={isOwnSpace(shown)} {onAddBoard} />
+  {@const own = isOwnSpace(shown)}
+  <WorkspaceStart
+    {own}
+    name={own ? undefined : nameOfWorkspace(shown, m.shell_workspace_unnamed)}
+    kinds={newKinds(workspace, own)}
+    diary={Boolean(workspace.backend.diary)}
+    {onAddBoard}
+    onInvite={people && invitesPeople(workspace)
+      ? () => {
+          people.open = true;
+        }
+      : undefined}
+  />
 {/if}
