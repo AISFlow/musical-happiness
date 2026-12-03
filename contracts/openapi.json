@@ -1383,6 +1383,17 @@
             },
             "type": "array"
           },
+          "readAt": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "The `updatedAt` of cards of the batch as the client read them, by identifier:\nif one of them has changed since, the batch is refused with 409 and changes\nnothing, as `patchCard`'s `readAt` refuses the change of one. Send it with a\ncompletion of cards that advance their own due date (`recurrence.mode`\n`advance_due`), so that of two clients that complete the same occurrence the\nsecond is refused rather than advancing a card a second step. A card left out\nis changed as it is; one named here must be one of `cardIds`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "updatedProperties": {
             "additionalProperties": true,
             "description": "Property values to set, by property identifier, as `patchCard` sets them: each\nreplaces the card's value for that property, and the card's other values stay.",
@@ -1515,6 +1526,17 @@
           },
           "groupValue": {
             "description": "Value to assign to `groupPropertyId` (`null` or empty clears the property)."
+          },
+          "readAt": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "The `updatedAt` of moved cards as the client read them, by identifier: where the\nmove gives them the value of `groupPropertyId`, it is refused with 409 and changes\nnothing if one of them has changed since, as `patchCard`'s `readAt` refuses the\nchange of one. Send it for cards that a move into the board's done column\ncompletes and that advance their own due date (`recurrence.mode`\n`advance_due`). A card left out is moved as it is; one named here must be one of\n`cardIds`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
           }
         },
         "required": [
@@ -1597,7 +1619,7 @@
             ]
           },
           "readAt": {
-            "description": "The `updatedAt` of the card as the client read it: if the card has changed since,\nthe patch is refused with 409 and changes nothing. Needed with `body`, and\nchecked whenever it is sent.",
+            "description": "The `updatedAt` of the card as the client read it: if the card has changed since,\nthe patch is refused with 409 and changes nothing. Needed with `body`, and\nchecked whenever it is sent. Send it too with a completion of a card that\nadvances its own due date (`recurrence.mode` `advance_due`): of two clients that\ncomplete the same occurrence at about the same time, the second is refused rather\nthan advancing the card a second step. What its editors had typed into the open\nbody and not yet written to the card when such a completion comes does not refuse\nit: the server writes that first, and the completion sets no body. A body written\nto the card before, between the read and the completion, refuses it as any change.",
             "format": "int64",
             "type": [
               "integer",
@@ -1741,6 +1763,21 @@
               "string",
               "null"
             ]
+          },
+          "recurrence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Recurrence",
+                "description": "How the card repeats again, where the change completed its last occurrence (the\nnext would have been past its `until`) and so took its rule away; it keeps the\nfirst date of its chain (`from`). Not with `takeBackNext`, whose `recurrence`\nsays how the card repeats once its next card is gone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restoreTasks": {
+            "description": "Whether the body the card had before a completion that advanced it in place\n(`advance_due`), which unchecked its task items, is given back to it: only while\nits body is still the one that completion wrote, nothing written in it since.\nOtherwise the body stays, and the card is named in\n`RevertedCards::tasks_not_restored`.",
+            "type": "boolean"
           },
           "takeBackNext": {
             "oneOf": [
@@ -6194,6 +6231,7 @@
           "review_due",
           "meeting_upcoming",
           "due_soon",
+          "due_today",
           "added_to_container"
         ],
         "type": "string"
@@ -9220,11 +9258,18 @@
         "type": "object"
       },
       "Recurrence": {
-        "description": "How a card repeats: every `every` days, weeks, months or years, counted from its due\ndate or from the day it was completed.",
+        "description": "How a card repeats: every `every` days, weeks, months or years, counted from its due\ndate or from the day it was completed, optionally constrained to weekdays (`byWeekday`)\nand an inclusive end date (`until`), and either spawning a new card (`spawn_next`) or\nadvancing the card's own due date (`advance_due`) on completion.",
         "properties": {
           "anchor": {
             "$ref": "#/components/schemas/RecurrenceAnchor",
             "description": "What the next due date is counted from."
+          },
+          "byWeekday": {
+            "description": "Specific days of the week for a weekly recurrence (`unit == \"week\"`), kept in\nMonday-to-Sunday order without duplicates. Empty for any other unit or when the\ncard keeps its original weekday.",
+            "items": {
+              "$ref": "#/components/schemas/RecurrenceWeekday"
+            },
+            "type": "array"
           },
           "every": {
             "description": "How many units apart: from 1 to 365.",
@@ -9238,9 +9283,18 @@
             "format": "date",
             "type": "string"
           },
+          "mode": {
+            "$ref": "#/components/schemas/RecurrenceMode",
+            "description": "What happens when the card is completed: spawn the next card (`spawn_next`, the\ndefault) or advance the same card's due date and reset its completion state\n(`advance_due`)."
+          },
           "unit": {
             "$ref": "#/components/schemas/RecurrenceUnit",
             "description": "The unit."
+          },
+          "until": {
+            "description": "Optional inclusive calendar date (`YYYY-MM-DD`) after which no further occurrence\nis scheduled: completing the last occurrence ends the recurrence instead of\nspawning or advancing past `until`.",
+            "format": "date",
+            "type": "string"
           }
         },
         "required": [
@@ -9258,6 +9312,14 @@
         ],
         "type": "string"
       },
+      "RecurrenceMode": {
+        "description": "How a repeating card handles completion.",
+        "enum": [
+          "spawn_next",
+          "advance_due"
+        ],
+        "type": "string"
+      },
       "RecurrenceUnit": {
         "description": "The unit a card repeats by.",
         "enum": [
@@ -9265,6 +9327,19 @@
           "week",
           "month",
           "year"
+        ],
+        "type": "string"
+      },
+      "RecurrenceWeekday": {
+        "description": "A day of the week in Monday-to-Sunday order for weekly recurrences (`byWeekday`).",
+        "enum": [
+          "mon",
+          "tue",
+          "wed",
+          "thu",
+          "fri",
+          "sat",
+          "sun"
         ],
         "type": "string"
       },
@@ -9461,11 +9536,19 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "tasksNotRestored": {
+            "description": "The cards asked to have their task items back (`restoreTasks`) whose body was\nwritten since the completion: it stays as it is, and so do its task items.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
           "cards",
-          "deletedNextIds"
+          "deletedNextIds",
+          "tasksNotRestored"
         ],
         "type": "object"
       },
@@ -10598,9 +10681,25 @@
             "format": "int32",
             "type": "integer"
           },
+          "recurrence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Recurrence",
+                "description": "Recurrence rule configured on this card, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "title": {
             "description": "Card title.",
             "type": "string"
+          },
+          "updatedAt": {
+            "description": "When the card last changed (epoch milliseconds): the `readAt` of a change made\nfrom this item, such as its completion.",
+            "format": "int64",
+            "type": "integer"
           },
           "workspace": {
             "$ref": "#/components/schemas/TodayWorkspaceMeta",
@@ -10616,6 +10715,7 @@
           "icon",
           "overdueDays",
           "title",
+          "updatedAt",
           "workspace"
         ],
         "type": "object"
@@ -13194,6 +13294,7 @@
                 "review_due",
                 "meeting_upcoming",
                 "due_soon",
+                "due_today",
                 "added_to_container"
               ],
               "type": "string"
@@ -15509,7 +15610,7 @@
     },
     "/api/v1/ready": {
       "get": {
-        "description": "The check that the server is ready: the database reads the table of the sessions,\nwhich every signed-in request reads, and this process holds the lock of the server\nin it; and the file storage takes a small file, gives it back and removes it, each\nwithin two seconds. An answer is kept five seconds; a\nrequest after that waits for the checks made anew, up to two and a half seconds\n(a probe's timeout of three seconds is enough), and else gets the answer before.\nNeither answer says why a check failed: the log does.",
+        "description": "The check that the server is ready: the database reads the table of the sessions,\nwhich every signed-in request reads, and this process holds the lock of the server\nin it; and the file storage takes a small file, gives it back and removes it, each\nwithin two seconds. An answer is kept five seconds. On an S3-compatible object store\na passing round trip of the small file is kept 15 minutes, until a request of the\nbucket fails (not for an object that is not there) or goes four seconds unanswered;\nan answer that the files fail is kept its five seconds whatever fails meanwhile. A\nrequest that finds no answer kept waits for the checks made anew two and a half\nseconds at most in all, and else gets the answer before. Neither answer says why a\ncheck failed: the log does.",
         "operationId": "ready",
         "responses": {
           "200": {
@@ -22743,7 +22844,7 @@
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/files/{fileId}": {
       "get": {
-        "description": "The content of a file of the board, for the board's members. A file is asked for\nthrough its own board only: through another board it is not there.\n\nEvery file is sent as `application/octet-stream` and offered as a download\n(`Content-Disposition: attachment`) under the name it was uploaded with, which\n`getFileRecord` has: `filename*` carries that name, and `filename` the `fileId` for a\nreader that knows no `filename*`. A file whose record has no name, or one of more\nthan 255 characters, is offered under its `fileId`. The answer honours `Range` with one\nrange, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the\nfull file). It carries a strong `ETag` derived from the stored version and a\n`Last-Modified` from when the current version was written, and may be cached by the browser of who\nasked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request\nwhose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before\n`Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The content of a file of the board, for the board's members. A file is asked for\nthrough its own board only: through another board it is not there.\n\nEvery file is sent as `application/octet-stream` and offered as a download\n(`Content-Disposition: attachment`) under the name it was uploaded with, which\n`getFileRecord` has: `filename*` carries that name, and `filename` the `fileId` for a\nreader that knows no `filename*`. A file whose record has no name, or one of more\nthan 255 characters, is offered under its `fileId`. The answer honours `Range` with one\nrange, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the\nfull file). It carries a strong `ETag` derived from the stored version and a\n`Last-Modified` from when the current version was written, and may be cached by the browser of who\nasked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request\nwhose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before\n`Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.\nA `HEAD` is answered from the record without reading the file: the headers of the\nwhole file, whatever `Range` it carries.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getFile",
         "parameters": [
           {

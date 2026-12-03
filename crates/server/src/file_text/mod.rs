@@ -67,6 +67,51 @@ pub fn may_have_extractable_text(prefix: &[u8]) -> bool {
     is_zip || is_cfb
 }
 
+/// What text extraction makes of a stored file, judged by its extension before any of
+/// its bytes are read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtractionClass {
+    /// A document format the extractor reads (`.docx`, `.docm`, `.dotx`, `.dotm`,
+    /// `.hwpx`, `.hwp`, `.hwt`, `.doc`, `.dot`): its bytes are read whole, with no peek
+    /// at the header first.
+    Document,
+    /// Media, images, archives, fonts, programs and the packages of other office
+    /// formats (`.xlsx`, `.pptx`), whose bytes hold no text the extractor reads: they
+    /// are not read, and there is no text to search.
+    NoText,
+    /// Anything else, an unknown extension or none (`.pdf`, `.txt`, `.csv`, `.bak`):
+    /// the first [`MAGIC_PREFIX_LEN`] bytes are read, and the rest only if they begin a
+    /// ZIP or OLE2 container, as a document saved under another name would.
+    Sniffed,
+}
+
+/// The [`ExtractionClass`] of a file by its dotted extension, in any case.
+#[must_use]
+pub fn extraction_class(extension: &str) -> ExtractionClass {
+    match extension.to_ascii_lowercase().as_str() {
+        ".docx" | ".docm" | ".dotx" | ".dotm" | ".hwpx" | ".hwp" | ".hwt" | ".doc" | ".dot" => {
+            ExtractionClass::Document
+        }
+        // Video and audio.
+        ".mp4" | ".m4v" | ".mov" | ".avi" | ".mkv" | ".webm" | ".wmv" | ".flv" | ".mpg"
+        | ".mpeg" | ".3gp" | ".mp3" | ".wav" | ".flac" | ".m4a" | ".aac" | ".ogg" | ".oga"
+        | ".opus" | ".wma"
+        // Images.
+        | ".png" | ".jpg" | ".jpeg" | ".gif" | ".webp" | ".avif" | ".bmp" | ".ico" | ".heic"
+        | ".heif" | ".tif" | ".tiff" | ".svg" | ".psd"
+        // Archives and disk images.
+        | ".zip" | ".tar" | ".tgz" | ".gz" | ".bz2" | ".xz" | ".zst" | ".7z" | ".rar"
+        | ".dmg" | ".iso" | ".img"
+        // Packages of other office formats, which the extractor does not read.
+        | ".xlsx" | ".xlsm" | ".xltx" | ".pptx" | ".pptm" | ".potx" | ".ppsx" | ".odt"
+        | ".ods" | ".odp" | ".epub"
+        // Installers, programs and fonts.
+        | ".pkg" | ".exe" | ".msi" | ".dll" | ".so" | ".dylib" | ".apk" | ".ipa" | ".jar"
+        | ".wasm" | ".woff" | ".woff2" | ".ttf" | ".otf" => ExtractionClass::NoText,
+        _ => ExtractionClass::Sniffed,
+    }
+}
+
 /// Normalized plain text extracted from an attachment together with whether any byte or
 /// unpacked-stream limit truncated the output.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -118,11 +163,7 @@ pub fn extract_file_text_with_status(bytes: &[u8]) -> ExtractedText {
         || bytes.get(..4) == Some(ZIP_EMPTY_ARCHIVE.as_slice())
     {
         if zip_docs::extract_zip_document(bytes, &mut budget, &mut out) {
-            let truncated = out.is_full() || budget == 0;
-            return ExtractedText {
-                text: out.finish(),
-                truncated,
-            };
+            return finished(out, budget);
         }
         return ExtractedText::EMPTY;
     }
@@ -131,22 +172,22 @@ pub fn extract_file_text_with_status(bytes: &[u8]) -> ExtractedText {
         && let Some(cfb) = Cfb::parse(bytes)
     {
         if hwp::extract_hwp(&cfb, &mut budget, &mut out) {
-            let truncated = out.is_full() || budget == 0;
-            return ExtractedText {
-                text: out.finish(),
-                truncated,
-            };
+            return finished(out, budget);
         }
         if doc::extract_doc(&cfb, &mut budget, &mut out) {
-            let truncated = out.is_full() || budget == 0;
-            return ExtractedText {
-                text: out.finish(),
-                truncated,
-            };
+            return finished(out, budget);
         }
     }
 
     ExtractedText::EMPTY
+}
+
+/// The text `out` collected, truncated if the collector left anything out or the
+/// unpacked-byte `budget` ran out.
+fn finished(out: TextCollector, budget: u64) -> ExtractedText {
+    let mut extracted = out.finish();
+    extracted.truncated |= budget == 0;
+    extracted
 }
 
 /// Extracts normalized searchable UTF-8 plain text from `bytes` (at most

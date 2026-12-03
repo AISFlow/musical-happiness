@@ -10,11 +10,12 @@ import { fail } from './refuse.ts';
 const ALLOWED_EXTENSIONS = ['.hwp', '.hwpx', '.docx'] as const;
 const MAX_MEMORY_IMPORT_BYTES = 32 * 1024 * 1024;
 
-/** Derives a page title from an explicit title or uploaded filename stem. */
+/** Derives an NFC-normalized page title from an explicit title or uploaded filename stem. */
 export function deriveImportedTitle(explicit: string | undefined, filename: string): string {
-  const trimmed = explicit?.trim() ?? '';
+  const trimmed = explicit?.trim().normalize('NFC') ?? '';
   if (trimmed !== '') return trimmed;
-  const base = filename.split(/[/\\]/).at(-1) ?? '';
+  const normalized = filename.normalize('NFC');
+  const base = normalized.split(/[/\\]/).at(-1) ?? '';
   const lower = base.toLowerCase();
   for (const ext of ALLOWED_EXTENSIONS) {
     if (lower.endsWith(ext) && base.length > ext.length) {

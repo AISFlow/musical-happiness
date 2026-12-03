@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use fvoci_model::{BlockType, SearchKind};
+use unicode_normalization::UnicodeNormalization as _;
 
 use crate::Store;
 use crate::db::{Dialect, Id, Scope, Sql};
@@ -64,15 +65,36 @@ fn needle(word: &str) -> String {
     word.to_ascii_lowercase()
 }
 
-/// Adds the condition that the column `column` of `b`, with its ASCII letters in lower
-/// case and no other letter changed, holds `word`. SQLite's `lower` changes ASCII
-/// letters alone; PostgreSQL's does under the collation `C`.
+/// The forms a word is looked for in: composed (NFC), as the server stores text now,
+/// and decomposed (NFD), as a title or a body pasted from macOS before that may hold it,
+/// where the two differ. A word asked for in either form finds text stored in either.
+fn needles(word: &str) -> (String, Option<String>) {
+    let composed: String = needle(word).nfc().collect();
+    let decomposed: String = composed.nfd().collect();
+    let decomposed = (decomposed != composed).then_some(decomposed);
+    (composed, decomposed)
+}
+
+/// Adds the condition, in parentheses, that the column `column` of `b`, with its ASCII
+/// letters in lower case and no other letter changed, holds `word` in one of its
+/// [`needles`]. SQLite's `lower` changes ASCII letters alone; PostgreSQL's does under
+/// the collation `C`.
 fn push_holds(sql: &mut Sql, dialect: Dialect, column: &'static str, word: &str) {
+    let (composed, decomposed) = needles(word);
+    sql.push("(");
+    push_holds_needle(sql, dialect, column, composed);
+    if let Some(decomposed) = decomposed {
+        sql.push(" OR ");
+        push_holds_needle(sql, dialect, column, decomposed);
+    }
+    sql.push(")");
+}
+
+/// Adds the condition that `column` holds `needle` as it is.
+fn push_holds_needle(sql: &mut Sql, dialect: Dialect, column: &'static str, needle: String) {
     match dialect {
-        Dialect::Sqlite => sql.push_bind(["instr(lower(", column, "), "], needle(word)),
-        Dialect::Postgres => {
-            sql.push_bind(["strpos(lower(", column, " COLLATE \"C\"), "], needle(word))
-        }
+        Dialect::Sqlite => sql.push_bind(["instr(lower(", column, "), "], needle),
+        Dialect::Postgres => sql.push_bind(["strpos(lower(", column, " COLLATE \"C\"), "], needle),
     };
     sql.push(") > 0");
 }
@@ -278,5 +300,15 @@ mod tests {
         assert_eq!(needle("100%"), "100%");
         assert_eq!(needle(r"A_b\C"), r"a_b\c");
         assert_eq!(needle("ÉTÉ API"), "ÉtÉ api");
+    }
+
+    #[test]
+    fn a_word_is_looked_for_composed_and_decomposed() {
+        let composed = "환불";
+        let decomposed = "\u{1112}\u{116A}\u{11AB}\u{1107}\u{116E}\u{11AF}";
+        let both = (composed.to_owned(), Some(decomposed.to_owned()));
+        assert_eq!(needles(composed), both, "asked for in NFC");
+        assert_eq!(needles(decomposed), both, "asked for in NFD");
+        assert_eq!(needles("API"), ("api".to_owned(), None), "one form only");
     }
 }

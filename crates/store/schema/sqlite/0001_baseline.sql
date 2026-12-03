@@ -349,18 +349,22 @@ CREATE INDEX card_assignees_user_idx
     ON card_assignees (user_id);
 CREATE INDEX card_assignees_card_idx ON card_assignees (card_id);
 
-CREATE TABLE card_due_notices (
-    org_id TEXT NOT NULL DEFAULT '',
-    card_id TEXT NOT NULL,
+CREATE TABLE due_reminder_sent (
+    org_id TEXT NOT NULL DEFAULT '' REFERENCES organizations (id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    due_key TEXT NOT NULL,
-    notified_at INTEGER NOT NULL,
-    PRIMARY KEY (org_id, card_id, user_id, due_key)
+    block_id TEXT NOT NULL,
+    due_date TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('day_before', 'due_day')),
+    sent_at INTEGER NOT NULL,
+    due_at INTEGER,
+    PRIMARY KEY (org_id, user_id, block_id, due_date, kind)
 ) STRICT;
-CREATE INDEX card_due_notices_card_idx
-    ON card_due_notices (card_id);
-CREATE INDEX card_due_notices_user_idx
-    ON card_due_notices (user_id);
+CREATE INDEX due_reminder_sent_block_idx
+    ON due_reminder_sent (block_id);
+CREATE INDEX due_reminder_sent_user_idx
+    ON due_reminder_sent (user_id);
+CREATE INDEX due_reminder_sent_sent_at_idx
+    ON due_reminder_sent (sent_at);
 
 CREATE TABLE card_events (
     id TEXT NOT NULL PRIMARY KEY,
@@ -694,7 +698,7 @@ CREATE INDEX meeting_attendance_user_idx
 CREATE TABLE notification_outbox (
     org_id TEXT NOT NULL,
     recipient_id TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon', 'added_to_container')),
+    kind TEXT NOT NULL CHECK (kind IN ('mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon', 'due_today', 'added_to_container')),
     source_id TEXT NOT NULL,
     block_id TEXT NOT NULL,
     container_id TEXT NOT NULL,
@@ -724,7 +728,7 @@ CREATE TABLE notifications (
     times INTEGER NOT NULL DEFAULT 1,
     doers TEXT NOT NULL DEFAULT '[]',
     counted TEXT NOT NULL DEFAULT '[]',
-    kind TEXT NOT NULL DEFAULT 'mention' CHECK (kind IN ('mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon', 'added_to_container')),
+    kind TEXT NOT NULL DEFAULT 'mention' CHECK (kind IN ('mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon', 'due_today', 'added_to_container')),
     actor_token_name TEXT,
     archived_at INTEGER,
     PRIMARY KEY (org_id, id)

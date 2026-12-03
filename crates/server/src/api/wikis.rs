@@ -14,6 +14,7 @@ use fvoci_model::{
     PageDuplicate, PageMove, PageNode, PagePatch, PageWithReactions, Problem,
 };
 use serde::Deserialize;
+use unicode_normalization::UnicodeNormalization as _;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -662,7 +663,8 @@ async fn read_import_form(
                     )
                     .with_parameter(IMPORT_FILE_FIELD));
                 }
-                let Some(filename) = field.file_name().map(str::to_owned) else {
+                let Some(filename) = field.file_name().map(|name| name.nfc().collect::<String>())
+                else {
                     return Err(AppError::bad_request(NO_IMPORT_FILE_PART)
                         .with_parameter(IMPORT_FILE_FIELD));
                 };
@@ -674,8 +676,8 @@ async fn read_import_form(
                 file_part = Some((filename, bytes));
             }
             Some("title") => {
-                title =
-                    Some(read_text_field_bounded(field, MAX_IMPORT_TITLE_BYTES, "title").await?);
+                let raw = read_text_field_bounded(field, MAX_IMPORT_TITLE_BYTES, "title").await?;
+                title = Some(raw.nfc().collect());
             }
             Some("parentId") => {
                 parent_id =
