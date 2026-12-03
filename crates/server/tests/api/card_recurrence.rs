@@ -848,3 +848,79 @@ async fn undoing_the_completion_of_the_last_occurrence_gives_the_rule_back() {
     );
     th.teardown().await;
 }
+
+/// The undo of reopening a done card that advances its own due date sets it back to
+/// done as it was: no completion of it, so its due date stays, its rule with its chain,
+/// and its body's task items stay checked (the body is not written at all, so nothing
+/// is written past the documents its editors may have open).
+#[tokio::test]
+async fn undoing_the_reopening_of_a_done_card_that_advances_itself_sets_it_back_as_it_was() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let task = |checked: bool| {
+        json!({"type": "doc", "content": [
+            {"type": "taskList", "content": [{"type": "taskItem", "attrs": {"checked": checked},
+                "content": [{"type": "paragraph", "content": [{"type": "text", "text": "reconcile"}]}]}]}
+        ]})
+    };
+    let done: Card = th
+        .client
+        .post(
+            &cards_path(&board_id),
+            &json!({
+                "title": "closed books",
+                "body": task(true),
+                "recurrence": {"every": 1, "unit": "month", "anchor": "due", "mode": "advance_due"},
+                "properties": {STATUS: "done", DUE: {"from": "2099-01-31"}}
+            }),
+        )
+        .await
+        .created_json();
+    let rule = done.recurrence.clone();
+    assert!(rule.is_some(), "a done card keeps its rule: {done:?}");
+    let reopened: Card = th
+        .client
+        .patch(
+            &card_path(&done.id),
+            &json!({"updatedProperties": {STATUS: "todo"}}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(reopened.properties[STATUS], json!("todo"));
+    assert_eq!(reopened.properties[DUE], json!({"from": "2099-01-31"}));
+
+    let undo = json!({"cards": [{"cardId": done.id, "updatedProperties": {STATUS: "done"}}]});
+    let reverted: Value = th
+        .client
+        .post(&revert_path(&board_id), &undo)
+        .await
+        .ok_json();
+    assert_eq!(
+        reverted["cards"][0]["properties"][STATUS],
+        json!("done"),
+        "{reverted}"
+    );
+    let undone: Card = th.client.get(&card_path(&done.id)).await.ok_json();
+    assert_eq!(
+        undone.properties[STATUS],
+        json!("done"),
+        "done again, not advanced"
+    );
+    assert_eq!(
+        undone.properties[DUE],
+        json!({"from": "2099-01-31"}),
+        "the due date stays"
+    );
+    assert_eq!(undone.recurrence, rule, "the rule stays, its chain with it");
+    let body = crate::collab::body_of(&undone).expect("a body").to_string();
+    assert!(
+        body.contains(r#""checked":true"#),
+        "the task items stay checked: {body}"
+    );
+    assert_eq!(
+        crate::collab::body_of(&undone),
+        crate::collab::body_of(&done),
+        "the body is not written"
+    );
+    th.teardown().await;
+}

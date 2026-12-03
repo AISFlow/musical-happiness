@@ -115,6 +115,29 @@ export function advancedFrom(
 }
 
 /**
+ * Whether `read`, `before` read again after `patch`, a write whose answer was lost, holds that
+ * write as a completion that advanced it in place: the write made the card done, and the server
+ * sent it anew (another `updatedAt`), due otherwise and not done again, though the write named
+ * no due date. Its values are then not the ones written, and the write was stored all the same.
+ */
+export function storedAsAdvance(
+  board: Container | undefined,
+  before: Card | undefined,
+  read: Card,
+  patch: CardPatch,
+): boolean {
+  const rule = board?.doneWhen;
+  return (
+    rule !== undefined &&
+    before !== undefined &&
+    read.updatedAt !== before.updatedAt &&
+    isDoneValue(rule, patch.updatedProperties?.[rule.propertyId]) &&
+    !isDoneValue(rule, cardProperty(read, rule.propertyId)) &&
+    advancedFrom(board, before, read, propertiesOf(patch)) !== undefined
+  );
+}
+
+/**
  * The rule a change of the properties `changed` took away from `before` by completing its last
  * occurrence: `after` is done, repeats no more and made no next card. Undefined otherwise.
  */

@@ -68,7 +68,7 @@ pub(crate) struct NextCard {
 
 /// Whether cards of `board` may repeat: it has a rule of done whose property it has,
 /// and names a date property of its own as its due date.
-fn repeats_on(board: &Container) -> bool {
+pub(crate) fn repeats_on(board: &Container) -> bool {
     let named_due = board.due_date_property_id.as_deref().is_some_and(|due| {
         board.card_properties.iter().any(|definition| {
             definition.id == due && definition.property_type == PropertyType::Date

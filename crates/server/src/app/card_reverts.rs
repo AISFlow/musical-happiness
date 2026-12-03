@@ -21,6 +21,11 @@ impl App {
     /// set back are told as changed, the next cards taken back as deleted, and the other
     /// cards numbered anew to make room as changed too.
     ///
+    /// A card set back to done that advances its own due date (`advance_due`) is done
+    /// again as it was, not completed anew (`Store::revert_cards`): its due date stays and
+    /// its body is not written, so nothing is written past the documents its editors
+    /// have open.
+    ///
     /// # Errors
     ///
     /// Returns [`REVERT_CARDS_DENIED`] as [`Reached::require`] does, and what the store

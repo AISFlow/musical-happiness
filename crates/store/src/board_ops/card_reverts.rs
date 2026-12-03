@@ -4,16 +4,19 @@
 use std::collections::HashMap;
 
 use fvoci_model::{
-    Block, BlockPatch, BlockType, CardRevertBatch, CardRevertItem, PropertyChanges,
-    RECURRED_TO_FIELD, RECURRENCE_FIELD, Recurrence, RefusalReason, Refusals,
+    Block, BlockPatch, BlockType, CardRevertBatch, CardRevertItem, Container, PropertyChanges,
+    RECURRED_TO_FIELD, RECURRENCE_FIELD, Recurrence, RecurrenceMode, RefusalReason, Refusals,
+    is_card_done,
 };
 use serde_json::Value;
 
 use super::{blocks_in_order, lock_live_board};
 use crate::blocks::{self, patch_block, patch_block_naming};
 use crate::body_versions::BodyWrite;
+use crate::card_recurrence::repeats_on;
 use crate::card_room;
-use crate::card_values;
+use crate::card_values::{self, NamedCards};
+use crate::containers;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
@@ -47,6 +50,10 @@ impl Store {
     /// repeating again. The values are checked as `patchCard` checks them, the Gantt
     /// dependencies too, once every card is set back.
     ///
+    /// A card set back to done is no completion where it advances its own due date
+    /// (`advance_due`): it is done again as it was, its due date, body and rule as they
+    /// are ([`write_back`]).
+    ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the board is none, [`StoreError::Refused`]
@@ -62,6 +69,7 @@ impl Store {
         batch.check_request()?;
         self.transaction(async |scope| {
             lock_live_board(scope, board_id).await?;
+            let board = containers::get_container(scope, board_id).await?;
             let live = live_cards(scope, board_id, &batch.cards).await?;
             let mut reverted = RevertedCardBlocks::default();
             let mut placed: Vec<(String, String)> = Vec::new();
@@ -83,16 +91,14 @@ impl Store {
                 .await?;
                 let patch = patch_of(item, repeats);
                 if patch != BlockPatch::default() {
-                    let (_, cards_named) = patch_block_naming(
-                        scope,
-                        &item.card_id,
-                        &patch,
+                    let back = WriteBack {
+                        board: &board,
+                        existing,
+                        patch: &patch,
                         user_id,
-                        BodyWrite::Whole,
                         telling,
-                    )
-                    .await?;
-                    named.extend(cards_named);
+                    };
+                    named.extend(write_back(scope, back).await?);
                 }
                 if let Some(order) = &item.order {
                     placed.push((item.card_id.clone(), order.clone()));
@@ -115,6 +121,102 @@ impl Store {
         })
         .await
     }
+}
+
+/// One card's patch set back by [`Store::revert_cards`].
+struct WriteBack<'a> {
+    /// The board, as the batch read it under its lock.
+    board: &'a Container,
+    /// The card as it is before the patch.
+    existing: &'a Block,
+    /// What sets it back.
+    patch: &'a BlockPatch,
+    /// Who sets it back.
+    user_id: &'a str,
+    /// Who is told of whom its values newly name.
+    telling: Telling,
+}
+
+/// Writes `back.patch` on its card, and gives the cards its values newly name.
+///
+/// A patch that makes done a card that advances its own due date (`advance_due`) sets
+/// back a state the card was in, not a completion of it: written as such, the store
+/// would advance its due date and uncheck the task items of its body, outside the
+/// documents its editors have open. So it is written without the card's rule, which no
+/// write completes, and the rule goes back in a second write of the same transaction,
+/// to a card done already: the rule as the patch gives it back, or as the card has it.
+async fn write_back(
+    scope: &mut Scope<'_>,
+    back: WriteBack<'_>,
+) -> Result<Vec<NamedCards>, StoreError> {
+    let WriteBack {
+        board,
+        existing,
+        patch,
+        user_id,
+        telling,
+    } = back;
+    let card_id = existing.id.as_str();
+    if !completes_in_place(board, existing, patch) {
+        let (_, named) =
+            patch_block_naming(scope, card_id, patch, user_id, BodyWrite::Whole, telling).await?;
+        return Ok(named);
+    }
+    let rule = patch
+        .updated_fields
+        .get(RECURRENCE_FIELD)
+        .or_else(|| existing.fields.get(RECURRENCE_FIELD))
+        .cloned();
+    let mut without_rule = patch.clone();
+    without_rule.updated_fields.remove(RECURRENCE_FIELD);
+    without_rule
+        .deleted_fields
+        .push(RECURRENCE_FIELD.to_owned());
+    let (_, named) = patch_block_naming(
+        scope,
+        card_id,
+        &without_rule,
+        user_id,
+        BodyWrite::Whole,
+        telling,
+    )
+    .await?;
+    if let Some(rule) = rule {
+        let mut rule_back = BlockPatch::default();
+        rule_back
+            .updated_fields
+            .insert(RECURRENCE_FIELD.to_owned(), rule);
+        patch_block(
+            scope,
+            card_id,
+            &rule_back,
+            user_id,
+            BodyWrite::Whole,
+            Telling::Nobody,
+        )
+        .await?;
+    }
+    Ok(named)
+}
+
+/// Whether `patch` completes `existing`, a card that advances its own due date
+/// (`advance_due`, as it has it or as the patch gives it back) on a board whose cards
+/// repeat: it is not done, and the patch makes it done.
+fn completes_in_place(board: &Container, existing: &Block, patch: &BlockPatch) -> bool {
+    if !repeats_on(board) {
+        return false;
+    }
+    let mut after = existing.clone();
+    after.drop_malformed_fields();
+    patch.apply(&mut after);
+    let done = |card: &Block| {
+        card.card_values().is_some_and(|values| {
+            is_card_done(values, &board.card_properties, board.done_when.as_ref())
+        })
+    };
+    Recurrence::of_fields(&after.fields).is_some_and(|rule| rule.mode == RecurrenceMode::AdvanceDue)
+        && !done(existing)
+        && done(&after)
 }
 
 /// The live cards of the board the items name, by identifier. An item that names a

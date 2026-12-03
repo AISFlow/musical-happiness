@@ -5,8 +5,8 @@
  * revert gives cards their values and places back, and takes back the next
  * card a completion made, all or none.
  */
-import type { Recurrence } from '../../logic/recurrence.ts';
-import type { Container } from '../../logic/wire.ts';
+import { boardLetsCardsRepeat, isDoneValue, type Recurrence } from '../../logic/recurrence.ts';
+import { cardProperty, cardRecurrence, type Container } from '../../logic/wire.ts';
 import type {
   CardMovesInput,
   CardMovesOutput,
@@ -135,6 +135,38 @@ function writeCard(
   return changed;
 }
 
+/**
+ * Whether `patch` makes done `card`, which advances its own due date (`advance_due`, as it has
+ * it or as the patch gives it back), on a board whose cards repeat: as the server's
+ * `completes_in_place`, a set back of a state it was in, not a completion.
+ */
+function completesInPlace(board: Container, card: StoredCard, patch: CardPatch): boolean {
+  const rule = board.doneWhen;
+  if (!rule || !boardLetsCardsRepeat(board)) return false;
+  const after = applyCardPatch(card, patch);
+  const done = (one: StoredCard): boolean => isDoneValue(rule, cardProperty(one, rule.propertyId));
+  return cardRecurrence(after)?.mode === 'advance_due' && !done(card) && done(after);
+}
+
+/**
+ * Writes `patch` back on `card`. One that makes done a card that advances its own due date is
+ * written without its rule, which then goes back as it was given or kept: its due date and body
+ * stay as they are (the server's `write_back`).
+ */
+function writeBack(
+  ctx: MemoryContainerContext,
+  board: Container,
+  card: StoredCard,
+  patch: CardPatch,
+  made: StoredCard[],
+): StoredCard {
+  if (!completesInPlace(board, card, patch)) return writeCard(ctx, board, card, patch, made);
+  const rule = cardRecurrence(applyCardPatch(card, patch));
+  const changed = writeCard(ctx, board, card, { ...patch, recurrence: null }, made);
+  if (rule) changed.fields.recurrence = structuredClone(rule);
+  return changed;
+}
+
 /** What one item of a revert does, as it is found before anything is written. */
 interface Planned {
   item: CardRevertInput;
@@ -190,7 +222,7 @@ export function revertMemoryCards(
       batchDeleteMemoryCards(ctx, boardId, [goes]);
       deletedNextIds.push(goes);
     }
-    const changed = writeCard(
+    const changed = writeBack(
       ctx,
       board,
       card,
