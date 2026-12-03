@@ -73,6 +73,7 @@ import { MemoryTime } from './time.ts';
 import { deletedContainersOf } from './trash.ts';
 import { MemoryWatches } from './unit-watch.ts';
 import { usersAmong, usersMatching, usersNamed } from './users.ts';
+import { MemorySpreadsheetImports } from './spreadsheet-import.ts';
 import { MemoryWikis } from './wikis.ts';
 import type { World } from './world.ts';
 
@@ -102,6 +103,7 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly markdown = new MemoryMarkdowns(this, (signal) => this.gate('markdown', signal));
   readonly reactions = new MemoryReactions(this, () => this.gate('reactions'));
   readonly time = new MemoryTime(this, () => this.gate('time'));
+  readonly spreadsheets = new MemorySpreadsheetImports(this, () => this.gate('spreadsheets'));
   readonly privacy: MemoryPrivacy;
   readonly #assistant: MemoryAssistant;
   readonly #categories = new MemoryCategories(this, (method, workspaceId) =>

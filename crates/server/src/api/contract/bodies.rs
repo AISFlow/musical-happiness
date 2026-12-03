@@ -304,6 +304,37 @@ pub(crate) struct FileForm {
     file: Vec<u8>,
 }
 
+/// A multipart form uploading a spreadsheet to preview before importing it as the cards
+/// of a board.
+#[derive(Debug, ToSchema)]
+#[schema(rename_all = "camelCase")]
+pub(crate) struct SpreadsheetPreviewForm {
+    /// The `.csv`, `.tsv` or `.xlsx` file (with a file name), of at most 16 MiB.
+    #[schema(value_type = String, format = Binary)]
+    file: Vec<u8>,
+    /// The name of the sheet of a workbook to preview; left out, its first visible sheet
+    /// with cells.
+    #[schema(nullable = false)]
+    sheet: Option<String>,
+    /// The board the cards would be added to; left out for a new board. Checked as the
+    /// import into it is: 403 or 404 unless the caller may add cards to it.
+    #[schema(nullable = false)]
+    board_id: Option<String>,
+}
+
+/// A multipart form uploading a spreadsheet to import as the cards of a board.
+#[derive(Debug, ToSchema)]
+#[schema(rename_all = "camelCase")]
+pub(crate) struct SpreadsheetImportForm {
+    /// The `.csv`, `.tsv` or `.xlsx` file (with a file name), of at most 16 MiB.
+    #[schema(value_type = String, format = Binary)]
+    file: Vec<u8>,
+    /// How the import reads the file, as JSON text; left out, every column as its
+    /// preview infers it.
+    #[schema(nullable = false)]
+    options: Option<fvoci_model::SpreadsheetImportOptions>,
+}
+
 /// A multipart form uploading a `.hwp`, `.hwpx`, or `.docx` document to import as a wiki
 /// page.
 #[derive(Debug, ToSchema)]

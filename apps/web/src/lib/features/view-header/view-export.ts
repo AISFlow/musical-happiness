@@ -1,10 +1,12 @@
 /**
- * Lazy-loaded CSV and iCalendar menu actions for `ViewHeader.svelte`:
+ * Lazy-loaded CSV and iCalendar menu actions for `ViewHeader.svelte`, and
+ * the line that opens the spreadsheet import beside them:
  * snapshots `board`, `view`, and `cards()` synchronously when clicked so
  * switching views or filters while the export module downloads never exports
  * another view's cards, and reports chunk load failures to the workspace.
  */
 import CalendarPlusIcon from '@lucide/svelte/icons/calendar-plus';
+import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FileSpreadsheetIcon from '@lucide/svelte/icons/file-spreadsheet';
 
 import { loadModule } from '$lib/chunk-reload.svelte.ts';
@@ -31,6 +33,27 @@ export interface ViewExportLoaders {
 /** Whether the view has a property to put its cards on days by. */
 export function canSaveViewIcs(board: BoardStore, view: BoardView): boolean {
   return displayProperty(view.fields.dateProperty, board.board?.cardProperties ?? []) !== undefined;
+}
+
+/**
+ * "Import spreadsheet…", beside the export, for an editor of the board, where
+ * the page offers it (`open`; a public link does not).
+ */
+export function importSpreadsheetActions(
+  board: BoardStore,
+  separated: boolean,
+  open: (() => void) | undefined,
+): MenuAction[] {
+  if (!open || !board.canEdit) return [];
+  return [
+    {
+      id: 'import-spreadsheet',
+      label: m.board_import_open(),
+      icon: FileInputIcon,
+      separated,
+      run: open,
+    },
+  ];
 }
 
 /** Builds the CSV (and, when dated, iCalendar) export menu items for a view. */

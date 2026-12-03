@@ -4,8 +4,9 @@
   component keeps the store and the address in step.
 
   The parts are features of their own and meet here (src/lib/README.md):
-  `view-header`, the views (`kanban`, `table`, `gallery`, `calendar`, `gantt`, `canvas`), and
-  `card`. All six board views and the card dialog are loaded on demand via `LazyChunk`.
+  `view-header`, the views (`kanban`, `table`, `gallery`, `calendar`, `gantt`, `canvas`),
+  `card`, and `board-import`. All six board views, the card dialog and the spreadsheet
+  import are loaded on demand via `LazyChunk`.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -18,6 +19,9 @@
   const calendarChunk = new LazyChunk(() => import('$lib/features/views/calendar/Calendar.svelte'));
   const managedContainerChunk = new LazyChunk(() => import('./ManagedContainer.svelte'));
   const boardCardDialogChunk = new LazyChunk(() => import('./BoardCardDialog.svelte'));
+  const importChunk = new LazyChunk(
+    () => import('$lib/features/board-import/ImportSpreadsheetDialog.svelte'),
+  );
 </script>
 
 <script lang="ts">
@@ -121,6 +125,8 @@
   });
 
   let page = $state<HTMLElement>();
+  /** The spreadsheet import, from "…" of the view. */
+  let importOpen = $state(false);
 
   /** Joins the open board shown, then puts the focus on the board, where the button was. */
   async function join(): Promise<void> {
@@ -272,6 +278,12 @@
       onAddCard={() => void addCard()}
       exportCards={isSharedRoute(router.route) ? undefined : () => cards}
       {cardHref}
+      onImportSpreadsheet={isSharedRoute(router.route)
+        ? undefined
+        : () => {
+            importChunk.ensure();
+            importOpen = true;
+          }}
     />
     <div class="min-h-0 flex-1">
       {#if view.fields.viewType === 'board'}
@@ -347,6 +359,18 @@
         cardId={routeCardId}
         {cardHref}
         onOpenCard={openCard}
+      />
+    {/snippet}
+  </LazyDialog>
+  <LazyDialog chunk={importChunk} bind:open={importOpen}>
+    {#snippet children(ImportSpreadsheetDialog)}
+      <ImportSpreadsheetDialog
+        bind:open={importOpen}
+        {board}
+        onOpenBoard={(boardId: string, viewId: string) => {
+          if (routeWorkspaceId)
+            router.go({ kind: 'board', workspaceId: routeWorkspaceId, boardId, viewId });
+        }}
       />
     {/snippet}
   </LazyDialog>

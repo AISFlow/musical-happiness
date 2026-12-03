@@ -41,6 +41,7 @@ import { ServerMarkdowns } from './markdowns.ts';
 import { ServerNotifications } from './notifications.ts';
 import { ServerPeople } from './people.ts';
 import { ServerReferences } from './references.ts';
+import { ServerSpreadsheetImports } from './spreadsheet-import.ts';
 import { ServerTime } from './time.ts';
 import { ServerAssistant } from './ai.ts';
 import { ServerReactions } from './reactions.ts';
@@ -80,6 +81,8 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly diary: ServerDiaries;
   /** The courses and their chapters and units, under the workspace of each course. */
   readonly course: ServerCourses;
+  /** Spreadsheets read as the cards of a new board or of one there is. */
+  readonly spreadsheets: ServerSpreadsheetImports;
   /** The versions kept of the bodies of cards. */
   readonly bodyVersions: BodyVersions;
   readonly cardActivity: CardActivity;
@@ -167,6 +170,10 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     this.wiki = new ServerWikis(request, learn);
     this.diary = new ServerDiaries(request, learn);
     this.course = new ServerCourses(request, learn);
+    this.spreadsheets = new ServerSpreadsheetImports(
+      (path, params, options, workspaceId) => this.inWorkspace(path, params, options, workspaceId),
+      learn,
+    );
   }
 
   /** A request under the workspace of the container `wikiId`, `diaryId`, or `courseId` names. */

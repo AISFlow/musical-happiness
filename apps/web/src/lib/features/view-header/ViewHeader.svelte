@@ -63,7 +63,7 @@
   import { conditionCount } from './filter-edit.ts';
   import QuickFilters from './QuickFilters.svelte';
   import { asideTools, viewTitle, type Icon } from './texts.ts';
-  import { viewExportActions } from './view-export.ts';
+  import { importSpreadsheetActions, viewExportActions } from './view-export.ts';
   import {
     dependenciesChoices,
     dependenciesName,
@@ -95,6 +95,8 @@
     exportCards?: (() => readonly Card[]) | undefined;
     /** The address of a card, which an event of the calendar of the view links to. */
     cardHref?: ((cardId: string) => string) | undefined;
+    /** Opens the spreadsheet import; without it, "…" offers none. */
+    onImportSpreadsheet?: (() => void) | undefined;
   }
 
   let {
@@ -106,6 +108,7 @@
     onAddCard,
     exportCards,
     cardHref,
+    onImportSpreadsheet,
   }: Props = $props();
 
   const pickers = new PickerPresentation();
@@ -258,7 +261,10 @@
   /** The lines of "…": the tools it holds for an editor, then the file of the view. */
   const moreActions = $derived.by<MenuAction[]>(() => {
     const tools = canEdit ? asideActions : [];
-    return [...tools, ...viewExportActions(board, view, exportCards, cardHref, tools.length > 0)];
+    const importing = importSpreadsheetActions(board, tools.length > 0, onImportSpreadsheet);
+    const separated = tools.length > 0 && importing.length === 0;
+    const exports = viewExportActions(board, view, exportCards, cardHref, separated);
+    return [...tools, ...importing, ...exports];
   });
 
   /** A tool that is not drawn: an unseen element where "…" is in the row, for its popover to open at. */

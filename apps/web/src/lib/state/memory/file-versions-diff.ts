@@ -23,16 +23,26 @@ interface RawEdit {
  * Decompresses raw DEFLATE bytes via Web Streams (`DecompressionStream`) up to
  * `maxBytes`, aborting immediately if a ZIP bomb would exceed the cap.
  */
-async function inflateRaw(
+export async function inflateRaw(
   compressed: Uint8Array,
   maxBytes: number,
 ): Promise<Uint8Array | undefined> {
-  if (
-    typeof ReadableStream === 'undefined' ||
-    typeof DecompressionStream === 'undefined' ||
-    maxBytes <= 0
-  ) {
-    return undefined;
+  if (maxBytes <= 0) return undefined;
+  const inflated = await inflateRawWithin(compressed, maxBytes);
+  return inflated instanceof Uint8Array ? inflated : undefined;
+}
+
+/**
+ * Raw DEFLATE bytes decompressed up to `maxBytes`, or why not: `tooLarge`
+ * when they unpack to more (aborted as soon as they would), `corrupt` when
+ * they are no DEFLATE stream (or the platform cannot read one).
+ */
+export async function inflateRawWithin(
+  compressed: Uint8Array,
+  maxBytes: number,
+): Promise<Uint8Array | 'tooLarge' | 'corrupt'> {
+  if (typeof ReadableStream === 'undefined' || typeof DecompressionStream === 'undefined') {
+    return 'corrupt';
   }
   const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
     start(controller) {
@@ -50,7 +60,7 @@ async function inflateRaw(
       if (done) break;
       if (total + value.byteLength > maxBytes) {
         await reader.cancel();
-        return undefined;
+        return 'tooLarge';
       }
       chunks.push(value);
       total += value.byteLength;
@@ -64,7 +74,7 @@ async function inflateRaw(
     return out;
   } catch {
     await reader.cancel().catch(() => undefined);
-    return undefined;
+    return 'corrupt';
   } finally {
     reader.releaseLock();
   }

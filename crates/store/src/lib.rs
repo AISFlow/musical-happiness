@@ -21,6 +21,7 @@ mod audit;
 mod block_derived;
 mod blocks;
 mod board_ops;
+mod board_spreadsheet;
 mod body_digest;
 mod body_docs;
 mod body_links;
@@ -146,6 +147,7 @@ pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
 pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
+pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
 pub use body_digest::body_digest;
 pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{

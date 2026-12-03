@@ -899,9 +899,11 @@ async fn insert_block_inner(
 
 mod last_comments;
 mod listed;
+mod new_cards;
 mod previews;
 mod renumbering;
 mod write;
+pub(crate) use new_cards::insert_new_cards;
 use write::{BodyColumns, push_body};
 pub(crate) use write::{
     insert_block_row, insert_blocks, parents_first, patch_block, patch_block_naming,

@@ -112,6 +112,18 @@ reasons! {
     DocumentUnsupported => "document_unsupported", "Unsupported document format";
     /// The uploaded document is corrupt, truncated, or exceeds safe decompression bounds.
     DocumentUnreadable => "document_unreadable", "Document could not be read";
+    /// The uploaded file is no `.csv`, `.tsv` or `.xlsx` spreadsheet.
+    SpreadsheetUnsupported => "spreadsheet_unsupported", "Unsupported spreadsheet format";
+    /// The uploaded workbook is encrypted with a password.
+    SpreadsheetEncrypted => "spreadsheet_encrypted", "Spreadsheet is encrypted";
+    /// The uploaded spreadsheet is corrupt, truncated, or text in no encoding read.
+    SpreadsheetUnreadable => "spreadsheet_unreadable", "Spreadsheet could not be read";
+    /// The uploaded spreadsheet is past a bound of what an import reads.
+    SpreadsheetTooLarge => "spreadsheet_too_large", "Spreadsheet too large";
+    /// The uploaded workbook has no sheet of the name asked for.
+    SpreadsheetSheetMissing => "spreadsheet_sheet_missing", "No such sheet";
+    /// The sheet of the uploaded spreadsheet has nothing in it.
+    SpreadsheetEmpty => "spreadsheet_empty", "Spreadsheet is empty";
     /// The body of the request is larger than its route reads.
     RequestTooLarge => "request_too_large", "Request too large";
     /// The database did not take a statement of the request in time.
