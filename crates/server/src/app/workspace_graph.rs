@@ -326,7 +326,9 @@ fn link_ends(links: &[GraphLink]) -> impl Iterator<Item = (&str, &str)> {
 
 /// Chooses the nodes of the graph: the blocks the most linked first, then those changed
 /// last, each with its container where containers are asked for, and then the other
-/// containers; as many as the limit lets in, and no more once one does not fit.
+/// containers: every one the reader reads, or, centred, those a link joins to a node
+/// chosen (a board a page shows a view of); as many as the limit lets in, and no more
+/// once one does not fit.
 fn choose(candidates: &Candidates<'_>) -> Chosen {
     let mut blocks: Vec<&GraphBlock> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
@@ -343,7 +345,7 @@ fn choose(candidates: &Candidates<'_>) -> Chosen {
     let pairs: BTreeSet<(&str, &str)> = link_ends(candidates.links)
         .filter(|(source, target)| source != target && wanted(source) && wanted(target))
         .collect();
-    for (source, target) in pairs {
+    for &(source, target) in &pairs {
         *linked.entry(source).or_default() += 1;
         *linked.entry(target).or_default() += 1;
     }
@@ -382,28 +384,53 @@ fn choose(candidates: &Candidates<'_>) -> Chosen {
         chosen.ids.insert(block.id.clone());
         chosen.blocks.push(block.clone());
     }
-    if candidates.center.is_none() {
-        let mut rest: Vec<&Container> = candidates
-            .containers
-            .values()
-            .filter(|container| shows_container(&container.id))
-            .filter(|container| !chosen.ids.contains(&container.id))
-            .collect();
-        rest.sort_by(|a, b| {
-            count(&b.id)
-                .cmp(&count(&a.id))
-                .then_with(|| a.title.cmp(&b.title))
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        for container in rest {
-            if !chosen.fits(1, limit) {
-                break;
-            }
-            chosen.ids.insert(container.id.clone());
-            chosen.containers.push(container.id.clone());
+    let joined = candidates
+        .center
+        .map(|_| joined_to_chosen(&pairs, &chosen.ids));
+    let mut rest: Vec<&Container> = candidates
+        .containers
+        .values()
+        .filter(|container| shows_container(&container.id))
+        .filter(|container| !chosen.ids.contains(&container.id))
+        .filter(|container| {
+            joined
+                .as_ref()
+                .is_none_or(|joined| joined.contains(container.id.as_str()))
+        })
+        .collect();
+    rest.sort_by(|a, b| {
+        count(&b.id)
+            .cmp(&count(&a.id))
+            .then_with(|| a.title.cmp(&b.title))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    for container in rest {
+        if !chosen.fits(1, limit) {
+            break;
         }
+        chosen.ids.insert(container.id.clone());
+        chosen.containers.push(container.id.clone());
     }
     chosen
+}
+
+/// The ends of `pairs` whose other end is `chosen`: what a link joins to a node chosen.
+fn joined_to_chosen<'l>(
+    pairs: &BTreeSet<(&'l str, &'l str)>,
+    chosen: &HashSet<String>,
+) -> HashSet<&'l str> {
+    pairs
+        .iter()
+        .filter_map(|&(source, target)| {
+            if chosen.contains(source) {
+                Some(target)
+            } else if chosen.contains(target) {
+                Some(source)
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

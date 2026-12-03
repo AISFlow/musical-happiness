@@ -180,6 +180,41 @@ fn a_centered_graph_starts_with_its_center_and_adds_no_other_container_alone() {
 }
 
 #[test]
+fn a_centered_graph_takes_in_a_container_a_chosen_node_links_to_while_it_fits() {
+    let read = containers(&[
+        ("w", ContainerKind::Wiki),
+        ("b", ContainerKind::Board),
+        ("other", ContainerKind::Board),
+    ]);
+    // A page of the wiki shows a view of the board.
+    let links = [link("p1", "v1", BlockType::View, "b")];
+    let candidates = |limit| Candidates {
+        containers: &read,
+        blocks: vec![block("p1", "w", BlockType::Page, 1)],
+        links: &links,
+        kinds: GraphKinds::ALL,
+        center: Some("w"),
+        limit,
+    };
+    let chosen = choose(&candidates(10));
+    assert!(!chosen.truncated);
+    let graph = chosen.into_graph(&read, &links, &[]);
+    assert_eq!(ids(&graph.nodes), ["b", "p1", "w"]);
+    let edges: Vec<(&str, &str)> = graph
+        .edges
+        .iter()
+        .map(|edge| (edge.source_id.as_str(), edge.target_id.as_str()))
+        .collect();
+    assert_eq!(edges, [("p1", "b")]);
+
+    let cut = choose(&candidates(2));
+    assert!(cut.truncated, "the board did not fit");
+    let graph = cut.into_graph(&read, &links, &[]);
+    assert_eq!(ids(&graph.nodes), ["w", "p1"]);
+    assert!(graph.edges.is_empty());
+}
+
+#[test]
 fn relation_edges_name_chosen_cards_of_relation_properties_alone() {
     let fields: JsonMap = serde_json::from_value(json!({
         "properties": {

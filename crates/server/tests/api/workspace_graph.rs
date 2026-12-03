@@ -2,14 +2,16 @@
 //! it and nothing else. What links from or to what the reader does not read changes no
 //! byte of the answer, whoever reads: a member who is on none of it, a guest who was not
 //! invited to it, an administrator who only manages it. A diary is in no graph, and the
-//! workspace of a user's own space has none.
+//! workspace of a user's own space has none. Centred on a wiki, a board a page of it
+//! shows a view of is in the graph, as it is centred on the board.
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::blocks::trash_card;
+use crate::board_views::add_view;
 use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, UNKNOWN_ID};
-use crate::references::{HIDDEN, let_read, made};
+use crate::references::{HIDDEN, Made, let_read, made};
 use crate::references_to::{card_names, card_of, comment_naming, page_names};
 
 /// The graph of the test workspace as `client` reads it, with the query (empty, or from
@@ -204,6 +206,87 @@ async fn links_between_what_the_reader_reads_are_edges_and_the_trash_is_not_ther
         edges(&value),
         [(open.card.as_str(), open.page.as_str(), "body_link")]
     );
+    th.teardown().await;
+}
+
+/// Makes the page of `made` show the views (`boardView`), below a line of text.
+async fn page_shows(client: &Client, made: &Made, views: &[&str]) {
+    let path = format!("{TEST_WS}/wikis/{}/pages/{}", made.wiki, made.page);
+    let mut content =
+        vec![json!({"type": "paragraph", "content": [{"type": "text", "text": "see"}]})];
+    content.extend(
+        views
+            .iter()
+            .map(|view| json!({"type": "boardView", "attrs": {"viewId": view}})),
+    );
+    let read_at = client.get(&path).await.value()["updatedAt"].clone();
+    client
+        .patch(
+            &path,
+            &json!({"readAt": read_at, "body": {"type": "doc", "content": content}}),
+        )
+        .await
+        .check_ok();
+}
+
+#[tokio::test]
+async fn a_board_a_page_shows_is_in_the_graph_centred_on_the_wiki() {
+    let th = Setup::native().start().await.init_basic().await;
+    let owner = &th.client;
+    let open = made(owner, TEST_WS, "open", "open").await;
+    let unrelated = made(owner, TEST_WS, "open", "unrelated").await;
+    let private = made(owner, TEST_WS, "private", HIDDEN).await;
+    let plan = add_view(owner, &open.board, "Plan").await;
+    let hidden_view = add_view(owner, &private.board, HIDDEN).await;
+    page_shows(owner, &open, &[&plan.id]).await;
+    let on_the_wiki = format!("?containerId={}", open.wiki);
+
+    let centred = graph(&th.client2, &on_the_wiki).await;
+    centred.check_ok();
+    let value = centred.value();
+    let mut shown = node_ids(&value);
+    shown.sort_unstable();
+    let mut wanted = [open.board.as_str(), &open.wiki, &open.page];
+    wanted.sort_unstable();
+    assert_eq!(shown, wanted, "{value}");
+    for id in [&unrelated.board, &unrelated.wiki] {
+        assert!(!shown.contains(&id.as_str()), "{id} is left out: {value}");
+    }
+    assert_eq!(
+        edges(&value),
+        [(open.page.as_str(), open.board.as_str(), "body_link")]
+    );
+    assert_eq!(node(&value, &open.board)["degree"], 1);
+    assert_eq!(value["truncated"], false);
+    // Centred on the board, the same link.
+    let on_the_board = graph(&th.client2, &format!("?containerId={}", open.board)).await;
+    assert!(
+        edges(&on_the_board.value()).contains(&(
+            open.page.as_str(),
+            open.board.as_str(),
+            "body_link"
+        )),
+        "{}",
+        on_the_board.text()
+    );
+
+    // A view of a board the reader does not read, shown too, changes no byte.
+    page_shows(owner, &open, &[&plan.id, &hidden_view.id]).await;
+    let after = graph(&th.client2, &on_the_wiki).await;
+    check_tells_nothing_of(&after, &[&private.board, &hidden_view.id]);
+    assert_eq!(after.text(), centred.text(), "the graph is the same");
+
+    // One node short, the board is what is left out, and the graph says it is cut.
+    let cut = graph(&th.client2, &format!("{on_the_wiki}&limit=2"))
+        .await
+        .value();
+    let mut shown = node_ids(&cut);
+    shown.sort_unstable();
+    let mut wanted = [open.wiki.as_str(), &open.page];
+    wanted.sort_unstable();
+    assert_eq!(shown, wanted, "{cut}");
+    assert!(edges(&cut).is_empty(), "{cut}");
+    assert_eq!(cut["truncated"], true);
     th.teardown().await;
 }
 

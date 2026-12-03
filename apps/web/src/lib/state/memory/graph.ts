@@ -186,19 +186,25 @@ function chosenGraph(
     add(container);
     nodes.set(block.id, nodeOf(block.id, BLOCK_KIND[container.kind], block.title, container));
   }
-  // Without a center, the containers the blocks left room for, the most linked first.
-  if (center === undefined) {
-    const rest = [...read.values()].sort(
+  // The containers the blocks left room for, the most linked first: every one without a
+  // center, and with one those a link joins to a node chosen (a board a page shows a view of).
+  const joined = new Set<string>();
+  for (const { source, target } of links) {
+    if (nodes.has(source)) joined.add(target);
+    else if (nodes.has(target)) joined.add(source);
+  }
+  const rest = [...read.values()]
+    .filter((container) => center === undefined || joined.has(container.id))
+    .sort(
       (a, b) =>
         (linked.get(b.id) ?? 0) - (linked.get(a.id) ?? 0) ||
         a.title.localeCompare(b.title) ||
         (a.id < b.id ? -1 : 1),
     );
-    for (const container of rest) {
-      if (add(container)) continue;
-      truncated = true;
-      break;
-    }
+  for (const container of rest) {
+    if (add(container)) continue;
+    truncated = true;
+    break;
   }
   return withEdges(world, nodes, links, truncated);
 }

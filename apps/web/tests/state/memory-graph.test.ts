@@ -2,11 +2,13 @@
  * The knowledge graph of the backend in memory (state/memory/graph.ts), as the
  * server answers it: what the reader reads, linked as bodies and card
  * relations link it; nothing of a board the reader is not on, whatever links
- * to it; and no graph of the reader's own space.
+ * to it; centred, a board a body there shows a view of; and no graph of the
+ * reader's own space.
  */
 import { describe, expect, it } from 'vitest';
 
 import type { DocNode } from '$lib/editor/schema.ts';
+import { createBoardView } from '$lib/logic/wire.ts';
 import { isBackendError } from '$lib/state/index.ts';
 import { ownSpaceOf } from '$lib/state/memory/spaces.ts';
 
@@ -71,6 +73,38 @@ describe('the knowledge graph, in memory', () => {
       expect(told).not.toContain(hidden);
     }
     expect(await status(other.graph.read(workspaceId, { containerId: boardId }))).toBe(404);
+  });
+
+  it('centred, takes in a board a body there shows a view of, and no other container', async () => {
+    const { backend, workspaceId, boardId, alpha, write } = world();
+    const { board: shown, view } = await backend.createBoard(
+      workspaceId,
+      { title: 'Shown' },
+      { title: 'Plan', fields: createBoardView().fields },
+    );
+    const { board: unrelated } = await backend.createBoard(
+      workspaceId,
+      { title: 'Unrelated' },
+      { title: 'Board', fields: createBoardView().fields },
+    );
+    await write(alpha.id, {
+      type: 'doc',
+      content: [{ type: 'boardView', attrs: { viewId: view.id } }],
+    });
+    const graph = await backend.graph.read(workspaceId, { containerId: boardId });
+    const ids = graph.nodes.map((node) => node.id);
+    expect(ids).toEqual(expect.arrayContaining([boardId, alpha.id, shown.id]));
+    expect(ids).not.toContain(unrelated.id);
+    expect(graph.edges).toContainEqual({
+      sourceId: alpha.id,
+      targetId: shown.id,
+      kind: 'body_link',
+    });
+
+    const cut = await backend.graph.read(workspaceId, { containerId: boardId, limit: 2 });
+    expect(cut.nodes.map((node) => node.id)).toEqual(expect.arrayContaining([boardId, alpha.id]));
+    expect(cut.nodes).toHaveLength(2);
+    expect(cut.truncated).toBe(true);
   });
 
   it('cuts the graph at the limit and says so', async () => {
