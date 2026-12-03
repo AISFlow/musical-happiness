@@ -10,7 +10,7 @@
   instead; without one, or offline, the vectors are the map.
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Room } from '$lib/layout/room.svelte.ts';
@@ -82,6 +82,22 @@
   /** Pictures asked; an answer to an older ask than the last is dropped. */
   let pictureTurn = 0;
   let asking: string | undefined;
+  /**
+   * The object URL of the picture held, made and revoked here and not by an effect: one that
+   * follows the state would not have run yet if the map is folded away, or the picture
+   * withdrawn, in the turn the URL was made in, and nothing would then revoke it.
+   */
+  let held: string | undefined;
+  function release(): void {
+    if (held !== undefined) URL.revokeObjectURL(held);
+    held = undefined;
+  }
+  // An answer that comes once the map is gone is of an ask older than any: dropped, so that no
+  // object URL is made after the release below, which nothing would revoke.
+  onDestroy(() => {
+    pictureTurn += 1;
+    release();
+  });
 
   const at = (point: GeoPoint): { x: number; y: number } =>
     toScreen(point, view, box.width, box.height);
@@ -149,7 +165,9 @@
       const blob = await ask(Math.round(box.width), Math.round(box.height));
       // Kept only for the days still shown: a slow answer for others does not replace theirs.
       if (mine === pictureTurn && allowed && key === fitKey) {
-        shot = { key, url: URL.createObjectURL(blob) };
+        release();
+        held = URL.createObjectURL(blob);
+        shot = { key, url: held };
       }
     } catch {
       if (mine !== pictureTurn) return;
@@ -166,11 +184,9 @@
     if (!showPicture || !ask || pictureUrl || asking === key) return;
     void untrack(() => askPicture(ask, key));
   });
+  // The picture withdrawn (and with it the one come): the URL held is of no use.
   $effect(() => {
-    const url = shot?.url;
-    return () => {
-      if (url) URL.revokeObjectURL(url);
-    };
+    if (shot === undefined) release();
   });
 </script>
 
