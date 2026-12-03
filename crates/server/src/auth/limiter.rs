@@ -12,14 +12,13 @@
 //!   one attempt at a time: this is what stops one password tried on many accounts,
 //!   and one address from filling the queue of password hashes.
 //!
-//! An account is whatever name the attempt gives: the user name, the email address, or
-//! both, each counted for itself. Whether such an account exists makes no difference to
-//! what is counted or answered, and nothing here is asked after the account was looked
-//! up: a limit that knew the account from the name would tell, by who has to wait,
-//! which names are accounts. (The one exception ends a lock: after a reset link proved
-//! the account, `LoginLimiter::forget_account`; its token tells as much already.) The
-//! price is that an account that is tried by its name and by its email address has the
-//! failures of each for itself.
+//! An account is whatever name the attempt gives: the email address a login is by, in
+//! any letter case, and the same address where a session gives the account's password
+//! again. Whether such an account exists makes no difference to what is counted or
+//! answered, and nothing here is asked after the account was looked up: a limit that
+//! knew the account from the name would tell, by who has to wait, which names are
+//! accounts. (The one exception ends a lock: after a reset link proved the account,
+//! `LoginLimiter::forget_account`; its token tells as much already.)
 //!
 //! The records are forgotten when the process ends, and the oldest go when there are
 //! too many.
@@ -198,7 +197,8 @@ impl LoginLimiter {
 
     /// Asks whether an attempt to sign in from `address` may go ahead at `now`, and
     /// counts it against the address if it may. `names` are the names the attempt gives
-    /// for the account, as it gives them: its user name, its email address, or both.
+    /// for the account, as it gives them: the email address a login is by, or the name
+    /// a session gives the account's password again under.
     /// This is asked before the account is looked up, so that the answer cannot depend
     /// on whether there is one.
     ///

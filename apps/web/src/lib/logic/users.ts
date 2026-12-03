@@ -9,9 +9,9 @@ export interface UserNames {
 
 /**
  * The name to show for a user, wherever people are shown: the display name
- * with the login name after it, "Hana Kim (@hana)", so that two people who
- * chose the same name, or one who chose another's login name, are still
- * told apart. Without a display name, the login name alone.
+ * with the handle after it, "Hana Kim (@hana)", so that two people who
+ * chose the same name, or one who chose another's handle, are still
+ * told apart. Without a display name, the handle alone.
  */
 export function userDisplayName(user: UserNames): string {
   return user.displayName === '' ? user.username : `${user.displayName} (@${user.username})`;

@@ -16,7 +16,7 @@ use crate::directory::{self, OpenedWall};
 use crate::error::{StoreError, Taken};
 use crate::link_locks::{self, Turn};
 use crate::operator_compliance::{self, NewOperatorAudit, NewPrivacyDestruction};
-use crate::{Store, users};
+use crate::{Store, handles, users};
 
 /// A registration waits seven days for its address to be confirmed, in milliseconds.
 pub const SIGNUP_LIFETIME_MILLIS: i64 = 7 * 24 * 60 * 60 * 1_000;
@@ -34,8 +34,10 @@ const COLUMNS: &str = "id, username, email, display_name, password_hash, languag
     terms_version, privacy_version, consented_at, age_confirmed";
 
 impl Store {
-    /// Stores a registration whose address is to be confirmed, holding its name and
-    /// address. The registrations that ended by `now` go first, and so does the one
+    /// Stores a registration whose address is to be confirmed, holding its handle and
+    /// address; one that chose no handle (an empty `username`) is given the first free
+    /// one its address makes, which `signup` is updated to. The registrations that ended
+    /// by `now` go first, and so does the one
     /// made before from the same browser, whose marker has the digest `replacing`: its
     /// name and address are free for this one, and the use of a link it was made by is
     /// given back. All of it happens or none: a registration that is refused replaces
@@ -52,7 +54,7 @@ impl Store {
     )]
     pub async fn create_signup(
         &self,
-        signup: &Signup,
+        signup: &mut Signup,
         replacing: Option<&str>,
         now: i64,
     ) -> Result<(), StoreError> {
@@ -531,15 +533,21 @@ async fn holder_of_names(
     })
 }
 
-/// Stores `signup`, holding its name and address against every account and registration.
+/// Stores `signup`, holding its handle and address against every account and
+/// registration; one that chose no handle is given one of its address first
+/// ([`handles::settle`]).
 ///
 /// # Errors
 ///
 /// Returns [`StoreError::Conflict`] if an account, deleted or not, or a registration
 /// that has not ended has the name or the address, or a link that gives an account its
 /// address back holds the address ([`crate::email_revert`]): as if that account had it.
-pub(crate) async fn hold_names(scope: &mut Scope<'_>, signup: &Signup) -> Result<(), StoreError> {
+pub(crate) async fn hold_names(
+    scope: &mut Scope<'_>,
+    signup: &mut Signup,
+) -> Result<(), StoreError> {
     claim_account_names(scope).await?;
+    handles::settle(scope, &mut signup.username, &signup.email).await?;
     if let Some(taken) =
         holder_of_names(scope, Holders::Accounts, &signup.username, &signup.email).await?
     {

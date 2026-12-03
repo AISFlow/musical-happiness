@@ -179,7 +179,7 @@ async fn a_first_sign_in_through_the_provider_removes_the_registration_at_its_ad
     scene
         .th
         .anonymous()
-        .login("mo", SIGNUP_PASSWORD)
+        .login("mo@example.com", SIGNUP_PASSWORD)
         .await
         .check_status(StatusCode::UNAUTHORIZED);
     assert_eq!(scene.accounts().await, before + 1, "still one");

@@ -754,7 +754,7 @@ async fn attempts_the_login_limits_refuse_are_counted_by_limit() {
             .anonymous()
             .post(
                 "/login",
-                &serde_json::json!({"type": "normal", "username": "nobody", "password": "a guess"}),
+                &serde_json::json!({"type": "normal", "email": "nobody@example.test", "password": "a guess"}),
             )
             .await
             .status
@@ -794,7 +794,7 @@ async fn attempts_the_login_limits_refuse_are_counted_by_limit() {
             .anonymous()
             .post(
                 "/login",
-                &serde_json::json!({"type": "normal", "username": "nobody", "password": "a guess"}),
+                &serde_json::json!({"type": "normal", "email": "nobody@example.test", "password": "a guess"}),
             )
             .await
             .status

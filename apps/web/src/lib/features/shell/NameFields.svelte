@@ -1,12 +1,14 @@
 <!--
-  The reader's name, in the settings: its parts as they write it and in
-  Latin letters, a name of their own, which of them others see (each choice
-  shows the name it gives), a title and up to three degrees or
-  qualifications. Saved with one button, unlike the other settings: the
-  dialog asks before it closes on edits not saved (`holdClose`). A member
-  the server refuses is told beside its field, by the reason it gives
-  (`errors` at the member); any other failure is the page's problem line,
-  and the form keeps what was typed.
+  The reader's handle and name, in the settings: the handle others @mention
+  them by (made of their address when the account was made, theirs to
+  change), the name's parts as they write it and in Latin letters, a name of
+  their own, which of them others see (each choice shows the name it gives), a
+  title and up to three degrees or qualifications. Saved with one button, all
+  of it or none, unlike the other settings: the dialog asks before it closes
+  on edits not saved (`holdClose`). A member the server refuses is told beside
+  its field, by the reason it gives (`errors` at the member; a handle somebody
+  else has is `username_taken`); any other failure is the page's problem
+  line, and the form keeps what was typed.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -16,6 +18,7 @@
     nameOf,
     shownName,
     TITLES,
+    type AccountPatch,
     type NameChange,
     type PersonName,
   } from '$lib/logic/person-names.ts';
@@ -54,19 +57,47 @@
    */
   // svelte-ignore state_referenced_locally (as the draft)
   let base = $state.raw<PersonName>(copied(stored));
+  /** The handle as stored, as the form started from it (as `base`), and as the reader types it. */
+  const username = $derived(workspace.me?.username ?? '');
+  // svelte-ignore state_referenced_locally (as the draft)
+  let handleBase = $state(username);
+  // svelte-ignore state_referenced_locally (as the draft)
+  let handle = $state(username);
   let working = $state(false);
   let saved = $state(false);
-  let problems = $state<Partial<Record<Part | 'title' | 'credentials' | 'nameShown', string>>>({});
+  let problems = $state<
+    Partial<Record<Part | 'title' | 'credentials' | 'nameShown' | 'username', string>>
+  >({});
 
-  const changed = $derived(JSON.stringify(draft) !== JSON.stringify(stored));
+  const changed = $derived(
+    JSON.stringify(draft) !== JSON.stringify(stored) || handle.trim() !== username,
+  );
   holdClose(() => (changed && !working ? 'unsaved' : undefined));
-  const username = $derived(workspace.me?.username ?? '');
-  const preview = $derived(shownName(draft) || username);
+  const preview = $derived(shownName(draft) || handle.trim());
 
   function problemOf(reason: string): string {
     if (reason === 'too_long') return m.account_name_part_too_long();
     if (reason === 'invalid_characters') return m.account_name_part_invalid_characters();
     return m.account_name_refused();
+  }
+
+  /** What is wrong with a handle, by the reason the server gives. */
+  function handleProblemOf(reason: string): string {
+    if (reason === 'username_taken') return m.account_username_taken();
+    if (reason === 'required') return m.account_field_required();
+    if (reason === 'too_long') return m.account_username_too_long();
+    if (reason === 'invalid_characters') return m.account_username_invalid_characters();
+    return m.account_name_refused();
+  }
+
+  /**
+   * What the form sends: the name's members the reader changed, and the handle if they
+   * changed it from where the form started, so that one changed meanwhile elsewhere stays.
+   */
+  function patchOf(): AccountPatch {
+    const patch: AccountPatch = editedOf($state.snapshot(draft), base);
+    if (handle.trim() !== handleBase) patch.username = handle.trim();
+    return patch;
   }
 
   /** The members of `draft` the reader changed from `from`. */
@@ -90,16 +121,20 @@
     working = true;
     edited();
     try {
-      await changeName(workspace, editedOf($state.snapshot(draft), base));
+      await changeName(workspace, patchOf());
       // As the server keeps it: without the white space around each part.
       draft = copied(storedOf(workspace));
       base = copied(draft);
+      handle = workspace.me?.username ?? '';
+      handleBase = handle;
       saved = true;
     } catch (error) {
       const refused = isBackendError(error) ? error.errors : [];
       for (const entry of refused) {
         const [, member = ''] = (entry.pointer ?? '').split('/');
-        if (member in draft) {
+        if (member === 'username') {
+          problems = { ...problems, username: handleProblemOf(entry.reason) };
+        } else if (member in draft) {
           problems = { ...problems, [member]: problemOf(entry.reason) };
         }
       }
@@ -139,6 +174,48 @@
 {/snippet}
 
 <form class="grid gap-4" data-setting="name" onsubmit={(event) => void save(event)}>
+  <div class="grid gap-1.5">
+    <Label for="{uid}-username" class="font-medium">{m.account_handle()}</Label>
+    <div class="relative">
+      <span
+        class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
+        aria-hidden="true"
+      >
+        @
+      </span>
+      <Input
+        id="{uid}-username"
+        name="username"
+        bind:value={handle}
+        readonly={working}
+        autocomplete="off"
+        autocapitalize="none"
+        autocorrect="off"
+        spellcheck={false}
+        oninput={edited}
+        aria-invalid={problems.username ? 'true' : undefined}
+        aria-describedby={problems.username
+          ? `${uid}-username-problem ${uid}-username-hint`
+          : `${uid}-username-hint`}
+        data-testid="handle-input"
+        class="pl-6 text-base fine:md:text-sm roomy:h-touch roomy:text-base"
+      />
+    </div>
+    {#if problems.username}
+      <p
+        id="{uid}-username-problem"
+        class="text-sm text-destructive"
+        role="alert"
+        data-testid="problem-username"
+      >
+        {problems.username}
+      </p>
+    {/if}
+    <p id="{uid}-username-hint" class="text-xs text-muted-foreground">
+      {m.account_handle_hint()}
+    </p>
+  </div>
+
   <div class="grid gap-1">
     <h4 class="font-medium">{m.account_name()}</h4>
     <p class="text-xs text-muted-foreground">{m.account_name_hint()}</p>
@@ -154,7 +231,7 @@
   <fieldset class="grid gap-1">
     <legend class="mb-1 font-medium">{m.account_name_shown()}</legend>
     {#each NAME_SHOWN as shown (shown)}
-      {@const gives = shown === 'username' ? username : nameOf(draft, shown)}
+      {@const gives = shown === 'username' ? handle.trim() : nameOf(draft, shown)}
       <label class="flex min-h-8 items-start gap-3 roomy:min-h-touch" for="{uid}-shown-{shown}">
         <input
           id="{uid}-shown-{shown}"

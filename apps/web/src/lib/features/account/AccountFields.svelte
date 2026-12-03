@@ -1,9 +1,10 @@
 <!--
-  The fields of a new account: the name to sign in with (its rule said under
-  it the whole time), the name to be shown by, the email address and the
-  password. The page that starts an organization and the page of an invitation
-  both make an account with them. What is typed as a name or an address is
-  left as typed: no capital first letter, no correction, no spelling marks.
+  The fields of a new account: the email address it signs in at, the name to
+  be shown by (optional) and the password. The handle others @mention it by is
+  made by the server of the address, and changed in the settings. The page that
+  starts an organization and the page of an invitation both make an account
+  with them. What is typed as a name or an address is left as typed: no capital
+  first letter, no correction, no spelling marks.
 
   The length of a password is the server's to check (it counts characters, a
   browser's `minlength` counts UTF-16 units).
@@ -18,7 +19,6 @@
   import type { FieldProblems } from './problems.ts';
 
   interface Props {
-    username: string;
     displayName: string;
     email: string;
     password: string;
@@ -27,7 +27,6 @@
   }
 
   let {
-    username = $bindable(),
     displayName = $bindable(),
     email = $bindable(),
     password = $bindable(),
@@ -45,7 +44,7 @@
   }
 </script>
 
-{#snippet problemOf(field: 'username' | 'displayName' | 'email')}
+{#snippet problemOf(field: 'displayName' | 'email')}
   {#if problems[field]}
     <p
       id="account-{field}-problem"
@@ -59,26 +58,22 @@
 {/snippet}
 
 <div class="grid gap-1.5">
-  <Label for="account-username">{m.account_username()}</Label>
+  <Label for="account-email">{m.account_email()}</Label>
   <Input
-    id="account-username"
-    name="username"
-    bind:value={username}
-    autocomplete="username"
+    id="account-email"
+    name="email"
+    type="email"
+    bind:value={email}
+    autocomplete="email"
     autocapitalize="none"
     autocorrect="off"
     spellcheck={false}
     required
-    aria-invalid={problems.username ? 'true' : undefined}
-    aria-describedby={problems.username
-      ? 'account-username-problem account-username-hint'
-      : 'account-username-hint'}
+    aria-invalid={problems.email ? 'true' : undefined}
+    aria-describedby={problems.email ? 'account-email-problem' : undefined}
     class="roomy:h-touch roomy:text-base"
   />
-  {@render problemOf('username')}
-  <p id="account-username-hint" class="text-xs text-muted-foreground">
-    {m.account_username_hint()}
-  </p>
+  {@render problemOf('email')}
 </div>
 <div class="grid gap-1.5">
   <Label for="account-displayName">{m.account_display_name()}</Label>
@@ -98,24 +93,6 @@
     {m.account_display_name_hint()}
   </p>
 </div>
-<div class="grid gap-1.5">
-  <Label for="account-email">{m.account_email()}</Label>
-  <Input
-    id="account-email"
-    name="email"
-    type="email"
-    bind:value={email}
-    autocomplete="email"
-    autocapitalize="none"
-    autocorrect="off"
-    spellcheck={false}
-    required
-    aria-invalid={problems.email ? 'true' : undefined}
-    aria-describedby={problems.email ? 'account-email-problem' : undefined}
-    class="roomy:h-touch roomy:text-base"
-  />
-  {@render problemOf('email')}
-</div>
 <NewPasswordFields
   bind:this={passwordFields}
   id="account-password"
@@ -123,7 +100,6 @@
   confirmName="confirmPassword"
   label={m.account_password()}
   bind:value={password}
-  {username}
   {email}
   problem={problems.password}
   problemTestid="problem-password"

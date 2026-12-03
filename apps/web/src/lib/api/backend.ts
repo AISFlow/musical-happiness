@@ -135,9 +135,9 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
     };
   }
 
-  async signIn(login: string, password: string): Promise<void> {
+  async signIn(email: string, password: string): Promise<void> {
     this.forgetCachedUser();
-    const request: Schemas['LoginRequest'] = { username: login, email: login, password };
+    const request: Schemas['LoginRequest'] = { email, password };
     await this.#http.request('/api/v1/login', {}, { method: 'POST', json: request });
     this.#live.restart();
   }

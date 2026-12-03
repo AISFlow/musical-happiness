@@ -21,7 +21,7 @@ use crate::operator_compliance::{
 };
 use crate::users;
 use crate::{Store, Tenant};
-use crate::{directory, signups, workspaces};
+use crate::{directory, handles, signups, workspaces};
 
 /// The organization somebody who signs up with the name of an organization starts in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -404,8 +404,10 @@ async fn become_first(scope: &mut Scope<'_>) -> Result<InstanceRole, StoreError>
 
 /// Stores the row of a new account: `user` with the current time as creation and
 /// modification time, not deleted, and an administrator of the instance if `role` says
-/// so, whatever the caller put there. Of its other members the identifier, the names, the
-/// email address and the password hash are stored. And the account's own space
+/// so, whatever the caller put there; an account that chose no handle (an empty
+/// `username`) is given the first free one its address makes ([`handles::settle`]).
+/// Of its other members the identifier, the names, the email address and the password
+/// hash are stored. And the account's own space
 /// ([`make_own_space`]), whatever organization the scope reaches, which is returned.
 ///
 /// # Errors
@@ -430,6 +432,7 @@ pub(crate) async fn insert_account_with_consent_source(
 ) -> Result<OwnSpace, StoreError> {
     let now = scope.now_millis();
     signups::claim_account_names(scope).await?;
+    handles::settle(scope, &mut user.username, &user.email).await?;
     if let Some(taken) = signups::signup_has_names(scope, &user.username, &user.email, now).await? {
         return Err(StoreError::Conflict(taken));
     }

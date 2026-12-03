@@ -580,12 +580,12 @@ impl App {
                 };
                 if self.verifies_email() && !mailed_to(&invitation, &user.email) {
                     let browser = SignupMarker::new();
-                    let signup = app
+                    let mut signup = app
                         .signup_by_link(user, &invitation.id, language, &browser, now)
                         .await?;
                     let reserved = app
                         .store()
-                        .reserve_invitation(&digest, &signup, replacing, now, inviter)
+                        .reserve_invitation(&digest, &mut signup, replacing, now, inviter)
                         .await;
                     waiting = Some((signup, browser));
                     reserved
@@ -668,7 +668,7 @@ impl App {
 }
 
 /// The name somebody is shown by in an invitation: the one they have set, or else their
-/// login name.
+/// handle.
 fn name_shown(user: User) -> String {
     if user.display_name.is_empty() {
         user.username

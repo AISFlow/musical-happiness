@@ -55,7 +55,7 @@ fn registration(username: &str) -> Value {
 }
 
 fn login(username: &str) -> Value {
-    json!({"username": username, "password": PASSWORD})
+    json!({"email": format!("{username}@sample.com"), "password": PASSWORD})
 }
 
 fn reset(username: &str) -> Value {

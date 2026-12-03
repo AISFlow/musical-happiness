@@ -1369,7 +1369,7 @@ async fn the_links_of_a_space_are_closed_while_its_account_waits() {
 
     // The account takes the deletion back by signing in: the link opens as before.
     let mut back = ts.anonymous();
-    let signed_in = back.login("space-owner", PASSWORD).await;
+    let signed_in = back.login("space-owner@sample.com", PASSWORD).await;
     assert!(signed_in.status.is_success(), "{}", signed_in.text());
     back.delete("/users/me/deletion").await.check_no_content();
     let after_cancel = (
@@ -1599,7 +1599,7 @@ async fn a_provider_session_of(ts: &TestServer, user_id: &str, username: &str) -
     let of_user = format!("SELECT CAST(id AS TEXT) FROM sessions WHERE user_id = '{user_id}'");
     let before = store.texts_unchecked(&of_user).await.expect("read");
     let mut client = ts.anonymous();
-    let signed_in = client.login(username, PASSWORD).await;
+    let signed_in = client.login(&ts.email_of(username).await, PASSWORD).await;
     assert!(signed_in.status.is_success(), "{}", signed_in.text());
     let known: Vec<String> = before.iter().map(|id| format!("'{id}'")).collect();
     let provider = new_id();

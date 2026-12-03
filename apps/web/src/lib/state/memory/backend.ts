@@ -4,7 +4,7 @@
  * Helpers for tests: `as`, `failNext`, `latency`.
  */
 import type { FileDetails } from '../../editor/files.ts';
-import type { NameChange } from '../../logic/person-names.ts';
+import type { AccountPatch } from '../../logic/person-names.ts';
 import type { BoardView, Container, ContainerMember, ContainerPatch } from '../../logic/wire.ts';
 import type { Assistant } from '../assistant.ts';
 import type {
@@ -122,7 +122,7 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
     await this.gate('me');
     return copy(this.world.users.get(this.userId) ?? fail(401, 'no session'));
   }
-  async patchMe(patch: NameChange): Promise<User> {
+  async patchMe(patch: AccountPatch): Promise<User> {
     await this.gate('patchMe');
     return copy(changeName(this.world, this.userId, patch));
   }

@@ -245,7 +245,7 @@ fn a_checked_registration_is_the_tidied_request_that_is_accepted() {
     let registration = request(" alice ", "  우리 팀  ")
         .check_as_first()
         .expect("a first registration that names its organization");
-    assert_eq!(registration.account().username(), "alice");
+    assert_eq!(registration.account().username(), Some("alice"));
     assert_eq!(registration.account().email(), "alice@example.com");
     assert_eq!(registration.organization(), Some("우리 팀"));
     assert_eq!(registration.language(), "ko");
@@ -275,7 +275,16 @@ fn a_checked_registration_is_the_tidied_request_that_is_accepted() {
     };
     assert_eq!(
         account.clone().check().expect("an account").username(),
-        "bob"
+        Some("bob")
+    );
+    let unnamed = NewAccount {
+        username: "   ".to_owned(),
+        ..account.clone()
+    };
+    assert_eq!(
+        unnamed.check().expect("an account").username(),
+        None,
+        "a blank handle is one the address makes"
     );
     let short = NewAccount {
         password: "1234".to_owned(),
@@ -347,7 +356,6 @@ fn a_registration_names_its_organization_or_none() {
     assert_eq!(
         details,
         [
-            "username is required",
             "email is required",
             "password is required",
             "organization name is required"
@@ -360,28 +368,25 @@ fn a_registration_names_its_organization_or_none() {
         .iter()
         .map(|refusal| refusal.detail.as_str())
         .collect();
-    assert_eq!(
-        details,
-        [
-            "username is required",
-            "email is required",
-            "password is required"
-        ]
-    );
+    assert_eq!(details, ["email is required", "password is required"]);
 }
 
 #[test]
 fn register_request_validate() {
     assert_eq!(register("alice", "alice@example.com", "Pa$$word1"), Ok(()));
+    // Without a handle, the address makes one.
+    assert_eq!(register("", "alice@example.com", "Pa$$word1"), Ok(()));
+    assert_eq!(register("  ", "alice@example.com", "Pa$$word1"), Ok(()));
 
     let cases = [
         (
-            ("", "alice@example.com", "Pa$$word1"),
-            "username is required",
+            ("al@ice", "alice@example.com", "Pa$$word1"),
+            "username must not contain '@' or control characters",
         ),
+        // The handle the address makes, without its tag, is no password either.
         (
-            ("  ", "alice@example.com", "Pa$$word1"),
-            "username is required",
+            ("", "pass-word-1+x@example.com", "Pass-Word-1"),
+            "password must not match username or email",
         ),
         (("alice", "", "Pa$$word1"), "email is required"),
         (

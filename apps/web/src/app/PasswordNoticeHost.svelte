@@ -6,7 +6,7 @@
   browser shows it again. Set, the account has a password, and the own space
   takes only a session that has shown it, which this one then does with the
   password it was given (`setFirstPassword`): the space stays open, and the
-  notice stays to say that it is set and what the user name is, until closed.
+  notice stays to say that it is set and where to sign in with it, until closed.
 
   A session too old to vouch is signed in again through the provider of the
   first of the reader's organizations that has one, and comes back here.

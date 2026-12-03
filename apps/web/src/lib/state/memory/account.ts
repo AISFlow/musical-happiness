@@ -6,7 +6,7 @@ import {
   NAME_SHOWN,
   shownName,
   TITLES,
-  type NameChange,
+  type AccountPatch,
   type PersonName,
 } from '../../logic/person-names.ts';
 import { DEFAULT_ACCOUNT_SETTINGS } from '../../logic/account-settings.ts';
@@ -57,23 +57,53 @@ function credentials(value: unknown): PersonName['credentials'] {
   return read;
 }
 
+/** Characters a handle may not have: control, format and line or paragraph separators. */
+const HIDDEN_IN_HANDLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
 /**
- * Changes what the patch names of a user's name as the server does
+ * A handle as the server reads it (`patchMe`): without the white space around
+ * it, not blank, at most 64 characters, without `@` or what shows nothing, and
+ * nobody else's in any letter case. Refused at `username`.
+ */
+function handleOf(world: World, userId: string, value: unknown): string {
+  const refuse = (status: 400 | 409, detail: string, reason: string): never =>
+    fail(status, detail, { field: 'username', reason });
+  if (typeof value !== 'string') return refuse(400, 'username must be a string', 'invalid');
+  const handle = value.trim();
+  if (handle === '') return refuse(400, 'username is required', 'required');
+  if (value.includes('@') || HIDDEN_IN_HANDLE.test(value)) {
+    return refuse(400, "username must not contain '@'", 'invalid_characters');
+  }
+  // Counted in characters, as the server counts.
+  if (Array.from(handle).length > 64) return refuse(400, 'username is too long', 'too_long');
+  const lower = handle.toLowerCase();
+  for (const [id, other] of world.users) {
+    if (id !== userId && other.username.toLowerCase() === lower) {
+      return refuse(409, 'the username already exists', 'username_taken');
+    }
+  }
+  return handle;
+}
+
+/**
+ * Changes what the patch names of a user's name and handle as the server does
  * (`patchMe`): a part without the white space around it, empty or `null` for
  * none; a code off its list refused at its member, with the server's reason.
  * `displayName` is made anew from the name. Answers the user as stored. Unlike
  * the server, which names every refused member, it names the first alone.
  */
-export function changeName(world: World, userId: string, patch: NameChange): User {
+export function changeName(world: World, userId: string, patch: AccountPatch): User {
   const user = world.users.get(userId) ?? fail(401, 'no session');
   const name: PersonName = { ...emptyName(), ...user.name };
   if (!user.name) name.customName = user.displayName;
   const before = JSON.stringify(name);
+  let handle = user.username;
   for (const [member, value] of Object.entries(patch) as [string, unknown][]) {
     const asPart = PARTS.find((known) => known === member);
     // Left out of the JSON the server is sent, and so left as it is; so is a choice of `null`.
     if (value === undefined || (member === 'nameShown' && value === null)) continue;
-    if (asPart) name[asPart] = part(member, value);
+    if (member === 'username') handle = handleOf(world, userId, value);
+    else if (asPart) name[asPart] = part(member, value);
     else if (member === 'nameShown') {
       name.nameShown =
         NAME_SHOWN.find((shown) => shown === value) ??
@@ -88,7 +118,8 @@ export function changeName(world: World, userId: string, patch: NameChange): Use
     else fail(400, `there is no member ${member}`, { field: member, reason: 'unknown' });
   }
   // As the server: the same name again is no change, writes nothing and tells nothing.
-  if (JSON.stringify(name) === before) return user;
+  if (JSON.stringify(name) === before && handle === user.username) return user;
+  user.username = handle;
   user.name = name;
   user.displayName = shownName(name);
   user.updatedAt = world.now();

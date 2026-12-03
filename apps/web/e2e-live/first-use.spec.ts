@@ -56,26 +56,25 @@ test('a registration that is refused says what is wrong beside each field, and m
   await page.getByRole('button', { name: 'New here? Create an account' }).click();
   const form = page.getByTestId('register-form');
   const organization = form.getByTestId('register-organization-name');
-  const name = form.getByLabel(/^username \(for sign-in\)$/i);
   const email = form.getByLabel(/email/i);
+  const name = form.getByLabel(/^name \(optional\)$/i);
   const password = form.getByLabel(/^password$/i);
   const confirmPassword = form.getByLabel(/^confirm password$/i);
   const submit = form.getByRole('button', { name: 'Create account' });
 
-  // Four fields that the browser's own check lets through and the server
-  // refuses: blank names, an address that is too long, a short password.
+  // Three fields that the browser's own check lets through and the server
+  // refuses: a blank name of the team, an address that is too long, a short password.
+  await expect(form.getByLabel(/username|handle/i)).toHaveCount(0);
   await organization.fill(' ');
-  await name.fill(' ');
   await email.fill(`${'a'.repeat(250)}@example.test`);
   await password.fill('short');
   await confirmPassword.fill('short');
   await submit.click();
   // All are told at once, each beside its field.
   await expect(form.getByTestId('problem-organizationName')).toHaveText('Fill this in.');
-  await expect(form.getByTestId('problem-username')).toHaveText('Fill this in.');
   await expect(form.getByTestId('problem-email')).toHaveText('This is too long.');
   await expect(form.getByTestId('problem-password')).toHaveText('Use at least 8 characters.');
-  await expect(form.getByRole('alert')).toHaveCount(4);
+  await expect(form.getByRole('alert')).toHaveCount(3);
   await expect(organization).toHaveAttribute('aria-invalid', 'true');
   // The first field that is wrong is where the reader goes on.
   await expect(organization).toBeFocused();
@@ -84,13 +83,13 @@ test('a registration that is refused says what is wrong beside each field, and m
   // The browser keeps a team name to the 64 characters the server takes.
   await organization.fill('x'.repeat(65));
   await expect(organization).toHaveValue('x'.repeat(64));
-  // A username with an "@" passes the browser's check, and the server refuses it.
-  await name.fill(`${ADMIN.username}@example.test`);
+  // A name too long to be shown passes the browser's check, and the server refuses it.
+  await name.fill('n'.repeat(65));
   await email.fill(ADMIN.email);
   await password.fill(ADMIN.password);
   await confirmPassword.fill(ADMIN.password);
   await submit.click();
-  await expect(form.getByTestId('problem-username')).toHaveText(/cannot be an email address/);
+  await expect(form.getByTestId('problem-displayName')).toHaveText(/at most 64/);
   await expect(form.getByRole('alert')).toHaveCount(1);
   // Nothing was made: the server still takes its first account.
   await page.reload();
@@ -128,7 +127,6 @@ test('somebody starts an organization, and a second person comes in by its link 
   await page.getByRole('button', { name: 'New here? Create an account' }).click();
   const form = page.getByTestId('register-form');
   await form.getByTestId('register-organization-name').fill(ORG_NAME);
-  await form.getByLabel(/^username \(for sign-in\)$/i).fill(ADMIN.username);
   await form.getByLabel(/email/i).fill(ADMIN.email);
   await form.getByLabel(/^password$/i).fill(ADMIN.password);
   await form.getByLabel(/^confirm password$/i).fill(ADMIN.password);
@@ -207,7 +205,6 @@ test('somebody starts an organization, and a second person comes in by its link 
     await koreanPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
   ).toBe(true);
   await koreanPage.setViewportSize({ width: 1280, height: 720 });
-  await account.getByLabel('아이디 (로그인용)').fill(second.username);
   await account.getByLabel('이메일 주소').fill(second.email);
   await account.getByLabel('비밀번호', { exact: true }).fill(second.password);
   await account.getByLabel('비밀번호 확인').fill(second.password);

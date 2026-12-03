@@ -129,7 +129,7 @@ describe('the people of a workspace', () => {
     const list = await screen.findByTestId('people-members');
     expect(screen.getByRole('heading', { name: 'People in Acme' })).toBeVisible();
     expect(screen.getByText(/Anyone who opens the link can join Acme/)).toBeVisible();
-    // The title is in the list; the login name beside a name shown, not for one without.
+    // The title is in the list; the handle beside a name shown, not for one without.
     expect(within(list).getByRole('button', { name: 'Dr. Ada @ada' })).toBeVisible();
     expect(within(list).getByRole('button', { name: 'grace' })).toBeVisible();
     const options = (name: string): string[] =>

@@ -68,9 +68,9 @@ impl App {
         let user = self.new_account(request.account(), replacing).await?;
         let now = now_millis();
         let marker = SignupMarker::new();
-        let signup = waiting(&user, request.language(), start, &marker, now);
+        let mut signup = waiting(&user, request.language(), start, &marker, now);
         self.store()
-            .create_signup(&signup, replacing, now)
+            .create_signup(&mut signup, replacing, now)
             .await
             .map_err(account_error)?;
         tracing::info!(signup_id = %signup.id, "a registration waits for its address");
@@ -108,7 +108,7 @@ impl App {
     }
 
     /// Admits a request for a new confirmation link identically whether or not a
-    /// registration has the name or the address, and returns unstarted work: the HTTP
+    /// registration has the address, and returns unstarted work: the HTTP
     /// adapter releases it only after handing off its response. The registration's
     /// address is sent no more than an account's recovery messages
     /// (`mail_reset_per_account_hour`, the first link counted), and further requests are
@@ -118,22 +118,20 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 400 for a request that names neither a name nor an address, 404 where no
-    /// mail is sent, and 429 for too many requests from
-    /// `address`.
+    /// Returns 400 naming `email` for a request that names no address, 404 where no
+    /// mail is sent, and 429 for too many requests from `address`.
     pub fn prepare_signup_mail(
         &self,
-        username: &str,
         email: &str,
         language: &str,
         address: Option<IpAddr>,
     ) -> Result<impl Future<Output = ()> + Send + 'static + use<>, AppError> {
-        let (username, email) = (username.trim().to_owned(), email.trim().to_owned());
-        if username.is_empty() && email.is_empty() {
-            return Err(AppError::bad_request(
-                "the user name or the email address of the registration is required",
-            )
-            .with_field("email"));
+        let email = email.trim().to_owned();
+        if email.is_empty() {
+            return Err(
+                AppError::bad_request("the email address of the registration is required")
+                    .with_field("email"),
+            );
         }
         if !self.config().mail_enabled() {
             return Err(AppError::not_found("route"));
@@ -146,7 +144,7 @@ impl App {
         let app = self.clone();
         let requested = Language::written_in(language);
         Ok(async move {
-            match app.find_signup(&username, &email).await {
+            match app.find_signup_at(&email).await {
                 Ok(Some(signup)) => app.mail_signup_link(&signup, requested).await,
                 Ok(None) => {}
                 Err(error) => tracing::warn!(%error, "a confirmation link was not resent"),
@@ -292,12 +290,12 @@ impl App {
                 return Err(password_required());
             }
             // The same turn of the address, now an attempt at the password of the
-            // registration's name, as a login's is.
+            // registration's address, as a login's is.
             let attempt = turn
-                .at_account(&signup.username, Instant::now())
+                .at_account(&signup.email, Instant::now())
                 .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
             let holder = PasswordHolder {
-                username: &signup.username,
+                login_name: &signup.email,
                 password_hash: &signup.password_hash,
                 locked: false,
             };

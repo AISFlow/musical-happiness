@@ -325,7 +325,7 @@ async fn privilege_and_destruction_registers_log_automatically_without_pii() {
     let now = 1_800_000_000_000_i64;
     let (admin1, admin2) = setup_founder_and_target(&test, now).await;
 
-    let expired_signup = Signup {
+    let mut expired_signup = Signup {
         id: new_id(),
         username: "secret_signup_user".to_owned(),
         email: "secret.signup@example.test".to_owned(),
@@ -341,7 +341,7 @@ async fn privilege_and_destruction_registers_log_automatically_without_pii() {
         created_at: now - 8 * DAY_MS,
         expires_at: now - DAY_MS,
     };
-    test.create_signup(&expired_signup, None, now - 8 * DAY_MS)
+    test.create_signup(&mut expired_signup, None, now - 8 * DAY_MS)
         .await
         .expect("expired signup stored");
     assert_eq!(test.remove_ended_signups(now).await.expect("purged"), 1);

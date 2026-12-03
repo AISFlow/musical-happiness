@@ -45,7 +45,7 @@ fn registration(username: &str, browser: &str, expires_at: i64) -> Signup {
 
 /// Registers by the link of `token_hash`, as the server does: its use is taken, and
 /// the registration's start is the link.
-async fn register_by(store: &Store, token_hash: &str, signup: &Signup) {
+async fn register_by(store: &Store, token_hash: &str, signup: &mut Signup) {
     let maker = MakerFound::of(store, token_hash, NOW)
         .await
         .expect("the maker is found");
@@ -103,10 +103,10 @@ async fn a_registration_again_and_an_acceptance_again_take_turns() {
         .await
         .expect("the second link is stored");
     let waiting = NOW + SIGNUP_LIFETIME_MILLIS;
-    register_by(&test, "first", &registration("ended", "gone", NOW + 1)).await;
-    register_by(&test, "first", &registration("tess", "two", waiting)).await;
-    register_by(&theirs, "second", &registration("olga", "one", waiting)).await;
-    let again = registration("olga", "one", AFTER + SIGNUP_LIFETIME_MILLIS);
+    register_by(&test, "first", &mut registration("ended", "gone", NOW + 1)).await;
+    register_by(&test, "first", &mut registration("tess", "two", waiting)).await;
+    register_by(&theirs, "second", &mut registration("olga", "one", waiting)).await;
+    let mut again = registration("olga", "one", AFTER + SIGNUP_LIFETIME_MILLIS);
     let maker = MakerFound::of(&theirs, "second", AFTER)
         .await
         .expect("the maker is found");
@@ -116,11 +116,12 @@ async fn a_registration_again_and_an_acceptance_again_take_turns() {
         let mut gate = Gate::before(&test, "DELETE", "signups", "OLD.browser_hash = 'gone'").await;
         let acceptor = gate.second_store_of(&test, &their_org).await;
         let registrar = test.store.clone();
-        let renewed = again.clone();
-        let registering =
-            tokio::spawn(
-                async move { registrar.create_signup(&renewed, Some("one"), AFTER).await },
-            );
+        let mut renewed = again.clone();
+        let registering = tokio::spawn(async move {
+            registrar
+                .create_signup(&mut renewed, Some("one"), AFTER)
+                .await
+        });
         let holding = gate.stopped(&registering).await;
         let accepting = tokio::spawn(async move {
             let replacing = Acceptor::Replacing {
@@ -137,7 +138,7 @@ async fn a_registration_again_and_an_acceptance_again_take_turns() {
         let accepted = ended(accepting).await.expect("accepted");
         assert!(accepted.accepted().is_some(), "let in");
     } else {
-        test.create_signup(&again, Some("one"), AFTER)
+        test.create_signup(&mut again, Some("one"), AFTER)
             .await
             .expect("registered again");
         let replacing = Acceptor::Replacing {
@@ -193,7 +194,7 @@ async fn an_acceptance_again_and_a_revocation_of_its_link_take_turns() {
         .await
         .expect("a board in the trash");
     let waiting = NOW + SIGNUP_LIFETIME_MILLIS;
-    register_by(&test, "members", &registration("sam", "mine", waiting)).await;
+    register_by(&test, "members", &mut registration("sam", "mine", waiting)).await;
     let maker = MakerFound::of(&test, "members", AFTER)
         .await
         .expect("the maker is found");

@@ -69,10 +69,10 @@
     () => organizations,
   );
   /**
-   * The names of the account just made on this page: its first sign-in
+   * The address of the account just made on this page: its first sign-in
    * copies the welcome board. Another account signed in here gets none.
    */
-  let registered: { username: string; email: string } | undefined;
+  let registered: { email: string } | undefined;
 
   /** What the address says of a sign-in through a provider that just came back. */
   const initialSearch = location.search;
@@ -329,7 +329,7 @@
     {#snippet children(SignInPage)}
       <SignInPage
         leavingDays={Number(cameBack.get('account_leaving')) || undefined}
-        onSignIn={(login: string, password: string) =>
+        onSignIn={(email: string, password: string) =>
           completePasswordSignIn(
             {
               account: accounts,
@@ -342,13 +342,12 @@
               leaveAccount,
               followsLanguage,
             },
-            login,
+            email,
             password,
           )}
         onRegister={async (registration: Registration) => {
           const made = await accounts.register(registration, currentLocale());
-          if (made === 'made')
-            registered = { username: registration.username, email: registration.email };
+          if (made === 'made') registered = { email: registration.email };
           return made;
         }}
         onResend={resendLink}

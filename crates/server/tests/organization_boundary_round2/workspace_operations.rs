@@ -67,7 +67,7 @@ impl Case {
         let confirmed = service::confirm(server, smtp, &email, &forbidden, 1).await;
         let logged_in = server
             .anonymous()
-            .post("/login", &json!({"username": name, "password": PASSWORD}))
+            .post("/login", &json!({"email": email, "password": PASSWORD}))
             .await;
         assert_eq!(logged_in.status.as_u16(), 204, "login succeeds");
         let client = Client::new(

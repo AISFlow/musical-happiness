@@ -25,7 +25,7 @@ pub struct Team {
 pub struct TeamMember {
     /// The person's identifier.
     pub user_id: String,
-    /// Their login name.
+    /// Their handle.
     pub username: String,
     /// Their displayed name, empty when none is set.
     pub display_name: String,

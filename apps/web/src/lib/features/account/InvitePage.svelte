@@ -8,8 +8,10 @@
   nobody in is said to be so in one way, whatever is wrong with it: the
   server tells no more.
 
-  Making an account does not sign in on the server, so the page signs in
-  right after with what was typed. A refusal is told as `problems.ts` says.
+  An account signs in at its email address, and is made without a handle,
+  which the server makes of the address. Making an account does not sign in
+  on the server, so the page signs in right after with what was typed. A
+  refusal is told as `problems.ts` says.
   An organization that takes no password lets in no session but one of its
   single sign-on: the page says so and offers the way through it, which comes back
   to this page. For somebody signed out the link says it before any form is shown
@@ -68,7 +70,8 @@
     accept: (token: string, account?: NewAccount) => Promise<AcceptedInvitation | 'waiting'>;
     /** Mails a new account that waits for its address a new link. */
     onResend?: (waiting: WaitingAccount) => Promise<void>;
-    onSignIn: (login: string, password: string) => Promise<void>;
+    /** Signs in at the email address. */
+    onSignIn: (email: string, password: string) => Promise<void>;
     /** Shows where the invitation let the reader in. */
     onJoined: (accepted: AcceptedInvitation) => void;
     /**
@@ -141,7 +144,6 @@
 
   let mode = $state<'register' | 'signIn'>('register');
   let login = $state('');
-  let username = $state('');
   let displayName = $state('');
   let email = $state('');
   let password = $state('');
@@ -179,7 +181,7 @@
   /** The field of each form by the member of its request, a JSON Pointer. */
   const FIELDS: Record<'register' | 'signIn', Record<string, AccountField>> = {
     register: accountFieldsUnder('/account'),
-    signIn: { '/username': 'login', '/email': 'login', '/password': 'password' },
+    signIn: { '/email': 'login', '/password': 'password' },
   };
 
   async function run(
@@ -250,13 +252,8 @@
         if (accountFields && !(await accountFields.checkConfirm())) return;
         if (!(await terms.check())) return;
         if (accountFields && !(await accountFields.checkConfirm())) return;
-        const name = username.trim();
-        const accepted = await accept(acceptedToken, {
-          username: name,
-          displayName,
-          email: email.trim(),
-          password,
-        });
+        const address = email.trim();
+        const accepted = await accept(acceptedToken, { displayName, email: address, password });
         if (accepted === 'waiting') {
           password = '';
           accountFields?.resetConfirm();
@@ -264,10 +261,10 @@
           return;
         }
         // The account is there and let in. Should signing in fail, the form
-        // to go on with is the one to sign in with, the name filled in.
-        login = name;
+        // to go on with is the one to sign in with, the address filled in.
+        login = address;
         mode = 'signIn';
-        await onSignIn(name, password);
+        await onSignIn(address, password);
         forgetInviteToken();
         onJoined(accepted);
       });
@@ -301,14 +298,14 @@
     problem = undefined;
     fieldProblems = {};
     await tick();
-    const first = next === 'register' ? 'account-username' : 'account-login';
+    const first = next === 'register' ? 'account-email' : 'account-login';
     document.getElementById(at ?? first)?.focus();
   }
 
   /**
    * Back from waiting to the form, to register again by the link with the
    * address put right: this browser's new registration replaces the one that
-   * waits, under the same name. At the address.
+   * waits. At the address.
    */
   async function signUpAgain(): Promise<void> {
     waitingFor = undefined;
@@ -433,7 +430,6 @@
             {#if mode === 'register'}
               <AccountFields
                 bind:this={accountFields}
-                bind:username
                 bind:displayName
                 bind:email
                 bind:password
@@ -456,7 +452,7 @@
             {/if}
             {#if unconfirmed !== undefined && onResend}
               {@const named = unconfirmed}
-              <ResendLink onResend={() => onResend({ username: named, email: named })} />
+              <ResendLink onResend={() => onResend({ email: named })} />
             {/if}
 
             <SubmitButton {working}>

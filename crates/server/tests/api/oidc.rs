@@ -384,10 +384,7 @@ async fn an_account_without_a_password_takes_no_password() {
         for name in ["nopw", "nopw@example.com"] {
             let refused = ts
                 .anonymous()
-                .post(
-                    "/login",
-                    &json!({ "username": name, "email": name, "password": password }),
-                )
+                .post("/login", &json!({ "email": name, "password": password }))
                 .await;
             assert_eq!(
                 refused.status,

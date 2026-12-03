@@ -100,10 +100,10 @@ describe('the notice to set a password, in the app', () => {
     await waitFor(() => {
       expect(setPassword).toHaveBeenCalledExactlyOnceWith('a long password');
     });
-    // Set, the account has one: the notice says so, with the name to sign in by, through
+    // Set, the account has one: the notice says so, with the address to sign in at, through
     // the entering again of the space, and the reader is not asked for the password again.
     expect(await screen.findByTestId('password-notice-done')).toHaveTextContent(
-      `Your password is set. Your username is ${workspace.me?.username ?? '?'}.`,
+      `signing in with your email address (${workspace.me?.email ?? '?'})`,
     );
     expect(workspace.me?.hasPassword).toBe(true);
     expect(confirmed).toHaveBeenCalledExactlyOnceWith('a long password');

@@ -92,13 +92,13 @@ impl Api {
         self.send(reqwest::Method::GET, path, None).await
     }
 
-    /// Signs in and returns the client with the session.
-    async fn signed_in(&self, username: &str) -> Self {
+    /// Signs in at `email` and returns the client with the session.
+    async fn signed_in(&self, email: &str) -> Self {
         let answer = self
             .http
             .post(format!("{}/api/v1/login", self.base))
             .header("X-Requested-With", "XMLHttpRequest")
-            .json(&json!({"username": username, "password": PASSWORD}))
+            .json(&json!({"email": email, "password": PASSWORD}))
             .send()
             .await
             .expect("the server answers");
@@ -144,7 +144,7 @@ async fn use_the_links(api: &Api) -> (Vec<String>, Vec<String>) {
         )
         .await;
     assert_eq!(status, 201, "{body}");
-    let admin = api.signed_in("admin").await;
+    let admin = api.signed_in("admin@example.com").await;
     let workspaces: Vec<UserWorkspace> = parsed(admin.get("/api/v1/users/me/workspaces").await);
     let workspace = &workspaces[0].id;
     let board: Container = parsed(

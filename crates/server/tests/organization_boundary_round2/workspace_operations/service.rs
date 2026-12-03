@@ -497,7 +497,10 @@ async fn deletion(case: &mut Case, server: &TestServer) {
     .await;
     let back = server
         .anonymous()
-        .post("/login", &json!({"username": name, "password": CHANGED}))
+        .post(
+            "/login",
+            &json!({"email": format!("{name}@example.test"), "password": CHANGED}),
+        )
         .await;
     assert_eq!(back.status.as_u16(), 204, "an account that waits signs in");
     case.client.token = back.session_cookie().expect("login cookie");
@@ -817,7 +820,7 @@ async fn recovery(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) {
         .anonymous()
         .post(
             "/login",
-            &json!({"username": invited, "password": "recovered parity password"}),
+            &json!({"email": email, "password": "recovered parity password"}),
         )
         .await;
     assert_eq!(again.status.as_u16(), 204, "the new password signs in");

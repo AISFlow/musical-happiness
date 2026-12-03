@@ -44,6 +44,7 @@ mod file_lease;
 mod file_version;
 mod files;
 mod geo;
+mod handle;
 mod id;
 mod invitation;
 mod linked;
@@ -246,6 +247,10 @@ pub use geo::{
     TripLocationParseRequest, TripLocationSource, TripParsedLocation, TripPlaceCandidate,
     TripPlacesSearchRequest, TripPlacesSearchResponse, TripRouteSource, geo_key_hint,
     is_geo_api_key,
+};
+pub use handle::{
+    FALLBACK_HANDLE, HANDLE_BASE_MAX_LENGTH, LAST_NUMBERED_HANDLE, derive_handle_base, handle,
+    handle_member, numbered_handles, random_handle,
 };
 pub use id::{is_id, new_id};
 pub use invitation::{

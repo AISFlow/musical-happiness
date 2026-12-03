@@ -3,6 +3,7 @@
 use std::fmt;
 
 use crate::allowlist::utf16_len;
+use crate::handle::{derive_handle_base, handle};
 use crate::name::{self, Named};
 use crate::problem::json_pointer;
 use crate::refusal::{Refusal, RefusalReason, Refusals};
@@ -49,7 +50,7 @@ const TAGS: std::ops::RangeInclusive<char> = '\u{E0000}'..='\u{E007F}';
 /// Whether `c` is refused in a name a person has: a control character, or one of the
 /// [`INVISIBLE`] ones. The tag characters are not (a name may hold the flag of a region),
 /// as the web app's check of the same name has it.
-fn is_hidden_in_name(c: char) -> bool {
+pub(crate) fn is_hidden_in_name(c: char) -> bool {
     c.is_control() || INVISIBLE.iter().any(|range| range.contains(&c))
 }
 
@@ -161,15 +162,15 @@ impl From<AuthParamError> for Refusal {
     }
 }
 
-/// What a sign-in sends: a user name or an email address, and a password.
+/// What a sign-in sends: the email address of the account, in any letter case, and its
+/// password.
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct LoginRequest {
-    /// The user name to log in with.
-    pub username: String,
-    /// The email address to log in with, used when no user has the given name.
+    /// The email address of the account to sign in to; white space around it and its
+    /// letter case make no difference.
     pub email: String,
-    /// The password of the account that `username` or `email` names.
+    /// The password of the account that `email` names.
     pub password: String,
 }
 
@@ -177,7 +178,6 @@ impl fmt::Debug for LoginRequest {
     /// Leaves out the password.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LoginRequest")
-            .field("username", &self.username)
             .field("email", &self.email)
             .finish_non_exhaustive()
     }
@@ -187,14 +187,16 @@ impl fmt::Debug for LoginRequest {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct RegisterRequest {
-    /// The login name.
+    /// The handle the account is @mentioned by, read as `patchMe` reads it; left out or
+    /// blank, the server makes one of the email address: the part before the `@`
+    /// without a `+tag`, in lower case, numbered (`young-2`) where somebody has it.
     pub username: String,
     /// The email address.
     pub email: String,
     /// The password the account is to have: at least 8 characters and at most 1024
     /// UTF-8 bytes without control characters, combining at least 3 character types with
     /// 8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
-    /// consecutive characters and distinct from the account's user name and email.
+    /// consecutive characters and distinct from the account's handle and email.
     pub password: String,
     /// The name to be shown by; may be left out or empty for none, not `null`. Checked
     /// as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
@@ -229,15 +231,14 @@ impl RegisterRequest {
     ///
     /// # Errors
     ///
-    /// Returns every member that is refused, in the order of the members: the user name
-    /// if it is blank, longer than [`USERNAME_MAX_LENGTH`], or holds `@` or control
-    /// characters, the email address if it is blank or not well formed, the display
-    /// name if it is not one ([`display_name`]), the password if
-    /// [`check_new_password_for`] refuses it (empty, control characters, shorter than
+    /// Returns every member that is refused, in the order of the members: the handle
+    /// if one is given and [`handle`] refuses it, the email address if it is blank or not
+    /// well formed, the display name if it is not one ([`display_name`]), the password
+    /// if [`check_new_password_for`] refuses it (empty, control characters, shorter than
     /// [`MINIMUM_PASSWORD_LENGTH`], longer than [`MAXIMUM_PASSWORD_BYTES`], insufficient
     /// character-class diversity, 4+ identical consecutive characters, or matching the
-    /// user name or email), and the organization name if there is one and it is
-    /// not one ([`organization_name`]).
+    /// handle, the one the address makes where none is given, or the email), and the
+    /// organization name if there is one and it is not one ([`organization_name`]).
     pub fn validate(&self) -> Result<(), Refusals> {
         let mut refused = self.account().refusals();
         if let Some(Err(error)) = self.organization().map(organization_name) {
@@ -396,14 +397,15 @@ impl Registration {
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default)]
 pub struct NewAccount {
-    /// The login name.
+    /// The handle the account is @mentioned by; left out or blank for one made of the
+    /// email address ([`crate::derive_handle_base`]), as `register` makes it.
     pub username: String,
     /// The email address.
     pub email: String,
     /// The password the account is to have: at least 8 characters and at most 1024
     /// UTF-8 bytes without control characters, combining at least 3 character types with
     /// 8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
-    /// consecutive characters and distinct from the account's user name and email.
+    /// consecutive characters and distinct from the account's handle and email.
     pub password: String,
     /// The name to be shown by; may be left out or empty for none, not `null`. Checked
     /// as `patchMe` checks it: at most 64 UTF-16 code units without control characters.
@@ -443,10 +445,12 @@ pub const USERNAME_MAX_LENGTH: usize = 64;
 pub struct CheckedAccount(NewAccount);
 
 impl CheckedAccount {
-    /// The login name, without the white space around it.
+    /// The handle the account chose, without the white space around it; `None` for an
+    /// account that chose none, whose handle the store makes of its address as it is
+    /// stored ([`crate::derive_handle_base`]).
     #[must_use]
-    pub fn username(&self) -> &str {
-        &self.0.username
+    pub fn username(&self) -> Option<&str> {
+        Some(self.0.username.as_str()).filter(|name| !name.is_empty())
     }
 
     /// The email address, without the white space around it.
@@ -525,14 +529,15 @@ impl NewAccount {
     ///
     /// # Errors
     ///
-    /// Returns every member that is refused, in the order of the members: the user name
-    /// if it is blank, longer than [`USERNAME_MAX_LENGTH`], or holds `@`, control, or
-    /// invisible/direction-override characters, the email address if it is blank or not
-    /// well formed, the display name if it is not one ([`display_name`]), and the
-    /// password if [`check_new_password_for`] refuses it (empty, control characters,
-    /// shorter than [`MINIMUM_PASSWORD_LENGTH`], longer than [`MAXIMUM_PASSWORD_BYTES`],
-    /// insufficient character-class diversity, 4+ identical consecutive characters, or
-    /// matching the user name or email).
+    /// Returns every member that is refused, in the order of the members: the handle if
+    /// one is given and [`handle`] refuses it (longer than [`USERNAME_MAX_LENGTH`], or
+    /// holding `@`, control, or invisible/direction-override characters), the email
+    /// address if it is blank or not well formed, the display name if it is not one
+    /// ([`display_name`]), and the password if [`check_new_password_for`] refuses it
+    /// (empty, control characters, shorter than [`MINIMUM_PASSWORD_LENGTH`], longer than
+    /// [`MAXIMUM_PASSWORD_BYTES`], insufficient character-class diversity, 4+ identical
+    /// consecutive characters, or matching the handle, the one the address makes where
+    /// none is given, or the email).
     pub fn validate(&self) -> Result<(), Refusals> {
         self.refusals().into_result()
     }
@@ -540,21 +545,10 @@ impl NewAccount {
     /// What of the account is refused.
     fn refusals(&self) -> Refusals {
         let mut refused = Refusals::new();
-        let trimmed_username = self.username.trim();
-        if trimmed_username.is_empty() {
-            refused.refuse("username", RefusalReason::Required, "username is required");
-        } else if self.username.contains('@') || self.username.chars().any(is_hidden_in_name) {
-            refused.refuse(
-                "username",
-                RefusalReason::InvalidCharacters,
-                "username must not contain '@' or control characters",
-            );
-        } else if trimmed_username.chars().count() > USERNAME_MAX_LENGTH {
-            refused.refuse(
-                "username",
-                RefusalReason::TooLong,
-                format!("username must be at most {USERNAME_MAX_LENGTH} characters"),
-            );
+        // Blank, the handle is made of the address as the account is stored.
+        let chosen = !self.username.trim().is_empty();
+        if chosen && let Err(error) = handle(&self.username) {
+            refused.push(error.into());
         }
         if self.email.trim().is_empty() {
             refused.refuse("email", RefusalReason::Required, "email is required");
@@ -574,11 +568,15 @@ impl NewAccount {
         if let Err(error) = display_name(&self.display_name) {
             refused.push(error.into());
         }
-        if let Err(error) = check_new_password_for(
-            &self.password,
-            Some(self.username.as_str()),
-            Some(self.email.as_str()),
-        ) {
+        // A made handle is known once it is stored: what it is made of is asked here.
+        let handle = if chosen {
+            self.username.clone()
+        } else {
+            derive_handle_base(&self.email)
+        };
+        if let Err(error) =
+            check_new_password_for(&self.password, Some(&handle), Some(self.email.as_str()))
+        {
             refused.push(error.into());
         }
         refused
@@ -606,7 +604,7 @@ pub struct ChangePasswordRequest {
     /// The password to change to: checked against the Korean PIPA password creation
     /// rules (8+ characters with 3+ character types or 10+ characters with 2+ types, at
     /// most 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive
-    /// characters, and distinct from the account's user name and email).
+    /// characters, and distinct from the account's handle and email).
     pub new_password: String,
 }
 
@@ -656,7 +654,7 @@ pub struct SetPasswordRequest {
     /// The password to sign in with from now on: checked against the Korean PIPA password
     /// creation rules (8+ characters with 3+ character types or 10+ characters with 2+
     /// types, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical
-    /// consecutive characters, and distinct from the account's user name and email).
+    /// consecutive characters, and distinct from the account's handle and email).
     pub password: String,
 }
 

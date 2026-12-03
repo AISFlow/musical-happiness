@@ -63,6 +63,7 @@ mod favorites;
 mod file_refs;
 mod file_versions;
 mod files;
+mod handles;
 mod invitations;
 mod invited_signups;
 mod joinings;

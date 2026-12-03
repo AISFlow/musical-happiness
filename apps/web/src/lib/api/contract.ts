@@ -349,7 +349,7 @@ export interface paths {
          *     enough. Anywhere else a token that would confirm is answered 403 with the reason
          *     `password_required`, and the request is sent again with `password`, the password the
          *     registration was made with: a wrong one is the 401 of `login` (`invalid_credentials`),
-         *     counted with the failed logins to the registration's user name, and too many are
+         *     counted with the failed logins to the registration's address, and too many are
          *     429. A request that is refused so leaves the link as it was. Nothing is asked of a
          *     token that confirms nothing, so the answers tell no more of whether a registration
          *     waits than the token does.
@@ -388,12 +388,12 @@ export interface paths {
         /**
          * Mail a new confirmation link
          * @description Answers 204 with an empty body whether or not a registration that is not confirmed
-         *     yet has the user name (or else the address), and whatever became of the message;
+         *     yet has the address, and whatever became of the message;
          *     lookup and delivery run in the background. A new link ends the one before it. A
          *     registration's address is sent at most `mail_reset_per_account_hour` messages an
          *     hour, its first link counted: more requests are answered the same, send nothing
          *     and lock nothing. Requests are limited by where they come from, with the requests
-         *     for a reset link (429). A request that names neither is 400. A server that sends no
+         *     for a reset link (429). A request that names no address is 400. A server that sends no
          *     mail answers 404; one that sends mail answers also after `emailVerification` was
          *     turned off, for the registrations made while it was on.
          */
@@ -419,9 +419,10 @@ export interface paths {
          *     that is. A request with a session lets in the user of the session, and names no
          *     `account` (400 if it does). A request without one makes the `account` it names and
          *     lets that in: the account's members are checked as `register` checks them (400,
-         *     with `errors`, which name them under `/account`), and a name or an email address
-         *     that is taken is 409 with the reason `username_taken` or `email_taken`. Accepting
-         *     does not sign in.
+         *     with `errors`, which name them under `/account`), its handle is made of its address
+         *     as `register` makes it where it names none, and an email address that is taken, or a
+         *     handle it chose that is, is 409 with the reason `email_taken` or `username_taken`.
+         *     Accepting does not sign in.
          *
          *     A member's link makes the account a member of the workspace and of its
          *     organization; who is a guest of the workspace becomes a member, and who works there
@@ -486,7 +487,7 @@ export interface paths {
          * Look at an invitation
          * @description What the link of `token` shows to whoever holds it, before they accept it and
          *     whether they are signed in or not: the name of the workspace it leads into and the
-         *     name of who made it (the name they are shown by, or their login name), and for a
+         *     name of who made it (the name they are shown by, or their handle), and for a
          *     guest's link the title of the board (`containerTitle`).
          *
          *     A token that lets nobody in is 404 with the reason `invitation_unavailable`, as
@@ -513,14 +514,16 @@ export interface paths {
         put?: never;
         /**
          * Sign in
-         * @description Starts a session for the user with the given name, or, if no user has that name,
-         *     with the given email address. The session comes in the `Set-Cookie` header and
-         *     nowhere else.
+         * @description Starts a session for the account whose email address is `email`, without the white
+         *     space around it and in any letter case: an account is signed in to by its address
+         *     alone, not by its handle. The session comes in the `Set-Cookie` header and nowhere
+         *     else.
          *
          *     Wrong credentials are 401 with the reason `invalid_credentials`, whatever was wrong
-         *     about them, a missing password too. Attempts are counted at the name and at the
-         *     email address the request gives, each for itself, and by where they come from; too
-         *     many are 429. What is counted does not depend on whether there is such an account.
+         *     about them: a missing password, a missing address or a handle in its place too, after
+         *     the same work. Attempts are counted at the email address the request gives, and by
+         *     where they come from; too many are 429. What is counted does not depend on whether
+         *     there is such an account.
          *
          *     On a server that asks for the email address of a registration to be confirmed
          *     (`emailVerification` of `getLoginOptions`), the right password of a registration
@@ -1760,7 +1763,7 @@ export interface paths {
          * @description Consumes a reset token before its one-hour expiry and sets the new password.
          *     All of the account's sessions and WebSocket connections end, and so do its other
          *     reset links, as they do when the password is changed or set by an operator. The sign-in
-         *     lock of the account, at its user name and its email, ends, and so does the wait of the
+         *     lock of the account, at its email address, ends, and so does the wait of the
          *     address that finished the reset. An account that waits to be deleted waits still:
          *     signing in with the new password shows the way back (`getAccountDeletion`), and
          *     taking the deletion back is the person's own act there. A password that violates the
@@ -1877,9 +1880,16 @@ export interface paths {
          *     reason `required`. On a server that takes one organization (`org_creation` is
          *     `first_user_only`) only the first user registers; everybody after is
          *     refused with 403 and the reason `invitation_required`, whatever else the request
-         *     says, and gets in by the link of an invitation (`acceptInvitation`). A name or an
-         *     email address that is taken is 409 with the reason `username_taken` or
-         *     `email_taken`. Registering does not sign in.
+         *     says, and gets in by the link of an invitation (`acceptInvitation`).
+         *
+         *     The account's handle (`username`), which it is @mentioned by and may change later
+         *     (`patchMe`), is made of the email address where the request names none: the part
+         *     before the `@` without a `+tag`, in lower case, of ASCII letters, digits, `.`, `_`
+         *     and `-` (every run of other characters is one `-`), or `user` where nothing is left;
+         *     numbered (`young-2` … `young-20`) or else with a random number (`young-4821`) where
+         *     another account or registration has it. A handle made so is never refused as taken.
+         *     An email address that is taken, or a handle the request chose that is, is 409 with
+         *     the reason `email_taken` or `username_taken`. Registering does not sign in.
          *
          *     On a server that asks for the email address to be confirmed (`emailVerification` of
          *     `getLoginOptions`), registering makes no account: it answers 202 with no body, and
@@ -1893,16 +1903,16 @@ export interface paths {
          *     over HTTPS; `HttpOnly`, for the seven days): no session, it reaches nothing, and
          *     shows `completeEmailVerification` that the browser is the registrant's. A
          *     registration from a browser that has the cookie of one that waits still replaces
-         *     that one: whoever mistyped an address registers again at once, under the same user
-         *     name, and the link mailed for the first confirms nothing any more. Without the
-         *     cookie the name and the address of a registration that waits are taken.
+         *     that one: whoever mistyped an address registers again at once, and the link mailed
+         *     for the first confirms nothing any more. Without the
+         *     cookie the handle and the address of a registration that waits are taken.
          *
-         *     The name and the email address must not be blank, the email address must look like
-         *     one, the display name (`displayName`, may be left out) is checked as `patchMe` checks it,
+         *     The email address must not be blank and must look like one, a handle the request
+         *     chooses is read as `patchMe` reads it, the display name (`displayName`, may be left out) is checked as `patchMe` checks it,
          *     the password must satisfy the Korean PIPA password creation rules (at least 8 characters
          *     with 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no
          *     control characters, fewer than 4 identical consecutive characters, and distinct from the
-         *     user name and email), and the organization
+         *     handle (the one the address makes, where none is chosen) and email), and the organization
          *     name, where there is one, is read as a display name is; otherwise the
          *     request is 400, and `errors` names every member that is refused, each with
          *     its `reason`: `required`, `invalid_format`, `too_short`, `too_long` or
@@ -2215,7 +2225,8 @@ export interface paths {
         head?: never;
         /**
          * Change the user's account
-         * @description Changes what the body names of the user of the session's name: its parts
+         * @description Changes what the body names of the user of the session: its handle (`username`),
+         *     which others @mention it by, and its name: the parts of its name
          *     (`firstName`, `lastName`, `latinFirstName`, `latinLastName`), the name they wrote to
          *     be shown by (`customName`), which of them they are shown by (`nameShown`), the title
          *     and the credentials. White space around a part is dropped, and empty or `null` is
@@ -2225,9 +2236,14 @@ export interface paths {
          *     U+2800, U+3164, U+FEFF, U+FFA0, U+FFF9–U+FFFB). `title` is a
          *     code of its list or `null`; `credentials` at most three codes of their list, each
          *     once, in the order they are written, or `null` for none. `displayName` follows: the
-         *     server makes it from these (`contracts/name-vectors.json`). A member that is no such
-         *     thing, or a value that breaks these rules, is refused (400 naming it) and changes
-         *     nothing. Answers the user as `getMe` does.
+         *     server makes it from these (`contracts/name-vectors.json`). The handle is a string
+         *     without the white space around it, not blank, of at most 64 characters, without `@`,
+         *     control characters and characters that show nothing, break a line or turn the text
+         *     around; it is the account's in any letter case, and one that another account
+         *     (deleted or not) or a registration that waits has is 409 with the reason
+         *     `username_taken`, naming `username`. A member that is no such thing, or a value that
+         *     breaks these rules, is refused (400 naming it) and changes nothing; all of the
+         *     change is made, or none. Answers the user as `getMe` does.
          */
         patch: operations["patchMe"];
         trace?: never;
@@ -2417,7 +2433,8 @@ export interface paths {
          *     whose only administrator stays as the only one of an organization with other
          *     people does.
          *
-         *     `username` is the account's login name, in any letter case: another is 400 naming
+         *     `username` is the account's handle (`username` of `getMe`), in any letter case, as a
+         *     check of which account goes: another is 400 naming
          *     `/username`. An account with a password (`proof` is `password`) sends it: a wrong
          *     one is 400 with the reason `invalid_credentials`, naming `/password`, and too many
          *     are 429, as for `changePassword`. An account without one (`proof` is `sign_in`)
@@ -2641,7 +2658,8 @@ export interface paths {
          *     made through a provider in the last five minutes. Any other session is 403 with
          *     the reason `sign_in_again`: the account signs in through the provider again
          *     (`startOidcLogin`) and sends the request from the session that comes of it.
-         *     From then on the account signs in with it (`login`) by its user name, and reaches
+         *     From then on the account signs in with it (`login`) once it has an email address of
+         *     its own (`requestEmailChange`; one made through a provider has none), and reaches
          *     its own space so, also once it is no longer in the organization whose provider made
          *     it; an organization that takes only sessions made through its provider goes on
          *     asking for those (`sso_required`). The account's other sessions end, and this one
@@ -2658,7 +2676,7 @@ export interface paths {
          *     `changePassword`. The password must satisfy the Korean PIPA password creation rules (8+
          *     characters with 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8
          *     bytes, no control characters, fewer than 4 identical consecutive characters, and distinct
-         *     from the account's user name and email); otherwise the request is 400 and `errors` names
+         *     from the account's handle and email); otherwise the request is 400 and `errors` names
          *     `password`.
          */
         put: operations["setPassword"];
@@ -2669,11 +2687,11 @@ export interface paths {
          *
          *     A wrong old password is 400 (not 401: the session is good) with the reason
          *     `invalid_credentials`, and `errors` names `oldPassword`. Wrong ones are counted with the
-         *     failed logins to the account by its name, and too many are 429, also for a login.
+         *     failed logins to the account at its address, and too many are 429, also for a login.
          *     The new password must satisfy the Korean PIPA password creation rules (8+ characters with
          *     3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no control
          *     characters, fewer than 4 identical consecutive characters, and distinct from the account's
-         *     user name and email); `errors` names every member that is refused. A password
+         *     handle and email); `errors` names every member that is refused. A password
          *     that was changed by somebody else while this request was under way is 409.
          */
         post: operations["changePassword"];
@@ -6773,7 +6791,7 @@ export interface paths {
         };
         /**
          * The members of a workspace
-         * @description Everybody who is in the workspace, its guests too, each with their login name, the
+         * @description Everybody who is in the workspace, its guests too, each with their handle, the
          *     name they are shown by and what they are in the workspace (`admin`, `member` or
          *     `guest`). The oldest membership first, and then by the identifier of the user.
          *
@@ -6884,7 +6902,7 @@ export interface paths {
         /**
          * A workspace in one answer
          * @description The workspace (its name, its organization, what that organization is and what the
-         *     caller is in the workspace), the caller (their login name and the name they are
+         *     caller is in the workspace), the caller (their handle and the name they are
          *     shown by, not their email), and every container of the workspace the caller reads:
          *     those they are a member of, by a role of their own or of a group they are in, and its open ones
          *     unless they are a guest of it. Oldest first. An administrator is not given the
@@ -8045,7 +8063,7 @@ export interface paths {
          * The users of a workspace
          * @description Up to ten of the users the user sees in the workspace: whoever works there sees its
          *     members and who is on a board of it with them, a guest only who is on a board of it
-         *     with them; and the user. With `search` those whose login name, display name or a
+         *     with them; and the user. With `search` those whose handle, display name or a
          *     part of whose name (either way round, and the name they wrote) has that text in it,
          *     whatever the case of the letters, without it the ten oldest accounts. Oldest account
          *     first.
@@ -8603,7 +8621,10 @@ export interface components {
             /** @description The workspace the link let them into. */
             workspaceId: string;
         };
-        /** @description What a user changes of their name. A member that is left out stays as it is. */
+        /**
+         * @description What a user changes of their handle and name. A member that is left out stays as it
+         *     is.
+         */
         AccountChange: {
             /**
              * @description The degrees and qualifications written after the name: at most three, each once,
@@ -8625,6 +8646,12 @@ export interface components {
             latinLastName?: string | null;
             nameShown?: components["schemas"]["NameShown"] | null;
             title?: components["schemas"]["Title"] | null;
+            /**
+             * @description The handle others @mention the user by: not blank, at most 64 characters, without
+             *     `@`, control characters and characters that show nothing, break a line or turn the
+             *     text around; white space around it is dropped. Not `null`.
+             */
+            username?: string;
         };
         /**
          * @description What deleting the account of the session comes to: what stands in its way, what
@@ -8918,7 +8945,7 @@ export interface components {
             displayName: string;
             /** @description The user's identifier. */
             id: string;
-            /** @description The user's login name; empty if the account is gone. */
+            /** @description The user's handle; empty if the account is gone. */
             username: string;
         };
         /** @description One record of the audit log: who did what, to what and whom, and when. */
@@ -9712,7 +9739,7 @@ export interface components {
              * @description The password to change to: checked against the Korean PIPA password creation
              *     rules (8+ characters with 3+ character types or 10+ characters with 2+ types, at
              *     most 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive
-             *     characters, and distinct from the account's user name and email).
+             *     characters, and distinct from the account's handle and email).
              */
             newPassword: string;
             /** @description The current password. */
@@ -10389,7 +10416,7 @@ export interface components {
              *     `null`, as no member that is not optional is.
              */
             password?: string;
-            /** @description The account's login name, typed out: that the person means this account. */
+            /** @description The account's handle, typed out: that the person means this account. */
             username: string;
         };
         /**
@@ -10804,7 +10831,7 @@ export interface components {
             /**
              * @description The new password: at least 8 characters with 3+ character types or 10+ characters
              *     with 2+ types, at most 1024 UTF-8 bytes, without control characters or 4+ identical
-             *     consecutive characters, and distinct from the account's user name and email.
+             *     consecutive characters, and distinct from the account's handle and email.
              */
             password: string;
             /** @description The secret from the reset link's fragment. */
@@ -11038,7 +11065,7 @@ export interface components {
             /** @description For a guest: the title of the board or the wiki they are invited to. */
             containerTitle?: string | null;
             /**
-             * @description The name of who made the link: the name they are shown by, or their login name
+             * @description The name of who made the link: the name they are shown by, or their handle
              *     if they have none.
              */
             inviterName: string;
@@ -11288,14 +11315,18 @@ export interface components {
             /** @description Whether signing in through the organization's provider is on. */
             oidc: boolean;
         };
-        /** @description What a sign-in sends: a user name or an email address, and a password. */
+        /**
+         * @description What a sign-in sends: the email address of the account, in any letter case, and its
+         *     password.
+         */
         LoginRequest: {
-            /** @description The email address to log in with, used when no user has the given name. */
-            email?: string;
-            /** @description The password of the account that `username` or `email` names. */
+            /**
+             * @description The email address of the account to sign in to; white space around it and its
+             *     letter case make no difference.
+             */
+            email: string;
+            /** @description The password of the account that `email` names. */
             password: string;
-            /** @description The user name to log in with. */
-            username?: string;
         };
         /** @description Markdown to add after the last of a body. */
         MarkdownAppend: {
@@ -11468,7 +11499,7 @@ export interface components {
         };
         /**
          * @description Which name a person is shown by. When it is empty the next one down the list is
-         *     taken; the login name is the last.
+         *     taken; the handle is the last.
          * @enum {string}
          */
         NameShown: "name" | "latin_name" | "custom_name" | "username";
@@ -11503,11 +11534,14 @@ export interface components {
              * @description The password the account is to have: at least 8 characters and at most 1024
              *     UTF-8 bytes without control characters, combining at least 3 character types with
              *     8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
-             *     consecutive characters and distinct from the account's user name and email.
+             *     consecutive characters and distinct from the account's handle and email.
              */
             password: string;
-            /** @description The login name. */
-            username: string;
+            /**
+             * @description The handle the account is @mentioned by; left out or blank for one made of the
+             *     email address (`crate::derive_handle_base`), as `register` makes it.
+             */
+            username?: string;
         };
         /** @description What the owner of an account asks a new token to be (`createApiToken`). */
         NewApiToken: {
@@ -12764,7 +12798,7 @@ export interface components {
             role: components["schemas"]["OrgRole"];
             /** @description The user's identifier. */
             userId: string;
-            /** @description The user's login name. */
+            /** @description The user's handle. */
             username: string;
         };
         /**
@@ -12890,11 +12924,11 @@ export interface components {
             /** @description Their identifier. */
             id: string;
             /**
-             * @description The name they are shown by: their display name, or the login name if they have
+             * @description The name they are shown by: their display name, or the handle if they have
              *     none.
              */
             name: string;
-            /** @description Their login name. */
+            /** @description Their handle. */
             username: string;
         };
         /** @description The workspace of an overview. */
@@ -13623,11 +13657,15 @@ export interface components {
              * @description The password the account is to have: at least 8 characters and at most 1024
              *     UTF-8 bytes without control characters, combining at least 3 character types with
              *     8+ characters or 2+ types with 10+ characters, with fewer than 4 identical
-             *     consecutive characters and distinct from the account's user name and email.
+             *     consecutive characters and distinct from the account's handle and email.
              */
             password: string;
-            /** @description The login name. */
-            username: string;
+            /**
+             * @description The handle the account is @mentioned by, read as `patchMe` reads it; left out or
+             *     blank, the server makes one of the email address: the part before the `@`
+             *     without a `+tag`, in lower case, numbered (`young-2`) where somebody has it.
+             */
+            username?: string;
         };
         RequestEmailChange: {
             /** @description The address the account is to have. White space around it is dropped. */
@@ -13642,22 +13680,14 @@ export interface components {
             password: string;
         };
         RequestEmailVerification: {
-            /**
-             * @description The address the registration was made with, used when no registration has the
-             *     given name.
-             */
-            email?: string;
+            /** @description The address the registration was made with, in any letter case. */
+            email: string;
             /**
              * @description The requester's language tag (`ko`, `en-GB`), used when the registration's own
              *     screen named no language the mail is written in (English, Korean); English if
              *     neither does.
              */
             language?: string;
-            /**
-             * @description The user name the registration was made with; or leave it empty and give the
-             *     address.
-             */
-            username?: string;
         };
         RequestPasswordReset: {
             /** @description The account's email address. */
@@ -13803,7 +13833,7 @@ export interface components {
              * @description The password to sign in with from now on: checked against the Korean PIPA password
              *     creation rules (8+ characters with 3+ character types or 10+ characters with 2+
              *     types, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical
-             *     consecutive characters, and distinct from the account's user name and email).
+             *     consecutive characters, and distinct from the account's handle and email).
              */
             password: string;
         };
@@ -13955,7 +13985,7 @@ export interface components {
             displayName: string;
             /** @description The person's identifier. */
             userId: string;
-            /** @description Their login name. */
+            /** @description Their handle. */
             username: string;
         };
         /** @description The name when creating or renaming a team. */
@@ -15862,7 +15892,7 @@ export interface components {
             deletedAt?: number;
             /**
              * @description The name the user is shown by, by the rule of `PersonName::shown`: empty when
-             *     that is the login name, which is shown then. Kept with the account and made anew
+             *     that is the handle, which is shown then. Kept with the account and made anew
              *     whenever its name changes; what a request says of it is not taken over. At most
              *     129 UTF-16 code units (a name's two parts and a space), not unique.
              */
@@ -15880,7 +15910,7 @@ export interface components {
              *     account.
              */
             updatedAt: number;
-            /** @description The login name. */
+            /** @description The handle. */
             username: string;
         };
         /** @description The identifiers of the users asked for: at least one, at most 200. */
@@ -16036,7 +16066,7 @@ export interface components {
             role: components["schemas"]["WorkspaceRole"];
             /** @description The identifier of the user. */
             userId: string;
-            /** @description The user's login name. */
+            /** @description The user's handle. */
             username: string;
         };
         /** @description The name of a workspace: the body of making one and of renaming one. */
@@ -16534,7 +16564,7 @@ export interface operations {
                     "application/json": components["schemas"]["EmailVerified"];
                 };
             };
-            /** @description Too many requests from where this one comes from, or too many wrong passwords at the registration's user name. */
+            /** @description Too many requests from where this one comes from, or too many wrong passwords at the registration's address. */
             429: {
                 headers: {
                     /** @description How many seconds to wait before trying again. */

@@ -57,7 +57,7 @@ impl Store {
     pub async fn reserve_invitation(
         &self,
         token_hash: &str,
-        signup: &Signup,
+        signup: &mut Signup,
         replacing: Option<&str>,
         now: i64,
         inviter: Inviter<'_>,
@@ -77,17 +77,14 @@ impl Store {
                 signups::discard_of_browser(scope, browser, turn).await?;
             }
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
-            let signup = Signup {
-                start: SignupStart::Invitation {
-                    id: link.id.clone(),
-                    org_id,
-                },
-                ..signup.clone()
+            signup.start = SignupStart::Invitation {
+                id: link.id.clone(),
+                org_id,
             };
-            signups::hold_names(scope, &signup).await?;
+            signups::hold_names(scope, signup).await?;
             take_use(scope, &link.id).await?;
             Ok(Acceptance::Accepted(Accepted {
-                user_id: signup.id,
+                user_id: signup.id.clone(),
                 workspace_id: link.workspace_id,
                 container_id: link.container_id,
                 used: true,

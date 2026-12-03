@@ -641,9 +641,9 @@ async fn a_registration_that_starts_nothing_waits_and_is_confirmed_as_one() {
     let test = common::setup().await;
     let store = &test.store;
     let now = 1_000_000;
-    let waiting = signup("waits", SignupStart::Alone, now);
+    let mut waiting = signup("waits", SignupStart::Alone, now);
     store
-        .create_signup(&waiting, None, now)
+        .create_signup(&mut waiting, None, now)
         .await
         .expect("stored");
     let read = store
@@ -652,9 +652,9 @@ async fn a_registration_that_starts_nothing_waits_and_is_confirmed_as_one() {
         .expect("read")
         .expect("the registration");
     assert_eq!(read.start, SignupStart::Alone);
-    let named = signup("names", SignupStart::Organization("Ours".to_owned()), now);
+    let mut named = signup("names", SignupStart::Organization("Ours".to_owned()), now);
     store
-        .create_signup(&named, None, now)
+        .create_signup(&mut named, None, now)
         .await
         .expect("stored");
 
@@ -717,9 +717,9 @@ async fn a_registration_that_starts_nothing_waits_and_is_confirmed_as_one() {
         ("later", SignupStart::Alone),
         ("another", SignupStart::Organization("Theirs".to_owned())),
     ] {
-        let waiting = signup(name, start, now);
+        let mut waiting = signup(name, start, now);
         store
-            .create_signup(&waiting, None, now)
+            .create_signup(&mut waiting, None, now)
             .await
             .expect("stored");
     }

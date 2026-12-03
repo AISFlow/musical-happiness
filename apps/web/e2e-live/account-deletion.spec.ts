@@ -61,7 +61,7 @@ async function askOnPage(page: Page, who: Person): Promise<void> {
 /** Signs in on the sign-in page to an account that waits: the page shows that, and no board. */
 async function signInToWaiting(page: Page, who: Person): Promise<void> {
   const form = page.getByTestId('sign-in-form');
-  await form.getByLabel(/username or email/i).fill(who.username);
+  await form.getByLabel(/^email address$/i).fill(who.email);
   await form.getByLabel(/^password$/i).fill(who.password);
   await form.getByRole('button', { name: /^sign in$/i }).click();
   await expect(page.getByTestId('account-leaving')).toBeVisible();
@@ -144,7 +144,7 @@ test('an account is asked to be deleted, taken back, asked again and erased; wha
   expect(await operator(base, `users/${leaver.username}/erase`)).toBe(204);
   const fresh = await apiClient(base);
   const login = await fresh.post('/api/v1/login', {
-    data: { username: leaver.username, password: leaver.password },
+    data: { email: leaver.email, password: leaver.password },
   });
   expect(login.status()).toBe(401);
   expect(await operator(base, `users/${leaver.username}/erase`)).toBe(404);

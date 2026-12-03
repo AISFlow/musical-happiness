@@ -342,7 +342,7 @@ async fn while_a_link_stands_nobody_else_takes_its_address() {
         None,
         "another account's change does not take it"
     );
-    let signup = Signup {
+    let mut signup = Signup {
         id: new_id(),
         username: "cy".to_owned(),
         email: held.clone(),
@@ -359,7 +359,7 @@ async fn while_a_link_stands_nobody_else_takes_its_address() {
         age_confirmed: false,
     };
     assert!(matches!(
-        store.create_signup(&signup, None, t0 + 1).await,
+        store.create_signup(&mut signup, None, t0 + 1).await,
         Err(StoreError::Conflict(Taken::Email))
     ));
     let mut dee = User {

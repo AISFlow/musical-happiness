@@ -453,7 +453,7 @@ async fn founder(th: &TestServer, name: &str) -> Founder {
         .await
         .check_status(StatusCode::CREATED);
     client
-        .login(name, "Founder-password")
+        .login(&format!("{name}@example.test"), "Founder-password")
         .await
         .check_no_content();
     let workspaces: Vec<fvoci_model::UserWorkspace> =

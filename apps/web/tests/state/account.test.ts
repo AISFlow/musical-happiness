@@ -66,6 +66,43 @@ describe('the display name, in memory', () => {
   });
 });
 
+describe('the @mention handle, in memory', () => {
+  it('is changed without the white space around it, and one somebody has, in any case, is refused', async () => {
+    const { backend, other } = setup();
+    const theirs = (await other.me()).username;
+    const taken = await rejection(backend.patchMe({ username: theirs.toUpperCase() }));
+    expect(taken.status).toBe(409);
+    expect(taken.refusalAt('/username')?.reason).toBe('username_taken');
+    const before = (await backend.me()).username;
+    expect(before).not.toBe(theirs);
+    expect((await backend.patchMe({ username: '  ada.l ', customName: 'Ada' })).username).toBe(
+      'ada.l',
+    );
+    expect((await backend.me()).displayName).toBe('Ada');
+    // The reader's own, in another case, is no collision.
+    expect((await backend.patchMe({ username: 'ADA.L' })).username).toBe('ADA.L');
+  });
+
+  it('refuses what the server refuses, at the member, and changes nothing with it', async () => {
+    const { backend } = setup();
+    const before = await backend.me();
+    for (const [username, reason] of [
+      ['a@b.test', 'invalid_characters'],
+      [`a${String.fromCharCode(0x202e)}b`, 'invalid_characters'],
+      ['   ', 'required'],
+      ['x'.repeat(65), 'too_long'],
+    ] as const) {
+      const refused = await rejection(backend.patchMe({ username, customName: 'Nope' }));
+      expect(refused.status).toBe(400);
+      expect(refused.refusalAt('/username')?.reason).toBe(reason);
+    }
+    expect(await backend.me()).toMatchObject({
+      username: before.username,
+      displayName: before.displayName,
+    });
+  });
+});
+
 describe('a change of a name, told', () => {
   it("shows another person's new name without reading the workspace again", async () => {
     const { workspace, other } = setup();

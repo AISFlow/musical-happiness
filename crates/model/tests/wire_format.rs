@@ -780,11 +780,12 @@ fn config_error_and_request_json_members() {
     );
 
     // Extra fields sent on login requests are ignored rather than rejected.
+    // A member that is no more (`username`) is one of them: a login is by its address.
     let login: LoginRequest = serde_json::from_value(json!({
         "type": "normal", "username": "u", "email": "e", "password": "p", "mfa_token": "m"
     }))
     .expect("decodes");
-    assert_eq!((login.username.as_str(), login.email.as_str()), ("u", "e"));
+    assert_eq!((login.email.as_str(), login.password.as_str()), ("e", "p"));
     assert!(
         !format!("{login:?}").contains("\"p\""),
         "Debug leaks the password"
@@ -955,7 +956,7 @@ fn null_is_refused_for_members_that_are_not_nullable() {
         "a user",
     );
     refuses_null_members::<LoginRequest>(
-        &json!({ "username": "u", "password": "p" }),
+        &json!({ "email": "u@x.test", "password": "p" }),
         &[],
         "a login request",
     );

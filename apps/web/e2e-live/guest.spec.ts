@@ -60,7 +60,6 @@ test('a guest comes in by a link from the share dialog, and opens and edits that
   await shot(guestPage, 'invite-guest');
   const guest = person('guest');
   const form = guestPage.getByTestId('invite-register-form');
-  await form.getByLabel(/^username \(for sign-in\)$/i).fill(guest.username);
   await form.getByLabel(/email/i).fill(guest.email);
   await form.getByLabel(/^password$/i).fill(guest.password);
   await form.getByLabel(/^confirm password$/i).fill(guest.password);

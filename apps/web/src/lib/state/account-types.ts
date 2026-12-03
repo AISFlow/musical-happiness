@@ -12,8 +12,11 @@ import type { OrgKind } from './workspace-types.ts';
 
 /** What an account is made with. */
 export interface NewAccount {
-  /** The name to sign in with. */
-  username: string;
+  /**
+   * The handle the account is @mentioned by; left out or empty, the server makes one
+   * of the email address (`young`, `young-2` where somebody has it).
+   */
+  username?: string;
   email: string;
   password: string;
   /** The name to be shown by; empty or left out for none. */
@@ -33,7 +36,7 @@ export interface Registration extends NewAccount {
 export interface InvitationPreview {
   /** The name of the workspace the link leads into; empty if it was given none. */
   workspaceName: string;
-  /** Who made the link: the name they are shown by, or the one they sign in with. */
+  /** Who made the link: the name they are shown by, or their handle. */
   inviterName: string;
   /** For a guest: the title of the board or the wiki they are invited to. */
   containerTitle?: string;
@@ -159,8 +162,8 @@ export interface AccountDeletion {
  * with accounts is refused with 401.
  */
 export interface Account {
-  /** `login` is the name to sign in with, or the email address. */
-  signIn(login: string, password: string): Promise<void>;
+  /** Signs in at the account's email address, in any letter case. */
+  signIn(email: string, password: string): Promise<void>;
   /**
    * Makes an account and the organization it starts. It does not sign in.
    * Where the server confirms addresses it makes nothing yet (`waiting`): the

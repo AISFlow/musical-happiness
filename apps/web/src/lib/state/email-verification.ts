@@ -1,9 +1,8 @@
 import type { AcceptedInvitation } from './account-types.ts';
 
-/** Who a request for a new confirmation link names: the user name or the address. */
+/** Who a request for a new confirmation link names: the registration's email address. */
 export interface WaitingAccount {
-  username?: string;
-  email?: string;
+  email: string;
 }
 
 /** Where a confirmed registration's account was let in. */
@@ -20,7 +19,7 @@ export interface Confirmed extends AcceptedInvitation {
 export interface EmailVerification {
   /**
    * Mails the registration a new link, which ends the one before. Answered
-   * the same whether or not a registration waits under that name.
+   * the same whether or not a registration waits at that address.
    */
   resend(waiting: WaitingAccount, language: string): Promise<void>;
   /**
