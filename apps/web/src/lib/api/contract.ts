@@ -3294,6 +3294,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/boards/import-spreadsheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a board of a spreadsheet
+         * @description Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title
+         *     (`boardTitle`, else the file's name without its extension), a property for each column
+         *     `options.columns` maps to a new one (`newProperty`, of its `propertyType`; a
+         *     `select` or `multiSelect` with the labels its rows name), a card for each row with
+         *     something in the columns mapped (titled by the column mapped to `title`, with the
+         *     Markdown of the one mapped to `body` as its body), a table view, and, where a property
+         *     is a `select`, a kanban view grouped by the first. Columns left out of a non-empty
+         *     `columns` are skipped; without `columns`, each is mapped as the preview infers it. A
+         *     value that does not fit its property is left out with a warning.
+         *
+         *     The user becomes the board's admin, as `createBoard` makes one; a guest is 403. A
+         *     mapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what
+         *     `previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more
+         *     than 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image
+         *     or a file a body's Markdown names (`fvoci-file://`) is left out with a warning
+         *     (`bodyDropped`): an import brings no files.
+         *
+         *     It is an import as `importArchive` is: a user runs one import at a time, and the
+         *     server as many as its setting `max_concurrent_imports` (2 unless set). Over either it
+         *     is 429 with the reason `import_running` or `server_imports_busy`.
+         */
+        post: operations["importSpreadsheetBoard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/preview-spreadsheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a spreadsheet to import as cards
+         * @description Reads a `.csv`, `.tsv` (UTF-8 with or without its byte order mark, UTF-16 with it,
+         *     or CP949/EUC-KR) or `.xlsx` file and answers with its sheets, the header and first
+         *     ten rows of the sheet `sheet` (left out, the first visible one with cells), what each
+         *     column is inferred as, and how many rows it has. Nothing is stored. Without `boardId`
+         *     it is for a new board, for whoever makes boards in the workspace (a guest is 403);
+         *     with it, for whoever may add cards to that board (403, or 404 for a board that is not
+         *     there for them).
+         *
+         *     A body past 16 MiB is 413 (`file_too_large`); a file that is no spreadsheet read
+         *     (`spreadsheet_unsupported`), an encrypted workbook (`spreadsheet_encrypted`), a corrupt
+         *     one or text in no encoding read (`spreadsheet_unreadable`), one past a bound
+         *     (`spreadsheet_too_large`: 32 MiB unpacked, 32 sheets, 64 columns, 5,000 rows, a cell
+         *     of 64 KiB), a sheet name it lacks (`spreadsheet_sheet_missing`) and a sheet with
+         *     nothing in it (`spreadsheet_empty`) are 422.
+         */
+        post: operations["previewSpreadsheet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards/search": {
         parameters: {
             query?: never;
@@ -3779,6 +3851,43 @@ export interface paths {
         get: operations["listCardFiles"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/import-spreadsheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a spreadsheet's rows to a board as cards
+         * @description Adds a card for each row of the `.csv`, `.tsv` or `.xlsx` file with something in the
+         *     columns `options.columns` maps, after the board's last card, in one transaction: a
+         *     column is the cards' titles (`title`), their bodies in Markdown (`body`), a property of
+         *     the board (`property`, by `propertyId`), a property to add (`newProperty`), or
+         *     nothing (`skip`). The options rows name that a `select` or `multiSelect` property
+         *     lacks are added to it. A value that does not fit its property is left out with a
+         *     warning.
+         *
+         *     For whoever may add cards to the board (403, or 404 for a board that is not there
+         *     for them or no board of cards); one whose mapping adds a property, for whoever may
+         *     change its properties too (403). Where the caller may not, a property gets no
+         *     options, and a value naming one it lacks is left out with a warning. A mapping that
+         *     is no mapping of the sheet's columns onto the board is 400 under `/columns/N`; a
+         *     property mapped to that the board no longer has, or that is of a type that takes no
+         *     values from a spreadsheet now, is 409; what `previewSpreadsheet` and
+         *     `importSpreadsheetBoard` refuse is refused alike, and an import is one of the user's
+         *     and the server's imports as there (429). The board's listeners hear of the board,
+         *     where its properties changed, and of each card.
+         */
+        post: operations["importSpreadsheetCards"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9853,6 +9962,30 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** @description How one column of a sheet is imported. */
+        ColumnMapping: {
+            /**
+             * Format: int32
+             * @description The column, counted from 0.
+             */
+            column: number;
+            /** @description The name of the new property, for `newProperty`; left out, the header's. */
+            name?: string;
+            /** @description The property of the board, for `property`. */
+            propertyId?: string;
+            /**
+             * @description The type of the new property, for `newProperty`: `text`, `number`, `select`,
+             *     `multiSelect`, `date`, `checkbox`, `url`, `email` or `phone`.
+             */
+            propertyType?: components["schemas"]["PropertyType"];
+            /** @description What it is mapped to. */
+            target: components["schemas"]["ColumnTarget"];
+        };
+        /**
+         * @description What a column is mapped to, in a preview's inference and in an import's mapping.
+         * @enum {string}
+         */
+        ColumnTarget: "title" | "property" | "newProperty" | "body" | "skip";
         /**
          * @description A text a comment had before its body was changed: the body then, who wrote it and
          *     when. The first is the comment as it was posted.
@@ -11057,6 +11190,25 @@ export interface components {
          * @enum {string}
          */
         ImportWarningCode: "external_attachment_linked" | "external_image_linked" | "missing_local_asset" | "closed_item_skipped" | "content_truncated" | "markdown_degraded" | "unsupported_entry_skipped" | "unresolved_reference" | "csv_row_warning";
+        /** @description What a preview infers of one column. */
+        InferredColumn: {
+            /** @description The text of its header, or `Column N` for an empty one. */
+            header: string;
+            /**
+             * Format: int32
+             * @description The column, counted from 0.
+             */
+            index: number;
+            /** @description The labels of a `select` column, in the order they first come. */
+            options: string[];
+            /** @description The type of property its values fit, read from its first rows. */
+            propertyType: components["schemas"]["PropertyType"];
+            /**
+             * @description `title` for the column of the cards' titles, `newProperty` for the others, and
+             *     `skip` for one with nothing in it.
+             */
+            target: components["schemas"]["ColumnTarget"];
+        };
         /**
          * @description One thing of a request that was refused, and where in the request it is: exactly
          *     one of `pointer`, `parameter` and `header` says.
@@ -13994,6 +14146,168 @@ export interface components {
             /** @description The text of the stretch. */
             text: string;
         };
+        /** @description What an import of a spreadsheet as a new board made. */
+        SpreadsheetBoardImported: {
+            /** @description The new board as stored. */
+            board: components["schemas"]["Container"];
+            /** @description The new board. */
+            boardId: string;
+            /** @description The cards made, in the order of the rows. */
+            createdCardIds: string[];
+            /**
+             * Format: int32
+             * @description How many cards were made.
+             */
+            importedCount: number;
+            /**
+             * Format: int32
+             * @description How many rows below the header had nothing in what was imported.
+             */
+            skippedEmptyRows: number;
+            /** @description The view to open it at: its first. */
+            viewId: string;
+            /** @description What it says of the rows. */
+            warnings: components["schemas"]["SpreadsheetWarning"][];
+        };
+        /** @description What an import of a spreadsheet into a board made. */
+        SpreadsheetCardsImported: {
+            /** @description The properties the import added to the board. */
+            addedPropertyIds: string[];
+            /** @description The board as stored after the import, with any property or option it added. */
+            board: components["schemas"]["Container"];
+            /** @description The board. */
+            boardId: string;
+            /** @description The cards made, in the order of the rows, after the board's other cards. */
+            createdCardIds: string[];
+            /**
+             * Format: int32
+             * @description How many cards were made.
+             */
+            importedCount: number;
+            /**
+             * Format: int32
+             * @description How many rows below the header had nothing in what was imported.
+             */
+            skippedEmptyRows: number;
+            /** @description What it says of the rows. */
+            warnings: components["schemas"]["SpreadsheetWarning"][];
+        };
+        /**
+         * @description How the text of a `.csv` or `.tsv` file was decoded.
+         * @enum {string}
+         */
+        SpreadsheetEncoding: "utf8" | "utf16" | "euc-kr";
+        /**
+         * @description What kind of file a spreadsheet was read as.
+         * @enum {string}
+         */
+        SpreadsheetFormat: "csv" | "tsv" | "xlsx";
+        /** @description A multipart form uploading a spreadsheet to import as the cards of a board. */
+        SpreadsheetImportForm: {
+            /**
+             * Format: binary
+             * @description The `.csv`, `.tsv` or `.xlsx` file (with a file name), of at most 16 MiB.
+             */
+            file: string;
+            /**
+             * @description How the import reads the file, as JSON text; left out, every column as its
+             *     preview infers it.
+             */
+            options?: components["schemas"]["SpreadsheetImportOptions"];
+        };
+        /** @description How a spreadsheet is imported: the part `options` of an import's form. */
+        SpreadsheetImportOptions: {
+            /**
+             * @description The title of the new board; left out or blank, the file's name without its
+             *     extension. Not taken by an import into a board.
+             */
+            boardTitle?: string;
+            /**
+             * @description How each column is imported; a column it does not name is not imported. Left
+             *     out or empty, as the preview infers.
+             */
+            columns?: components["schemas"]["ColumnMapping"][];
+            /**
+             * @description The sheet of a workbook to read, by its name; left out, the first with something
+             *     in it.
+             */
+            sheet?: string;
+        };
+        /** @description What a spreadsheet's preview says: nothing is written to make it. */
+        SpreadsheetPreview: {
+            /** @description How its text was decoded. */
+            encoding: components["schemas"]["SpreadsheetEncoding"];
+            /** @description The name of the file, in NFC. */
+            fileName: string;
+            /** @description What it was read as. */
+            format: components["schemas"]["SpreadsheetFormat"];
+            /** @description The headers of its columns: its first row with something in it. */
+            headers: string[];
+            /** @description What each column is inferred to be. */
+            inferredColumns: components["schemas"]["InferredColumn"][];
+            /**
+             * @description Its first rows below the header (`SPREADSHEET_PREVIEW_ROWS`), each as wide
+             *     as `headers`.
+             */
+            sampleRows: string[][];
+            /** @description The sheet read: the one asked for, or the first with something in it. */
+            selectedSheet: string;
+            /**
+             * @description The names of the sheets of a workbook, in its order; one, the file's name
+             *     without its extension, for a `.csv` or a `.tsv`.
+             */
+            sheets: string[];
+            /**
+             * Format: int32
+             * @description How many rows with something in them are below the header.
+             */
+            totalRows: number;
+            /** @description What it says of its cells. */
+            warnings: components["schemas"]["SpreadsheetWarning"][];
+        };
+        /**
+         * @description A multipart form uploading a spreadsheet to preview before importing it as the cards
+         *     of a board.
+         */
+        SpreadsheetPreviewForm: {
+            /**
+             * @description The board the cards would be added to; left out for a new board. Checked as the
+             *     import into it is: 403 or 404 unless the caller may add cards to it.
+             */
+            boardId?: string;
+            /**
+             * Format: binary
+             * @description The `.csv`, `.tsv` or `.xlsx` file (with a file name), of at most 16 MiB.
+             */
+            file: string;
+            /**
+             * @description The name of the sheet of a workbook to preview; left out, its first visible sheet
+             *     with cells.
+             */
+            sheet?: string;
+        };
+        /** @description Something an import says of the rows it read. */
+        SpreadsheetWarning: {
+            /** @description What it is about. */
+            code: components["schemas"]["SpreadsheetWarningCode"];
+            /**
+             * Format: int32
+             * @description The column it is about, counted from 0.
+             */
+            column?: number;
+            /** @description What happened, in English. */
+            message: string;
+            /**
+             * Format: int32
+             * @description The row of the sheet it is about, counted from 1 with the header as row 1.
+             */
+            row?: number;
+        };
+        /**
+         * @description Why an import says something of the rows it read besides what it made.
+         * @enum {string}
+         */
+        SpreadsheetWarningCode: "controlCharacters" | "headerRenamed" | "titleCut" | "valueCut" | "valueDropped" | "optionLimit" | "formulaValue" | "bodyDropped" | "more" | "other";
         /** @description Request body for starting a live timer (`POST /users/me/time/start`). */
         StartTimeEntryRequest: {
             /** @description Optional card (non-template) or unit identifier to track time against. */
@@ -20799,6 +21113,108 @@ export interface operations {
             };
         };
     };
+    importSpreadsheetBoard: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
+                "Accept-Language"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["SpreadsheetImportForm"];
+            };
+        };
+        responses: {
+            /** @description The board that was made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpreadsheetBoardImported"];
+                };
+            };
+            /** @description The file cannot be read as a spreadsheet, as for `previewSpreadsheet`, or its rows' cards would hold more than 32 MiB together (`spreadsheet_too_large`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The user runs an import already (`import_running`), or the server as many as it may (`server_imports_busy`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    previewSpreadsheet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["SpreadsheetPreviewForm"];
+            };
+        };
+        responses: {
+            /** @description The spreadsheet's preview. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpreadsheetPreview"];
+                };
+            };
+            /** @description The file cannot be read as a spreadsheet (`spreadsheet_unsupported`, `spreadsheet_encrypted`, `spreadsheet_unreadable`, `spreadsheet_too_large`, `spreadsheet_sheet_missing`, `spreadsheet_empty`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     searchWorkspaceBoards: {
         parameters: {
             query?: {
@@ -21620,6 +22036,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListedFile"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    importSpreadsheetCards: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["SpreadsheetImportForm"];
+            };
+        };
+        responses: {
+            /** @description The cards that were added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpreadsheetCardsImported"];
+                };
+            };
+            /** @description The file cannot be read as a spreadsheet, as for `previewSpreadsheet`, or its rows' cards would hold more than 32 MiB together (`spreadsheet_too_large`). */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The user runs an import already (`import_running`), or the server as many as it may (`server_imports_busy`). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */

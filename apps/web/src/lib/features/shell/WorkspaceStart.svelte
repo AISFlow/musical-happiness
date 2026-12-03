@@ -35,7 +35,8 @@
   let { own, name, kinds = ['board'], diary = false, onAddBoard, onInvite }: Props = $props();
   nameWindow(() => [own ? m.own_space_name() : undefined]);
 
-  const KINDS: Record<NewKind, { name: () => string; hint: () => string }> = {
+  /** A trip is not among `kinds` (`newKinds`): the picker offers it. */
+  const KINDS: Record<Exclude<NewKind, 'trip'>, { name: () => string; hint: () => string }> = {
     board: { name: m.new_kind_board, hint: m.new_kind_board_hint },
     wiki: { name: m.new_kind_wiki, hint: m.new_kind_wiki_hint },
     course: { name: m.new_kind_course, hint: m.new_kind_course_hint },
@@ -63,10 +64,12 @@
         data-testid="workspace-start-kinds"
       >
         {#each kinds as kind (kind)}
-          <li>
-            <span class="font-medium">{KINDS[kind].name()}</span>
-            <span class="text-muted-foreground"> · {KINDS[kind].hint()}</span>
-          </li>
+          {#if kind !== 'trip'}
+            <li>
+              <span class="font-medium">{KINDS[kind].name()}</span>
+              <span class="text-muted-foreground"> · {KINDS[kind].hint()}</span>
+            </li>
+          {/if}
         {/each}
       </ul>
     {/if}

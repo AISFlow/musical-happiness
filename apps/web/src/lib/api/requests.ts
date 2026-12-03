@@ -22,6 +22,7 @@ import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
+import type { Trips } from '../state/trip-types.ts';
 
 import { AccountRequests } from './account-requests.ts';
 import { ServerApiTokens } from './api-tokens.ts';
@@ -41,6 +42,7 @@ import { ServerMarkdowns } from './markdowns.ts';
 import { ServerNotifications } from './notifications.ts';
 import { ServerPeople } from './people.ts';
 import { ServerReferences } from './references.ts';
+import { ServerSpreadsheetImports } from './spreadsheet-import.ts';
 import { ServerTime } from './time.ts';
 import { ServerAssistant } from './ai.ts';
 import { ServerReactions } from './reactions.ts';
@@ -80,6 +82,8 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly diary: ServerDiaries;
   /** The courses and their chapters and units, under the workspace of each course. */
   readonly course: ServerCourses;
+  /** Spreadsheets read as the cards of a new board or of one there is. */
+  readonly spreadsheets: ServerSpreadsheetImports;
   /** The versions kept of the bodies of cards. */
   readonly bodyVersions: BodyVersions;
   readonly cardActivity: CardActivity;
@@ -105,6 +109,20 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly time: ServerTime;
   /** The AI assistant of the organizations the reader works in. */
   readonly assistant: ServerAssistant;
+  /** The trips' calls, fetched as their own chunk the first time a trip is opened (`trips.ts`). */
+  readonly trips = (): Promise<Trips> =>
+    (this.#trips ??= import('./trips.ts').then(
+      ({ ServerTrips }) =>
+        new ServerTrips(this.#http, (made) => {
+          this.learnPlaces(made);
+        }),
+      (error: unknown) => {
+        // Not kept: the next trip opened asks for the chunk again.
+        this.#trips = undefined;
+        throw error;
+      },
+    ));
+  #trips: Promise<Trips> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**
@@ -167,6 +185,10 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     this.wiki = new ServerWikis(request, learn);
     this.diary = new ServerDiaries(request, learn);
     this.course = new ServerCourses(request, learn);
+    this.spreadsheets = new ServerSpreadsheetImports(
+      (path, params, options, workspaceId) => this.inWorkspace(path, params, options, workspaceId),
+      learn,
+    );
   }
 
   /** A request under the workspace of the container `wikiId`, `diaryId`, or `courseId` names. */

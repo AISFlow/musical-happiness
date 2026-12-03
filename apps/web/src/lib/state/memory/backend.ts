@@ -73,8 +73,10 @@ import { MemoryTime } from './time.ts';
 import { deletedContainersOf } from './trash.ts';
 import { MemoryWatches } from './unit-watch.ts';
 import { usersAmong, usersMatching, usersNamed } from './users.ts';
+import { MemorySpreadsheetImports } from './spreadsheet-import.ts';
 import { MemoryWikis } from './wikis.ts';
 import type { World } from './world.ts';
+import type { Trips } from '../trip-types.ts';
 
 export { LIMITS, memberOf };
 
@@ -91,6 +93,12 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly notifications = new MemoryNotifications(this, () => this.gate('notifications'));
   readonly watches = new MemoryWatches(this, () => this.gate('watches'));
   readonly favorites = new MemoryFavorites(this, () => this.gate('favorites'));
+  #trips: Promise<Trips> | undefined;
+  /** Built on demand (`trips.ts`), with the screen of a trip. */
+  readonly trips = (): Promise<Trips> =>
+    (this.#trips ??= import('./trips.ts').then(
+      ({ MemoryTrips }) => new MemoryTrips(this.world, this.userId, () => this.gate('trips')),
+    ));
   /** Built on demand (`graph.ts`): the screen of a graph is seldom opened. */
   readonly graph: WorkspaceGraphs = {
     read: async (workspaceId, query) => {
@@ -102,6 +110,7 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly markdown = new MemoryMarkdowns(this, (signal) => this.gate('markdown', signal));
   readonly reactions = new MemoryReactions(this, () => this.gate('reactions'));
   readonly time = new MemoryTime(this, () => this.gate('time'));
+  readonly spreadsheets = new MemorySpreadsheetImports(this, () => this.gate('spreadsheets'));
   readonly privacy: MemoryPrivacy;
   readonly #assistant: MemoryAssistant;
   readonly #categories = new MemoryCategories(this, (method, workspaceId) =>

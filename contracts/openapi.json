@@ -2185,6 +2185,50 @@
         },
         "type": "object"
       },
+      "ColumnMapping": {
+        "additionalProperties": false,
+        "description": "How one column of a sheet is imported.",
+        "properties": {
+          "column": {
+            "description": "The column, counted from 0.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "The name of the new property, for `newProperty`; left out, the header's.",
+            "type": "string"
+          },
+          "propertyId": {
+            "description": "The property of the board, for `property`.",
+            "type": "string"
+          },
+          "propertyType": {
+            "$ref": "#/components/schemas/PropertyType",
+            "description": "The type of the new property, for `newProperty`: `text`, `number`, `select`,\n`multiSelect`, `date`, `checkbox`, `url`, `email` or `phone`."
+          },
+          "target": {
+            "$ref": "#/components/schemas/ColumnTarget",
+            "description": "What it is mapped to."
+          }
+        },
+        "required": [
+          "column",
+          "target"
+        ],
+        "type": "object"
+      },
+      "ColumnTarget": {
+        "description": "What a column is mapped to, in a preview's inference and in an import's mapping.",
+        "enum": [
+          "title",
+          "property",
+          "newProperty",
+          "body",
+          "skip"
+        ],
+        "type": "string"
+      },
       "CommentVersion": {
         "description": "A text a comment had before its body was changed: the body then, who wrote it and\nwhen. The first is the comment as it was posted.",
         "properties": {
@@ -4602,6 +4646,44 @@
           "csv_row_warning"
         ],
         "type": "string"
+      },
+      "InferredColumn": {
+        "description": "What a preview infers of one column.",
+        "properties": {
+          "header": {
+            "description": "The text of its header, or `Column N` for an empty one.",
+            "type": "string"
+          },
+          "index": {
+            "description": "The column, counted from 0.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "options": {
+            "description": "The labels of a `select` column, in the order they first come.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "propertyType": {
+            "$ref": "#/components/schemas/PropertyType",
+            "description": "The type of property its values fit, read from its first rows."
+          },
+          "target": {
+            "$ref": "#/components/schemas/ColumnTarget",
+            "description": "`title` for the column of the cards' titles, `newProperty` for the others, and\n`skip` for one with nothing in it."
+          }
+        },
+        "required": [
+          "header",
+          "index",
+          "options",
+          "propertyType",
+          "target"
+        ],
+        "type": "object"
       },
       "InvalidInput": {
         "description": "One thing of a request that was refused, and where in the request it is: exactly\none of `pointer`, `parameter` and `header` says.",
@@ -9418,6 +9500,36 @@
             "type": "/problems/document-unreadable"
           },
           {
+            "reason": "spreadsheet_unsupported",
+            "title": "Unsupported spreadsheet format",
+            "type": "/problems/spreadsheet-unsupported"
+          },
+          {
+            "reason": "spreadsheet_encrypted",
+            "title": "Spreadsheet is encrypted",
+            "type": "/problems/spreadsheet-encrypted"
+          },
+          {
+            "reason": "spreadsheet_unreadable",
+            "title": "Spreadsheet could not be read",
+            "type": "/problems/spreadsheet-unreadable"
+          },
+          {
+            "reason": "spreadsheet_too_large",
+            "title": "Spreadsheet too large",
+            "type": "/problems/spreadsheet-too-large"
+          },
+          {
+            "reason": "spreadsheet_sheet_missing",
+            "title": "No such sheet",
+            "type": "/problems/spreadsheet-sheet-missing"
+          },
+          {
+            "reason": "spreadsheet_empty",
+            "title": "Spreadsheet is empty",
+            "type": "/problems/spreadsheet-empty"
+          },
+          {
             "reason": "request_too_large",
             "title": "Request too large",
             "type": "/problems/request-too-large"
@@ -10825,6 +10937,319 @@
           "text"
         ],
         "type": "object"
+      },
+      "SpreadsheetBoardImported": {
+        "description": "What an import of a spreadsheet as a new board made.",
+        "properties": {
+          "board": {
+            "$ref": "#/components/schemas/Container",
+            "description": "The new board as stored."
+          },
+          "boardId": {
+            "description": "The new board.",
+            "type": "string"
+          },
+          "createdCardIds": {
+            "description": "The cards made, in the order of the rows.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "importedCount": {
+            "description": "How many cards were made.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skippedEmptyRows": {
+            "description": "How many rows below the header had nothing in what was imported.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "viewId": {
+            "description": "The view to open it at: its first.",
+            "type": "string"
+          },
+          "warnings": {
+            "description": "What it says of the rows.",
+            "items": {
+              "$ref": "#/components/schemas/SpreadsheetWarning"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "board",
+          "boardId",
+          "createdCardIds",
+          "importedCount",
+          "skippedEmptyRows",
+          "viewId",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "SpreadsheetCardsImported": {
+        "description": "What an import of a spreadsheet into a board made.",
+        "properties": {
+          "addedPropertyIds": {
+            "description": "The properties the import added to the board.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "board": {
+            "$ref": "#/components/schemas/Container",
+            "description": "The board as stored after the import, with any property or option it added."
+          },
+          "boardId": {
+            "description": "The board.",
+            "type": "string"
+          },
+          "createdCardIds": {
+            "description": "The cards made, in the order of the rows, after the board's other cards.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "importedCount": {
+            "description": "How many cards were made.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skippedEmptyRows": {
+            "description": "How many rows below the header had nothing in what was imported.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "What it says of the rows.",
+            "items": {
+              "$ref": "#/components/schemas/SpreadsheetWarning"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "addedPropertyIds",
+          "board",
+          "boardId",
+          "createdCardIds",
+          "importedCount",
+          "skippedEmptyRows",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "SpreadsheetEncoding": {
+        "description": "How the text of a `.csv` or `.tsv` file was decoded.",
+        "enum": [
+          "utf8",
+          "utf16",
+          "euc-kr"
+        ],
+        "type": "string"
+      },
+      "SpreadsheetFormat": {
+        "description": "What kind of file a spreadsheet was read as.",
+        "enum": [
+          "csv",
+          "tsv",
+          "xlsx"
+        ],
+        "type": "string"
+      },
+      "SpreadsheetImportForm": {
+        "description": "A multipart form uploading a spreadsheet to import as the cards of a board.",
+        "properties": {
+          "file": {
+            "description": "The `.csv`, `.tsv` or `.xlsx` file (with a file name), of at most 16 MiB.",
+            "format": "binary",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/SpreadsheetImportOptions",
+            "description": "How the import reads the file, as JSON text; left out, every column as its\npreview infers it."
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "SpreadsheetImportOptions": {
+        "additionalProperties": false,
+        "description": "How a spreadsheet is imported: the part `options` of an import's form.",
+        "properties": {
+          "boardTitle": {
+            "description": "The title of the new board; left out or blank, the file's name without its\nextension. Not taken by an import into a board.",
+            "type": "string"
+          },
+          "columns": {
+            "description": "How each column is imported; a column it does not name is not imported. Left\nout or empty, as the preview infers.",
+            "items": {
+              "$ref": "#/components/schemas/ColumnMapping"
+            },
+            "type": "array"
+          },
+          "sheet": {
+            "description": "The sheet of a workbook to read, by its name; left out, the first with something\nin it.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "SpreadsheetPreview": {
+        "description": "What a spreadsheet's preview says: nothing is written to make it.",
+        "properties": {
+          "encoding": {
+            "$ref": "#/components/schemas/SpreadsheetEncoding",
+            "description": "How its text was decoded."
+          },
+          "fileName": {
+            "description": "The name of the file, in NFC.",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/SpreadsheetFormat",
+            "description": "What it was read as."
+          },
+          "headers": {
+            "description": "The headers of its columns: its first row with something in it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "inferredColumns": {
+            "description": "What each column is inferred to be.",
+            "items": {
+              "$ref": "#/components/schemas/InferredColumn"
+            },
+            "type": "array"
+          },
+          "sampleRows": {
+            "description": "Its first rows below the header (`SPREADSHEET_PREVIEW_ROWS`), each as wide\nas `headers`.",
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "selectedSheet": {
+            "description": "The sheet read: the one asked for, or the first with something in it.",
+            "type": "string"
+          },
+          "sheets": {
+            "description": "The names of the sheets of a workbook, in its order; one, the file's name\nwithout its extension, for a `.csv` or a `.tsv`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "totalRows": {
+            "description": "How many rows with something in them are below the header.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "What it says of its cells.",
+            "items": {
+              "$ref": "#/components/schemas/SpreadsheetWarning"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "encoding",
+          "fileName",
+          "format",
+          "headers",
+          "inferredColumns",
+          "sampleRows",
+          "selectedSheet",
+          "sheets",
+          "totalRows",
+          "warnings"
+        ],
+        "type": "object"
+      },
+      "SpreadsheetPreviewForm": {
+        "description": "A multipart form uploading a spreadsheet to preview before importing it as the cards\nof a board.",
+        "properties": {
+          "boardId": {
+            "description": "The board the cards would be added to; left out for a new board. Checked as the\nimport into it is: 403 or 404 unless the caller may add cards to it.",
+            "type": "string"
+          },
+          "file": {
+            "description": "The `.csv`, `.tsv` or `.xlsx` file (with a file name), of at most 16 MiB.",
+            "format": "binary",
+            "type": "string"
+          },
+          "sheet": {
+            "description": "The name of the sheet of a workbook to preview; left out, its first visible sheet\nwith cells.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "type": "object"
+      },
+      "SpreadsheetWarning": {
+        "description": "Something an import says of the rows it read.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/SpreadsheetWarningCode",
+            "description": "What it is about."
+          },
+          "column": {
+            "description": "The column it is about, counted from 0.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "message": {
+            "description": "What happened, in English.",
+            "type": "string"
+          },
+          "row": {
+            "description": "The row of the sheet it is about, counted from 1 with the header as row 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
+      "SpreadsheetWarningCode": {
+        "description": "Why an import says something of the rows it read besides what it made.",
+        "enum": [
+          "controlCharacters",
+          "headerRenamed",
+          "titleCut",
+          "valueCut",
+          "valueDropped",
+          "optionLimit",
+          "formulaValue",
+          "bodyDropped",
+          "more",
+          "other"
+        ],
+        "type": "string"
       },
       "StartTimeEntryRequest": {
         "additionalProperties": false,
@@ -22303,6 +22728,151 @@
         ]
       }
     },
+    "/api/v1/w/{workspaceId}/boards/import-spreadsheet": {
+      "post": {
+        "description": "Makes a board of the `.csv`, `.tsv` or `.xlsx` file in one transaction: its title\n(`boardTitle`, else the file's name without its extension), a property for each column\n`options.columns` maps to a new one (`newProperty`, of its `propertyType`; a\n`select` or `multiSelect` with the labels its rows name), a card for each row with\nsomething in the columns mapped (titled by the column mapped to `title`, with the\nMarkdown of the one mapped to `body` as its body), a table view, and, where a property\nis a `select`, a kanban view grouped by the first. Columns left out of a non-empty\n`columns` are skipped; without `columns`, each is mapped as the preview infers it. A\nvalue that does not fit its property is left out with a warning.\n\nThe user becomes the board's admin, as `createBoard` makes one; a guest is 403. A\nmapping that is no mapping of the sheet's columns is 400 under `/columns/N`; what\n`previewSpreadsheet` refuses is refused alike, and rows whose cards would hold more\nthan 32 MiB of values and bodies together are 422 (`spreadsheet_too_large`). An image\nor a file a body's Markdown names (`fvoci-file://`) is left out with a warning\n(`bodyDropped`): an import brings no files.\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
+        "operationId": "importSpreadsheetBoard",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English.",
+            "in": "header",
+            "name": "Accept-Language",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SpreadsheetImportForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpreadsheetBoardImported"
+                }
+              }
+            },
+            "description": "The board that was made."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The file cannot be read as a spreadsheet, as for `previewSpreadsheet`, or its rows' cards would hold more than 32 MiB together (`spreadsheet_too_large`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user runs an import already (`import_running`), or the server as many as it may (`server_imports_busy`)."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Make a board of a spreadsheet",
+        "tags": [
+          "boards"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/preview-spreadsheet": {
+      "post": {
+        "description": "Reads a `.csv`, `.tsv` (UTF-8 with or without its byte order mark, UTF-16 with it,\nor CP949/EUC-KR) or `.xlsx` file and answers with its sheets, the header and first\nten rows of the sheet `sheet` (left out, the first visible one with cells), what each\ncolumn is inferred as, and how many rows it has. Nothing is stored. Without `boardId`\nit is for a new board, for whoever makes boards in the workspace (a guest is 403);\nwith it, for whoever may add cards to that board (403, or 404 for a board that is not\nthere for them).\n\nA body past 16 MiB is 413 (`file_too_large`); a file that is no spreadsheet read\n(`spreadsheet_unsupported`), an encrypted workbook (`spreadsheet_encrypted`), a corrupt\none or text in no encoding read (`spreadsheet_unreadable`), one past a bound\n(`spreadsheet_too_large`: 32 MiB unpacked, 32 sheets, 64 columns, 5,000 rows, a cell\nof 64 KiB), a sheet name it lacks (`spreadsheet_sheet_missing`) and a sheet with\nnothing in it (`spreadsheet_empty`) are 422.",
+        "operationId": "previewSpreadsheet",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SpreadsheetPreviewForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpreadsheetPreview"
+                }
+              }
+            },
+            "description": "The spreadsheet's preview."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The file cannot be read as a spreadsheet (`spreadsheet_unsupported`, `spreadsheet_encrypted`, `spreadsheet_unreadable`, `spreadsheet_too_large`, `spreadsheet_sheet_missing`, `spreadsheet_empty`)."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Preview a spreadsheet to import as cards",
+        "tags": [
+          "boards"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/boards/search": {
       "get": {
         "description": "The boards of the workspace the user finds (a member of them, or open where the user\nworks), whose title matches the term: a title matches if every word of the term, as\nspaces divide it, is somewhere in it, whatever the case of the letters (of every\nletter, not only ASCII); `%` and `_` are characters like any other. With\n`field=property_name` those whose own `properties` have a member of exactly that\nname, whatever its value (`null` too). A `field` that is neither is 400. Templates are\nnever found, and an empty term finds nothing. Oldest first.\n\nA personal API token is taken, of either scope (`read` or `write`).",
@@ -23855,6 +24425,88 @@
           "files"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/import-spreadsheet": {
+      "post": {
+        "description": "Adds a card for each row of the `.csv`, `.tsv` or `.xlsx` file with something in the\ncolumns `options.columns` maps, after the board's last card, in one transaction: a\ncolumn is the cards' titles (`title`), their bodies in Markdown (`body`), a property of\nthe board (`property`, by `propertyId`), a property to add (`newProperty`), or\nnothing (`skip`). The options rows name that a `select` or `multiSelect` property\nlacks are added to it. A value that does not fit its property is left out with a\nwarning.\n\nFor whoever may add cards to the board (403, or 404 for a board that is not there\nfor them or no board of cards); one whose mapping adds a property, for whoever may\nchange its properties too (403). Where the caller may not, a property gets no\noptions, and a value naming one it lacks is left out with a warning. A mapping that\nis no mapping of the sheet's columns onto the board is 400 under `/columns/N`; a\nproperty mapped to that the board no longer has, or that is of a type that takes no\nvalues from a spreadsheet now, is 409; what `previewSpreadsheet` and\n`importSpreadsheetBoard` refuse is refused alike, and an import is one of the user's\nand the server's imports as there (429). The board's listeners hear of the board,\nwhere its properties changed, and of each card.",
+        "operationId": "importSpreadsheetCards",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/SpreadsheetImportForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpreadsheetCardsImported"
+                }
+              }
+            },
+            "description": "The cards that were added."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The file cannot be read as a spreadsheet, as for `previewSpreadsheet`, or its rows' cards would hold more than 32 MiB together (`spreadsheet_too_large`)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The user runs an import already (`import_running`), or the server as many as it may (`server_imports_busy`)."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Add a spreadsheet's rows to a board as cards",
+        "tags": [
+          "boards"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/property-order": {

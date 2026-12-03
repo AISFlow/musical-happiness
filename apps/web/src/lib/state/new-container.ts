@@ -4,11 +4,13 @@ import type { Container, ContainerPatch, ContainerVisibility } from '../logic/wi
 import type { Workspace } from './workspace.svelte.ts';
 
 /** The kinds a new thing can be made as, each from one press. */
-export type NewKind = 'board' | 'wiki' | 'course' | 'diary';
+export type NewKind = 'board' | 'wiki' | 'course' | 'diary' | 'trip';
 
 /**
  * What can be made in the workspace shown, in the order it is offered: what
- * its backend has, and a diary in the reader's own space (`alone`) alone.
+ * its backend has, and a diary in the reader's own space (`alone`) alone. A
+ * trip is offered by the picker only (`TemplatePicker`), so that its words are
+ * not carried by the empty workspace's start nor by the first board.
  */
 export function newKinds(workspace: Workspace, alone: boolean): NewKind[] {
   return [
@@ -23,6 +25,8 @@ export function newKinds(workspace: Workspace, alone: boolean): NewKind[] {
 export interface ContainerDraft {
   title: string;
   visibility: ContainerVisibility;
+  /** A trip read from this `.xlsx` workbook, for a trip. */
+  file?: File | undefined;
 }
 
 /**
