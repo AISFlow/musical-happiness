@@ -2,18 +2,30 @@
  * The share dialog of a board in a shared workspace: a search that finds
  * nobody of it offers its administrator to invite somebody new, which closes
  * the share dialog and opens the people's; nobody else is offered it. Taking a
- * member off the board is asked first.
+ * member off the board is asked first: "back" answers the question as
+ * "Cancel" does, and the dialog, closed by whatever way, takes it away.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { overlayDepth } from '$lib/layout/back.svelte.ts';
 import { firstKanban } from '$lib/state/workspace-entry.ts';
 import { providePeople, type People, type Shareable } from '$lib/state/index.ts';
 
 import { setup } from '../../state/support.ts';
 import ShareInviteHarness from './ShareInviteHarness.svelte';
 
-afterEach(cleanup);
+/** Lets a `history.back()` and its `popstate` happen. */
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 30));
+
+beforeEach(() => {
+  history.replaceState(null, '', '/w/t/boards/b/v');
+});
+
+afterEach(async () => {
+  cleanup();
+  await settle();
+});
 
 async function opened(role: 'admin' | 'member') {
   const made = setup();
@@ -55,6 +67,23 @@ async function opened(role: 'admin' | 'member') {
   return { removeMember };
 }
 
+/** Asks to take the other member off; the question. */
+async function askToRemove(): Promise<HTMLElement> {
+  const list = await screen.findByTestId('share-members');
+  const remove = within(list)
+    .getAllByRole('button', { name: /^Remove / })
+    .find((button) => !button.hasAttribute('disabled'));
+  if (!remove) throw new Error('no member to take off');
+  await fireEvent.click(remove);
+  return screen.findByRole('alertdialog');
+}
+
+async function overlaysAre(depth: number): Promise<void> {
+  await waitFor(() => {
+    expect(overlayDepth(history.state)).toBe(depth);
+  });
+}
+
 async function searchNobody(): Promise<void> {
   await fireEvent.input(await screen.findByTestId('share-search'), {
     target: { value: 'nobody by this name' },
@@ -84,18 +113,44 @@ describe('the share dialog in a shared workspace', () => {
 
   it('asks before it takes a member off', async () => {
     const { removeMember } = await opened('admin');
-    const list = await screen.findByTestId('share-members');
-    const remove = within(list)
-      .getAllByRole('button', { name: /^Remove / })
-      .find((button) => !button.hasAttribute('disabled'));
-    if (!remove) throw new Error('no member to take off');
-    await fireEvent.click(remove);
-    const asked = await screen.findByRole('alertdialog');
+    const asked = await askToRemove();
     expect(asked).toHaveTextContent(/^Remove .+ from the members\?/);
     expect(removeMember).not.toHaveBeenCalled();
     await fireEvent.click(within(asked).getByRole('button', { name: 'Remove' }));
     await waitFor(() => {
       expect(removeMember).toHaveBeenCalledExactlyOnceWith('someone-else');
     });
+  });
+
+  it('"back" on the question takes it back alone: the dialog stays, nobody is taken off', async () => {
+    const { removeMember } = await opened('admin');
+    await overlaysAre(1);
+    await askToRemove();
+    await overlaysAre(2);
+    history.back();
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    await overlaysAre(1);
+    expect(screen.getByTestId('harness-share-open')).toHaveTextContent('true');
+    expect(screen.getByTestId('share-dialog')).toBeInTheDocument();
+    expect(removeMember).not.toHaveBeenCalled();
+  });
+
+  it('closed from elsewhere, the dialog takes the question with it and leaves no entry', async () => {
+    const { removeMember } = await opened('admin');
+    await askToRemove();
+    await overlaysAre(2);
+    await fireEvent.click(screen.getByTestId('harness-close-share'));
+    await waitFor(() => {
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+    await overlaysAre(0);
+    // Opened again, it asks nothing until asked.
+    await fireEvent.click(screen.getByTestId('harness-open-share'));
+    await screen.findByTestId('share-dialog');
+    await overlaysAre(1);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(removeMember).not.toHaveBeenCalled();
   });
 });

@@ -22,8 +22,9 @@
   of members at the head of the board), the dialog begins at that section.
   Guests and groups are folded while the board or the wiki has none.
 
-  Taking a member off is asked first. A search that finds nobody of the
-  workspace offers its administrator to invite somebody new to it: this
+  Taking a member off is asked first; "back" answers the question as "Cancel"
+  does, and the dialog takes it away as it closes. A search that finds nobody
+  of the workspace offers its administrator to invite somebody new to it: this
   dialog closes and the people's opens (`people-opener.svelte.ts`).
 -->
 <script lang="ts">
@@ -208,6 +209,19 @@
   /** The member whose taking off is asked about. */
   let removing = $state.raw<{ userId: string; name: string } | undefined>(undefined);
   let removeAsked = $state(false);
+  // Outside the dialog's root, the question has an entry of its own over the dialog's.
+  closeOnBack(
+    () => removeAsked,
+    () => {
+      removeAsked = false;
+    },
+  );
+  $effect.pre(() => {
+    if (!open) return;
+    return () => {
+      removeAsked = false;
+    };
+  });
 
   /** The shell's opener of the people dialog: nobody found may be invited to the workspace. */
   const opener = peopleOpener();

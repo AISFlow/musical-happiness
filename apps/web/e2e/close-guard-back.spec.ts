@@ -4,7 +4,9 @@
  * own over the dialog's: "back" on it answers as "Cancel" does, and the dialog
  * stays with what it holds. A plain "back" while the dialog holds something
  * asks too, its entry put back; "Close anyway" then takes both entries out.
- * On the in-memory backend, at the three stages.
+ * The same goes for what a dialog asks before it does something, as taking a
+ * member off a board: "back" takes the question back alone. On the in-memory
+ * backend, at the three stages.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -151,4 +153,37 @@ test('a course exam being written: "back" asks, and "back" again keeps what was 
   await expect(dialog).toBeVisible();
   await expect(dialog.getByTestId('exam-title-input')).toHaveValue('Midterm');
   await expect.poll(() => overlayDepth(page)).toBe(1);
+});
+
+test('"back" on the question of taking a member off takes it back alone; the sharing dialog stays', async ({
+  page,
+}) => {
+  await openApp(page);
+  const address = page.url();
+  await pressInBar(page, 'share');
+  const dialog = page.getByTestId('share-dialog');
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => overlayDepth(page)).toBe(1);
+  const removes = dialog
+    .getByTestId('share-members')
+    .getByRole('button', { name: /^Remove / })
+    .and(page.locator(':enabled'));
+  await expect(removes.first()).toBeVisible();
+  const members = await removes.count();
+
+  await removes.first().click();
+  await expect(question(page)).toContainText('from the members?');
+  await expect.poll(() => overlayDepth(page)).toBe(2);
+  await page.goBack();
+  await expect(question(page)).toBeHidden();
+  await expect(dialog).toBeVisible();
+  await expect(removes).toHaveCount(members);
+  await expect.poll(() => overlayDepth(page)).toBe(1);
+
+  // The next "back" closes the dialog, and asks nothing on the way.
+  await page.goBack();
+  await expect(dialog).toBeHidden();
+  await expect(question(page)).toBeHidden();
+  await expect.poll(() => overlayDepth(page)).toBe(0);
+  expect(page.url()).toBe(address);
 });
