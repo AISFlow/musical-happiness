@@ -108,7 +108,10 @@ describe('a trip in the trash', () => {
 describe('a trip on the page', () => {
   it('leaves the page its one h1: once read, the bar names the trip without a heading', async () => {
     const { workspace, backend, world } = setup(await loadTemplates());
-    const trip = await createTrip(backend, world.workspace.id, { title: 'Coast' });
+    const trip = await createTrip(backend, world.workspace.id, {
+      title: 'Coast',
+      visibility: 'private',
+    });
     await workspace.load();
     const store = new TripStore(backend, world.workspace.id, trip.id);
     store.open();
@@ -136,7 +139,10 @@ describe('a trip on the page', () => {
 describe('deleting a trip', () => {
   it('asks about the trip and what goes with it, not about a board and its cards', async () => {
     const { workspace, backend, world } = setup(await loadTemplates());
-    const trip = await createTrip(backend, world.workspace.id, { title: 'Coast' });
+    const trip = await createTrip(backend, world.workspace.id, {
+      title: 'Coast',
+      visibility: 'private',
+    });
     await workspace.load();
     render(SidebarDialogs, {
       props: {
@@ -190,7 +196,10 @@ describe('the search of the sidebar', () => {
 
   it('names what it keeps hidden as every kind it may hold', async () => {
     const { workspace, backend, world } = setup(await loadTemplates());
-    const hidden = await createTrip(backend, world.workspace.id, { title: 'Quiet trip' });
+    const hidden = await createTrip(backend, world.workspace.id, {
+      title: 'Quiet trip',
+      visibility: 'private',
+    });
     await workspace.load();
     await workspace.hideContainer(hidden.id);
     show(workspace, true);

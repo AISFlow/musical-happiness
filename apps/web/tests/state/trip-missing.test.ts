@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 /** A store over a trip read once, whose later reads are refused with `refuse`, if given. */
-async function readOnce(refuse?: number) {
+async function readOnce(refuse?: 403 | 404) {
   const { world, readerId } = seedWorld([]);
   const backend = new MemoryBackend(world, readerId);
   const shared = world.workspace.id;
@@ -73,7 +73,7 @@ describe('a trip that is no longer there', () => {
     forgotten(store);
   });
 
-  it.each([404, 403])(
+  it.each([404, 403] as const)(
     'read again and refused (%i), keeps nothing of it to show',
     async (status) => {
       const { store } = await readOnce(status);
