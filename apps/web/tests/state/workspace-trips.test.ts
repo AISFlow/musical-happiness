@@ -12,7 +12,7 @@ import { BackendError, openToJoinOf, readerOf, type Backend } from '$lib/state/i
 import { createTrip } from '$lib/state/trip.svelte.ts';
 import { modulesOf } from '$lib/state/workspace-entry.ts';
 
-import { serverBackend, setup } from './support.ts';
+import { serverBackend, settle, setup } from './support.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -83,6 +83,37 @@ describe('the trips of a workspace in memory', () => {
     expect(ids(workspace.containers)).not.toContain(later.id);
     await workspace.enter(world.workspace.id, true);
     expect(ids(workspace.containers)).toContain(later.id);
+  });
+});
+
+describe('the trips of a workspace to a guest of it, in memory', () => {
+  it('are those it was added to, open or private, and no other open one, entered again and resynced', async () => {
+    const { workspace, backend, other, world } = setup();
+    const shared = world.workspace.id;
+    world.workspaceGuests.add(backend.userId);
+    const unjoined = await createTrip(other, shared, { title: 'Unjoined', visibility: 'open' });
+    const open = await createTrip(other, shared, { title: 'Harbor', visibility: 'open' });
+    const secret = await createTrip(other, shared, { title: 'Inland', visibility: 'private' });
+    for (const invited of [open, secret]) {
+      await other.addMember(invited.id, backend.userId, 'viewer');
+    }
+    expect(ids(await backend.tripList(shared))).toEqual(ids([open, secret]));
+
+    const listed = (): void => {
+      expect(workspace.info?.role).toBe('guest');
+      expect(ids(workspace.containers)).toEqual(expect.arrayContaining(ids([open, secret])));
+      expect(ids(workspace.containers)).not.toContain(unjoined.id);
+      const shown = ids(workspace.sidebar.flatMap((entry) => entry.containers));
+      expect(shown).toEqual(expect.arrayContaining(ids([open, secret])));
+      expect(shown).not.toContain(unjoined.id);
+    };
+    await workspace.load();
+    listed();
+    await workspace.enter(shared, true);
+    listed();
+    world.tellUsers([backend.userId], { kind: 'resync' });
+    await settle();
+    listed();
   });
 });
 
@@ -167,7 +198,7 @@ describe('the trips of a workspace from the server', () => {
     ]);
   });
 
-  it('are, to a guest, those not open: the ones they were added to', async () => {
+  it('are, to a guest, what the server lists: the server alone keeps the others from it', async () => {
     const away = { ...TRIP, id: 't2', title: 'Inland', visibility: 'private' };
     vi.stubGlobal('fetch', (url: string) =>
       Promise.resolve(
@@ -177,10 +208,11 @@ describe('the trips of a workspace from the server', () => {
         }),
       ),
     );
-    const team = { id: 'w2', title: 'Team' };
-    const asGuest = await modulesOf(serverBackend('/base'), { ...team, role: 'guest' });
-    expect(ids(asGuest)).toEqual(['t2']);
-    const asMember = await modulesOf(serverBackend('/base'), { ...team, role: 'member' });
-    expect(ids(asMember)).toEqual(['t1', 't2']);
+    const asGuest = await modulesOf(serverBackend('/base'), {
+      id: 'w2',
+      title: 'Team',
+      role: 'guest',
+    });
+    expect(ids(asGuest)).toEqual(['t1', 't2']);
   });
 });

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::common::{
-    Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer, UNKNOWN_ID, carried_out,
+    Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WS, TestServer, UNKNOWN_ID, carried_out,
 };
 use crate::fake_geo::FakeGeo;
 
@@ -216,6 +216,54 @@ async fn verify_shift_and_wishlist(client: &Client, base: &str, s2_id: &str) {
         .await
         .created_json();
     assert_eq!(demoted.title, "Antelope Canyon Backup", "demoted back");
+}
+
+/// The identifiers of `trips`, sorted: two trips made in one millisecond list in either order.
+fn sorted_ids(trips: &[Container]) -> Vec<&str> {
+    let mut ids: Vec<&str> = trips.iter().map(|trip| trip.id.as_str()).collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// A guest lists the trips it was added to, open or private, and no other open trip of the
+/// workspace: none crosses the wire to it, as no other open board, wiki or course does.
+/// Whoever works in the workspace lists the open trips it has not joined.
+#[tokio::test]
+async fn a_guest_lists_only_the_trips_it_was_added_to() {
+    let th = Setup::native().start().await.init_basic().await;
+    let list = format!("{TEST_WS}/trips");
+    let unjoined = create_trip(&th.client, TEST_WS, "Unjoined Coast", "open").await;
+    let open = create_trip(&th.client, TEST_WS, "Invited Harbor", "open").await;
+    let private = create_trip(&th.client, TEST_WS, "Invited Inland", "private").await;
+
+    // A member of the workspace on none of them: the open ones, and no private one of another.
+    let as_member: Vec<Container> = th.client2.get(&list).await.ok_json();
+    let mut want = vec![unjoined.id.as_str(), open.id.as_str()];
+    want.sort_unstable();
+    assert_eq!(
+        sorted_ids(&as_member),
+        want,
+        "a member lists the open trips"
+    );
+
+    let guest = crate::guests::guest_of_the_workspace(&th).await;
+    for invited in [&open, &private] {
+        crate::references::let_read(&th.client, &invited.id, &guest).await;
+    }
+    let answer = th.client2.get(&list).await;
+    let as_guest: Vec<Container> = answer.ok_json();
+    let mut want = vec![open.id.as_str(), private.id.as_str()];
+    want.sort_unstable();
+    assert_eq!(
+        sorted_ids(&as_guest),
+        want,
+        "a guest lists the trips it is on"
+    );
+    let body = answer.text();
+    assert!(
+        !body.contains(&unjoined.id) && !body.contains("Unjoined Coast"),
+        "nothing of the open trip the guest is not on is sent to it: {body}"
+    );
 }
 
 #[tokio::test]
