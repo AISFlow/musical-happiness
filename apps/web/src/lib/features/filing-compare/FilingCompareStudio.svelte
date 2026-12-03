@@ -8,6 +8,9 @@
   by the browser; nothing leaves the page otherwise.
 -->
 <script lang="ts">
+  import XIcon from '@lucide/svelte/icons/x';
+
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
   import * as Tabs from '$lib/ui/tabs/index.js';
@@ -35,8 +38,9 @@
   <Dialog.Content
     class="filing-studio flex max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] flex-col gap-3 overflow-hidden sm:max-w-3xl"
     data-testid="filing-studio"
+    showCloseButton={false}
   >
-    <Dialog.Header class="pr-8">
+    <Dialog.Header class="pr-10 roomy:pr-12">
       <Dialog.Title>{m.filing_title()}</Dialog.Title>
       <Dialog.Description>{m.filing_description()}</Dialog.Description>
     </Dialog.Header>
@@ -65,6 +69,15 @@
     >
       {said}
     </p>
+    <!-- Its own close, last as the dialog's is, as large as a finger needs where the pointer is coarse. -->
+    <IconButton
+      label={m.ui_close()}
+      class="absolute top-1 right-1"
+      data-testid="filing-close"
+      onclick={() => (open = false)}
+    >
+      <XIcon aria-hidden="true" />
+    </IconButton>
   </Dialog.Content>
 </Dialog.Root>
 
