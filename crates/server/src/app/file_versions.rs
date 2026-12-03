@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::App;
 use super::blocks::ChangeNotification;
-use super::files::{FILE, StoredTextExtraction};
+use super::files::{FILE, StoredTextExtraction, stored_extension};
 use crate::error::{AppError, OrMissing, Reason};
 use crate::file_text::{ExtractedText, compute_line_diff, is_text_diffable_extension};
 
@@ -142,10 +142,10 @@ impl App {
         })?
         .map_err(|_| AppError::service_unavailable("file version diff service is unavailable"))?;
         let from_resolved = self
-            .resolve_version_text(container_id, file_id, pair.from)
+            .resolve_version_text(container_id, file_id, &pair.extension, pair.from)
             .await;
         let to_resolved = self
-            .resolve_version_text(container_id, file_id, pair.to)
+            .resolve_version_text(container_id, file_id, &pair.extension, pair.to)
             .await;
         let source_truncated = from_resolved.truncated || to_resolved.truncated;
         let from_text = from_resolved.text;
@@ -177,6 +177,7 @@ impl App {
         &self,
         container_id: &str,
         file_id: &str,
+        extension: &str,
         entry: FileVersionText,
     ) -> ExtractedText {
         if let Some(text) = entry.search_text {
@@ -189,7 +190,7 @@ impl App {
             return ExtractedText::EMPTY;
         };
         let StoredTextExtraction::Completed(extracted) = self
-            .extract_stored_file_text(&entry.version.path, size)
+            .extract_stored_file_text(&entry.version.path, extension, size)
             .await
         else {
             return ExtractedText::EMPTY;
@@ -358,7 +359,10 @@ impl App {
             .await?
             .copy_from(&source.path, size)
             .await?;
-        let extracted = self.extract_stored_file_text(written.path(), size).await;
+        let extension = stored_extension(file_id);
+        let extracted = self
+            .extract_stored_file_text(written.path(), &extension, size)
+            .await;
         let search_text = match &extracted {
             StoredTextExtraction::Completed(found) => Some(VersionSearchText {
                 text: &found.text,

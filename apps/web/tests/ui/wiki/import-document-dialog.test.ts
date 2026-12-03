@@ -184,4 +184,35 @@ describe('ImportDocumentDialog lifecycle and refusal handling', () => {
       made.store.close();
     }
   });
+
+  it('normalizes NFD filename and title to NFC before submitting importDocumentPage', async () => {
+    const made = await openWikiStore();
+    try {
+      const importSpy = vi
+        .spyOn(made.store, 'importDocumentPage')
+        .mockResolvedValueOnce(fakePage(made.wikiId, 'page-nfc', '회의록'));
+      const onImported = vi.fn();
+
+      render(ImportDocumentDialog, {
+        props: { open: true, wiki: made.store, onImported },
+      });
+
+      const nfdFile = new File(['# 내용'], '\u1112\u116C\u110B\u1174\u1105\u1169\u11A8.hwpx');
+      await chooseFile(nfdFile);
+      const titleInput = screen.getByTestId<HTMLInputElement>('import-document-title');
+      await fireEvent.input(titleInput, {
+        target: { value: '\u110E\u1169\u110B\u1161\u11AB' },
+      });
+      await fireEvent.click(screen.getByTestId('import-document-submit'));
+
+      await waitFor(() => {
+        expect(importSpy).toHaveBeenCalledTimes(1);
+      });
+      const [passedFile, passedOptions] = importSpy.mock.calls[0] ?? [];
+      expect(passedFile?.name).toBe('회의록.hwpx');
+      expect(passedOptions?.title).toBe('초안');
+    } finally {
+      made.store.close();
+    }
+  });
 });

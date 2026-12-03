@@ -6,6 +6,7 @@
 
 use std::io::{Cursor, Read};
 
+use unicode_normalization::UnicodeNormalization as _;
 use zip::ZipArchive;
 
 use super::cfb::{CFB_SIGNATURE, Cfb};
@@ -321,7 +322,7 @@ pub(crate) fn normalize_paragraph_text(raw: &str) -> String {
         out.push_str(line);
         prev_empty = false;
     }
-    out
+    out.nfc().collect()
 }
 
 /// Normalizes heading text into a single clean line with NUL/control characters stripped.
@@ -346,7 +347,7 @@ pub(crate) fn normalize_heading_text(raw: &str) -> String {
             }
         }
     }
-    out
+    out.nfc().collect()
 }
 
 /// Maps a 0-based outline level (`0..=8`) to a `ProseMirror` heading level (`1..=3`).
