@@ -276,6 +276,7 @@
   <div
     class="@container/doc min-w-0 flex-1 overflow-y-auto overscroll-contain"
     inert={drawerOut}
+    data-course-pane
     {@attach scrollAttach ?? noopAttach}
   >
     {#if narrow || showBar || tabbed}

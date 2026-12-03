@@ -777,14 +777,21 @@ async fn a_card_assignee_and_due_notice(
         .notify_due_soon_card(
             &fvoci_store::DueSoonCardCandidate {
                 org_id,
+                org_kind: fvoci_model::OrgKind::Shared,
                 workspace_id: board.workspace_id.clone(),
                 board_id: board.id.clone(),
+                board_title: board.title.clone(),
                 card_id: card_id.to_owned(),
+                card_title: String::new(),
                 user_id: user_id.to_owned(),
+                user_email: String::new(),
                 due_date: "2026-11-26".to_owned(),
                 due_millis: None,
                 user_time_zone: "auto".to_owned(),
+                user_language: "auto".to_owned(),
             },
+            "2026-11-26",
+            fvoci_model::DueReminderKind::DayBefore,
             3000,
             100,
         )

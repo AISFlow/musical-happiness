@@ -66,7 +66,19 @@
 
   function onFileChange(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
-    file = input.files?.[0];
+    const picked = input.files?.[0];
+    if (picked) {
+      const normalized = picked.name.normalize('NFC');
+      file =
+        normalized === picked.name
+          ? picked
+          : new File([picked], normalized, {
+              type: picked.type,
+              lastModified: picked.lastModified,
+            });
+    } else {
+      file = undefined;
+    }
     errorText = undefined;
   }
 
@@ -79,7 +91,7 @@
     activeAttempt = attempt;
     errorText = undefined;
     const targetWiki = wiki;
-    const trimmedTitle = title.trim();
+    const trimmedTitle = title.trim().normalize('NFC');
     const chosenParent = parentId;
     try {
       const created = await whileHere(targetWiki.workspace, () =>
@@ -140,7 +152,7 @@
             accept=".hwp,.hwpx,.docx"
             disabled={submitting}
             data-testid="import-document-file"
-            class="block w-full cursor-pointer rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-accent disabled:cursor-not-allowed disabled:opacity-50 roomy:min-h-touch"
+            class="block w-full cursor-pointer rounded-md border border-input bg-background px-3 py-2 text-base text-foreground file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground hover:file:bg-accent disabled:cursor-not-allowed disabled:opacity-50 fine:md:text-sm roomy:min-h-touch"
             onchange={onFileChange}
             {@attach (input: HTMLInputElement) => {
               if (session) input.value = '';
@@ -171,7 +183,7 @@
             bind:value={parentId}
             disabled={submitting}
             data-testid="import-document-parent"
-            class="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 roomy:min-h-touch"
+            class="h-9 w-full rounded-md border border-input bg-background px-3 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 fine:md:text-sm roomy:min-h-touch"
             onchange={() => {
               errorText = undefined;
             }}

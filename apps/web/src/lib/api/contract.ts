@@ -1801,10 +1801,13 @@ export interface paths {
          * @description The check that the server is ready: the database reads the table of the sessions,
          *     which every signed-in request reads, and this process holds the lock of the server
          *     in it; and the file storage takes a small file, gives it back and removes it, each
-         *     within two seconds. An answer is kept five seconds; a
-         *     request after that waits for the checks made anew, up to two and a half seconds
-         *     (a probe's timeout of three seconds is enough), and else gets the answer before.
-         *     Neither answer says why a check failed: the log does.
+         *     within two seconds. An answer is kept five seconds. On an S3-compatible object store
+         *     a passing round trip of the small file is kept 15 minutes, until a request of the
+         *     bucket fails (not for an object that is not there) or goes four seconds unanswered;
+         *     an answer that the files fail is kept its five seconds whatever fails meanwhile. A
+         *     request that finds no answer kept waits for the checks made anew two and a half
+         *     seconds at most in all, and else gets the answer before. Neither answer says why a
+         *     check failed: the log does.
          */
         get: operations["ready"];
         put?: never;
@@ -4589,6 +4592,8 @@ export interface paths {
          *     asked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request
          *     whose `If-None-Match` matches the `ETag` (or whose `If-Modified-Since` is not before
          *     `Last-Modified` when `If-None-Match` is absent) receives `304 Not Modified` with no body.
+         *     A `HEAD` is answered from the record without reading the file: the headers of the
+         *     whole file, whatever `Range` it carries.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -8662,6 +8667,18 @@ export interface components {
              */
             deletedProperties?: string[];
             /**
+             * @description The `updatedAt` of cards of the batch as the client read them, by identifier:
+             *     if one of them has changed since, the batch is refused with 409 and changes
+             *     nothing, as `patchCard`'s `readAt` refuses the change of one. Send it with a
+             *     completion of cards that advance their own due date (`recurrence.mode`
+             *     `advance_due`), so that of two clients that complete the same occurrence the
+             *     second is refused rather than advancing a card a second step. A card left out
+             *     is changed as it is; one named here must be one of `cardIds`.
+             */
+            readAt?: {
+                [key: string]: number;
+            };
+            /**
              * @description Property values to set, by property identifier, as `patchCard` sets them: each
              *     replaces the card's value for that property, and the card's other values stay.
              */
@@ -8744,6 +8761,18 @@ export interface components {
             groupPropertyId?: string | null;
             /** @description Value to assign to `groupPropertyId` (`null` or empty clears the property). */
             groupValue?: unknown;
+            /**
+             * @description The `updatedAt` of moved cards as the client read them, by identifier: where the
+             *     move gives them the value of `groupPropertyId`, it is refused with 409 and changes
+             *     nothing if one of them has changed since, as `patchCard`'s `readAt` refuses the
+             *     change of one. Send it for cards that a move into the board's done column
+             *     completes and that advance their own due date (`recurrence.mode`
+             *     `advance_due`). A card left out is moved as it is; one named here must be one of
+             *     `cardIds`.
+             */
+            readAt?: {
+                [key: string]: number;
+            };
         };
         /** @description Response returned by `POST /w/{ws}/boards/{boardId}/views/{viewId}/card-moves`. */
         CardMovesResult: {
@@ -8791,7 +8820,13 @@ export interface components {
              * Format: int64
              * @description The `updatedAt` of the card as the client read it: if the card has changed since,
              *     the patch is refused with 409 and changes nothing. Needed with `body`, and
-             *     checked whenever it is sent.
+             *     checked whenever it is sent. Send it too with a completion of a card that
+             *     advances its own due date (`recurrence.mode` `advance_due`): of two clients that
+             *     complete the same occurrence at about the same time, the second is refused rather
+             *     than advancing the card a second step. What its editors had typed into the open
+             *     body and not yet written to the card when such a completion comes does not refuse
+             *     it: the server writes that first, and the completion sets no body. A body written
+             *     to the card before, between the read and the completion, refuses it as any change.
              */
             readAt?: number | null;
             recurrence?: components["schemas"]["Recurrence"] | null;
@@ -8868,6 +8903,15 @@ export interface components {
              *     Left out, the card stays where it is.
              */
             order?: string | null;
+            recurrence?: components["schemas"]["Recurrence"] | null;
+            /**
+             * @description Whether the body the card had before a completion that advanced it in place
+             *     (`advance_due`), which unchecked its task items, is given back to it: only while
+             *     its body is still the one that completion wrote, nothing written in it since.
+             *     Otherwise the body stays, and the card is named in
+             *     `RevertedCards::tasks_not_restored`.
+             */
+            restoreTasks?: boolean;
             takeBackNext?: components["schemas"]["TakeBackNext"] | null;
             /** @description Property values to set back, by property identifier, as `patchCard` sets them. */
             updatedProperties?: {
@@ -11208,7 +11252,7 @@ export interface components {
          * @description What a notification tells of.
          * @enum {string}
          */
-        NotificationKind: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "added_to_container";
+        NotificationKind: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container";
         /** @description What a notification is about, for a reader who reads it now. */
         NotificationSubject: {
             /**
@@ -12453,11 +12497,19 @@ export interface components {
         };
         /**
          * @description How a card repeats: every `every` days, weeks, months or years, counted from its due
-         *     date or from the day it was completed.
+         *     date or from the day it was completed, optionally constrained to weekdays (`byWeekday`)
+         *     and an inclusive end date (`until`), and either spawning a new card (`spawn_next`) or
+         *     advancing the card's own due date (`advance_due`) on completion.
          */
         Recurrence: {
             /** @description What the next due date is counted from. */
             anchor: components["schemas"]["RecurrenceAnchor"];
+            /**
+             * @description Specific days of the week for a weekly recurrence (`unit == "week"`), kept in
+             *     Monday-to-Sunday order without duplicates. Empty for any other unit or when the
+             *     card keeps its original weekday.
+             */
+            byWeekday?: components["schemas"]["RecurrenceWeekday"][];
             /**
              * Format: int32
              * @description How many units apart: from 1 to 365.
@@ -12472,8 +12524,21 @@ export interface components {
              *     counts for none.
              */
             from?: string;
+            /**
+             * @description What happens when the card is completed: spawn the next card (`spawn_next`, the
+             *     default) or advance the same card's due date and reset its completion state
+             *     (`advance_due`).
+             */
+            mode?: components["schemas"]["RecurrenceMode"];
             /** @description The unit. */
             unit: components["schemas"]["RecurrenceUnit"];
+            /**
+             * Format: date
+             * @description Optional inclusive calendar date (`YYYY-MM-DD`) after which no further occurrence
+             *     is scheduled: completing the last occurrence ends the recurrence instead of
+             *     spawning or advancing past `until`.
+             */
+            until?: string;
         };
         /**
          * @description What the next due date of a card that repeats is counted from.
@@ -12481,10 +12546,20 @@ export interface components {
          */
         RecurrenceAnchor: "due" | "done";
         /**
+         * @description How a repeating card handles completion.
+         * @enum {string}
+         */
+        RecurrenceMode: "spawn_next" | "advance_due";
+        /**
          * @description The unit a card repeats by.
          * @enum {string}
          */
         RecurrenceUnit: "day" | "week" | "month" | "year";
+        /**
+         * @description A day of the week in Monday-to-Sunday order for weekly recurrences (`byWeekday`).
+         * @enum {string}
+         */
+        RecurrenceWeekday: "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
         /**
          * @description Request body for manually redistributing a course's shared schedule or the caller's
          *     personal schedule.
@@ -12619,6 +12694,11 @@ export interface components {
             cards: components["schemas"]["Card"][];
             /** @description The next cards taken back, now in the trash. */
             deletedNextIds: string[];
+            /**
+             * @description The cards asked to have their task items back (`restoreTasks`) whose body was
+             *     written since the completion: it stays as it is, and so do its task items.
+             */
+            tasksNotRestored: string[];
         };
         /** @description What became of the address of an account a link was used for. */
         RevertedEmailChange: {
@@ -13018,8 +13098,15 @@ export interface components {
              * @description Days relative to `today`: `> 0` overdue, `0` due today, `< 0` due tomorrow / soon.
              */
             overdueDays: number;
+            recurrence?: components["schemas"]["Recurrence"] | null;
             /** @description Card title. */
             title: string;
+            /**
+             * Format: int64
+             * @description When the card last changed (epoch milliseconds): the `readAt` of a change made
+             *     from this item, such as its completion.
+             */
+            updatedAt: number;
             /** @description Workspace metadata for cross-workspace navigation. */
             workspace: components["schemas"]["TodayWorkspaceMeta"];
         };
@@ -14513,7 +14600,7 @@ export interface operations {
                 /** @description `true` lists only the notifications not read; `false`, or left out, every one. Anything else is 400. */
                 unread?: boolean;
                 /** @description Lists only the notifications of this kind (`mention`, `assignment`, ...), and of them only those whose `subject` the user reads now: one that says nothing says no kind either, and a page may hold fewer than `perPage` while more follow. Left out, every kind. Anything else is 400. */
-                kind?: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "added_to_container";
+                kind?: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container";
                 /** @description `true` lists the notifications put away (`archiveNotification`) in place of those of the inbox; `false`, or left out, the inbox. Anything else is 400. */
                 archived?: boolean;
             };

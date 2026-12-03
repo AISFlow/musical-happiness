@@ -283,7 +283,10 @@ impl Noted<'_> {
         )
         .push_bind(" AND bo.is_template = ", false)
         .push_bind(" AND (o.kind = ", OrgKind::Shared.as_str())
-        .push_bind(" OR ", kind == NotificationKind::DueSoon)
+        .push_bind(
+            " OR ",
+            matches!(kind, NotificationKind::DueSoon | NotificationKind::DueToday),
+        )
         .push(")");
     }
 
