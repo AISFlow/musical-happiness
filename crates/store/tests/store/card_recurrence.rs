@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use fvoci_model::{
-    Block, BlockError, BlockPatch, BlockType, Body, CardEventKind, CardPropertyDefinition,
-    Container, ContainerVisibility, DoneWhen, DuplicateAs, FileRecord, PropertyColor,
-    PropertyOption, PropertyType, UserSettingsPatch, new_id,
+    Block, BlockError, BlockPatch, BlockType, Body, BodyChange, CardEventKind,
+    CardPropertyDefinition, Container, ContainerVisibility, DoneWhen, DuplicateAs, FileRecord,
+    PropertyColor, PropertyOption, PropertyType, UserSettingsPatch, new_id,
 };
 use fvoci_store::{BlockFilter, Paging, Previews, Store, StoreError};
 use serde_json::{Value, json};
@@ -693,6 +693,70 @@ async fn advance_due_updates_same_card_in_place_and_respects_until() {
     assert_eq!(finished.fields.get("recurredTo"), None);
     assert_eq!(cards(&test, &board_id).await.len(), 1);
 
+    test.teardown().await;
+}
+
+/// The task items a completion that advanced a card in place unchecked come back with its
+/// undo (`restore_tasks_before_completion`) while the body is as the completion left it:
+/// not for a card never completed, nor of another board, nor a second time, nor once the
+/// body was written since, which stays as it was written.
+#[tokio::test]
+async fn the_tasks_a_completion_unchecked_come_back_while_its_body_is_as_it_left_it() {
+    let test = common::setup().await;
+    at(&test, NEW_YEAR);
+    let user = common::user(&test, "planner").await;
+    let board_id = board(&test, &user).await;
+    let mut card = chore(&test, &board_id, &user).await;
+    let mut advancing = BlockPatch::default();
+    advancing.updated_fields.insert(
+        "recurrence".to_owned(),
+        json!({"every": 1, "unit": "month", "anchor": "due", "mode": "advance_due"}),
+    );
+    card = set(&test, &card, &advancing, &user).await;
+    let checked = card.body.clone();
+    let restore = async |board: &str| {
+        test.restore_tasks_before_completion(board, &card.id, &user)
+            .await
+            .expect("asked")
+    };
+    assert!(!restore(&board_id).await, "never completed");
+
+    let done = set(&test, &card, &set_status(DONE), &user).await;
+    assert_eq!(
+        done.fields["properties"][DUE],
+        json!({"from": "2027-02-15"})
+    );
+    let tasks = |block: &Block| block.body.as_ref().map(|body| body.tasks().done);
+    assert_eq!(tasks(&done), Some(0), "the completion unchecks them");
+    assert!(!restore(&new_id()).await, "of another board");
+    assert!(restore(&board_id).await, "as the completion left it");
+    let restored = block(&test, &card.id).await;
+    assert_eq!(restored.body, checked, "the tasks are checked again");
+    assert_eq!(
+        restored.fields["properties"][DUE],
+        json!({"from": "2027-02-15"}),
+        "the values are the revert's own"
+    );
+    assert!(!restore(&board_id).await, "a second time");
+
+    let again = set(&test, &restored, &set_status(DONE), &user).await;
+    assert_eq!(tasks(&again), Some(0));
+    let mut typed = again.body.clone().expect("a body").document().clone();
+    typed["content"]
+        .as_array_mut()
+        .expect("blocks")
+        .push(json!({"type": "paragraph", "content": [{"type": "text", "text": "since"}]}));
+    let writing = BlockPatch {
+        body: BodyChange::Set(Body::from_stored(typed)),
+        ..BlockPatch::default()
+    };
+    let written = set(&test, &again, &writing, &user).await;
+    assert!(!restore(&board_id).await, "written since");
+    assert_eq!(
+        block(&test, &card.id).await.body,
+        written.body,
+        "what was written stays"
+    );
     test.teardown().await;
 }
 

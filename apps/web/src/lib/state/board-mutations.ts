@@ -2,6 +2,7 @@
  * Undo-wrapped card, view, and board mutation helpers for `BoardStore`
  * (`board.svelte.ts`), extracted to keep `BoardStore` well within 500 lines.
  */
+import type { Recurrence } from '../logic/recurrence.ts';
 import type { BoardView, Card, Container } from '../logic/wire.ts';
 
 import type { CardDraft, CardPatch, CardSummary, ViewDraft } from './backend.ts';
@@ -16,7 +17,14 @@ import {
   isEmptyContainerPatch,
   viewPatches,
 } from './patches.ts';
-import { advancedFrom, completesAdvancing, propertiesOf, undoOfAdvance } from './card-advances.ts';
+import {
+  advancedFrom,
+  completesAdvancing,
+  completionReverted,
+  endedBy,
+  propertiesOf,
+  type Advance,
+} from './card-advances.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { nextCardNotices, nextMadeBy, type MadeNext } from './next-cards.svelte.ts';
 import { authorIds } from './user-names.ts';
@@ -39,8 +47,10 @@ export async function changeBoardCard(
   let said = false;
   /** The next card the last redo made (completing a card that repeats): its undo takes it back. */
   let made: MadeNext | undefined;
-  /** The due date the last redo advanced the card from, in place: its undo gives it back. */
-  let advanced: ReturnType<typeof advancedFrom>;
+  /** What the last redo advanced of the card, in place: its undo gives it back. */
+  let advanced: Advance | undefined;
+  /** The rule the last redo took away, completing the last occurrence: its undo gives it back. */
+  let ended: Recurrence | undefined;
   const performing = performBoardAction(
     store,
     async () => {
@@ -50,31 +60,30 @@ export async function changeBoardCard(
       const before = store.card(cardId) ?? current;
       await cardWrites.write(cardId, sending, backward, said);
       const after = store.card(cardId);
+      const changed = propertiesOf(forward);
       made = nextMadeBy(current, after);
-      advanced = completing
-        ? advancedFrom(store.board, before, after, propertiesOf(forward))
-        : undefined;
+      advanced = completing ? advancedFrom(store.board, before, after, changed) : undefined;
+      ended =
+        made || forward.recurrence !== undefined
+          ? undefined
+          : endedBy(store.board, before, after, changed);
       said = true;
     },
     async () => {
-      if (advanced) {
-        await cardWrites.write(cardId, undoOfAdvance(backward, advanced), forward, true);
-        return;
-      }
-      if (!made) {
+      if (!made && !advanced && !ended) {
         await cardWrites.write(cardId, backward, forward, true);
         return;
       }
-      // The values and the next card go back together: the card repeats again
-      // once its next card is gone, all in one write.
+      // The values go back with what the completion did, all in one write: the next card
+      // it made goes and the card repeats again, the due date and the body it advanced
+      // from come back, the rule its last occurrence took away comes back.
       const { updatedProperties, deletedProperties, ...rest } = backward;
+      const values = {
+        ...(updatedProperties ? { updatedProperties } : {}),
+        ...(deletedProperties ? { deletedProperties } : {}),
+      };
       await revertCardsForUndo(store, [
-        {
-          cardId,
-          ...(updatedProperties ? { updatedProperties } : {}),
-          ...(deletedProperties ? { deletedProperties } : {}),
-          ...takingBack(made),
-        },
+        { ...completionReverted(cardId, values, advanced, ended), ...takingBack(made) },
       ]);
       if (!isEmptyCardPatch(rest)) await cardWrites.write(cardId, rest, forward, true);
     },

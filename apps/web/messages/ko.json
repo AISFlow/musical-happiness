@@ -794,6 +794,8 @@
   "card_next_made_unnumbered": "다음 카드를 만들었습니다",
   "card_next_made_many": "다음 카드 {count}개를 만들었습니다",
   "card_next_undo": "실행 취소",
+  "card_tasks_not_restored": "완료한 뒤에 카드가 편집되어 할 일 체크는 되돌리지 않았습니다",
+  "card_tasks_not_restored_many": "완료한 뒤에 편집된 카드 {count}개의 할 일 체크는 되돌리지 않았습니다",
   "body_diff_added": "더한 것",
   "body_diff_removed": "뺀 것",
   "body_diff_format": "서식만 바뀐 것",

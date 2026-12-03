@@ -794,6 +794,8 @@
   "card_next_made_unnumbered": "Made the next card",
   "card_next_made_many": "Made {count} next cards",
   "card_next_undo": "Undo",
+  "card_tasks_not_restored": "The tasks stay unchecked: the card was edited after it was completed",
+  "card_tasks_not_restored_many": "The tasks of {count} cards stay unchecked: they were edited after they were completed",
   "body_diff_added": "Added",
   "body_diff_removed": "Removed",
   "body_diff_format": "Formatting changed",

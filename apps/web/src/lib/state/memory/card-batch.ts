@@ -18,6 +18,7 @@ import type { CardSummary } from '../backend.ts';
 import { applyCardPatch } from '../patches.ts';
 
 import { blockInBoard, withLastComment } from './block-ops.ts';
+import { keptAround } from './body-versions.ts';
 import { noteCardChanged } from './card-activity.ts';
 import { makeNextCard, settleCardChange } from './card-recurrence.ts';
 import { containerInWorld, tellBlocks, type MemoryContainerContext } from './container-ops.ts';
@@ -71,6 +72,7 @@ export function batchPatchMemoryCards(
     card.updatedAt = now;
     card.modifiedBy = ctx.userId;
     ctx.world.blocks.set(card.id, card);
+    keptAround(ctx.world, before, card, ctx.userId);
     noteCardChanged(ctx.world, before, card, ctx.userId);
     if (next) made.push(makeNextCard(ctx, board, card, next));
   }

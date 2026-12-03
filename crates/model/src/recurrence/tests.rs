@@ -824,24 +824,24 @@ fn a_rule_given_to_a_range_gives_the_deadlines_of_its_chain() {
                         until,
                         ..rule.clone()
                     };
-                    let Some(rrule) = rule.to_rrule_of_range(start, end) else {
+                    let Some(ics_rule) = rule.to_rrule_of_range(start, end) else {
                         continue;
                     };
-                    if rrule.contains("BYSETPOS") {
-                        assert_eq!(span, 0, "{rrule} for a range from {first}");
+                    if ics_rule.contains("BYSETPOS") {
+                        assert_eq!(span, 0, "{ics_rule} for a range from {first}");
                         continue;
                     }
                     given += 1;
-                    let (last, case) = (end.to_string(), format!("{rrule} from {first}..{end}"));
+                    let (last, case) = (end.to_string(), format!("{ics_rule} from {first}..{end}"));
                     let deadlines = range_chain(rule.clone(), first, &last, 26);
-                    assert_eq!(rule_days(&rrule, end, 26), deadlines, "{case}");
+                    assert_eq!(rule_days(&ics_rule, end, 26), deadlines, "{case}");
                     let mut handed = rule.handed_on(Some(&json!({"from": first})), &utc());
                     for deadline in deadlines.iter().take(4) {
                         let to: Date = deadline.parse().expect("a date");
                         let from = to.checked_sub(Span::new().days(span)).expect("a day");
                         assert_eq!(
                             handed.to_rrule_of_range(from, to).as_deref(),
-                            Some(rrule.as_str()),
+                            Some(ics_rule.as_str()),
                             "the card due {from}..{to} of {case}"
                         );
                         let due = json!({"from": from.to_string()});

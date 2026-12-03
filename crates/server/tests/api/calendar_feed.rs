@@ -934,6 +934,27 @@ fn rules_by_summary(lines: &[String]) -> std::collections::BTreeMap<String, Opti
     rules
 }
 
+/// A card titled `title` assigned to `assignee`, due from `first` to `last` (on `first`
+/// where the two are one day) and repeating by `recurrence`.
+fn ranged_card(
+    title: &str,
+    recurrence: &Value,
+    first: jiff::civil::Date,
+    last: jiff::civil::Date,
+    assignee: &str,
+) -> Value {
+    let due = if first == last {
+        json!({"from": first.to_string()})
+    } else {
+        json!({"from": first.to_string(), "to": last.to_string()})
+    };
+    json!({
+        "title": title,
+        "properties": {"assignee": assignee, "due": due, "status": "todo"},
+        "recurrence": recurrence,
+    })
+}
+
 /// A card due on a range of dates repeats in the feed by the rule of its deadlines (the
 /// range's last days), or by none where no rule counted from its last day gives them: a
 /// rule of Mondays for a card whose deadlines are Wednesdays would put every one of them
@@ -1010,20 +1031,9 @@ async fn calendar_feed_gives_a_ranged_card_the_rule_of_its_deadlines_or_none() {
         ),
     ];
     for (title, recurrence, first, last, _) in &cases {
-        let due = if first == last {
-            json!({"from": first.to_string()})
-        } else {
-            json!({"from": first.to_string(), "to": last.to_string()})
-        };
+        let card = ranged_card(title, recurrence, *first, *last, &me.id);
         th.client
-            .post(
-                &format!("{ROOT_WS}/boards/{board_id}/cards"),
-                &json!({
-                    "title": title,
-                    "properties": {"assignee": me.id, "due": due, "status": "todo"},
-                    "recurrence": recurrence,
-                }),
-            )
+            .post(&format!("{ROOT_WS}/boards/{board_id}/cards"), &card)
             .await
             .check_created();
     }

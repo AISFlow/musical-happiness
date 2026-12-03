@@ -102,6 +102,8 @@ export class ServerBulk {
           : { deletedProperties: [...card.deletedProperties] }),
         ...(card.order === undefined ? {} : { order: card.order }),
         ...(card.takeBackNext === undefined ? {} : { takeBackNext: card.takeBackNext }),
+        ...(card.recurrence === undefined ? {} : { recurrence: card.recurrence }),
+        ...(card.restoreTasks ? { restoreTasks: true } : {}),
       })),
     };
     const ids = cards.flatMap((card) =>
@@ -117,7 +119,11 @@ export class ServerBulk {
           query: { disableNotify: telling?.quiet ? 'true' : undefined },
         },
       );
-      return { cards: reverted.cards.map(cardOf), deletedNextIds: reverted.deletedNextIds };
+      return {
+        cards: reverted.cards.map(cardOf),
+        deletedNextIds: reverted.deletedNextIds,
+        tasksNotRestored: reverted.tasksNotRestored,
+      };
     });
   }
 }

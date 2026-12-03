@@ -18,7 +18,10 @@
  * and takes the next card away, as it does for a single card. A card that
  * advances its own due date instead is sent with the `updatedAt` it has once
  * the writes under way on it answered (`readAt`): of two that complete the same
- * occurrence, the second is refused rather than advancing it a second step.
+ * occurrence, the second is refused rather than advancing it a second step;
+ * undo gives it its due date and body before back. One whose last occurrence
+ * is completed repeats no more, and undo gives it its rule back
+ * (`card-advances.ts`).
  *
  * Undo gives each card back its own value. The route sets one value on all
  * the cards it names, so undo sends one request for each value the cards had
@@ -36,6 +39,7 @@
  * answer, newer, then takes its place. A single card's write made over a
  * batch under way is not waited for.
  */
+import type { Recurrence } from '../logic/recurrence.ts';
 import type { PropertyValue } from '../logic/wire.ts';
 
 import type { CardPropertiesPatch } from './authority-types.ts';
@@ -46,8 +50,10 @@ import type { BoardStore } from './board.svelte.ts';
 import {
   completesAdvancing,
   completesAnOccurrence,
+  completionReverted,
   noteAdvances,
   readNow,
+  type Advance,
 } from './card-advances.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { sameValue } from './inverse-values.ts';
@@ -340,8 +346,10 @@ export async function setCardsProperty(
   let said = false;
   /** The next cards the last redo made, by the card it completed. */
   const made = new Map<string, MadeNext>();
-  /** The due dates the last redo advanced cards from, in place, by card. */
-  const advanced = new Map<string, Record<string, PropertyValue>>();
+  /** What the last redo advanced of the cards it advanced in place, by card. */
+  const advanced = new Map<string, Advance>();
+  /** The rules the last redo took away, completing last occurrences, by card. */
+  const ended = new Map<string, Recurrence>();
   const performing = performBoardAction(
     store,
     async () => {
@@ -349,26 +357,22 @@ export async function setCardsProperty(
       await writeCards(store, forward, said);
       said = true;
       noteNextCards(store, before, made);
-      noteAdvances(store.board, before, (cardId) => store.card(cardId), [propertyId], advanced);
+      const now = (cardId: string) => store.card(cardId);
+      noteAdvances(store.board, before, now, [propertyId], advanced, ended);
     },
     async () => {
-      if (made.size === 0 && advanced.size === 0) {
+      if (made.size === 0 && advanced.size === 0 && ended.size === 0) {
         await writeCards(store, backward(), true);
         return;
       }
-      // The values, the due dates the cards were advanced from and the next cards go
-      // back together, a batch at a time.
+      // The values go back with what the completions did, a batch at a time: the next
+      // cards go, the due dates and bodies come back, and so do the rules taken away.
       await revertCardsForUndo(
         store,
-        backward().map(({ cardId, patch }) => {
-          const updated = { ...patch.updatedProperties, ...advanced.get(cardId) };
-          return {
-            cardId,
-            ...(Object.keys(updated).length > 0 ? { updatedProperties: updated } : {}),
-            ...(patch.deletedProperties ? { deletedProperties: patch.deletedProperties } : {}),
-            ...takingBack(made.get(cardId)),
-          };
-        }),
+        backward().map(({ cardId, patch }) => ({
+          ...completionReverted(cardId, patch, advanced.get(cardId), ended.get(cardId)),
+          ...takingBack(made.get(cardId)),
+        })),
       );
     },
     'changeProperty',

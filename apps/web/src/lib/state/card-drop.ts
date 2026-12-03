@@ -7,25 +7,28 @@
  * own due date instead is sent as it was read (`readAt`), so that of two drops of
  * the same occurrence the second is refused rather than advancing it twice. The undo sets the
  * moved cards back in one write (`revertCards`): their places, the places of
- * the cards the server numbered anew to make room, their values, and the next
- * cards, which go while the cards repeat again.
+ * the cards the server numbered anew to make room, their values, the next
+ * cards, which go while the cards repeat again, the due dates and bodies of
+ * those advanced in place, and the rules of those whose last occurrence ended
+ * their series (`card-advances.ts`).
  */
 import { placeCardsAt } from '../logic/card-places.ts';
+import type { Recurrence } from '../logic/recurrence.ts';
 import { manualComparator } from '../logic/sort.ts';
-import {
-  cardPlace,
-  withCardPlace,
-  type BoardView,
-  type Card,
-  type PropertyValue,
-} from '../logic/wire.ts';
+import { cardPlace, withCardPlace, type BoardView, type Card } from '../logic/wire.ts';
 
 import type { CardMovesInput, CardRevertInput } from './backend.ts';
 import { withCardProperty, type CardDrop } from './board-parts.ts';
 import { performBoardAction } from './board-sync.ts';
 import type { BoardStore } from './board.svelte.ts';
 import { droppedCardOrder, placeAmongAll } from './card-order.ts';
-import { advancedFrom, completesAdvancing, readNow } from './card-advances.ts';
+import {
+  completesAdvancing,
+  completionReverted,
+  noteAdvances,
+  readNow,
+  type Advance,
+} from './card-advances.ts';
 import { revertCardsForUndo, takingBack } from './card-reverts.ts';
 import { nextCardNotices, nextMadeBy, type MadeNext } from './next-cards.svelte.ts';
 
@@ -170,38 +173,40 @@ function completedAdvancing(board: BoardStore, plan: PlannedCardDrop): string[] 
   });
 }
 
+/** What the last redo of a drop did that its undo gives back, by moved card. */
+interface DropDid {
+  /** The cards numbered anew, with their places before it. */
+  companions: Map<string, string>;
+  /** The next cards it made. */
+  made: Map<string, MadeNext>;
+  /** What it advanced of the cards it advanced in place. */
+  advanced: Map<string, Advance>;
+  /** The rules it took away from the cards whose last occurrence it completed. */
+  ended: Map<string, Recurrence>;
+}
+
 /**
  * Takes back a drop in one write: the places of the moved cards and of those
  * numbered anew for them (`companions`, by their place before), the values,
- * and the next cards it made (by moved card).
+ * and what the completions it made did (by moved card).
  */
-async function undoCardDrop(
-  board: BoardStore,
-  plan: PlannedCardDrop,
-  companions: ReadonlyMap<string, string>,
-  made: ReadonlyMap<string, MadeNext>,
-  advanced: ReadonlyMap<string, Record<string, PropertyValue>>,
-): Promise<void> {
+async function undoCardDrop(board: BoardStore, plan: PlannedCardDrop, did: DropDid): Promise<void> {
   const groupBy = plan.needsGroupChange ? plan.groupBy : undefined;
   const items: CardRevertInput[] = plan.targetIds.map((cardId) => {
     const prev = plan.prevValues.get(cardId);
-    // A card the drop advanced in place is given its due date before back too.
-    const due = advanced.get(cardId) ?? {};
     const values: Pick<CardRevertInput, 'updatedProperties' | 'deletedProperties'> =
       groupBy === undefined || prev === undefined
         ? {}
         : prev === ''
           ? { deletedProperties: [groupBy] }
           : { updatedProperties: { [groupBy]: prev } };
-    const updated = { ...values.updatedProperties, ...due };
     return {
-      cardId,
+      ...completionReverted(cardId, values, did.advanced.get(cardId), did.ended.get(cardId)),
       ...(plan.needsOrderChange ? { order: plan.prevPlaces.get(cardId) ?? '' } : {}),
-      ...values,
-      ...(Object.keys(updated).length > 0 ? { updatedProperties: updated } : {}),
-      ...takingBack(made.get(cardId)),
+      ...takingBack(did.made.get(cardId)),
     };
   });
+  const { companions } = did;
   for (const [cardId, order] of companions) {
     if (!plan.targetIds.includes(cardId)) items.push({ cardId, order });
   }
@@ -215,12 +220,13 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
   if (!plan) return;
 
   let said = false;
-  /** The next cards the last redo made, by the card moved into the column of done. */
-  const made = new Map<string, MadeNext>();
-  /** The cards the last redo numbered anew, with their places before it. */
-  const companions = new Map<string, string>();
-  /** The due dates the last redo advanced the moved cards from, in place, by card. */
-  const advanced = new Map<string, Record<string, PropertyValue>>();
+  const did: DropDid = {
+    companions: new Map(),
+    made: new Map(),
+    advanced: new Map(),
+    ended: new Map(),
+  };
+  const { made, companions } = did;
   const changed = plan.needsGroupChange && plan.groupBy ? [plan.groupBy] : [];
   const performing = performBoardAction(
     board,
@@ -244,15 +250,21 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
         said = true;
         made.clear();
         companions.clear();
-        advanced.clear();
         const byId = new Map(prevCards.map((card) => [card.id, card]));
+        const answered = new Map(res.cards.map((card) => [card.id, card]));
         for (const updated of res.cards) {
-          const was = byId.get(updated.id);
-          const next = nextMadeBy(was, updated);
+          const next = nextMadeBy(byId.get(updated.id), updated);
           if (next) made.set(updated.id, next);
-          const due = was && advancedFrom(board.board, was, updated, changed);
-          if (due) advanced.set(updated.id, due);
         }
+        const moved = new Map(res.cards.map((card) => [card.id, byId.get(card.id)]));
+        noteAdvances(
+          board.board,
+          moved,
+          (id) => answered.get(id),
+          changed,
+          did.advanced,
+          did.ended,
+        );
         for (const renumbered of res.companionCards) {
           const was = byId.get(renumbered.id);
           companions.set(renumbered.id, (was && cardPlace(was)) ?? '');
@@ -263,7 +275,7 @@ export async function dropCardsOn(board: BoardStore, drop: CardDrop): Promise<vo
         throw error;
       }
     },
-    () => undoCardDrop(board, plan, companions, made, advanced),
+    () => undoCardDrop(board, plan, did),
     'moveCard',
   );
   const step = board.workspace.undo.currentStep;

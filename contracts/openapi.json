@@ -1764,6 +1764,21 @@
               "null"
             ]
           },
+          "recurrence": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Recurrence",
+                "description": "How the card repeats again, where the change completed its last occurrence (the\nnext would have been past its `until`) and so took its rule away; it keeps the\nfirst date of its chain (`from`). Not with `takeBackNext`, whose `recurrence`\nsays how the card repeats once its next card is gone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restoreTasks": {
+            "description": "Whether the body the card had before a completion that advanced it in place\n(`advance_due`), which unchecked its task items, is given back to it: only while\nits body is still the one that completion wrote, nothing written in it since.\nOtherwise the body stays, and the card is named in\n`RevertedCards::tasks_not_restored`.",
+            "type": "boolean"
+          },
           "takeBackNext": {
             "oneOf": [
               {
@@ -9409,11 +9424,19 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "tasksNotRestored": {
+            "description": "The cards asked to have their task items back (`restoreTasks`) whose body was\nwritten since the completion: it stays as it is, and so do its task items.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
           "cards",
-          "deletedNextIds"
+          "deletedNextIds",
+          "tasksNotRestored"
         ],
         "type": "object"
       },

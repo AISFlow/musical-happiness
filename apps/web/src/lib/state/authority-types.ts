@@ -87,7 +87,10 @@ export interface CardMovesOutput {
 /**
  * One card an undo sets back (`revertCards`): values it gets back and loses,
  * its place back (`''` for none), and the next card a completion made, which
- * goes again while the card repeats as it did.
+ * goes again while the card repeats as it did; or the rule a completion of its
+ * last occurrence took away (`recurrence`, not with `takeBackNext`); and the
+ * body before a completion that advanced it in place unchecked its task items
+ * (`restoreTasks`), given back only while nothing was written in it since.
  */
 export interface CardRevertInput {
   cardId: string;
@@ -95,12 +98,19 @@ export interface CardRevertInput {
   deletedProperties?: readonly string[];
   order?: string;
   takeBackNext?: { nextId: string; recurrence: Recurrence };
+  recurrence?: Recurrence;
+  restoreTasks?: boolean;
 }
 
-/** What `revertCards` set back: the cards, and the next cards it took back. */
+/**
+ * What `revertCards` set back: the cards, the next cards it took back, and the
+ * cards asked to have their task items back whose body stays (it was written
+ * since the completion).
+ */
 export interface CardRevertOutput {
   cards: CardSummary[];
   deletedNextIds: string[];
+  tasksNotRestored: string[];
 }
 
 /** The most cards one request of the board's batch routes takes (`batchPatchCards`, `batchDeleteCards`, card moves). */

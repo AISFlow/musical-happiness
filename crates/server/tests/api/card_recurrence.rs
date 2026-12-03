@@ -661,3 +661,170 @@ async fn completing_a_card_that_advances_itself_in_a_batch_writes_around_its_ope
 async fn moving_a_card_that_advances_itself_to_done_writes_around_its_open_document() {
     completes_around_its_open_document(Completion::Move).await;
 }
+
+/// The path of the board's set back of cards (`revertCards`).
+fn revert_path(board_id: &str) -> String {
+    format!("{TEST_WS}/boards/{board_id}/cards/batch-revert")
+}
+
+/// The undo of a completion that advanced a card in place, sent as the web app sends it:
+/// its values and due date before, and its task items asked back.
+fn undoing_the_completion(card: &Card) -> Value {
+    json!({"cards": [{
+        "cardId": card.id,
+        "updatedProperties": {STATUS: "todo", DUE: card.properties[DUE]},
+        "restoreTasks": true,
+    }]})
+}
+
+/// The undo of a completion that advanced a card in place while its body is open gives
+/// its task items back, written whole around the room: the room is told to load it
+/// again, and an editor that does finds them checked.
+#[tokio::test]
+async fn undoing_a_completion_checks_its_tasks_again_around_its_open_document() {
+    use fvoci_server::collab::DocChange;
+
+    use crate::collab::{body_of, editing_app, joined, told};
+
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let card = advancing_card(&th.client, &board_id, "2099-01-31").await;
+    let e = editing_app(&th).await;
+    let collab = e.app.collab();
+    let mut events = collab.subscribe();
+    let _ = joined(collab, &e.app, &card.id, 101).await;
+    let complete = json!({"updatedProperties": {STATUS: "done"}, "readAt": card.updated_at});
+    th.client
+        .patch(&card_path(&card.id), &complete)
+        .await
+        .check_status(StatusCode::OK);
+    assert!(told(&mut events, &card.id, DocChange::Replaced));
+
+    let reverted: Value = th
+        .client
+        .post(&revert_path(&board_id), &undoing_the_completion(&card))
+        .await
+        .ok_json();
+    assert_eq!(reverted["tasksNotRestored"], json!([]), "{reverted}");
+    assert!(
+        told(&mut events, &card.id, DocChange::Replaced),
+        "the room is told"
+    );
+    assert_eq!(reverted["cards"][0]["tasksDone"], json!(1), "{reverted}");
+    let undone: Card = th.client.get(&card_path(&card.id)).await.ok_json();
+    assert_eq!(undone.properties[DUE], json!({"from": "2099-01-31"}));
+    assert_eq!(
+        body_of(&undone),
+        body_of(&card),
+        "the tasks are checked again"
+    );
+    let (again, _) = joined(collab, &e.app, &card.id, 102).await;
+    assert_eq!(
+        again.body().map(|body| body.document().clone()),
+        body_of(&card),
+        "an editor that loads it again finds them"
+    );
+    th.teardown().await;
+}
+
+/// What was typed in the body of a card after a completion advanced it stays when the
+/// completion is undone: its task items are not given back, the card is named among
+/// those whose were not, and its values come back all the same.
+#[tokio::test]
+async fn undoing_a_completion_keeps_what_was_typed_since() {
+    use crate::collab::{body_of, editing_app, joined};
+
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let card = advancing_card(&th.client, &board_id, "2099-01-31").await;
+    let complete = json!({"updatedProperties": {STATUS: "done"}, "readAt": card.updated_at});
+    th.client
+        .patch(&card_path(&card.id), &complete)
+        .await
+        .check_status(StatusCode::OK);
+    let e = editing_app(&th).await;
+    let collab = e.app.collab();
+    let (editor, epoch) = joined(collab, &e.app, &card.id, 103).await;
+    collab
+        .take(
+            &e.app,
+            &card.id,
+            epoch,
+            &e.user1,
+            &editor.append_paragraph("since"),
+        )
+        .await
+        .expect("taken");
+
+    let reverted: Value = th
+        .client
+        .post(&revert_path(&board_id), &undoing_the_completion(&card))
+        .await
+        .ok_json();
+    assert_eq!(reverted["tasksNotRestored"], json!([card.id]), "{reverted}");
+    let undone: Card = th.client.get(&card_path(&card.id)).await.ok_json();
+    assert_eq!(undone.properties[STATUS], json!("todo"));
+    assert_eq!(undone.properties[DUE], json!({"from": "2099-01-31"}));
+    let text = body_of(&undone).expect("a body").to_string();
+    assert!(text.contains("since"), "what was typed stays: {text}");
+    assert!(
+        !text.contains(r#""checked":true"#),
+        "the tasks stay unchecked: {text}"
+    );
+    th.teardown().await;
+}
+
+/// The undo of the completion of a card's last occurrence, which took its rule away,
+/// gives the rule back, the first date of its chain with it; a rule given back comes
+/// alone, not with a next card to take back.
+#[tokio::test]
+async fn undoing_the_completion_of_the_last_occurrence_gives_the_rule_back() {
+    let th = Setup::native().start().await.init_basic().await;
+    let board_id = assigned_recurring_board(&th.client).await;
+    let rule = json!({
+        "every": 1, "unit": "month", "anchor": "due", "from": "2099-01-31",
+        "until": "2099-02-15", "mode": "advance_due",
+    });
+    let card: Card = th
+        .client
+        .post(
+            &cards_path(&board_id),
+            &json!({
+                "title": "closing", "recurrence": rule,
+                "properties": {STATUS: "todo", DUE: {"from": "2099-01-31"}}
+            }),
+        )
+        .await
+        .created_json();
+    let done: Value = th
+        .client
+        .patch(
+            &card_path(&card.id),
+            &json!({"updatedProperties": {STATUS: "done"}, "readAt": card.updated_at}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(done["recurrence"], Value::Null, "the series ends: {done}");
+
+    let both = json!({"cards": [{
+        "cardId": card.id, "recurrence": rule,
+        "takeBackNext": {"nextId": card.id, "recurrence": rule},
+    }]});
+    th.client
+        .post(&revert_path(&board_id), &both)
+        .await
+        .check_bad_request();
+    let undo = json!({"cards": [{
+        "cardId": card.id, "updatedProperties": {STATUS: "todo"}, "recurrence": rule,
+    }]});
+    let reverted: Value = th
+        .client
+        .post(&revert_path(&board_id), &undo)
+        .await
+        .ok_json();
+    assert_eq!(reverted["cards"][0]["recurrence"], rule, "{reverted}");
+    let undone: Card = th.client.get(&card_path(&card.id)).await.ok_json();
+    assert_eq!(undone.properties[STATUS], json!("todo"));
+    assert_eq!(undone.properties[DUE], json!({"from": "2099-01-31"}));
+    th.teardown().await;
+}

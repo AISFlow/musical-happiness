@@ -34,6 +34,7 @@ import {
 import { BackendError, problemOf, refusedMember } from '../backend.ts';
 
 import { settingsOf } from './account.ts';
+import { newestBodies, sameBody, writtenWhole } from './body-versions.ts';
 import { noteCardMade } from './card-activity.ts';
 import { numberBlock } from './card-numbers.ts';
 import { placeLast } from './card-places.ts';
@@ -188,6 +189,38 @@ export function settleCardChange(
   delete after.fields.recurredToNumber;
   after.fields.recurredTo = id;
   return { id, recurrence, nextDue, before: cardProperty(before, rule.propertyId) };
+}
+
+/**
+ * Gives `card` back the body it had before a completion that advanced it in
+ * place unchecked its task items, as the server does
+ * (`restore_tasks_before_completion`): the version before the newest, where
+ * the newest is the body the card holds and is that one with its task items
+ * unchecked; written as a version restored. Whether it was given back.
+ */
+export function restoreTasksBeforeCompletion(
+  ctx: MemoryContainerContext,
+  card: StoredCard,
+): boolean {
+  const held = card.body ?? null;
+  const [newest, before] = newestBodies(ctx.world, card.id);
+  if (newest === undefined || !before || !sameBody(newest, held) || sameBody(before, held)) {
+    return false;
+  }
+  if (!sameBody(unchecked(before), held)) return false;
+  writtenWhole(
+    ctx.world,
+    card,
+    before,
+    ctx.userId,
+    () => {
+      card.body = copy(before);
+      card.updatedAt = ctx.world.now();
+    },
+    'restored',
+  );
+  ctx.world.bodyWritten?.(card.id);
+  return true;
 }
 
 function unchecked(node: DocNode): DocNode {

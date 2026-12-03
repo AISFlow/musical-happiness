@@ -480,7 +480,9 @@ impl Recurrence {
     ///
     /// The chain of a range counts its steps from `first` and moves `last` by as many
     /// days, so its deadlines follow a rule counted from `last` only where that keeps
-    /// the span between the two ([`Recurrence::keeps_its_span`]); `UNTIL` bounds the
+    /// the span between the two (every step of a daily rule and of a weekly one on no
+    /// weekday or a span of whole weeks; a monthly or yearly one on the chain's day whose
+    /// range ends by the 28th); `UNTIL` bounds the
     /// deadlines, as many days after [`Recurrence::until`] as the range is long.
     ///
     /// Returns `None` for completion-anchored rules, whose schedule cannot be expressed

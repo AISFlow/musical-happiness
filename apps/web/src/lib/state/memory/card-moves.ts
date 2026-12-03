@@ -20,7 +20,8 @@ import { blockInBoard, withLastComment } from './block-ops.ts';
 import { batchDeleteMemoryCards, requireBoardEditor } from './board-authority.ts';
 import { noteCardChanged } from './card-activity.ts';
 import { placeAfter, placeCards } from './card-places.ts';
-import { makeNextCard, settleCardChange } from './card-recurrence.ts';
+import { keptAround } from './body-versions.ts';
+import { makeNextCard, restoreTasksBeforeCompletion, settleCardChange } from './card-recurrence.ts';
 import { tellBlocks, type MemoryContainerContext } from './container-ops.ts';
 import { fail } from './refuse.ts';
 import { summaryOf } from './shapes.ts';
@@ -128,6 +129,7 @@ function writeCard(
   changed.updatedAt = ctx.world.now();
   changed.modifiedBy = ctx.userId;
   ctx.world.blocks.set(card.id, changed);
+  keptAround(ctx.world, card, changed, ctx.userId);
   noteCardChanged(ctx.world, card, changed, ctx.userId);
   if (following) made.push(makeNextCard(ctx, board, changed, following));
   return changed;
@@ -166,7 +168,12 @@ export function revertMemoryCards(
       fail(400, 'names no card of this board', { field: 'cards' });
     }
     const take = item.takeBackNext;
-    if (!take) return [{ item, card, goes: undefined, repeats: undefined }];
+    if (take && item.recurrence) {
+      fail(400, 'a card that takes its next card back repeats as takeBackNext says', {
+        field: 'cards',
+      });
+    }
+    if (!take) return [{ item, card, goes: undefined, repeats: item.recurrence }];
     if (card.fields.recurredTo !== take.nextId) fail(400, 'names no next card of the card');
     const next = ctx.world.blocks.get(take.nextId) as StoredCard | undefined;
     const live = next?.type === 'card' && next.containerId === boardId && !next.fields.isTemplate;
@@ -200,9 +207,18 @@ export function revertMemoryCards(
     }
     return changed;
   });
+  // The bodies come back once the values are back, as the server writes them after.
+  const tasksNotRestored = planned
+    .filter(({ item }) => item.restoreTasks)
+    .map(({ item }) => item.cardId)
+    .filter((cardId) => {
+      const card = cards.find((one) => one.id === cardId);
+      return !card || !restoreTasksBeforeCompletion(ctx, card);
+    });
   tellBlocks(ctx.world, boardId, [...cards, ...made]);
   return {
     cards: cards.map((card) => withLastComment(ctx.world, summaryOf(card))),
     deletedNextIds,
+    tasksNotRestored,
   };
 }

@@ -8854,6 +8854,15 @@ export interface components {
              *     Left out, the card stays where it is.
              */
             order?: string | null;
+            recurrence?: components["schemas"]["Recurrence"] | null;
+            /**
+             * @description Whether the body the card had before a completion that advanced it in place
+             *     (`advance_due`), which unchecked its task items, is given back to it: only while
+             *     its body is still the one that completion wrote, nothing written in it since.
+             *     Otherwise the body stays, and the card is named in
+             *     `RevertedCards::tasks_not_restored`.
+             */
+            restoreTasks?: boolean;
             takeBackNext?: components["schemas"]["TakeBackNext"] | null;
             /** @description Property values to set back, by property identifier, as `patchCard` sets them. */
             updatedProperties?: {
@@ -12571,6 +12580,11 @@ export interface components {
             cards: components["schemas"]["Card"][];
             /** @description The next cards taken back, now in the trash. */
             deletedNextIds: string[];
+            /**
+             * @description The cards asked to have their task items back (`restoreTasks`) whose body was
+             *     written since the completion: it stays as it is, and so do its task items.
+             */
+            tasksNotRestored: string[];
         };
         /** @description What became of the address of an account a link was used for. */
         RevertedEmailChange: {
