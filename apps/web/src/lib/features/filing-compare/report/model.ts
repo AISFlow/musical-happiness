@@ -3,14 +3,22 @@
  * many sections were added, removed, modified and unchanged, the signals of
  * risk, a matrix of the sections that changed (status, note moved, signals),
  * the key changes in words (callouts: sentences taken out and written anew,
- * the sections with signals first), and the figures that changed. Built in
+ * the sections with signals first, and a heading written anew), and the
+ * figures that changed (in the current year's unit, a percentage's change in
+ * points). Built in
  * the reader's language (`ReportWords`), from which the body's summary
  * (body.ts) and the files (markdown.ts, docx.ts, hwpx.ts) are written.
  */
-import { formatAmount, formatChange } from '../compare/amounts.ts';
 import type { PairStatus } from '../compare/align.ts';
-import type { ComparedPair, Comparison } from '../compare/compare.ts';
-import { figureChanges, unitOf } from '../compare/figures.ts';
+import type { ComparedPair, Comparison, Renamed } from '../compare/compare.ts';
+import {
+  amountText,
+  changeText,
+  figureChanges,
+  percentText,
+  unitsOf,
+  unitsText,
+} from '../compare/figures.ts';
 import { RISK_KINDS, type RiskKind } from '../compare/risk.ts';
 import { sentencesOf } from '../compare/sentences.ts';
 
@@ -27,6 +35,10 @@ export interface ReportWords {
   headings: { matrix: string; callouts: string; figures: string };
   matrix: { section: string; status: string; shift: string; signals: string };
   figures: { section: string; item: string; change: string; percent: string };
+  /** What a heading written anew is marked with: `Heading changed`. */
+  renamed: string;
+  /** What a percentage's change is written in: `pp`, `%p`. */
+  points: string;
   unchangedLeftOut: (count: number) => string;
   more: (count: number) => string;
 }
@@ -36,11 +48,13 @@ export interface ReportTable {
   rows: string[][];
 }
 
-/** A key change: the section, its signals, and its sentences taken out and written anew. */
+/** A key change: the section, its signals, its heading and sentences taken out and written anew. */
 export interface Callout {
   title: string;
   signals: string;
   status: PairStatus;
+  /** Its heading in each year, when the words of it changed. */
+  renamed: Renamed | undefined;
   removed: string[];
   added: string[];
 }
@@ -57,7 +71,7 @@ export interface Report {
   figures: ReportTable | undefined;
   figureNotes: string[];
   /** The words a callout's changes are marked with. */
-  marks: { removed: string; added: string };
+  marks: { removed: string; added: string; renamed: string };
 }
 
 /** How much a report holds: the body's summary holds less than a file. */
@@ -140,6 +154,10 @@ function calloutsOf(comparison: Comparison, words: ReportWords, scope: ReportSco
       title: [sectionName(pair, words.preamble), shiftText(pair)].filter(Boolean).join(' · '),
       signals: signalsOf(pair, words),
       status: pair.status,
+      renamed: pair.renamed && {
+        from: cut(pair.renamed.from, scope.characters),
+        to: cut(pair.renamed.to, scope.characters),
+      },
       removed: kept(removed),
       added: kept(added),
     };
@@ -151,18 +169,17 @@ function figuresOf(comparison: Comparison, words: ReportWords, scope: ReportScop
   const rows: string[][] = [];
   for (const pair of comparison.pairs) {
     if (pair.status !== 'modified' || !pair.prior || !pair.current) continue;
-    const unit = unitOf(pair.current.body);
+    const unit = unitsText(unitsOf(pair.prior.body, pair.current.body));
     const name = sectionName(pair, words.preamble);
     for (const figure of figureChanges(pair.prior.body, pair.current.body)) {
       if (!figure.prior || !figure.current || figure.change === 0) continue;
-      const percent = figure.percent === undefined ? '—' : `${formatChange(figure.percent, 1)}%`;
       rows.push([
         unit ? `${name} (${unit})` : name,
         figure.label,
-        formatAmount(figure.prior.value, figure.decimals),
-        formatAmount(figure.current.value, figure.decimals),
-        formatChange(figure.change ?? 0, figure.decimals),
-        percent,
+        amountText(figure.prior, figure.decimals),
+        amountText(figure.current, figure.decimals),
+        changeText(figure, words.points),
+        percentText(figure),
       ]);
     }
   }
@@ -200,6 +217,6 @@ export function buildReport(
     callouts: calloutsOf(comparison, words, scope),
     figures: figures.table,
     figureNotes: figures.notes,
-    marks: { removed: words.status.removed, added: words.status.added },
+    marks: { removed: words.status.removed, added: words.status.added, renamed: words.renamed },
   };
 }

@@ -36,8 +36,28 @@ const MAX_HEADING = 120;
 /** The longest title a numbered line may have to be a note's. */
 const MAX_TITLE = 60;
 
-/** A line of a table of contents: leaders, or a page number at its end. */
-const CONTENTS_LINE = /\.{4,}|…{2,}|·{4,}|\s\d{1,3}$/;
+/** The leaders of a table of contents: dots or ellipses run to the page. */
+const LEADERS = /\.{4,}|…{2,}|·{4,}/;
+
+/**
+ * Whether a line, as written (its tabs not yet made spaces), is one of a table of contents:
+ * leaders, or a page number set apart at its end by a tab or two spaces and more. A number
+ * after one space is the title's own (`Note 3 — ASC 606`), or the heading's (`Note 11`). The
+ * white space before the number is counted from the end, once: a pattern for it would try a
+ * long run of tabs again from each of them.
+ */
+function contentsLine(line: string): boolean {
+  if (LEADERS.test(line)) return true;
+  const page = /\d{1,4}$/.exec(line);
+  if (!page) return false;
+  let at = page.index;
+  let tab = false;
+  while (at > 0 && /\s/.test(line[at - 1] ?? '')) {
+    at -= 1;
+    tab ||= line[at] === '\t';
+  }
+  return tab || page.index - at >= 2;
+}
 const KAM = /^(?:핵심\s*감사\s*사항|key\s+audit\s+matters?)(?:\s*\(\s*kams?\s*\))?$/i;
 const CAM = /^critical\s+audit\s+matters?(?:\s*\(\s*cams?\s*\))?$/i;
 const ITEM = /^item\s+(\d{1,2}[a-c]?)\s*[.:)—–-]?\s*(.*)$/i;
@@ -129,12 +149,16 @@ function matterOf(text: string, kind: 'kam' | 'cam'): Heading | undefined {
   return { kind, number: named?.[1] ?? marked?.[1] ?? marked?.[2], label };
 }
 
-/** An item, a note, or a part of a 10-K; undefined for a line of a table of contents. */
-function filingHeading(text: string): Heading | undefined {
+/**
+ * An item, a note, or a part of a 10-K; undefined for a line of a table of contents (`contents`),
+ * unless the line is the heading alone (`Note 11`, whose title is on the next line).
+ */
+function filingHeading(text: string, contents: boolean): Heading | undefined {
   const item = ITEM.exec(text);
   const note = item ? undefined : (NOTE_EN.exec(text) ?? NOTE_KO.exec(text));
   const part = item || note ? undefined : PART.exec(text);
-  if ((item || note || part) && CONTENTS_LINE.test(text)) return undefined;
+  const words = (item ?? note ?? part)?.[2] ?? '';
+  if (contents && words !== '') return undefined;
   if (item) return numbered('item', item[1] ?? '', item[2] ?? '');
   if (note) return numbered('note', note[1] ?? '', note[2] ?? '');
   if (part) return { kind: 'heading', number: undefined, label: bareTitle(text) };
@@ -165,7 +189,7 @@ export function headingOf(line: string, place: Place): Heading | undefined {
   if (CAM.test(bare)) return { kind: 'cam', number: undefined, label: bare };
   if (NOTES_START.test(bare))
     return { kind: 'heading', number: undefined, label: bare, opensNotes: true };
-  const filing = filingHeading(text);
+  const filing = filingHeading(text, contentsLine(line.trim()));
   if (filing) return filing;
   if (place.audit) {
     const matter = matterOf(text, place.audit);

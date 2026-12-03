@@ -61,6 +61,18 @@ function calloutXml(ids: Ids, callout: Callout, marks: Report['marks']): string 
     (callout.signals ? run(CHAR.text, ` · ${callout.signals}`) : '');
   return [
     paragraph(ids, PARA.ruled, head),
+    ...(callout.renamed
+      ? [
+          paragraph(
+            ids,
+            PARA.ruled,
+            run(CHAR.text, `${marks.renamed}: `) +
+              run(CHAR.struck, callout.renamed.from) +
+              run(CHAR.text, ' → ') +
+              run(CHAR.underlined, callout.renamed.to),
+          ),
+        ]
+      : []),
     ...callout.removed.map((sentence) =>
       paragraph(ids, PARA.ruled, run(CHAR.text, `${marks.removed}: `) + run(CHAR.struck, sentence)),
     ),

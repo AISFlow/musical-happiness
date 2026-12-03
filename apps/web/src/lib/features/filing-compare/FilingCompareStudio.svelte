@@ -30,8 +30,8 @@
 
   const studio = $derived(filingStudioFor(opener));
   const editor = $derived(opener.editor);
-  /** What came of the last action; emptied whenever the studio opens or closes. */
-  let said = $derived(open ? '' : '');
+  /** What came of the last action; emptied whenever the studio opens or closes, or compares anew. */
+  let said = $derived(open && studio.comparison !== undefined ? '' : '');
 </script>
 
 <Dialog.Root bind:open>

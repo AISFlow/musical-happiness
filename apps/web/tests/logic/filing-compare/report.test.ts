@@ -260,3 +260,78 @@ describe('the files saved', () => {
     expect(reportFile('hwpx', report).type).toBe('application/hwp+zip');
   });
 });
+
+describe('what the first round of review found', () => {
+  /** Every text of a document, joined; and whether any of it is a link. */
+  const textOf = (node: unknown): string => {
+    if (!node || typeof node !== 'object') return '';
+    const { text, content } = node as { text?: string; content?: unknown[] };
+    return `${text ?? ''}${(content ?? []).map(textOf).join('')}`;
+  };
+
+  it('never makes a link of an address, a site or a mail address a filing writes', () => {
+    const tricky =
+      'Visit https://evil.example/phish or www.evil.example or WWW.X.EXAMPLE, mail a@b.com, ' +
+      '[x](https://evil.example), ![i](https://evil.example/p.png), ftp://f.example or _www.y.example';
+    const report = fileReport('sec');
+    const doc = readMarkdown(
+      reportMarkdown({
+        ...report,
+        title: tricky,
+        matrix: { head: report.matrix.head, rows: [[tricky, 'Modified', '', '']] },
+        callouts: [
+          {
+            title: tricky,
+            signals: '',
+            status: 'modified',
+            removed: [tricky],
+            added: [tricky],
+            renamed: undefined,
+          },
+        ],
+      }),
+    );
+    expect(JSON.stringify(doc)).not.toContain('"type":"link"');
+    expect(textOf(doc.content[0])).toBe(tricky);
+    const table = doc.content.find((node) => node.type === 'table');
+    expect(textOf(table)).toContain(tricky);
+  });
+
+  it("puts a note's new heading into the key changes and every file, though its text is the same", async () => {
+    const body = 'We recognize revenue when control of the goods passes to the customer.';
+    const leases = 'Note 4 — Leases\nWe lease our offices and warehouses for ten years.';
+    const comparison = compareFilings(
+      { period: 'FY 2025', source: 'a', text: `Note 3 — Revenue\n${body}\n${leases}` },
+      {
+        period: 'FY 2026',
+        source: 'b',
+        text: `Note 3 — Revenue from contracts with customers\n${body}\n${leases}`,
+      },
+    );
+    const report = buildReport(comparison, reportWords(), FILE_SCOPE);
+    expect(report.callouts).toHaveLength(1);
+    expect(report.callouts[0]).toMatchObject({
+      renamed: { from: 'Note 3 — Revenue', to: 'Note 3 — Revenue from contracts with customers' },
+      removed: [],
+      added: [],
+    });
+    const markdown = reportMarkdown(report);
+    expect(markdown).toContain(
+      '> Heading changed: ~~Note 3 — Revenue~~ → **Note 3 — Revenue from contracts with customers**',
+    );
+    const docx = await readFiling(chosen('report.docx', reportDocx(report)));
+    const hwpx = await readFiling(chosen('report.hwpx', reportHwpx(report)));
+    for (const read of [docx, hwpx]) {
+      if (!read.ok) throw new Error(read.problem);
+      expect(read.text).toContain(
+        'Heading changed: Note 3 — Revenue → Note 3 — Revenue from contracts with customers',
+      );
+    }
+  });
+
+  it('writes a percentage with its sign in the figures, and its change in points', () => {
+    const rows = fileReport('sec').figures?.rows ?? [];
+    const margin = rows.find((row) => row[1] === 'Operating margin');
+    expect(margin?.slice(1)).toEqual(['Operating margin', '14.2%', '12.9%', '-1.3pp', '-9.2%']);
+  });
+});

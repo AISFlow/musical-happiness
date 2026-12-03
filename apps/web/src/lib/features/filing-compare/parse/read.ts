@@ -65,8 +65,8 @@ async function packageText(bytes: Uint8Array, extension: string): Promise<ReadRe
   if (names.length === 0) return refused('unreadable');
   const unpacked = await unpackParts(bytes, names, MAX_UNPACKED_BYTES);
   if (!unpacked.ok) return refused(unpacked.problem);
-  const decoder = new TextDecoder('utf-8');
-  return textResult(unpacked.parts.map((part) => markupText(decoder.decode(part))).join('\n\n'));
+  // A part is read as a file of its own is: UTF-16 by its mark, else UTF-8 or what it declares.
+  return textResult(unpacked.parts.map((part) => markupText(decodeBytes(part))).join('\n\n'));
 }
 
 /** Whether a file of this extension is markup, read for its text. */

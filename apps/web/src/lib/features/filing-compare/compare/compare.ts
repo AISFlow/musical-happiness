@@ -10,12 +10,22 @@ import { segment, type Segmented } from '../parse/segment.ts';
 
 import { alignSections, type Pair, type PairStatus } from './align.ts';
 import { RISK_KINDS, risksOf, type RiskKind } from './risk.ts';
-import { sentenceChanges, type SentenceChanges } from './sentences.ts';
+import { keptToShow, sentenceChanges, type SentenceChanges } from './sentences.ts';
+import { normalLabel } from './similar.ts';
+
+/** A heading written anew: the section's title in each year. */
+export interface Renamed {
+  from: string;
+  to: string;
+}
 
 /** A pair with what changed in it and the signals it carries. */
 export interface ComparedPair extends Pair {
+  /** Its sentences taken out and written anew, the first `MAX_CHANGED_SENTENCES` of each. */
   changes: SentenceChanges;
   risks: RiskKind[];
+  /** Its heading, when the words of it changed (not its number alone); else undefined. */
+  renamed?: Renamed;
 }
 
 /** One year's filing as compared. */
@@ -45,10 +55,18 @@ export interface FilingText {
 
 const NO_CHANGES: SentenceChanges = { removed: [], added: [] };
 
-/** What changed in a pair: everything of the side it has, when it has only one. */
+/** What changed in a pair, every sentence of it: everything of the side it has, when it has only one. */
 function changesOf(pair: Pair): SentenceChanges {
   if (pair.status === 'unchanged') return NO_CHANGES;
   return sentenceChanges(pair.prior?.body ?? '', pair.current?.body ?? '');
+}
+
+/** A pair's heading written anew: its words, not its number alone, or its text unchanged. */
+function renamedOf(pair: Pair): Renamed | undefined {
+  const { prior, current } = pair;
+  if (!prior || !current || normalLabel(prior.label) === normalLabel(current.label))
+    return undefined;
+  return { from: prior.title, to: current.title };
 }
 
 /** The filings of two years compared; their texts as read and cleaned (read.ts). */
@@ -58,11 +76,13 @@ export function compareFilings(prior: FilingText, current: FilingText): Comparis
   const counts: Record<PairStatus, number> = { added: 0, removed: 0, modified: 0, unchanged: 0 };
   const radar = Object.fromEntries(RISK_KINDS.map((kind) => [kind, 0])) as Record<RiskKind, number>;
   const pairs = alignSections(before.sections, after.sections).map((pair): ComparedPair => {
+    // Signals are read in every sentence that changed, though a pair keeps the first to show.
     const changes = changesOf(pair);
     const risks = risksOf(pair, changes);
     counts[pair.status] += 1;
     for (const risk of risks) radar[risk] += 1;
-    return { ...pair, changes, risks };
+    const renamed = renamedOf(pair);
+    return { ...pair, changes: keptToShow(changes), risks, ...(renamed ? { renamed } : {}) };
   });
   return {
     prior: { period: prior.period, source: prior.source, segmented: before },

@@ -55,7 +55,7 @@ function isCharacter(code: number): boolean {
 }
 
 /** The character a reference names, without its `&` and `;`; undefined when it names none. */
-function referenced(name: string): string | undefined {
+export function referenced(name: string): string | undefined {
   if (name.startsWith('#')) {
     const hex = name[1] === 'x' || name[1] === 'X';
     const digits = name.slice(hex ? 2 : 1);
@@ -63,7 +63,9 @@ function referenced(name: string): string | undefined {
     const code = Number.parseInt(digits, hex ? 16 : 10);
     return isCharacter(code) ? String.fromCodePoint(code) : undefined;
   }
-  return NAMED[name.toLowerCase()];
+  // Only the names written here: never one an object has of its own (`constructor`).
+  const key = name.toLowerCase();
+  return Object.hasOwn(NAMED, key) ? NAMED[key] : undefined;
 }
 
 /** `text` with its character references read. */

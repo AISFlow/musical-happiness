@@ -1,34 +1,52 @@
 <!--
   The figures of a section in the two years: each item's prior and current
-  amount, the change (Δ) and the change in percent, under the unit the
-  section names. Only items whose amounts were read in both years show a
-  change.
+  amount as written (a percentage with its sign, an amount with its unit),
+  the change (Δ) in the current year's unit (a percentage's in points) and
+  the change in percent, under the unit the section names, or the two units
+  when the years name two. Only items whose amounts were read in both years,
+  in units that convert, show a change.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
 
-  import { formatAmount, formatChange } from './compare/amounts.ts';
-  import type { FigureChange } from './compare/figures.ts';
+  import {
+    amountText,
+    changeText,
+    percentText,
+    type FigureChange,
+    type Units,
+  } from './compare/figures.ts';
+  import { sameUnit } from './compare/units.ts';
 
   interface Props {
     figures: readonly FigureChange[];
-    unit: string | undefined;
+    units: Units;
     prior: string;
     current: string;
   }
 
-  let { figures, unit, prior, current }: Props = $props();
+  let { figures, units, prior, current }: Props = $props();
+
+  /** The units the reader is told: the section's, or both years' when they differ. */
+  const unitLine = $derived.by(() => {
+    const { prior: was, current: is } = units;
+    if (was !== undefined && is !== undefined && !sameUnit(was, is)) {
+      return m.filing_figures_units({ prior: was, current: is });
+    }
+    const unit = is ?? was;
+    return unit === undefined ? undefined : m.filing_figures_unit({ unit });
+  });
 
   const amount = (figure: FigureChange, side: 'prior' | 'current'): string => {
     const found = figure[side];
-    return found ? formatAmount(found.value, figure.decimals) : '—';
+    return found ? amountText(found, figure.decimals) : '—';
   };
 </script>
 
 <div class="grid min-w-0 gap-1.5">
   <h4 class="text-sm font-semibold">{m.filing_figures()}</h4>
-  {#if unit}
-    <p class="text-sm text-muted-foreground">{m.filing_figures_unit({ unit })}</p>
+  {#if unitLine}
+    <p class="text-sm text-muted-foreground" data-testid="filing-figures-unit">{unitLine}</p>
   {/if}
   <div class="figures" data-testid="filing-figures">
     <table>
@@ -47,10 +65,8 @@
             <th scope="row">{figure.label}</th>
             <td>{amount(figure, 'prior')}</td>
             <td>{amount(figure, 'current')}</td>
-            <td>
-              {figure.change === undefined ? '—' : formatChange(figure.change, figure.decimals)}
-            </td>
-            <td>{figure.percent === undefined ? '—' : `${formatChange(figure.percent, 1)}%`}</td>
+            <td>{changeText(figure, m.filing_points())}</td>
+            <td>{percentText(figure)}</td>
           </tr>
         {/each}
       </tbody>

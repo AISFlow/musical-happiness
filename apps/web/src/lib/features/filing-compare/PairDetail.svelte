@@ -1,16 +1,18 @@
 <!--
-  An open pair: its redline, side by side (the prior year's text with what
-  was taken out, the current year's with what was written) or as one text,
-  by words or by sentences, a notice where part of it was too large to
-  compare finely, and the figures that the two years give. Reckoned only for
-  the pair that is open, and anew only when it or the look changes.
+  An open pair: its heading when its words changed (the prior year's struck
+  through, the current year's written anew), its redline, side by side (the
+  prior year's text with what was taken out, the current year's with what
+  was written) or as one text, by words or by sentences, a notice where part
+  of it was too large to compare finely, and the figures that the two years
+  give. Reckoned only for the pair that is open, and anew only when it or the
+  look changes.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Button } from '$lib/ui/button/index.js';
 
   import type { ComparedPair } from './compare/compare.ts';
-  import { figureChanges, unitOf } from './compare/figures.ts';
+  import { figureChanges, unitsOf } from './compare/figures.ts';
   import { foldPieces, sideOf } from './compare/fold.ts';
   import { redline, type RedlineLevel } from './compare/redline.ts';
   import FigureTable from './FigureTable.svelte';
@@ -71,6 +73,14 @@
 {/snippet}
 
 <div class="grid min-w-0 gap-3" data-testid="filing-detail">
+  {#if pair.renamed}
+    <p class="renamed" data-testid="filing-renamed">
+      <span class="font-semibold">{m.filing_heading_changed()}:</span>
+      <del>{pair.renamed.from}</del>
+      <span aria-hidden="true">→</span>
+      <ins>{pair.renamed.to}</ins>
+    </p>
+  {/if}
   <div class="flex flex-wrap gap-x-4 gap-y-2">
     {@render choice(m.filing_view(), VIEWS, studio.view, (view) => (studio.view = view))}
     {@render choice(m.filing_level(), LEVELS, studio.level, (level) => (studio.level = level))}
@@ -107,7 +117,7 @@
   {#if figures.length > 0}
     <FigureTable
       {figures}
-      unit={unitOf(pair.current?.body ?? '')}
+      units={unitsOf(pair.prior?.body ?? '', pair.current?.body ?? '')}
       prior={periods.prior}
       current={periods.current}
     />
@@ -115,6 +125,25 @@
 </div>
 
 <style>
+  .renamed {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 0.875rem;
+    line-height: 1.6;
+  }
+
+  .renamed del {
+    background-color: var(--diff-removed-line);
+    color: var(--diff-removed);
+    text-decoration-line: line-through;
+  }
+
+  .renamed ins {
+    background-color: var(--diff-added-line);
+    color: var(--diff-added);
+    text-decoration-line: underline;
+  }
+
   .split {
     display: grid;
     gap: 0.75rem;

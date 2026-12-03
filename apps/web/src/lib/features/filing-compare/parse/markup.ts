@@ -81,17 +81,37 @@ function localName(name: string): string {
   return (colon === -1 ? name : name.slice(colon + 1)).toLowerCase();
 }
 
-/** Where the tag that opens at `from` (just after its `<`) ends: its `>`, quotes skipped; -1 when it does not. */
+/** The white space HTML allows between an attribute's `=` and its value. */
+const isSpace = (char: string | undefined): boolean =>
+  char === ' ' || char === '\t' || char === '\n' || char === '\r' || char === '\f';
+
+/**
+ * Where the tag that opens at `from` (just after its `<`) ends: its `>`, a quoted value
+ * skipped; -1 when it does not. A quote opens a value only where a value starts, after its
+ * `=`: in a value written without quotes (`title=Company's`, `title=a='b`), which runs to
+ * white space or the `>`, a quote or an `=` is a letter like any other.
+ */
 function tagEnd(markup: string, from: number): number {
   let quote = '';
+  /** Among the names of attributes, just after an `=`, or in a value without quotes. */
+  let place: 'names' | 'value' | 'unquoted' = 'names';
   for (let at = from; at < markup.length; at += 1) {
     const char = markup[at];
     if (quote) {
       if (char === quote) quote = '';
-    } else if (char === '"' || char === "'") {
-      quote = char;
     } else if (char === '>') {
       return at;
+    } else if (place === 'unquoted') {
+      if (isSpace(char)) place = 'names';
+    } else if (place === 'value') {
+      if (char === '"' || char === "'") {
+        quote = char;
+        place = 'names';
+      } else if (!isSpace(char)) {
+        place = 'unquoted';
+      }
+    } else if (char === '=') {
+      place = 'value';
     }
   }
   return -1;
@@ -136,14 +156,17 @@ class Collected {
   }
 
   joined(): string {
-    return this.#parts
-      .join('')
-      .replace(/ {2,}/g, ' ')
-      .replace(/ *\t */g, '\t')
-      .replace(/ *\n */g, '\n')
-      .replace(/\t+\n/g, '\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
+    return (
+      this.#parts
+        .join('')
+        .replace(/ {2,}/g, ' ')
+        .replace(/ *\t */g, '\t')
+        .replace(/ *\n */g, '\n')
+        // From the start of a run of tabs alone: tried from each tab, a long run would take its square.
+        .replace(/(?<!\t)\t+\n/g, '\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim()
+    );
   }
 }
 

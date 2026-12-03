@@ -10,6 +10,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { cleanText } from '../../../src/lib/features/filing-compare/parse/clean.ts';
 import { decodeBytes } from '../../../src/lib/features/filing-compare/parse/decode.ts';
+import { referenced } from '../../../src/lib/features/filing-compare/parse/entities.ts';
+import { headingOf } from '../../../src/lib/features/filing-compare/parse/headings.ts';
 import {
   MAX_FILE_BYTES,
   MAX_SECTIONS,
@@ -319,5 +321,93 @@ describe('the sections of a filing', () => {
     expect(capped).toBe(true);
     expect(sections).toHaveLength(MAX_SECTIONS);
     expect(sections.at(-1)?.body).toContain(`Body of note ${String(MAX_SECTIONS + 50)}.`);
+  });
+});
+
+describe('what the first round of review found', () => {
+  const notes = { notes: true, audit: undefined };
+
+  it('takes a note or an item on a line of its own, and a title that ends in a number of its own', () => {
+    expect(headingOf('Note 11', notes)).toEqual({ kind: 'note', number: '11', label: '' });
+    expect(headingOf('주석 14', notes)).toEqual({ kind: 'note', number: '14', label: '' });
+    expect(headingOf('Item 7', notes)).toEqual({ kind: 'item', number: '7', label: '' });
+    expect(headingOf('Note 3 — ASC 606', notes)).toEqual({
+      kind: 'note',
+      number: '3',
+      label: 'ASC 606',
+    });
+    expect(headingOf('Note 12 — IFRS 17', notes)).toMatchObject({ number: '12', label: 'IFRS 17' });
+    expect(headingOf('주석 10. K-IFRS 1101', notes)).toMatchObject({ number: '10' });
+    // A line of a table of contents still opens nothing: leaders, or a page after a tab or spaces.
+    for (const line of [
+      'Item 1A. Risk Factors\t15',
+      'Item 7. Discussion ........ 45',
+      'Note 11 — Contingencies   88',
+      '주석 14. 특수관계자 거래 …… 31',
+      'PART I\t3',
+      'Part II ........ 25',
+      'Item 7\t45',
+    ]) {
+      expect(headingOf(line, notes), line).toBeUndefined();
+    }
+    const cut = segment(
+      'Note 11\nContingencies\nWe are sued for damages.\n\nNote 12\nDebt\nWe owe five million dollars.',
+    );
+    expect(cut.by).toBe('filing');
+    expect(cut.sections.map((section) => [section.number, section.label, section.body])).toEqual([
+      ['11', 'Contingencies', 'We are sued for damages.'],
+      ['12', 'Debt', 'We owe five million dollars.'],
+    ]);
+  });
+
+  it("reads past an attribute's value that holds an apostrophe without quotes", () => {
+    expect(
+      markupText(
+        "<p title=Company's>Note 1. Revenue</p><p>Important disclosure about going concern.</p>",
+      ),
+    ).toBe('Note 1. Revenue\n\nImportant disclosure about going concern.');
+    expect(
+      markupText(`<p title="it's" data-x = 'say "hi"'>kept</p><img alt=McDonald's>after`),
+    ).toBe('kept\nafter');
+    expect(markupText("<p title=a='b>Note 1. Revenue</p><p>kept</p>")).toBe(
+      'Note 1. Revenue\n\nkept',
+    );
+  });
+
+  it('refuses a package that holds a part twice under one name', async () => {
+    const mimetype = xmlPart('mimetype', 'application/hwp+zip', { stored: true });
+    const hwpx = zip([
+      mimetype,
+      xmlPart('Contents/section0.xml', sectionXml('First Section')),
+      xmlPart('Contents/section0.xml', sectionXml('Second Section')),
+    ]);
+    expect(await readFiling(file('a.hwpx', hwpx))).toEqual({ ok: false, problem: 'unreadable' });
+    const cased = zip([
+      mimetype,
+      xmlPart('Contents/section0.xml', sectionXml('First Section')),
+      xmlPart('Contents/Section0.xml', sectionXml('Second Section')),
+    ]);
+    expect(await readFiling(file('a.hwpx', cased))).toEqual({ ok: false, problem: 'unreadable' });
+    const docx = zip([
+      xmlPart('word/document.xml', DOCUMENT_XML),
+      xmlPart('word/document.xml', '<w:document><w:t>smuggled</w:t></w:document>'),
+    ]);
+    expect(await readFiling(file('a.docx', docx))).toEqual({ ok: false, problem: 'unreadable' });
+  });
+
+  it("reads a package's part written in UTF-16, as a file of its own is", async () => {
+    const xml =
+      '<w:document><w:body><w:p><w:r><w:t>한글 주석</w:t></w:r></w:p></w:body></w:document>';
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(xml, 'utf16le')]);
+    const docx = zip([{ name: 'word/document.xml', data: utf16 }]);
+    expect(await readFiling(file('a.docx', docx))).toEqual({ ok: true, text: '한글 주석' });
+  });
+
+  it("reads a character reference's name only among the names it knows, never an object's own", () => {
+    expect(referenced('amp')).toBe('&');
+    expect(referenced('MDASH')).toBe('—');
+    for (const name of ['constructor', '__proto__', 'hasownproperty', 'tostring', 'valueof']) {
+      expect(referenced(name), name).toBeUndefined();
+    }
   });
 });

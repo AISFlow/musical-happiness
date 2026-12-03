@@ -47,21 +47,55 @@ export const canWrite = (editor: Editor | undefined): editor is Editor =>
 const followed = new WeakMap<Editor, () => void>();
 
 /**
+ * Follows `editor` for `update` while it is read: each change it takes, each update, its
+ * mounting and its end, and the `contenteditable` its view writes. A body made read-only
+ * or writable again with `setEditable(…, false)` (as a room does) says so in no event; the
+ * attribute ProseMirror writes from it is watched instead, from the editor's view once it
+ * is mounted.
+ */
+function follow(editor: Editor, update: () => void): () => void {
+  let watched: MutationObserver | undefined;
+  const watch = (): void => {
+    watched?.disconnect();
+    watched = undefined;
+    if (editor.isDestroyed || typeof MutationObserver === 'undefined') return;
+    let dom: HTMLElement;
+    try {
+      dom = editor.view.dom;
+    } catch {
+      // Not mounted yet: watched once it is.
+      return;
+    }
+    watched = new MutationObserver(update);
+    watched.observe(dom, { attributes: true, attributeFilter: ['contenteditable'] });
+  };
+  const mounted = (): void => {
+    watch();
+    update();
+  };
+  const events = ['transaction', 'update', 'destroy'] as const;
+  for (const event of events) editor.on(event, update);
+  editor.on('mount', mounted);
+  editor.on('unmount', mounted);
+  watch();
+  return () => {
+    for (const event of events) editor.off(event, update);
+    editor.off('mount', mounted);
+    editor.off('unmount', mounted);
+    watched?.disconnect();
+  };
+}
+
+/**
  * `canWrite`, read again in an effect or the template whenever the editor
- * takes a change, is updated, or is destroyed (a room joined again makes a
- * new one).
+ * takes a change, is updated, is made read-only or writable, or is destroyed
+ * (a room joined again makes a new one).
  */
 export function canWriteNow(editor: Editor | undefined): editor is Editor {
   if (editor) {
     let subscribe = followed.get(editor);
     if (!subscribe) {
-      subscribe = createSubscriber((update) => {
-        const events = ['transaction', 'update', 'destroy'] as const;
-        for (const event of events) editor.on(event, update);
-        return () => {
-          for (const event of events) editor.off(event, update);
-        };
-      });
+      subscribe = createSubscriber((update) => follow(editor, update));
       followed.set(editor, subscribe);
     }
     subscribe();

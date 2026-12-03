@@ -139,25 +139,35 @@ function sectionsAt(lines: readonly string[], cuts: readonly Cut[]): Section[] {
   return sections;
 }
 
-/** The sections without the lines of a table of contents: an item or a note with next to nothing under it, repeated later. */
+/** What tells an item or a note apart from another: its kind and its number. */
+const numberKey = (section: Section): string => `${section.kind}:${section.number ?? ''}`;
+
+/**
+ * The sections without the lines of a table of contents: an item or a note with next to
+ * nothing under it, repeated later, joined to the section kept before it. Each number's last
+ * place is found first, in one pass, and what a kept section is joined is gathered and
+ * joined once: a filing of many such lines takes no longer than its length.
+ */
 function withoutContents(sections: readonly Section[]): Section[] {
-  const kept: Section[] = [];
+  const lastAt = new Map<string, number>();
   sections.forEach((section, at) => {
-    const numbered = section.kind === 'item' || section.kind === 'note';
-    const repeated =
-      numbered &&
-      section.body.length < NEXT_TO_NOTHING &&
-      sections
-        .slice(at + 1)
-        .some((later) => later.kind === section.kind && later.number === section.number);
-    const last = kept.at(-1);
-    if (repeated && last) {
-      last.body = [last.body, section.title, section.body].filter(Boolean).join('\n');
-    } else if (!repeated) {
-      kept.push(section);
-    }
+    if (section.kind === 'item' || section.kind === 'note') lastAt.set(numberKey(section), at);
   });
-  return kept;
+  const kept: { section: Section; joined: string[] }[] = [];
+  sections.forEach((section, at) => {
+    const repeated =
+      (section.kind === 'item' || section.kind === 'note') &&
+      section.body.length < NEXT_TO_NOTHING &&
+      (lastAt.get(numberKey(section)) ?? -1) > at;
+    const last = kept.at(-1);
+    if (repeated && last) last.joined.push(section.title, section.body);
+    else if (!repeated) kept.push({ section, joined: [] });
+  });
+  return kept.map(({ section, joined }) =>
+    joined.length === 0
+      ? section
+      : { ...section, body: [section.body, ...joined].filter(Boolean).join('\n') },
+  );
 }
 
 /** A filing's paragraphs, as sections named by their first words. */

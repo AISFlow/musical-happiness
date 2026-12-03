@@ -2,15 +2,23 @@
  * The figures of a section and how they changed: each line of a table (its
  * cells parted by tabs, by `|`, or by two spaces or more) or each line
  * `label: amount` whose label has letters and whose cells hold an amount
- * (amounts.ts) is a figure, its first amount the year's own (a filing puts
- * its current year first). The figures of the two years are paired by
+ * (amounts.ts) is a figure. A table's header names its columns: a column of
+ * notes (`주석`) or of years (`만기`) holds no amount and is skipped, and the
+ * current year's (`당기`, the latest `FY 2026`, `제57기`) is read before the
+ * others; with no header, a line's first amount is the year's own (a filing
+ * puts its current year first). The figures of the two years are paired by
  * their labels, in order where a label repeats, and each pair gives the
  * prior year's amount (`전기`), the current year's (`당기`), the change
  * (`증감`) and the change in percent (`증감률`), none from nothing.
  *
- * The unit is what the section says (`(단위: 백만원)`, `(in millions)`).
+ * The unit is what the section says (`(단위: 백만원)`, `(in millions)`) or
+ * what a cell does (`500억원`), and the prior year's amount is read in the
+ * current year's unit (units.ts); a change is given in that unit, or none
+ * when the units do not convert. A percentage is compared only with one, its
+ * change in points.
  */
-import { amountOf, percentChange, type Amount } from './amounts.ts';
+import { amountOf, formatAmount, formatChange, percentChange, type Amount } from './amounts.ts';
+import { sameUnit, unitRatio } from './units.ts';
 
 /** A figure of a section. */
 export interface Figure {
@@ -23,9 +31,19 @@ export interface FigureChange {
   label: string;
   prior: Amount | undefined;
   current: Amount | undefined;
+  /** In the current year's unit; undefined from nothing, or between units that do not convert. */
   change: number | undefined;
   percent: number | undefined;
+  /** The digits after the point of the two years' amounts. */
   decimals: number;
+  /** The digits after the point of the change: more when the prior year's unit was the smaller. */
+  changeDecimals: number;
+}
+
+/** The units two years' texts name for their amounts. */
+export interface Units {
+  prior: string | undefined;
+  current: string | undefined;
 }
 
 /** The most figures one section gives. */
@@ -37,41 +55,110 @@ const HEADER_WORDS =
 const UNIT =
   /\(\s*단위\s*[:：]\s*([^)\n]{1,16})\)|\(\s*(in\s+(?:millions|thousands|billions)[^)\n]{0,30})\)/i;
 
+/** What a column of a table holds, by its header: skipped, or amounts ranked by their year. */
+type Column = 'skipped' | { rank: number } | undefined;
+
+/** Headers of columns that hold no amount: notes' numbers, years of maturity. */
+const SKIPPED_COLUMN = /^(?:주\s*석|notes?|연\s*도|년\s*도|만\s*기(?:\s*일)?|years?|maturity)$/i;
+const CURRENT_COLUMN = /^(?:당\s*기(?:\s*말)?|current(?:\s+year)?)$/i;
+const PRIOR_COLUMN = /^(?:전\s*기(?:\s*말)?|prior(?:\s+year)?)$/i;
+const AMOUNT_COLUMN = /^(?:금\s*액|amounts?)$/i;
+/** A year's column: `2026`, `FY 2026`, `2026년`, `2026.12.31`. */
+const YEAR_COLUMN = /^(?:fy\s*)?((?:19|20)\d{2})(?:\s*년|[.\-/]\d{1,2}[.\-/]\d{1,2})?$/i;
+/** A term's column, as a Korean filing numbers its years: `제57기`, `제57기말`. */
+const TERM_COLUMN = /^제\s*(\d{1,3})\s*기(?:\s*말)?$/;
+
+/** The column a header's cell names; undefined for one it does not. */
+function columnOf(header: string): Column {
+  const cell = header.trim();
+  if (SKIPPED_COLUMN.test(cell)) return 'skipped';
+  if (CURRENT_COLUMN.test(cell)) return { rank: Number.MAX_SAFE_INTEGER };
+  if (PRIOR_COLUMN.test(cell)) return { rank: -1 };
+  if (AMOUNT_COLUMN.test(cell)) return { rank: 0 };
+  const year = YEAR_COLUMN.exec(cell)?.[1] ?? TERM_COLUMN.exec(cell)?.[1];
+  return year === undefined ? undefined : { rank: Number(year) };
+}
+
+/** A line's cells, and whether they are a table's (else a label and its amount). */
+interface Cells {
+  cells: string[];
+  table: boolean;
+}
+
 /** The cells of a line of a table, or its label and amount; undefined for a line of prose. */
-function cellsOf(line: string): string[] | undefined {
+function cellsOf(line: string): Cells | undefined {
   const trimmed = line.trim();
-  if (trimmed.includes('\t')) return trimmed.split('\t').map((cell) => cell.trim());
-  if (trimmed.includes('|')) {
-    return trimmed
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((cell) => cell.trim());
-  }
-  if (/\S\s{2,}\S/.test(trimmed)) return trimmed.split(/\s{2,}/);
+  const split = (cells: string[]): Cells => ({
+    cells: cells.map((cell) => cell.trim()),
+    table: true,
+  });
+  if (trimmed.includes('\t')) return split(trimmed.split('\t'));
+  if (trimmed.includes('|')) return split(trimmed.replace(/^\|/, '').replace(/\|$/, '').split('|'));
+  if (/\S\s{2,}\S/.test(trimmed)) return split(trimmed.split(/\s{2,}/));
   const pair = LABEL_VALUE.exec(trimmed);
-  return pair ? [pair[1] ?? '', pair[2] ?? ''] : undefined;
+  return pair ? { cells: [pair[1] ?? '', pair[2] ?? ''], table: false } : undefined;
 }
 
-/** The figure a line is; undefined for any other line, a header among them. */
-function figureOf(line: string): Figure | undefined {
-  const cells = cellsOf(line)?.filter((cell) => cell !== '');
-  if (!cells || cells.length < 2) return undefined;
-  const [label = '', ...rest] = cells;
-  if (!/\p{L}/u.test(label) || label.length > 60 || HEADER_WORDS.test(label.trim()))
-    return undefined;
-  for (const cell of rest) {
-    const amount = amountOf(cell);
-    if (amount) return { label: label.replace(/\s+/g, ' ').trim(), amount };
-  }
-  return undefined;
+/**
+ * The columns a line of a table names when it is a header: a cell or more names a column, and
+ * none holds an amount. A header that names a column in its first cell has no label's column
+ * there (`\t2026\t2025`, its first cell cut), so its columns start one later.
+ */
+function headerOf(cells: readonly string[]): Column[] | undefined {
+  const [first = '', ...rest] = cells;
+  if (rest.some((cell) => amountOf(cell) !== undefined)) return undefined;
+  const named = rest.map(columnOf);
+  const firstNamed = columnOf(first);
+  if (firstNamed !== undefined) return [undefined, firstNamed, ...named];
+  if (named.every((column) => column === undefined)) return undefined;
+  return [undefined, ...named];
 }
 
-/** The figures of a section's text, at most `MAX_FIGURES`. */
+/** The amount of a line's cells in a table's columns: the highest ranked, the first of those. */
+function rankedAmount(cells: readonly string[], columns: readonly Column[]): Amount | undefined {
+  let best: { amount: Amount; rank: number } | undefined;
+  cells.forEach((cell, at) => {
+    const column = columns[at];
+    if (at === 0 || column === 'skipped') return;
+    const amount = amountOf(cell, column !== undefined);
+    const rank = column?.rank ?? Number.MIN_SAFE_INTEGER;
+    if (amount && (!best || rank > best.rank)) best = { amount, rank };
+  });
+  return best?.amount;
+}
+
+/** The figure a line's cells are; undefined for any other, a header among them. */
+function figureOf(
+  cells: readonly string[],
+  columns: readonly Column[] | undefined,
+): Figure | undefined {
+  const label = cells[0] ?? '';
+  if (!/\p{L}/u.test(label) || label.length > 60 || HEADER_WORDS.test(label)) return undefined;
+  const amount = columns
+    ? rankedAmount(cells, columns)
+    : cells
+        .slice(1)
+        .filter((cell) => cell !== '')
+        .map((cell) => amountOf(cell))
+        .find((found) => found !== undefined);
+  return amount && { label: label.replace(/\s+/g, ' ').trim(), amount };
+}
+
+/** The figures of a section's text, at most `MAX_FIGURES`: a table's header read for its columns. */
 export function figuresOf(text: string): Figure[] {
   const figures: Figure[] = [];
+  /** The columns of the table the line is in, while its header holds. */
+  let columns: Column[] | undefined;
   for (const line of text.split('\n')) {
-    const figure = figureOf(line);
+    const read = cellsOf(line);
+    if (!read?.table) columns = undefined;
+    if (!read || read.cells.length < 2) continue;
+    const header = read.table ? headerOf(read.cells) : undefined;
+    if (header) {
+      columns = header;
+      continue;
+    }
+    const figure = figureOf(read.cells, columns);
     if (figure) figures.push(figure);
     if (figures.length >= MAX_FIGURES) break;
   }
@@ -83,6 +170,12 @@ export function unitOf(text: string): string | undefined {
   const found = UNIT.exec(text);
   return (found?.[1] ?? found?.[2])?.trim();
 }
+
+/** The units two years' texts name. */
+export const unitsOf = (prior: string, current: string): Units => ({
+  prior: unitOf(prior),
+  current: unitOf(current),
+});
 
 /** What figures are paired by: the label's letters and numbers, without a mark it starts with. */
 const figureKey = (label: string): string =>
@@ -105,24 +198,66 @@ function keyed(figures: readonly Figure[]): Map<string, Figure> {
   return by;
 }
 
+/** The prior year's amount in the current year's unit, the change, and its digits; undefined when they do not compare. */
+function compared(was: Amount, is: Amount, units: Units) {
+  if (was.percent !== is.percent) return undefined;
+  const ratio = was.percent ? 1 : unitRatio(was.suffix ?? units.prior, is.suffix ?? units.current);
+  if (ratio === undefined) return undefined;
+  const prior = was.value * ratio;
+  // From thousands into millions, 1,500 is 1.500: three more digits after the point.
+  const converted = Math.max(0, was.decimals - Math.round(Math.log10(ratio)));
+  const decimals = Math.min(6, Math.max(is.decimals, converted));
+  return {
+    // Rounded to the digits the amounts have: 1,231.5 less 1,190.2 is 41.3, not 41.29999.
+    change: Number((is.value - prior).toFixed(decimals)),
+    percent: percentChange(prior, is.value),
+    decimals,
+  };
+}
+
 /** How the figures of a section changed from the prior year's text to the current year's. */
 export function figureChanges(prior: string, current: string): FigureChange[] {
+  const units = unitsOf(prior, current);
   const before = keyed(figuresOf(prior));
   const after = keyed(figuresOf(current));
   const keys = [...after.keys(), ...[...before.keys()].filter((key) => !after.has(key))];
   return keys.slice(0, MAX_FIGURES).map((key) => {
-    const was = before.get(key);
-    const is = after.get(key);
-    const both = was && is;
-    const decimals = Math.max(was?.amount.decimals ?? 0, is?.amount.decimals ?? 0);
+    const was = before.get(key)?.amount;
+    const is = after.get(key)?.amount;
+    const decimals = Math.max(was?.decimals ?? 0, is?.decimals ?? 0);
+    const both = was && is ? compared(was, is, units) : undefined;
     return {
-      label: (is ?? was)?.label ?? '',
-      prior: was?.amount,
-      current: is?.amount,
-      // Rounded to the digits the amounts have: 1,231.5 less 1,190.2 is 41.3, not 41.29999.
-      change: both ? Number((is.amount.value - was.amount.value).toFixed(decimals)) : undefined,
-      percent: both ? percentChange(was.amount.value, is.amount.value) : undefined,
+      label: (after.get(key) ?? before.get(key))?.label ?? '',
+      prior: was,
+      current: is,
+      change: both?.change,
+      percent: both?.percent,
       decimals,
+      changeDecimals: both?.decimals ?? decimals,
     };
   });
 }
+
+/** The units of two years as a reader is told them: `백만원`, or `천원 → 백만원` when they differ. */
+export function unitsText(units: Units): string | undefined {
+  const { prior, current } = units;
+  if (prior !== undefined && current !== undefined && !sameUnit(prior, current)) {
+    return `${prior} → ${current}`;
+  }
+  return current ?? prior;
+}
+
+/** An amount as written, with its percent or unit: `14.2%`, `500억원`, `1,231.5`. */
+export const amountText = (amount: Amount, decimals: number): string =>
+  `${formatAmount(amount.value, decimals)}${amount.suffix ?? ''}`;
+
+/** A figure's change with its sign, in points (`points`) for a percentage, in its unit for an amount with one. */
+export function changeText(figure: FigureChange, points: string): string {
+  if (figure.change === undefined) return '—';
+  const text = formatChange(figure.change, figure.changeDecimals);
+  return `${text}${figure.current?.percent ? points : (figure.current?.suffix ?? '')}`;
+}
+
+/** A figure's change in percent, one digit after the point. */
+export const percentText = (figure: FigureChange): string =>
+  figure.percent === undefined ? '—' : `${formatChange(figure.percent, 1)}%`;

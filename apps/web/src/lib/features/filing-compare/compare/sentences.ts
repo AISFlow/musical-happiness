@@ -9,7 +9,7 @@
  */
 import { squash } from '../parse/clean.ts';
 
-/** The most sentences of each side that `sentenceChanges` gives. */
+/** The most sentences of each side that a pair keeps to show (compare.ts). */
 export const MAX_CHANGED_SENTENCES = 200;
 
 /** A sentence's end: what ends it, then the space after it. */
@@ -44,14 +44,23 @@ function beyond(from: readonly string[], other: ReadonlyMap<string, number>): st
   for (const sentence of from) {
     const kept = left.get(sentence) ?? 0;
     if (kept > 0) left.set(sentence, kept - 1);
-    else if (out.length < MAX_CHANGED_SENTENCES) out.push(sentence);
+    else out.push(sentence);
   }
   return out;
 }
 
-/** The sentences taken out of `prior` and written anew in `current`. */
+/**
+ * The sentences taken out of `prior` and written anew in `current`, every one of them: what
+ * is read for signals (risk.ts) before `keptToShow` holds them to what is shown.
+ */
 export function sentenceChanges(prior: string, current: string): SentenceChanges {
   const before = sentencesOf(prior);
   const after = sentencesOf(current);
   return { removed: beyond(before, counted(after)), added: beyond(after, counted(before)) };
 }
+
+/** `changes` held to the first `MAX_CHANGED_SENTENCES` of each side. */
+export const keptToShow = (changes: SentenceChanges): SentenceChanges => ({
+  removed: changes.removed.slice(0, MAX_CHANGED_SENTENCES),
+  added: changes.added.slice(0, MAX_CHANGED_SENTENCES),
+});

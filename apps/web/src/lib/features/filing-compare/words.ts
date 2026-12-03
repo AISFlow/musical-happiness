@@ -52,6 +52,8 @@ export function reportWords(): ReportWords {
       change: m.filing_column_change(),
       percent: m.filing_column_percent(),
     },
+    renamed: m.filing_heading_changed(),
+    points: m.filing_points(),
     unchangedLeftOut: (count) => m.filing_report_unchanged_left_out({ count }),
     more: (count) => m.filing_report_more({ count }),
   };

@@ -27,7 +27,10 @@ import {
   redline,
   type Piece,
 } from '../../../src/lib/features/filing-compare/compare/redline.ts';
-import { sentenceChanges } from '../../../src/lib/features/filing-compare/compare/sentences.ts';
+import {
+  MAX_CHANGED_SENTENCES,
+  sentenceChanges,
+} from '../../../src/lib/features/filing-compare/compare/sentences.ts';
 import { segment } from '../../../src/lib/features/filing-compare/parse/segment.ts';
 import {
   SAMPLES,
@@ -311,7 +314,7 @@ describe('amounts', () => {
     expect(amountOf('(1,200)')).toEqual({ value: -1200, decimals: 0, percent: false });
     expect(amountOf('△300')).toEqual({ value: -300, decimals: 0, percent: false });
     expect(amountOf('$ 1,284.6')).toEqual({ value: 1284.6, decimals: 1, percent: false });
-    expect(amountOf('12.5%')).toEqual({ value: 12.5, decimals: 1, percent: true });
+    expect(amountOf('12.5%')).toEqual({ value: 12.5, decimals: 1, percent: true, suffix: '%' });
     expect(amountOf('—')).toEqual({ value: 0, decimals: 0, percent: false });
     expect(amountOf('2026')).toBeUndefined();
     expect(amountOf('5, 14')).toBeUndefined();
@@ -375,5 +378,56 @@ describe('the pairs shown', () => {
     expect(count('all', '특수관계자')).toBeGreaterThanOrEqual(1);
     expect(count('all', '  KAM ')).toBe(count('all', 'kam'));
     expect(count('removed', '특수관계자')).toBe(0);
+  });
+});
+
+describe('what the first round of review found', () => {
+  const both = (prior: string, current: string): Comparison =>
+    compareFilings(
+      { period: 'FY 2025', source: 'a', text: prior },
+      { period: 'FY 2026', source: 'b', text: current },
+    );
+
+  it('reads every sentence that changed for signals, past the most a pair keeps to show', () => {
+    const matters = (year: number) =>
+      Array.from(
+        { length: MAX_CHANGED_SENTENCES + 60 },
+        (_, at) => `Matter ${String(at)} was settled in ${String(year)}.`,
+      ).join('\n');
+    const tail = 'Note 6 — Leases\nWe lease our offices.';
+    const comparison = both(
+      `Note 5 — Other matters\n${matters(2025)}\n${tail}`,
+      `Note 5 — Other matters\n${matters(2026)}\nThere is substantial doubt about our ability to continue as a going concern.\n${tail}`,
+    );
+    const other = pairNamed(comparison, 'Other matters');
+    expect(other.changes.added).toHaveLength(MAX_CHANGED_SENTENCES);
+    expect(other.changes.removed).toHaveLength(MAX_CHANGED_SENTENCES);
+    expect(other.risks).toContain('going-concern');
+    expect(comparison.radar['going-concern']).toBe(1);
+  });
+
+  it("says a note's heading changed when its text did not", () => {
+    const body = 'We recognize revenue when control of the goods passes to the customer.';
+    const leases = 'Note 4 — Leases\nWe lease our offices and warehouses for ten years.';
+    const comparison = both(
+      `Note 3 — Revenue\n${body}\n${leases}`,
+      `Note 3 — Revenue from contracts with customers\n${body}\n${leases}`,
+    );
+    const revenue = pairNamed(comparison, 'Revenue from contracts with customers');
+    expect(revenue).toMatchObject({
+      status: 'modified',
+      changes: { removed: [], added: [] },
+      renamed: { from: 'Note 3 — Revenue', to: 'Note 3 — Revenue from contracts with customers' },
+    });
+    // A note that only moved to another number has no new heading, nor does one unchanged.
+    expect(pairNamed(comparison, 'Leases').renamed).toBeUndefined();
+    const moved = both(
+      `Note 3 — Revenue\n${body}\n${leases}`,
+      `Note 4 — Revenue\n${body}\n${leases.replace('Note 4', 'Note 5')}`,
+    );
+    expect(moved.pairs.map((pair) => [pair.status, pair.shift?.to, pair.renamed])).toEqual([
+      ['unchanged', '4', undefined],
+      ['unchanged', '5', undefined],
+    ]);
   });
 });

@@ -304,3 +304,105 @@ describe('the studio', () => {
     expect(screen.queryByTestId('filing-prior-read')).toBeNull();
   });
 });
+
+describe('what the first round of review found', () => {
+  const opened = async () => {
+    const opener = new FilingCompareOpener();
+    const editor = create(doc(paragraph()), 1);
+    opener.adopt('card-r1', editor);
+    opener.show(editor);
+    render(FilingCompareStudio, { props: { open: true, opener } });
+    await screen.findByTestId('filing-studio');
+    return { editor };
+  };
+
+  /** The marks of every text of a stored document. */
+  const marksOf = (node: DocNode): string[] => [
+    ...(node.marks ?? []).map((mark) => mark.type),
+    ...(node.content ?? []).flatMap(marksOf),
+  ];
+
+  it('follows a body made read-only and writable again without an update, as a room does', async () => {
+    const { editor } = await opened();
+    await fireEvent.click(screen.getByTestId('filing-sample-sec'));
+    const insert = await screen.findByTestId<HTMLButtonElement>('filing-insert');
+    expect(insert.disabled).toBe(false);
+    editor.setEditable(false, false);
+    await waitFor(() => {
+      expect(insert.disabled).toBe(true);
+    });
+    editor.setEditable(true, false);
+    await waitFor(() => {
+      expect(insert.disabled).toBe(false);
+    });
+  });
+
+  it("lets go of a year's problem once both are compared, and of what was said once compared anew", async () => {
+    await opened();
+    await fireEvent.click(screen.getByTestId('filing-sample-dart'));
+    await fireEvent.click(await screen.findByTestId('filing-insert'));
+    expect(screen.getByTestId('filing-status').textContent.trim()).toBe('Put into the body.');
+    await fireEvent.click(screen.getByRole('tab', { name: 'Filings' }));
+    const input = screen.getByTestId<HTMLInputElement>('filing-prior-file');
+    const wrong = new File(['%PDF'], 'notes.pdf');
+    Object.defineProperty(input, 'files', { value: [wrong], configurable: true, writable: true });
+    await fireEvent.change(input);
+    await waitFor(() => {
+      expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toContain(
+        'This kind of file is not read here.',
+      );
+    });
+    await fireEvent.click(screen.getByTestId('filing-compare'));
+    expect(screen.getByTestId('filing-summary').textContent).toContain('17 sections compared');
+    expect(screen.getByTestId('filing-status').textContent.trim()).toBe('');
+    await fireEvent.click(screen.getByRole('tab', { name: 'Filings' }));
+    expect(screen.queryAllByRole('alert').map((alert) => alert.textContent)).not.toContain(
+      'This kind of file is not read here.',
+    );
+  });
+
+  it("shows a note's new heading in its open pair, though its text is the same", async () => {
+    await opened();
+    const body = 'We recognize revenue when control of the goods passes to the customer.';
+    const leases = 'Note 4 — Leases\nWe lease our offices and warehouses for ten years.';
+    await fireEvent.input(screen.getByTestId('filing-prior-paste'), {
+      target: { value: `Note 3 — Revenue\n${body}\n${leases}` },
+    });
+    await fireEvent.input(screen.getByTestId('filing-current-paste'), {
+      target: { value: `Note 3 — Revenue from contracts with customers\n${body}\n${leases}` },
+    });
+    await fireEvent.click(screen.getByTestId('filing-compare'));
+    const [pair] = within(await screen.findByTestId('filing-pairs')).getAllByTestId('filing-pair');
+    const [opens] = pair ? within(pair).getAllByRole('button') : [];
+    if (!opens) throw new Error('no pair');
+    await fireEvent.click(opens);
+    const renamed = await screen.findByTestId('filing-renamed');
+    expect(renamed.querySelector('del')?.textContent).toBe('Note 3 — Revenue');
+    expect(renamed.querySelector('ins')?.textContent).toBe(
+      'Note 3 — Revenue from contracts with customers',
+    );
+    expect(renamed.textContent).toContain('Heading changed');
+  });
+
+  it('puts an address a filing writes into the body as text, never as a link', () => {
+    const editor = create(doc(paragraph()), 1);
+    const comparison = compareFilings(
+      {
+        period: 'a',
+        source: 'a',
+        text: 'Note 1 — Contacts\nWrite to us.\nNote 2 — Leases\nOffices.',
+      },
+      {
+        period: 'b',
+        source: 'b',
+        text: 'Note 1 — Contacts\nWrite to ir@example.com or see https://example.com/ir and www.example.com today.\nNote 2 — Leases\nOffices.',
+      },
+    );
+    expect(insertSummary(editor, comparison, reportWords())).toBe('inserted');
+    const body = stored(editor);
+    expect(JSON.stringify(body)).toContain(
+      'ir@example.com or see https://example.com/ir and www.example.com',
+    );
+    expect(marksOf(body)).not.toContain('link');
+  });
+});

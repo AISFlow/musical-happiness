@@ -62,10 +62,14 @@ export function plainText(text: string): string {
     .replace(WIDE_SPACE, ' ');
 }
 
-/** `plainText`, its lines without spaces at their ends, never two empty lines in a row. */
+/**
+ * `plainText`, its lines without spaces at their ends, never two empty lines in a row. A run
+ * of spaces is matched only from its start (the lookbehind): tried from every space of a
+ * long run that ends no line, the match would take the square of the run's length.
+ */
 export function cleanText(text: string): string {
   return plainText(text)
-    .replace(/[ \t]+$/gm, '')
+    .replace(/(?<![ \t])[ \t]+$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }

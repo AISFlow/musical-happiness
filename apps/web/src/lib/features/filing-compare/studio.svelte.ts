@@ -115,7 +115,11 @@ export class FilingStudio {
       (this.#compared[0] !== this.prior.version || this.#compared[1] !== this.current.version),
   );
 
-  /** Compares the two years; false, with the reason shown, when it cannot. */
+  /**
+   * Compares the two years; false, with the reason shown, when it cannot. A year whose text
+   * is compared lets go of a problem it had (a file chosen after it that could not be read):
+   * the text compared is the one it kept.
+   */
   compare(): boolean {
     const before = this.prior.source;
     const after = this.current.source;
@@ -123,8 +127,8 @@ export class FilingStudio {
     if (!before || !after) return false;
     const a = textResult(before.text);
     const b = textResult(after.text);
-    if (!a.ok) this.prior.problem = a.problem;
-    if (!b.ok) this.current.problem = b.problem;
+    this.prior.problem = a.ok ? undefined : a.problem;
+    this.current.problem = b.ok ? undefined : b.problem;
     if (!a.ok || !b.ok) return false;
     this.comparison = compareFilings(
       {

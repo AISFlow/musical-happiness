@@ -67,12 +67,23 @@ function tableXml(table: ReportTable): string {
   ].join('');
 }
 
-/** A key change: ruled at its left, its sentences struck through or underlined. */
+/** A key change: ruled at its left, its heading and sentences struck through or underlined. */
 function calloutXml(callout: Callout, marks: Report['marks']): string {
   const props = `<w:pBdr>${rule('left').replace('w:space="0"', 'w:space="8"').replace('w:sz="4"', 'w:sz="12"')}</w:pBdr><w:ind w:left="200"/>`;
   const head = run(callout.title, '<w:b/>') + (callout.signals ? run(` · ${callout.signals}`) : '');
   return [
     paragraph(head, `<w:keepNext/>${props}<w:spacing w:before="160" w:after="40"/>`),
+    ...(callout.renamed
+      ? [
+          paragraph(
+            run(`${marks.renamed}: `) +
+              run(callout.renamed.from, '<w:strike/>') +
+              run(' → ') +
+              run(callout.renamed.to, '<w:u w:val="single"/>'),
+            props,
+          ),
+        ]
+      : []),
     ...callout.removed.map((sentence) =>
       paragraph(run(`${marks.removed}: `) + run(sentence, '<w:strike/>'), props),
     ),

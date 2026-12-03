@@ -11,12 +11,24 @@ import { plainText } from '../parse/clean.ts';
 
 import type { Callout, Report, ReportTable } from './model.ts';
 
-/** `text` with Markdown's markup characters escaped, on one line. */
+/** `text` on one line: each line trimmed, empty ones dropped, the rest joined by a space. */
+const oneLine = (text: string): string =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join(' ');
+
+/**
+ * `text` with Markdown's markup characters escaped, on one line. What GitHub's Markdown (and
+ * the body's reading of it) would make a link of is broken by an escape too: a scheme's `://`,
+ * a site's `www.`, a mail address's `@`. An escaped character reads as itself.
+ */
 export function escapeMarkdown(text: string): string {
-  return plainText(text)
-    .replace(/[\\`*_[\]|<>~#!&]/g, (char) => `\\${char}`)
-    .replace(/\s*\n\s*/g, ' ')
-    .trim();
+  return oneLine(plainText(text))
+    .replace(/[\\`*_[\]|<>~#!&@]/g, (char) => `\\${char}`)
+    .replace(/:\/\//g, '\\://')
+    .replace(/www\./gi, (site) => `${site.slice(0, -1)}\\.`);
 }
 
 const row = (cells: readonly string[]): string =>
@@ -33,7 +45,13 @@ function tableMarkdown(table: ReportTable): string {
 function calloutMarkdown(callout: Callout, marks: Report['marks']): string {
   const tone = callout.signals ? 'WARNING' : 'NOTE';
   const head = `**${escapeMarkdown(callout.title)}**${callout.signals ? ` · ${escapeMarkdown(callout.signals)}` : ''}`;
+  const renamed = callout.renamed
+    ? [
+        `${escapeMarkdown(marks.renamed)}: ~~${escapeMarkdown(callout.renamed.from)}~~ → **${escapeMarkdown(callout.renamed.to)}**`,
+      ]
+    : [];
   const lines = [
+    ...renamed,
     ...callout.removed.map(
       (sentence) => `${escapeMarkdown(marks.removed)}: ~~${escapeMarkdown(sentence)}~~`,
     ),
