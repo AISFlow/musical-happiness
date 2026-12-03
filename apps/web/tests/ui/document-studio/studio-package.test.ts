@@ -13,7 +13,13 @@ import { decodeText, escapeText, readXml } from '$lib/features/document-studio/s
 import { openArchive, readPart } from '$lib/features/document-studio/studio-zip.ts';
 import { storedZip } from '$lib/logic/zip-store.ts';
 
-import { hangulDocument, wordDocument, wordDocumentOf } from '../../support/studio-files.ts';
+import {
+  hangulDocument,
+  hangulDocumentOf,
+  wordDocument,
+  wordDocumentOf,
+} from '../../support/studio-files.ts';
+import { zip } from '../../support/viewer-files.ts';
 
 async function opened(bytes: Uint8Array): Promise<StudioPackage> {
   const document = await openPackage(bytes);
@@ -36,6 +42,8 @@ describe('studio-xml', () => {
     expect(decodeText(xml.slice(y.openEnd, y.closeStart))).toBe('x < y');
     expect(readXml('<!DOCTYPE x [<!ENTITY e "e">]><x>&e;</x>')).toBeUndefined();
     expect(readXml('<x><y></x>')).toBeUndefined();
+    // An attribute written twice is no XML.
+    expect(readXml('<x a="1" a="2"/>')).toBeUndefined();
     expect(escapeText('a<b&c>')).toBe('a&lt;b&amp;c&gt;');
   });
 });
@@ -147,7 +155,71 @@ describe('a Word document edited at its edges', () => {
   });
 });
 
+describe('what the studio does not edit', () => {
+  const lockedOf = async (paragraphs: string) =>
+    (await opened(wordDocumentOf(paragraphs))).blocks.map((block) => [block.text, block.locked]);
+
+  it('locks what a content control locks, round a paragraph or in it, and no other', async () => {
+    const lock = (value: string) => `<w:sdtPr><w:lock w:val="${value}"/></w:sdtPr>`;
+    expect(
+      await lockedOf(
+        `<w:sdt>${lock('contentLocked')}<w:sdtContent><w:p><w:r><w:t>Locked</w:t></w:r></w:p></w:sdtContent></w:sdt>` +
+          `<w:p><w:sdt>${lock('sdtContentLocked')}<w:sdtContent><w:r><w:t>Inline</w:t></w:r></w:sdtContent></w:sdt></w:p>` +
+          `<w:sdt>${lock('sdtLocked')}<w:sdtContent><w:p><w:r><w:t>Movable</w:t></w:r></w:p></w:sdtContent></w:sdt>` +
+          '<w:p><w:r><w:t>Free</w:t></w:r></w:p>',
+      ),
+    ).toEqual([
+      ['Locked', true],
+      ['Inline', true],
+      ['Movable', false],
+      ['Free', false],
+    ]);
+  });
+
+  it('locks a paragraph whose mark is a tracked change, not one with tab stops', async () => {
+    expect(
+      await lockedOf(
+        '<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="a"/></w:rPr></w:pPr><w:r><w:t>Mark gone</w:t></w:r></w:p>' +
+          '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>Stops</w:t></w:r></w:p>',
+      ),
+    ).toEqual([
+      ['Mark gone', true],
+      ['Stops', false],
+    ]);
+  });
+
+  it('shows CDATA as it is, and keeps a run with a comment or CDATA from being edited', async () => {
+    expect(
+      await lockedOf(
+        '<w:p><w:r><w:t><![CDATA[A&amp;B]]></w:t></w:r></w:p>' +
+          '<w:p><w:r><w:t>A<!-- note -->B</w:t></w:r></w:p>',
+      ),
+    ).toEqual([
+      ['A&amp;B', true],
+      ['AB', true],
+    ]);
+  });
+});
+
 describe('a Hangul document in the studio', () => {
+  it('writes into a run under its own prefix', async () => {
+    const hp = 'http://www.hancom.co.kr/hwpml/2011/paragraph';
+    const document = await opened(
+      hangulDocumentOf(
+        '<hp:p id="1" paraPrIDRef="0" styleIDRef="0"><h:run charPrIDRef="0"/></hp:p>',
+        ` xmlns:h="${hp}"`,
+      ),
+    );
+    const bytes = await savePackage(document, new Map([[0, '새 글']]));
+    if (!bytes) throw new Error('not saved');
+    const again = await opened(bytes);
+    const xml = again.parts.get('Contents/section0.xml')?.xml ?? '';
+    expect(xml).toContain('<h:run charPrIDRef="0"><h:t>새 글</h:t></h:run>');
+    const parsed = new DOMParser().parseFromString(xml, 'application/xml');
+    expect(parsed.getElementsByTagName('parsererror')).toHaveLength(0);
+    expect(again.blocks[0]?.text).toBe('새 글');
+  });
+
   it('reads the outline heading, cells, and keeps the table and tab paragraphs apart', async () => {
     const document = await opened(hangulDocument());
     expect(document.format).toBe('hwpx');
@@ -196,5 +268,28 @@ describe('a Hangul document in the studio', () => {
     // has, 6 bytes from the end): encrypted.
     view.setUint16(view.getUint32(locked.byteLength - 6, true) + 8, 1, true);
     expect(openArchive(locked)).toBeUndefined();
+  });
+});
+
+describe("the studio's archive reader", () => {
+  it('refuses a stored part whose bytes are not those its CRC says', async () => {
+    const bytes = wordDocument();
+    const archive = openArchive(bytes);
+    if (!archive) throw new Error('not opened');
+    expect(await readPart(archive, 'word/document.xml')).toBeDefined();
+    // One letter of the heading changed, the length the same.
+    const at = Buffer.from(bytes).indexOf('Studio report');
+    bytes[at] = 'X'.charCodeAt(0);
+    expect(await readPart(archive, 'word/document.xml')).toBeUndefined();
+  });
+
+  it('stops a deflated part that unpacks past the size it says', async () => {
+    const big = Buffer.alloc(200_000, 0x20);
+    const archive = openArchive(new Uint8Array(zip([{ name: 'a.xml', data: big, said: 10 }])));
+    if (!archive) throw new Error('not opened');
+    expect(await readPart(archive, 'a.xml')).toBeUndefined();
+    const honest = openArchive(new Uint8Array(zip([{ name: 'a.xml', data: big }])));
+    if (!honest) throw new Error('not opened');
+    expect((await readPart(honest, 'a.xml'))?.byteLength).toBe(big.length);
   });
 });

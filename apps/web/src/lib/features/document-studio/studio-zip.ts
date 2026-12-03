@@ -51,17 +51,34 @@ function dataStart(bytes: Uint8Array, entry: ZipEntry): number | undefined {
   return start + entry.compressedSize <= bytes.byteLength ? start : undefined;
 }
 
+/** How much is given to a (de)compression stream at once: what one piece can unpack to is bounded. */
+const PIECE = 16 * 1024;
+
+/**
+ * The data through `transform`, undefined past `most` bytes out. The data
+ * goes in by pieces, each when the stream asks for one: a piece of 16 KiB
+ * unpacks to some 16 MiB at most (deflate's 1032 to 1), so a part that
+ * unpacks past what it said is stopped there, not once all of it is unpacked.
+ */
 async function throughStream(
   data: Uint8Array,
   transform: CompressionStream | DecompressionStream,
   most: number,
 ): Promise<Uint8Array | undefined> {
-  const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
-    start(controller) {
-      controller.enqueue(data.slice());
-      controller.close();
+  let given = 0;
+  const source = new ReadableStream<Uint8Array<ArrayBuffer>>(
+    {
+      pull(controller) {
+        if (given >= data.byteLength) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(data.slice(given, given + PIECE));
+        given += PIECE;
+      },
     },
-  }).pipeThrough(transform);
+    { highWaterMark: 0 },
+  ).pipeThrough(transform);
   const reader = source.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -91,7 +108,9 @@ export async function readPart(archive: Archive, name: string): Promise<Uint8Arr
   const start = dataStart(archive.bytes, entry);
   if (start === undefined) return undefined;
   const data = archive.bytes.subarray(start, start + entry.compressedSize);
-  if (entry.method === STORED) return data.byteLength === entry.size ? data : undefined;
+  if (entry.method === STORED) {
+    return data.byteLength === entry.size && crc32(data) === entry.crc ? data : undefined;
+  }
   try {
     const out = await throughStream(data, new DecompressionStream('deflate-raw'), entry.size);
     return out && crc32(out) === entry.crc ? out : undefined;

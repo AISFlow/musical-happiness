@@ -47,6 +47,7 @@ function entriesOf(bytes: Uint8Array, written = true): Entry[] {
       expect(buffer.readUInt16LE(local + 6) & 8, name).toBe(0);
       expect(buffer.readUInt32LE(local + 14), name).toBe(sum);
       expect(buffer.readUInt32LE(local + 18), name).toBe(packed);
+      expect(buffer.readUInt32LE(local + 22), name).toBe(size);
     }
     const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
     const raw = buffer.subarray(start, start + packed);

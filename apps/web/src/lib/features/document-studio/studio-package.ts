@@ -237,7 +237,10 @@ export function editedParts(
     const block = document.blocks[index];
     if (!block) continue;
     const splices = blockSplices(block, text, document.format);
-    if (splices.length > 0) byPart.set(block.part, [...(byPart.get(block.part) ?? []), ...splices]);
+    if (splices.length === 0) continue;
+    const ofPart = byPart.get(block.part);
+    if (ofPart) ofPart.push(...splices);
+    else byPart.set(block.part, splices);
   }
   const changed = new Map<string, string>();
   for (const [name, splices] of byPart) {

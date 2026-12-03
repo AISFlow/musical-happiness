@@ -117,10 +117,12 @@ class Scope {
   }
 }
 
-function attributesOf(source: string): Map<string, string> {
+/** The attributes of a start tag; undefined where one is written twice, which XML does not allow. */
+function attributesOf(source: string): Map<string, string> | undefined {
   const attributes = new Map<string, string>();
   for (const match of source.matchAll(ATTRIBUTE)) {
     const [, name = '', double, single] = match;
+    if (attributes.has(name)) return undefined;
     attributes.set(name, decodeText(double ?? single ?? ''));
   }
   return attributes;
@@ -185,6 +187,7 @@ export function readXml(xml: string): XmlElement | undefined {
     const qname = /^[^\s/>]+/.exec(inner)?.[0] ?? '';
     if (!NAME.test(qname)) return undefined;
     const attributes = attributesOf(inner.slice(qname.length));
+    if (!attributes) return undefined;
     scope.push(attributes);
     const colon = qname.indexOf(':');
     const prefix = colon < 0 ? '' : qname.slice(0, colon);

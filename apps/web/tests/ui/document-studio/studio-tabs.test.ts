@@ -144,6 +144,14 @@ describe('outline, figures and zoom', () => {
     ]);
   });
 
+  it('closes a fence of code only by one of the same character, as long, and bare', () => {
+    expect(markdownHeadings('```\n~~~\n# a\n```\n# One').map((one) => one.text)).toEqual(['One']);
+    expect(markdownHeadings('````\n```\n# b\n````\n# Two').map((one) => one.text)).toEqual(['Two']);
+    expect(
+      markdownHeadings('```js\n# c\n``` not\n# d\n```\n# Three').map((one) => one.text),
+    ).toEqual(['Three']);
+  });
+
   it('counts characters as code points, words, and paragraphs', () => {
     expect(statsOf(true, ['가나 다\n\n😀 x\n'])).toEqual({
       characters: 7,

@@ -310,6 +310,9 @@ export class StudioDocument {
     if (!this.dirty || this.older) return;
     this.saving = { name: 'saving' };
     this.#keeper.flush();
+    // The version saved from, kept: reopened meanwhile (from the stale banner), `base` moves on,
+    // and the server must still refuse a version over one this text was not written from.
+    const base = this.base;
     const text = this.text;
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- the edits saved, to tell those typed since
     const edits = new Map(this.edits);
@@ -327,7 +330,7 @@ export class StudioDocument {
     }
     let version: FileVersion;
     try {
-      version = await source.add(this.base, upload);
+      version = await source.add(base, upload);
     } catch (error) {
       this.saving =
         source.refusalOf(error) === 'stale'
@@ -335,7 +338,7 @@ export class StudioDocument {
           : { name: 'failed', reason: 'refused' };
       return;
     }
-    await this.#saved(version, bytes, text, edits);
+    await this.#saved(version, base, bytes, text, edits);
   }
 
   /**
@@ -345,11 +348,12 @@ export class StudioDocument {
    */
   async #saved(
     version: FileVersion,
+    base: number,
     bytes: Uint8Array,
     text: string,
     edits: ReadonlyMap<number, string>,
   ): Promise<void> {
-    if (this.#place) dropDraft(this.#place, this.base);
+    if (this.#place) dropDraft(this.#place, base);
     const document = this.kind === 'text' ? undefined : await openPackage(bytes);
     if (this.kind !== 'text' && !document) {
       // Saved, but not to be read back here: the newest version is opened from the server.
@@ -364,8 +368,10 @@ export class StudioDocument {
     for (const [index, value] of typed) this.edits.set(index, value);
     this.offer = undefined;
     this.saving = { name: 'saved', version: version.version };
-    // What was typed while it saved is kept as a draft of the version saved.
-    if (this.dirty) this.#keeper.schedule();
+    // What was typed while it saved is kept as a draft of the version saved: at once where the
+    // tab was closed meanwhile (the page lets go of a closed document, unflushed, as it goes).
+    if (this.dirty && this.#closed) this.#keep();
+    else if (this.dirty) this.#keeper.schedule();
     void this.list?.read();
   }
 

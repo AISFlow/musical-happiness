@@ -41,19 +41,21 @@
     $props();
 
   const uid = $props.id();
+  // What is shown: an older version in the edited one's place, to be read, or what is edited.
+  const blocks = $derived((doc.older ? doc.older.document : doc.document)?.blocks ?? []);
   const texts = $derived(
     doc.kind === 'text'
-      ? [doc.text]
-      : (doc.document?.blocks ?? []).map((_, index) => doc.blockText(index)),
+      ? [doc.older?.text ?? doc.text]
+      : blocks.map((block, index) => (doc.older ? block.text : doc.blockText(index))),
   );
-  const headings = $derived(headingsOf(doc.kind === 'text', doc.document?.blocks ?? [], texts));
+  const headings = $derived(headingsOf(doc.kind === 'text', blocks, texts));
   const stats = $derived(statsOf(doc.kind === 'text', texts));
   const extension = $derived(/\.[^./\\]+$/.exec(doc.name)?.[0] ?? '');
   let copied = $state(false);
 
   async function copyText(): Promise<void> {
     try {
-      await navigator.clipboard.writeText(doc.wholeText());
+      await navigator.clipboard.writeText(texts.join('\n'));
       copied = true;
     } catch {
       copied = false;
@@ -64,17 +66,37 @@
     { id: 'outline', label: m.documentStudio_outline },
     { id: 'versions', label: m.documentStudio_versions },
   ];
+
+  /** The tabs' keys: the arrows go to the tab beside (round), Home and End to the first and last. */
+  function onTabKey(event: KeyboardEvent): void {
+    const at = TABS.findIndex((each) => each.id === tab);
+    const step = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 }[
+      event.key
+    ];
+    const next = step === undefined ? undefined : TABS[(step + TABS.length) % TABS.length];
+    if (!next) return;
+    event.preventDefault();
+    onTab(next.id);
+    document.getElementById(`${uid}-${next.id}`)?.focus();
+  }
 </script>
 
 <div class="flex h-full min-h-0 w-full flex-col bg-background" data-testid="studio-inspector">
   <div class="flex min-h-12 items-center gap-1 border-b px-2">
-    <div role="tablist" aria-label={m.documentStudio_inspector()} class="flex flex-1 gap-1">
+    <div
+      role="tablist"
+      aria-label={m.documentStudio_inspector()}
+      class="flex flex-1 gap-1"
+      tabindex="-1"
+      onkeydown={onTabKey}
+    >
       {#each TABS as each (each.id)}
         <button
           type="button"
           role="tab"
           id="{uid}-{each.id}"
           aria-selected={tab === each.id}
+          tabindex={tab === each.id ? 0 : -1}
           aria-controls="{uid}-panel"
           class={[
             'min-h-8 rounded-md px-2.5 text-sm roomy:min-h-touch',
@@ -112,8 +134,10 @@
         {regional}
         onView={(version: FileVersion) => void doc.showVersion(version)}
         onDownload={(version: FileVersion) => {
+          // Under the name of the document it was asked of, though another be shown by the time.
+          const name = doc.name;
           void doc.source?.bytes(version.version).then((blob) => {
-            if (blob) saveBlob(blob, doc.name);
+            if (blob) saveBlob(blob, name);
           });
         }}
         onWritten={() => void doc.written()}

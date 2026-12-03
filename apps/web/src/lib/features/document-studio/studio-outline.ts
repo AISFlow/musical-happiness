@@ -24,16 +24,27 @@ export interface Stats {
 }
 
 const HEADING = /^(#{1,6})[ \t]+(.+?)[ \t#]*$/;
-const FENCE = /^(?:```|~~~)/;
+/** A fence of code: three or more backticks or tildes, indented three spaces at most. */
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
-/** The headings of a Markdown text, by the offset of their lines. */
+/**
+ * The headings of a Markdown text, by the offset of their lines. A fence of
+ * code is closed as CommonMark closes it: by one of the same character, at
+ * least as long, with nothing after it but spaces.
+ */
 export function markdownHeadings(text: string): Heading[] {
   const headings: Heading[] = [];
   let at = 0;
-  let fenced = false;
+  let open = '';
   for (const line of text.split('\n')) {
-    if (FENCE.test(line.trimStart())) fenced = !fenced;
-    const match = fenced ? null : HEADING.exec(line);
+    const fence = FENCE.exec(line);
+    const run = fence?.[1] ?? '';
+    const rest = fence?.[2] ?? '';
+    const wasOpen = open !== '';
+    if (!open && fence && !(run.startsWith('`') && rest.includes('`'))) open = run;
+    else if (open && run.startsWith(open[0] ?? '') && run.length >= open.length && !rest.trim())
+      open = '';
+    const match = wasOpen || open ? null : HEADING.exec(line);
     if (match) headings.push({ level: match[1]?.length ?? 1, text: match[2] ?? '', at });
     at += line.length + 1;
   }

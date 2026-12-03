@@ -132,7 +132,13 @@ test.describe('document studio', () => {
     await expect(page.getByTestId('studio-stats-paragraphs')).not.toHaveText('0');
     await items.last().click();
     await expect(await fieldOf(page, 'Second part')).toBeFocused();
-    await panel(page, 'versions');
+    // The panel's tabs go by the arrow keys, as tabs do.
+    await panel(page, 'outline');
+    await page.getByTestId('studio-inspector-outline').focus();
+    await page.keyboard.press('ArrowRight');
+    const versions = page.getByTestId('studio-inspector-versions');
+    await expect(versions).toBeFocused();
+    await expect(versions).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('file-versions-list').locator('li[data-version]')).toHaveCount(2);
   });
 

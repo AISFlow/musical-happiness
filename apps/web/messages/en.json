@@ -2921,5 +2921,6 @@
   "documentStudio_older_back": "Back to the version edited",
   "documentStudio_leave_title": "Leave without saving?",
   "documentStudio_leave_confirm": "Leave",
-  "documentStudio_edit_attachment": "Edit {name} in the editing page"
+  "documentStudio_edit_attachment": "Edit {name} in the editing page",
+  "documentStudio_stale_here_only": "Someone saved a newer version meanwhile. Your changes were not saved over it; they stay only here, with no draft: copy them before leaving."
 }

@@ -161,7 +161,12 @@
     )}
   {/if}
   {#if doc.saving.name === 'stale'}
-    {@render line('warn', 'studio-stale', m.documentStudio_stale(), staleActions)}
+    {@render line(
+      'warn',
+      'studio-stale',
+      keepsDrafts && !doc.unkept ? m.documentStudio_stale() : m.documentStudio_stale_here_only(),
+      staleActions,
+    )}
   {:else if doc.saving.name === 'failed'}
     {@render line('warn', 'studio-save-failed', FAILED[doc.saving.reason]())}
   {/if}

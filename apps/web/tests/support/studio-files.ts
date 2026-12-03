@@ -61,13 +61,21 @@ const LAYOUT = '<hp:linesegarray><hp:lineseg textpos="0" vertpos="0"/></hp:lines
 
 /** A Hangul document; `title` is its heading ("개요 1"). */
 export function hangulDocument(title = '보고서 제목'): Uint8Array<ArrayBuffer> {
-  const section = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<hs:sec xmlns:hs="${HS}" xmlns:hp="${HP}">
-<hp:p id="1" paraPrIDRef="0" styleIDRef="2"><hp:run charPrIDRef="0"><hp:secPr/><hp:t>${title}</hp:t></hp:run>${LAYOUT}</hp:p>
+  return hangulDocumentOf(`<hp:p id="1" paraPrIDRef="0" styleIDRef="2"><hp:run charPrIDRef="0"><hp:secPr/><hp:t>${title}</hp:t></hp:run>${LAYOUT}</hp:p>
 <hp:p id="2" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="1"><hp:t>굵은 </hp:t></hp:run><hp:run charPrIDRef="0"><hp:t>본문</hp:t></hp:run>${LAYOUT}</hp:p>
 <hp:p id="3" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:tbl><hp:tr><hp:tc><hp:subList><hp:p id="4" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>칸 하나</hp:t></hp:run></hp:p></hp:subList></hp:tc><hp:tc><hp:subList><hp:p id="5" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>칸 둘</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl></hp:run>${LAYOUT}</hp:p>
 <hp:p id="6" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>탭<hp:tab/>뒤</hp:t></hp:run></hp:p>
-<hp:p id="7" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"/>${LAYOUT}</hp:p>
+<hp:p id="7" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"/>${LAYOUT}</hp:p>`);
+}
+
+/**
+ * A Hangul document whose section holds `paragraphs`; `hp:` is the
+ * paragraph's namespace, and `namespaces` may name it under another prefix too.
+ */
+export function hangulDocumentOf(paragraphs: string, namespaces = ''): Uint8Array<ArrayBuffer> {
+  const section = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<hs:sec xmlns:hs="${HS}" xmlns:hp="${HP}"${namespaces}>
+${paragraphs}
 </hs:sec>`;
   const header = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <hh:head xmlns:hh="${HH}"><hh:refList><hh:styles itemCnt="2"><hh:style id="0" type="PARA" name="바탕글" engName="Normal"/><hh:style id="2" type="PARA" name="개요 1" engName="Outline 1"/></hh:styles></hh:refList></hh:head>`;

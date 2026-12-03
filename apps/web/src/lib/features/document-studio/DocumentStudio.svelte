@@ -98,10 +98,13 @@
   );
   let tabs = $state<StudioTab[]>(untrack(() => (place ? readTabs(place) : [])));
   const docs = new SvelteMap<string, StudioDocument>();
-  /** A tab whose changes would be lost if it went past the limit: none is kept as a draft. */
+  /** Whether a document's changes have no draft kept: none is (a diary), or writing one failed. */
+  const draftless = (each: StudioDocument): boolean =>
+    !keepsOf(each.file.containerId) || each.unkept;
+  /** A tab whose changes would be lost if it went past the limit. */
   const pinned = (tab: StudioTab): boolean => {
     const each = docs.get(keyOf(tab));
-    return !!each && (each.dirty || each.saving.name === 'saving') && !keepsOf(tab.containerId);
+    return !!each && (each.dirty || each.saving.name === 'saving') && draftless(each);
   };
   const shown = $derived(withTab(tabs, active, pinned));
   /** The names of tabs not opened yet, read from the server. */
@@ -110,6 +113,8 @@
 
   const compact = $derived(page.stage === 'compact');
   let inspectorOpen = $state(untrack(() => page.stage === 'expanded'));
+  /** The panel is there only over a document read: one that failed shows its "Try again" instead. */
+  const panelShown = $derived(inspectorOpen && doc?.status.name === 'ready');
   let inspectorTab = $state<InspectorTab>('outline');
   let width = $state<PageWidth>('a4');
   let zoom = $state(100);
@@ -124,9 +129,7 @@
   /** Leaving was confirmed: Back asks no more. */
   let departing = $state(false);
   /** Changes not saved that are lost if the studio goes: no draft is kept of them. */
-  const unkept = $derived(
-    [...docs.values()].some((each) => each.dirty && !keepsOf(each.file.containerId)),
-  );
+  const unkept = $derived([...docs.values()].some((each) => each.dirty && draftless(each)));
 
   // The studio is over the whole window: the shell round the pane takes no focus meanwhile.
   coverPane(() => true);
@@ -141,7 +144,7 @@
   );
   // Narrow, the panel is over the document: Back takes it away.
   closeOnBack(
-    () => compact && inspectorOpen,
+    () => compact && panelShown,
     () => {
       inspectorOpen = false;
     },
@@ -340,7 +343,7 @@
   <div class="relative flex min-h-0 flex-1">
     <main
       class="studio-scroll min-w-0 flex-1 overflow-auto overscroll-contain bg-muted p-3 sm:p-4"
-      inert={compact && inspectorOpen}
+      inert={compact && panelShown}
       aria-label={doc?.name}
     >
       {#if !doc || doc.status.name === 'loading'}
@@ -392,7 +395,7 @@
         />
       {/if}
     </main>
-    {#if inspectorOpen && doc?.status.name === 'ready'}
+    {#if panelShown && doc}
       <aside
         class={[
           'studio-chrome',

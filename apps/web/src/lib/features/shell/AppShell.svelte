@@ -388,7 +388,8 @@
     />
   </div>
 
-  {#if layout.list === 'beside'}
+  <!-- Not while something covers the shell (the document studio): it would take the focus. -->
+  {#if layout.list === 'beside' && !shellCovered()}
     <PaneResizer
       testId="sidebar-resizer"
       label={m.shell_resize_sidebar()}

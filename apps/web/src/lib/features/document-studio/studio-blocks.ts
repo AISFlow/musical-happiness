@@ -111,6 +111,31 @@ const HANGUL_CTRL_PLAIN = new Set([
 
 const isWord = (element: XmlElement, local: string): boolean =>
   element.local === local && W.test(element.ns);
+/** What a tracked change of a paragraph's mark is written as, in its properties' run properties. */
+const WORD_TRACKED = new Set(['ins', 'del', 'moveFrom', 'moveTo']);
+/** How a Word content control says its content is not to be edited. */
+const CONTENT_LOCKS = new Set(['contentLocked', 'sdtContentLocked']);
+
+/** Whether a Word content control (`w:sdt`) is locked against edits of its content. */
+function contentLocked(control: XmlElement): boolean {
+  const properties = elementsOf(control).find((each) => isWord(each, 'sdtPr'));
+  const lock = properties && elementsOf(properties).find((each) => isWord(each, 'lock'));
+  return CONTENT_LOCKS.has((lock && attributeOf(lock, 'val')) ?? '');
+}
+
+/**
+ * Whether a Word paragraph is not to be edited for what is round it or on its
+ * mark: inside a content control locked against edits, or its mark inserted
+ * or deleted with changes tracked (`w:pPr/w:rPr/w:del`).
+ */
+function wordParagraphLocked(paragraph: XmlElement): boolean {
+  for (let above = paragraph.parent; above; above = above.parent) {
+    if (isWord(above, 'sdt') && contentLocked(above)) return true;
+  }
+  const properties = elementsOf(paragraph).find((each) => isWord(each, 'pPr'));
+  const mark = properties && elementsOf(properties).find((each) => isWord(each, 'rPr'));
+  return !!mark && elementsOf(mark).some((each) => WORD_TRACKED.has(each.local));
+}
 const isHangul = (element: XmlElement, local: string): boolean =>
   element.local === local && HP.test(element.ns);
 
@@ -157,7 +182,12 @@ function cellOf(paragraph: XmlElement): Block['cell'] {
 function shownText(xml: string, element: XmlElement): string {
   return element.children
     .map((child) =>
-      child.type === 'text' && !child.cdata ? decodeText(xml.slice(child.start, child.end)) : '',
+      child.type !== 'text'
+        ? ''
+        : child.cdata
+          ? // `<![CDATA[` … `]]>`: the text between, as it is (no entity in it is one).
+            xml.slice(child.start + 9, child.end - 3)
+          : decodeText(xml.slice(child.start, child.end)),
     )
     .join('');
 }
@@ -165,10 +195,15 @@ function shownText(xml: string, element: XmlElement): string {
 /** A run of text as a segment; undefined for one that holds anything but text. */
 function segmentOf(xml: string, element: XmlElement): Segment | undefined | 'empty' {
   if (element.selfClosing) return 'empty';
-  if (element.children.some((child) => child.type === 'element' || child.cdata)) {
+  const raw = xml.slice(element.openEnd, element.closeStart);
+  // Markup that is not text (an element, CDATA, a comment or processing instruction, which the
+  // reader skips) would be written over with the text: such a run is not edited.
+  if (
+    element.children.some((child) => child.type === 'element' || child.cdata) ||
+    /<!--|<\?/.test(raw)
+  ) {
     return undefined;
   }
-  const raw = xml.slice(element.openEnd, element.closeStart);
   const preserved = element.attributes.get('xml:space') === 'preserve';
   const space = preserved
     ? undefined
@@ -194,12 +229,13 @@ interface Found {
 
 function wordRuns(xml: string, paragraph: XmlElement): Found {
   const segments: Segment[] = [];
-  let locked = false;
+  let locked = wordParagraphLocked(paragraph);
   let shown = '';
   for (const element of own(paragraph)) {
     if (
       element.local === 'AlternateContent' ||
-      (W.test(element.ns) && WORD_LOCKS.has(element.local))
+      (W.test(element.ns) && WORD_LOCKS.has(element.local)) ||
+      (isWord(element, 'sdt') && contentLocked(element))
     ) {
       locked = true;
     } else if (isWord(element, 't')) {
@@ -302,11 +338,14 @@ function hangulInsertion(paragraph: XmlElement, runs: readonly XmlElement[]): In
     };
   }
   const run = runs.at(-1);
+  // Into a run that is there, its text goes under the run's own prefix (`h:` may stand for the
+  // paragraph's namespace as well as `hp:`): its end tag has to match its start tag.
+  const r = run?.prefix ? `${run.prefix}:` : '';
   if (run?.selfClosing) {
     // `<hp:run charPrIDRef="0"/>` becomes `<hp:run charPrIDRef="0"><hp:t>…</hp:t></hp:run>`.
-    return { at: run.openEnd - 2, before: `><${hp}t>`, after: `</${hp}t></${hp}run>`, replaces: 2 };
+    return { at: run.openEnd - 2, before: `><${r}t>`, after: `</${r}t></${r}run>`, replaces: 2 };
   }
-  if (run) return { at: run.closeStart, before: `<${hp}t>`, after: `</${hp}t>`, replaces: 0 };
+  if (run) return { at: run.closeStart, before: `<${r}t>`, after: `</${r}t>`, replaces: 0 };
   const layout = elementsOf(paragraph).find((each) => each.local === 'linesegarray');
   return {
     at: layout?.start ?? paragraph.closeStart,
