@@ -211,7 +211,7 @@ fn a_centered_graph_takes_in_a_container_a_chosen_node_links_to_while_it_fits() 
     assert!(cut.truncated, "the board did not fit");
     let graph = cut.into_graph(&read, &links, &[]);
     assert_eq!(ids(&graph.nodes), ["w", "p1"]);
-    assert!(graph.edges.is_empty());
+    assert_eq!(graph.edges, Vec::<fvoci_model::GraphEdge>::new());
 }
 
 #[test]

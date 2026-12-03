@@ -285,7 +285,7 @@ async fn a_board_a_page_shows_is_in_the_graph_centred_on_the_wiki() {
     let mut wanted = [open.wiki.as_str(), &open.page];
     wanted.sort_unstable();
     assert_eq!(shown, wanted, "{cut}");
-    assert!(edges(&cut).is_empty(), "{cut}");
+    assert_eq!(edges(&cut), Vec::<(&str, &str, &str)>::new(), "{cut}");
     assert_eq!(cut["truncated"], true);
     th.teardown().await;
 }
