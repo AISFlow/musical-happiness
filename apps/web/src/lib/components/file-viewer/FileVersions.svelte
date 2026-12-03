@@ -50,9 +50,14 @@
     /** Shows a version in the viewer. */
     onView: (version: FileVersion) => void;
     onDownload: (version: FileVersion) => void;
-    /** The file has a new newest version, written here. */
+    /**
+     * The file has a new newest version, written here: said to the callback given when the
+     * writing began, though another file be shown by the time it is done.
+     */
     onWritten: (version: FileVersion) => void;
     onClose: () => void;
+    /** Whether the reader is asked about going back to a version: bound, a page's Back closes the question. */
+    asking?: boolean;
   }
 
   let {
@@ -66,6 +71,7 @@
     onDownload,
     onWritten,
     onClose,
+    asking = $bindable(false),
   }: Props = $props();
 
   const uid = $props.id();
@@ -73,7 +79,6 @@
   let input = $state<HTMLInputElement>();
   /** The version the reader is asked about going back to. */
   let asked = $state.raw<FileVersion>();
-  let asking = $state(false);
   /** Lazy-loaded version diff dialog state. */
   let diffOpen = $state(false);
   let diffFrom = $state(1);
@@ -132,15 +137,17 @@
 
   async function add(file: File | undefined): Promise<void> {
     if (!file) return;
+    const told = onWritten;
     const written = await list.add(file);
-    if (written) onWritten(written);
+    if (written) told(written);
   }
 
   async function restore(): Promise<void> {
     const version = asked;
     if (!version) return;
+    const told = onWritten;
     const written = await list.restore(version);
-    if (written) onWritten(written);
+    if (written) told(written);
   }
 </script>
 

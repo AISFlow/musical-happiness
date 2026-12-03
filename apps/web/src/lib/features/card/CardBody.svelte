@@ -101,6 +101,8 @@
     boardViews?: BoardViewHost | undefined;
     /** Keeps a version of the body now (`keepVersion`); without it, the keys keep none. */
     keep?: (() => Promise<KeepOutcome>) | undefined;
+    /** Opens the academic studio for the body's editor; without it, `/` does not offer it. */
+    academic?: ((editor: TiptapEditor) => void) | undefined;
     testId?: string;
   }
 
@@ -112,6 +114,7 @@
     references,
     boardViews,
     keep,
+    academic,
     waiting,
     holding = false,
     onEditor,
@@ -368,6 +371,7 @@
           {resolveUser}
           {references}
           boardViews={of === 'entry' ? undefined : boardViews}
+          {academic}
           label={words.label()}
           placeholder={words.placeholder()}
           readPlaceholder={words.readEmpty?.() ?? ''}

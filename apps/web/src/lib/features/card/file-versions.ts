@@ -10,12 +10,9 @@
  * writes it on the attachment, and a version written here is shown at once.
  * Who edits the file holds its lease, through the same versions.
  */
-import type {
-  FileVersion,
-  VersionsSource,
-  WriteRefusal,
-} from '$lib/file-viewer/versions.svelte.ts';
-import { FILE_BEING_EDITED, FILE_VERSION_STALE } from '$lib/state/file-versions.ts';
+import type { FileVersion, VersionsSource } from '$lib/file-viewer/versions.svelte.ts';
+import { versionRefusal } from '$lib/state/file-refusal.ts';
+import { FILE_BEING_EDITED } from '$lib/state/file-versions.ts';
 import {
   isBackendError,
   type Attachment,
@@ -23,16 +20,7 @@ import {
   type CardStore,
 } from '$lib/state/index.ts';
 
-/**
- * Why the server refused a version: the file got a newer one meanwhile, the
- * version to go back to is kept no more, or the file picked cannot be one.
- */
-export function versionRefusal(error: unknown): WriteRefusal {
-  if (!isBackendError(error)) return 'failed';
-  if (error.reason === FILE_VERSION_STALE) return 'stale';
-  if (error.status === 404) return 'gone';
-  return error.status === 400 ? 'unusable' : 'failed';
-}
+export { versionRefusal };
 
 export function attachmentVersions(
   board: BoardStore,

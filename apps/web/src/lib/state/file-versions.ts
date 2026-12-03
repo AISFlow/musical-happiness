@@ -39,7 +39,22 @@ export const FILE_VERSION_STALE = 'file_version_stale';
 /** The reason of a 409 for a lease asked of a file somebody else edits. */
 export const FILE_BEING_EDITED = 'file_being_edited';
 
+/** A file uploaded to a board or wiki, as its list of files names it (`listContainerFiles`). */
+export interface ListedFile {
+  fileId: string;
+  /** The name it was uploaded under. */
+  name: string;
+  /** Its lower-cased extension, with the leading dot. */
+  extension: string;
+  /** Its size in bytes. */
+  size: number;
+  /** When it was uploaded, in milliseconds since 1970. */
+  createdAt: number;
+}
+
 export interface FileVersions {
+  /** The files uploaded to the board or wiki, oldest first, for its readers. */
+  listFiles(containerId: string): Promise<ListedFile[]>;
   /** The versions of a file of the board or wiki, the newest first, for its readers. */
   list(containerId: string, fileId: string): Promise<FileVersion[]>;
   /** The bytes of one version; 404 for one the file has no more. */

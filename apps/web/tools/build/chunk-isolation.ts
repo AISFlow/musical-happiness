@@ -7,7 +7,7 @@
  *   (c) pre-authentication entries (`App`, `SignInPage`, `InvitePage`, `AccountLeaving`, and
  *       the pages a mailed link or the sign-in form opens: `ResetPasswordApp`,
  *       `VerifyEmailApp`, `RevertEmailApp`, `ConfirmEmailApp`) statically reach
- *       `WorkspaceShellHost`, `BoardPage`, or `i18n-{shell,board,org,docs}`, or
+ *       `WorkspaceShellHost`, `BoardPage`, or `i18n-{shell,board,org,docs,file-versions}`, or
  *   (d) lazy-split UI modules leak back into `WorkspaceShellHost` or `BoardPage`'s
  *       static import closures.
  */
@@ -64,6 +64,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-board',
   'i18n-org',
   'i18n-docs',
+  'i18n-file-versions',
 ]);
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
@@ -107,6 +108,11 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/operator.ts',
   'src/lib/state/memory/organizations.ts',
   'src/lib/state/memory/operator.ts',
+  'src/lib/features/academic/AcademicStudio.svelte',
+  'src/lib/features/academic/stats/ols.ts',
+  'src/lib/features/academic/export/docx.ts',
+  'src/lib/features/academic/export/hwpx.ts',
+  'src/lib/features/academic/cite/format.ts',
   'src/app/TripPage.svelte',
   'src/app/SharedTripPage.svelte',
   'src/lib/features/trip/TripScreen.svelte',
@@ -116,6 +122,9 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/trips.ts',
   'src/lib/api/shared-trip.ts',
   'src/lib/state/memory/trips.ts',
+  'src/app/DocumentStudioPage.svelte',
+  'src/lib/features/document-studio/DocumentStudio.svelte',
+  'src/lib/features/document-studio/studio-package.ts',
 ] as const;
 
 /** Strips `static/` and `-[hash].js` from an emitted chunk path (`static/App-0123456789abcdef.js` -> `App`). */

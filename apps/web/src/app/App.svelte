@@ -45,7 +45,7 @@
   import { Administered } from './administered.svelte.ts';
   import { resendLink, startBackend } from './backend.ts';
   import { earlyChunksForRoute } from './early-chunks.ts';
-  import { forgetUnscoped, lastWorkspace } from './last-workspace.ts';
+  import { forgetStudioDrafts, forgetUnscoped, lastWorkspace } from './last-workspace.ts';
   import LazyView from './LazyView.svelte';
   import { currentLocale, followAccountLanguage } from './locale.ts';
   import { boardPageChunk } from './page-chunks.ts';
@@ -153,11 +153,18 @@
   });
 
   // A session that is over (401) forgets unscoped state and open files, as signing out does.
+  // The studio's drafts stay: they name their reader, and are offered back once they sign in.
   $effect(() => {
     if (workspace?.status === 'signedOut') {
       forgetUnscoped();
       viewing.forget();
     }
+  });
+
+  // Signed in, the studio's drafts of anyone else (left by a session that ended here) go.
+  $effect(() => {
+    const me = workspace?.me?.id;
+    if (me) forgetStudioDrafts(me);
   });
 
   // Leaving a board screen for any non-board route parks the open board immediately (§1.4.1).
@@ -192,6 +199,7 @@
    */
   function leaveAccount(): void {
     forgetUnscoped();
+    forgetStudioDrafts();
     viewing.forget();
     workspace?.close();
     takeReturn();

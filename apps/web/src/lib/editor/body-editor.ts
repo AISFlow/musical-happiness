@@ -152,4 +152,10 @@ export interface BodyEditorProps {
    * opens, also without this.
    */
   onSave?: (() => void) | undefined;
+  /**
+   * Opens the academic table and citation studio for this editor, which
+   * puts what it builds at the caret. With it, `/` offers the studio
+   * outside a table. Read when the editor is made.
+   */
+  academic?: ((editor: Editor) => void) | undefined;
 }

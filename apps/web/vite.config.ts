@@ -164,7 +164,7 @@ export default defineConfig(({ command }) => ({
               // Merge tiny zero-import leaf modules (<150 B minified) so their combined chunk
               // shrinks under gzip as well as brotli/zstd (`fvoci:precompress` checks all three).
               name: 'leaf-constants',
-              test: /src[\\/](?:lib[\\/]state[\\/](?:file-versions|diary-types|course-types)|viewer-frame[\\/]yield-thread)\.ts$/,
+              test: /src[\\/](?:lib[\\/](?:state[\\/](?:file-versions|diary-types|course-types)|editor[\\/]body-editor)|viewer-frame[\\/]yield-thread)\.ts$/,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },
@@ -193,6 +193,15 @@ export default defineConfig(({ command }) => ({
               // Organization administration, team, guest, and audit strings.
               name: 'i18n-org',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:org|audit|team|guest)_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
+              // A file's versions (list, upload, compare, go back): shared by the viewer, the
+              // editor and the document studio, all fetched when first opened, so kept out of
+              // `i18n-docs`, which the board's own chunks import.
+              name: 'i18n-file-versions',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]file_versions?_/i,
               minShareCount: 2,
               includeDependenciesRecursively: false,
             },

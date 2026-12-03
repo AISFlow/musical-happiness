@@ -6,7 +6,8 @@ import { readBasePath } from '$lib/chunk-reload.svelte.ts';
 import { buildUrl, type ContainerPlace } from '$lib/logic/urls.ts';
 import { assertNeverContainerKind } from '$lib/logic/wire.ts';
 
-import { tripAddress, tripPath, tripRoute, type TripRoute, type TripTab } from './trip-route.ts';
+import { tripPath, tripRoute, type TripRoute, type TripTab } from './trip-route.ts';
+import { diaryYear, workspaceRoute } from './workspace-route.ts';
 
 export { readBasePath };
 export type { TripTab };
@@ -65,6 +66,13 @@ export type Route =
   | TripRoute
   | { readonly kind: 'learningToday'; readonly workspaceId: string }
   | { readonly kind: 'reviewsToday'; readonly workspaceId: string }
+  /** A file of a board, wiki, course or diary open in the document studio, over the whole window. */
+  | {
+      readonly kind: 'studio';
+      readonly workspaceId: string;
+      readonly containerId: string;
+      readonly fileId: string;
+    }
   | { readonly kind: 'graph'; readonly workspaceId: string };
 
 /**
@@ -102,6 +110,9 @@ export interface RouteFields {
   readonly invitation?: string | undefined;
   readonly readToken?: string | undefined;
   readonly shared?: boolean | undefined;
+  /** With `fileId`, the container of a file open in the document studio. */
+  readonly containerId?: string | undefined;
+  readonly fileId?: string | undefined;
 }
 
 export type RouteTarget = Route | RouteFields;
@@ -131,6 +142,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'trip':
     case 'learningToday':
     case 'reviewsToday':
+    case 'studio':
     case 'graph':
       return route.workspaceId;
     default:
@@ -160,11 +172,6 @@ export function shownContainerId(route: Route): string | undefined {
 /** The card `route` opens over a board, if any. */
 export function cardIdOf(route: Route): string | undefined {
   return route.kind === 'board' || route.kind === 'shared' ? route.cardId : undefined;
-}
-
-/** A four-digit year (`0001`–`9999`) for a diary page's `?year=YYYY` query; undefined for anything else. */
-function diaryYear(raw: string | null | undefined): string | undefined {
-  return raw && /^\d{4}$/.test(raw) && raw !== '0000' ? raw : undefined;
 }
 
 /** The route of a public link: a board, then a view and a card, and the read token. */
@@ -225,66 +232,7 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
     return { kind: 'meTime' };
   }
   if (segments[0] === 'today' && segments.length === 1) return { kind: 'todayHub' };
-  const [w, workspaceId, section, boardId, viewId, cardId, ...rest] = segments;
-  if (w !== 'w' || workspaceId === undefined) return { kind: 'unknown' };
-  if (section === 'wikis' && boardId !== undefined && cardId === undefined) {
-    return {
-      kind: 'wiki',
-      workspaceId,
-      wikiId: boardId,
-      ...(viewId !== undefined ? { pageId: viewId } : {}),
-    };
-  }
-  if (section === 'diaries' && boardId !== undefined && cardId === undefined) {
-    const rawYear = viewId !== undefined ? new URLSearchParams(search).get('year') : null;
-    const year = diaryYear(rawYear);
-    return {
-      kind: 'diary',
-      workspaceId,
-      diaryId: boardId,
-      ...(viewId !== undefined ? { monthDay: viewId } : {}),
-      ...(year ? { year } : {}),
-    };
-  }
-  if (section === 'courses' && boardId !== undefined && cardId === undefined) {
-    const params = new URLSearchParams(search);
-    const rawTab = params.get('tab');
-    const courseTab = rawTab === 'meetings' || rawTab === 'exams' ? rawTab : undefined;
-    const rawMeeting = courseTab === 'meetings' ? params.get('meeting') : null;
-    const meetingId = rawMeeting ? rawMeeting : undefined;
-    return {
-      kind: 'course',
-      workspaceId,
-      courseId: boardId,
-      ...(viewId !== undefined ? { unitId: viewId } : {}),
-      ...(courseTab ? { courseTab } : {}),
-      ...(meetingId ? { meetingId } : {}),
-    };
-  }
-  if (section === 'trips') return tripAddress(workspaceId, boardId, viewId, search);
-  if (section === 'learning' && boardId === 'today' && viewId === undefined) {
-    return { kind: 'learningToday', workspaceId };
-  }
-  if (section === 'graph' && boardId === undefined) return { kind: 'graph', workspaceId };
-  if (
-    section === 'learning' &&
-    boardId === 'reviews' &&
-    viewId === 'today' &&
-    cardId === undefined
-  ) {
-    return { kind: 'reviewsToday', workspaceId };
-  }
-  if ((section !== undefined && section !== 'boards') || rest.length > 0) {
-    return { kind: 'unknown' };
-  }
-  if (boardId === undefined) return { kind: 'workspace', workspaceId };
-  return {
-    kind: 'board',
-    workspaceId,
-    boardId,
-    ...(viewId !== undefined ? { viewId } : {}),
-    ...(cardId !== undefined ? { cardId } : {}),
-  };
+  return workspaceRoute(segments, search);
 }
 
 /**
@@ -321,6 +269,9 @@ export function settled(target: RouteTarget): Route {
   }
   const workspaceId = route.workspaceId || undefined;
   if (!workspaceId) return NOWHERE;
+  if (route.containerId && route.fileId) {
+    return { kind: 'studio', workspaceId, containerId: route.containerId, fileId: route.fileId };
+  }
   if (route.wikiId) {
     const pageId = route.pageId || undefined;
     return { kind: 'wiki', workspaceId, wikiId: route.wikiId, ...(pageId ? { pageId } : {}) };
@@ -440,6 +391,11 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/learning/today`, basePath);
     case 'trip':
       return tripPath(next, basePath);
+    case 'studio': {
+      const [containerId, fileId] = encodeParts([next.containerId, next.fileId]);
+      const container = `/w/${encodeURIComponent(next.workspaceId)}/containers/${containerId}`;
+      return buildUrl(`${container}/files/${fileId}/studio`, basePath);
+    }
     case 'graph':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/graph`, basePath);
     case 'board': {
