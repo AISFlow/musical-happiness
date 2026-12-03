@@ -1,7 +1,9 @@
 <!--
-  The fields of a new account: the name to sign in with, the name to be shown
-  by, the email address and the password. The page that starts an organization and the
-  page of an invitation both make an account with them.
+  The fields of a new account: the name to sign in with (its rule said under
+  it the whole time), the name to be shown by, the email address and the
+  password. The page that starts an organization and the page of an invitation
+  both make an account with them. What is typed as a name or an address is
+  left as typed: no capital first letter, no correction, no spelling marks.
 
   The length of a password is the server's to check (it counts characters, a
   browser's `minlength` counts UTF-16 units).
@@ -63,12 +65,20 @@
     name="username"
     bind:value={username}
     autocomplete="username"
+    autocapitalize="none"
+    autocorrect="off"
+    spellcheck={false}
     required
     aria-invalid={problems.username ? 'true' : undefined}
-    aria-describedby={problems.username ? 'account-username-problem' : undefined}
+    aria-describedby={problems.username
+      ? 'account-username-problem account-username-hint'
+      : 'account-username-hint'}
     class="roomy:h-touch roomy:text-base"
   />
   {@render problemOf('username')}
+  <p id="account-username-hint" class="text-xs text-muted-foreground">
+    {m.account_username_hint()}
+  </p>
 </div>
 <div class="grid gap-1.5">
   <Label for="account-displayName">{m.account_display_name()}</Label>
@@ -96,6 +106,9 @@
     type="email"
     bind:value={email}
     autocomplete="email"
+    autocapitalize="none"
+    autocorrect="off"
+    spellcheck={false}
     required
     aria-invalid={problems.email ? 'true' : undefined}
     aria-describedby={problems.email ? 'account-email-problem' : undefined}

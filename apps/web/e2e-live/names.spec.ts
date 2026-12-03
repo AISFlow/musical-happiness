@@ -36,9 +36,9 @@ test('a display name is given where the account is made, changed in the settings
 
   await page.goto(`/invite/${token}`);
   const form = page.getByTestId('invite-register-form');
-  await form.getByLabel(/^user name$/i).fill(who.username);
+  await form.getByLabel(/^username \(for sign-in\)$/i).fill(who.username);
   // A name that turns the text around: the server's refusal is said beside the field.
-  const displayName = form.getByLabel(/^display name$/i);
+  const displayName = form.getByLabel(/^display name \(optional\)$/i);
   await displayName.fill(`Ada${String.fromCharCode(0x202e)}`);
   await form.getByLabel(/email/i).fill(who.email);
   await form.getByLabel(/^password$/i).fill(who.password);

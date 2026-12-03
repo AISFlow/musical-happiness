@@ -127,6 +127,7 @@ export interface LeavingOrganization {
    */
   boards?: number;
   wikis?: number;
+  courses?: number;
   /** Only the own space has any. */
   diaries?: number;
   files?: number;

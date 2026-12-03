@@ -6,7 +6,7 @@
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { isBackendError } from '$lib/state/index.ts';
-  import { Button } from '$lib/ui/button/index.js';
+  import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { formProblemsOf } from './problems.ts';
 
   let {
@@ -91,9 +91,7 @@
             {problem}
           </p>
         {/if}
-        <Button type="submit" disabled={working} class="roomy:min-h-touch">
-          {m.reset_submit()}
-        </Button>
+        <SubmitButton {working}>{m.reset_submit()}</SubmitButton>
       </form>
     {/if}
     <a href={homeHref} class="text-center text-sm underline underline-offset-4">

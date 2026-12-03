@@ -21,6 +21,11 @@
   alone (`linkOnly`). Opened at the members (`at`, from the number
   of members at the head of the board), the dialog begins at that section.
   Guests and groups are folded while the board or the wiki has none.
+
+  Taking a member off is asked first; "back" answers the question as "Cancel"
+  does, and the dialog takes it away as it closes. A search that finds nobody
+  of the workspace offers its administrator to invite somebody new to it: this
+  dialog closes and the people's opens (`people-opener.svelte.ts`).
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -29,6 +34,7 @@
   import XIcon from '@lucide/svelte/icons/x';
 
   import Avatar from '$lib/components/avatar/Avatar.svelte';
+  import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import PersonProfile from '$lib/components/person/PersonProfile.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -52,6 +58,7 @@
 
   import ContainerTeams from './ContainerTeams.svelte';
   import GuestInvite from './GuestInvite.svelte';
+  import { invitesPeople, peopleOpener } from './people-opener.svelte.ts';
   import { ROLE_ORDER, roleOfMember } from './share-logic.ts';
   import { shareWords } from './share-words.ts';
   import SharePublicLink from './SharePublicLink.svelte';
@@ -197,6 +204,32 @@
   async function removeMember(userId: string): Promise<void> {
     searchField?.focus();
     await shareable.removeMember(userId);
+  }
+
+  /** The member whose taking off is asked about. */
+  let removing = $state.raw<{ userId: string; name: string } | undefined>(undefined);
+  let removeAsked = $state(false);
+  // Outside the dialog's root, the question has an entry of its own over the dialog's.
+  closeOnBack(
+    () => removeAsked,
+    () => {
+      removeAsked = false;
+    },
+  );
+  $effect.pre(() => {
+    if (!open) return;
+    return () => {
+      removeAsked = false;
+    };
+  });
+
+  /** The shell's opener of the people dialog: nobody found may be invited to the workspace. */
+  const opener = peopleOpener();
+  const invites = $derived(opener !== undefined && invitesPeople(workspace));
+
+  function inviteSomebody(): void {
+    open = false;
+    if (opener) opener.open = true;
   }
 </script>
 
@@ -357,7 +390,10 @@
                       label={m.share_remove({ name })}
                       class="text-muted-foreground"
                       disabled={mine}
-                      onclick={() => void removeMember(member.userId)}
+                      onclick={() => {
+                        removing = { userId: member.userId, name };
+                        removeAsked = true;
+                      }}
                     >
                       <XIcon />
                     </IconButton>
@@ -406,6 +442,18 @@
                 ? m.share_nobody_found({ workspace: workspaceName })
                 : ''}
             </p>
+            {#if invites && candidates.length === 0 && query.trim() !== ''}
+              <Button
+                variant="outline"
+                class="justify-self-start roomy:min-h-touch"
+                aria-haspopup="dialog"
+                data-testid="share-invite-member"
+                onclick={inviteSomebody}
+              >
+                <UserPlusIcon aria-hidden="true" />
+                {m.share_invite_member()}
+              </Button>
+            {/if}
           {/if}
         </section>
       {/if}
@@ -434,3 +482,15 @@
     </div>
   </Dialog.Content>
 </Dialog.Root>
+
+<ConfirmDialog
+  bind:open={removeAsked}
+  title={m.share_remove_title({ name: removing?.name ?? '' })}
+  description={m.share_remove_description()}
+  confirmLabel={m.people_remove()}
+  destructive
+  focusAfter={() => searchField}
+  onConfirm={() => {
+    if (removing) void removeMember(removing.userId);
+  }}
+/>

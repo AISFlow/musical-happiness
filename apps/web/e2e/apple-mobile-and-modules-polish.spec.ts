@@ -78,6 +78,10 @@ test('390x844 mobile inputs >= 16px (even in compact density) and --keyboard dia
     'CredentialPicker select',
   );
 
+  // The dialog opens with a zoom from 95%: its height is read once that is over.
+  await settingsDialog.evaluate(async (el) => {
+    await Promise.all(el.getAnimations().map((animation) => animation.finished));
+  });
   const fullHeight = await settingsDialog.evaluate((el) => el.getBoundingClientRect().height);
   await page.evaluate(() => {
     document.documentElement.style.setProperty('--safe-bottom', '34px');

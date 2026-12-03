@@ -45,6 +45,9 @@
     bind:value={login}
     oninput={onType}
     autocomplete="username"
+    autocapitalize="none"
+    autocorrect="off"
+    spellcheck={false}
     required
     aria-invalid={problems.login ? 'true' : undefined}
     aria-describedby={problems.login ? 'account-login-problem' : undefined}

@@ -55,6 +55,7 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import { firstPage, withDescendants } from '$lib/logic/page-tree.ts';
+  import { forTrashDays } from '$lib/logic/trash-days.ts';
   import {
     embeddedBoards,
     pageTrash,
@@ -419,8 +420,18 @@
     bind:open={deleteOpen}
     title={m.wiki_delete_page_title()}
     description={below > 0
-      ? m.wiki_delete_page_below({ title, count: below })
-      : m.wiki_delete_page_alone({ title })}
+      ? forTrashDays(
+          workspace.trashRetentionDays,
+          m.wiki_delete_page_below_one,
+          m.wiki_delete_page_below,
+          { title, count: below },
+        )
+      : forTrashDays(
+          workspace.trashRetentionDays,
+          m.wiki_delete_page_alone_one,
+          m.wiki_delete_page_alone,
+          { title },
+        )}
     confirmLabel={m.shared_delete()}
     destructive
     onConfirm={() => {
@@ -472,7 +483,12 @@
   <ConfirmDialog
     bind:open={deleteWikiOpen}
     title={m.shell_delete_wiki_title()}
-    description={m.shell_delete_wiki_info({ title: store.wiki?.title || m.wiki_untitled() })}
+    description={forTrashDays(
+      workspace.trashRetentionDays,
+      m.shell_delete_wiki_info_one,
+      m.shell_delete_wiki_info,
+      { title: store.wiki?.title || m.wiki_untitled() },
+    )}
     confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
     destructive
     onConfirm={() => void deleteWiki(workspace, router, store)}
