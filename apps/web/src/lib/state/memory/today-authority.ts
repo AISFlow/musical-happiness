@@ -3,7 +3,13 @@
  * `memoryWorkspaceToday`) for `MemoryBackend` (`state/memory/backend.ts`).
  */
 import { dateOfInstant } from '../../logic/dates.ts';
-import { cardProperty, parseDateValue, type Card, type Container } from '../../logic/wire.ts';
+import {
+  cardProperty,
+  cardRecurrence,
+  parseDateValue,
+  type Card,
+  type Container,
+} from '../../logic/wire.ts';
 import type {
   AccountToday,
   TodayCardItem,
@@ -81,6 +87,7 @@ function memoryTodayCards(
               (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${dueDate}T00:00:00Z`)) / 86_400_000,
             )
           : 0;
+      const recurrence = cardRecurrence(card);
       cards.push({
         workspace: meta,
         boardId: board.id,
@@ -93,6 +100,8 @@ function memoryTodayCards(
         dueDate,
         dueAtMillis: point.instant ?? null,
         overdueDays,
+        updatedAt: raw.updatedAt,
+        ...(recurrence ? { recurrence } : {}),
       });
     }
   }

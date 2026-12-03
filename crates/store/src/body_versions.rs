@@ -436,7 +436,10 @@ pub(crate) async fn keep_held(
 }
 
 /// A card whose body has a room, read with its board held; `None` if it is not there.
-async fn held_card(scope: &mut Scope<'_>, card_id: &str) -> Result<Option<Block>, StoreError> {
+pub(crate) async fn held_card(
+    scope: &mut Scope<'_>,
+    card_id: &str,
+) -> Result<Option<Block>, StoreError> {
     let Some(found) = blocks::find_block(scope, card_id).await? else {
         return Ok(None);
     };

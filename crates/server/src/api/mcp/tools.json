@@ -768,7 +768,7 @@
             ]
           },
           "recurrence": {
-            "description": "How the card repeats: `{\"every\": 1, \"unit\": \"week\", \"anchor\": \"due\"}` (`every`\n1 to 365; `unit` `day`, `week`, `month` or `year`; counted from the due date,\n`due`, or from the day it is completed, `done`); `null` makes it stop. When a\ncard that repeats is completed, the server makes the next card, due one period\non. Only on a board with a rule of done and a named due date property\n(`recurrence_needs_board_rules`). Left out, a card that is changed keeps its own.",
+            "description": "How the card repeats: `{\"every\": 1, \"unit\": \"week\", \"anchor\": \"due\"}` (`every`\n1 to 365; `unit` `day`, `week`, `month` or `year`; counted from the due date,\n`due`, or from the day it is completed, `done`; optional `byWeekday` for `week`,\noptional `until` as `YYYY-MM-DD`, optional `mode` `spawn_next` or `advance_due`);\n`null` makes it stop. When a card that repeats is completed, the server either\ncreates the next card (`spawn_next`, default) or advances this card's due date\nand reopens it (`advance_due`). Only on a board with a rule of done and a named\ndue date property (`recurrence_needs_board_rules`). Left out, a card that is\nchanged keeps its own.",
             "oneOf": [
               {
                 "description": "How a card repeats.",
@@ -781,11 +781,47 @@
                     ],
                     "type": "string"
                   },
+                  "byWeekday": {
+                    "description": "Weekdays (`mon`..`sun`) for weekly rules (`unit = \"week\"` only).",
+                    "items": {
+                      "description": "A day of the week in Monday-to-Sunday order for weekly recurrences (`byWeekday`).",
+                      "enum": [
+                        "mon",
+                        "tue",
+                        "wed",
+                        "thu",
+                        "fri",
+                        "sat",
+                        "sun"
+                      ],
+                      "type": "string"
+                    },
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
                   "every": {
                     "format": "int32",
                     "maximum": 365,
                     "minimum": 1,
                     "type": "integer"
+                  },
+                  "mode": {
+                    "description": "What completing a card does (`spawn_next` default, or `advance_due`).",
+                    "oneOf": [
+                      {
+                        "description": "How a repeating card handles completion.",
+                        "enum": [
+                          "spawn_next",
+                          "advance_due"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "unit": {
                     "description": "The unit a card repeats by.",
@@ -796,6 +832,13 @@
                       "year"
                     ],
                     "type": "string"
+                  },
+                  "until": {
+                    "description": "Inclusive end date (`YYYY-MM-DD`) after which the series stops.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
