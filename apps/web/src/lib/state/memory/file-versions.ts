@@ -15,6 +15,7 @@ import {
   type FileVersionDiff,
   type FileVersions,
   type HeldFileLease,
+  type ListedFile,
 } from '../file-versions.ts';
 
 import { memberRole } from './container-access.ts';
@@ -70,6 +71,21 @@ export class MemoryFileVersions implements FileVersions {
 
   get #userId(): string {
     return this.#backend.userId;
+  }
+
+  async listFiles(containerId: string): Promise<ListedFile[]> {
+    await this.#enter();
+    memberRole(this.#world, this.#userId, containerId, 'any');
+    return [...this.#world.files.values()]
+      .filter((file) => file.containerId === containerId)
+      .map((file) => ({
+        fileId: file.fileId,
+        name: file.name,
+        extension: extensionOf(file.name),
+        size: file.size,
+        createdAt: file.createdAt ?? 0,
+      }))
+      .sort((a, b) => a.createdAt - b.createdAt);
   }
 
   async list(containerId: string, fileId: string): Promise<FileVersion[]> {

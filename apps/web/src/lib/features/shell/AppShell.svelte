@@ -24,7 +24,7 @@
   import { sidebarShape } from '$lib/layout/presentation.ts';
   import { paneWidths, SIDEBAR_WIDTH } from '$lib/layout/pane-widths.svelte.ts';
   import PaneResizer from '$lib/layout/PaneResizer.svelte';
-  import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
+  import { paneCovered, shellCovered } from '$lib/layout/over-pane.svelte.ts';
   import { page, pane } from '$lib/layout/room.svelte.ts';
   import {
     createCourse,
@@ -362,7 +362,7 @@
     aria-modal={drawerOut ? 'true' : undefined}
     aria-label={m.ui_sidebar_title()}
     tabindex="-1"
-    inert={layout.list === 'over' && !drawerOut}
+    inert={(layout.list === 'over' && !drawerOut) || shellCovered()}
     style:width={layout.list === 'beside' ? `${paneWidths.sidebar}px` : undefined}
     class={[
       'flex flex-col bg-sidebar text-sidebar-foreground outline-none',
@@ -401,7 +401,8 @@
     />
   </div>
 
-  {#if layout.list === 'beside'}
+  <!-- Not while something covers the shell (the document studio): it would take the focus. -->
+  {#if layout.list === 'beside' && !shellCovered()}
     <PaneResizer
       testId="sidebar-resizer"
       label={m.shell_resize_sidebar()}

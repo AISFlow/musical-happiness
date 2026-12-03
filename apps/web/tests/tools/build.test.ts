@@ -307,6 +307,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'i18n-auth',
       'i18n-shell',
       'i18n-org',
+      'i18n-file-versions',
       'i18n-docs',
       'i18n-public-link',
       'i18n-trip',
