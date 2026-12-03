@@ -53,7 +53,7 @@
   onpointermove={onPoint}
 >
   {@render icon?.(place)}
-  <span class="min-w-0 truncate">{place.title}</span>
+  <span class="min-w-0 truncate" data-place-title>{place.title}</span>
   {#if place.note}
     <span class="min-w-0 shrink-[2] truncate text-xs text-muted-foreground" data-place-note>
       {place.note}

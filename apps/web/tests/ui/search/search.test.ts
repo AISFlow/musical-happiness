@@ -244,10 +244,14 @@ describe('a search where bodies are not searched', () => {
     expect(await made.answered()).toEqual([]);
     made.type('');
     expect(made.status).toBe('empty');
-    searches = true;
+    made.searchable();
+    expect(made.status).toBe('empty');
     made.type('plan');
+    searches = true;
+    // Told that bodies are searched now, it asks for what is typed at once.
+    made.searchable();
     expect(made.status).toBe('searching');
-    await vi.advanceTimersByTimeAsync(TYPING_PAUSE);
+    await vi.advanceTimersByTimeAsync(0);
     expect(find).toHaveBeenCalledOnce();
     expect(made.hits).toEqual([hit('a')]);
   });

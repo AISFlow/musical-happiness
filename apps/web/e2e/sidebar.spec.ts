@@ -334,16 +334,16 @@ test.describe('boards in the sidebar', () => {
 
     // A board of a folded category, a hidden one: the titles of every container are found.
     await page.getByTestId('search-field').fill('NOTES');
-    const jumps = dialog.getByTestId('search-jumps').locator('[data-search-place]');
+    const jumps = dialog.getByTestId('search-jumps').locator('[data-place-title]');
     await expect(jumps).toHaveText(['Meeting notes', 'Study notes']);
     await page.getByTestId('search-field').fill('no such board');
-    await expect(dialog.getByText('Nothing found.')).toBeVisible();
+    await expect(page.getByTestId('search-said')).toHaveText('Nothing found.');
 
     await page.getByTestId('search-field').fill('meeting');
     await page.keyboard.press('Enter');
     await expect(dialog).toHaveCount(0);
     await expect(page).toHaveURL(ON_A_VIEW);
-    await expect(topBar(page)).toContainText('Meeting notes');
+    await expect(topBar(page).getByTestId('board-title')).toHaveValue('Meeting notes');
     await expect(shell(page)).toHaveAttribute('data-sidebar', drawer ? 'closed' : 'fixed');
   });
 

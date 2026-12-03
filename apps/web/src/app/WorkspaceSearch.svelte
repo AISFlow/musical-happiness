@@ -24,7 +24,7 @@
   sidebar knows, or else the title the search returned.
 -->
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
 
   import SearchIcon from '@lucide/svelte/icons/search';
 
@@ -82,6 +82,10 @@
 
   /** Asked of each backend the workspace has (one, for the life of the page). */
   const enabled = $derived(new SearchSwitch(workspace.backend.search));
+  // The server says it searches bodies after the search was opened and typed in: asked for now.
+  $effect(() => {
+    if (enabled.on) untrack(() => session)?.searchable();
+  });
 
   const keys = searchKeysLabel();
 

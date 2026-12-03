@@ -221,7 +221,7 @@
           <Button
             variant="ghost"
             size="icon"
-            class="absolute top-[calc(var(--safe-top)+0.75rem)] right-[calc(var(--safe-right)+0.5rem)] roomy:size-touch"
+            class="absolute top-[calc(var(--safe-top)+0.75rem)] right-[calc(var(--safe-right)+0.5rem)] z-10 roomy:size-touch"
             {...props}
           >
             <XIcon aria-hidden="true" />

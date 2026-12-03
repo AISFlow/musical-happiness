@@ -14,7 +14,8 @@
  *
  * Where bodies are not searched (`searches`: a backend that does not, or has
  * not said yet) nothing is asked: what is typed finds no hits, and the places
- * the search offers for it are all there is.
+ * the search offers for it are all there is. Told that they now are
+ * (`searchable`), it asks at once for what is typed.
  */
 import {
   isBackendError,
@@ -100,6 +101,11 @@ export class SearchSession {
   /** Asks again, at once: after the search server did not answer. */
   retry(): void {
     this.#schedule(0, true);
+  }
+
+  /** Bodies came to be searched after the session opened: what is typed is asked for at once. */
+  searchable(): void {
+    if (this.query.trim() !== '' && this.searches) this.#schedule(0, true);
   }
 
   /** Nothing more is asked, and no answer on its way is shown. */

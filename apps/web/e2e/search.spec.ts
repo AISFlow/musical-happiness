@@ -52,6 +52,9 @@ const hits = (page: Page): Locator => dialog(page).locator('[data-search-hit]');
 const options = (page: Page): Locator => dialog(page).getByRole('option');
 const chosen = (page: Page): Locator =>
   dialog(page).locator('[role="option"][aria-selected="true"]');
+/** The titles of the places of a section (`jumps`, `more`) offered to go to at once. */
+const placeTitles = (page: Page, section: string): Locator =>
+  dialog(page).getByTestId(`search-${section}`).locator('[data-place-title]');
 
 const paragraph = (text: string): object => ({
   type: 'doc',
@@ -164,17 +167,19 @@ test.describe('the search of cards and pages', () => {
     await cardWith(page, 'Calendar sync', 'the calendar of the quarter');
     const open = topBar(page).getByTestId('open-search');
     await open.click();
-    const jumps = dialog(page).getByTestId('search-jumps').locator('[data-search-place]');
+    const jumps = placeTitles(page, 'jumps');
     await expect(jumps.first()).toBeVisible();
     // Before anything is typed the first place is chosen, and the field says so.
-    await expect(jumps.first()).toHaveAttribute('aria-selected', 'true');
+    await expect(options(page).first()).toHaveAttribute('aria-selected', 'true');
     await expect(field(page)).toHaveAttribute('aria-expanded', 'true');
     await search(page, 'CALENDAR');
     await expect(jumps).toHaveText(['Content calendar']);
     await expect(hits(page).first()).toBeVisible();
     // One list: the board first and chosen, then what the search of bodies found.
-    await expect(options(page).first()).toHaveText('Content calendar');
-    await expect(chosen(page)).toHaveText('Content calendar');
+    await expect(options(page).first().locator('[data-place-title]')).toHaveText(
+      'Content calendar',
+    );
+    await expect(chosen(page).locator('[data-place-title]')).toHaveText('Content calendar');
     await expect(field(page)).toHaveAttribute(
       'aria-activedescendant',
       (await options(page).first().getAttribute('id')) ?? '',
@@ -186,7 +191,7 @@ test.describe('the search of cards and pages', () => {
     await expect(chosen(page)).toHaveAttribute('data-search-hit', /.+/);
     const card = (await chosen(page).locator('[data-hit-title]').textContent()) ?? '';
     await page.keyboard.press('ArrowUp');
-    await expect(chosen(page)).toHaveText('Content calendar');
+    await expect(chosen(page).locator('[data-place-title]')).toHaveText('Content calendar');
     await page.keyboard.press('ArrowUp');
     await expect(options(page).last()).toHaveAttribute('aria-selected', 'true');
     await page.keyboard.press('ArrowDown');
@@ -226,9 +231,7 @@ test.describe('the search of cards and pages', () => {
       await expect(dialog(page), name).toHaveCount(1);
       await expect(field(page), name).toBeFocused();
       await search(page, 'notes');
-      await expect(
-        dialog(page).getByTestId('search-jumps').locator('[data-search-place]'),
-      ).toHaveText(['Meeting notes', 'Study notes']);
+      await expect(placeTitles(page, 'jumps')).toHaveText(['Meeting notes', 'Study notes']);
       await page.keyboard.press('Escape');
       await expect(dialog(page), name).toHaveCount(0);
     }
@@ -263,7 +266,7 @@ test.describe('the search of cards and pages', () => {
     await page.keyboard.press('Enter');
     await expect(dialog(page)).toHaveCount(0);
     await expect.poll(() => placeOf(page.url()).boardId).toBe(boardId);
-    await expect(topBar(page)).toContainText('Lagoon ledger');
+    await expect(topBar(page).getByTestId('board-title')).toHaveValue('Lagoon ledger');
   });
 
   test('390 pixels wide, the drawer’s button closes the drawer, then opens the search, and Back leaves the page as it was', async ({
@@ -626,9 +629,7 @@ test.describe('the search of cards and pages', () => {
     await expect(dialog(page)).toContainText('Nothing found.');
     await expect(hits(page)).toHaveCount(0);
     await search(page, 'issue');
-    await expect(
-      dialog(page).getByTestId('search-jumps').locator('[data-search-place]'),
-    ).toHaveText(['Issue tracker']);
+    await expect(placeTitles(page, 'jumps')).toHaveText(['Issue tracker']);
     await expect(page.getByTestId('search-said')).toHaveText('Found: 1');
     await page.keyboard.press('Escape');
     // The keys open it too, and so does the sidebar's button.
