@@ -300,7 +300,7 @@ test.describe('the search of cards and pages', () => {
       await expect(dialog(page)).toBeVisible();
       await expect(dialog(page)).toHaveAttribute('data-compact', 'true');
       await expect(field(page)).toBeFocused();
-      // Opened on the drawer's going back, not on the two seconds waited for it at most.
+      // Opened on the drawer's going back, not on the two seconds `afterOwnSteps` waits at most.
       const { popped, focused } = await page.evaluate(
         () => (window as unknown as { handoff: { popped?: number; focused?: number } }).handoff,
       );

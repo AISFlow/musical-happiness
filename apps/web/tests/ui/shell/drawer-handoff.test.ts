@@ -157,4 +157,33 @@ describe("the shell's drawer handing over to the settings", () => {
     await settle(100);
     expect(screen.getByTestId('harness-settings-open')).toHaveTextContent('false');
   });
+
+  it('opens nothing over what was opened while it waited', async () => {
+    const { back } = await fromDrawer();
+    const other = document.body.appendChild(document.createElement('div'));
+    other.setAttribute('aria-modal', 'true');
+    try {
+      await back;
+      await settle(100);
+      expect(screen.getByTestId('harness-settings-open')).toHaveTextContent('false');
+    } finally {
+      other.remove();
+    }
+  });
+
+  it('beside the page, with no drawer to wait for, opens the settings at once, whatever is open', async () => {
+    render(DrawerHandoffHarness, { workspace: setup().workspace });
+    const other = document.body.appendChild(document.createElement('div'));
+    other.setAttribute('aria-modal', 'true');
+    try {
+      const [settings] = (await screen.findAllByTestId('open-settings')).filter(
+        (button) => button.closest('[hidden]') === null,
+      );
+      if (!settings) throw new Error('no settings button shown');
+      await fireEvent.click(settings);
+      expect(screen.getByTestId('harness-settings-open')).toHaveTextContent('true');
+    } finally {
+      other.remove();
+    }
+  });
 });

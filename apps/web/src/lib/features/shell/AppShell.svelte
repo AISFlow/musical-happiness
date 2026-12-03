@@ -222,26 +222,34 @@
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
 
-  /** Closes the drawer, then does `then` (`DrawerHandoff`); at once where it is not out. */
+  /**
+   * Closes the drawer, then does `then` (`DrawerHandoff`) unless something
+   * else was opened while it waited; at once where the drawer is not out.
+   */
   function afterDrawerClosed(then: () => void): void {
     handoff.cancel();
-    if (!drawerOut) then();
-    else handoff.start(() => (sidebar.drawerOpen = false), then);
+    if (!drawerOut) {
+      then();
+      return;
+    }
+    handoff.start(
+      () => (sidebar.drawerOpen = false),
+      () => {
+        if (!otherOverlayOpen()) then();
+      },
+    );
   }
 
   function openSettings(): void {
     afterDrawerClosed(() => {
-      if (!otherOverlayOpen()) settingsOpen = true;
+      settingsOpen = true;
     });
   }
 
   /** From a drawer the focus goes back to what opened the drawer: the button is gone with it. */
   function openSearch(from: HTMLElement): void {
-    if (!drawerOut) searching.open(from);
-    else
-      afterDrawerClosed(() => {
-        if (!otherOverlayOpen()) searching.open();
-      });
+    if (drawerOut) afterDrawerClosed(() => void searching.open());
+    else searching.open(from);
   }
 
   let picking = $state(false);
