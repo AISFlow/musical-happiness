@@ -319,6 +319,29 @@ describe('what the second round of review found', () => {
     ).toEqual([['Loss', -12]]);
   });
 
+  it('reads a row set in with a tab before its label from its label, in either order of the years', () => {
+    expect(
+      figuresOf('구분\t전기\t당기\n\t현금\t90\t100').map(({ amount }) => amount.value),
+    ).toEqual([100]);
+    expect(
+      figuresOf('구분\t당기\t전기\n\t현금\t100\t90').map(({ amount }) => amount.value),
+    ).toEqual([100]);
+  });
+
+  it('takes no row labelled by a year for a second row of its header', () => {
+    const years = figuresOf('구분\t2025\t2026\n2029년\tn/a\tn/a\n2030년\t50\t70');
+    expect(years.map(({ label, amount }) => [label, amount.value])).toEqual([['2030년', 70]]);
+  });
+
+  it('keeps the columns over a category spanning the row in HTML', () => {
+    const table = (cash: string) =>
+      '<table><tr><th>구분</th><th>주석</th><th>당기</th><th>전기</th></tr>' +
+      '<tr><td colspan="4">유동자산</td></tr>' +
+      `<tr><td>현금</td><td>5</td>${cash}</tr></table>`;
+    expect(tableFigures(table('<td>1,200</td><td>900</td>'))).toEqual([['현금', 1200]]);
+    expect(tableFigures(table('<td></td><td>900</td>'))).toEqual([]);
+  });
+
   it("reads a table's first header with one column named, which no year's row is", () => {
     expect(figuresOf('자산\t주석\t잔액\n현금\t5\t1,200').map(({ amount }) => amount.value)).toEqual(
       [1200],
@@ -373,5 +396,9 @@ describe('units of shares and of currencies', () => {
     expect(unitRatio('in thousands of shares', 'in millions of shares')).toBe(0.001);
     expect(unitRatio('in millions of U.S. dollars', 'in thousands of USD')).toBe(1000);
     expect(unitRatio('in millions', 'in thousands of USD')).toBe(1000);
+    expect(
+      unitRatio('in millions of Canadian dollars', 'in thousands of U.S. dollars'),
+    ).toBeUndefined();
+    expect(unitRatio('in millions of Canadian dollars', 'in thousands of CAD')).toBe(1000);
   });
 });

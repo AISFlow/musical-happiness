@@ -38,6 +38,12 @@ const COUNTED: ReadonlyMap<string, number> = new Map([
 
 /** The currencies an English unit names, by their codes. */
 const CURRENCIES: readonly (readonly [string, RegExp])[] = [
+  // Dollars named by their country first: `C$`, `Canadian dollars` are no U.S. dollars.
+  ['CAD', /\bC\$|\b(?:cad|canadian\s+dollars?)\b/i],
+  ['AUD', /\bA\$|\b(?:aud|australian\s+dollars?)\b/i],
+  ['HKD', /\bHK\$|\b(?:hkd|hong\s+kong\s+dollars?)\b/i],
+  ['SGD', /\bS\$|\b(?:sgd|singapore\s+dollars?)\b/i],
+  ['TWD', /\bNT\$|\b(?:twd|new\s+taiwan\s+dollars?)\b/i],
   ['USD', /\$|\b(?:usd|dollars?)\b/i],
   ['EUR', /€|\b(?:eur|euros?)\b/i],
   ['KRW', /₩|\b(?:krw|won)\b/i],

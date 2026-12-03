@@ -97,6 +97,21 @@ describe('a table read from a file', () => {
     expect(await readFiling(file('a.hwpx', hwpx))).toEqual({ ok: true, text: rows });
   });
 
+  it('leaves a column spanned from a row above empty, within the head or body it is in', () => {
+    expect(
+      markupText(
+        '<table><tr><th rowspan="2">과목</th><th>제57기말</th><th>제56기말</th></tr><tr><th>2026</th><th>2025</th></tr>' +
+          '<tr><td rowspan="2">자산</td><td>100</td><td>90</td></tr><tr><td>50</td><td>40</td></tr></table>',
+      ),
+    ).toBe('과목\t제57기말\t제56기말\n\t2026\t2025\n자산\t100\t90\n\t50\t40');
+    // A head's cell spans no row of the body.
+    expect(
+      markupText(
+        '<table><thead><tr><th rowspan="2">구분</th><th>당기</th></tr></thead><tbody><tr><td>현금</td><td>100</td></tr></tbody></table>',
+      ),
+    ).toBe('구분\t당기\n현금\t100');
+  });
+
   it('gives a cell spanning columns a tab for each, at most 32', async () => {
     expect(
       markupText(

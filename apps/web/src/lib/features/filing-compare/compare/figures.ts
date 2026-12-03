@@ -163,6 +163,8 @@ function headerOf(
   if (own && found.length === 1 && !HEADER_WORDS.test(first) && yearAlone(found[0] ?? '')) {
     return undefined;
   }
+  // A header cut short names two columns or more: a row labelled by a year alone is a row.
+  if (first !== '' && !own && found.length < 2) return undefined;
   const under = own ? undefined : above;
   const from = first === '' || own ? 0 : Math.max(1, (above?.length ?? 0) - cells.length);
   const maturity = (cell: string, at: number) =>
@@ -240,13 +242,16 @@ function figureOf(
   columns: readonly Column[] | undefined,
   unit: string | undefined,
 ): Figure | undefined {
-  // A row's first cells left empty (columns a label above spans) hold none of it.
-  const at = cells.findIndex((cell) => cell !== '');
-  const label = cells[at] ?? '';
+  // A row's first cells left empty hold none of it: columns a label above spans, read in their
+  // places, or a tab before its label in a row wider than its header, read from its label.
+  const lead = cells.findIndex((cell) => cell !== '');
+  const row = columns && lead > 0 && cells.length > columns.length ? cells.slice(lead) : cells;
+  const at = row.findIndex((cell) => cell !== '');
+  const label = row[at] ?? '';
   if (!/\p{L}/u.test(label) || label.length > 60 || HEADER_WORDS.test(label)) return undefined;
   const amount = columns
-    ? rankedAmount(cells, columns, at + 1)
-    : cells
+    ? rankedAmount(row, columns, at + 1)
+    : row
         .slice(at + 1)
         .filter((cell) => cell !== '')
         .map((cell) => amountOf(cell))

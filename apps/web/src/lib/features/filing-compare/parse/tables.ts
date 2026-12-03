@@ -4,7 +4,8 @@
  * `gridSpan`, Hangul's `colSpan`), and a cell spanning rows (`rowspan`,
  * Hangul's `rowSpan`) leaves its columns empty in the rows below, so that
  * a header spanning a currency cell and its amount, or two rows of a
- * header, stand over the cells they name. A table in a cell is read on its
+ * header, stand over the cells they name. As in HTML, no cell spans rows
+ * past the head, body or foot it is in. A table in a cell is read on its
  * own, the cell around it taken up again after it.
  *
  * Spans are bounded: a cell spans at most `MAX_SPAN` columns, a row's
@@ -69,6 +70,11 @@ class Grid {
   nextRow(): void {
     this.#row += 1;
     this.#column = 0;
+  }
+
+  /** A head, body or foot opens or closes: no cell spans rows past it, as in HTML. */
+  clip(): void {
+    this.#covered.length = 0;
   }
 
   /** Passes the columns from here that a cell above covers; how many. */
@@ -138,12 +144,18 @@ export class Tables {
     if (grid.open) grid.open = { columns: span.columns, rows: Math.max(grid.open.rows, span.rows) };
   }
 
-  /** A row, or a table's head, body or foot, opens or closes: a cell left open ends with its line. */
+  /** A row opens or closes: a cell left open ends with its line. */
   row(opens: boolean): void {
     const grid = this.#grid;
     if (grid.open) grid.close();
     if (opens) grid.nextRow();
     this.#into.row();
+  }
+
+  /** A table's head, body or foot opens or closes: its rows end, and their spans with them. */
+  group(): void {
+    this.row(false);
+    this.#grid.clip();
   }
 
   /** A table opens or closes: its lines start and end a paragraph. */

@@ -272,7 +272,8 @@ export function markupText(markup: string): string {
     } else if (effect === 'span') {
       if (!tag.closing) tables.span(spanOf(markup.slice(tag.attributes, tag.end), tag.name));
     } else if (effect === 'row') {
-      tables.row(tag.name === 'tr' && !tag.closing);
+      if (tag.name === 'tr') tables.row(!tag.closing);
+      else tables.group();
     } else if (effect === 'table') {
       if (!tag.empty) tables.table(tag.closing);
     } else if (effect === 'tab') {
