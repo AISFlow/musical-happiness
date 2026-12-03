@@ -61,7 +61,7 @@
         "type": "object"
       },
       "AccountChange": {
-        "description": "What a user changes of their name. A member that is left out stays as it is.",
+        "description": "What a user changes of their handle and name. A member that is left out stays as it\nis.",
         "properties": {
           "credentials": {
             "description": "The degrees and qualifications written after the name: at most three, each once,\nin the order they are written. `null` or empty for none.",
@@ -130,6 +130,12 @@
                 "type": "null"
               }
             ]
+          },
+          "username": {
+            "description": "The handle others @mention the user by: not blank, at most 64 characters, without\n`@`, control characters and characters that show nothing, break a line or turn the\ntext around; white space around it is dropped. Not `null`.",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
           }
         },
         "type": "object"
@@ -737,7 +743,7 @@
             "type": "string"
           },
           "username": {
-            "description": "The user's login name; empty if the account is gone.",
+            "description": "The user's handle; empty if the account is gone.",
             "type": "string"
           }
         },
@@ -2058,7 +2064,7 @@
         "description": "A request to change a user's password.",
         "properties": {
           "newPassword": {
-            "description": "The password to change to: checked against the Korean PIPA password creation\nrules (8+ characters with 3+ character types or 10+ characters with 2+ types, at\nmost 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive\ncharacters, and distinct from the account's user name and email).",
+            "description": "The password to change to: checked against the Korean PIPA password creation\nrules (8+ characters with 3+ character types or 10+ characters with 2+ types, at\nmost 1024 UTF-8 bytes, no control characters, fewer than 4 identical consecutive\ncharacters, and distinct from the account's handle and email).",
             "type": "string"
           },
           "oldPassword": {
@@ -3448,7 +3454,7 @@
             "type": "string"
           },
           "username": {
-            "description": "The account's login name, typed out: that the person means this account.",
+            "description": "The account's handle, typed out: that the person means this account.",
             "type": "string"
           }
         },
@@ -4240,7 +4246,7 @@
       "FinishPasswordReset": {
         "properties": {
           "password": {
-            "description": "The new password: at least 8 characters with 3+ character types or 10+ characters\nwith 2+ types, at most 1024 UTF-8 bytes, without control characters or 4+ identical\nconsecutive characters, and distinct from the account's user name and email.",
+            "description": "The new password: at least 8 characters with 3+ character types or 10+ characters\nwith 2+ types, at most 1024 UTF-8 bytes, without control characters or 4+ identical\nconsecutive characters, and distinct from the account's handle and email.",
             "type": "string"
           },
           "token": {
@@ -4845,7 +4851,7 @@
             ]
           },
           "inviterName": {
-            "description": "The name of who made the link: the name they are shown by, or their login name\nif they have none.",
+            "description": "The name of who made the link: the name they are shown by, or their handle\nif they have none.",
             "type": "string"
           },
           "organizationId": {
@@ -5293,22 +5299,19 @@
         "type": "object"
       },
       "LoginRequest": {
-        "description": "What a sign-in sends: a user name or an email address, and a password.",
+        "description": "What a sign-in sends: the email address of the account, in any letter case, and its\npassword.",
         "properties": {
           "email": {
-            "description": "The email address to log in with, used when no user has the given name.",
+            "description": "The email address of the account to sign in to; white space around it and its\nletter case make no difference.",
             "type": "string"
           },
           "password": {
-            "description": "The password of the account that `username` or `email` names.",
-            "type": "string"
-          },
-          "username": {
-            "description": "The user name to log in with.",
+            "description": "The password of the account that `email` names.",
             "type": "string"
           }
         },
         "required": [
+          "email",
           "password"
         ],
         "type": "object"
@@ -5590,7 +5593,7 @@
         "type": "object"
       },
       "NameShown": {
-        "description": "Which name a person is shown by. When it is empty the next one down the list is\ntaken; the login name is the last.",
+        "description": "Which name a person is shown by. When it is empty the next one down the list is\ntaken; the handle is the last.",
         "enum": [
           "name",
           "latin_name",
@@ -5623,16 +5626,15 @@
             "type": "string"
           },
           "password": {
-            "description": "The password the account is to have: at least 8 characters and at most 1024\nUTF-8 bytes without control characters, combining at least 3 character types with\n8+ characters or 2+ types with 10+ characters, with fewer than 4 identical\nconsecutive characters and distinct from the account's user name and email.",
+            "description": "The password the account is to have: at least 8 characters and at most 1024\nUTF-8 bytes without control characters, combining at least 3 character types with\n8+ characters or 2+ types with 10+ characters, with fewer than 4 identical\nconsecutive characters and distinct from the account's handle and email.",
             "type": "string"
           },
           "username": {
-            "description": "The login name.",
+            "description": "The handle the account is @mentioned by; left out or blank for one made of the\nemail address (`crate::derive_handle_base`), as `register` makes it.",
             "type": "string"
           }
         },
         "required": [
-          "username",
           "email",
           "password"
         ],
@@ -8087,7 +8089,7 @@
                 "type": "string"
               },
               "username": {
-                "description": "The user's login name.",
+                "description": "The user's handle.",
                 "type": "string"
               }
             },
@@ -8339,11 +8341,11 @@
             "type": "string"
           },
           "name": {
-            "description": "The name they are shown by: their display name, or the login name if they have\nnone.",
+            "description": "The name they are shown by: their display name, or the handle if they have\nnone.",
             "type": "string"
           },
           "username": {
-            "description": "Their login name.",
+            "description": "Their handle.",
             "type": "string"
           }
         },
@@ -10337,16 +10339,15 @@
             "type": "string"
           },
           "password": {
-            "description": "The password the account is to have: at least 8 characters and at most 1024\nUTF-8 bytes without control characters, combining at least 3 character types with\n8+ characters or 2+ types with 10+ characters, with fewer than 4 identical\nconsecutive characters and distinct from the account's user name and email.",
+            "description": "The password the account is to have: at least 8 characters and at most 1024\nUTF-8 bytes without control characters, combining at least 3 character types with\n8+ characters or 2+ types with 10+ characters, with fewer than 4 identical\nconsecutive characters and distinct from the account's handle and email.",
             "type": "string"
           },
           "username": {
-            "description": "The login name.",
+            "description": "The handle the account is @mentioned by, read as `patchMe` reads it; left out or\nblank, the server makes one of the email address: the part before the `@`\nwithout a `+tag`, in lower case, numbered (`young-2`) where somebody has it.",
             "type": "string"
           }
         },
         "required": [
-          "username",
           "email",
           "password"
         ],
@@ -10386,18 +10387,17 @@
       "RequestEmailVerification": {
         "properties": {
           "email": {
-            "description": "The address the registration was made with, used when no registration has the\ngiven name.",
+            "description": "The address the registration was made with, in any letter case.",
             "type": "string"
           },
           "language": {
             "description": "The requester's language tag (`ko`, `en-GB`), used when the registration's own\nscreen named no language the mail is written in (English, Korean); English if\nneither does.",
             "type": "string"
-          },
-          "username": {
-            "description": "The user name the registration was made with; or leave it empty and give the\naddress.",
-            "type": "string"
           }
         },
+        "required": [
+          "email"
+        ],
         "type": "object"
       },
       "RequestPasswordReset": {
@@ -10699,7 +10699,7 @@
         "description": "A request to give an account that has no password its first one.",
         "properties": {
           "password": {
-            "description": "The password to sign in with from now on: checked against the Korean PIPA password\ncreation rules (8+ characters with 3+ character types or 10+ characters with 2+\ntypes, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical\nconsecutive characters, and distinct from the account's user name and email).",
+            "description": "The password to sign in with from now on: checked against the Korean PIPA password\ncreation rules (8+ characters with 3+ character types or 10+ characters with 2+\ntypes, at most 1024 UTF-8 bytes, no control characters, fewer than 4 identical\nconsecutive characters, and distinct from the account's handle and email).",
             "type": "string"
           }
         },
@@ -11409,7 +11409,7 @@
             "type": "string"
           },
           "username": {
-            "description": "Their login name.",
+            "description": "Their handle.",
             "type": "string"
           }
         },
@@ -15623,7 +15623,7 @@
                 "type": "integer"
               },
               "displayName": {
-                "description": "The name the user is shown by, by the rule of `PersonName::shown`: empty when\nthat is the login name, which is shown then. Kept with the account and made anew\nwhenever its name changes; what a request says of it is not taken over. At most\n129 UTF-16 code units (a name's two parts and a space), not unique.",
+                "description": "The name the user is shown by, by the rule of `PersonName::shown`: empty when\nthat is the handle, which is shown then. Kept with the account and made anew\nwhenever its name changes; what a request says of it is not taken over. At most\n129 UTF-16 code units (a name's two parts and a space), not unique.",
                 "type": "string"
               },
               "id": {
@@ -15640,7 +15640,7 @@
                 "type": "integer"
               },
               "username": {
-                "description": "The login name.",
+                "description": "The handle.",
                 "type": "string"
               }
             },
@@ -15963,7 +15963,7 @@
                 "type": "string"
               },
               "username": {
-                "description": "The user's login name.",
+                "description": "The user's handle.",
                 "type": "string"
               }
             },
@@ -16796,7 +16796,7 @@
     },
     "/api/v1/email-verification/complete": {
       "post": {
-        "description": "Consumes the token of the link mailed to a registration's address, within a day of\nthe mail and seven days of the registration: makes the account, and the\norganization and first workspace it registered with if it named one, and signs it in. The session\ncomes in the `Set-Cookie` header, as from `login`, and the answer says where the\naccount was let in. A link is used once, and a newer mail of the same registration\nends the links before it. A missing, ended, used or replaced token answers 400,\nnaming `token` in `errors`.\n\nOnly who registered finishes a registration, so that nobody is signed in to an\naccount whose password somebody else chose. In the browser the registration was\nmade from, which the cookie of `register` or `acceptInvitation` shows, the token is\nenough. Anywhere else a token that would confirm is answered 403 with the reason\n`password_required`, and the request is sent again with `password`, the password the\nregistration was made with: a wrong one is the 401 of `login` (`invalid_credentials`),\ncounted with the failed logins to the registration's user name, and too many are\n429. A request that is refused so leaves the link as it was. Nothing is asked of a\ntoken that confirms nothing, so the answers tell no more of whether a registration\nwaits than the token does.\n\nOn a server that takes one organization and has its first user by now,\nthe registration is removed and the answer is 403 with the reason\n`invitation_required`. A registration made by the link of an invitation\n(`acceptInvitation`) is let in as the acceptance would have let it in, and the answer\nnames the board of a guest's link (`containerId`); if the link lets nobody in any more\n(revoked, or who made it may no longer invite), the registration is removed and the\nanswer is 404 with the reason `invitation_unavailable`. Requests are counted by where they come from, as\nregistrations are, and too many are 429.\n\nAn account that a link for members lets in so is given its welcome board in the\nworkspace, unless it has one (`onboard` says more): written in the `language` of\nthe acceptance if that was English or Korean, or else in English, with the dates of\nthe day it is in the time zone `X-Fvoci-Time-Zone` says where the account's settings\nleave it to the device.",
+        "description": "Consumes the token of the link mailed to a registration's address, within a day of\nthe mail and seven days of the registration: makes the account, and the\norganization and first workspace it registered with if it named one, and signs it in. The session\ncomes in the `Set-Cookie` header, as from `login`, and the answer says where the\naccount was let in. A link is used once, and a newer mail of the same registration\nends the links before it. A missing, ended, used or replaced token answers 400,\nnaming `token` in `errors`.\n\nOnly who registered finishes a registration, so that nobody is signed in to an\naccount whose password somebody else chose. In the browser the registration was\nmade from, which the cookie of `register` or `acceptInvitation` shows, the token is\nenough. Anywhere else a token that would confirm is answered 403 with the reason\n`password_required`, and the request is sent again with `password`, the password the\nregistration was made with: a wrong one is the 401 of `login` (`invalid_credentials`),\ncounted with the failed logins to the registration's address, and too many are\n429. A request that is refused so leaves the link as it was. Nothing is asked of a\ntoken that confirms nothing, so the answers tell no more of whether a registration\nwaits than the token does.\n\nOn a server that takes one organization and has its first user by now,\nthe registration is removed and the answer is 403 with the reason\n`invitation_required`. A registration made by the link of an invitation\n(`acceptInvitation`) is let in as the acceptance would have let it in, and the answer\nnames the board of a guest's link (`containerId`); if the link lets nobody in any more\n(revoked, or who made it may no longer invite), the registration is removed and the\nanswer is 404 with the reason `invitation_unavailable`. Requests are counted by where they come from, as\nregistrations are, and too many are 429.\n\nAn account that a link for members lets in so is given its welcome board in the\nworkspace, unless it has one (`onboard` says more): written in the `language` of\nthe acceptance if that was English or Korean, or else in English, with the dates of\nthe day it is in the time zone `X-Fvoci-Time-Zone` says where the account's settings\nleave it to the device.",
         "operationId": "completeEmailVerification",
         "parameters": [
           {
@@ -16846,7 +16846,7 @@
                 }
               }
             },
-            "description": "Too many requests from where this one comes from, or too many wrong passwords at the registration's user name.",
+            "description": "Too many requests from where this one comes from, or too many wrong passwords at the registration's address.",
             "headers": {
               "Retry-After": {
                 "description": "How many seconds to wait before trying again.",
@@ -16880,7 +16880,7 @@
     },
     "/api/v1/email-verification/request": {
       "post": {
-        "description": "Answers 204 with an empty body whether or not a registration that is not confirmed\nyet has the user name (or else the address), and whatever became of the message;\nlookup and delivery run in the background. A new link ends the one before it. A\nregistration's address is sent at most `mail_reset_per_account_hour` messages an\nhour, its first link counted: more requests are answered the same, send nothing\nand lock nothing. Requests are limited by where they come from, with the requests\nfor a reset link (429). A request that names neither is 400. A server that sends no\nmail answers 404; one that sends mail answers also after `emailVerification` was\nturned off, for the registrations made while it was on.",
+        "description": "Answers 204 with an empty body whether or not a registration that is not confirmed\nyet has the address, and whatever became of the message;\nlookup and delivery run in the background. A new link ends the one before it. A\nregistration's address is sent at most `mail_reset_per_account_hour` messages an\nhour, its first link counted: more requests are answered the same, send nothing\nand lock nothing. Requests are limited by where they come from, with the requests\nfor a reset link (429). A request that names no address is 400. A server that sends no\nmail answers 404; one that sends mail answers also after `emailVerification` was\nturned off, for the registrations made while it was on.",
         "operationId": "requestEmailVerification",
         "requestBody": {
           "content": {
@@ -16918,7 +16918,7 @@
     },
     "/api/v1/invitations/accept": {
       "post": {
-        "description": "Lets somebody into the workspace the link of `token` leads into, and answers where\nthat is. A request with a session lets in the user of the session, and names no\n`account` (400 if it does). A request without one makes the `account` it names and\nlets that in: the account's members are checked as `register` checks them (400,\nwith `errors`, which name them under `/account`), and a name or an email address\nthat is taken is 409 with the reason `username_taken` or `email_taken`. Accepting\ndoes not sign in.\n\nA member's link makes the account a member of the workspace and of its\norganization; who is a guest of the workspace becomes a member, and who works there\nalready stays what they are. A guest's link puts the account on its board, in the\nlink's role or the higher one the account has there: who is no member of the\nworkspace becomes a guest of it (and no member of its organization), and who is one\nstays what they are in it. The answer names the board then (`containerId`). The account\nis made, the membership stored and the use of the link counted together or not at\nall, and an acceptance that changes nothing uses nothing of the link.\n\nOn a server that asks for the email address of a registration to be confirmed\n(`emailVerification` of `getLoginOptions`), a new `account` waits for its address,\nunless the link was made for one recipient of a mailed guest link at that address,\nwhich the mail proves: the answer is 202 with no body, nobody is let in, and the\nlink mailed to the address (`completeEmailVerification`) makes the account and lets\nit in, as this acceptance would have, and signs it in. The 202 sets the cookie of\nthe browser the registration was made from, as `register` does. The registration counts as a\nuse of the link from the start, so a link for one guest lets nobody else in\nmeanwhile, and it holds its name and address as an account would. Not confirmed in\nseven days, it is removed and gives the use back. A new `account` from the browser\nof a registration that waits still (by this link, another, or `register`) replaces\nthat registration: its name and address are free for the account, and the use it\ntook of a link is given back, so that a link for one guest takes the same person\nagain with the address put right. `language` is the language of the\nmail (English or Korean).\n\nA session that the link's organization does not take (it takes no password,\n`ssoRequired`, and the session was not made through its provider) is 401 with the\nreason `sso_required` and its `orgId`, and lets nobody in.\n\nA token that lets nobody in is 404 with the reason `invitation_unavailable`,\nwhatever is wrong with it: there is no such link, it ended, it was used as often as\nit may be, it was revoked, or who made it may no longer invite. Requests are counted\nby where they come from, and too many are 429.\n\nAn account that a link for members lets in is given its welcome board in the\nworkspace, a private board of its own, unless it has one (`onboard` says more):\nwritten in the language of the account's settings, or else in `language` for an\naccount made here, if that is English or Korean, or else in the one\n`Accept-Language` prefers; its dates are those of the day it is for the account, in\nthe time zone of its settings or, where those leave it to the device, in the one\n`X-Fvoci-Time-Zone` says. An account whose address is confirmed first is given\nit then (`completeEmailVerification`).",
+        "description": "Lets somebody into the workspace the link of `token` leads into, and answers where\nthat is. A request with a session lets in the user of the session, and names no\n`account` (400 if it does). A request without one makes the `account` it names and\nlets that in: the account's members are checked as `register` checks them (400,\nwith `errors`, which name them under `/account`), its handle is made of its address\nas `register` makes it where it names none, and an email address that is taken, or a\nhandle it chose that is, is 409 with the reason `email_taken` or `username_taken`.\nAccepting does not sign in.\n\nA member's link makes the account a member of the workspace and of its\norganization; who is a guest of the workspace becomes a member, and who works there\nalready stays what they are. A guest's link puts the account on its board, in the\nlink's role or the higher one the account has there: who is no member of the\nworkspace becomes a guest of it (and no member of its organization), and who is one\nstays what they are in it. The answer names the board then (`containerId`). The account\nis made, the membership stored and the use of the link counted together or not at\nall, and an acceptance that changes nothing uses nothing of the link.\n\nOn a server that asks for the email address of a registration to be confirmed\n(`emailVerification` of `getLoginOptions`), a new `account` waits for its address,\nunless the link was made for one recipient of a mailed guest link at that address,\nwhich the mail proves: the answer is 202 with no body, nobody is let in, and the\nlink mailed to the address (`completeEmailVerification`) makes the account and lets\nit in, as this acceptance would have, and signs it in. The 202 sets the cookie of\nthe browser the registration was made from, as `register` does. The registration counts as a\nuse of the link from the start, so a link for one guest lets nobody else in\nmeanwhile, and it holds its name and address as an account would. Not confirmed in\nseven days, it is removed and gives the use back. A new `account` from the browser\nof a registration that waits still (by this link, another, or `register`) replaces\nthat registration: its name and address are free for the account, and the use it\ntook of a link is given back, so that a link for one guest takes the same person\nagain with the address put right. `language` is the language of the\nmail (English or Korean).\n\nA session that the link's organization does not take (it takes no password,\n`ssoRequired`, and the session was not made through its provider) is 401 with the\nreason `sso_required` and its `orgId`, and lets nobody in.\n\nA token that lets nobody in is 404 with the reason `invitation_unavailable`,\nwhatever is wrong with it: there is no such link, it ended, it was used as often as\nit may be, it was revoked, or who made it may no longer invite. Requests are counted\nby where they come from, and too many are 429.\n\nAn account that a link for members lets in is given its welcome board in the\nworkspace, a private board of its own, unless it has one (`onboard` says more):\nwritten in the language of the account's settings, or else in `language` for an\naccount made here, if that is English or Korean, or else in the one\n`Accept-Language` prefers; its dates are those of the day it is for the account, in\nthe time zone of its settings or, where those leave it to the device, in the one\n`X-Fvoci-Time-Zone` says. An account whose address is confirmed first is given\nit then (`completeEmailVerification`).",
         "operationId": "acceptInvitation",
         "parameters": [
           {
@@ -17020,7 +17020,7 @@
     },
     "/api/v1/invitations/preview": {
       "post": {
-        "description": "What the link of `token` shows to whoever holds it, before they accept it and\nwhether they are signed in or not: the name of the workspace it leads into and the\nname of who made it (the name they are shown by, or their login name), and for a\nguest's link the title of the board (`containerTitle`).\n\nA token that lets nobody in is 404 with the reason `invitation_unavailable`, as\n`acceptInvitation` answers it and whatever is wrong with it. A link for one guest\nthat only the registration of this browser uses up (the cookie of `acceptInvitation`'s\n202) is shown to it still, to register by again, unless it is signed in. Requests are counted\nby where they come from, and too many are 429.",
+        "description": "What the link of `token` shows to whoever holds it, before they accept it and\nwhether they are signed in or not: the name of the workspace it leads into and the\nname of who made it (the name they are shown by, or their handle), and for a\nguest's link the title of the board (`containerTitle`).\n\nA token that lets nobody in is 404 with the reason `invitation_unavailable`, as\n`acceptInvitation` answers it and whatever is wrong with it. A link for one guest\nthat only the registration of this browser uses up (the cookie of `acceptInvitation`'s\n202) is shown to it still, to register by again, unless it is signed in. Requests are counted\nby where they come from, and too many are 429.",
         "operationId": "previewInvitation",
         "requestBody": {
           "content": {
@@ -17085,7 +17085,7 @@
     },
     "/api/v1/login": {
       "post": {
-        "description": "Starts a session for the user with the given name, or, if no user has that name,\nwith the given email address. The session comes in the `Set-Cookie` header and\nnowhere else.\n\nWrong credentials are 401 with the reason `invalid_credentials`, whatever was wrong\nabout them, a missing password too. Attempts are counted at the name and at the\nemail address the request gives, each for itself, and by where they come from; too\nmany are 429. What is counted does not depend on whether there is such an account.\n\nOn a server that asks for the email address of a registration to be confirmed\n(`emailVerification` of `getLoginOptions`), the right password of a registration\nthat is not confirmed yet is 403 with the reason `email_unverified`, and opens no\nsession; a wrong one is the 401 of no account.",
+        "description": "Starts a session for the account whose email address is `email`, without the white\nspace around it and in any letter case: an account is signed in to by its address\nalone, not by its handle. The session comes in the `Set-Cookie` header and nowhere\nelse.\n\nWrong credentials are 401 with the reason `invalid_credentials`, whatever was wrong\nabout them: a missing password, a missing address or a handle in its place too, after\nthe same work. Attempts are counted at the email address the request gives, and by\nwhere they come from; too many are 429. What is counted does not depend on whether\nthere is such an account.\n\nOn a server that asks for the email address of a registration to be confirmed\n(`emailVerification` of `getLoginOptions`), the right password of a registration\nthat is not confirmed yet is 403 with the reason `email_unverified`, and opens no\nsession; a wrong one is the 401 of no account.",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -19684,7 +19684,7 @@
     },
     "/api/v1/password-reset/complete": {
       "post": {
-        "description": "Consumes a reset token before its one-hour expiry and sets the new password.\nAll of the account's sessions and WebSocket connections end, and so do its other\nreset links, as they do when the password is changed or set by an operator. The sign-in\nlock of the account, at its user name and its email, ends, and so does the wait of the\naddress that finished the reset. An account that waits to be deleted waits still:\nsigning in with the new password shows the way back (`getAccountDeletion`), and\ntaking the deletion back is the person's own act there. A password that violates the\nKorean PIPA password creation rules answers 400 naming `password` without consuming the\ntoken. A missing, expired or already used token answers the same 400, naming `token` in\n`errors`, and so does the token of an account whose erasing began.",
+        "description": "Consumes a reset token before its one-hour expiry and sets the new password.\nAll of the account's sessions and WebSocket connections end, and so do its other\nreset links, as they do when the password is changed or set by an operator. The sign-in\nlock of the account, at its email address, ends, and so does the wait of the\naddress that finished the reset. An account that waits to be deleted waits still:\nsigning in with the new password shows the way back (`getAccountDeletion`), and\ntaking the deletion back is the person's own act there. A password that violates the\nKorean PIPA password creation rules answers 400 naming `password` without consuming the\ntoken. A missing, expired or already used token answers the same 400, naming `token` in\n`errors`, and so does the token of an account whose erasing began.",
         "operationId": "completePasswordReset",
         "requestBody": {
           "content": {
@@ -19840,7 +19840,7 @@
     },
     "/api/v1/register": {
       "post": {
-        "description": "Makes an account, with its own space (see \"The user's own space\"), and the\norganization it starts if it names one: `organizationName` names the organization\nand its first workspace, and the account administers both. Without\n`organizationName` (left out, or blank) the account starts with its own space\nalone, in no organization, and may start one later (`createOrganization`).\n\nThe first user of a server starts the server's own organization and administers\nthe server too: until there is one (`organizationRequired` of `getLoginOptions`), a\nregistration without `organizationName` is 400, and `errors` names it with the\nreason `required`. On a server that takes one organization (`org_creation` is\n`first_user_only`) only the first user registers; everybody after is\nrefused with 403 and the reason `invitation_required`, whatever else the request\nsays, and gets in by the link of an invitation (`acceptInvitation`). A name or an\nemail address that is taken is 409 with the reason `username_taken` or\n`email_taken`. Registering does not sign in.\n\nOn a server that asks for the email address to be confirmed (`emailVerification` of\n`getLoginOptions`), registering makes no account: it answers 202 with no body, and\nmails a link to the address, in the language of `language` (English or Korean), that\nmakes the account, and the organization if it names one, and signs in\n(`completeEmailVerification`).\nUntil then there is nothing of it but its name and address, which are taken as an\naccount's are, for seven days; a registration that is not confirmed by then is\nremoved, and its name and address are free again. The 202 sets a cookie that tells\nthe browser the registration was made from (`fvoci_signup`, `__Host-fvoci_signup`\nover HTTPS; `HttpOnly`, for the seven days): no session, it reaches nothing, and\nshows `completeEmailVerification` that the browser is the registrant's. A\nregistration from a browser that has the cookie of one that waits still replaces\nthat one: whoever mistyped an address registers again at once, under the same user\nname, and the link mailed for the first confirms nothing any more. Without the\ncookie the name and the address of a registration that waits are taken.\n\nThe name and the email address must not be blank, the email address must look like\none, the display name (`displayName`, may be left out) is checked as `patchMe` checks it,\nthe password must satisfy the Korean PIPA password creation rules (at least 8 characters\nwith 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no\ncontrol characters, fewer than 4 identical consecutive characters, and distinct from the\nuser name and email), and the organization\nname, where there is one, is read as a display name is; otherwise the\nrequest is 400, and `errors` names every member that is refused, each with\nits `reason`: `required`, `invalid_format`, `too_short`, `too_long` or\n`invalid_characters`.",
+        "description": "Makes an account, with its own space (see \"The user's own space\"), and the\norganization it starts if it names one: `organizationName` names the organization\nand its first workspace, and the account administers both. Without\n`organizationName` (left out, or blank) the account starts with its own space\nalone, in no organization, and may start one later (`createOrganization`).\n\nThe first user of a server starts the server's own organization and administers\nthe server too: until there is one (`organizationRequired` of `getLoginOptions`), a\nregistration without `organizationName` is 400, and `errors` names it with the\nreason `required`. On a server that takes one organization (`org_creation` is\n`first_user_only`) only the first user registers; everybody after is\nrefused with 403 and the reason `invitation_required`, whatever else the request\nsays, and gets in by the link of an invitation (`acceptInvitation`).\n\nThe account's handle (`username`), which it is @mentioned by and may change later\n(`patchMe`), is made of the email address where the request names none: the part\nbefore the `@` without a `+tag`, in lower case, of ASCII letters, digits, `.`, `_`\nand `-` (every run of other characters is one `-`), or `user` where nothing is left;\nnumbered (`young-2` … `young-20`) or else with a random number (`young-4821`) where\nanother account or registration has it. A handle made so is never refused as taken.\nAn email address that is taken, or a handle the request chose that is, is 409 with\nthe reason `email_taken` or `username_taken`. Registering does not sign in.\n\nOn a server that asks for the email address to be confirmed (`emailVerification` of\n`getLoginOptions`), registering makes no account: it answers 202 with no body, and\nmails a link to the address, in the language of `language` (English or Korean), that\nmakes the account, and the organization if it names one, and signs in\n(`completeEmailVerification`).\nUntil then there is nothing of it but its name and address, which are taken as an\naccount's are, for seven days; a registration that is not confirmed by then is\nremoved, and its name and address are free again. The 202 sets a cookie that tells\nthe browser the registration was made from (`fvoci_signup`, `__Host-fvoci_signup`\nover HTTPS; `HttpOnly`, for the seven days): no session, it reaches nothing, and\nshows `completeEmailVerification` that the browser is the registrant's. A\nregistration from a browser that has the cookie of one that waits still replaces\nthat one: whoever mistyped an address registers again at once, and the link mailed\nfor the first confirms nothing any more. Without the\ncookie the handle and the address of a registration that waits are taken.\n\nThe email address must not be blank and must look like one, a handle the request\nchooses is read as `patchMe` reads it, the display name (`displayName`, may be left out) is checked as `patchMe` checks it,\nthe password must satisfy the Korean PIPA password creation rules (at least 8 characters\nwith 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no\ncontrol characters, fewer than 4 identical consecutive characters, and distinct from the\nhandle (the one the address makes, where none is chosen) and email), and the organization\nname, where there is one, is read as a display name is; otherwise the\nrequest is 400, and `errors` names every member that is refused, each with\nits `reason`: `required`, `invalid_format`, `too_short`, `too_long` or\n`invalid_characters`.",
         "operationId": "register",
         "parameters": [
           {
@@ -20718,7 +20718,7 @@
         ]
       },
       "patch": {
-        "description": "Changes what the body names of the user of the session's name: its parts\n(`firstName`, `lastName`, `latinFirstName`, `latinLastName`), the name they wrote to\nbe shown by (`customName`), which of them they are shown by (`nameShown`), the title\nand the credentials. White space around a part is dropped, and empty or `null` is\nnone. A part has at most 64 UTF-16 code units, without control characters and\nwithout characters that show nothing, break a line or turn the text around (U+00AD,\nU+034F, U+061C, U+115F, U+1160, U+180E, U+200B–U+200F, U+2028–U+202E, U+2060–U+206F,\nU+2800, U+3164, U+FEFF, U+FFA0, U+FFF9–U+FFFB). `title` is a\ncode of its list or `null`; `credentials` at most three codes of their list, each\nonce, in the order they are written, or `null` for none. `displayName` follows: the\nserver makes it from these (`contracts/name-vectors.json`). A member that is no such\nthing, or a value that breaks these rules, is refused (400 naming it) and changes\nnothing. Answers the user as `getMe` does.",
+        "description": "Changes what the body names of the user of the session: its handle (`username`),\nwhich others @mention it by, and its name: the parts of its name\n(`firstName`, `lastName`, `latinFirstName`, `latinLastName`), the name they wrote to\nbe shown by (`customName`), which of them they are shown by (`nameShown`), the title\nand the credentials. White space around a part is dropped, and empty or `null` is\nnone. A part has at most 64 UTF-16 code units, without control characters and\nwithout characters that show nothing, break a line or turn the text around (U+00AD,\nU+034F, U+061C, U+115F, U+1160, U+180E, U+200B–U+200F, U+2028–U+202E, U+2060–U+206F,\nU+2800, U+3164, U+FEFF, U+FFA0, U+FFF9–U+FFFB). `title` is a\ncode of its list or `null`; `credentials` at most three codes of their list, each\nonce, in the order they are written, or `null` for none. `displayName` follows: the\nserver makes it from these (`contracts/name-vectors.json`). The handle is a string\nwithout the white space around it, not blank, of at most 64 characters, without `@`,\ncontrol characters and characters that show nothing, break a line or turn the text\naround; it is the account's in any letter case, and one that another account\n(deleted or not) or a registration that waits has is 409 with the reason\n`username_taken`, naming `username`. A member that is no such thing, or a value that\nbreaks these rules, is refused (400 naming it) and changes nothing; all of the\nchange is made, or none. Answers the user as `getMe` does.",
         "operationId": "patchMe",
         "requestBody": {
           "content": {
@@ -21135,7 +21135,7 @@
         ]
       },
       "post": {
-        "description": "Puts the account of the session out of use, to be erased after thirty days\n(`graceDays` of `getAccountDeletion`): every session of it ends, this one too, and\nits cookie is cleared. Until it is erased, whoever signs in to the account gets a\nsession that opens nothing (every operation is 401 with the reason\n`account_deletion_pending`) but `getAccountDeletion`, `cancelAccountDeletion` and\n`logout`. While it waits, the account stays a member of what it is a member of,\nshown as one, and what it wrote stays; the links of invitations it made let nobody\nin, and it may wait past the thirty days until it is erased.\n\nErased, the account is gone from every organization, workspace, board and wiki; a\nboard it alone administered passes to an administrator of its workspace; nothing of\nthe person is kept, and what it wrote stays under its identifier, which\n`getWorkspaceUsersById` answers with no name: the writer is a deleted user. An\norganization that has nobody else goes with it, but the server's own first one,\nwhose only administrator stays as the only one of an organization with other\npeople does.\n\n`username` is the account's login name, in any letter case: another is 400 naming\n`/username`. An account with a password (`proof` is `password`) sends it: a wrong\none is 400 with the reason `invalid_credentials`, naming `/password`, and too many\nare 429, as for `changePassword`. An account without one (`proof` is `sign_in`)\nasks from a session made through a provider no more than five minutes ago:\notherwise 403 with the reason `sign_in_again`.\n\nAn organization that would go with the account and that takes only sessions made\nthrough its provider is asked of such a session: any other is 401 with the reason\n`sso_required` and its `orgId`. Leaving an organization is the account's own, and\nasked of any session.\n\nThe server's only administrator stays (409, reason `last_admin`), and so does the\nonly administrator of an organization that stays when the account goes: one that\nhas other people in it, or the server's own first organization (409, reason\n`last_org_admin`, `orgId` naming the first such organization): make somebody else\nan administrator first.",
+        "description": "Puts the account of the session out of use, to be erased after thirty days\n(`graceDays` of `getAccountDeletion`): every session of it ends, this one too, and\nits cookie is cleared. Until it is erased, whoever signs in to the account gets a\nsession that opens nothing (every operation is 401 with the reason\n`account_deletion_pending`) but `getAccountDeletion`, `cancelAccountDeletion` and\n`logout`. While it waits, the account stays a member of what it is a member of,\nshown as one, and what it wrote stays; the links of invitations it made let nobody\nin, and it may wait past the thirty days until it is erased.\n\nErased, the account is gone from every organization, workspace, board and wiki; a\nboard it alone administered passes to an administrator of its workspace; nothing of\nthe person is kept, and what it wrote stays under its identifier, which\n`getWorkspaceUsersById` answers with no name: the writer is a deleted user. An\norganization that has nobody else goes with it, but the server's own first one,\nwhose only administrator stays as the only one of an organization with other\npeople does.\n\n`username` is the account's handle (`username` of `getMe`), in any letter case, as a\ncheck of which account goes: another is 400 naming\n`/username`. An account with a password (`proof` is `password`) sends it: a wrong\none is 400 with the reason `invalid_credentials`, naming `/password`, and too many\nare 429, as for `changePassword`. An account without one (`proof` is `sign_in`)\nasks from a session made through a provider no more than five minutes ago:\notherwise 403 with the reason `sign_in_again`.\n\nAn organization that would go with the account and that takes only sessions made\nthrough its provider is asked of such a session: any other is 401 with the reason\n`sso_required` and its `orgId`. Leaving an organization is the account's own, and\nasked of any session.\n\nThe server's only administrator stays (409, reason `last_admin`), and so does the\nonly administrator of an organization that stays when the account goes: one that\nhas other people in it, or the server's own first organization (409, reason\n`last_org_admin`, `orgId` naming the first such organization): make somebody else\nan administrator first.",
         "operationId": "requestAccountDeletion",
         "requestBody": {
           "content": {
@@ -21476,7 +21476,7 @@
     },
     "/api/v1/users/me/password": {
       "post": {
-        "description": "Changes the password of the user of the session, who proves to know the old one.\nThe user's other sessions end, and this one goes on under a new cookie.\n\nA wrong old password is 400 (not 401: the session is good) with the reason\n`invalid_credentials`, and `errors` names `oldPassword`. Wrong ones are counted with the\nfailed logins to the account by its name, and too many are 429, also for a login.\nThe new password must satisfy the Korean PIPA password creation rules (8+ characters with\n3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no control\ncharacters, fewer than 4 identical consecutive characters, and distinct from the account's\nuser name and email); `errors` names every member that is refused. A password\nthat was changed by somebody else while this request was under way is 409.",
+        "description": "Changes the password of the user of the session, who proves to know the old one.\nThe user's other sessions end, and this one goes on under a new cookie.\n\nA wrong old password is 400 (not 401: the session is good) with the reason\n`invalid_credentials`, and `errors` names `oldPassword`. Wrong ones are counted with the\nfailed logins to the account at its address, and too many are 429, also for a login.\nThe new password must satisfy the Korean PIPA password creation rules (8+ characters with\n3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8 bytes, no control\ncharacters, fewer than 4 identical consecutive characters, and distinct from the account's\nhandle and email); `errors` names every member that is refused. A password\nthat was changed by somebody else while this request was under way is 409.",
         "operationId": "changePassword",
         "requestBody": {
           "content": {
@@ -21537,7 +21537,7 @@
         ]
       },
       "put": {
-        "description": "Gives the account of the session its first password: for an account that has none\n(`hasPassword` of `getMe`), which was made by a sign-in through an organization's\nprovider. No password is asked for, as there is none: what vouches is a session\nmade through a provider in the last five minutes. Any other session is 403 with\nthe reason `sign_in_again`: the account signs in through the provider again\n(`startOidcLogin`) and sends the request from the session that comes of it.\nFrom then on the account signs in with it (`login`) by its user name, and reaches\nits own space so, also once it is no longer in the organization whose provider made\nit; an organization that takes only sessions made through its provider goes on\nasking for those (`sso_required`). The account's other sessions end, and this one\ngoes on under a new cookie, as after `changePassword`.\n\nFrom then on the account's own space takes only sessions that have shown the\npassword (`password_sign_in_required`, see \"The user's own space\"): this session,\nwhich was made through a provider and set the password without being asked for\none, opens it no more until it gives the password (`confirmPassword`). Its\nwebsocket connections stay open and hear no more of the space; those of the\naccount's other sessions are closed.\n\nOnce only: an account that has a password is 409, and changes it with\n`changePassword`. The password must satisfy the Korean PIPA password creation rules (8+\ncharacters with 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8\nbytes, no control characters, fewer than 4 identical consecutive characters, and distinct\nfrom the account's user name and email); otherwise the request is 400 and `errors` names\n`password`.",
+        "description": "Gives the account of the session its first password: for an account that has none\n(`hasPassword` of `getMe`), which was made by a sign-in through an organization's\nprovider. No password is asked for, as there is none: what vouches is a session\nmade through a provider in the last five minutes. Any other session is 403 with\nthe reason `sign_in_again`: the account signs in through the provider again\n(`startOidcLogin`) and sends the request from the session that comes of it.\nFrom then on the account signs in with it (`login`) once it has an email address of\nits own (`requestEmailChange`; one made through a provider has none), and reaches\nits own space so, also once it is no longer in the organization whose provider made\nit; an organization that takes only sessions made through its provider goes on\nasking for those (`sso_required`). The account's other sessions end, and this one\ngoes on under a new cookie, as after `changePassword`.\n\nFrom then on the account's own space takes only sessions that have shown the\npassword (`password_sign_in_required`, see \"The user's own space\"): this session,\nwhich was made through a provider and set the password without being asked for\none, opens it no more until it gives the password (`confirmPassword`). Its\nwebsocket connections stay open and hear no more of the space; those of the\naccount's other sessions are closed.\n\nOnce only: an account that has a password is 409, and changes it with\n`changePassword`. The password must satisfy the Korean PIPA password creation rules (8+\ncharacters with 3+ character types or 10+ characters with 2+ types, at most 1024 UTF-8\nbytes, no control characters, fewer than 4 identical consecutive characters, and distinct\nfrom the account's handle and email); otherwise the request is 400 and `errors` names\n`password`.",
         "operationId": "setPassword",
         "requestBody": {
           "content": {
@@ -33538,7 +33538,7 @@
     },
     "/api/v1/w/{workspaceId}/members": {
       "get": {
-        "description": "Everybody who is in the workspace, its guests too, each with their login name, the\nname they are shown by and what they are in the workspace (`admin`, `member` or\n`guest`). The oldest membership first, and then by the identifier of the user.\n\nFor the workspace's administrators: anybody else who works there is refused (403),\nand a guest of the workspace is told that it is not there (404).",
+        "description": "Everybody who is in the workspace, its guests too, each with their handle, the\nname they are shown by and what they are in the workspace (`admin`, `member` or\n`guest`). The oldest membership first, and then by the identifier of the user.\n\nFor the workspace's administrators: anybody else who works there is refused (403),\nand a guest of the workspace is told that it is not there (404).",
         "operationId": "getWorkspaceMembers",
         "parameters": [
           {
@@ -33750,7 +33750,7 @@
     },
     "/api/v1/w/{workspaceId}/overview": {
       "get": {
-        "description": "The workspace (its name, its organization, what that organization is and what the\ncaller is in the workspace), the caller (their login name and the name they are\nshown by, not their email), and every container of the workspace the caller reads:\nthose they are a member of, by a role of their own or of a group they are in, and its open ones\nunless they are a guest of it. Oldest first. An administrator is not given the\nprivate containers they only manage. Each says what the caller is on it (`joined`,\n`myRole`, absent where they are no member: an open container they read all the same),\nand a board the properties its cards take (`cardProperties`), joined or not: what\n`getCards` filters by and `patchCard` writes. A personal API token is given no\ndiary. 404 unless the caller is a member of the workspace.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The workspace (its name, its organization, what that organization is and what the\ncaller is in the workspace), the caller (their handle and the name they are\nshown by, not their email), and every container of the workspace the caller reads:\nthose they are a member of, by a role of their own or of a group they are in, and its open ones\nunless they are a guest of it. Oldest first. An administrator is not given the\nprivate containers they only manage. Each says what the caller is on it (`joined`,\n`myRole`, absent where they are no member: an open container they read all the same),\nand a board the properties its cards take (`cardProperties`), joined or not: what\n`getCards` filters by and `patchCard` writes. A personal API token is given no\ndiary. 404 unless the caller is a member of the workspace.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getWorkspaceOverview",
         "parameters": [
           {
@@ -37820,7 +37820,7 @@
     },
     "/api/v1/w/{workspaceId}/users": {
       "get": {
-        "description": "Up to ten of the users the user sees in the workspace: whoever works there sees its\nmembers and who is on a board of it with them, a guest only who is on a board of it\nwith them; and the user. With `search` those whose login name, display name or a\npart of whose name (either way round, and the name they wrote) has that text in it,\nwhatever the case of the letters, without it the ten oldest accounts. Oldest account\nfirst.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Up to ten of the users the user sees in the workspace: whoever works there sees its\nmembers and who is on a board of it with them, a guest only who is on a board of it\nwith them; and the user. With `search` those whose handle, display name or a\npart of whose name (either way round, and the name they wrote) has that text in it,\nwhatever the case of the letters, without it the ten oldest accounts. Oldest account\nfirst.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getWorkspaceUsers",
         "parameters": [
           {

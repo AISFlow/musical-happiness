@@ -25,7 +25,7 @@ pub(super) struct WorkspaceArguments {
 pub(super) struct FindPeopleArguments {
     /// The workspace, as `list_workspaces` names it.
     pub(super) workspace_id: String,
-    /// Text their login name or name holds, in any case; left out, the ten oldest
+    /// Text their handle or name holds, in any case; left out, the ten oldest
     /// accounts.
     #[serde(default)]
     pub(super) q: Option<String>,

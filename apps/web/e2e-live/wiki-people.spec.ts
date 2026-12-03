@@ -196,7 +196,6 @@ test('a guest comes in by a link to one wiki, and writes in it with nothing else
   await expect(guestPage.getByTestId('invite-summary')).toContainText(`the wiki “${title}”`);
   const guest = person('wiki-guest');
   const form = guestPage.getByTestId('invite-register-form');
-  await form.getByLabel(/^username \(for sign-in\)$/i).fill(guest.username);
   await form.getByLabel(/email/i).fill(guest.email);
   await form.getByLabel(/^password$/i).fill(guest.password);
   await form.getByLabel(/^confirm password$/i).fill(guest.password);

@@ -120,7 +120,8 @@ async fn handle_get_my_personal_data(
 
 /// Change the user's account
 ///
-/// Changes what the body names of the user of the session's name: its parts
+/// Changes what the body names of the user of the session: its handle (`username`),
+/// which others @mention it by, and its name: the parts of its name
 /// (`firstName`, `lastName`, `latinFirstName`, `latinLastName`), the name they wrote to
 /// be shown by (`customName`), which of them they are shown by (`nameShown`), the title
 /// and the credentials. White space around a part is dropped, and empty or `null` is
@@ -130,9 +131,14 @@ async fn handle_get_my_personal_data(
 /// U+2800, U+3164, U+FEFF, U+FFA0, U+FFF9–U+FFFB). `title` is a
 /// code of its list or `null`; `credentials` at most three codes of their list, each
 /// once, in the order they are written, or `null` for none. `displayName` follows: the
-/// server makes it from these (`contracts/name-vectors.json`). A member that is no such
-/// thing, or a value that breaks these rules, is refused (400 naming it) and changes
-/// nothing. Answers the user as `getMe` does.
+/// server makes it from these (`contracts/name-vectors.json`). The handle is a string
+/// without the white space around it, not blank, of at most 64 characters, without `@`,
+/// control characters and characters that show nothing, break a line or turn the text
+/// around; it is the account's in any letter case, and one that another account
+/// (deleted or not) or a registration that waits has is 409 with the reason
+/// `username_taken`, naming `username`. A member that is no such thing, or a value that
+/// breaks these rules, is refused (400 naming it) and changes nothing; all of the
+/// change is made, or none. Answers the user as `getMe` does.
 #[utoipa::path(
     patch,
     path = "/users/me",
@@ -146,12 +152,28 @@ async fn handle_patch_me(
     RequiredSession(session): RequiredSession,
     body: Bytes,
 ) -> ApiResult {
-    let members = json_object(decode_json(&body)?)?;
-    let change = PersonNameChange::from_members(&members)?;
-    let mut user = if change.is_empty() {
+    let mut members = json_object(decode_json(&body)?)?;
+    let handle = members
+        .remove("username")
+        .map(|value| fvoci_model::handle_member(&value))
+        .transpose();
+    let (handle, change) = match (handle, PersonNameChange::from_members(&members)) {
+        (Ok(handle), Ok(change)) => (handle, change),
+        (handle, change) => {
+            // Told in the order of the members' names, as the name's own are.
+            let mut each: Vec<fvoci_model::Refusal> = change.err().into_iter().flatten().collect();
+            each.extend(handle.err().map(Into::into));
+            each.sort_by(|one, other| one.pointer.cmp(&other.pointer));
+            let mut refused = fvoci_model::Refusals::new();
+            refused.extend(each);
+            return Err(refused.into());
+        }
+    };
+    let mut user = if change.is_empty() && handle.is_none() {
         app.user(&session.user_id).await?
     } else {
-        app.change_person_name(&session.user_id, &change).await?
+        app.change_account(&session.user_id, handle.as_deref(), &change)
+            .await?
     };
     crate::app::sanitize(&mut user);
     Ok(json_response(&user))

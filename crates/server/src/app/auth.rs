@@ -5,14 +5,14 @@ use std::time::Instant;
 
 use fvoci_model::{
     CheckedAccount, MAXIMUM_PASSWORD_BYTES, PersonName, RegisterRequest, Registration, Session,
-    User, check_new_password_for, new_id,
+    User, check_new_password_for, derive_handle_base, new_id,
 };
 use fvoci_store::{ConfirmedPassword, SignupLookup, StoreError, Taken};
 
 use super::oidc_pending::require_fresh_sign_in;
 use super::{App, Device};
 use crate::auth::hash_queue::QueueError;
-use crate::auth::limiter::RetryAfter;
+use crate::auth::limiter::{LimitSubject, RetryAfter};
 use crate::auth::now_millis;
 use crate::auth::password::{Verdict, hash_password, verify_against_no_account, verify_password};
 use crate::auth::secret::{new_secret, token_digest};
@@ -23,9 +23,10 @@ impl App {
     /// Checks a user's password and returns the token of a new session. The token is
     /// handed out here and nowhere else: the store keeps its digest only.
     ///
-    /// The user is looked up by name and, if no user has that name, by email address.
-    /// `user_agent` is what the client said it is, kept with the session. `address` is
-    /// where the attempt comes from, for the limits on login attempts.
+    /// The user is looked up by email address, without the white space around it and in
+    /// any letter case: an account is signed in to by its address alone. `user_agent`
+    /// is what the client said it is, kept with the session. `address` is where the
+    /// attempt comes from, for the limits on login attempts.
     ///
     /// A password that is right but stored with outdated hashing parameters is hashed
     /// anew and stored again.
@@ -34,10 +35,10 @@ impl App {
     ///
     /// Returns a 429 with the time to wait if the attempt is one too many: for its
     /// address, for its address at this account, or for the account. Returns one and the
-    /// same 401 if no such user exists or the password is wrong, after the same work.
+    /// same 401 if no account has the address (none given, or a user name in its place,
+    /// included) or the password is wrong, after the same work.
     pub async fn login(
         &self,
-        username: &str,
         email: &str,
         password: &str,
         user_agent: &str,
@@ -48,7 +49,7 @@ impl App {
             outcome: LoginOutcome::Abandoned,
         };
         let result = self
-            .check_login(username, email, password, user_agent, address)
+            .check_login(email.trim(), password, user_agent, address)
             .await;
         ending.outcome = login_outcome(&result);
         result
@@ -57,30 +58,28 @@ impl App {
     /// The work of [`App::login`], unmeasured.
     async fn check_login(
         &self,
-        username: &str,
         email: &str,
         password: &str,
         user_agent: &str,
         address: Option<IpAddr>,
     ) -> Result<String, AppError> {
-        // The attempt is counted at the names it gives, and before any of them is
-        // looked up: who has to wait must not depend on whether there is an account.
-        let mut names: Vec<&str> = [username, email]
-            .into_iter()
-            .filter(|name| !name.is_empty())
-            .collect();
-        if names.is_empty() {
-            names.push("");
-        }
+        // The attempt is counted at the address it gives, and before it is looked up:
+        // who has to wait must not depend on whether there is an account. One that
+        // gives none is counted where it comes from only.
+        let given: &[LimitSubject<'_>] = if email.is_empty() {
+            &[]
+        } else {
+            &[LimitSubject::Email(email)]
+        };
         let attempt = self
             .login_limiter()
-            .admit_login(&names, address, Instant::now())
+            .admit_login(given, address, Instant::now())
             .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
 
-        let (user, found_by) = self.find_account(username, email).await?;
-        // Asked whatever was found, as the email address is: the work of a login must
-        // not tell whether there is an account or a registration of that name.
-        let signup = self.find_signup(username, email).await?;
+        let user = self.find_account(email).await?;
+        // Asked whatever was found: the work of a login must not tell whether there is
+        // an account or a registration at the address.
+        let signup = self.find_signup(SignupLookup::Email(email)).await?;
 
         // Nothing this long was ever set as a password; it is not worth a hash.
         if password.len() > MAXIMUM_PASSWORD_BYTES {
@@ -132,7 +131,7 @@ impl App {
             return Err(incorrect_login());
         }
 
-        attempt.succeeded(found_by);
+        attempt.succeeded(LimitSubject::Email(email));
         if verdict == Verdict::MatchWithOutdatedHash {
             self.store_current_hash(&user, password).await;
         }
@@ -201,55 +200,26 @@ impl App {
             .map_err(|error| AppError::from(error).context("unable to create session"))
     }
 
-    /// The account a login names, by its name or else by its email address, and the
-    /// one of the two it was found by (the name if none): for the limiter, the one a
-    /// success is for.
-    ///
-    /// The email address is looked up whenever it is given, also after the name found
-    /// an account: the work of a login, which the metrics of the database count, must
-    /// not tell whether there is an account of that name.
-    async fn find_account<'n>(
-        &self,
-        username: &'n str,
-        email: &'n str,
-    ) -> Result<(Option<User>, &'n str), AppError> {
-        let by_name = match username {
-            "" => None,
-            name => self.find_user_for_login(Lookup::Username(name)).await?,
-        };
-        let by_email = match email {
-            "" => None,
-            email => self.find_user_for_login(Lookup::Email(email)).await?,
-        };
-        Ok(match (by_name, by_email) {
-            (Some(user), _) => (Some(user), username),
-            (None, Some(user)) => (Some(user), email),
-            (None, None) => (None, username),
-        })
+    /// The account at the email address a login gives, in any letter case. The address
+    /// is looked up whatever it is, an empty one or a user name in its place too, which
+    /// no account has: the work of a login, which the metrics of the database count,
+    /// must not tell what was sent.
+    async fn find_account(&self, email: &str) -> Result<Option<User>, AppError> {
+        self.find_user_for_login(Lookup::Email(email)).await
     }
 
-    /// The registration whose address is not confirmed yet that a login names, by its
-    /// name or else by its email address; both are asked whenever they are given, as
-    /// [`App::find_account`] asks of the accounts.
+    /// The registration whose address is not confirmed yet that `lookup` names (by its
+    /// handle or its address, in any letter case), if it has not ended. A login asks it
+    /// whatever its address is, as [`App::find_account`] asks of the accounts: no
+    /// registration has an empty one.
     pub(super) async fn find_signup(
         &self,
-        username: &str,
-        email: &str,
+        lookup: SignupLookup<'_>,
     ) -> Result<Option<fvoci_store::Signup>, AppError> {
-        let now = now_millis();
-        let mut found = None;
-        for lookup in [SignupLookup::Username(username), SignupLookup::Email(email)] {
-            if matches!(lookup, SignupLookup::Username("") | SignupLookup::Email("")) {
-                continue;
-            }
-            let signup = self
-                .store()
-                .live_signup(lookup, now)
-                .await
-                .map_err(|error| AppError::from(error).context("looking up a registration"))?;
-            found = found.or(signup);
-        }
-        Ok(found)
+        self.store()
+            .live_signup(lookup, now_millis())
+            .await
+            .map_err(|error| AppError::from(error).context("looking up a registration"))
     }
 
     /// Looks a user up for a login; a user who is not there is `None`. An account that
@@ -400,6 +370,7 @@ impl App {
             return self.sign_up_alone(request, &device, attempt).await;
         };
         let mut user = self.new_account(request.account(), None).await?;
+        let skip_handle = request.account().skipped_handle();
         let policy = if self.settings().takes_several_organizations() {
             fvoci_store::FoundingPolicy::FirstOrNew
         } else {
@@ -407,7 +378,7 @@ impl App {
         };
         match self
             .store()
-            .sign_up_with_policy(&mut user, name, policy)
+            .sign_up_with_policy(&mut user, name, policy, skip_handle.as_deref())
             .await
         {
             Ok(workspace_id) => {
@@ -455,9 +426,10 @@ impl App {
             return Err(AppError::invitation_required());
         }
         let mut user = self.new_account(request.account(), None).await?;
+        let skip_handle = request.account().skipped_handle();
         let own_space = self
             .store()
-            .sign_up_alone(&mut user)
+            .sign_up_alone(&mut user, skip_handle.as_deref())
             .await
             .map_err(account_error)?;
         drop(attempt);
@@ -489,22 +461,25 @@ impl App {
     /// The account `account` asks for, not stored yet: under a new identifier, with
     /// the hash of its password. `replacing` is the digest of the
     /// marker of the registration this account replaces, whose name and address are
-    /// its own to take again.
+    /// its own to take again. An account that chose no handle has none yet (an empty
+    /// `username`): the store gives it the first free one its address makes, as it
+    /// stores it, which nobody is told is taken.
     ///
     /// # Errors
     ///
-    /// Returns a conflict error if the name or the email address is taken, in any letter
-    /// case, and a 429 if the server has too much password work to do.
+    /// Returns a conflict error if the handle it chose or the email address is taken, in
+    /// any letter case, and a 429 if the server has too much password work to do.
     pub(crate) async fn new_account(
         &self,
         account: &CheckedAccount,
         replacing: Option<&str>,
     ) -> Result<User, AppError> {
-        check_new_password_for(
-            account.password(),
-            Some(account.username()),
-            Some(account.email()),
-        )?;
+        let made_handle = account
+            .username()
+            .is_none()
+            .then(|| derive_handle_base(account.email()));
+        let handle = account.username().or(made_handle.as_deref());
+        check_new_password_for(account.password(), handle, Some(account.email()))?;
         // Asked first so that a taken name costs no hash. Two registrations at once
         // both pass these, and then the unique indexes decide: the same conflict.
         // A registration whose address is not confirmed yet holds its name and address
@@ -512,11 +487,12 @@ impl App {
         let held_by_another = |signup: Option<fvoci_store::Signup>| {
             signup.is_some_and(|signup| Some(signup.browser_hash.as_str()) != replacing)
         };
-        if self
-            .find_user_for_login(Lookup::Username(account.username()))
-            .await?
-            .is_some()
-            || held_by_another(self.find_signup(account.username(), "").await?)
+        if let Some(chosen) = account.username()
+            && (self
+                .find_user_for_login(Lookup::Username(chosen))
+                .await?
+                .is_some()
+                || held_by_another(self.find_signup(SignupLookup::Username(chosen)).await?))
         {
             return Err(username_taken());
         }
@@ -531,7 +507,10 @@ impl App {
             .find_user_for_login(Lookup::Email(account.email()))
             .await?
             .is_some();
-        let registered = held_by_another(self.find_signup("", account.email()).await?);
+        let registered = held_by_another(
+            self.find_signup(SignupLookup::Email(account.email()))
+                .await?,
+        );
         if had || registered || kept {
             return Err(email_taken());
         }
@@ -570,7 +549,7 @@ impl App {
         let record_age = age_required || account.confirmed_age();
         Ok(User {
             id: new_id(),
-            username: account.username().to_owned(),
+            username: account.username().unwrap_or_default().to_owned(),
             email: account.email().to_owned(),
             name: PersonName {
                 custom_name: account.display_name().to_owned(),
@@ -614,7 +593,7 @@ impl App {
     /// # Errors
     ///
     /// Returns a 429 with the time to wait if the old password was got wrong too often,
-    /// as for a login to the account by its name: a session is not the password, and
+    /// as for a login to the account at its address: a session is not the password, and
     /// whoever holds one must not get to guess at it without end. Returns a bad-request
     /// error if `new_password` violates [`check_new_password_for`] (`newPassword`) or if
     /// the old password is wrong, a not-found error if there is no such user, a conflict
@@ -734,7 +713,7 @@ impl App {
     /// Returns a conflict for an account that has no password, whose space takes any
     /// session, and for a password that was changed while this was under way. A wrong
     /// password and too many of them are refused as `App::confirm_password` refuses
-    /// them, naming `password`: counted with the logins to the account by its name.
+    /// them, naming `password`: counted with the logins to the account at its address.
     /// Returns a not-found error if there is no such user, or the store's error.
     pub async fn confirm_session_password(
         &self,
@@ -798,7 +777,7 @@ impl App {
     /// # Errors
     ///
     /// Returns a 429 with the time to wait if the password was got wrong too often, as
-    /// for a login to the account by its name: a session is not the password, and
+    /// for a login to the account at its address: a session is not the password, and
     /// whoever holds one must not get to guess at it without end. Returns 400 with the
     /// reason `invalid_credentials`, naming `wrong.field`, if the password is wrong.
     pub(crate) async fn confirm_password(
@@ -808,14 +787,15 @@ impl App {
         wrong: WrongPassword,
         address: Option<IpAddr>,
     ) -> Result<(), AppError> {
-        // Counted with the logins to the account by its name, and one at a time from an
-        // address, like them.
+        // Counted with the logins to the account at its address, and one at a time from
+        // an address, like them.
+        let subject = password_limit_subject(user);
         let attempt = self
             .login_limiter()
-            .admit_login(&[&user.username], address, Instant::now())
+            .admit_login(&[subject], address, Instant::now())
             .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
         let holder = PasswordHolder {
-            username: &user.username,
+            limit_subject: subject,
             password_hash: &user.password_hash,
             locked: user.password_is_locked(),
         };
@@ -841,7 +821,7 @@ impl App {
             && self.verify(holder.password_hash, password).await? != Verdict::Mismatch
             && !holder.locked;
         if right {
-            attempt.succeeded(holder.username);
+            attempt.succeeded(holder.limit_subject);
         } else {
             attempt.failed(Instant::now());
         }
@@ -852,12 +832,28 @@ impl App {
 /// Whose password is asked for: an account's, or a registration's that waits.
 #[derive(Clone, Copy)]
 pub(super) struct PasswordHolder<'a> {
-    /// The name its failed attempts are counted at.
-    pub(super) username: &'a str,
+    /// What its failed attempts are counted at, as the logins to it are: its email
+    /// address, or the account's identifier where it has none
+    /// ([`password_limit_subject`]).
+    pub(super) limit_subject: LimitSubject<'a>,
     /// An Argon2id PHC string.
     pub(super) password_hash: &'a str,
     /// Whether the password is taken nowhere ([`User::password_locked_at`]).
     pub(super) locked: bool,
+}
+
+/// What the attempts at the password of `user` are counted at: the email address a login
+/// gives, or the identifier of an account that has no address of its own (one made
+/// through a provider, or whose address was taken back), which signs in by no password
+/// until it has one. Not its handle: the account changes that at will, which would
+/// start the count anew, and anybody can send a handle to the login as an address,
+/// which would lock the account's own sessions out.
+pub(crate) fn password_limit_subject(user: &User) -> LimitSubject<'_> {
+    if user.email.is_empty() {
+        LimitSubject::UserId(&user.id)
+    } else {
+        LimitSubject::Email(&user.email)
+    }
 }
 
 /// What a login looks a user up by.

@@ -11,7 +11,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { WORKSPACE } from './address.ts';
-import { openApp, pressInBar, showSidebar, sidebar, stageOf, strip } from './shell.support.ts';
+import { openApp, pressInBar, showSidebar, sidebar, strip } from './shell.support.ts';
 import { goInside } from './wiki.support.ts';
 
 const settings = (page: Page): Locator => page.getByTestId('settings-dialog');
@@ -113,8 +113,6 @@ test('a course exam being written: "back" asks, and "back" again keeps what was 
   page,
 }) => {
   await openApp(page);
-  // A phone opens the exam from the bar's menu, which gives it no entry of its own.
-  test.skip((await stageOf(page)) === 'compact', 'the exam dialog takes no entry on a phone');
   const courseId = await page.evaluate(async (workspaceId) => {
     const { backend } = (
       window as unknown as {

@@ -11,10 +11,10 @@ import { BackendError } from '$lib/state/index.ts';
 
 afterEach(cleanup);
 
-function mount(onSet: (password: string) => Promise<void>) {
+function mount(onSet: (password: string) => Promise<void>, email = 'grace@example.test') {
   const props = {
     username: 'grace',
-    email: 'grace@example.test',
+    email,
     onSet: vi.fn(onSet),
     onSignInAgain: vi.fn(() => Promise.resolve()),
     onDismiss: vi.fn(),
@@ -43,7 +43,7 @@ describe('the notice to set a password', () => {
     await setPassword('a long password');
     expect(props.onSet).toHaveBeenCalledExactlyOnceWith('a long password');
     const done = await screen.findByTestId('password-notice-done');
-    expect(done).toHaveTextContent('Your username is grace');
+    expect(done).toHaveTextContent('signing in with your email address (grace@example.test)');
     const close = screen.getByRole('button', { name: 'Close' });
     await waitFor(() => {
       expect(close).toHaveFocus();
@@ -51,6 +51,14 @@ describe('the notice to set a password', () => {
     await fireEvent.click(close);
     expect(props.onClose).toHaveBeenCalledOnce();
     expect(props.onDismiss).not.toHaveBeenCalled();
+  });
+
+  it('tells an account with no address of its own to add one before it signs in by the password', async () => {
+    mount(() => Promise.resolve(), '');
+    await setPassword('a long password');
+    const done = await screen.findByTestId('password-notice-done');
+    expect(done).toHaveTextContent('add your email address in the settings first');
+    expect(done).not.toHaveTextContent('grace');
   });
 
   it('leads a session too old to vouch through the provider again', async () => {

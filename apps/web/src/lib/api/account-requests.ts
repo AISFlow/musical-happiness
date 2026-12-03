@@ -2,7 +2,7 @@
  * Account, authentication, invitation and workspace-list requests of the server
  * backend (`requests.ts`): pure HTTP calls that do not depend on a workspace path.
  */
-import type { NameChange } from '../logic/person-names.ts';
+import type { AccountPatch } from '../logic/person-names.ts';
 import type { Registered } from '../state/account-types.ts';
 import type {
   AcceptedInvitation,
@@ -24,10 +24,13 @@ import { safeOidcAuthorizationUrl } from '../state/oidc.ts';
 import { userOf, workspacesOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 
-/** The account as the server takes it: a display name that is empty is left out. */
+/**
+ * The account as the server takes it: a handle or a display name that is empty is left
+ * out, the handle for the server to make of the address.
+ */
 function accountOf(account: NewAccount): Schemas['NewAccount'] {
   return {
-    username: account.username,
+    ...(account.username?.trim() ? { username: account.username } : {}),
     email: account.email,
     password: account.password,
     ...(account.displayName ? { displayName: account.displayName } : {}),
@@ -296,7 +299,7 @@ export class AccountRequests {
     await this.#http.request(path, {}, { method: 'POST', json: request, rotates: true });
   }
 
-  async patchMe(patch: NameChange): Promise<User> {
+  async patchMe(patch: AccountPatch): Promise<User> {
     const change: Schemas['AccountChange'] = patch;
     return userOf(
       await this.#http.request<Schemas['User']>(

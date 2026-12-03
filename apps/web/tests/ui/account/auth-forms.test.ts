@@ -80,25 +80,52 @@ describe('Caps Lock', () => {
 });
 
 describe('the sign-in page', () => {
-  it('leaves names and addresses as typed, and says the rule of the user name', async () => {
+  it('signs in at an address, left as typed, and asks no handle of a new account', async () => {
     signIn();
     const login = screen.getByLabelText(m.account_login());
+    expect(login).toHaveAttribute('type', 'email');
+    expect(login).toHaveAttribute('name', 'email');
+    expect(login).toHaveAttribute('autocomplete', 'email');
     expect(login).toHaveAttribute('autocapitalize', 'none');
     expect(login).toHaveAttribute('autocorrect', 'off');
     expect(login).toHaveAttribute('spellcheck', 'false');
     await fireEvent.click(await screen.findByRole('button', { name: m.account_to_register() }));
-    const username = screen.getByLabelText(m.account_username());
-    expect(username).toHaveAccessibleDescription(m.account_username_hint());
-    expect(username).toHaveAttribute('autocapitalize', 'none');
-    expect(screen.getByLabelText(m.account_email())).toHaveAttribute('spellcheck', 'false');
+    expect(screen.queryByRole('textbox', { name: /username|아이디/i })).toBeNull();
+    const email = screen.getByLabelText(m.account_email());
+    expect(email).toHaveAttribute('spellcheck', 'false');
+    expect(email).toHaveAttribute('autocapitalize', 'none');
     expect(screen.getByLabelText(m.account_display_name())).not.toBeRequired();
+    // The address first, then the name, then the password.
+    const form = screen.getByTestId('register-form');
+    const order = [...form.querySelectorAll('input[name]')].map((field) =>
+      field.getAttribute('name'),
+    );
+    expect(
+      order.filter((name) => ['email', 'displayName', 'password'].includes(name ?? '')),
+    ).toEqual(['email', 'displayName', 'password']);
+  });
+
+  it('tells a password that is the handle the address makes as unmet, as the server refuses it', async () => {
+    signIn();
+    await fireEvent.click(await screen.findByRole('button', { name: m.account_to_register() }));
+    await fireEvent.input(screen.getByLabelText(m.account_email()), {
+      target: { value: 'alex.1234+work@example.com' },
+    });
+    const password = screen.getByLabelText(/^password$/i);
+    const distinct = screen.getByTestId('password-rule-distinct');
+    // Long enough and of three classes: only the handle `alex.1234` makes it unmet.
+    await fireEvent.input(password, { target: { value: 'Alex.1234' } });
+    expect(screen.getByTestId('password-rule-classes')).toHaveTextContent('✓');
+    expect(distinct).toHaveTextContent('•');
+    await fireEvent.input(password, { target: { value: 'alex.12345' } });
+    expect(distinct).toHaveTextContent('✓');
   });
 
   it('puts the focus in the first field of the form it turns to', async () => {
     signIn();
     await fireEvent.click(await screen.findByRole('button', { name: m.account_to_register() }));
     await tick();
-    expect(screen.getByLabelText(m.account_username())).toHaveFocus();
+    expect(screen.getByLabelText(m.account_email())).toHaveFocus();
     await fireEvent.click(screen.getByRole('button', { name: m.account_to_sign_in() }));
     await tick();
     expect(screen.getByLabelText(m.account_login())).toHaveFocus();
@@ -119,7 +146,7 @@ describe('the sign-in page', () => {
     const link = await screen.findByRole('link', { name: m.reset_forgot() });
     expect(link).toHaveAttribute('href', '/base/forgot-password');
     const login = screen.getByLabelText(m.account_login());
-    // A user name is no address: the page starts empty.
+    // What is no address yet: the page starts empty.
     await fireEvent.input(login, { target: { value: 'grace' } });
     expect(link).toHaveAttribute('href', '/base/forgot-password');
     await fireEvent.input(login, { target: { value: ' grace+work@example.com ' } });

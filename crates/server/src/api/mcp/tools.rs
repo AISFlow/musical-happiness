@@ -166,7 +166,7 @@ impl Tool {
                  list_cards or save_card."
             }
             Self::FindPeople => {
-                "Up to ten people of the workspace whose login name or name holds q, as the caller \
+                "Up to ten people of the workspace whose handle or name holds q, as the caller \
                  sees them (no email): the ids to give a card's people property or mention in \
                  Markdown as @[name](fvoci-user://<id>)."
             }

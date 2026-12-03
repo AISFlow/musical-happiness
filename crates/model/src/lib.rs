@@ -45,6 +45,7 @@ mod file_version;
 mod files;
 mod geo;
 mod graph;
+mod handle;
 mod id;
 mod invitation;
 mod linked;
@@ -253,6 +254,11 @@ pub use geo::{
 pub use graph::{
     GRAPH_DEFAULT_LIMIT, GRAPH_MAX_LIMIT, GraphContainerKind, GraphEdge, GraphEdgeKind, GraphKinds,
     GraphNode, GraphNodeKind, ParseGraphNodeKindError, WorkspaceGraph,
+};
+pub use handle::{
+    FALLBACK_HANDLE, HANDLE_BASE_MAX_LENGTH, LAST_NUMBERED_HANDLE, chooses_handle,
+    derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
+    random_handle,
 };
 pub use id::{is_id, new_id};
 pub use invitation::{

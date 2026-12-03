@@ -54,6 +54,7 @@ mod email_revert;
 mod favorites;
 mod files;
 mod foreign_key_indexes;
+mod handles;
 mod image_files;
 mod instance_role_scope;
 mod invitations;

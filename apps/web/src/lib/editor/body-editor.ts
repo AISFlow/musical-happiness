@@ -52,7 +52,7 @@ export interface BodyEditorProps {
   editable?: boolean;
   /**
    * The people who can be mentioned: by the name they are shown by, or by one
-   * of the other names they are found by (`also`: the login name and the
+   * of the other names they are found by (`also`: the handle and the
    * parts of their name).
    */
   users?: readonly { id: string; name: string; also?: readonly string[] }[];

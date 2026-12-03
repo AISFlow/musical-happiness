@@ -8,9 +8,7 @@ use serde_json::{Value, json};
 
 use crate::common::ROOT_WS;
 use crate::common::TEST_WS;
-use crate::common::{
-    Client, PASSWORD, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, USER1_USERNAME,
-};
+use crate::common::{Client, PASSWORD, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID};
 
 /// Retired `/api/v1/hello` returns 404.
 #[tokio::test]
@@ -308,7 +306,7 @@ async fn an_answer_without_a_result_has_no_body_and_no_content_type() {
         (
             Method::POST,
             "/login".to_owned(),
-            json!({"username": USER1_USERNAME, "password": PASSWORD}),
+            json!({"email": "user1@sample.com", "password": PASSWORD}),
         ),
         (Method::POST, "/logout".to_owned(), Value::Null),
     ];

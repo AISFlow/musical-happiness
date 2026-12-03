@@ -53,6 +53,45 @@ function trimUnicode(text: string): string {
   return text.replace(LEADING_UNICODE_SPACE, '').replace(TRAILING_UNICODE_SPACE, '');
 }
 
+/** The handle base the server gives an account that chose none (`HANDLE_BASE_MAX_LENGTH`). */
+const HANDLE_BASE_MAX_LENGTH = 59;
+/** The base of an address with nothing usable before its `@` (`FALLBACK_HANDLE`). */
+const FALLBACK_HANDLE = 'user';
+const HANDLE_SEPARATOR = /^[._-]$/;
+const HANDLE_LETTER = /^[A-Za-z0-9]$/;
+const SEPARATORS_AROUND = /^[._-]+|[._-]+$/g;
+const SEPARATORS_AT_END = /[._-]+$/;
+
+/**
+ * The base of the handle the server makes of `email` for an account that chose
+ * none, as `derive_handle_base` in `crates/model/src/handle.rs` makes it: the
+ * part before the `@` without a `+tag`, in lower case, of ASCII letters, digits,
+ * `.`, `_` and `-` (a run of anything else is one `-`), without separators at
+ * either end, at most 59 characters; `user` where nothing is left. A password
+ * that is it is refused as one that is the handle is.
+ */
+export function deriveHandleBase(email: string): string {
+  const local = trimUnicode(email).split('@')[0] ?? '';
+  const untagged = local.split('+')[0] ?? '';
+  let base = '';
+  let inOtherRun = false;
+  for (const ch of untagged) {
+    if (HANDLE_LETTER.test(ch) || HANDLE_SEPARATOR.test(ch)) {
+      base += ch.toLowerCase();
+      inOtherRun = false;
+    } else if (!inOtherRun) {
+      if (!base.endsWith('-')) base += '-';
+      inOtherRun = true;
+    }
+  }
+  // All ASCII: as many UTF-16 code units as characters.
+  const clamped = base
+    .replace(SEPARATORS_AROUND, '')
+    .slice(0, HANDLE_BASE_MAX_LENGTH)
+    .replace(SEPARATORS_AT_END, '');
+  return clamped === '' ? FALLBACK_HANDLE : clamped;
+}
+
 /** Counts Unicode scalar values (code points), matching Rust `str::chars().count()`. */
 function countCodePoints(text: string): number {
   let count = 0;

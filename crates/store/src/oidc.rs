@@ -626,7 +626,7 @@ pub(crate) async fn admit(
             accounts::take_address_from_signup(scope, provider_email).await?;
             user.password_hash = String::new();
             user.email = String::new();
-            accounts::insert_account(scope, user, InstanceRole::User).await?;
+            accounts::insert_account(scope, user, InstanceRole::User, None).await?;
             insert_identity(scope, identity, &user.id, provider_email, user.created_at).await?;
             join_as_member(scope, &user.id).await?;
             session.user_id.clone_from(&user.id);
