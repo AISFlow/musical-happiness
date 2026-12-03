@@ -65,7 +65,7 @@ fn unreadable(message: impl std::fmt::Display) -> AppError {
 }
 
 /// A refusal of a spreadsheet past a bound (422 `spreadsheet_too_large`).
-fn too_large(message: impl std::fmt::Display) -> AppError {
+pub(super) fn too_large(message: impl std::fmt::Display) -> AppError {
     AppError::unprocessable_entity(message).with_reason(Reason::SpreadsheetTooLarge)
 }
 

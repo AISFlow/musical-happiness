@@ -23,7 +23,7 @@ pub use cells::{
 pub use infer::{InferredKind, choose_title_column, infer_column};
 pub use plan::{
     CardsPlan, ImportColumn, ImportRow, NewOptions, SpreadsheetCards, SpreadsheetPlanError,
-    plan_cards,
+    json_bytes, plan_cards,
 };
 
 /// The largest spreadsheet file read (16 MiB).

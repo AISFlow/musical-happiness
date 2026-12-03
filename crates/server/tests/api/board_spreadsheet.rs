@@ -721,20 +721,69 @@ async fn write_while(
     (took, failed)
 }
 
+/// What a writer beside an import of rows saw: how long the import took, how many
+/// writes it made meanwhile and the longest.
+struct Beside {
+    import_took: std::time::Duration,
+    writes: usize,
+    longest: std::time::Duration,
+}
+
+/// Adds the rows of `csv` to `board` as `options` maps them while a writer keeps adding a
+/// card: on SQLite, where every writer of the server waits for the write, to another
+/// board; on PostgreSQL, where only the writers of the board do, to the same. Every
+/// write beside it is stored, and the import adds `rows` cards.
+async fn import_beside(
+    ts: &TestServer,
+    board: &Container,
+    csv: String,
+    options: Value,
+    rows: u32,
+) -> Beside {
+    let on_sqlite = fvoci_store::testing::db_type_of_the_tests() == fvoci_store::DbType::Sqlite;
+    let beside = if on_sqlite {
+        board_with_status(ts, ContainerVisibility::Private).await.id
+    } else {
+        board.id.clone()
+    };
+    let started = std::time::Instant::now();
+    let importing = {
+        let (client, board_id) = (ts.client.clone(), board.id.clone());
+        tokio::spawn(async move {
+            import_cards(&client, &board_id, "many.csv", csv.into(), Some(options)).await
+        })
+    };
+    let (took, failed) = write_while(&ts.client, &beside, &importing).await;
+    let imported = importing.await.expect("the import ran");
+    let import_took = started.elapsed();
+    imported.check_created();
+    let imported: SpreadsheetCardsImported = imported.json();
+    assert_eq!(imported.imported_count, rows);
+    assert!(
+        failed.is_empty(),
+        "every write beside the import is stored: {failed:?}"
+    );
+    assert!(!took.is_empty(), "a write was made while the import ran");
+    let beside = Beside {
+        import_took,
+        writes: took.len(),
+        longest: took.iter().max().copied().unwrap_or_default(),
+    };
+    eprintln!(
+        "{rows} rows on {}: import {:?}, {} writes to {} board beside it, the longest {:?}",
+        if on_sqlite { "SQLite" } else { "PostgreSQL" },
+        beside.import_took,
+        beside.writes,
+        if on_sqlite { "another" } else { "the same" },
+        beside.longest,
+    );
+    beside
+}
+
 #[tokio::test]
 async fn a_writer_waits_briefly_while_five_thousand_rows_are_written() {
     let ts = Setup::native().start().await.init_basic().await;
     let board = board_with_status(&ts, ContainerVisibility::Private).await;
-    // On SQLite every writer of the server waits for the write: one of another board
-    // says how long. On PostgreSQL only the writers of the board do: one of the same.
-    let on_sqlite = fvoci_store::testing::db_type_of_the_tests() == fvoci_store::DbType::Sqlite;
-    let beside = if on_sqlite {
-        board_with_status(&ts, ContainerVisibility::Private)
-            .await
-            .id
-    } else {
-        board.id.clone()
-    };
     let csv: String = std::iter::once("Title,Status,Note,Points,Due\n".to_owned())
         .chain((1..=5_000).map(|row| {
             format!(
@@ -753,38 +802,180 @@ async fn a_writer_waits_briefly_while_five_thousand_rows_are_written() {
         {"column": 3, "target": "newProperty", "propertyType": "number"},
         {"column": 4, "target": "newProperty", "propertyType": "date"},
     ]});
-    let started = std::time::Instant::now();
-    let importing = {
-        let (client, board_id) = (ts.client.clone(), board.id.clone());
-        tokio::spawn(async move {
-            import_cards(&client, &board_id, "many.csv", csv.into(), Some(options)).await
-        })
-    };
-    let (took, failed) = write_while(&ts.client, &beside, &importing).await;
-    let imported = importing.await.expect("the import ran");
-    let import_took = started.elapsed();
-    imported.check_created();
-    let imported: SpreadsheetCardsImported = imported.json();
-    assert_eq!(imported.imported_count, 5_000);
-    let longest = took.iter().max().copied().unwrap_or_default();
-    eprintln!(
-        "5,000 rows on {}: import {import_took:?}, {} writes to {} board beside it, the longest {longest:?}",
-        if on_sqlite { "SQLite" } else { "PostgreSQL" },
-        took.len(),
-        if on_sqlite { "another" } else { "the same" },
+    let beside = import_beside(&ts, &board, csv, options, 5_000).await;
+    // About a second alone on a fast machine in a debug build, ten among the other tests:
+    // the bound is half the store's lock timeout, which the writes of one card at a time
+    // went past (19 s on SQLite, 44-78 s of the board held on PostgreSQL).
+    assert!(
+        beside.longest < std::time::Duration::from_secs(30),
+        "a writer waits well under the store's lock timeout, not {:?}",
+        beside.longest
     );
     assert!(
-        failed.is_empty(),
-        "every write beside the import is stored: {failed:?}"
+        beside.import_took < std::time::Duration::from_secs(60),
+        "the import is done within the store's lock timeout, not {:?}",
+        beside.import_took
     );
-    assert!(!took.is_empty(), "a write was made while the import ran");
+    ts.teardown().await;
+}
+
+/// A sheet of `rows` rows and `columns` columns of 20 two-letter choices each, of 100
+/// labels, mapped to new `multiSelect` properties: each card holds 800 bytes or so a
+/// column, an option's identifier a choice.
+fn choices_sheet(rows: usize, columns: usize) -> (String, Value) {
+    let header: Vec<String> = (0..columns).map(|at| format!("Tags {at}")).collect();
+    let lines = (0..rows).map(|row| {
+        let cell: Vec<String> = (0..20)
+            .map(|choice| format!("{:02}", (row + choice) % 100))
+            .collect();
+        vec![cell.join(";"); columns].join(",")
+    });
+    let csv = std::iter::once(header.join(","))
+        .chain(lines)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mapped: Vec<Value> = (0..columns)
+        .map(|column| json!({"column": column, "target": "newProperty", "propertyType": "multiSelect"}))
+        .collect();
+    (csv, json!({"columns": mapped}))
+}
+
+#[tokio::test]
+async fn the_most_the_bound_lets_cards_hold_is_written_while_a_writer_waits_briefly() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = board_with_status(&ts, ContainerVisibility::Private).await;
+    // 5,000 cards of eight such columns hold some 31 MiB: just within the bound.
+    let (csv, options) = choices_sheet(5_000, 8);
+    let beside = import_beside(&ts, &board, csv, options, 5_000).await;
     assert!(
-        longest < std::time::Duration::from_secs(15),
-        "a writer waits a few seconds at most, not {longest:?}"
+        beside.longest < std::time::Duration::from_secs(45),
+        "a writer waits under the store's lock timeout, not {:?}",
+        beside.longest
     );
-    assert!(
-        import_took < std::time::Duration::from_secs(60),
-        "the import is done in well under the store's lock timeout, not {import_took:?}"
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn rows_whose_cards_hold_too_much_are_refused_before_anything_is_stored() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = board_with_status(&ts, ContainerVisibility::Private).await;
+    // 700 cards of 63 such columns hold some 35 MiB.
+    let (csv, options) = choices_sheet(700, 63);
+    let made = import_board(
+        &ts.client,
+        "wide.csv",
+        csv.clone().into(),
+        Some(options.clone()),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(made.error_reason(), "spreadsheet_too_large");
+    let added = import_cards(&ts.client, &board.id, "wide.csv", csv.into(), Some(options)).await;
+    assert_eq!(added.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(added.error_reason(), "spreadsheet_too_large");
+    let after: Container = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{}", board.id))
+        .await
+        .json();
+    assert_eq!(
+        after.card_properties, board.card_properties,
+        "no property was added"
     );
+    assert_eq!(
+        cards_of(&ts.client, &board.id).await.len(),
+        1,
+        "no card was added"
+    );
+
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn an_import_waits_for_none_of_the_users_others() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = board_with_status(&ts, ContainerVisibility::Private).await;
+    let user_id = ts.client.me().await.id;
+    let options = json!({"columns": [{"column": 0, "target": "title"}]});
+    let running = ts.app.start_import(&user_id).expect("an import's place");
+    let made = import_board(
+        &ts.client,
+        "a.csv",
+        b"Title\nOne\n".to_vec(),
+        Some(options.clone()),
+    )
+    .await;
+    assert_eq!(made.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(made.error_reason(), "import_running");
+    let added = import_cards(
+        &ts.client,
+        &board.id,
+        "a.csv",
+        b"Title\nOne\n".to_vec(),
+        Some(options.clone()),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(added.error_reason(), "import_running");
+    assert_eq!(
+        cards_of(&ts.client, &board.id).await.len(),
+        1,
+        "no card was added"
+    );
+    drop(running);
+    import_board(
+        &ts.client,
+        "a.csv",
+        b"Title\nOne\n".to_vec(),
+        Some(options.clone()),
+    )
+    .await
+    .check_created();
+    import_cards(
+        &ts.client,
+        &board.id,
+        "a.csv",
+        b"Title\nOne\n".to_vec(),
+        Some(options),
+    )
+    .await
+    .check_created();
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_new_board_of_five_thousand_rows_numbers_and_orders_them_as_the_rows() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let csv: String = std::iter::once("Title,Stage\n".to_owned())
+        .chain((1..=5_000).map(|row| format!("row {row},{}\n", ["Todo", "Done"][row % 2])))
+        .collect();
+    let made = import_board(&ts.client, "many.csv", csv.into(), None).await;
+    made.check_created();
+    let made: SpreadsheetBoardImported = made.json();
+    assert_eq!(made.imported_count, 5_000);
+    // The places of cards one after another grow too long past some 1,900: the board's
+    // cards are placed anew, in the order of the rows.
+    let mut last_order = String::new();
+    for number in [1, 2, 1_899, 1_900, 1_901, 1_950, 2_500, 4_999, 5_000] {
+        let card: Card = ts
+            .client
+            .get(&format!(
+                "{TEST_WS}/boards/{}/cards/by-number/{number}",
+                made.board_id
+            ))
+            .await
+            .json();
+        assert_eq!(card.title, format!("row {number}"), "numbered as the rows");
+        assert!(
+            card.order > last_order,
+            "card {number} comes after the one before"
+        );
+        assert!(
+            card.order.len() <= 32,
+            "a place of {} characters",
+            card.order.len()
+        );
+        last_order = card.order;
+    }
     ts.teardown().await;
 }

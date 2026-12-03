@@ -547,8 +547,10 @@ fn card_bytes(card: &Block) -> usize {
     json_bytes(&card.fields).saturating_add(body)
 }
 
-/// How many bytes `value` is as JSON in UTF-8, counted as it is written out.
-fn json_bytes(value: &impl serde::Serialize) -> usize {
+/// How many bytes `value` is as JSON in UTF-8, counted as it is written out, without
+/// keeping it: what [`SPREADSHEET_MAX_CARD_BYTES`] counts of a card's fields and body.
+#[must_use]
+pub fn json_bytes(value: &impl serde::Serialize) -> usize {
     /// A writer that keeps nothing of what it is given but how much.
     struct Counted(usize);
     impl std::io::Write for Counted {

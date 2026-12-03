@@ -321,8 +321,8 @@ pub use spreadsheet_import::{
     SpreadsheetBoardImported, SpreadsheetCards, SpreadsheetCardsImported, SpreadsheetEncoding,
     SpreadsheetFormat, SpreadsheetImportOptions, SpreadsheetPlanError, SpreadsheetPreview,
     SpreadsheetWarning, SpreadsheetWarningCode, SpreadsheetWarnings, choose_title_column,
-    infer_column, is_email_address, is_importable_type, is_web_address, parse_checkbox, parse_day,
-    parse_number, plan_cards, split_choices,
+    infer_column, is_email_address, is_importable_type, is_web_address, json_bytes, parse_checkbox,
+    parse_day, parse_number, plan_cards, split_choices,
 };
 pub use subscription::{Subscriber, Subscription, SubscriptionError};
 pub use table_grid::{

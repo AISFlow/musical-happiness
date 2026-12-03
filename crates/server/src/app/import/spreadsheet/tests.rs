@@ -317,3 +317,35 @@ fn files_a_body_names_are_left_out_with_a_warning() {
         .collect();
     assert_eq!(dropped, [Some(2), Some(3)]);
 }
+
+#[test]
+fn bodies_that_hold_too_much_together_are_refused_as_they_are_made() {
+    // Markdown makes a body many times its size: some 1.2 MB of JSON of each cell here.
+    let note = "*a* ".repeat(16_000);
+    let text: String = std::iter::once("Task,Note\n".to_owned())
+        .chain((1..=40).map(|row| format!("row {row},{note}\n")))
+        .collect();
+    let grid = read_grid("t.csv", text.as_bytes(), None).expect("read");
+    let columns = [
+        ColumnMapping {
+            column: 0,
+            target: ColumnTarget::Title,
+            property_id: None,
+            name: None,
+            property_type: None,
+        },
+        ColumnMapping {
+            column: 1,
+            target: ColumnTarget::Body,
+            property_id: None,
+            name: None,
+            property_type: None,
+        },
+    ];
+    let refused = map_rows(grid, &columns, Destination::NewBoard).expect_err("too much");
+    assert_eq!(reason_of(&refused), Some(Reason::SpreadsheetTooLarge));
+    assert!(
+        refused.to_string().contains("up to row 27"),
+        "refused at the row past the bound: {refused}"
+    );
+}

@@ -5,12 +5,12 @@ use std::collections::HashSet;
 
 use fvoci_model::{
     Body, BodyChange, CardPropertyDefinition, ColumnMapping, ColumnTarget, ImportColumn, ImportRow,
-    InferredColumn, PropertyType, SPREADSHEET_INFERENCE_ROWS, SPREADSHEET_PREVIEW_ROWS,
-    SpreadsheetCards, SpreadsheetPreview, SpreadsheetWarningCode, SpreadsheetWarnings,
-    choose_title_column, infer_column, is_importable_type,
+    InferredColumn, PropertyType, SPREADSHEET_INFERENCE_ROWS, SPREADSHEET_MAX_CARD_BYTES,
+    SPREADSHEET_PREVIEW_ROWS, SpreadsheetCards, SpreadsheetPreview, SpreadsheetWarningCode,
+    SpreadsheetWarnings, choose_title_column, infer_column, is_importable_type, json_bytes,
 };
 
-use super::read::{Grid, MAX_HEADER_CHARS};
+use super::read::{Grid, MAX_HEADER_CHARS, too_large};
 use crate::app::body_of_markdown;
 use crate::error::AppError;
 
@@ -255,7 +255,10 @@ fn layout_of(
 /// Returns 400 naming the column's mapping (`/columns/N`) for a mapping that names no
 /// column of the sheet, maps one twice, maps two to the title, the body or one property,
 /// or maps one to a property the board lacks, to one of a type a spreadsheet gives no
-/// values of, or, for a new board, to any property it would have.
+/// values of, or, for a new board, to any property it would have; and 422
+/// `spreadsheet_too_large` at the first row whose body brings the bodies, as JSON, past
+/// [`SPREADSHEET_MAX_CARD_BYTES`]: Markdown makes a body several times its size, and
+/// the bodies are made here, before the cards are planned.
 pub(super) fn map_rows(
     grid: Grid,
     asked: &[ColumnMapping],
@@ -274,6 +277,7 @@ pub(super) fn map_rows(
     let mut warnings = grid.warnings;
     let mut skipped_empty_rows = grid.skipped_empty_rows;
     let mut rows = Vec::with_capacity(grid.rows.len());
+    let mut body_bytes: usize = 0;
     for row in grid.rows {
         let title = layout.title.map_or("", |at| row.cell(at).trim());
         let markdown = layout.body.map_or("", |at| row.cell(at).trim());
@@ -286,6 +290,16 @@ pub(super) fn map_rows(
             continue;
         }
         let body = body_of_row(markdown, row.number, layout.body, &mut warnings);
+        if let Some(body) = &body {
+            body_bytes = body_bytes.saturating_add(json_bytes(body.document()));
+            if body_bytes > SPREADSHEET_MAX_CARD_BYTES {
+                return Err(too_large(format_args!(
+                    "the bodies of the rows up to row {} hold more than \
+                     {SPREADSHEET_MAX_CARD_BYTES} bytes: import fewer rows at a time",
+                    row.number
+                )));
+            }
+        }
         rows.push(ImportRow {
             row: row.number,
             title: title.to_owned(),

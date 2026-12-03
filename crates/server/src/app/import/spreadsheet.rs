@@ -259,8 +259,10 @@ impl App {
     }
 }
 
-/// How many times rows are planned against a board whose properties change meanwhile.
-const PLAN_ATTEMPTS: usize = 2;
+/// How many times the write may find the board's properties changed since the rows were
+/// planned before the import is refused: the second time, the rows were planned again
+/// against the properties the first found.
+const PROPERTY_CHANGES: usize = 2;
 
 /// Rows planned as cards against a board's properties, and the import's place, held
 /// while they were.
@@ -305,8 +307,8 @@ impl App {
     /// Adds the cards of `planned` to the board `board_id`, where its properties are still
     /// those it was planned against and it adds options as `new_options` says now; plans
     /// `cards` again, on a blocking thread, against the properties the write found where
-    /// they changed in between, up to [`PLAN_ATTEMPTS`] plans, and as `new_options` says
-    /// where the caller's grant changed since the plan.
+    /// they changed in between, until [`PROPERTY_CHANGES`] changes are found, and as
+    /// `new_options` says where the caller's grant changed since the plan.
     ///
     /// # Errors
     ///
@@ -321,12 +323,11 @@ impl App {
         user_id: &str,
     ) -> Result<SpreadsheetAppend, AppError> {
         let mut planned = planned;
-        let mut plans = 1;
         if planned.new_options != new_options {
-            plans += 1;
             planned =
                 Planned::of(board_id, &planned.against, cards, new_options, planned.slot).await?;
         }
+        let mut changes = 0;
         loop {
             let Planned {
                 against,
@@ -342,12 +343,12 @@ impl App {
                 PlannedAppend::Stored(appended) => return Ok(*appended),
                 PlannedAppend::Changed(now) => now,
             };
-            if plans >= PLAN_ATTEMPTS {
+            changes += 1;
+            if changes >= PROPERTY_CHANGES {
                 return Err(AppError::conflict(
                     "the board's properties changed while the rows were planned: import again",
                 ));
             }
-            plans += 1;
             planned = Planned::of(board_id, &now, cards, new_options, slot).await?;
         }
     }
