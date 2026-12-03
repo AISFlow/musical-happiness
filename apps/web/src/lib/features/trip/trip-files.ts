@@ -16,7 +16,8 @@ export interface TripFiles {
   details(fileId: string): Promise<{ name: string; size: number }>;
   /**
    * Opens the file in the viewer once its name is read, if `back` (the voucher it was opened
-   * from) is still on the page then; closed, the focus goes to `back`.
+   * from) is still on the page then and no other has been asked for since; closed, the focus
+   * goes to `back`.
    */
   open(fileId: string, back: () => HTMLElement | null | undefined): void;
   /** Uploads a file and gives its id, for one who may change the trip. */
@@ -25,6 +26,8 @@ export interface TripFiles {
 
 export function tripFiles(source: TripFileSource, tripId: string, fallbackName: string): TripFiles {
   const known = new Map<string, Promise<{ name: string; size: number }>>();
+  /** The voucher opened last: one asked before it, and read after, is not the one wanted. */
+  let openTurn = 0;
   const details = (fileId: string): Promise<{ name: string; size: number }> => {
     let found = known.get(fileId);
     if (!found) {
@@ -42,12 +45,15 @@ export function tripFiles(source: TripFileSource, tripId: string, fallbackName: 
   return {
     details,
     open(fileId, back) {
+      openTurn += 1;
+      const mine = openTurn;
       void details(fileId).then(({ name, size }) => {
         // The viewer takes the scope of the screen it is opened on, so a voucher is opened only
         // while the screen it was asked from is there: the reader may have left this trip for
         // another (or its tab, or the page) while its name was being read, and the old trip's
-        // file would otherwise be shown over the new screen.
-        if (!back()?.isConnected) return undefined;
+        // file would otherwise be shown over the new screen. And only the last asked: another
+        // voucher of the same screen pressed since is the one they want, not this.
+        if (mine !== openTurn || !back()?.isConnected) return undefined;
         return viewing.open(
           {
             name,

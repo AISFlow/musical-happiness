@@ -85,3 +85,80 @@ describe('opening a voucher', () => {
     });
   });
 });
+
+describe('opening one voucher after another', () => {
+  /** Two vouchers of one trip, whose details are read when the test says. */
+  function twoVouchers() {
+    const reads = {
+      slow: deferred<{ name: string; size: number }>(),
+      quick: deferred<{ name: string; size: number }>(),
+    };
+    const fileDetails = vi.fn(
+      (_trip: string, fileId: string) => reads[fileId as 'slow' | 'quick'].promise,
+    );
+    const files: TripFileSource = {
+      fileBytes: vi.fn(() => Promise.resolve(new Blob(['pdf']))),
+      fileDetails,
+    };
+    return { files, reads };
+  }
+  const settle = async (): Promise<void> => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  it('opens only the last asked, though the one asked before it is read after it, on the same screen', async () => {
+    const open = vi.spyOn(viewing, 'open').mockResolvedValue(true);
+    const { files, reads } = twoVouchers();
+    const list = tripFiles(files, 'trip-1', 'Voucher');
+    // Both buttons are on the page, as the vouchers of one booking are.
+    const slowButton = voucherButton();
+    const quickButton = voucherButton();
+
+    list.open('slow', () => slowButton);
+    list.open('quick', () => quickButton);
+    reads.quick.resolve({ name: 'quick.pdf', size: 1 });
+    await vi.waitFor(() => {
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+    reads.slow.resolve({ name: 'slow.pdf', size: 2 });
+    await settle();
+
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0]?.[0]).toMatchObject({ name: 'quick.pdf' });
+  });
+
+  it('opens each in turn when each is read before the next is asked', async () => {
+    const open = vi.spyOn(viewing, 'open').mockResolvedValue(true);
+    const { files, reads } = twoVouchers();
+    const list = tripFiles(files, 'trip-1', 'Voucher');
+    const button = voucherButton();
+
+    list.open('slow', () => button);
+    reads.slow.resolve({ name: 'slow.pdf', size: 2 });
+    await vi.waitFor(() => {
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+    list.open('quick', () => button);
+    reads.quick.resolve({ name: 'quick.pdf', size: 1 });
+    await vi.waitFor(() => {
+      expect(open).toHaveBeenCalledTimes(2);
+    });
+    expect(open.mock.calls.map(([file]) => file.name)).toEqual(['slow.pdf', 'quick.pdf']);
+  });
+
+  it('opens the same voucher once when it is pressed twice while its details are read', async () => {
+    const open = vi.spyOn(viewing, 'open').mockResolvedValue(true);
+    const { files, reads } = twoVouchers();
+    const list = tripFiles(files, 'trip-1', 'Voucher');
+    const button = voucherButton();
+
+    list.open('slow', () => button);
+    list.open('slow', () => button);
+    reads.slow.resolve({ name: 'slow.pdf', size: 2 });
+    await settle();
+
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+});

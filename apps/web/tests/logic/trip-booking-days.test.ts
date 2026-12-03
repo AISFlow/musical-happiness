@@ -8,7 +8,12 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { dayItems, dayNumbering, tripDayDates } from '../../src/lib/logic/trip-timeline.ts';
+import {
+  bookingDays,
+  dayItems,
+  dayNumbering,
+  tripDayDates,
+} from '../../src/lib/logic/trip-timeline.ts';
 
 import { booking, stop } from './support/trip-fixtures.ts';
 
@@ -113,5 +118,61 @@ describe('the days a booking puts on the plan', () => {
     expect(
       dayNumbering(NONE, [stop({ id: 't', dayDate: '2031-05-01' })], [night])('2031-04-30'),
     ).toBe(1);
+  });
+});
+
+describe('a lodging whose dates make no night', () => {
+  const sameDay = booking({
+    id: 'same',
+    bookingKind: 'lodging',
+    startAt: '2031-05-02',
+    endAt: '2031-05-02',
+  });
+  const backwards = booking({
+    id: 'back',
+    bookingKind: 'lodging',
+    startAt: '2031-05-04',
+    endAt: '2031-05-02',
+  });
+
+  it('puts no day on the plan when it is checked in and out on one date: nothing is on it', () => {
+    expect(bookingDays(sameDay)).toEqual([]);
+    expect(tripDayDates(NONE, [], [sameDay])).toEqual([]);
+    expect(dayItems('2031-05-02', [], [sameDay])).toEqual([]);
+  });
+
+  it('puts only its checkout on the plan when the dates are the wrong way round', () => {
+    expect(bookingDays(backwards)).toEqual(['2031-05-02']);
+    expect(dayItems('2031-05-02', [], [backwards]).map((item) => item.kind)).toEqual(['checkout']);
+    // The date it would have been checked in on has no night of it to show.
+    expect(dayItems('2031-05-04', [], [backwards])).toEqual([]);
+  });
+
+  it('does not take the first day of the numbering from a day that has nothing on it', () => {
+    const stops = [stop({ id: 'a', dayDate: '2031-05-03' })];
+    expect(dayNumbering(NONE, stops, [sameDay])('2031-05-03')).toBe(1);
+  });
+
+  it('puts a banner on every day any booking of any kind adds, whatever its dates', () => {
+    const dates = ['2031-05-01', '2031-05-02', '2031-05-03', 'soon', ''];
+    const kinds = ['flight', 'rental_car', 'transit_or_pass', 'lodging'] as const;
+    for (const bookingKind of kinds) {
+      for (const startAt of dates) {
+        for (const endAt of dates) {
+          const one = booking({ id: 'x', bookingKind, startAt, endAt });
+          for (const day of bookingDays(one)) {
+            expect(
+              dayItems(day, [], [one]).length,
+              `${bookingKind} ${startAt}..${endAt} on ${day}`,
+            ).toBeGreaterThan(0);
+          }
+        }
+      }
+    }
+  });
+
+  it('is still checked in on the day it names where it names no checkout', () => {
+    const open = booking({ id: 'o', bookingKind: 'lodging', startAt: '2031-05-02', endAt: '' });
+    expect(bookingDays(open)).toEqual(['2031-05-02']);
   });
 });

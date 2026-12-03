@@ -337,15 +337,17 @@ const MAX_FILLED_DAYS = 62;
 /**
  * The days a booking is on the plan: those it puts a banner on (a flight's
  * departure, a rental car's pick-up and return, a pass's start, a lodging's
- * checkout) and the day a lodging is checked in. A booking with no date, or
- * of a kind this app does not know, is on none.
+ * checkout) and the day a lodging is checked in, where it has a night to show
+ * (`lodgingTonight`: not one checked in and out on a date, or out before it
+ * was in). A booking with no date, or of a kind this app does not know, is on
+ * none, and every day it is on has something of it to show (`dayItems`).
  */
 export function bookingDays(booking: TripBooking): string[] {
-  const start = dayOf(booking.startAt);
-  const days = [start, dayOf(booking.endAt)].flatMap((day) => {
+  const days = [dayOf(booking.startAt), dayOf(booking.endAt)].flatMap((day) => {
     if (day === undefined) return [];
-    const checkIn = booking.bookingKind === 'lodging' && day === start;
-    return checkIn || bannersOn(day, booking).length > 0 ? [day] : [];
+    const shown =
+      lodgingTonight(day, [booking]) !== undefined || bannersOn(day, booking).length > 0;
+    return shown ? [day] : [];
   });
   return [...new Set(days)];
 }
