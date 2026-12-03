@@ -95,7 +95,7 @@
     void run(() => store.promote(item.id, { dayDate: into }));
   }
 
-  const dayNumber = $derived(dayNumbering(trip.settings, trip.stops));
+  const dayNumber = $derived(dayNumbering(trip.settings, trip.stops, trip.bookings));
 </script>
 
 <TripDrawer

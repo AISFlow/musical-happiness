@@ -30,7 +30,7 @@ import {
   type Person,
   type Reference,
 } from './reference.ts';
-import { referenceSegments, type CitationStyle, type Segment } from './styles.ts';
+import { referenceSegments, UNDATED, type CitationStyle, type Segment } from './styles.ts';
 
 export type { CitationStyle, Segment };
 
@@ -41,11 +41,21 @@ const familyOf = (person: Person): string =>
 /** Whether a person's name is written in Hangul. */
 export const isHangulName = (person: Person): boolean => hasHangul(person.family);
 
+/**
+ * The year a reference is told apart by: none where it has none, whether the
+ * year is left out or written "n.d." (as the exports of reference managers do,
+ * in any case), so that the two are one kind of work.
+ */
+function yearOf(reference: Reference): string {
+  const year = reference.year.trim();
+  return year.toLowerCase() === UNDATED ? '' : year;
+}
+
 /** What a reference is sorted by: its first author, family name first (or its title), year, title. */
 function sortKey(reference: Reference): string {
   const first = creatorsOf(reference)[0];
   const name = first ? `${first.family} ${first.given}` : reference.title;
-  return [name, reference.year, reference.title].join('\u0000');
+  return [name, yearOf(reference), reference.title].join('\u0000');
 }
 
 /** Korean sources first in Korean order, then the others alphabetically. */
@@ -66,18 +76,26 @@ export function yearLetters(index: number): string {
   return letters;
 }
 
-/** The year each reference is printed with: letters added where one author list has two works of a year. */
+/**
+ * The year each reference is printed with: letters added where one author
+ * list has two works of a year, and where it has two with none (`n.d.-a`,
+ * `n.d.-b`). The citations in the text and the reference list both read it.
+ */
 export function yearLabels(references: readonly Reference[]): Map<string, string> {
   const groups = new Map<string, Reference[]>();
   for (const reference of sortReferences(references)) {
-    const signature = `${creatorsOf(reference).map(fullName).join('|')}\u0000${reference.year}`;
+    const signature = `${creatorsOf(reference).map(fullName).join('|')}\u0000${yearOf(reference)}`;
     groups.set(signature, [...(groups.get(signature) ?? []), reference]);
   }
   const labels = new Map<string, string>();
   for (const group of groups.values()) {
     group.forEach((reference, index) => {
-      const suffix = group.length > 1 && reference.year ? yearLetters(index) : '';
-      labels.set(reference.key, `${reference.year}${suffix}`);
+      const year = yearOf(reference);
+      const when = year || UNDATED;
+      const letters = group.length > 1 ? yearLetters(index) : '';
+      // 2025a, but n.d.-a: a hyphen keeps the letter from running into the abbreviation's stop.
+      const joined = year ? `${when}${letters}` : `${when}-${letters}`;
+      labels.set(reference.key, letters ? joined : when);
     });
   }
   return labels;
@@ -104,7 +122,7 @@ export function inlineCitation(
   labels: Map<string, string>,
 ): string {
   if (references.length === 0) return '';
-  const year = (reference: Reference) => labels.get(reference.key) || reference.year || 'n.d.';
+  const year = (reference: Reference) => labels.get(reference.key) || reference.year || UNDATED;
   if (style === 'apa') {
     return `(${references.map((each) => `${citedAuthors(each, style)}, ${year(each)}`).join('; ')})`;
   }
