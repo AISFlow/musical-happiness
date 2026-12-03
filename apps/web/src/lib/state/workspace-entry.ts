@@ -140,7 +140,20 @@ export async function modulesOf(backend: Backend, workspace: WorkspaceInfo): Pro
     backend.course?.courses(workspace.id) ?? [],
     backend.tripList?.(workspace.id) ?? [],
   ]);
-  return [...boards, ...wikis, ...diaries, ...courses, ...trips];
+  return [...boards, ...wikis, ...diaries, ...courses, ...tripsOfReader(trips, workspace)];
+}
+
+/**
+ * The trips a reader of `workspace` is shown. The server lists every open
+ * trip to whoever is in the workspace, a guest too (`listTrips` reads
+ * `OpenToRead`, whatever the role), where the boards, wikis and courses it
+ * lists to a guest are those they were added to. A guest keeps the trips that
+ * are not open, which they are given only as one of their members: an open
+ * one they were added to is not shown, as no trip was before trips were listed.
+ */
+function tripsOfReader(trips: readonly Container[], workspace: WorkspaceInfo): Container[] {
+  if (workspace.role !== 'guest') return [...trips];
+  return trips.filter((trip) => trip.visibility !== 'open');
 }
 
 /** The templates a board can be made from; none (told) when they cannot be read. */

@@ -166,4 +166,21 @@ describe('the trips of a workspace from the server', () => {
       'GET /base/api/v1/w/w2/wikis',
     ]);
   });
+
+  it('are, to a guest, those not open: the ones they were added to', async () => {
+    const away = { ...TRIP, id: 't2', title: 'Inland', visibility: 'private' };
+    vi.stubGlobal('fetch', (url: string) =>
+      Promise.resolve(
+        new Response(JSON.stringify(url.endsWith('/trips') ? [TRIP, away] : []), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    const team = { id: 'w2', title: 'Team' };
+    const asGuest = await modulesOf(serverBackend('/base'), { ...team, role: 'guest' });
+    expect(ids(asGuest)).toEqual(['t2']);
+    const asMember = await modulesOf(serverBackend('/base'), { ...team, role: 'member' });
+    expect(ids(asMember)).toEqual(['t1', 't2']);
+  });
 });
