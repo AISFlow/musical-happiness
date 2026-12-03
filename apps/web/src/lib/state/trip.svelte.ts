@@ -123,11 +123,24 @@ export class TripStore implements ActiveTrip {
         this.#generation += 1;
         this.#reading?.abort();
         clearTimeout(this.#timer);
-        this.status = 'missing';
+        this.#markMissing();
       }
     });
     void this.load();
     this.#readPermissions();
+  }
+
+  /**
+   * Not there: deleted, or no longer to be read. Nothing of it is kept to be shown (the
+   * bar's title, icon and star, the page's name), nor who may delete it, and an answer
+   * about that already on its way is dropped.
+   */
+  #markMissing(): void {
+    this.#askedPermissions += 1;
+    this.snapshot = undefined;
+    this.#confirmed = undefined;
+    this.permissions = undefined;
+    this.status = 'missing';
   }
 
   #readPermissions(): void {
@@ -188,7 +201,7 @@ export class TripStore implements ActiveTrip {
     } catch (error) {
       if (reading.signal.aborted) return;
       if (isBackendError(error) && (error.status === 404 || error.status === 403)) {
-        this.status = 'missing';
+        this.#markMissing();
       } else if (!this.snapshot) {
         this.status = 'failed';
       }
