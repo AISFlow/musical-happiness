@@ -11,6 +11,9 @@
   const boardFormsChunk = new LazyChunk(
     () => import('$lib/features/forms/BoardFormsSection.svelte'),
   );
+
+  /** The address of the page asked for the privacy settings, and they were opened: once a page. */
+  let privacySettingsTaken = false;
 </script>
 
 <script lang="ts">
@@ -146,7 +149,9 @@
   let privacyAsked = $state(false);
 
   onMount(() => {
-    if (!asksForPrivacySettings(initialSearch)) return;
+    // The shell comes again after a sign-out and in: what the address asked is done.
+    if (privacySettingsTaken || !asksForPrivacySettings(initialSearch)) return;
+    privacySettingsTaken = true;
     privacyAsked = true;
     settingsOpen = true;
     // Told once: a reload does not open them again.

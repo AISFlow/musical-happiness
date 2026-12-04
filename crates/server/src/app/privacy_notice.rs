@@ -67,8 +67,11 @@ pub(crate) struct NoticeSweep {
     pub(crate) year: i32,
     /// How many notices it claimed and queued.
     pub(crate) queued: u64,
-    /// The account after which the next sweep reads; `None` once this one read the
-    /// last account.
+    /// Whether it read every account to the last: not when the mail queue had no room
+    /// left, nor past [`NOTICE_MOST_WINDOWS`] windows.
+    pub(crate) complete: bool,
+    /// The account after which the next sweep reads where this one stopped; `None`
+    /// from the first (and once it read every account).
     pub(crate) next_after: Option<String>,
 }
 
@@ -188,7 +191,7 @@ impl App {
                 }
                 let mut progress = progress.lock().expect("lock poisoned");
                 if swept.year == progress.year {
-                    progress.finished_at = swept.next_after.is_none().then_some(now);
+                    progress.finished_at = swept.complete.then_some(now);
                     progress.after = swept.next_after;
                 }
             }
@@ -210,7 +213,9 @@ impl App {
         let year = year_of(now)?;
         let window_most = usize::try_from(NOTICE_WINDOW_MOST).unwrap_or(usize::MAX);
         let mut queued = 0_u64;
+        let mut complete = false;
         for _ in 0..NOTICE_MOST_WINDOWS {
+            // A full queue stops the sweep where it is: the next goes on from there.
             let places = app.inner.mail.queue_privacy_notices(window_most);
             if places.is_empty() {
                 break;
@@ -233,12 +238,14 @@ impl App {
             }
             after = batch.next_after;
             if after.is_none() {
+                complete = true;
                 break;
             }
         }
         Ok(NoticeSweep {
             year,
             queued,
+            complete,
             next_after: after,
         })
     }

@@ -133,7 +133,7 @@ async fn the_operator_sends_the_yearly_notice_once() {
     assert_eq!(sent.status, 200, "{}", sent.body);
     let sent: Value = serde_json::from_str(&sent.body).expect("JSON");
     assert_eq!(sent["queued"], json!(2), "none was sent before: {sent}");
-    assert_eq!(sent["nextAfter"], Value::Null);
+    assert_eq!(sent["complete"], json!(true));
     let year = sent["year"].as_i64().expect("the year");
     assert_eq!(
         notices_recorded(&th).await,
@@ -174,8 +174,77 @@ async fn the_operator_sends_the_yearly_notice_once() {
     assert!(th.app.finish_background(Duration::from_secs(5)).await);
     assert_eq!(smtp.messages().await.len(), 2);
 
-    let refused = socket_request(&socket, "POST", ROUTE, r#"{"after": 7}"#).await;
-    assert_eq!(refused.status, 400, "{}", refused.body);
+    for body in [r#"{"after": 7}"#, r#"{"after": "nobody"}"#] {
+        let refused = socket_request(&socket, "POST", ROUTE, body).await;
+        assert_eq!(refused.status, 400, "{body}: {}", refused.body);
+    }
+    th.teardown().await;
+    smtp.stop().await;
+}
+
+/// A queue with no room left stops the sweep where it is, which says so: it read not
+/// every account, and the next goes on from there once the queue has room again.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_full_queue_stops_the_sweep_where_it_is() {
+    use crate::admin::socket::{socket_path, socket_request};
+
+    async fn send(socket: &std::path::Path, after: &Value) -> Value {
+        let body = json!({ "after": after }).to_string();
+        let answer = socket_request(socket, "POST", ROUTE, &body).await;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        serde_json::from_str(&answer.body).expect("JSON")
+    }
+
+    let smtp = FakeSmtp::start_on(0).await;
+    let socket = socket_path();
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        // Two places: the notices take what is beyond half of them, one at a time.
+        .configure(|config| {
+            config.smtp.mail_invitation_queue = 2;
+            config.smtp.invitation_mail_recipients = 1;
+        })
+        .admin_socket(&socket)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    age_the_accounts(&th).await;
+    smtp.hold("sample.com");
+
+    let first = send(&socket, &Value::Null).await;
+    assert_eq!(
+        (&first["queued"], &first["complete"]),
+        (&json!(1), &json!(false)),
+        "{first}"
+    );
+    let stopped_at = first["nextAfter"].clone();
+    assert!(stopped_at.is_string(), "{first}");
+    let full = send(&socket, &stopped_at).await;
+    assert_eq!(
+        (&full["queued"], &full["complete"]),
+        (&json!(0), &json!(false)),
+        "{full}"
+    );
+    assert_eq!(full["nextAfter"], stopped_at, "it stays where it stopped");
+
+    smtp.release();
+    smtp.received(1).await;
+    let last = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let answer = send(&socket, &stopped_at).await;
+            if answer["queued"] == json!(1) {
+                return answer;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the queue has room again");
+    assert_eq!(last["complete"], json!(true), "{last}");
+    smtp.received(2).await;
+    assert_eq!(notices_recorded(&th).await.len(), 2);
     th.teardown().await;
     smtp.stop().await;
 }

@@ -8,6 +8,7 @@ use super::{AuditRecorded, Command, record_operator};
 use crate::api::{ApiResult, decode_json, json_response};
 use crate::app::App;
 use crate::auth::now_millis;
+use crate::error::AppError;
 
 /// The body of a request to send the yearly privacy notice: where to go on from.
 #[derive(Deserialize)]
@@ -21,8 +22,10 @@ struct SendPrivacyNoticesData {
 /// Claims and queues the yearly privacy notice (PIPA Article 20-2) of the accounts owed
 /// it, as the server does every hour with `annual_privacy_notice` on, whether or not
 /// it is: one sweep, from the account after `after`, as far as the mail queue has room.
-/// 200 with the year, how many it queued, and where the next goes on from
-/// (`nextAfter`, `null` once it read every account); 404 while outgoing mail is off.
+/// 200 with the year, how many it queued, whether it read every account (`complete`:
+/// not when the queue had no room left), and where the next goes on from
+/// (`nextAfter`); 400 for an `after` that is no identifier; 404 while outgoing mail is
+/// off.
 pub(super) async fn handle_send(State(app): State<App>, body: Bytes) -> ApiResult {
     let result = async {
         // No body is a sweep from the first account, as `{}` and `null` are.
@@ -32,10 +35,19 @@ pub(super) async fn handle_send(State(app): State<App>, body: Bytes) -> ApiResul
             decode_json(&body)?
         };
         let after = data.and_then(|data| data.after);
+        if after
+            .as_deref()
+            .is_some_and(|after| !fvoci_model::is_id(after))
+        {
+            return Err(
+                AppError::bad_request("after must be an account's identifier").with_field("after"),
+            );
+        }
         let swept = app.send_privacy_notices(now_millis(), after).await?;
         Ok(json_response(&serde_json::json!({
             "year": swept.year,
             "queued": swept.queued,
+            "complete": swept.complete,
             "nextAfter": swept.next_after,
         })))
     }
