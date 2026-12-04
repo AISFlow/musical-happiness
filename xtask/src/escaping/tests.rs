@@ -117,3 +117,9 @@ fn other_web_code_passes() {
         assert_eq!(web(text), NONE, "{text}");
     }
 }
+
+#[test]
+fn the_workspace_passes() {
+    crate::guards::run_one((GUARD, places))
+        .expect("the guard is off: it counts what it finds and passes");
+}

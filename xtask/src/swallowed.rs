@@ -165,4 +165,10 @@ mod tests {
             assert_eq!(found(text), NONE, "{text}");
         }
     }
+
+    #[test]
+    fn the_workspace_passes() {
+        crate::guards::run_one((GUARD, super::places))
+            .expect("the guard is off: it counts what it finds and passes");
+    }
 }
