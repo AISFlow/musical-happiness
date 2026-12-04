@@ -2557,6 +2557,71 @@ INSERT INTO workspaces (id, settings, created_at, updated_at, org_id, name, is_s
 ALTER TABLE organizations ADD CONSTRAINT organizations_default_workspace_org_fkey
     FOREIGN KEY (id, default_workspace_id) REFERENCES workspaces (org_id, id);
 
+-- The addresses outgoing mail is not sent to: one a provider reported bounced for good
+-- or was complained of, one that bounced for a while too often, or one the operator put
+-- here. No address is kept as text: `address_digest` is HMAC-SHA-256, under a key
+-- derived from the server's secret key, of the address trimmed and in lower case, in
+-- hexadecimal. The table tells whether an address it is asked about is here, and
+-- nothing of the addresses to whoever reads it without that key. The operator lifts a
+-- suppression by deleting its row.
+CREATE TABLE mail_suppressions (
+    id uuid NOT NULL,
+    address_digest text NOT NULL,
+    reason text NOT NULL,
+    source text NOT NULL,
+    first_seen_at timestamptz NOT NULL,
+    last_seen_at timestamptz NOT NULL,
+    suppressed_at timestamptz NOT NULL,
+    event_count bigint NOT NULL,
+    CONSTRAINT mail_suppressions_pkey PRIMARY KEY (id),
+    CONSTRAINT mail_suppressions_address_digest_key UNIQUE (address_digest),
+    CONSTRAINT mail_suppressions_address_digest_check
+        CHECK (address_digest ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT mail_suppressions_reason_check
+        CHECK (reason IN ('hard_bounce', 'complaint', 'manual', 'soft_bounce_threshold')),
+    CONSTRAINT mail_suppressions_source_check
+        CHECK (source IN ('ses', 'oci', 'cloudflare', 'relay', 'operator')),
+    CONSTRAINT mail_suppressions_event_count_check CHECK (event_count > 0),
+    CONSTRAINT mail_suppressions_seen_check CHECK (first_seen_at <= last_seen_at)
+);
+CREATE INDEX mail_suppressions_suppressed_at_idx
+    ON mail_suppressions (suppressed_at DESC, id DESC);
+
+-- The bounces for a while (a full mailbox, a receiving server that was down) of an
+-- address that is not suppressed, counted within a window that starts at the first of
+-- them: past `mail_soft_bounce_threshold` within it, the address is suppressed and its
+-- count goes. A window that ended is started again by the next bounce, and forgotten by
+-- the housekeeping.
+CREATE TABLE mail_soft_bounces (
+    address_digest text NOT NULL,
+    source text NOT NULL,
+    window_started_at timestamptz NOT NULL,
+    last_bounced_at timestamptz NOT NULL,
+    bounce_count bigint NOT NULL,
+    CONSTRAINT mail_soft_bounces_pkey PRIMARY KEY (address_digest),
+    CONSTRAINT mail_soft_bounces_address_digest_check
+        CHECK (address_digest ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT mail_soft_bounces_source_check
+        CHECK (source IN ('ses', 'oci', 'cloudflare', 'relay')),
+    CONSTRAINT mail_soft_bounces_bounce_count_check CHECK (bounce_count > 0),
+    CONSTRAINT mail_soft_bounces_window_check CHECK (window_started_at <= last_bounced_at)
+);
+CREATE INDEX mail_soft_bounces_window_started_at_idx ON mail_soft_bounces (window_started_at);
+
+-- The events of the providers taken, by the identifier their source gave them: an event
+-- delivered again (a retry of SNS, a relay's second attempt) changes nothing. Kept 30
+-- days, past any provider's retries, then forgotten by the housekeeping.
+CREATE TABLE mail_events (
+    source text NOT NULL,
+    event_id text NOT NULL,
+    received_at timestamptz NOT NULL,
+    CONSTRAINT mail_events_pkey PRIMARY KEY (source, event_id),
+    CONSTRAINT mail_events_source_check CHECK (source IN ('ses', 'oci', 'cloudflare', 'relay')),
+    CONSTRAINT mail_events_event_id_check
+        CHECK (length(event_id) BETWEEN 1 AND 200 AND event_id !~ '[[:cntrl:]]')
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+CREATE INDEX mail_events_received_at_idx ON mail_events (received_at);
+
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default
@@ -2578,5 +2643,26 @@ BEGIN
     LOOP
         EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON %s FROM %s', migrations,
                        grantee);
+    END LOOP;
+END $$;
+
+-- The record of the providers' events is written once and removed, never changed: the
+-- role a server runs as is given no UPDATE of it (nor TRUNCATE), whatever the owner's
+-- default privileges gave, so that a server broken into cannot make an event that was
+-- taken read as one that was not.
+DO $$
+DECLARE
+    events regclass := to_regclass(format('%I.mail_events', current_schema()));
+    grantee text;
+BEGIN
+    FOR grantee IN
+        SELECT DISTINCT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(r.rolname) END
+        FROM pg_class AS c
+        CROSS JOIN LATERAL aclexplode(c.relacl) AS a
+        LEFT JOIN pg_roles AS r ON r.oid = a.grantee
+        WHERE c.oid = events AND a.grantee <> c.relowner
+          AND a.privilege_type IN ('UPDATE', 'TRUNCATE')
+    LOOP
+        EXECUTE format('REVOKE UPDATE, TRUNCATE ON %s FROM %s', events, grantee);
     END LOOP;
 END $$;

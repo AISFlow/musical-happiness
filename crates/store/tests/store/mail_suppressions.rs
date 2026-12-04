@@ -1,0 +1,400 @@
+//! The suppression list of outgoing mail: an event of a provider is taken once, a bounce
+//! for good and a complaint put their addresses on the list, bounces for a while are
+//! counted within a window up to the threshold, the operator puts an address there and
+//! lifts it with an audit entry in the same transaction, and the record of events is
+//! forgotten after its time.
+
+use fvoci_model::{
+    MailEventSource, MailSuppressionReason, OperatorAuditChannel, OperatorAuditOutcome,
+};
+use fvoci_store::{
+    MAIL_SUPPRESSIONS_MAX_PAGE, MailEventKind, MailEventTaken, NewMailEvent, NewOperatorAudit,
+    SoftBouncePolicy, Store,
+};
+use serde_json::json;
+
+use crate::common;
+
+const T0: i64 = 1_800_000_000_000;
+const DAY: i64 = 86_400_000;
+const POLICY: SoftBouncePolicy = SoftBouncePolicy {
+    threshold: 3,
+    window_millis: 7 * DAY,
+};
+
+/// A digest of 64 hexadecimal digits, one per `n`.
+fn digest(n: u8) -> String {
+    format!("{n:02x}").repeat(32)
+}
+
+fn event<'a>(id: &'a str, kind: MailEventKind, digests: &'a [String], at: i64) -> NewMailEvent<'a> {
+    NewMailEvent {
+        source: MailEventSource::Ses,
+        event_id: id,
+        kind,
+        address_digests: digests,
+        occurred_at: at - 1_000,
+        received_at: at,
+    }
+}
+
+async fn take(store: &Store, event: &NewMailEvent<'_>) -> MailEventTaken {
+    store
+        .take_mail_event(event, POLICY)
+        .await
+        .expect("the event is taken")
+}
+
+async fn reason_of(store: &Store, digest: &str) -> Option<MailSuppressionReason> {
+    store
+        .mail_suppressed(digest)
+        .await
+        .expect("the list is read")
+        .map(|suppressed| suppressed.reason)
+}
+
+/// A bounce for good puts each of its recipients on the list at once; the same event
+/// delivered again changes nothing, and a complaint of an address already there counts
+/// one more event and keeps why it was put there.
+#[tokio::test]
+async fn a_hard_bounce_suppresses_once_and_its_retry_changes_nothing() {
+    let test = common::setup().await;
+    let both = [digest(1), digest(2), digest(1)];
+    let taken = take(&test, &event("b-1", MailEventKind::HardBounce, &both, T0)).await;
+    assert_eq!(
+        taken,
+        MailEventTaken {
+            duplicate: false,
+            suppressed: 2,
+            counted: 0
+        }
+    );
+    assert_eq!(
+        reason_of(&test, &digest(1)).await,
+        Some(MailSuppressionReason::HardBounce)
+    );
+    let again = take(
+        &test,
+        &event("b-1", MailEventKind::HardBounce, &both, T0 + 5),
+    )
+    .await;
+    assert!(again.duplicate, "{again:?}");
+    assert_eq!((again.suppressed, again.counted), (0, 0));
+
+    let one = [digest(1)];
+    let complaint = take(
+        &test,
+        &event("c-1", MailEventKind::Complaint, &one, T0 + DAY),
+    )
+    .await;
+    assert_eq!((complaint.suppressed, complaint.counted), (0, 0));
+    let (row, _) = test
+        .mail_suppression_lookup(&digest(1), T0)
+        .await
+        .expect("looked up");
+    let row = row.expect("on the list");
+    assert_eq!(row.reason, MailSuppressionReason::HardBounce);
+    assert_eq!(
+        row.event_count, 2,
+        "the complaint is counted, not a second row"
+    );
+    assert_eq!(row.last_seen_at, T0 + DAY);
+    assert_eq!(row.suppressed_at, T0);
+    assert!(
+        row.address_ref.starts_with("hmac-sha256:"),
+        "{}",
+        row.address_ref
+    );
+    assert_eq!(reason_of(&test, &digest(3)).await, None);
+    test.teardown().await;
+}
+
+/// Bounces for a while are counted until the threshold, which puts the address on the
+/// list with all of them counted; a window that ended starts again; a threshold of 0
+/// never suppresses.
+#[tokio::test]
+async fn soft_bounces_suppress_at_the_threshold_within_their_window() {
+    let test = common::setup().await;
+    let one = [digest(7)];
+    for (n, at) in [(1, T0), (2, T0 + DAY)] {
+        let id = format!("s-{n}");
+        let taken = take(&test, &event(&id, MailEventKind::SoftBounce, &one, at)).await;
+        assert_eq!((taken.suppressed, taken.counted), (0, 1), "bounce {n}");
+    }
+    let (_, counted) = test
+        .mail_suppression_lookup(&digest(7), T0 - POLICY.window_millis)
+        .await
+        .expect("looked up");
+    assert_eq!(counted, 2);
+    // Past the window of the first, the count starts again.
+    let late = T0 + POLICY.window_millis + DAY;
+    let restarted = take(&test, &event("s-3", MailEventKind::SoftBounce, &one, late)).await;
+    assert_eq!(restarted.counted, 1);
+    assert_eq!(reason_of(&test, &digest(7)).await, None);
+    take(
+        &test,
+        &event("s-4", MailEventKind::SoftBounce, &one, late + 1),
+    )
+    .await;
+    let third = take(
+        &test,
+        &event("s-5", MailEventKind::SoftBounce, &one, late + 2),
+    )
+    .await;
+    assert_eq!((third.suppressed, third.counted), (1, 0));
+    let (row, counted) = test
+        .mail_suppression_lookup(&digest(7), late - POLICY.window_millis)
+        .await
+        .expect("looked up");
+    let row = row.expect("on the list");
+    assert_eq!(row.reason, MailSuppressionReason::SoftBounceThreshold);
+    assert_eq!((row.event_count, row.first_seen_at), (3, late));
+    assert_eq!(counted, 0, "the count went with the suppression");
+
+    let never = SoftBouncePolicy {
+        threshold: 0,
+        ..POLICY
+    };
+    let other = [digest(8)];
+    for n in 0..5 {
+        let id = format!("n-{n}");
+        let taken = test
+            .take_mail_event(
+                &event(&id, MailEventKind::SoftBounce, &other, T0 + n),
+                never,
+            )
+            .await
+            .expect("taken");
+        assert_eq!(taken.suppressed, 0);
+    }
+    assert_eq!(reason_of(&test, &digest(8)).await, None);
+    test.teardown().await;
+}
+
+/// A bounce for good of an address whose bounces for a while were being counted takes
+/// them along: the suppression starts at the first of them.
+#[tokio::test]
+async fn a_hard_bounce_takes_the_count_of_soft_bounces_along() {
+    let test = common::setup().await;
+    let one = [digest(9)];
+    take(&test, &event("s-1", MailEventKind::SoftBounce, &one, T0)).await;
+    take(
+        &test,
+        &event("h-1", MailEventKind::HardBounce, &one, T0 + DAY),
+    )
+    .await;
+    let (row, counted) = test
+        .mail_suppression_lookup(&digest(9), T0 - DAY)
+        .await
+        .expect("looked up");
+    let row = row.expect("on the list");
+    assert_eq!(row.reason, MailSuppressionReason::HardBounce);
+    assert_eq!((row.event_count, row.first_seen_at), (2, T0));
+    assert_eq!(counted, 0);
+    test.teardown().await;
+}
+
+fn audit<'a>(action: &'a str, detail: serde_json::Value, actor: &'a str) -> NewOperatorAudit<'a> {
+    NewOperatorAudit {
+        actor_user_id: Some(actor),
+        actor_channel: OperatorAuditChannel::WebAdmin,
+        client_ip: "127.0.0.1",
+        user_agent: "test",
+        action,
+        subject_user_id: None,
+        target_org_id: None,
+        reason: "ticket 42",
+        outcome: OperatorAuditOutcome::Succeeded,
+        detail,
+        created_at: T0,
+    }
+}
+
+/// The operator puts an address on the list by hand (once: a second time finds it
+/// there) and lifts it, each with its audit entry in the same transaction; lifting what
+/// is not there records nothing.
+#[tokio::test]
+async fn the_operator_suppresses_and_lifts_with_an_audit_entry_each() {
+    let test = common::setup().await;
+    let actor = common::user(&test, "operator").await;
+    let one = [digest(4)];
+    take(&test, &event("s-1", MailEventKind::SoftBounce, &one, T0)).await;
+    let (added, first) = test
+        .suppress_mail_by_hand(&digest(4), T0, |row, added| {
+            audit(
+                "mail_suppression_add",
+                json!({"id": row.id, "added": added}),
+                &actor,
+            )
+        })
+        .await
+        .expect("suppressed");
+    assert!(first);
+    assert_eq!(added.reason, MailSuppressionReason::Manual);
+    assert_eq!(added.source, MailEventSource::Operator);
+    let (_, counted) = test
+        .mail_suppression_lookup(&digest(4), T0 - DAY)
+        .await
+        .expect("looked up");
+    assert_eq!(counted, 0, "the count of bounces for a while went");
+    let (again, second) = test
+        .suppress_mail_by_hand(&digest(4), T0 + 1, |row, added| {
+            audit(
+                "mail_suppression_add",
+                json!({"id": row.id, "added": added}),
+                &actor,
+            )
+        })
+        .await
+        .expect("asked again");
+    assert!(!second);
+    assert_eq!(again.id, added.id);
+
+    let lifted = test
+        .lift_mail_suppression(&added.id, |row| {
+            audit("mail_suppression_lift", json!({"id": row.id}), &actor)
+        })
+        .await
+        .expect("lifted")
+        .expect("it was there");
+    assert_eq!(lifted.id, added.id);
+    assert_eq!(reason_of(&test, &digest(4)).await, None);
+    let nothing = test
+        .lift_mail_suppression(&added.id, |row| {
+            audit("mail_suppression_lift", json!({"id": row.id}), &actor)
+        })
+        .await
+        .expect("asked");
+    assert!(nothing.is_none());
+    let recorded = test
+        .system()
+        .texts_unchecked(
+            "SELECT action || ':' || (detail->>'added') FROM operator_audit_log \
+             WHERE action = 'mail_suppression_add' ORDER BY created_at, id",
+        )
+        .await
+        .expect("the audit is read");
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+    let lifts = test
+        .system()
+        .texts_unchecked(
+            "SELECT action FROM operator_audit_log WHERE action = 'mail_suppression_lift'",
+        )
+        .await
+        .expect("the audit is read");
+    assert_eq!(
+        lifts.len(),
+        1,
+        "a lift of nothing records nothing: {lifts:?}"
+    );
+    test.teardown().await;
+}
+
+/// The list is read a page at a time, the most recently suppressed first; a cursor that
+/// is no more on the list reads nothing.
+#[tokio::test]
+async fn the_list_pages_newest_first() {
+    let test = common::setup().await;
+    for n in 0..5_u8 {
+        let digests = [digest(20 + n)];
+        let id = format!("h-{n}");
+        let at = T0 + i64::from(n) * DAY;
+        take(&test, &event(&id, MailEventKind::HardBounce, &digests, at)).await;
+    }
+    let first = test.list_mail_suppressions(2, None).await.expect("a page");
+    let ats: Vec<i64> = first.entries.iter().map(|row| row.suppressed_at).collect();
+    assert_eq!(ats, [T0 + 4 * DAY, T0 + 3 * DAY]);
+    let before = first.next_before.expect("more to come");
+    let second = test
+        .list_mail_suppressions(2, Some(&before))
+        .await
+        .expect("a page");
+    let ats: Vec<i64> = second.entries.iter().map(|row| row.suppressed_at).collect();
+    assert_eq!(ats, [T0 + 2 * DAY, T0 + DAY]);
+    let last = test
+        .list_mail_suppressions(
+            MAIL_SUPPRESSIONS_MAX_PAGE + 1,
+            second.next_before.as_deref(),
+        )
+        .await
+        .expect("a page");
+    assert_eq!(last.entries.len(), 1);
+    assert!(last.next_before.is_none());
+    let gone = test
+        .list_mail_suppressions(2, Some(&fvoci_model::new_id()))
+        .await
+        .expect("a page");
+    assert!(gone.entries.is_empty() && gone.next_before.is_none());
+    test.teardown().await;
+}
+
+/// The record of events and the windows of bounces for a while are forgotten after
+/// their time; an event forgotten is taken again if it comes again.
+#[tokio::test]
+async fn old_events_and_windows_are_forgotten() {
+    let test = common::setup().await;
+    let one = [digest(30)];
+    take(&test, &event("old", MailEventKind::SoftBounce, &one, T0)).await;
+    take(
+        &test,
+        &event(
+            "new",
+            MailEventKind::Complaint,
+            &[digest(31)],
+            T0 + 40 * DAY,
+        ),
+    )
+    .await;
+    let gone = test
+        .prune_mail_events(T0 + 30 * DAY, T0 + 30 * DAY - POLICY.window_millis)
+        .await
+        .expect("pruned");
+    assert_eq!(gone, 2, "the old event and its window");
+    let again = take(
+        &test,
+        &event("old", MailEventKind::SoftBounce, &one, T0 + 41 * DAY),
+    )
+    .await;
+    assert!(!again.duplicate);
+    let kept = take(
+        &test,
+        &event(
+            "new",
+            MailEventKind::Complaint,
+            &[digest(31)],
+            T0 + 41 * DAY,
+        ),
+    )
+    .await;
+    assert!(kept.duplicate);
+    test.teardown().await;
+}
+
+/// The role a server runs as adds to and removes from the record of events, and never
+/// changes a row of it.
+#[tokio::test]
+async fn the_record_of_events_is_not_changed_by_the_server() {
+    let test = common::setup().await;
+    take(
+        &test,
+        &event("e-1", MailEventKind::Complaint, &[digest(40)], T0),
+    )
+    .await;
+    let mut conn = common::connect_past_the_store(&test.database_connection()).await;
+    let privileges: (bool, bool, bool, bool, bool) = sqlx::query_as(
+        "SELECT has_table_privilege('mail_events', 'SELECT'), \
+         has_table_privilege('mail_events', 'INSERT'), \
+         has_table_privilege('mail_events', 'DELETE'), \
+         has_table_privilege('mail_events', 'UPDATE'), \
+         has_table_privilege('mail_events', 'TRUNCATE')",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .expect("the privileges are read");
+    assert_eq!(privileges, (true, true, true, false, false));
+    let refused = sqlx::query("UPDATE mail_events SET event_id = 'other'")
+        .execute(&mut conn)
+        .await;
+    assert!(refused.is_err(), "{refused:?}");
+    test.teardown().await;
+}

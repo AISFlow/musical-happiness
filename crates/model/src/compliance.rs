@@ -163,7 +163,7 @@ pub struct ParseComplianceValueError {
 }
 
 impl ParseComplianceValueError {
-    fn new(kind: &'static str, value: &str) -> Self {
+    pub(crate) fn new(kind: &'static str, value: &str) -> Self {
         Self {
             kind,
             value: value.to_owned(),

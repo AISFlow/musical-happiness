@@ -72,6 +72,7 @@ mod joinings;
 mod link_locks;
 mod linked_blocks;
 mod loose_objects;
+mod mail_suppressions;
 mod members;
 mod memberships_everywhere;
 mod notification_noting;
@@ -194,6 +195,10 @@ pub use invitations::{
 };
 pub use invited_signups::InvitedConfirmation;
 pub use loose_objects::{LooseCounts, LooseObject, LooseState};
+pub use mail_suppressions::operator::MAX_PAGE as MAIL_SUPPRESSIONS_MAX_PAGE;
+pub use mail_suppressions::{
+    MailEventKind, MailEventTaken, NewMailEvent, SoftBouncePolicy, Suppressed,
+};
 pub use notification_noting::AddedToContainerNotice;
 pub use notification_outbox::{NotificationEvent, NotificationLimits, Told};
 pub use notifications::{

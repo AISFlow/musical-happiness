@@ -1,0 +1,174 @@
+//! What the operator console reads and changes of the suppression list: an address
+//! looked up by its digest, the list a page at a time, an address put on it by hand,
+//! and a suppression lifted. Each change records its `operator_audit_log` entry in its
+//! own transaction.
+
+use fvoci_model::{MailEventSource, MailSuppression, MailSuppressionPage, MailSuppressionReason};
+
+use super::{SUPPRESSION_COLUMNS, Suppression, insert_new_suppression, suppression_from_row};
+use crate::db::{Id, Time};
+use crate::operator_compliance::{NewOperatorAudit, record_operator_audit_in_tx};
+use crate::{Store, StoreError};
+
+/// The most suppressions one page holds.
+pub const MAX_PAGE: usize = 200;
+
+impl Store {
+    /// The suppression of the address of `digest`, if it is on the list, and the
+    /// bounces for a while counted of it in a window that began after `window_from`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a query fails.
+    pub async fn mail_suppression_lookup(
+        &self,
+        digest: &str,
+        window_from: i64,
+    ) -> Result<(Option<MailSuppression>, i64), StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT ");
+            sql.push(SUPPRESSION_COLUMNS)
+                .push(" FROM mail_suppressions WHERE address_digest = ")
+                .bind(digest);
+            let suppression = match scope.fetch_optional(sql).await? {
+                Some(row) => Some(suppression_from_row(&row)?),
+                None => None,
+            };
+            let mut soft =
+                scope.sql("SELECT bounce_count FROM mail_soft_bounces WHERE address_digest = ");
+            soft.bind(digest)
+                .push_bind(" AND window_started_at > ", Time(window_from));
+            let soft_bounces = scope.first::<i64>(soft).await?.unwrap_or(0);
+            Ok((suppression, soft_bounces))
+        })
+        .await
+    }
+
+    /// One page of the suppression list, the most recently suppressed first:
+    /// descending `(suppressed_at, id)`, after the suppression `before` if one is
+    /// given (none, if that is no more on the list). `limit` is clamped to 1-200.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a query fails.
+    pub async fn list_mail_suppressions(
+        &self,
+        limit: usize,
+        before: Option<&str>,
+    ) -> Result<MailSuppressionPage, StoreError> {
+        let limit = limit.clamp(1, MAX_PAGE);
+        let fetch = i64::try_from(limit + 1).unwrap_or(1);
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT ");
+            sql.push(SUPPRESSION_COLUMNS)
+                .push(" FROM mail_suppressions WHERE 1 = 1");
+            if let Some(before) = before {
+                let mut at = scope.sql("SELECT suppressed_at FROM mail_suppressions WHERE id = ");
+                at.bind(Id(before));
+                let Some(row) = scope.fetch_optional(at).await? else {
+                    return Ok(MailSuppressionPage {
+                        entries: Vec::new(),
+                        next_before: None,
+                    });
+                };
+                let at = row.time(0)?;
+                sql.push_bind(" AND (suppressed_at < ", Time(at))
+                    .push_bind(" OR (suppressed_at = ", Time(at))
+                    .push_bind(" AND id < ", Id(before))
+                    .push("))");
+            }
+            sql.push_bind(" ORDER BY suppressed_at DESC, id DESC LIMIT ", fetch);
+            let mut entries = scope
+                .fetch_all(sql)
+                .await?
+                .iter()
+                .map(suppression_from_row)
+                .collect::<Result<Vec<_>, _>>()?;
+            let next_before = (entries.len() > limit).then(|| {
+                entries.truncate(limit);
+                entries.last().map(|last| last.id.clone())
+            });
+            Ok(MailSuppressionPage {
+                entries,
+                next_before: next_before.flatten(),
+            })
+        })
+        .await
+    }
+
+    /// Puts the address of `digest` on the list by hand at `now`, unless it is there
+    /// already, and records the operator's `audit` entry, made of the suppression and of
+    /// whether this put it there, in the same transaction. The bounces for a while
+    /// counted of the address go.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails; nothing is kept then.
+    pub async fn suppress_mail_by_hand<'a>(
+        &self,
+        digest: &str,
+        now: i64,
+        audit: impl FnOnce(&MailSuppression, bool) -> NewOperatorAudit<'a>,
+    ) -> Result<(MailSuppression, bool), StoreError> {
+        self.transaction(async |scope| {
+            let manual = Suppression {
+                digest,
+                reason: MailSuppressionReason::Manual,
+                source: MailEventSource::Operator,
+                first_seen: now,
+                last_seen: now,
+                events: 1,
+            };
+            // The count's row first, then the list's, in the order an event that reaches
+            // the threshold takes them: the two never wait for each other.
+            let mut counted = scope.sql("DELETE FROM mail_soft_bounces WHERE address_digest = ");
+            counted.bind(digest);
+            scope.execute(counted).await?;
+            let (suppression, added) =
+                if let Some(added) = insert_new_suppression(scope, &manual).await? {
+                    (added, true)
+                } else {
+                    let mut there = scope.sql("SELECT ");
+                    there
+                        .push(SUPPRESSION_COLUMNS)
+                        .push(" FROM mail_suppressions WHERE address_digest = ")
+                        .bind(digest);
+                    let row = scope
+                        .fetch_optional(there)
+                        .await?
+                        .ok_or_else(|| StoreError::not_found("mail suppression"))?;
+                    (suppression_from_row(&row)?, false)
+                };
+            record_operator_audit_in_tx(scope, &audit(&suppression, added)).await?;
+            Ok((suppression, added))
+        })
+        .await
+    }
+
+    /// Lifts the suppression `id`: its address may be mailed again. Records the
+    /// operator's `audit` entry, made of the suppression lifted, in the same
+    /// transaction; `None`, with nothing recorded, if there is no such suppression.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails; nothing is changed then.
+    pub async fn lift_mail_suppression<'a>(
+        &self,
+        id: &str,
+        audit: impl FnOnce(&MailSuppression) -> NewOperatorAudit<'a>,
+    ) -> Result<Option<MailSuppression>, StoreError> {
+        self.transaction(async |scope| {
+            let mut lift = scope.sql("DELETE FROM mail_suppressions WHERE id = ");
+            lift.bind(Id(id))
+                .push(" RETURNING ")
+                .push(SUPPRESSION_COLUMNS);
+            let Some(row) = scope.fetch_optional(lift).await? else {
+                return Ok(None);
+            };
+            let lifted = suppression_from_row(&row)?;
+            record_operator_audit_in_tx(scope, &audit(&lifted)).await?;
+            Ok(Some(lifted))
+        })
+        .await
+    }
+}
