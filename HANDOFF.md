@@ -18,7 +18,7 @@
 | `crates/collab` (`fvoci-collab`) | Isolated Yjs CRDT collaborative body engine (`yrs = "=0.28.2"`). Untrusted client binary updates are pre-scanned by `scan.rs` before decoding and executed in dedicated child worker processes (`RLIMIT_AS`, no DB/socket/file access). |
 | `crates/server` (`fvoci-server`) | Axum 0.8 HTTP + WebSocket API (`api/`), application services & authorization (`app/`), session/OIDC/API token/MCP authentication, embedded i18n templates (`assets/templates/`), OpenSearch (`nori`) / Meilisearch indexing, transactional mail (SMTP, Cloudflare, SES, OCI), AI assistant proxy (operator key + AES-256-GCM BYOK), Google Maps geo proxy, Prometheus `/metrics` listener, and Unix admin socket. |
 | `xtask` | Automated quality gate (`cargo xtask check` — 9 zero-exception checks), container-managed integration runner (`cargo xtask test`), OpenAPI drift checker (`cargo xtask openapi [--write]`), and Docker compose smoke harness (`cargo xtask docker`). |
-| `contracts/` | Generated OpenAPI spec (`openapi.json`: **300 paths**, **402 operations**, **25 tags**, **445 schemas**), WebSocket protocol spec (`websocket.md`, `websocket.json`), and shared cross-language conformance vectors (`*-vectors.json`). |
+| `contracts/` | Generated OpenAPI spec (`openapi.json`: **305 paths**, **408 operations**, **25 tags**, **452 schemas**), WebSocket protocol spec (`websocket.md`, `websocket.json`), and shared cross-language conformance vectors (`*-vectors.json`). |
 
 Strict workspace lints (`[workspace.lints]`) enforce `-D warnings`, `unwrap_used`, `panic_in_result_fn`, `as_conversions`, `missing_docs`, and zero-exception static gates in `xtask/src/{layers,lengths,names,banned}.rs` (file ceiling 500 lines, function ceiling 100 lines, zero `*exceptions*.txt` files).
 
@@ -200,6 +200,7 @@ All runtime secrets in `docker/compose.yaml` are mounted as `/run/secrets/*` fil
   - 4 dedicated zero-upload local studios (`DocumentStudio`, `AcademicStudio`, `FilingCompareStudio`, `AcademicRnrStudio`) running 100% in browser memory until the user explicitly saves to a board or wiki.
 - **Built-in AI Assistant**:
   - Card, wiki page, and course unit summarization/drafting/self-check quizzes via operator key or org-level AES-256-GCM sealed BYOK (`Diary` 0% excluded).
+- **Mail Bounce/Complaint Suppression**: SES via SNS (`POST /api/v1/mail-events/sns`, SignatureVersion 1 & 2, region-pinned certificate fetch, configured topics only) and relay-signed OCI/Cloudflare events (`POST /api/v1/mail-events/signed`, HMAC-SHA256 ±5 min) feed a global keyed-digest suppression list the mail queue checks before every send (`fvoci_mail_suppressed_total{reason}`), with soft-bounce thresholds and `/admin` list/lookup/suppress/lift behind step-up + audited reason.
 
 ---
 
@@ -207,7 +208,7 @@ All runtime secrets in `docker/compose.yaml` are mounted as `/run/secrets/*` fil
 
 1. **Single-process writer per database**: Horizontal multi-replica server deployment against one PostgreSQL database is **not supported**. WebSocket fan-out, presence, rate limiters, mail queues, pending upload tracking, and collaborative Yjs worker routing live in server memory and are guarded by the PostgreSQL session advisory lock. Deployments must stop the old container before starting the new one (`Recreate`, handled automatically by `docker/update.sh`).
 2. **PostgreSQL 17–19 only (no SQLite, no down-migrations)**: SQLite and PG `<= 16` are intentionally rejected. Schema upgrades are forward-only; rollback after a schema change uses `docker/restore.sh` from the pre-update `pg_dump -Fc` backup.
-3. **In-memory mail queue & graceful shutdown**: Unsent emails remaining in memory past the 10-second shutdown grace window are dropped and counted in shutdown logs. Bounce/complaint webhooks (SES SNS / OCI Events / Cloudflare) are not yet wired.
+3. **In-memory mail queue & graceful shutdown**: Unsent emails remaining in memory past the 10-second shutdown grace window are dropped and counted in shutdown logs. OCI Email Delivery and Cloudflare Email Service publish no signed webhook, so their bounces/complaints reach the suppression list only through an operator-run relay (OCI Function / Cloudflare Worker) signing the neutral HMAC format (`docs/configuration.md` "키: 메일의 반송과 수신 거부"); the list's address digests are keyed by `FVOCI_SECRET_KEY`, so rotating it orphans the list.
 4. **Release binary stack traces**: `[profile.release]` compiles with `lto = "thin"`, `codegen-units = 1`, and `strip = "symbols"` (~57 MB binary). Panic logs retain message, file, and line number, but symbol backtraces contain addresses only.
 5. **Public Intake Forms intentional boundaries**:
    - Anonymous submissions are capped at `64 KiB` JSON and `30` attempts per 10 minutes per IPv6 `/64` (or IPv4).

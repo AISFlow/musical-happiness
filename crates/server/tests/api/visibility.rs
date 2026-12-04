@@ -1296,6 +1296,12 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
     requests.extend(the_people_of_a_workspace(me));
     requests.extend(organization_requests(org));
     requests.extend(time_entry_requests());
+    // The instance's suppression list of outgoing mail, whose entries no organization has.
+    requests.push((
+        Method::POST,
+        "/operator/mail-suppressions/{}/lift".to_owned(),
+        json!({"reason": "visibility"}),
+    ));
 
     let unknown = new_id();
     for (method, path, body) in requests {

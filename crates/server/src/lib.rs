@@ -548,7 +548,7 @@ pub async fn keep_house(app: &App) {
 
 /// Deletes the sessions that have ended: unused for the idle limit, or past their
 /// absolute limit. What such a session still has open is closed. Then deletes the
-/// registrations that were not confirmed in time.
+/// registrations that were not confirmed in time, and forgets old mail events.
 async fn clean_up_sessions(app: &App) -> JobOutcome {
     #[expect(clippy::disallowed_methods, reason = "scheduled session cleanup")]
     let app = &app.housekeeping();
@@ -579,7 +579,8 @@ async fn clean_up_sessions(app: &App) -> JobOutcome {
             JobOutcome::Failed
         }
     };
-    sessions.and(signups)
+    let events = app.forget_old_mail_events(now).await;
+    sessions.and(signups).and(events)
 }
 
 /// Removes for good what has been in the trash for longer than `trash_retention_days`,

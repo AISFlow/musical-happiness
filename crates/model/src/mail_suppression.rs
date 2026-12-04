@@ -67,8 +67,8 @@ pub enum MailEventSource {
     Ses,
     /// OCI Email Delivery, through a relay that signs the event with the shared secret.
     Oci,
-    /// Cloudflare Email Service: the answer of its sending API, or a relay that signs
-    /// the event with the shared secret.
+    /// Cloudflare Email Service, through a relay that signs the event with the shared
+    /// secret.
     Cloudflare,
     /// Another relay that signs the event with the shared secret.
     Relay,

@@ -1,0 +1,194 @@
+//! The metrics of what the server learns of its mail after it left: the messages not
+//! sent because their recipient is on the suppression list, by why it is there, and the
+//! requests of the providers' events, by endpoint and by what became of them. No label
+//! names an address or an event.
+
+use fvoci_model::MailSuppressionReason;
+use prometheus::{IntCounter, IntCounterVec, Opts, Registry};
+
+use super::{Metrics, PREFIX};
+
+/// Where an event of a provider came in: the values of the `endpoint` label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MailEventEndpoint {
+    /// Amazon SNS's notifications of SES.
+    Sns,
+    /// The events a relay signs with `mail_events_secret`.
+    Signed,
+}
+
+impl MailEventEndpoint {
+    const ALL: [Self; 2] = [Self::Sns, Self::Signed];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Sns => "sns",
+            Self::Signed => "signed",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Sns => 0,
+            Self::Signed => 1,
+        }
+    }
+}
+
+/// What became of a request of an event: the values of the `result` label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MailEventResult {
+    /// The event was taken: its addresses were suppressed or counted.
+    Taken,
+    /// The event had been taken before and changed nothing.
+    Duplicate,
+    /// A verified message that says nothing of a bounce or a complaint (a delivery, a
+    /// subscription's confirmation).
+    Ignored,
+    /// Refused: unsigned, signed wrongly, too old, of an unknown topic, or malformed.
+    Refused,
+    /// Refused because its address sent too much.
+    Limited,
+    /// Verified but not taken (the database, or a confirmation, failed): the sender is
+    /// asked to try again.
+    Failed,
+}
+
+impl MailEventResult {
+    const ALL: [Self; 6] = [
+        Self::Taken,
+        Self::Duplicate,
+        Self::Ignored,
+        Self::Refused,
+        Self::Limited,
+        Self::Failed,
+    ];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Taken => "taken",
+            Self::Duplicate => "duplicate",
+            Self::Ignored => "ignored",
+            Self::Refused => "refused",
+            Self::Limited => "limited",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn index(self) -> usize {
+        match self {
+            Self::Taken => 0,
+            Self::Duplicate => 1,
+            Self::Ignored => 2,
+            Self::Refused => 3,
+            Self::Limited => 4,
+            Self::Failed => 5,
+        }
+    }
+}
+
+/// The index of a reason among [`MailSuppressionReason::ALL`].
+fn reason_index(reason: MailSuppressionReason) -> usize {
+    MailSuppressionReason::ALL
+        .iter()
+        .position(|each| *each == reason)
+        .expect("every reason is in ALL")
+}
+
+/// The metrics of the suppression list and of the providers' events.
+#[derive(Debug)]
+pub(super) struct MailEventMetrics {
+    /// By the index of the reason in [`MailSuppressionReason::ALL`].
+    suppressed: [IntCounter; 4],
+    /// By [`MailEventEndpoint::index`], then by [`MailEventResult::index`].
+    events: [[IntCounter; 6]; 2],
+}
+
+impl MailEventMetrics {
+    /// Makes the metrics and registers them in `registry`, every count at zero.
+    pub(super) fn register(registry: &Registry) -> prometheus::Result<Self> {
+        let suppressed = IntCounterVec::new(
+            Opts::new(
+                "mail_suppressed_total",
+                "How many messages were not sent because their recipient is on the \
+                 suppression list, by why it is there: hard_bounce, complaint, manual, \
+                 soft_bounce_threshold. They are not retried, and not counted in \
+                 mail_failed_total.",
+            )
+            .namespace(PREFIX),
+            &["reason"],
+        )?;
+        registry.register(Box::new(suppressed.clone()))?;
+        let suppressed = MailSuppressionReason::ALL.map(|reason| {
+            let counter = suppressed.with_label_values(&[reason.as_str()]);
+            counter.reset();
+            counter
+        });
+        let events = IntCounterVec::new(
+            Opts::new(
+                "mail_events_total",
+                "How many requests of the mail providers' events came in, by endpoint \
+                 (sns, signed) and result: taken, duplicate (taken before, changed \
+                 nothing), ignored (verified, of no bounce or complaint), refused (not \
+                 verified, unknown topic, stale or malformed), limited (its address sent \
+                 too many), failed (verified but not taken: asked to try again).",
+            )
+            .namespace(PREFIX),
+            &["endpoint", "result"],
+        )?;
+        registry.register(Box::new(events.clone()))?;
+        let events = MailEventEndpoint::ALL.map(|endpoint| {
+            MailEventResult::ALL.map(|result| {
+                let counter = events.with_label_values(&[endpoint.as_str(), result.as_str()]);
+                counter.reset();
+                counter
+            })
+        });
+        Ok(Self { suppressed, events })
+    }
+}
+
+impl Metrics {
+    /// Counts a message not sent because its recipient is suppressed for `reason`.
+    pub(crate) fn mail_suppressed(&self, reason: MailSuppressionReason) {
+        if let Some(kept) = &self.kept {
+            kept.mail.events.suppressed[reason_index(reason)].inc();
+        }
+    }
+
+    /// Counts a request of an event at `endpoint` that became `result`.
+    pub(crate) fn mail_event(&self, endpoint: MailEventEndpoint, result: MailEventResult) {
+        if let Some(kept) = &self.kept {
+            kept.mail.events.events[endpoint.index()][result.index()].inc();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_label_has_its_own_counter() {
+        for (place, endpoint) in MailEventEndpoint::ALL.into_iter().enumerate() {
+            assert_eq!(endpoint.index(), place, "{endpoint:?}");
+        }
+        for (place, result) in MailEventResult::ALL.into_iter().enumerate() {
+            assert_eq!(result.index(), place, "{result:?}");
+        }
+        let metrics = Metrics::kept().expect("the metrics register");
+        metrics.mail_suppressed(MailSuppressionReason::Complaint);
+        metrics.mail_event(MailEventEndpoint::Signed, MailEventResult::Duplicate);
+        let kept = metrics.kept.as_ref().expect("kept");
+        let counts: Vec<u64> = kept
+            .mail
+            .events
+            .suppressed
+            .iter()
+            .map(IntCounter::get)
+            .collect();
+        assert_eq!(counts, [0, 1, 0, 0]);
+        assert_eq!(kept.mail.events.events[1][1].get(), 1);
+        assert_eq!(kept.mail.events.events[0][1].get(), 0);
+    }
+}

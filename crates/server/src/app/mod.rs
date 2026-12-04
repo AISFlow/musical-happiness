@@ -57,6 +57,7 @@ mod limits;
 mod list_page;
 mod loose_objects;
 mod mail;
+mod mail_events;
 mod notification_triage;
 mod notifications;
 mod oidc;
@@ -68,6 +69,7 @@ mod oidc_purpose;
 mod oidc_settings;
 mod onboarding;
 mod operator_compliance;
+mod operator_mail;
 mod org_admin;
 mod organizations;
 mod overview;
@@ -344,6 +346,7 @@ struct Inner {
     login_limiter: LoginLimiter,
     reset_limiter: LoginLimiter,
     mail: mail::Mailer,
+    mail_events: mail_events::MailEvents,
     password_work: HashQueue,
     files: FileBackend,
     webhook: Webhook,
@@ -471,6 +474,14 @@ impl App {
         if search.configured() {
             store.keep_search_outbox();
         }
+        let mail_events = mail_events::MailEvents::new(config)?;
+        let mail = mail::Mailer::new(
+            &config.smtp,
+            &config.mail,
+            settings.server_url().as_str(),
+            metrics.clone(),
+        )?
+        .suppressing(mail_events.digests(), &store);
         Ok(Self {
             store,
             ws,
@@ -478,12 +489,8 @@ impl App {
             org_kind: Arc::new(tokio::sync::OnceCell::new()),
             inner: Arc::new(Inner {
                 reset_limiter: LoginLimiter::new(Limits::from_config(config)),
-                mail: mail::Mailer::new(
-                    &config.smtp,
-                    &config.mail,
-                    settings.server_url().as_str(),
-                    metrics.clone(),
-                )?,
+                mail,
+                mail_events,
                 settings,
                 auth,
                 login_limiter,

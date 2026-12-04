@@ -116,6 +116,8 @@ pub(super) struct MailMetrics {
     /// By queue, in the order of [`QUEUES`].
     queue_depth: IntGaugeVec,
     path_down: IntGauge,
+    /// The suppression list's and the providers' events'.
+    pub(super) events: super::mail_events::MailEventMetrics,
 }
 
 impl MailMetrics {
@@ -187,6 +189,7 @@ impl MailMetrics {
             failed,
             queue_depth,
             path_down,
+            events: super::mail_events::MailEventMetrics::register(registry)?,
         })
     }
 }

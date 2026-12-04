@@ -10,6 +10,7 @@ mod quota;
 mod secret_link;
 mod share;
 mod smtp;
+mod suppression;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use fvoci_store::Store;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
@@ -29,6 +31,7 @@ pub(super) use content::{Content, DueReminderMail, Invited, Place};
 use outbound::{Mailbox, Outbound, Outcome, Outgoing};
 pub(super) use secret_link::{SecretLink, SecretPage};
 pub(super) use share::Organizations;
+pub(crate) use suppression::AddressDigests;
 
 /// At most four messages are being sent at once; HTTP requests never wait for them.
 const CONNECTIONS: usize = 4;
@@ -125,6 +128,8 @@ pub(super) struct Mailer {
     reset_per_hour: u32,
     pace: Arc<pace::Pace>,
     metrics: Metrics,
+    /// The list of the addresses not mailed, if the server keeps one.
+    suppression: Option<Arc<dyn suppression::SuppressionList>>,
 }
 
 impl std::fmt::Debug for Mailer {
@@ -218,7 +223,20 @@ impl Mailer {
             reset_per_hour: settings.mail_reset_per_account_hour,
             pace: Arc::new(pace::Pace::new(settings.mail_per_second)),
             metrics,
+            suppression: None,
         })
+    }
+
+    /// This mailer, sending nothing to the addresses on the suppression list the store
+    /// keeps under `digests`; with no digests (no `FVOCI_SECRET_KEY`), no list is read.
+    #[must_use]
+    pub(super) fn suppressing(mut self, digests: Option<AddressDigests>, store: &Store) -> Self {
+        self.suppression = digests.map(|digests| {
+            let list: Arc<dyn suppression::SuppressionList> =
+                Arc::new(suppression::StoredList::new(digests, store.clone()));
+            list
+        });
+        self
     }
 
     /// Whether outgoing mail transport is configured.
@@ -573,15 +591,12 @@ impl Queued {
                     .outgoing(write().await?)
                     .map(|written| &*message.insert(written))
             };
-            let outcome = match ready {
-                Some(message) => tokio::time::timeout(ATTEMPT_TIMEOUT, outbound.send(message))
-                    .await
-                    .unwrap_or(Outcome::Later {
-                        after: None,
-                        code: None,
-                    }),
-                // A recipient's address that is none: every way refuses it.
-                None => Outcome::Refused { code: None },
+            let Some(outcome) = mailer
+                .attempt(outbound.as_ref(), kind, attempt, ready)
+                .await
+            else {
+                delivered = Delivered::Refused;
+                break;
             };
             drop(sending);
             let way = outbound.name();
@@ -633,6 +648,42 @@ enum Next {
 }
 
 impl Mailer {
+    /// Attempt `number` of a message of `kind` that is `ready`: `None` if its recipient
+    /// is on the suppression list, which is logged and counted here and leaves the
+    /// message unsent for good; otherwise what the way made of it.
+    async fn attempt(
+        &self,
+        outbound: &dyn Outbound,
+        kind: MailKind,
+        number: u32,
+        ready: Option<&Outgoing>,
+    ) -> Option<Outcome> {
+        let Some(message) = ready else {
+            // A recipient's address that is none: every way refuses it.
+            return Some(Outcome::Refused { code: None });
+        };
+        if let Some(list) = &self.suppression
+            && let Some(reason) = list.reason_of(message.to.as_str()).await
+        {
+            tracing::info!(
+                kind = kind.as_str(),
+                attempt = number,
+                reason = reason.as_str(),
+                "mail not sent: its recipient is on the suppression list"
+            );
+            self.metrics.mail_suppressed(reason);
+            return None;
+        }
+        Some(
+            tokio::time::timeout(ATTEMPT_TIMEOUT, outbound.send(message))
+                .await
+                .unwrap_or(Outcome::Later {
+                    after: None,
+                    code: None,
+                }),
+        )
+    }
+
     /// Waits for the turn of a message of `kind`. A recovery message that the way has
     /// been closed to since `closed_since` waits until [`LONGEST_PATH_WAIT`] from then
     /// at most: its link ages, and its place is for mail that may still go. An
@@ -710,7 +761,7 @@ impl Mailer {
 pub(super) enum Delivered {
     /// The way took it.
     Sent,
-    /// The way refused it for good.
+    /// The way refused it for good, or its recipient is on the suppression list.
     Refused,
     /// The way asked for later at every attempt, or for longer than it may wait.
     GivenUp,
