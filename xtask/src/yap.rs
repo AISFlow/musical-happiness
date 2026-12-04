@@ -300,9 +300,4 @@ mod tests {
             NONE
         );
     }
-
-    #[test]
-    fn the_workspace_passes() {
-        crate::guards::run_one((GUARD, places)).expect("the workspace keeps the rule");
-    }
 }

@@ -112,18 +112,48 @@ pub(crate) fn run(workspace: &Workspace, guards: &[Entry], listing: Listing) -> 
 ///
 /// Fails as [`run`] does.
 pub(crate) fn list(root: &Path) -> Result<()> {
-    let workspace = Workspace::new(root);
-    let text = run(&workspace, &TEXT_GUARDS, Listing::Every);
-    let code = run(&workspace, &CODE_GUARDS, Listing::Every);
-    text.and(code)
+    run_lists(
+        &Workspace::new(root),
+        &[&TEXT_GUARDS, &CODE_GUARDS],
+        Listing::Every,
+    )
 }
 
-/// Runs one guard on the workspace at `root`, for its tests.
+/// Runs the guards of every list as one list, so that a failure names the failed guards
+/// of them all.
+fn run_lists(workspace: &Workspace, lists: &[&[Entry]], listing: Listing) -> Result<()> {
+    run(workspace, &lists.concat(), listing)
+}
+
 #[cfg(test)]
-pub(crate) fn run_one(entry: Entry) -> Result<()> {
-    run(
-        &Workspace::new(&crate::workspace_root()),
-        &[entry],
-        Listing::Short,
-    )
+mod tests {
+    use super::*;
+    use crate::guard::Switch;
+
+    const TEXT: Guard = Guard {
+        name: "a text guard",
+        switch: Switch::On,
+        fix: "fix the text",
+    };
+    const CODE: Guard = Guard {
+        name: "a code guard",
+        switch: Switch::On,
+        fix: "fix the code",
+    };
+
+    #[test]
+    fn every_failed_guard_of_every_list_is_named() {
+        let one_place: fn(&Workspace) -> Result<Found> =
+            |_| Ok(("1 file".to_owned(), vec![Place::new("a.rs", 1, "a place")]));
+        let error = run_lists(
+            &Workspace::new(Path::new(".")),
+            &[&[(TEXT, one_place)], &[(CODE, one_place)]],
+            Listing::Short,
+        )
+        .expect_err("both guards fail");
+        assert_eq!(
+            error.to_string(),
+            "the guards that failed: a text guard, a code guard"
+        );
+    }
 }

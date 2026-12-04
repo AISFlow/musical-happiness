@@ -24,8 +24,8 @@ use crate::web_sources::{self, WebSource};
 pub(crate) const GUARD: Guard = Guard {
     name: "markup escaped or parsed by hand",
     switch: Switch::Off,
-    fix: "escape with one shared escaper (Rust: `quick_xml::escape`, already in Cargo.lock; \
-          the web: the DOM or the module that owns the format) and parse markup with a \
+    fix: "escape with one shared escaper (Rust: `quick_xml::escape`, with `quick-xml` \
+          added as a direct dependency; the web: the DOM or the module that owns the format) and parse markup with a \
           parser (`DOMParser`, the editor's schema), not regular expressions",
 };
 

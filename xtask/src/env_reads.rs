@@ -9,7 +9,7 @@
 //! `docs/configuration.md` names. (That the loader's keys are listed with their
 //! variables, the configuration's own tests hold.)
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context as _, Result};
 use proc_macro2::{TokenStream, TokenTree};
@@ -68,6 +68,10 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
 /// The places of `sources` that read the environment where they may not, or name a
 /// variable that `document` does not.
 pub(crate) fn find(sources: &[Source], document: &str) -> Vec<Place> {
+    let documented: HashSet<&str> = document
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| word.starts_with(PREFIX))
+        .collect();
     let mut places = Vec::new();
     for source in sources {
         let mut reader = Reader {
@@ -88,7 +92,7 @@ pub(crate) fn find(sources: &[Source], document: &str) -> Vec<Place> {
             reader
                 .names
                 .iter()
-                .filter(|(_, name)| !document.contains(name.as_str()))
+                .filter(|(_, name)| !documented.contains(name.as_str()))
                 .map(|(line, name)| {
                     Place::new(&source.file, *line, format!("{name} is not in {DOCUMENT}"))
                 }),
@@ -102,10 +106,11 @@ fn may_read(source: &Source) -> bool {
     source.is_in(LOADER) || (source.module.len() == 2 && source.module[1] == "main")
 }
 
-/// The names a source's `use` declarations bring in, each with the path it stands for:
-/// `use std::env as process_env;` makes `process_env` stand for `std::env`.
+/// The names a source's `use` declarations bring in, each with every path it stands for
+/// somewhere in the file: `use std::env as process_env;` makes `process_env` stand for
+/// `std::env`. A name bound in two modules or blocks keeps both paths.
 #[derive(Default)]
-struct Aliases(HashMap<String, Vec<String>>);
+struct Aliases(HashMap<String, Vec<Vec<String>>>);
 
 impl Aliases {
     fn of(file: &syn::File) -> Self {
@@ -143,17 +148,19 @@ impl Aliases {
             .map(ToString::to_string)
             .or_else(|| path.last().cloned());
         if let Some(alias) = alias.filter(|alias| alias != "_") {
-            self.0.insert(alias, path);
+            self.0.entry(alias).or_default().push(path);
         }
     }
 
-    /// `names` with its first name, if a `use` brought it in, replaced by its path.
-    fn expand(&self, names: &[String]) -> Vec<String> {
+    /// What `names` may stand for: with its first name, if `use` declarations brought it
+    /// in, replaced by each of their paths; else `names` itself.
+    fn expand(&self, names: &[String]) -> Vec<Vec<String>> {
         match names.split_first() {
-            Some((first, rest)) if self.0.contains_key(first) => {
-                self.0[first].iter().chain(rest).cloned().collect()
-            }
-            _ => names.to_vec(),
+            Some((first, rest)) if self.0.contains_key(first) => self.0[first]
+                .iter()
+                .map(|path| path.iter().chain(rest).cloned().collect())
+                .collect(),
+            _ => vec![names.to_vec()],
         }
     }
 }
@@ -176,16 +183,23 @@ struct Reader {
 }
 
 impl Reader {
+    /// A path, read when any path it may stand for ends in one of [`READS`].
     fn path(&mut self, line: usize, written: &[String]) {
-        let names = self.aliases.expand(written);
-        let reads = READS.iter().any(|read| {
-            names.len() >= read.len()
-                && names[names.len() - read.len()..]
-                    .iter()
-                    .zip(read.iter())
-                    .all(|(name, wanted)| name == wanted)
-        });
-        if reads {
+        let reads = |names: &Vec<String>| {
+            READS.iter().any(|read| {
+                names.len() >= read.len()
+                    && names[names.len() - read.len()..]
+                        .iter()
+                        .zip(read.iter())
+                        .all(|(name, wanted)| name == wanted)
+            })
+        };
+        if let Some(names) = self
+            .aliases
+            .expand(written)
+            .iter()
+            .find(|names| reads(names))
+        {
             let mut path = written.join("::");
             if names != written {
                 path = format!("{path} ({})", names.join("::"));
@@ -358,6 +372,15 @@ mod tests {
             ],
             "the import of a read is one, and the renamed call another"
         );
+        assert_eq!(
+            places(
+                &["fvoci_server", "app", "probe"],
+                "mod a {\n    use std::env as m;\n    fn b() { m::var_os(\"X\"); }\n}\n\
+                 mod c {\n    use std::io as m;\n}\n"
+            ),
+            ["crates/x/src/probe.rs:3: reads the environment: m::var_os (std::env::var_os)"],
+            "a name bound twice in a file keeps both paths"
+        );
     }
 
     #[test]
@@ -395,14 +418,17 @@ mod tests {
         assert_eq!(
             places(
                 &["fvoci_server", "config"],
+                "const A: &str = \"FVOCI_POR\";"
+            ),
+            ["crates/x/src/probe.rs:1: FVOCI_POR is not in docs/configuration.md"],
+            "a part of a documented name is not documented"
+        );
+        assert_eq!(
+            places(
+                &["fvoci_server", "config"],
                 "const A: &str = \"FVOCI_ is\";"
             ),
             NONE
         );
-    }
-
-    #[test]
-    fn the_workspace_passes() {
-        crate::guards::run_one((GUARD, super::places)).expect("the workspace keeps the rule");
     }
 }

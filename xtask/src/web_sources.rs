@@ -1,6 +1,7 @@
 //! The production code of the web app, read for the guards: the TypeScript and Svelte
-//! files git tracks under `apps/web/src`, but those a generator wrote, which say so in
-//! their first lines. Tests, stories and tools live outside `src`.
+//! files git tracks under `apps/web/src`, but those a generator writes: the files a
+//! script of `apps/web/package.json` names after `-o` (`api:types` writes
+//! `src/lib/api/contract.ts`). Tests, stories and tools live outside `src`.
 //!
 //! The code is lexed just enough to tell code from what is not: [`lex`] blanks the
 //! insides of strings, templates, regular expressions and comments, so that a guard that
@@ -15,8 +16,30 @@ use crate::names;
 /// The directory of the web app's code, from the workspace root.
 const SOURCES: &str = "apps/web/src/";
 
-/// What a file a generator wrote says in its first lines.
-const GENERATED: &str = "auto-generated";
+/// The web app, from the workspace root, and its manifest there.
+const APP: &str = "apps/web/";
+const MANIFEST: &str = "package.json";
+
+/// The words that, after a script's generator, name the file it writes.
+const OUTPUT_FLAGS: [&str; 2] = ["-o", "--output"];
+
+/// The keywords after which a `/` starts a regular expression, not a division.
+const REGEX_AFTER: [&str; 14] = [
+    "return",
+    "typeof",
+    "instanceof",
+    "in",
+    "of",
+    "new",
+    "delete",
+    "void",
+    "throw",
+    "case",
+    "do",
+    "else",
+    "yield",
+    "await",
+];
 
 /// A production file of the web app.
 #[derive(Debug)]
@@ -33,31 +56,48 @@ impl WebSource {
         if !self.file.ends_with(".svelte") {
             return vec![(1, self.text.as_str())];
         }
-        let mut scripts = Vec::new();
+        self.bodies("script")
+            .into_iter()
+            .map(|body| (line_of(&self.text, body.start), &self.text[body]))
+            .collect()
+    }
+
+    /// The bodies of the file's `<tag …>…</tag>` elements, as byte ranges.
+    fn bodies(&self, tag: &str) -> Vec<std::ops::Range<usize>> {
+        let (open_tag, close_tag) = (format!("<{tag}"), format!("</{tag}>"));
+        let mut bodies = Vec::new();
         let mut rest = 0;
-        while let Some(open) = self.text[rest..].find("<script") {
+        while let Some(open) = self.text[rest..].find(&open_tag) {
             let open = rest + open;
             let Some(body) = self.text[open..].find('>').map(|end| open + end + 1) else {
                 break;
             };
             let end = self.text[body..]
-                .find("</script>")
+                .find(&close_tag)
                 .map_or(self.text.len(), |end| body + end);
-            scripts.push((line_of(&self.text, body), &self.text[body..end]));
+            bodies.push(body..end);
             rest = end;
         }
-        scripts
+        bodies
     }
 
-    /// The comments of the file's markup, `<!-- … -->`, with their lines.
+    /// The comments of the file's markup, `<!-- … -->`, with their lines: outside its
+    /// `<script>` and `<style>` blocks, where `<!--` is text of the code.
     pub(crate) fn markup_comments(&self) -> Vec<(usize, &str)> {
         if !self.file.ends_with(".svelte") {
             return Vec::new();
         }
+        let mut code = self.bodies("script");
+        code.extend(self.bodies("style"));
         let mut comments = Vec::new();
         let mut rest = 0;
         while let Some(open) = self.text[rest..].find("<!--") {
-            let start = rest + open + 4;
+            let open = rest + open;
+            if let Some(block) = code.iter().find(|block| block.contains(&open)) {
+                rest = block.end;
+                continue;
+            }
+            let start = open + 4;
             let end = self.text[start..]
                 .find("-->")
                 .map_or(self.text.len(), |end| start + end);
@@ -79,22 +119,54 @@ pub(crate) fn line_of(text: &str, at: usize) -> usize {
 ///
 /// Fails if git cannot list the files or a file cannot be read.
 pub(crate) fn read(root: &Path) -> Result<Vec<WebSource>> {
+    let manifest = format!("{APP}{MANIFEST}");
+    let generated = generated(
+        &std::fs::read_to_string(root.join(&manifest))
+            .with_context(|| format!("reading {manifest}"))?,
+    )
+    .with_context(|| format!("reading the scripts of {manifest}"))?;
     let mut sources = Vec::new();
     for file in names::tracked_files(root)? {
         let code = [".ts", ".svelte", ".js"]
             .iter()
             .any(|extension| file.ends_with(extension));
-        if !file.starts_with(SOURCES) || !code {
+        if !file.starts_with(SOURCES) || !code || generated.contains(&file) {
             continue;
         }
         let text =
             std::fs::read_to_string(root.join(&file)).with_context(|| format!("reading {file}"))?;
-        let head: String = text.lines().take(5).collect::<Vec<_>>().join("\n");
-        if !head.contains(GENERATED) {
-            sources.push(WebSource { file, text });
-        }
+        sources.push(WebSource { file, text });
     }
     Ok(sources)
+}
+
+/// The files, from the workspace root, that the scripts of the web app's
+/// `package.json` write: the word after `-o` or `--output`.
+///
+/// # Errors
+///
+/// Fails if the manifest is not JSON with `scripts` of text.
+pub(crate) fn generated(manifest: &str) -> Result<Vec<String>> {
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        scripts: std::collections::BTreeMap<String, String>,
+    }
+    let manifest: Manifest = serde_json::from_str(manifest)?;
+    let mut files: Vec<String> = manifest
+        .scripts
+        .values()
+        .flat_map(|script| {
+            let words: Vec<&str> = script.split_whitespace().collect();
+            words
+                .windows(2)
+                .filter(|pair| OUTPUT_FLAGS.contains(&pair[0]))
+                .map(|pair| format!("{APP}{}", pair[1].trim_start_matches("./")))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    files.sort();
+    files.dedup();
+    Ok(files)
 }
 
 /// A comment of a script.
@@ -184,7 +256,7 @@ pub(crate) fn lex(code: &str) -> Lexed {
                 at += 1;
                 state = State::Template;
             }
-            b'/' if starts_expression(last_code) => {
+            b'/' if starts_expression(last_code) || follows_keyword(bytes, at) => {
                 let end = regex_end(bytes, at);
                 regexes.push((at, end));
                 blank(&mut masked, at + 1, end.saturating_sub(1).max(at + 1));
@@ -287,6 +359,23 @@ fn starts_expression(last: u8) -> bool {
         || matches!(last, b')' | b']' | b'}' | b'_' | b'$' | b'\'' | b'"' | b'`'))
 }
 
+/// Whether the word before the `/` at `at` is one of [`REGEX_AFTER`], and not a
+/// property (`x.in`): after `return` or `typeof` a `/` opens a regular expression.
+fn follows_keyword(bytes: &[u8], at: usize) -> bool {
+    let is_name = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$');
+    let end = bytes[..at]
+        .iter()
+        .rposition(|byte| !byte.is_ascii_whitespace())
+        .map_or(0, |last| last + 1);
+    let start = bytes[..end]
+        .iter()
+        .rposition(|byte| !is_name(byte))
+        .map_or(0, |before| before + 1);
+    let word = &bytes[start..end];
+    (start == 0 || bytes[start - 1] != b'.')
+        && REGEX_AFTER.iter().any(|keyword| keyword.as_bytes() == word)
+}
+
 /// Where a regular expression that starts at `at` ends: after its flags.
 fn regex_end(bytes: &[u8], at: usize) -> usize {
     let mut next = at + 1;
@@ -359,5 +448,43 @@ mod tests {
         };
         assert_eq!(source.scripts(), [(1, "\nlet a = 1;\n")]);
         assert_eq!(source.markup_comments(), [(4, " note ")]);
+    }
+
+    #[test]
+    fn markup_comments_are_not_read_in_scripts_or_styles() {
+        let source = WebSource {
+            file: "apps/web/src/A.svelte".to_owned(),
+            text: "<script lang=\"ts\">\nconst html = '<!-- in a string -->';\n</script>\n\
+                   <style>\n  /* <!-- in a style --> */\n</style>\n<!-- markup -->\n"
+                .to_owned(),
+        };
+        assert_eq!(source.markup_comments(), [(7, " markup ")]);
+    }
+
+    #[test]
+    fn a_slash_after_a_keyword_starts_a_regular_expression() {
+        let code = "function f(s) {\n  if (typeof /`/.test(s)) return /'/.test(s);\n  \
+                    return returned / 2 / x.in / 3;\n}\n// after\n";
+        let lexed = lex(code);
+        assert_eq!(lexed.regexes.len(), 2, "{lexed:?}");
+        let comments: Vec<(usize, &str)> = lexed
+            .comments
+            .iter()
+            .map(|comment| (comment.line, comment.text.as_str()))
+            .collect();
+        assert_eq!(comments, [(5, " after")]);
+    }
+
+    #[test]
+    fn the_generated_files_are_those_a_script_writes() {
+        let manifest = r#"{"scripts": {
+            "api:types": "openapi-typescript ../../contracts/openapi.json -o src/lib/api/contract.ts",
+            "check": "openapi-typescript x.json -o ./src/lib/api/contract.ts --check && eslint .",
+            "other": "tool --output src/gen.ts"
+        }}"#;
+        assert_eq!(
+            generated(manifest).expect("the manifest reads"),
+            ["apps/web/src/gen.ts", "apps/web/src/lib/api/contract.ts"]
+        );
     }
 }

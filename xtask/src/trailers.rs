@@ -146,9 +146,4 @@ mod tests {
         );
         assert_eq!(find(""), NONE);
     }
-
-    #[test]
-    fn the_unpushed_commits_of_this_branch_pass() {
-        crate::guards::run_one((GUARD, places)).expect("no unpushed commit carries one");
-    }
 }

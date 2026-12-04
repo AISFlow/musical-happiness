@@ -19,10 +19,9 @@ pub(crate) fn code_of(text: &str) -> String {
             ('/', Some('*')) => comment_end(&chars, at),
             ('\'', _) => quoted_end(&chars, at, '\'', escapes(&chars, at)),
             ('"', _) => quoted_end(&chars, at, '"', Escapes::DoubledQuote),
-            ('$', _) => match dollar_end(&chars, at) {
-                Some(end) => end,
-                None => at + 1,
-            },
+            ('$', _) if !continues_identifier(&chars, at) => {
+                dollar_end(&chars, at).unwrap_or(at + 1)
+            }
             (c, _) => {
                 code.push(c);
                 at += 1;
@@ -59,7 +58,11 @@ pub(crate) fn statements(code: &str) -> Vec<(usize, &str)> {
         if atomic {
             atomic = leading.first().is_none_or(|word| word != "end");
         } else {
-            atomic = leading.windows(2).any(|pair| pair == ["begin", "atomic"]);
+            // A body opens after `BEGIN ATOMIC`, unless `END` closes it at once.
+            atomic = leading
+                .windows(2)
+                .position(|pair| pair == ["begin", "atomic"])
+                .is_some_and(|at| leading[at + 2..] != ["end"]);
         }
         if !atomic {
             lines.push(&mut found, code, start..end);
@@ -108,6 +111,13 @@ pub(crate) fn words(statement: &str) -> Vec<String> {
         .filter(|word| !word.is_empty())
         .map(str::to_ascii_lowercase)
         .collect()
+}
+
+/// Whether the `$` at `at` is part of an identifier (`table$a$b`): after a letter,
+/// a digit, `_` or `$`, it opens no dollar quote.
+fn continues_identifier(chars: &[char], at: usize) -> bool {
+    at.checked_sub(1)
+        .is_some_and(|before| chars[before].is_alphanumeric() || matches!(chars[before], '_' | '$'))
 }
 
 /// Where the block comment that opens at `start` ends; block comments nest.

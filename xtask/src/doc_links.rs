@@ -3,9 +3,11 @@
 //! The documents and the code point at each other by path: a path in backticks, or the
 //! target of a Markdown link. When a document is moved, cut or folded into another,
 //! a pointer left behind sends the next reader nowhere, and a reviewer has to catch it.
-//! In every file git tracks but the third-party code under `vendor/`, the guard reads
-//! the paths to a Markdown document written in backticks or as the target of a Markdown
-//! link, and refuses one that names no file. A path in backticks is read as one of the
+//! In every file git tracks but the copies of another repository (the files an
+//! `upstream.json` lists, by their hash, under the `upstream/` beside it, as
+//! `vendor/rhwp-studio/import.mjs` writes them), the guard reads the paths to a Markdown
+//! document written in backticks or as the target of a Markdown link, and refuses one
+//! that names no file. A copy's pointers are the other repository's. A path in backticks is read as one of the
 //! repository's when its first directory is one of the repository's own, or of the
 //! package the file is in (the nearest directory above it with a `package.json` or a
 //! `Cargo.toml`); it is found from the root, from that package or from the file's
@@ -27,8 +29,10 @@ pub(crate) const GUARD: Guard = Guard {
           stood for",
 };
 
-/// The third-party code, whose documents are not this repository's to keep.
-const VENDOR: &str = "vendor/";
+/// The manifest of a copy of another repository, and the directory beside it that holds
+/// the copy.
+const UPSTREAM_MANIFEST: &str = "upstream.json";
+const UPSTREAM: &str = "upstream/";
 
 /// The files that make a directory a package.
 const PACKAGE_MANIFESTS: [&str; 2] = ["package.json", "Cargo.toml"];
@@ -46,13 +50,37 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
         .filter_map(|file| file.split('/').next())
         .map(str::to_owned)
         .collect();
+    let mut copies = BTreeSet::new();
+    for manifest in files
+        .iter()
+        .filter(|file| Path::new(file).file_name() == Some(UPSTREAM_MANIFEST.as_ref()))
+    {
+        let text = std::fs::read_to_string(root.join(manifest))
+            .with_context(|| format!("reading {manifest}"))?;
+        copies.extend(copied(manifest, &text).with_context(|| format!("reading {manifest}"))?);
+    }
     let mut places = Vec::new();
-    for file in files.iter().filter(|file| !file.starts_with(VENDOR)) {
+    for file in files.iter().filter(|file| !copies.contains(*file)) {
         let text =
             names::tracked_text(&root.join(file)).with_context(|| format!("reading {file}"))?;
         places.extend(find(root, &top, file, &text)?);
     }
     Ok((format!("{} files", files.len()), places))
+}
+
+/// The files, from the root, that the `upstream.json` at `manifest` with the text
+/// `text` lists: its keys, under the `upstream/` beside it.
+///
+/// # Errors
+///
+/// Fails if the text is not a JSON object of hashes.
+pub(crate) fn copied(manifest: &str, text: &str) -> Result<Vec<String>> {
+    let directory = &manifest[..manifest.len() - UPSTREAM_MANIFEST.len()];
+    let hashes: std::collections::BTreeMap<String, String> = serde_json::from_str(text)?;
+    Ok(hashes
+        .into_keys()
+        .map(|file| format!("{directory}{UPSTREAM}{file}"))
+        .collect())
 }
 
 /// The pointers of the file `file` (from the root) with the text `text` that name no file.
@@ -191,7 +219,14 @@ mod tests {
     }
 
     #[test]
-    fn the_workspace_passes() {
-        crate::guards::run_one((GUARD, places)).expect("every pointer leads to a file");
+    fn the_copies_of_another_repository_are_those_its_manifest_lists() {
+        assert_eq!(
+            copied(
+                "vendor/x/upstream.json",
+                r#"{"LICENSE": "1c3a", "src/a.ts": "d35f"}"#
+            )
+            .expect("the manifest reads"),
+            ["vendor/x/upstream/LICENSE", "vendor/x/upstream/src/a.ts"]
+        );
     }
 }

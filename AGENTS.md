@@ -6,6 +6,7 @@ Storybook은 Cloudflare Workers Builds가 지어 올린다(Worker `fvoci-web-sto
 
 - Rust를 쓰거나 고칠 때 `rust-best-practices`, 리뷰할 때 `rust-review` (`.agents/skills/<이름>/SKILL.md`).
 - Svelte(`.svelte`, `.svelte.ts`)를 쓰거나 고칠 때 `svelte-code-writer`, `svelte-core-bestpractices`.
+- 여섯 스킬은 이 저장소에 맞게 줄여 둔 것이다: 상류가 새 판을 내면(`npx skills update`) 그대로 받지 말고 다시 줄인다. `skills-lock.json`의 해시는 상류 원문의 것이다.
 - 스키마·이주·색인·RLS·쿼리(`crates/store/`)를 쓰거나 리뷰할 때 `supabase-postgres-best-practices`, `postgres-database-migration`. 이 저장소에서는:
   - PostgreSQL 17–19 하나(18 기준): 한 판에만 있는 SQL은 쓰지 않는다. ID는 `uuid`이고 `fvoci_model::new_id()`로만 만든다. JSON은 `jsonb`, 시각은 `timestamptz`이고 없는 시각은 0이 아니라 NULL(`Time`·`OptTime`, `Row::time`·`opt_time`).
   - 조직의 표는 `org_wall` 하나로 막고 질의는 `Scope`·`SqlFragment`로 짓는다. 벽·외래 키·색인·서버 역할의 규칙은 `crates/store/tests/store/`의 `tenancy_tables.rs`·`foreign_key_indexes.rs`가 카탈로그로 보고, 이주 파일과 `steps.rs`의 짝과 트랜잭션은 `cargo xtask check`(가드 "migrations and STEPS")가 본다.

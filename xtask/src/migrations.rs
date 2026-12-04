@@ -9,9 +9,10 @@
 //! its `version`s are.
 //!
 //! sqlx runs each file in one transaction, forward only. So a file holds no statement
-//! that controls the transaction ([`TRANSACTION_CONTROL`]) or needs to run outside one:
-//! `CREATE INDEX CONCURRENTLY` fails there, and a `COMMIT` between batches would leave
-//! half a migration applied and recorded as none.
+//! that controls the transaction ([`TRANSACTION_CONTROL`]) or cannot run inside one
+//! ([`OUTSIDE_A_TRANSACTION`]): `CREATE INDEX CONCURRENTLY` fails there, and a `COMMIT`
+//! between batches would leave half a migration applied and recorded as none.
+//! `REFRESH MATERIALIZED VIEW CONCURRENTLY` runs inside one and passes.
 
 mod sql;
 
@@ -54,7 +55,18 @@ const TRANSACTION_CONTROL: [&[&str]; 9] = [
     &["prepare", "transaction"],
 ];
 
-/// The word of a statement that cannot run inside a transaction block.
+/// The statements that cannot run inside a transaction block when they hold
+/// `CONCURRENTLY`, by their leading words: building, dropping or rebuilding an index,
+/// and `ALTER TABLE … DETACH PARTITION … CONCURRENTLY`.
+const OUTSIDE_A_TRANSACTION: [&[&str]; 5] = [
+    &["create", "index"],
+    &["create", "unique", "index"],
+    &["drop", "index"],
+    &["reindex"],
+    &["alter", "table"],
+];
+
+/// The word that takes the statements of [`OUTSIDE_A_TRANSACTION`] out of a transaction.
 const CONCURRENTLY: &str = "concurrently";
 
 /// The guard's places in the workspace.
@@ -93,7 +105,8 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
 }
 
 /// The statements of a migration that control its transaction (their leading words are
-/// one of [`TRANSACTION_CONTROL`]) or cannot run inside one (`CONCURRENTLY`), read after
+/// one of [`TRANSACTION_CONTROL`]) or cannot run inside one (one of
+/// [`OUTSIDE_A_TRANSACTION`] with `CONCURRENTLY`; `ALTER TABLE` only to detach), read after
 /// comments, literals and dollar-quoted bodies are blanked, so a function's
 /// `BEGIN … END` is no statement of the migration. Each is told at the line where it
 /// starts.
@@ -103,14 +116,19 @@ pub(crate) fn transaction_places(path: &str, text: &str) -> Vec<Place> {
     let mut places = Vec::new();
     for (line, statement) in sql::statements(&code) {
         let words = sql::words(statement);
-        let controls = TRANSACTION_CONTROL.iter().any(|leading| {
+        let leads = |leading: &[&str]| {
             words.len() >= leading.len()
                 && words
                     .iter()
                     .zip(leading.iter())
                     .all(|(word, wanted)| word == wanted)
-        });
-        if controls || words.iter().any(|word| word == CONCURRENTLY) {
+        };
+        let has = |wanted: &str| words.iter().any(|word| word == wanted);
+        let controls = TRANSACTION_CONTROL.iter().any(|leading| leads(leading));
+        let outside = has(CONCURRENTLY)
+            && OUTSIDE_A_TRANSACTION.iter().any(|leading| leads(leading))
+            && (!leads(&["alter", "table"]) || has("detach"));
+        if controls || outside {
             let shown = lines.get(line - 1).map_or("", |shown| shown.trim());
             places.push(Place::new(
                 path,
@@ -352,20 +370,43 @@ mod tests {
     fn a_sql_standard_body_is_one_statement() {
         let text = "CREATE FUNCTION f(x int) RETURNS int LANGUAGE sql\nBEGIN ATOMIC\n  \
                     SELECT CASE WHEN x > 0 THEN 1 END;\n  SELECT 2;\nEND;\n\
-                    CREATE PROCEDURE p() BEGIN ATOMIC INSERT INTO t VALUES (1); END;\nCOMMIT;\n";
+                    CREATE PROCEDURE p() BEGIN ATOMIC INSERT INTO t VALUES (1); END;\nCOMMIT;\n\
+                    CREATE FUNCTION e() RETURNS void LANGUAGE sql BEGIN ATOMIC END;\nCOMMIT;\n";
         assert_eq!(
             statement_places(text),
-            ["x.sql:7: `COMMIT;` cannot run in the one transaction of a migration"]
+            [
+                "x.sql:7: `COMMIT;` cannot run in the one transaction of a migration",
+                "x.sql:9: `COMMIT;` cannot run in the one transaction of a migration",
+            ],
+            "an empty body closes where it opens"
         );
     }
 
     #[test]
-    fn the_workspace_passes() {
-        crate::guards::run_one((GUARD, places)).expect("the migrations are the list's");
+    fn a_dollar_inside_an_identifier_opens_no_quote() {
         assert_eq!(
-            found(
-                &["0001_baseline.sql", "0002_a.sql"],
-                &["0001_baseline.sql", "0002_a.sql"]
+            statement_places(
+                "CREATE TABLE probe$a$b (id int);\nCREATE INDEX CONCURRENTLY a ON b (c);\n"
+            ),
+            [
+                "x.sql:2: `CREATE INDEX CONCURRENTLY a ON b (c);` cannot run in the one transaction of a migration"
+            ]
+        );
+    }
+
+    #[test]
+    fn concurrently_is_refused_only_where_it_leaves_the_transaction() {
+        for statement in [
+            "CREATE UNIQUE INDEX CONCURRENTLY a ON b (c);",
+            "DROP INDEX CONCURRENTLY a;",
+            "REINDEX INDEX CONCURRENTLY a;",
+            "ALTER TABLE t DETACH PARTITION p CONCURRENTLY;",
+        ] {
+            assert_eq!(statement_places(statement).len(), 1, "{statement}");
+        }
+        assert_eq!(
+            statement_places(
+                "REFRESH MATERIALIZED VIEW CONCURRENTLY v;\nALTER TABLE t DETACH PARTITION p;\n"
             ),
             NONE
         );
