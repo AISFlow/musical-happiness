@@ -403,7 +403,7 @@ async fn a_built_in_template_opens_as_its_reads_answer() {
     let snapshot: Value = th.client.get(&path).await.ok_json();
     let one_by_one = read_one_by_one(&th.client, &template).await;
     assert_same_parts(&snapshot, &one_by_one, "a member");
-    assert!(!snapshot["cards"].as_array().expect("cards").is_empty());
+    assert_ne!(snapshot["cards"], json!([]), "the template has cards");
     make_guest(&th, &th.client2.me().await.id).await;
     let refused = th.client2.get(&path).await;
     assert_eq!(

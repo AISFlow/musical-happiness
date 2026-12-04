@@ -53,7 +53,8 @@ pub struct BoardRead {
     pub cards: Vec<ListedBlock>,
     /// Its current members, as [`Store::effective_container_members`] lists them.
     pub members: Vec<ContainerMember>,
-    /// The people the board names ([`named_on`]) whom the reader sees by name in the
+    /// The people the board names (its maker, the writers of the cards read, whom those
+    /// are given to, its members) whom the reader sees by name in the
     /// workspace, as [`Store::get_users_in_sight`] finds them: the oldest account first.
     pub users: Vec<User>,
 }

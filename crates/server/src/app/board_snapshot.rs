@@ -42,7 +42,7 @@ impl App {
     /// by that identifier, of another workspace, of another kind than a board, one they
     /// do not see, or one they only manage, whose content is not there for them), and
     /// 403 for one they see without the permission to read it or list its members, as
-    /// `getBoardViews`, `getCards` and `getMembers` answer them ([`require_granted`]).
+    /// `getBoardViews`, `getCards` and `getMembers` answer them (`require_granted`).
     /// Returns the store's error if it cannot be read.
     pub async fn board_snapshot(
         &self,

@@ -52,10 +52,10 @@ async fn as_the_web_did(client: &Client, board: &str) -> (Duration, Duration) {
     (read, started.elapsed())
 }
 
-/// The `share` quantile of `times`, in milliseconds.
-fn quantile(times: &mut [Duration], share: f64) -> f64 {
+/// The `percent` percentile of `times` (the nearest rank below), in milliseconds.
+fn percentile(times: &mut [Duration], percent: usize) -> f64 {
     times.sort_unstable();
-    let at = ((times.len() - 1) as f64 * share).round() as usize;
+    let at = (times.len() - 1) * percent / 100;
     times[at].as_secs_f64() * 1000.0
 }
 
@@ -86,8 +86,8 @@ async fn opening_a_board_by_its_snapshot_against_its_reads() {
     ] {
         println!(
             "BOARD_OPEN_LATENCY {way}: p50 {:.2} ms, p95 {:.2} ms over {ROUNDS}",
-            quantile(times, 0.5),
-            quantile(times, 0.95)
+            percentile(times, 50),
+            percentile(times, 95)
         );
     }
     th.teardown().await;

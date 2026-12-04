@@ -26,8 +26,25 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   const base = baseURL ?? '';
   const owner = person('reads-once');
   await register(base, owner);
+  // The entry of the workspace brings the ten oldest accounts the reader sees, and the
+  // reader: one who came after ten others is on the board, and comes with its snapshot.
+  await Promise.all(Array.from({ length: 10 }, (_, at) => register(base, person(`older-${at}`))));
+  const helper = person('reads-once-helper');
+  await register(base, helper);
   const api = await signedIn(base, owner);
-  const board = await makeBoard(api, { title: 'Plans', cards: [{ title: 'Kick-off' }] });
+  const idOf = async (who: Parameters<typeof signedIn>[1]): Promise<string> => {
+    const theirs = await signedIn(base, who);
+    const { id } = (await (await theirs.get('/api/v1/users/me')).json()) as { id: string };
+    await theirs.dispose();
+    return id;
+  };
+  const me = { id: await idOf(owner) };
+  const helperId = await idOf(helper);
+  const board = await makeBoard(api, {
+    title: 'Plans',
+    cards: [{ title: 'Kick-off' }],
+    members: [{ who: helper, role: 'editor' }],
+  });
   const inWorkspace = `/api/v1/w/${board.workspaceId}`;
   const made = await api.post(`${inWorkspace}/wikis`, {
     data: { title: 'Handbook', visibility: 'private' },
@@ -54,6 +71,18 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
     (list) => `${inWorkspace}/${list}`,
   );
   const ofBoard: string[] = [];
+  /**
+   * The names looked up: a lookup asks only for whom the visit does not know, never the
+   * reader; reading again everyone held (a resync) names the reader too.
+   */
+  const lookups: string[][] = [];
+  /** Whom the entries of the workspace brought. */
+  const brought: string[] = [];
+  page.on('response', async (response) => {
+    if (new URL(response.url()).pathname !== `${inWorkspace}/entry` || !response.ok()) return;
+    const entry = (await response.json()) as { users: { id: string }[] };
+    brought.push(...entry.users.map((user) => user.id));
+  });
   /** What the board was read with before its snapshot, a read each, and the lookup of the names. */
   const readByRead = [
     `${inWorkspace}/containers/${board.boardId}`,
@@ -69,11 +98,12 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
     if (read && (pathname === `${inWorkspace}/entry` || listByList.includes(pathname)))
       entered.push(pathname);
     const snapshot = pathname === `${inWorkspace}/boards/${board.boardId}/snapshot`;
-    if (
-      (read && (snapshot || readByRead.includes(pathname))) ||
-      (request.method() === 'POST' && pathname === `${inWorkspace}/users`)
-    )
+    if (read && (snapshot || readByRead.includes(pathname)))
       ofBoard.push(`${request.method()} ${pathname}`);
+    if (request.method() === 'POST' && pathname === `${inWorkspace}/users`) {
+      const asked = request.postDataJSON() as string[];
+      if (!asked.includes(me.id)) lookups.push(asked);
+    }
   });
   const visits: Visit[] = [];
   /** Settles once the server has told the reader as being on `pageId`. */
@@ -111,6 +141,7 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   // The board is read in one request, with the names it carries: none is looked up after.
   const opened = `GET ${inWorkspace}/boards/${board.boardId}/snapshot`;
   expect(ofBoard).toEqual([opened]);
+  await expect(page.getByTestId('board-page')).toBeVisible();
   await administered;
   expect(lists).toHaveLength(1);
   // Read again, at most, as the live connection opens (a resync): by its entry still.
@@ -128,6 +159,10 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   expect(lists).toHaveLength(1);
   // Read again, at most, as the live connection opens (a resync): by its snapshot still.
   expect(ofBoard.filter((asked) => asked !== opened)).toEqual([]);
+  expect(lookups).toEqual([]);
+  // The helper, on the board, came with its snapshot alone: no entry brought them.
+  expect(brought).toContain(me.id);
+  expect(brought).not.toContain(helperId);
   expect(errors).toEqual([]);
   await context.close();
 });
