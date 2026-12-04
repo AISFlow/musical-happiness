@@ -81,8 +81,12 @@ cargo xtask test
 # FVOCI_TEST_PG_CONTAINER=... FVOCI_TEST_PG_PORT=... FVOCI_TEST_S3_CONTAINER=... FVOCI_TEST_S3_PORT=... cargo xtask test
 
 # 4. Contract & SQLx regeneration (only when routes or checked queries change)
+#    Note: `cargo xtask test` creates the unprivileged `fvoci` role inside `fvoci-test-postgres`
+#    and stops the container on exit; start it before running `sqlx-prepare.sh` or `e2e:live`.
 cargo xtask openapi --write
 pnpm --filter web run api:types
+docker start fvoci-test-postgres
+until docker exec fvoci-test-postgres pg_isready -U postgres -d fvoci; do sleep 1; done
 FVOCI_STORE_TEST_SUPERUSER_CONN_STRING="postgres://postgres:fvoci-test@127.0.0.1:15434/fvoci?sslmode=disable" \
   .github/scripts/sqlx-prepare.sh
 
@@ -95,11 +99,14 @@ pnpm --filter web run e2e             # Chromium desktop + mobile
 pnpm --filter web run e2e:apple       # WebKit Safari / iPhone / iPad
 pnpm --filter web run test:storybook
 
-# 6. Live full-stack E2E (requires built server binary + web dist + PostgreSQL 18)
+# 6. Live full-stack E2E (requires built server binary + web dist + running `fvoci-test-postgres` with `fvoci` role)
 cargo build -p fvoci-server --bins --examples
+docker start fvoci-test-postgres
+until docker exec fvoci-test-postgres pg_isready -U postgres -d fvoci; do sleep 1; done
 FVOCI_STORE_TEST_CONN_STRING="postgres://fvoci:fvoci-test@127.0.0.1:15434/fvoci?sslmode=disable" \
 FVOCI_STORE_TEST_SUPERUSER_CONN_STRING="postgres://postgres:fvoci-test@127.0.0.1:15434/fvoci?sslmode=disable" \
   pnpm --filter web run e2e:live
+docker stop fvoci-test-postgres
 ```
 
 ### 3.2 CI Pipeline (`.github/workflows/ci.yml`)
@@ -133,6 +140,8 @@ docker compose -f docker/compose.yaml -f override.yaml up -d --wait
 
 # 4. Safe backup, offsite mirror (rclone), zero-leak update, and clean restore
 docker/backup.sh -f docker/compose.yaml -f override.yaml --offsite
+# Before updating: place the release's updated `docker/` files and set `FVOCI_IMAGE`
+# (and `FVOCI_SEARCH_IMAGE` if changed) in `docker/.env`; `--commit <sha>` verifies `/api/v1/ping` after pull/up.
 docker/update.sh -f docker/compose.yaml -f override.yaml --commit <sha>
 docker/restore.sh -f docker/compose.yaml -f override.yaml <backup-folder>
 ```
