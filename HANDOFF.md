@@ -63,7 +63,7 @@ All database state starts from a **single locked baseline migration**: `crates/s
 
 ### 3.1 Clean-Room Local Bootstrap & Full Verification
 
-Prerequisites: Rust `1.100+`, Docker (for `postgres:18` and S3 test containers), Node `26`, `pnpm@12.23.0`, Playwright browsers (`chromium`, `webkit`), `cargo-deny`.
+Prerequisites: Rust `1.100+`, Docker (for `postgres:18` and S3 test containers), Node `26`, `pnpm@12.23.0`, Playwright browsers (`chromium`, `webkit`), `cargo-deny`, and `sqlx-cli` `0.9.1` (only for step 5: `cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls`).
 
 ```bash
 # 1. Verify clean-room PG18 0001_baseline.sql bootstrap from an empty database
