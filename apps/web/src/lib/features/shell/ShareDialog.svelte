@@ -53,7 +53,7 @@
 
   import ContainerTeams from './ContainerTeams.svelte';
   import GuestInvite from './GuestInvite.svelte';
-  import { boardShareSection } from './board-share-section.ts';
+  import { boardShareSection, sectionBoard } from './board-share-section.ts';
   import { invitesPeople, peopleOpener } from './people-opener.svelte.ts';
   import { ROLE_ORDER, roleOfMember } from './share-logic.ts';
   import { shareWords } from './share-words.ts';
@@ -96,6 +96,9 @@
   const linkOnly = $derived(isOwnSpace(workspace.info) && !membersOnly && !readOnly);
   const words = $derived(shareWords(shareable.container?.kind));
   const formsSection = boardShareSection();
+  const formsBoard = $derived(
+    sectionBoard(shareable.container, !membersOnly && !readOnly && !linkOnly),
+  );
 
   const uid = $props.id();
   const compact = $derived(page.stage === 'compact');
@@ -476,8 +479,8 @@
           {openVersion}
         />
       {/if}
-      {#if formsSection && shareable.container?.kind === 'board' && !membersOnly && !readOnly && !linkOnly}
-        {@render formsSection({ workspace, board: shareable.container })}
+      {#if formsSection && formsBoard}
+        {@render formsSection({ workspace, board: formsBoard })}
       {/if}
     </div>
   </Dialog.Content>

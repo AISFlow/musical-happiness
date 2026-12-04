@@ -17,6 +17,17 @@ export interface BoardShareSection {
 
 const [getSection, setSection, hasSection] = createContext<Snippet<[BoardShareSection]>>();
 
+/**
+ * The board whose part is drawn: a board that is no template, for a reader who
+ * `manages` its sharing (its admin, outside the own space).
+ */
+export function sectionBoard(
+  container: Container | undefined,
+  manages: boolean,
+): Container | undefined {
+  return manages && container?.kind === 'board' && !container.isTemplate ? container : undefined;
+}
+
 /** Gives the share dialogs inside the caller `section` to draw for a board. */
 export function provideBoardShareSection(section: Snippet<[BoardShareSection]>): void {
   setSection(section);
