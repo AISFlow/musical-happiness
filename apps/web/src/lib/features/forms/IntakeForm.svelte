@@ -5,9 +5,10 @@
   hidden), a note, and consent where the form asks for it. What is missing is
   said under each question before anything is sent; what the server refuses is
   said there too. An answer refused under a question not shown here, or as one
-  the form no longer asks, means that the form changed since it was read: that
-  is said, and the form is read again (`onChanged`). Once sent, the form says
-  its thanks and offers to send another.
+  the form no longer asks, and consent refused where the form as read asked for
+  none, mean that the form changed since it was read: that is said, and the
+  form is read again (`onChanged`). Once sent, the form says its thanks and
+  offers to send another.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -104,6 +105,8 @@
     }
     errors = found;
     const changed = error.errors.some((entry) => {
+      // Consent is asked for now: the form read again shows it, said as missing.
+      if (entry.pointer === '/consentAccepted') return !form.consentRequired;
       const asked = entry.pointer ? pointerMember(entry.pointer, 'values') : undefined;
       return asked !== undefined && (!shown.has(asked) || entry.reason === 'unknown');
     });

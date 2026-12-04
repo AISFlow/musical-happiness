@@ -134,8 +134,8 @@
 
   /** Saves what the editor sends; whether a form takes responses is the switch's alone. */
   async function save(settings: BoardFormSettings): Promise<void> {
-    const server = await calls();
     const form = editing;
+    const server = await calls();
     if (!form) {
       replace(await server.create(workspaceId, board.id, settings));
       return;

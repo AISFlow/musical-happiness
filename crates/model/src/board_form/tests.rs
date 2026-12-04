@@ -276,6 +276,42 @@ fn every_kind() -> (Vec<CardPropertyDefinition>, BoardFormSettings) {
 }
 
 #[test]
+fn an_empty_list_is_no_answer_but_of_a_multi_select() {
+    let (definitions, mut settings) = every_kind();
+    for field in &mut settings.fields {
+        field.required = false;
+    }
+    let public = PublicBoardForm::of(&settings, &definitions);
+    let empty: JsonMap = definitions
+        .iter()
+        .map(|definition| (definition.id.clone(), json!([])))
+        .collect();
+    let refused = public
+        .answers(&submission(&Value::Object(empty)))
+        .expect_err("refused");
+    let every_but_multi_select: Vec<_> = definitions
+        .iter()
+        .filter(|definition| definition.property_type != PropertyType::MultiSelect)
+        .map(|definition| (format!("/values/{}", definition.id), RefusalReason::Invalid))
+        .collect();
+    assert_eq!(pointers(&refused), every_but_multi_select);
+    let detail = |id: &str| {
+        refused
+            .iter()
+            .find(|refusal| refusal.pointer == format!("/values/{id}"))
+            .map(|refusal| refusal.detail.clone())
+    };
+    assert_eq!(detail("text").as_deref(), Some("a text"));
+    assert_eq!(detail("phone").as_deref(), Some("a text"));
+    let blank = public
+        .answers(&submission(
+            &json!({"text": null, "phone": "", "multiSelect": []}),
+        ))
+        .expect("an optional question may go unanswered");
+    assert!(blank.is_empty(), "{blank:?}");
+}
+
+#[test]
 fn a_list_of_one_empty_text_answers_no_question() {
     let (definitions, settings) = every_kind();
     let public = PublicBoardForm::of(&settings, &definitions);

@@ -2,7 +2,9 @@
  * The page of an intake form's address: its own route, the questions a select
  * or a checkbox shows, what is missing said before anything is sent, the
  * server's refusals and its limit said where they belong, the thanks and
- * another response; an address that takes no cards says only that.
+ * another response; an address that takes no cards says only that; a form
+ * that changed while it was filled in is read again, and a reading again that
+ * fails offers to try once more over what was typed.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -220,5 +222,52 @@ describe('the page of an intake form', () => {
       /This form changed while you filled it in/,
     );
     expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('reads the form again when it asks for consent it did not, and shows it said as missing', async () => {
+    const read = vi
+      .fn<PublicForms['read']>()
+      .mockResolvedValueOnce({ ...FORM, consentRequired: false })
+      .mockResolvedValue(FORM);
+    const refusal = new BackendError(400, {
+      errors: [{ pointer: '/consentAccepted', detail: 'not accepted', reason: 'required' }],
+    });
+    const forms: PublicForms = { read, submit: () => Promise.reject(refusal) };
+    render(FormApp, { forms: Promise.resolve(forms), token: 'secret' });
+    await screen.findByTestId('intake-form');
+    expect(screen.queryByTestId('intake-consent')).toBeNull();
+    await fireEvent.input(screen.getByTestId('intake-title'), { target: { value: 'Broken' } });
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText(/This form changed while you filled it in/)).toBeInTheDocument();
+    const consent = await screen.findByTestId('intake-consent');
+    expect(consent).toHaveAttribute('aria-invalid', 'true');
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('intake-title')).toHaveValue('Broken');
+  });
+
+  it('keeps the form and what was typed when reading it again fails, and offers to try again', async () => {
+    const read = vi
+      .fn<PublicForms['read']>()
+      .mockResolvedValueOnce(FORM)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue(FORM);
+    const refusal = new BackendError(400, {
+      errors: [{ pointer: '/values/gone', detail: 'not asked', reason: 'unknown' }],
+    });
+    const forms: PublicForms = { read, submit: () => Promise.reject(refusal) };
+    render(FormApp, { forms: Promise.resolve(forms), token: 'secret' });
+    await screen.findByTestId('intake-form');
+    await fireEvent.input(screen.getByTestId('intake-title'), { target: { value: 'Broken' } });
+    await fireEvent.click(screen.getByTestId('intake-consent'));
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    const banner = await screen.findByTestId('intake-reread-failed');
+    expect(banner).toHaveTextContent('The form could not be read again.');
+    expect(screen.getByTestId('intake-title')).toHaveValue('Broken');
+    await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('intake-reread-failed')).toBeNull();
+    });
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('intake-title')).toHaveValue('Broken');
   });
 });

@@ -3709,6 +3709,7 @@
   "intake_missing_title": "This form isn't available",
   "intake_missing": "The link may have changed, or the form is no longer taking responses.",
   "intake_load_failed": "The form could not be loaded.",
+  "intake_reload_failed": "The form could not be read again. Your answers are still here.",
   "intake_retry": "Try again",
   "intake_title_default": "Title",
   "intake_note_label": "Anything else to add?",

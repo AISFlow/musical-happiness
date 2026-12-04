@@ -1,7 +1,8 @@
 /**
  * A form's settings as the editor opens and saves them: less what names what
  * the board no longer has, so that saving is never refused for what the admin
- * did not change (`prunedSettings`); and the day a date set unasked starts on,
+ * did not change (`prunedSettings` as it opens, `sentSettings` as it saves,
+ * which keeps what the admin typed); and the day a date set unasked starts on,
  * where the admin is (`localDay`). The server checks what is left
  * (`BoardFormSettings::check`).
  */
@@ -29,12 +30,20 @@ const ENTRY: Partial<Record<PropertyTemplate['type'], (text: string) => boolean>
   url: isUrlEntry,
 };
 
+/** Whether a property of the kind `property` has now takes `text` as its value. */
+function takes(property: PropertyTemplate, text: string): boolean {
+  return ENTRY[property.type]?.(text) ?? true;
+}
+
+/** Which texts set unasked are kept: those `property` takes, or every one. */
+type TextsKept = (property: PropertyTemplate, text: string) => boolean;
+
 /**
  * The value set unasked as it still fits `property`, as the server takes it
- * (a text of a property that became a number, say, no longer does);
- * `undefined` where it does not.
+ * (a text of a property that became a number, say, no longer does, unless
+ * `kept` keeps it); `undefined` where it does not.
  */
-function fitted(property: PropertyTemplate, value: unknown): unknown {
+function fitted(property: PropertyTemplate, value: unknown, kept: TextsKept): unknown {
   const live = (id: unknown) =>
     typeof id === 'string' && property.options.some((option) => option.id === id);
   switch (property.type) {
@@ -50,9 +59,7 @@ function fitted(property: PropertyTemplate, value: unknown): unknown {
         ? value
         : undefined;
     default:
-      return typeof value === 'string' && (ENTRY[property.type]?.(value) ?? true)
-        ? value
-        : undefined;
+      return typeof value === 'string' && kept(property, value) ? value : undefined;
   }
 }
 
@@ -71,17 +78,39 @@ function drawn(
 }
 
 /**
- * The settings less what names what the board's `properties` no longer have:
- * a question of a property gone or of a kind a form does not ask for; the
- * earlier answer a question waits for, once that question or its option is
- * gone (the question is then shown always, as the editor shows it); a value
- * set unasked of such a property or of another kind than it has now, and the
- * options a choice set unasked no longer has; the options drawn that the
- * property no longer has, and the draw once none is left.
+ * The settings as the editor opens them, less what names what the board's
+ * `properties` no longer have: a question of a property gone or of a kind a
+ * form does not ask for; the earlier answer a question waits for, once that
+ * question or its option is gone (the question is then shown always, as the
+ * editor shows it); a value set unasked of such a property or of another kind
+ * than it has now, and the options a choice set unasked no longer has; the
+ * options drawn that the property no longer has, and the draw once none is
+ * left.
  */
 export function prunedSettings(
   settings: BoardFormSettings,
   properties: readonly PropertyTemplate[],
+): BoardFormSettings {
+  return pruned(settings, properties, takes);
+}
+
+/**
+ * The settings as the editor sends them: less what names what the board's
+ * `properties` no longer have, as `prunedSettings`, but with every text set
+ * unasked as the admin left it, so that one its property does not take is
+ * refused where it is (`/defaultProperties/<id>`) rather than dropped unseen.
+ */
+export function sentSettings(
+  settings: BoardFormSettings,
+  properties: readonly PropertyTemplate[],
+): BoardFormSettings {
+  return pruned(settings, properties, () => true);
+}
+
+function pruned(
+  settings: BoardFormSettings,
+  properties: readonly PropertyTemplate[],
+  kept: TextsKept,
 ): BoardFormSettings {
   const byId: Properties = new Map(properties.map((property) => [property.id, property]));
   const askable = (id: string) => {
@@ -104,8 +133,8 @@ export function prunedSettings(
   const defaultProperties: Record<string, unknown> = {};
   for (const [id, value] of Object.entries(settings.defaultProperties)) {
     const property = askable(id);
-    const kept = property && !asked.has(id) ? fitted(property, value) : undefined;
-    if (kept !== undefined) defaultProperties[id] = kept;
+    const fit = property && !asked.has(id) ? fitted(property, value, kept) : undefined;
+    if (fit !== undefined) defaultProperties[id] = fit;
   }
   const randomAssignment = drawn(
     settings.randomAssignment,

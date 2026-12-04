@@ -4,9 +4,11 @@
   (`IntakeForm`). An address that takes no cards (never was, turned off, given
   a new token, or of an organization whose public links are off) says only
   that it is not there: the server answers all of them alike. A form that could
-  not be read for another reason offers to try again. A reading asked for
-  again stops the one before it: only the last one's answer is shown. The page
-  is narrow and scrolls as a whole; nothing in it is wider than a phone.
+  not be read for another reason offers to try again: in place of the form, or,
+  when the form was shown and is read again (it changed), above it, with what
+  was typed into it kept. A reading asked for again stops the one before it:
+  only the last one's answer is shown. The page is narrow and scrolls as a
+  whole; nothing in it is wider than a phone.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -53,6 +55,12 @@
   void read();
 </script>
 
+{#snippet retry()}
+  <Button variant="outline" class="min-h-touch justify-self-start" onclick={() => void read()}>
+    {m.intake_retry()}
+  </Button>
+{/snippet}
+
 <main class="min-h-dvh overflow-x-hidden px-4 py-8 sm:py-12">
   <div class="mx-auto grid w-full max-w-xl gap-6" data-testid="intake-page">
     {#if form}
@@ -65,6 +73,12 @@
           </p>
         {/if}
       </header>
+      {#if failed === 'failed'}
+        <div class="grid gap-2 rounded-lg border p-3" data-testid="intake-reread-failed">
+          <p class="text-sm text-destructive" role="alert">{m.intake_reload_failed()}</p>
+          {@render retry()}
+        </div>
+      {/if}
       <IntakeForm
         form={shown}
         send={async (submission: FormSubmission) => (await forms).submit(token, submission)}
@@ -78,13 +92,7 @@
     {:else if failed === 'failed'}
       <div class="grid gap-3">
         <p role="alert">{m.intake_load_failed()}</p>
-        <Button
-          variant="outline"
-          class="min-h-touch justify-self-start"
-          onclick={() => void read()}
-        >
-          {m.intake_retry()}
-        </Button>
+        {@render retry()}
       </div>
     {:else}
       <p class="text-muted-foreground" role="status">{m.intake_loading()}</p>

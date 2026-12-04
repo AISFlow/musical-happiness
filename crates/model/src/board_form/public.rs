@@ -305,15 +305,17 @@ fn answer_is(kind: PropertyType, answer: Option<&Value>, condition: &FieldCondit
     }
 }
 
-/// Whether an answer says nothing: `null`, an empty text or list, or a checkbox that is
-/// not checked.
+/// Whether an answer says nothing: `null`, an empty text, a `multiSelect` with no choice,
+/// or a checkbox that is not checked. A list is the answer of a `multiSelect` alone: an
+/// empty one to a question of another kind is no answer of its kind, and is refused
+/// ([`check_value`]) rather than taken as none.
 fn is_blank(kind: PropertyType, value: &Value) -> bool {
     match value {
         Value::Null => true,
         Value::String(text) => {
             text.trim().is_empty() || (kind == PropertyType::Checkbox && text == "false")
         }
-        Value::Array(items) => items.is_empty(),
+        Value::Array(items) => kind == PropertyType::MultiSelect && items.is_empty(),
         _ => false,
     }
 }

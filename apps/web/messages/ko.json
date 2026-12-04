@@ -3709,6 +3709,7 @@
   "intake_missing_title": "이 양식은 열 수 없습니다",
   "intake_missing": "링크가 바뀌었거나 더 이상 응답을 받지 않는 양식입니다.",
   "intake_load_failed": "양식을 불러오지 못했습니다.",
+  "intake_reload_failed": "양식을 다시 불러오지 못했습니다. 입력한 답은 그대로 있습니다.",
   "intake_retry": "다시 시도",
   "intake_title_default": "제목",
   "intake_note_label": "덧붙일 내용",

@@ -3,14 +3,15 @@
  * options the board no longer has is turned off and saved all the same, its
  * editor sending none of them and leaving whether it takes responses to the
  * switch; the changes of a form are sent one after another; a form made while
- * the list is read is kept when it comes; consent is asked with words; and
- * what the server refuses is named where it is.
+ * the list is read is kept when it comes; consent is asked with words; what
+ * the admin typed is sent as typed, and what the server refuses is named where
+ * it is; and a save answered late leaves the editor of another form open.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import BoardFormsSection from '$lib/features/forms/BoardFormsSection.svelte';
-import { localDay, prunedSettings } from '$lib/features/forms/form-settings.ts';
+import { localDay, prunedSettings, sentSettings } from '$lib/features/forms/form-settings.ts';
 import type { Container, PropertyTemplate } from '$lib/logic/wire.ts';
 import type { BoardForm, BoardForms, BoardFormSettings } from '$lib/state/board-form-types.ts';
 import { BackendError, type Workspace } from '$lib/state/index.ts';
@@ -32,6 +33,7 @@ const PROPERTIES: PropertyTemplate[] = [
   { id: 'steps', name: 'Steps', type: 'text', options: [] },
   select('cohort', ['b']),
   { id: 'owner', name: 'Owner', type: 'person', options: [] },
+  { id: 'mail', name: 'Mail', type: 'email', options: [] },
 ];
 
 /** A form as it was stored before they went. */
@@ -142,6 +144,13 @@ describe('the settings of a form as the editor has them', () => {
     expect(prunedSettings(set('web'), typed('phone')).defaultProperties).toEqual({
       source: 'web',
     });
+    // Sent, what the admin typed goes as it is, for the server to say where it is wrong.
+    expect(sentSettings(set('web'), typed('number')).defaultProperties).toEqual({
+      source: 'web',
+    });
+    expect(sentSettings(settingsOf(STALE), PROPERTIES)).toEqual(
+      prunedSettings(settingsOf(STALE), PROPERTIES),
+    );
   });
 
   it('start a date on the day where the admin is', () => {
@@ -220,6 +229,50 @@ describe("a board's intake forms", () => {
       expect(screen.getAllByTestId('board-form')).toHaveLength(2);
     });
     expect(screen.getByText('Made here')).toBeInTheDocument();
+  });
+
+  it('sends a default as the admin typed it, and names it where the server refuses it', async () => {
+    const update = vi.fn<BoardForms['update']>(() =>
+      Promise.reject(
+        new BackendError(400, {
+          errors: [{ pointer: '/defaultProperties/mail', detail: 'no address', reason: 'invalid' }],
+        }),
+      ),
+    );
+    const mailed = { ...STALE, defaultProperties: { mail: 'someone@example.com' } };
+    shown({ list: () => Promise.resolve([mailed]), update });
+    await fireEvent.click(await screen.findByTestId('board-form-edit'));
+    const mail = screen.getByRole('textbox', { name: 'Mail' });
+    await fireEvent.input(mail, { target: { value: 'not an address' } });
+    await fireEvent.click(screen.getByTestId('form-editor-save'));
+    expect(await screen.findByText('The change was not saved. Check: Mail')).toBeInTheDocument();
+    expect(update.mock.calls[0]?.[3].defaultProperties).toEqual({ mail: 'not an address' });
+    expect(screen.getByTestId('form-editor')).toBeInTheDocument();
+  });
+
+  it('leaves the editor of another form open when a save is answered after it opened', async () => {
+    const first = deferred<BoardForm>();
+    const update = vi.fn<BoardForms['update']>(() => first.promise);
+    const second = { ...STALE, id: 'form-2', title: 'Second' };
+    shown({ list: () => Promise.resolve([STALE, second]), update });
+    const [edit] = await screen.findAllByTestId('board-form-edit');
+    if (!edit) throw new Error('no form to edit');
+    await fireEvent.click(edit);
+    await fireEvent.click(await screen.findByTestId('form-editor-save'));
+    expect(update).toHaveBeenCalledTimes(1);
+    await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('form-editor')).toBeNull();
+    });
+    const edits = screen.getAllByTestId('board-form-edit');
+    await fireEvent.click(edits[edits.length - 1] ?? edit);
+    expect(await screen.findByTestId('form-editor-title')).toHaveValue('Second');
+    first.resolve({ ...STALE, title: 'Saved late' });
+    expect(await screen.findByText('Saved late')).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Closing is drawn before the sheet goes: it is said at once.
+    expect(screen.getByTestId('form-editor')).toHaveAttribute('data-state', 'open');
+    expect(screen.getByTestId('form-editor-title')).toHaveValue('Second');
   });
 
   it('asks for consent with words, and names where the server refused', async () => {

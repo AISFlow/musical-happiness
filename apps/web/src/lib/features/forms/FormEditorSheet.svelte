@@ -4,15 +4,17 @@
   and thanks, its questions (`FormQuestionsEditor`), what every card gets
   unasked and what is drawn for it (`FormCardValuesEditor`), and the consent
   it asks for. It opens and saves without what names a property or an option
-  the board no longer has (`prunedSettings`), so that what the admin did not
-  touch never stops a save. Nothing is sent until "Save"; what the server
-  refuses is said above the buttons, by where it is, and the sheet stays open.
+  the board no longer has (`prunedSettings`, `sentSettings`), so that what the
+  admin did not touch never stops a save; what the admin typed is sent as it
+  is. Nothing is sent until "Save"; what the server refuses is said above the
+  buttons, by where it is, and the sheet stays open. A save answered once the
+  sheet was made anew for another form leaves that one open.
   The sheet is the whole width of a phone, clear of its notch, home bar and
   keyboard, and scrolls inside while its title and buttons stay.
 -->
 <script lang="ts">
   import XIcon from '@lucide/svelte/icons/x';
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
@@ -30,7 +32,7 @@
   import FormCardValuesEditor from './FormCardValuesEditor.svelte';
   import { formProblem } from './form-problems.ts';
   import FormQuestionsEditor from './FormQuestionsEditor.svelte';
-  import { prunedSettings } from './form-settings.ts';
+  import { prunedSettings, sentSettings } from './form-settings.ts';
 
   interface Props {
     open: boolean;
@@ -74,6 +76,11 @@
   );
   let saving = $state(false);
   let failure = $state('');
+  /** Whether this sheet is still there: `open` is the editor's, whichever sheet is in it. */
+  let alive = true;
+  onDestroy(() => {
+    alive = false;
+  });
   /** Consent is asked for and nothing says what is agreed to. */
   const consentMissing = $derived(draft.consentRequired && draft.consentText.trim() === '');
 
@@ -121,9 +128,9 @@
     failure = '';
     try {
       // What went from the board while the sheet was open goes too.
-      const settings = prunedSettings($state.snapshot(draft), board.cardProperties);
+      const settings = sentSettings($state.snapshot(draft), board.cardProperties);
       await onSave({ ...settings, title: draft.title.trim() });
-      open = false;
+      if (alive) open = false;
     } catch (error) {
       failure = formProblem(error, placeOf);
     } finally {
