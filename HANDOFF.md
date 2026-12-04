@@ -155,6 +155,9 @@ docker/update.sh -f docker/compose.yaml -f override.yaml --commit <sha>
 #    (`docker compose -f docker/compose.yaml -f override.yaml down` + remove `postgres-data` and `fvoci-data`),
 #    place the matching `docker/.env` (same `FVOCI_SECRET_KEY`), and run:
 docker/restore.sh -f docker/compose.yaml -f override.yaml <backup-folder>
+#    When `FVOCI_FILE_STORAGE=s3` (e.g., Cloudflare R2), `restore.sh` restores only the database (not bucket
+#    objects). If `files/reconcile` reports missing objects, copy them back without overwriting before re-checking:
+# docker/offsite.sh -f docker/compose.yaml -f override.yaml restore-files
 ```
 
 ### 3.4 Key Environment Variables & Secrets (`docs/configuration.md`)
