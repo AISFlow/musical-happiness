@@ -9,7 +9,10 @@
 //! refuses one that opens with [`OPENINGS`] or [`KOREAN_OPENINGS`], or holds
 //! [`KOREAN_EDITS`].
 
+use std::ops::RangeInclusive;
+
 use anyhow::Result;
+use proc_macro2::{TokenStream, TokenTree};
 
 use crate::guard::{Guard, Place, Switch};
 use crate::guards::{Found, Workspace};
@@ -105,19 +108,48 @@ pub(crate) fn narrates(first_line: &str) -> bool {
 }
 
 /// The comment blocks of a Rust source that narrate an edit: lines that are a comment
-/// alone, outside the code for tests, the first of each block.
+/// alone, outside the code for tests and outside a literal, the first of each block.
 pub(crate) fn rust_places(source: &Source) -> Vec<Place> {
+    let in_literals = lines_in_literals(&source.text);
     let mut places = Vec::new();
     let mut previous_was_comment = false;
     for (index, line) in source.text.lines().enumerate() {
         let number = index + 1;
-        let is_comment = line.trim_start().starts_with("//");
+        let is_comment = line.trim_start().starts_with("//")
+            && !in_literals.iter().any(|lines| lines.contains(&number));
         if is_comment && !previous_was_comment && !source.is_test_line(number) && narrates(line) {
             places.push(place(&source.file, number, line));
         }
         previous_was_comment = is_comment;
     }
     places
+}
+
+/// The lines of a Rust text that begin inside a literal that spans lines, a string, a
+/// byte string or a raw string: a `//` there is text, not a comment. The lexer of
+/// `proc_macro2` tells the literals apart, char literals and lifetimes included. A
+/// text it cannot read has none (syn, which has read the source, uses the same lexer).
+fn lines_in_literals(text: &str) -> Vec<RangeInclusive<usize>> {
+    fn gather(tokens: TokenStream, lines: &mut Vec<RangeInclusive<usize>>) {
+        for token in tokens {
+            match token {
+                TokenTree::Group(group) => gather(group.stream(), lines),
+                TokenTree::Literal(literal) => {
+                    let span = literal.span();
+                    let (start, end) = (span.start().line, span.end().line);
+                    if end > start {
+                        lines.push(start + 1..=end);
+                    }
+                }
+                TokenTree::Ident(_) | TokenTree::Punct(_) => {}
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    if let Ok(tokens) = text.parse::<TokenStream>() {
+        gather(tokens, &mut lines);
+    }
+    lines
 }
 
 /// The comments of a web source that narrate an edit: the first of each block in its
@@ -226,6 +258,23 @@ mod tests {
             [
                 "crates/x/src/a.rs:2: a comment narrates an edit: // Added this to make the borrow end."
             ]
+        );
+    }
+
+    #[test]
+    fn rust_literals_hold_no_comment() {
+        let text = concat!(
+            "const RAW: &str = r#\"\n// Now we read the row first\n\"#;\n",
+            "const PLAIN: &str = \"line\n    // Added this to fix\n\";\n",
+            "const BYTES: &[u8] = br\"\n// Previously, two\n\";\n",
+            "const ESCAPED: &str = \"a \\\" quote\n// Fix: inside\n\";\n",
+            "fn a<'a>(x: &'a str) -> char { let _ = x; '\"' }\n",
+            "// Now we read the row first\n",
+            "const AFTER: &str = \"x\";\n",
+        );
+        assert_eq!(
+            rust(text),
+            ["crates/x/src/a.rs:14: a comment narrates an edit: // Now we read the row first"]
         );
     }
 

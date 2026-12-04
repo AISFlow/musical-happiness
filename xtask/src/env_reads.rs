@@ -9,6 +9,8 @@
 //! `docs/configuration.md` names. (That the loader's keys are listed with their
 //! variables, the configuration's own tests hold.)
 
+use std::collections::HashMap;
+
 use anyhow::{Context as _, Result};
 use proc_macro2::{TokenStream, TokenTree};
 use syn::spanned::Spanned as _;
@@ -68,7 +70,10 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
 pub(crate) fn find(sources: &[Source], document: &str) -> Vec<Place> {
     let mut places = Vec::new();
     for source in sources {
-        let mut reader = Reader::default();
+        let mut reader = Reader {
+            aliases: Aliases::of(&source.syntax),
+            ..Reader::default()
+        };
         reader.visit_file(&source.syntax);
         if !may_read(source) {
             places.extend(reader.reads.iter().map(|(line, path)| {
@@ -97,9 +102,73 @@ fn may_read(source: &Source) -> bool {
     source.is_in(LOADER) || (source.module.len() == 2 && source.module[1] == "main")
 }
 
+/// The names a source's `use` declarations bring in, each with the path it stands for:
+/// `use std::env as process_env;` makes `process_env` stand for `std::env`.
+#[derive(Default)]
+struct Aliases(HashMap<String, Vec<String>>);
+
+impl Aliases {
+    fn of(file: &syn::File) -> Self {
+        let mut aliases = Self::default();
+        aliases.visit_file(file);
+        aliases
+    }
+
+    /// The names of a `use` tree under `prefix`, gathered.
+    fn gather(&mut self, prefix: &mut Vec<String>, tree: &syn::UseTree) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.gather(prefix, &path.tree);
+                prefix.pop();
+            }
+            syn::UseTree::Name(name) => self.add(prefix, &name.ident, None),
+            syn::UseTree::Rename(rename) => self.add(prefix, &rename.ident, Some(&rename.rename)),
+            syn::UseTree::Group(group) => {
+                for tree in &group.items {
+                    self.gather(prefix, tree);
+                }
+            }
+            syn::UseTree::Glob(_) => {}
+        }
+    }
+
+    /// `prefix::name`, or `prefix::name as alias`; `self` is the prefix itself.
+    fn add(&mut self, prefix: &[String], name: &syn::Ident, alias: Option<&syn::Ident>) {
+        let mut path = prefix.to_vec();
+        if name != "self" {
+            path.push(name.to_string());
+        }
+        let alias = alias
+            .map(ToString::to_string)
+            .or_else(|| path.last().cloned());
+        if let Some(alias) = alias.filter(|alias| alias != "_") {
+            self.0.insert(alias, path);
+        }
+    }
+
+    /// `names` with its first name, if a `use` brought it in, replaced by its path.
+    fn expand(&self, names: &[String]) -> Vec<String> {
+        match names.split_first() {
+            Some((first, rest)) if self.0.contains_key(first) => {
+                self.0[first].iter().chain(rest).cloned().collect()
+            }
+            _ => names.to_vec(),
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for Aliases {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.gather(&mut Vec::new(), &item.tree);
+    }
+}
+
 /// What a source reads of the environment and the variables it names.
 #[derive(Default)]
 struct Reader {
+    /// The names its `use` declarations bring in, so that a renamed read is read.
+    aliases: Aliases,
     /// The line and the path of every read.
     reads: Vec<(usize, String)>,
     /// The line and the name of every `"FVOCI_…"` text.
@@ -107,7 +176,8 @@ struct Reader {
 }
 
 impl Reader {
-    fn path(&mut self, line: usize, names: &[String]) {
+    fn path(&mut self, line: usize, written: &[String]) {
+        let names = self.aliases.expand(written);
         let reads = READS.iter().any(|read| {
             names.len() >= read.len()
                 && names[names.len() - read.len()..]
@@ -116,7 +186,11 @@ impl Reader {
                     .all(|(name, wanted)| name == wanted)
         });
         if reads {
-            self.reads.push((line, names.join("::")));
+            let mut path = written.join("::");
+            if names != written {
+                path = format!("{path} ({})", names.join("::"));
+            }
+            self.reads.push((line, path));
         }
     }
 
@@ -260,6 +334,10 @@ mod tests {
             "fn a() { tracing_subscriber::EnvFilter::try_from_env(\"FVOCI_PORT\"); }",
             "fn a() { let v = vec![std::env::var(\"FVOCI_PORT\")]; }",
             "fn a() { tracing::info!(\"{:?}\", ::std::env::var_os(\"X\")); }",
+            "use std::env as process_env;\nfn a() { process_env::var(\"FVOCI_PORT\"); }",
+            "fn a() { e::var_os(\"X\"); }\nuse std::{env as e, io};",
+            "use std::env::{self as e};\nfn a() { e::vars(); }",
+            "use std::env as e;\nfn a() { tracing::info!(\"{:?}\", e::var(\"X\")); }",
         ] {
             let found = places(&["fvoci_server", "app", "probe"], text);
             assert_eq!(found.len(), 1, "{text}: {found:?}");
@@ -269,6 +347,17 @@ mod tests {
                 "{found:?}"
             );
         }
+        assert_eq!(
+            places(
+                &["fvoci_server", "app", "probe"],
+                "use std::env::var as v;\nfn a() { v(\"FVOCI_PORT\"); }"
+            ),
+            [
+                "crates/x/src/probe.rs:1: reads the environment: std::env::var",
+                "crates/x/src/probe.rs:2: reads the environment: v (std::env::var)",
+            ],
+            "the import of a read is one, and the renamed call another"
+        );
     }
 
     #[test]
