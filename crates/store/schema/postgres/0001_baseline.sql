@@ -284,9 +284,9 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION user_consent_log_is_kept() FROM PUBLIC;
 
--- A notice record is kept three years, goes with a user row that is deleted, and is
--- changed once only: when its account is erased, its user becomes the digest the
--- privacy destruction log names the account by.
+-- A notice record may be deleted after three years (nothing in the server does) or
+-- with a user row that is deleted, and is changed once only: when its account is
+-- erased, its user becomes the digest the privacy destruction log names the account by.
 CREATE FUNCTION user_privacy_notice_log_is_kept() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
