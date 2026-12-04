@@ -18,7 +18,7 @@
 | `crates/collab` (`fvoci-collab`) | Isolated Yjs CRDT collaborative body engine (`yrs = "=0.28.2"`). Untrusted client binary updates are pre-scanned by `scan.rs` before decoding and executed in dedicated child worker processes (`RLIMIT_AS`, no DB/socket/file access). |
 | `crates/server` (`fvoci-server`) | Axum 0.8 HTTP + WebSocket API (`api/`), application services & authorization (`app/`), session/OIDC/API token/MCP authentication, embedded i18n templates (`assets/templates/`), OpenSearch (`nori`) / Meilisearch indexing, transactional mail (SMTP, Cloudflare, SES, OCI), AI assistant proxy (operator key + AES-256-GCM BYOK), Google Maps geo proxy, Prometheus `/metrics` listener, and Unix admin socket. |
 | `xtask` | Automated quality gate (`cargo xtask check` — 9 zero-exception checks), container-managed integration runner (`cargo xtask test`), OpenAPI drift checker (`cargo xtask openapi [--write]`), and Docker compose smoke harness (`cargo xtask docker`). |
-| `contracts/` | Generated OpenAPI spec (`openapi.json`: **300 paths**, **402 operations**, **25 tags**, **445 schemas**), WebSocket protocol spec (`websocket.md`, `websocket.json`), and shared cross-language conformance vectors (`*-vectors.json`). |
+| `contracts/` | Generated OpenAPI spec (`openapi.json`: **301 paths**, **403 operations**, **25 tags**, **446 schemas**), WebSocket protocol spec (`websocket.md`, `websocket.json`), and shared cross-language conformance vectors (`*-vectors.json`). |
 
 Strict workspace lints (`[workspace.lints]`) enforce `-D warnings`, `unwrap_used`, `panic_in_result_fn`, `as_conversions`, `missing_docs`, and zero-exception static gates in `xtask/src/{layers,lengths,names,banned}.rs` (file ceiling 500 lines, function ceiling 100 lines, zero `*exceptions*.txt` files).
 
@@ -44,10 +44,10 @@ All database state starts from a **single locked baseline migration**: `crates/s
 
 | Schema Element | Count | Enforcement Mechanism |
 |---|---|---|
-| Tables (`CREATE TABLE`) | **84** | Normalized `timestamptz` timestamps, UUIDv7 IDs, composite `(org_id, ...)` foreign keys across tenant tables |
-| Row-Level Security (`org_wall`) | **67** | Every org-scoped table has both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` bound to `current_setting('fvoci.org', true)` / `fvoci.system` |
+| Tables (`CREATE TABLE`) | **85** | Normalized `timestamptz` timestamps, UUIDv7 IDs, composite `(org_id, ...)` foreign keys across tenant tables |
+| Row-Level Security (`org_wall`) | **68** | Every org-scoped table has both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` bound to `current_setting('fvoci.org', true)` / `fvoci.system` |
 | Triggers (`CREATE TRIGGER`) | **20** | Cross-table invariants including `board_forms_of_shared_boards` (blocks forms on `Diary` / `personal` orgs) and immutable audit/PIPA ledger protections |
-| Indexes (`CREATE [UNIQUE] INDEX`) | **180** | Verified by `crates/store/tests/store/foreign_key_indexes.rs` (every FK has a leading-column index) |
+| Indexes (`CREATE [UNIQUE] INDEX`) | **181** | Verified by `crates/store/tests/store/foreign_key_indexes.rs` (every FK has a leading-column index) |
 | Offline SQLx Cache (`.sqlx/`) | **5** | Compile-time `checked_select!` queries verified on PG 17, 18, and 19 without a live DB (`SQLX_OFFLINE=true`) |
 
 ### 2.2 Role & Isolation Model
@@ -186,9 +186,9 @@ All runtime secrets in `docker/compose.yaml` are mounted as `/run/secrets/*` fil
 - **Boards, Real-Time Collab & Analytics**:
   - 6 views (Kanban, Table, Gallery, Calendar with time-grid/DST handling, Gantt with cycle-safe auto-shift & milestones, Timeline), card hierarchy, comments/versions, emoji reactions, activity history, favorites, bulk edits, quick/compound filters, CSV/Markdown/archive import & export.
   - Real-time collaborative card/page bodies via sandboxed Yjs worker processes + WebSocket presence & notifications, plus body version history and diff/restore.
-  - **Atomic Board Snapshot**: `GET /api/v1/w/{workspaceId}/boards/{boardId}/snapshot` serves the complete board state in a single `REPEATABLE READ READ ONLY` transaction behind `org_wall` with `Sight::InWorkspace` guest visibility boundaries.
+  - **Atomic Board Snapshot**: `GET /api/v1/w/{workspaceId}/boards/{boardId}/snapshot` serves the complete board state in a single `REPEATABLE READ READ ONLY` transaction behind `org_wall` with `Sight::InWorkspace` guest visibility boundaries; a strong `ETag` (SHA-256 of the body and the reader) answers `If-None-Match` with `304` (`Cache-Control: private, no-cache`, `Vary: Cookie, Authorization`), and `users` is capped at `SNAPSHOT_USERS_MAX` (500, card-named people first) with `usersComplete: false` while the web reads the rest by id.
   - **Board Insights Studio**: Lazy-loaded analytics studio (KPIs, Bar/Donut, Assignee×Status workload, 6-bucket Deadline horizon, power-of-two rescaled numeric stats + R-7 IQR, drill-down view filtering, Markdown copy, standalone sRGB SVG export, read-only public `/shared/...` support).
-  - **Public Intake Forms**: `board_forms` table in `0001_baseline.sql` with `org_wall` RLS and `board_forms_of_shared_boards` trigger; anonymous `/forms/{token}` intake creating board cards inside a single board-locked transaction, conditional fields, hidden defaults, OS CSPRNG uniform/balanced random assignment, constant-time token lookup, uniform `404`, `30/10m` per-IPv6-`/64` rate limit, `64 KiB` body cap, and stale-property pruning.
+  - **Public Intake Forms**: `board_forms` table in `0001_baseline.sql` with `org_wall` RLS and `board_forms_of_shared_boards` trigger; anonymous `/forms/{token}` intake creating board cards inside a single board-locked transaction, conditional fields, hidden defaults, OS CSPRNG uniform/balanced random assignment, constant-time token lookup, uniform `404`, `30/10m` per-IPv6-`/64` rate limit, `64 KiB` body cap, and stale-property pruning; consent pinned by `consentDigest` (SHA-256 of the text, `409 consent_changed` on mismatch, words kept per card in `board_form_consents` for admins via `getCardFormConsent`), the organization policy held `FOR SHARE` while a card is taken, the public read in one `REPEATABLE READ READ ONLY` snapshot, and a replaced select option refused as `unknown_option` so the page reads the form again keeping the other answers.
 - **Wikis, Knowledge Graph & Cross-Module Navigation**:
   - Hierarchical Wikis (depth up to 10, up to 5,000 pages, backlinks, page versions, Markdown/ZIP import/export), interactive Knowledge Graph & Canvas, Unified `⌘K` Search, and Workspace Entry / Today / Time tracking.
 - **Vertical Modules & Personal Space**:
@@ -212,7 +212,6 @@ All runtime secrets in `docker/compose.yaml` are mounted as `/run/secrets/*` fil
 5. **Public Intake Forms intentional boundaries**:
    - Anonymous submissions are capped at `64 KiB` JSON and `30` attempts per 10 minutes per IPv6 `/64` (or IPv4).
    - Forms deliberately do **not** accept file uploads, person/user pickers, or cross-board relation links, and are blocked on `personal` organizations, `Diary`, and board templates.
-   - Consent text version/digest attestation on wire submissions and automatic dropdown refresh when a select option is replaced mid-fill are deferred as follow-up work.
 6. **Object storage without versioning (e.g., Cloudflare R2)**: Permanently deleted attachments are purged from object storage within 1 hour; point-in-time DB recovery requires running `docker/backup.sh --offsite` (`docker/offsite.sh` immutable file copy into a versioned secondary bucket with `>= 35`-day lifecycle).
 7. **CDN / Reverse-Proxy requirements (`docs/fvoci-cdn.md`)**: Whether fronting with **Amazon CloudFront** or **Cloudflare CDN/WAF/Tunnel**, `/api/*` and `/ws` must disable caching and forward all viewer cookies/headers (`__Host-fvoci_session`, `Origin`), origin read timeout must be `>= 120s` for archive exports, WAF body-size rules must exempt 8 MiB chunked upload paths, and direct origin access must be firewalled.
 8. **Browser / test coverage boundaries**: Automated E2E covers headless Chromium (desktop + mobile) and WebKit (Safari / iPhone / iPad viewports). Real physical mobile devices, Firefox, screen readers, Korean IME composition edge cases, and native Apple SwiftUI apps are outside the automated CI matrix.
