@@ -3,7 +3,9 @@
 //! within a minute, [`MAX_REQUESTS`] requests, of which [`MAX_REFUSED`] refused ones.
 //! A provider's bursts of bounces fit far below the first; an address that guesses at
 //! signatures meets the second soon. An address past either is answered 429 until its
-//! minute ends, which SNS and a relay take as "try again later".
+//! minute ends, which SNS and a relay take as "try again later". An SNS message of no
+//! configured topic is refused before it is counted: SNS sends every account's topics
+//! from the same addresses, and another account's must not close them to ours.
 //!
 //! The counts are kept in memory and forgotten when the process ends; the oldest go
 //! when there are too many.

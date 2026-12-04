@@ -59,8 +59,9 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 /// complaint is taken once. A `SubscriptionConfirmation` of a configured topic is
 /// confirmed. Whatever is not taken is answered with the same 403, which says nothing
 /// of why; an address with too many requests, or too many refused, within a minute is
-/// answered 429; a verified message that could not be taken, 503, and SNS tries it
-/// again.
+/// answered 429 (a message of no configured topic is not counted: SNS sends every AWS
+/// account's topics from the same addresses); a verified message that could not be
+/// taken, 503, and SNS tries it again.
 #[utoipa::path(
     post, path = "/mail-events/sns", operation_id = "takeSnsMailEvent",
     tag = tag::SYSTEM, security(()),

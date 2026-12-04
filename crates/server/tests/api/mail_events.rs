@@ -347,19 +347,39 @@ async fn a_subscription_of_a_configured_topic_is_confirmed_and_no_other() {
     );
 }
 
+/// An address is stopped for its minute by refusals of what claims a configured
+/// topic, and never by messages of other topics: SNS sends every AWS account's topics
+/// from the same addresses, and another account's must not close them to ours.
 #[tokio::test]
 async fn an_address_that_keeps_being_refused_is_stopped_for_its_minute() {
     let sns = FakeSns::start().await;
     let ts = server(&sns, None).await;
-    for _ in 0..20 {
+    let mut foreign = sns.notification("m-0", &bounce("Permanent", "a@example.test", "f-0"));
+    foreign["TopicArn"] = json!("arn:aws:sns:us-east-1:210987654321:another-accounts-topic");
+    for _ in 0..30 {
+        assert_eq!(
+            post_sns(&ts, &foreign.to_string()).await.status,
+            StatusCode::FORBIDDEN
+        );
         assert_eq!(post_sns(&ts, "{}").await.status, StatusCode::FORBIDDEN);
     }
-    let limited = post_sns(&ts, "{}").await;
+    let good = sns.notification("m-1", &bounce("Permanent", "a@example.test", "f-1"));
+    post_sns(&ts, &good.to_string()).await.check_no_content();
+
+    let mut forged = sns.notification("m-2", &bounce("Permanent", "b@example.test", "f-2"));
+    forged["Message"] = json!("{}");
+    for _ in 0..20 {
+        assert_eq!(
+            post_sns(&ts, &forged.to_string()).await.status,
+            StatusCode::FORBIDDEN
+        );
+    }
+    let limited = post_sns(&ts, &forged.to_string()).await;
     assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(limited.headers.contains_key("retry-after"));
-    let good = sns.notification("m-1", &bounce("Permanent", "a@example.test", "f-1"));
+    let next = sns.notification("m-3", &bounce("Permanent", "c@example.test", "f-3"));
     assert_eq!(
-        post_sns(&ts, &good.to_string()).await.status,
+        post_sns(&ts, &next.to_string()).await.status,
         StatusCode::TOO_MANY_REQUESTS
     );
 }

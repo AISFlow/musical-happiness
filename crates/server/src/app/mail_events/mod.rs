@@ -105,6 +105,10 @@ enum Outcome {
     Duplicate,
     Ignored,
     Refused,
+    /// Refused as [`Self::Refused`] is, but not counted against its address: an SNS
+    /// message of no configured topic. SNS sends from addresses every AWS account
+    /// shares, and another account's topic must not close them to ours.
+    NotOurs,
     Limited(Duration),
     Failed,
 }
@@ -115,7 +119,7 @@ impl Outcome {
             Self::Taken => MailEventResult::Taken,
             Self::Duplicate => MailEventResult::Duplicate,
             Self::Ignored => MailEventResult::Ignored,
-            Self::Refused => MailEventResult::Refused,
+            Self::Refused | Self::NotOurs => MailEventResult::Refused,
             Self::Limited(_) => MailEventResult::Limited,
             Self::Failed => MailEventResult::Failed,
         }
@@ -210,6 +214,7 @@ impl App {
                 self.inner.mail_events.limit.refused(client);
                 Err(AppError::forbidden("the event is not accepted"))
             }
+            Outcome::NotOurs => Err(AppError::forbidden("the event is not accepted")),
             Outcome::Limited(wait) => Err(AppError::rate_limited(wait)),
             Outcome::Failed => Err(AppError::service_unavailable(
                 "the event could not be taken; try again",
@@ -224,18 +229,24 @@ impl App {
         client: Option<IpAddr>,
     ) -> Outcome {
         let events = &self.inner.mail_events;
+        // What names no configured topic is refused before its address is counted: it
+        // costs no more than its reading, and SNS sends every account's topics from
+        // the same addresses.
+        let envelope = serde_json::from_slice::<sns::Envelope>(body).ok();
+        let Some((envelope, topic)) = envelope.and_then(|envelope| {
+            let topic = events.topics.iter().find(|t| t.arn == envelope.topic_arn)?;
+            Some((envelope, topic))
+        }) else {
+            return Outcome::NotOurs;
+        };
         if let Err(wait) = events.limit.admit(client, Instant::now()) {
             return Outcome::Limited(wait);
         }
-        let Ok(envelope) = serde_json::from_slice::<sns::Envelope>(body) else {
-            return Outcome::Refused;
-        };
         let now = now_millis();
         let sent_at = jiff_millis(&envelope.timestamp)
             .filter(|at| (now - SNS_MAX_AGE_MILLIS..=now + SNS_MAX_AHEAD_MILLIS).contains(at));
-        let topic = events.topics.iter().find(|t| t.arn == envelope.topic_arn);
-        let (Some(digests), Some(kind), Some(topic), Some(sent_at)) =
-            (&events.digests, envelope.kind(), topic, sent_at)
+        let (Some(digests), Some(kind), Some(sent_at)) =
+            (&events.digests, envelope.kind(), sent_at)
         else {
             return Outcome::Refused;
         };
