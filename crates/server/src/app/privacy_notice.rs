@@ -75,6 +75,42 @@ pub(crate) struct NoticeSweep {
     pub(crate) next_after: Option<String>,
 }
 
+/// What the checks of one notice's delivery read, and the address its message was
+/// written to: the message is written once, and an attempt after the account's address
+/// changed would take it to the old one.
+#[derive(Debug, Default)]
+struct NoticeTurn {
+    /// Whom the last check found the notice goes to, for the message to be written to.
+    read: Option<NoticeRecipient>,
+    /// The address the message was written to, once it was.
+    written_to: Option<String>,
+}
+
+impl NoticeTurn {
+    /// Keeps `recipient`, as a check read it, and says whether the notice still stands:
+    /// the account is still owed it and, once the message is written, still has the
+    /// address it was written to.
+    fn stands(&mut self, recipient: Option<NoticeRecipient>) -> bool {
+        let stands = recipient.as_ref().is_some_and(|now| {
+            self.written_to
+                .as_ref()
+                .is_none_or(|written_to| *written_to == now.email)
+        });
+        self.read = recipient;
+        stands
+    }
+
+    /// The recipient the last check read, for the message to be written to now, whose
+    /// address is kept as the one it was written to.
+    fn take_to_write(&mut self) -> Option<NoticeRecipient> {
+        let recipient = self.read.take();
+        if let Some(recipient) = &recipient {
+            self.written_to = Some(recipient.email.clone());
+        }
+        recipient
+    }
+}
+
 /// Where the server's own sweeps stand: the year they are of, where the next goes on
 /// from, and when the last one that read every account ended.
 #[derive(Debug, Default)]
@@ -251,20 +287,21 @@ impl App {
     }
 
     /// Mails the notice of `year` claimed for `user_id`, in the background, while the
-    /// account is still owed it when its turn comes.
+    /// account is still owed it when its turn comes, and, once the message is written,
+    /// while the account's address is still the one it was written to.
     fn mail_privacy_notice(&self, place: Queued, user_id: String, year: i32) {
         let app = self.clone();
         let links = self.privacy_links();
         let settings = self.settings().server_url().at("/?settings=privacy");
         // What `still` read is what `write` writes: it is asked first, by the kind.
-        let read: Arc<Mutex<Option<NoticeRecipient>>> = Arc::default();
+        let read: Arc<Mutex<NoticeTurn>> = Arc::default();
         let written = Arc::clone(&read);
         self.spawn_background(async move {
             let outcome = place
                 .deliver(
                     &app.inner.mail,
                     || {
-                        let recipient = written.lock().expect("lock poisoned").take();
+                        let recipient = written.lock().expect("lock poisoned").take_to_write();
                         async move {
                             let recipient = recipient.ok_or_else(|| {
                                 AppError::internal("a yearly notice written before it was asked")
@@ -289,9 +326,9 @@ impl App {
                         async move {
                             let recipient =
                                 app.store().privacy_notice_recipient(&user_id, year).await?;
-                            let stands = recipient.is_some();
-                            *read.lock().expect("lock poisoned") = recipient;
-                            Ok::<bool, AppError>(stands)
+                            Ok::<bool, AppError>(
+                                read.lock().expect("lock poisoned").stands(recipient),
+                            )
                         }
                     },
                 )

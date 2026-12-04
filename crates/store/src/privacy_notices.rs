@@ -14,7 +14,7 @@ use fvoci_model::{CollectionSource, new_id};
 
 use crate::Store;
 use crate::account_origin;
-use crate::db::{Id, Scope, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::error::StoreError;
 
 /// The most accounts one claim reads, whatever it finds of them: what bounds each
@@ -79,6 +79,9 @@ impl Store {
     /// made at `claim.made_before` or earlier, and not sent that year's notice. Each is
     /// recorded as sent at `claim.now`, under the privacy policy's version of then, in
     /// the transaction that claims it; one a concurrent claim took first is left to it.
+    /// The accounts are held against any change as they are claimed and read again: one
+    /// whose erasure began after the window was read is not claimed, and one whose
+    /// erasure begins later waits for the claim, whose record it then de-identifies.
     ///
     /// # Errors
     ///
@@ -96,6 +99,7 @@ impl Store {
         }
         self.transaction(async |scope| {
             let (owed, next_after) = read_owed(scope, &claim, window).await?;
+            let owed = hold_still_owed(scope, &owed).await?;
             let claimed = record_claims(scope, &owed, claim.year, claim.now).await?;
             Ok(NoticeBatch {
                 claimed,
@@ -180,6 +184,38 @@ async fn read_owed(
     }
     let read_to_the_end = i64::try_from(rows.len()).unwrap_or(i64::MAX) < window;
     Ok((owed, if read_to_the_end { None } else { last }))
+}
+
+/// Holds the accounts of `owed` (in the order of their identifiers, as read) against
+/// any change until the claim ends, and returns those still owed a notice as they are
+/// held. The window was read without holding anything: an account whose erasure began
+/// since then is left out (the hold waits for a change under way, then reads the row
+/// as it was made), and the erasure of one held here waits for the claim, so that it
+/// finds the claim's record to de-identify.
+async fn hold_still_owed(
+    scope: &mut Scope<'_>,
+    owed: &[String],
+) -> Result<Vec<String>, StoreError> {
+    if owed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sql = scope.sql("SELECT u.id FROM users AS u WHERE u.id IN (");
+    sql.bind_list(owed.iter().map(|id| Id(id)))
+        .push(") AND ")
+        .push(OWED)
+        .push(" ORDER BY u.id");
+    let clause = scope.rows_lock(
+        LockRank::Users,
+        owed.iter().map(String::as_str),
+        RowLock::Share,
+    );
+    sql.push_lock(clause);
+    scope
+        .fetch_all(sql)
+        .await?
+        .iter()
+        .map(|row| row.id(0))
+        .collect()
 }
 
 /// Records the notice of `year` as sent at `now` to each account of `owed`, under the

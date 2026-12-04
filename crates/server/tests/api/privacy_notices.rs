@@ -249,6 +249,56 @@ async fn a_full_queue_stops_the_sweep_where_it_is() {
     smtp.stop().await;
 }
 
+/// A notice the mail server deferred is tried again only while the account has the
+/// address the message was written to: one whose address changed meanwhile is sent
+/// nothing, neither at the old address nor at the new one, and the other is sent.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_deferred_notice_goes_to_no_address_but_the_one_it_was_written_to() {
+    use crate::admin::socket::{socket_path, socket_request};
+
+    let smtp = FakeSmtp::start_on(0).await;
+    let socket = socket_path();
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .admin_socket(&socket)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    age_the_accounts(&th).await;
+    smtp.fail_next(2);
+
+    let sent = socket_request(&socket, "POST", ROUTE, "").await;
+    assert_eq!(sent.status, 200, "{}", sent.body);
+    let sent: Value = serde_json::from_str(&sent.body).expect("JSON");
+    assert_eq!(sent["queued"], json!(2), "{sent}");
+    // Both first attempts are deferred; the next waits a second.
+    smtp.attempted(2).await;
+    th.app
+        .store()
+        .execute_unchecked("UPDATE users SET email = 'moved@sample.com' WHERE username = 'user1'")
+        .await
+        .expect("the address changes");
+
+    smtp.received(1).await;
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+    let recipients: Vec<String> = smtp
+        .messages()
+        .await
+        .into_iter()
+        .map(|message| message.recipient)
+        .collect();
+    assert_eq!(recipients, ["user2@sample.com"]);
+    assert_eq!(
+        smtp.attempts(),
+        3,
+        "the moved account's notice is not tried again"
+    );
+    th.teardown().await;
+    smtp.stop().await;
+}
+
 /// Without outgoing mail there is nothing to send the notice by: the command is a route
 /// that is not there.
 #[cfg(unix)]

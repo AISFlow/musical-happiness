@@ -12,6 +12,7 @@ use fvoci_store::{
 
 use crate::common::{self, TestStore};
 use crate::invitations::{NOW, accept, link, newcomer};
+use crate::lock_gate::{Gate, ended};
 
 const DAY: i64 = 86_400_000;
 /// When the sweeps of these tests run: 2026-06-01, UTC.
@@ -324,6 +325,41 @@ async fn an_erased_account_leaves_its_notices_without_its_identity() {
         .is_err(),
         "the record of an erased account is changed no more"
     );
+    test.teardown().await;
+}
+
+/// An account erased from start to end while a claim that read it as owed is under way
+/// is not claimed: the claim holds the accounts it is about to record and reads them
+/// again, and finds the erasure. The gate stops the claim at the first account it holds
+/// (against changes, not references: the erasure refers to it as it likes), after its
+/// window was read and before it holds the second.
+#[tokio::test]
+async fn an_account_erased_while_a_claim_reads_it_is_not_claimed() {
+    let test = common::setup().await;
+    let kept = account(&test, "kept_cid", SWEEP - 400 * DAY).await;
+    let erased = account(&test, "erased_dot", SWEEP - 400 * DAY).await;
+    assert!(kept < erased, "the claim holds the kept account first");
+    let mut gate = Gate::holding(
+        &test,
+        &format!("SELECT 1 FROM users WHERE id = '{kept}' FOR NO KEY UPDATE"),
+    )
+    .await;
+    let store = test.store.clone();
+    let claiming =
+        tokio::spawn(async move { store.claim_privacy_notices(claim(YEAR, None, 10)).await });
+    gate.stopped(&claiming).await;
+
+    tokio::time::timeout(std::time::Duration::from_secs(20), erase(&test, &erased))
+        .await
+        .expect("the erasure does not wait for the claim");
+    gate.open().await;
+    let batch = ended(claiming).await.expect("the claim runs");
+    assert_eq!(
+        batch.claimed,
+        std::slice::from_ref(&kept),
+        "the erased account is not claimed"
+    );
+    assert_eq!(records(&test).await, [format!("{kept}|-|{YEAR}||{SWEEP}")]);
     test.teardown().await;
 }
 

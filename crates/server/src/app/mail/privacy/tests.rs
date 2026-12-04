@@ -1,7 +1,12 @@
 //! The notices' texts, in both languages and both parts of a message.
 
+use std::sync::Barrier;
+
 use super::*;
-use crate::app::mail::{Invited, Place};
+use crate::app::mail::{Invited, Mailer, Place};
+use crate::config::mail::MailSettings;
+use crate::config::smtp::SmtpSettings;
+use crate::metrics::Metrics;
 
 const CONTACT: PrivacyContact<'static> = PrivacyContact {
     policy: Some("https://fvoci.test/privacy?a=1&b=2"),
@@ -153,4 +158,46 @@ fn the_yearly_notice_tells_each_source_and_the_ways_to_stop_it() {
             .contains("이 서버의 운영자에게 문의하세요:\nhttps://fvoci.test")
     );
     assert!(!both.plain.contains("privacy policy:"));
+}
+
+/// Sweeps that take places for notices at the same moment take, all together, the room
+/// the invitation queue has beyond half of its places, and no more: each counts what
+/// the others took. Eight places leave four to the notices, round after round.
+#[test]
+fn overlapping_sweeps_take_no_more_than_the_room_beyond_half_the_queue() {
+    const SWEEPS: usize = 8;
+    let settings = SmtpSettings {
+        smtp_host: "smtp.example.test".to_owned(),
+        mail_from: "sender@example.test".to_owned(),
+        mail_invitation_queue: 8,
+        invitation_mail_recipients: 4,
+        ..SmtpSettings::default()
+    };
+    let mailer = Mailer::new(
+        &settings,
+        &MailSettings::default(),
+        "https://fvoci.test",
+        Metrics::none(),
+    )
+    .expect("mailer");
+    for round in 0..200 {
+        let barrier = Barrier::new(SWEEPS);
+        // Every place is held until all the sweeps of the round have taken theirs.
+        let places: Vec<Vec<_>> = std::thread::scope(|scope| {
+            let sweeps: Vec<_> = (0..SWEEPS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        mailer.queue_privacy_notices(usize::MAX)
+                    })
+                })
+                .collect();
+            sweeps
+                .into_iter()
+                .map(|sweep| sweep.join().expect("a sweep"))
+                .collect()
+        });
+        let taken: usize = places.iter().map(Vec::len).sum();
+        assert_eq!(taken, 4, "round {round}: the notices took {taken} places");
+    }
 }

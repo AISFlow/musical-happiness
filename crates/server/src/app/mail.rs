@@ -14,7 +14,7 @@ mod smtp;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -100,6 +100,8 @@ pub(super) struct Mailer {
     invitation_queue: Arc<Semaphore>,
     /// The places of `invitation_queue` (`mail_invitation_queue`).
     invitation_places: usize,
+    /// Held while the yearly notices count their room in `invitation_queue` and take it.
+    notice_taking: Arc<Mutex<()>>,
     /// Invitation messages per workspace and hour, up to `invitation_mail_per_hour`.
     workspace_quota: Arc<quota::HourlyQuota>,
     workspace_per_hour: u32,
@@ -203,6 +205,7 @@ impl Mailer {
             reset_places,
             invitation_queue: Arc::new(Semaphore::new(invitation_places)),
             invitation_places,
+            notice_taking: Arc::default(),
             workspace_quota: Arc::default(),
             workspace_per_hour: settings.invitation_mail_per_hour,
             org_quota: Arc::default(),
@@ -255,11 +258,13 @@ impl Mailer {
     /// Takes places in the invitation queue for up to `most` yearly notices (PIPA
     /// Article 20-2): as many as it has beyond half of its places, so that the notices,
     /// which go after recovery mail as invitations do, never leave invitations and due
-    /// reminders without room. None while outgoing mail is off.
+    /// reminders without room. None while outgoing mail is off. Sweeps that take at
+    /// once take in turn, each counting what the others took.
     pub(super) fn queue_privacy_notices(&self, most: usize) -> Vec<Queued> {
         if !self.is_enabled() {
             return Vec::new();
         }
+        let _taking = self.notice_taking.lock().expect("lock poisoned");
         let room = self
             .invitation_queue
             .available_permits()
