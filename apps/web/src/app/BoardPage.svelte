@@ -5,8 +5,8 @@
 
   The parts are features of their own and meet here (src/lib/README.md):
   `view-header`, the views (`kanban`, `table`, `gallery`, `calendar`, `gantt`, `canvas`),
-  `card`, and `board-import`. All six board views, the card dialog and the spreadsheet
-  import are loaded on demand via `LazyChunk`.
+  `card`, `board-import` and `board-insights`. All six board views, the card dialog, the
+  spreadsheet import and the insights are loaded on demand via `LazyChunk`.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -21,6 +21,9 @@
   const boardCardDialogChunk = new LazyChunk(() => import('./BoardCardDialog.svelte'));
   const importChunk = new LazyChunk(
     () => import('$lib/features/board-import/ImportSpreadsheetDialog.svelte'),
+  );
+  const insightsChunk = new LazyChunk(
+    () => import('$lib/features/board-insights/BoardInsightsDialog.svelte'),
   );
 </script>
 
@@ -130,6 +133,8 @@
   let importOpen = $state(false);
   /** The journal R&R studio, from "…" of the view. */
   let rnrOpen = $state(false);
+  /** The board's insights, from the header of the view: for every reader, a public link's too. */
+  let insightsOpen = $state(false);
 
   /** Joins the open board shown, then puts the focus on the board, where the button was. */
   async function join(): Promise<void> {
@@ -292,6 +297,10 @@
         : () => {
             rnrOpen = true;
           }}
+      onOpenInsights={() => {
+        insightsChunk.ensure();
+        insightsOpen = true;
+      }}
     />
     <div class="min-h-0 flex-1">
       {#if view.fields.viewType === 'board'}
@@ -371,6 +380,17 @@
     {/snippet}
   </LazyDialog>
   <AcademicRnrStudioHost bind:open={rnrOpen} {board} />
+  <LazyDialog chunk={insightsChunk} bind:open={insightsOpen}>
+    {#snippet children(BoardInsightsDialog)}
+      <BoardInsightsDialog
+        bind:open={insightsOpen}
+        board={shownBoard}
+        view={shownView}
+        viewCards={cards}
+        onOpenCard={openCard}
+      />
+    {/snippet}
+  </LazyDialog>
   <LazyDialog chunk={importChunk} bind:open={importOpen}>
     {#snippet children(ImportSpreadsheetDialog)}
       <ImportSpreadsheetDialog
