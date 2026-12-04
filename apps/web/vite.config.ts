@@ -237,6 +237,15 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // The strings of intake forms, shared by a form's public page and the editor
+              // of a board's forms: kept out of the board's group, which a pre-auth page
+              // must not load.
+              name: 'i18n-forms',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/](?:intake|boardform)_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // Remaining shared board, card, view-header, and property strings.
               name: 'i18n-board',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,

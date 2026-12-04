@@ -22,6 +22,8 @@ export type Route =
   | { readonly kind: 'emailVerify' }
   | { readonly kind: 'emailConfirm' }
   | { readonly kind: 'emailRevert' }
+  /** An intake form's address, filled in without an account. */
+  | { readonly kind: 'form'; readonly formToken: string }
   | { readonly kind: 'invite'; readonly invitation?: string }
   | { readonly kind: 'org'; readonly orgId: string }
   | { readonly kind: 'operatorAdmin' }
@@ -109,6 +111,7 @@ export interface RouteFields {
   readonly learningToday?: boolean | undefined;
   readonly invitation?: string | undefined;
   readonly readToken?: string | undefined;
+  readonly formToken?: string | undefined;
   readonly shared?: boolean | undefined;
   /** With `fileId`, the container of a file open in the document studio. */
   readonly containerId?: string | undefined;
@@ -216,6 +219,9 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (segments[0] === 'verify-email' && segments.length === 1) return { kind: 'emailVerify' };
   if (segments[0] === 'confirm-email' && segments.length === 1) return { kind: 'emailConfirm' };
   if (segments[0] === 'revert-email' && segments.length === 1) return { kind: 'emailRevert' };
+  if (segments[0] === 'forms' && segments.length === 2 && segments[1]) {
+    return { kind: 'form', formToken: segments[1] };
+  }
   if (segments[0] === 'invite') {
     if (segments.length === 1) return { kind: 'invite' };
     if (segments.length === 2) return { kind: 'invite', invitation: segments[1] };
@@ -247,6 +253,7 @@ export function settled(target: RouteTarget): Route {
   if (route.kind === 'emailVerify' || route.emailVerify) return { kind: 'emailVerify' };
   if (route.kind === 'emailConfirm' || route.emailConfirm) return { kind: 'emailConfirm' };
   if (route.kind === 'emailRevert' || route.emailRevert) return { kind: 'emailRevert' };
+  if (route.formToken) return { kind: 'form', formToken: route.formToken };
   if (route.kind === 'invite' || route.invitation !== undefined) {
     return route.invitation ? { kind: 'invite', invitation: route.invitation } : { kind: 'invite' };
   }
@@ -363,6 +370,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl('/confirm-email', basePath);
     case 'emailRevert':
       return buildUrl('/revert-email', basePath);
+    case 'form':
+      return buildUrl(`/forms/${encodeURIComponent(next.formToken)}`, basePath);
     case 'invite':
       return buildUrl(
         next.invitation ? `/invite/${encodeURIComponent(next.invitation)}` : '/invite',

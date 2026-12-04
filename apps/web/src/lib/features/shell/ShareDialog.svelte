@@ -1,31 +1,26 @@
 <!--
   Sharing a board or a wiki, for its admins: who of the workspace may find and
   join it (read an open wiki unjoined) and with which role, its members and
-  their roles, adding people of the workspace, and the public link (read only,
-  for anyone who has it).
+  their roles, adding people of the workspace, the public link (read only, for
+  anyone who has it), and a board's intake forms (`board-share-section.ts`).
 
-  Every change is sent at once through its store, which shows it and
-  takes it back when the server refuses it. The people offered to add are
-  the workspace's oldest ten until something is typed, then the ten the server
+  Every change is sent at once through its store, which shows it and takes it
+  back when the server refuses it. The people offered to add are the
+  workspace's oldest ten until something is typed, then the ten the server
   finds by name (D2); members are left out. The public link is read when the
   dialog opens. The reader's own role is not changed here: that is another
   admin's to do, so that nobody locks themselves out by a slip.
 
-  To an administrator of the workspace, who reads its people, a guest of it
-  among the members is marked so, and is offered no admin role, which the
-  server refuses them (`guest_role_limit`).
+  To an administrator of the workspace, a guest among the members is marked
+  so, and is offered no admin role (`guest_role_limit`). A reader who is no
+  admin sees its members and teams alone, and changes nothing (`readOnly`). In
+  the reader's own space its admin has the public link alone (`linkOnly`).
+  Opened at the members (`at`), the dialog begins at that section. Guests and
+  groups are folded while the board or the wiki has none.
 
-  A reader who is no admin sees its members and teams alone, with their roles,
-  and changes nothing (`readOnly`). In the reader's own space, where nobody else
-  works and there are no guests and no teams, its admin has the public link
-  alone (`linkOnly`). Opened at the members (`at`, from the number
-  of members at the head of the board), the dialog begins at that section.
-  Guests and groups are folded while the board or the wiki has none.
-
-  Taking a member off is asked first; "back" answers the question as "Cancel"
-  does, and the dialog takes it away as it closes. A search that finds nobody
-  of the workspace offers its administrator to invite somebody new to it: this
-  dialog closes and the people's opens (`people-opener.svelte.ts`).
+  Taking a member off is asked first; "back" answers it as "Cancel" does. A
+  search that finds nobody offers the workspace's administrator to invite
+  somebody new: this dialog closes and the people's opens (`people-opener.svelte.ts`).
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -58,6 +53,7 @@
 
   import ContainerTeams from './ContainerTeams.svelte';
   import GuestInvite from './GuestInvite.svelte';
+  import { boardShareSection } from './board-share-section.ts';
   import { invitesPeople, peopleOpener } from './people-opener.svelte.ts';
   import { ROLE_ORDER, roleOfMember } from './share-logic.ts';
   import { shareWords } from './share-words.ts';
@@ -99,6 +95,7 @@
   /** The own space: what is in it is shown to others by its public link and nothing else. */
   const linkOnly = $derived(isOwnSpace(workspace.info) && !membersOnly && !readOnly);
   const words = $derived(shareWords(shareable.container?.kind));
+  const formsSection = boardShareSection();
 
   const uid = $props.id();
   const compact = $derived(page.stage === 'compact');
@@ -478,6 +475,9 @@
           {linkOnly}
           {openVersion}
         />
+      {/if}
+      {#if formsSection && shareable.container?.kind === 'board' && !membersOnly && !readOnly && !linkOnly}
+        {@render formsSection({ workspace, board: shareable.container })}
       {/if}
     </div>
   </Dialog.Content>

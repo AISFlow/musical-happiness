@@ -1,0 +1,141 @@
+/**
+ * The page of an intake form's address: its own route, the questions a select
+ * or a checkbox shows, what is missing said before anything is sent, the
+ * server's refusals and its limit said where they belong, the thanks and
+ * another response; an address that takes no cards says only that.
+ */
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import FormApp from '$lib/features/forms/FormApp.svelte';
+import type { FormSubmission, PublicForm, PublicForms } from '$lib/state/board-form-types.ts';
+import { BackendError } from '$lib/state/index.ts';
+
+import { parseRoute, routePath } from '../../../src/app/route-path.ts';
+
+afterEach(() => {
+  cleanup();
+});
+
+const FORM: PublicForm = {
+  title: 'Report a problem',
+  description: 'Tell us what broke.',
+  titleFieldLabel: 'Summary',
+  submitLabel: '',
+  thankYouMessage: '',
+  consentRequired: true,
+  consentText: 'You may write back to me.',
+  fields: [
+    {
+      propertyId: 'kind',
+      label: 'Kind',
+      helpText: '',
+      required: false,
+      type: 'select',
+      options: [
+        { id: 'bug', label: 'Bug', color: 'blue' },
+        { id: 'idea', label: 'Idea', color: 'blue' },
+      ],
+    },
+    {
+      propertyId: 'steps',
+      label: 'Steps',
+      helpText: 'What you did',
+      required: true,
+      type: 'text',
+      options: [],
+      showWhen: { propertyId: 'kind', equalsOptionId: 'bug' },
+    },
+  ],
+};
+
+function shown(submit: (submission: FormSubmission) => Promise<{ thankYouMessage: string }>) {
+  const forms: PublicForms = {
+    read: () => Promise.resolve(FORM),
+    submit: (_token, submission) => submit(submission),
+  };
+  render(FormApp, { forms: Promise.resolve(forms), token: 'secret' });
+}
+
+describe('the page of an intake form', () => {
+  it('is a route of its own', () => {
+    expect(parseRoute('/forms/abc', '')).toEqual({ kind: 'form', formToken: 'abc' });
+    expect(parseRoute('/app/forms/a%2Fb', 'app')).toEqual({ kind: 'form', formToken: 'a/b' });
+    expect(parseRoute('/forms', '').kind).toBe('unknown');
+    expect(parseRoute('/forms/a/b', '').kind).toBe('unknown');
+    expect(routePath({ kind: 'form', formToken: 'a/b' }, 'app')).toBe('/app/forms/a%2Fb');
+  });
+
+  it('shows a question while the answer it waits for is given, and sends only what is shown', async () => {
+    const submit = vi.fn((_submission: FormSubmission) =>
+      Promise.resolve({ thankYouMessage: 'Thanks, we read every one.' }),
+    );
+    shown(submit);
+    await screen.findByRole('heading', { name: 'Report a problem' });
+    expect(screen.queryByLabelText(/^Steps/)).toBeNull();
+    await fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'bug' } });
+    const steps = screen.getByLabelText(/^Steps/);
+    await fireEvent.input(steps, { target: { value: 'Pressed export' } });
+    await fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'idea' } });
+    expect(screen.queryByLabelText(/^Steps/)).toBeNull();
+    await fireEvent.input(screen.getByTestId('intake-title'), { target: { value: ' A wish ' } });
+    await fireEvent.click(screen.getByTestId('intake-consent'));
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByTestId('intake-thanks')).toHaveTextContent(
+      'Thanks, we read every one.',
+    );
+    expect(submit).toHaveBeenCalledExactlyOnceWith({
+      title: 'A wish',
+      note: '',
+      values: { kind: 'idea' },
+      consentAccepted: true,
+    });
+    await fireEvent.click(screen.getByTestId('intake-another'));
+    expect(screen.getByTestId('intake-title')).toHaveValue('');
+  });
+
+  it('says what is missing before anything is sent', async () => {
+    const submit = vi.fn(() => Promise.resolve({ thankYouMessage: '' }));
+    shown(submit);
+    await screen.findByTestId('intake-form');
+    await fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'bug' } });
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(screen.getByTestId('intake-failure')).toHaveTextContent('Some answers need attention.');
+    expect(screen.getAllByText('This answer is required.')).toHaveLength(2);
+    expect(screen.getByText('Agree to send your response.')).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Steps/)).toHaveAttribute('aria-invalid', 'true');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('says a refused answer under its question, and the limit with its wait', async () => {
+    const refusal = new BackendError(422, {
+      errors: [{ pointer: '/values/steps', detail: 'too long', reason: 'too_long' }],
+    });
+    const submit = vi
+      .fn<(submission: FormSubmission) => Promise<{ thankYouMessage: string }>>()
+      .mockRejectedValueOnce(refusal)
+      .mockRejectedValueOnce(new BackendError(429, { retryAfter: 125 }));
+    shown(submit);
+    await screen.findByTestId('intake-form');
+    await fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'bug' } });
+    await fireEvent.input(screen.getByLabelText(/^Steps/), { target: { value: 'x' } });
+    await fireEvent.input(screen.getByTestId('intake-title'), { target: { value: 'Broken' } });
+    await fireEvent.click(screen.getByTestId('intake-consent'));
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText('Check this answer.')).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText(/Try again in 3 min\./)).toBeInTheDocument();
+  });
+
+  it('says only that it is not there for an address that takes no cards', async () => {
+    const forms: PublicForms = {
+      read: () => Promise.reject(new BackendError(404, {})),
+      submit: () => Promise.reject(new Error('not sent')),
+    };
+    render(FormApp, { forms: Promise.resolve(forms), token: 'gone' });
+    expect(await screen.findByTestId('intake-missing')).toHaveTextContent(
+      "This form isn't available",
+    );
+    expect(screen.queryByTestId('intake-form')).toBeNull();
+  });
+});
