@@ -349,6 +349,17 @@ mod tests {
     }
 
     #[test]
+    fn a_sql_standard_body_is_one_statement() {
+        let text = "CREATE FUNCTION f(x int) RETURNS int LANGUAGE sql\nBEGIN ATOMIC\n  \
+                    SELECT CASE WHEN x > 0 THEN 1 END;\n  SELECT 2;\nEND;\n\
+                    CREATE PROCEDURE p() BEGIN ATOMIC INSERT INTO t VALUES (1); END;\nCOMMIT;\n";
+        assert_eq!(
+            statement_places(text),
+            ["x.sql:7: `COMMIT;` cannot run in the one transaction of a migration"]
+        );
+    }
+
+    #[test]
     fn the_workspace_passes() {
         crate::guards::run_one((GUARD, places)).expect("the migrations are the list's");
         assert_eq!(

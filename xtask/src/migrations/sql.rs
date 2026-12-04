@@ -40,19 +40,65 @@ pub(crate) fn code_of(text: &str) -> String {
 }
 
 /// The statements of blanked code, each with the line of its first word, trimmed;
-/// empty ones are left out.
+/// empty ones are left out. A statement ends at `;`, except inside a SQL-standard body
+/// (`BEGIN ATOMIC … END`), whose statements end at `;` too but belong to the one that
+/// opens it, up to the `END` that closes it.
 pub(crate) fn statements(code: &str) -> Vec<(usize, &str)> {
-    let mut line = 1;
     let mut found = Vec::new();
-    for piece in code.split(';') {
-        let leading = piece.len() - piece.trim_start().len();
-        let statement = piece.trim();
-        if !statement.is_empty() {
-            found.push((line + piece[..leading].matches('\n').count(), statement));
+    let mut lines = Lines::default();
+    let mut start = 0;
+    let mut atomic = false;
+    let ends = code
+        .match_indices(';')
+        .map(|(at, _)| at)
+        .chain([code.len()]);
+    let mut piece = 0;
+    for end in ends {
+        let leading = words(&code[piece..end]);
+        piece = end + 1;
+        if atomic {
+            atomic = leading.first().is_none_or(|word| word != "end");
+        } else {
+            atomic = leading.windows(2).any(|pair| pair == ["begin", "atomic"]);
         }
-        line += piece.matches('\n').count();
+        if !atomic {
+            lines.push(&mut found, code, start..end);
+            start = piece;
+        }
+    }
+    if atomic {
+        lines.push(&mut found, code, start..code.len());
     }
     found
+}
+
+/// The line reached in blanked code, counted forward only.
+#[derive(Default)]
+struct Lines {
+    /// The byte up to which the lines are counted.
+    counted: usize,
+    /// The number of line breaks before it.
+    breaks: usize,
+}
+
+impl Lines {
+    /// Adds the statement in `range` of `code`, if any, with the line of its first word.
+    fn push<'a>(
+        &mut self,
+        found: &mut Vec<(usize, &'a str)>,
+        code: &'a str,
+        range: std::ops::Range<usize>,
+    ) {
+        let text = &code[range.start..range.end];
+        let statement = text.trim();
+        if statement.is_empty() {
+            return;
+        }
+        let first = range.start + (text.len() - text.trim_start().len());
+        self.breaks += code[self.counted..first].matches('\n').count();
+        self.counted = first;
+        found.push((self.breaks + 1, statement));
+    }
 }
 
 /// The words of a statement, in lowercase.
