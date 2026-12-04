@@ -1,0 +1,200 @@
+/**
+ * An intake form that changed while it was filled in, as the server says when
+ * it refuses what was sent: consent given to other words (`consent_changed`,
+ * 409) reads the form again with every answer kept and consent unchecked, and
+ * says the text changed; a choice its question no longer offers
+ * (`unknown_option` under `/values/<property>`) reads the form again once,
+ * drops only the choices that went, keeps every other answer, and names the
+ * questions whose choices changed.
+ */
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import FormApp from '$lib/features/forms/FormApp.svelte';
+import type {
+  FormSubmission,
+  PublicForm,
+  PublicFormField,
+  PublicForms,
+} from '$lib/state/board-form-types.ts';
+import { BackendError } from '$lib/state/index.ts';
+
+afterEach(() => {
+  cleanup();
+});
+
+const OLD_DIGEST = '1'.repeat(64);
+const NEW_DIGEST = '2'.repeat(64);
+
+const KIND: PublicFormField = {
+  propertyId: 'kind',
+  label: 'Kind',
+  helpText: '',
+  required: false,
+  type: 'select',
+  options: [
+    { id: 'bug', label: 'Bug', color: 'blue' },
+    { id: 'idea', label: 'Idea', color: 'blue' },
+  ],
+};
+
+const TAGS: PublicFormField = {
+  propertyId: 'tags',
+  label: 'Tags',
+  helpText: '',
+  required: false,
+  type: 'multiSelect',
+  options: [
+    { id: 'red', label: 'Red', color: 'red' },
+    { id: 'blue', label: 'Blue', color: 'blue' },
+  ],
+};
+
+const WHERE: PublicFormField = {
+  propertyId: 'where',
+  label: 'Where',
+  helpText: '',
+  required: false,
+  type: 'text',
+  options: [],
+};
+
+const FORM: PublicForm = {
+  title: 'Report a problem',
+  description: '',
+  titleFieldLabel: 'Summary',
+  submitLabel: '',
+  thankYouMessage: '',
+  consentRequired: true,
+  consentText: 'You may write back to me.',
+  consentDigest: OLD_DIGEST,
+  fields: [KIND, TAGS, WHERE],
+};
+
+/** The page of a form read as `read` answers it, sent as `submit` answers. */
+function opened(read: PublicForms['read'], submit: (sent: FormSubmission) => Promise<unknown>) {
+  const forms: PublicForms = {
+    read,
+    submit: async (_token, sent) => {
+      await submit(sent);
+      return { thankYouMessage: '' };
+    },
+  };
+  render(FormApp, { forms: Promise.resolve(forms), token: 'secret' });
+}
+
+/** Fills the form in: a title, `Bug`, `Red` and `Blue`, a place, and consent. */
+async function filledIn(): Promise<void> {
+  await screen.findByTestId('intake-form');
+  await fireEvent.input(screen.getByTestId('intake-title'), { target: { value: 'Broken' } });
+  await fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'bug' } });
+  await fireEvent.click(screen.getByLabelText('Red'));
+  await fireEvent.click(screen.getByLabelText('Blue'));
+  await fireEvent.input(screen.getByLabelText('Where'), { target: { value: 'Export' } });
+  await fireEvent.click(screen.getByTestId('intake-consent'));
+}
+
+describe('a form whose consent text changed', () => {
+  it('is read again with the answers kept and consent unchecked, and sends the new words', async () => {
+    const read = vi
+      .fn<PublicForms['read']>()
+      .mockResolvedValueOnce(FORM)
+      .mockResolvedValue({ ...FORM, consentText: 'New words.', consentDigest: NEW_DIGEST });
+    const submit = vi
+      .fn<(sent: FormSubmission) => Promise<unknown>>()
+      .mockRejectedValueOnce(new BackendError(409, { reason: 'consent_changed' }))
+      .mockResolvedValue(undefined);
+    opened(read, submit);
+    await filledIn();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText(/The consent text changed/)).toBeInTheDocument();
+    expect(await screen.findByText('New words.')).toBeInTheDocument();
+    expect(await screen.findByText('Agree to send your response.')).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+    const consent = screen.getByTestId('intake-consent');
+    expect(consent).not.toBeChecked();
+    expect(consent).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('intake-title')).toHaveValue('Broken');
+    expect(screen.getByLabelText('Kind')).toHaveValue('bug');
+    expect(screen.getByLabelText('Where')).toHaveValue('Export');
+    await fireEvent.click(consent);
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    await screen.findByTestId('intake-thanks');
+    expect(submit.mock.calls.map(([sent]) => sent.consentDigest)).toEqual([OLD_DIGEST, NEW_DIGEST]);
+    expect(submit.mock.calls[1]?.[0]).toMatchObject({
+      values: { kind: 'bug', tags: ['red', 'blue'], where: 'Export' },
+      consentAccepted: true,
+    });
+  });
+});
+
+describe('a form whose choices changed', () => {
+  it('is read again once, drops only the choices that went, and names their questions', async () => {
+    const changed: PublicForm = {
+      ...FORM,
+      fields: [
+        { ...KIND, options: [{ id: 'idea', label: 'Idea', color: 'blue' }] },
+        { ...TAGS, options: [{ id: 'red', label: 'Red', color: 'red' }] },
+        WHERE,
+      ],
+    };
+    const read = vi
+      .fn<PublicForms['read']>()
+      .mockResolvedValueOnce(FORM)
+      .mockResolvedValue(changed);
+    const stale = new BackendError(400, {
+      errors: [
+        { pointer: '/values/kind', detail: 'no such option', reason: 'unknown_option' },
+        { pointer: '/values/tags', detail: 'no such option', reason: 'unknown_option' },
+      ],
+    });
+    const submit = vi
+      .fn<(sent: FormSubmission) => Promise<unknown>>()
+      .mockRejectedValueOnce(stale)
+      .mockResolvedValue(undefined);
+    opened(read, submit);
+    await filledIn();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(
+      await screen.findByText('The choices of Kind, Tags changed while you filled in the form.', {
+        exact: false,
+      }),
+    ).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('Kind')).toHaveValue('');
+    expect(screen.getByLabelText('Kind')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Red')).toBeChecked();
+    expect(screen.queryByLabelText('Blue')).toBeNull();
+    expect(screen.getByLabelText('Where')).toHaveValue('Export');
+    expect(screen.getByTestId('intake-consent')).toBeChecked();
+    expect(screen.getByTestId('intake-title')).toHaveValue('Broken');
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    await screen.findByTestId('intake-thanks');
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(submit.mock.calls[1]?.[0]).toMatchObject({
+      values: { tags: ['red'], where: 'Export' },
+      consentDigest: OLD_DIGEST,
+    });
+  });
+
+  it('names a question whose choice went though the server named none of it', async () => {
+    const changed: PublicForm = {
+      ...FORM,
+      fields: [{ ...KIND, options: [{ id: 'idea', label: 'Idea', color: 'blue' }] }, TAGS, WHERE],
+    };
+    const read = vi
+      .fn<PublicForms['read']>()
+      .mockResolvedValueOnce(FORM)
+      .mockResolvedValue(changed);
+    const unknown = new BackendError(400, {
+      errors: [{ pointer: '/values/gone', detail: 'not asked', reason: 'unknown' }],
+    });
+    opened(read, () => Promise.reject(unknown));
+    await filledIn();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText(/The choices of Kind changed/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Kind')).toHaveValue('');
+    expect(screen.getByLabelText('Red')).toBeChecked();
+    expect(screen.getByLabelText('Blue')).toBeChecked();
+  });
+});

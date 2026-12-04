@@ -4,11 +4,15 @@
   goes as that answer changes, and what it held is not sent while it is
   hidden), a note, and consent where the form asks for it. What is missing is
   said under each question before anything is sent; what the server refuses is
-  said there too. An answer refused under a question not shown here, or as one
-  the form no longer asks, and consent refused where the form as read asked for
-  none, mean that the form changed since it was read: that is said, and the
-  form is read again (`onChanged`). Once sent, the form says its thanks and
-  offers to send another.
+  said there too. An answer refused under a question not shown here, as one
+  the form no longer asks, or as a choice its question no longer offers
+  (`unknown_option`), means that the form changed since it was read: that is
+  said, and the form is read again once (`onChanged`); a choice no longer
+  offered is dropped, every other answer stays, and the questions whose
+  choices went are named. A form whose consent text changed since it was read
+  (`consent_changed`: the consent sent was to other words, or to none) is read
+  again too, with every answer kept and consent unchecked, saying that the
+  text changed. Once sent, the form says its thanks and offers to send another.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -17,12 +21,13 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     isBlank,
+    keptAnswers,
     pointerMember,
     shownFields,
     submittedValues,
     type Answer,
   } from '$lib/logic/intake-form.ts';
-  import type { PublicForm } from '$lib/state/board-form-types.ts';
+  import type { FormSubmission, PublicForm } from '$lib/state/board-form-types.ts';
   import { isBackendError } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
@@ -33,14 +38,12 @@
   interface Props {
     form: PublicForm;
     /** Sends the answers; the answer is the thanks to show. */
-    send: (submission: {
-      title: string;
-      note: string;
-      values: Record<string, unknown>;
-      consentAccepted: boolean;
-    }) => Promise<{ thankYouMessage: string }>;
-    /** Reads the form again: it asks otherwise than it did when it was read. */
-    onChanged?: () => void;
+    send: (submission: FormSubmission) => Promise<{ thankYouMessage: string }>;
+    /**
+     * Reads the form again: it asks otherwise than it did when it was read.
+     * The form read, once it is the one shown; nothing if it was not read.
+     */
+    onChanged?: () => Promise<PublicForm | undefined>;
   }
 
   let { form, send, onChanged }: Props = $props();
@@ -78,7 +81,7 @@
   }
 
   /** The server's refusals, by pointer; what names no member is the failure of the whole. */
-  function refused(error: unknown): void {
+  async function refused(error: unknown): Promise<void> {
     if (!isBackendError(error)) {
       failure = m.intake_send_failed();
       return;
@@ -90,6 +93,16 @@
     }
     if (error.status === 404) {
       failure = m.intake_gone();
+      return;
+    }
+    if (error.status === 409 && error.reason === 'consent_changed') {
+      consent = false;
+      errors = {};
+      failure = m.intake_consent_changed();
+      // Said as missing once the form read again is the one shown, if it asks for consent.
+      if ((await readAgain()) !== undefined && form.consentRequired) {
+        errors = { '/consentAccepted': m.intake_error_consent() };
+      }
       return;
     }
     const found: Record<string, string> = {};
@@ -104,18 +117,44 @@
             : m.intake_error_invalid();
     }
     errors = found;
+    const stale: string[] = [];
     const changed = error.errors.some((entry) => {
-      // Consent is asked for now: the form read again shows it, said as missing.
-      if (entry.pointer === '/consentAccepted') return !form.consentRequired;
       const asked = entry.pointer ? pointerMember(entry.pointer, 'values') : undefined;
+      if (asked !== undefined && entry.reason === 'unknown_option') stale.push(asked);
       return asked !== undefined && (!shown.has(asked) || entry.reason === 'unknown');
     });
-    if (changed) {
-      failure = m.intake_form_changed();
-      onChanged?.();
+    if (!changed && stale.length === 0) {
+      failure = Object.keys(found).length > 0 ? m.intake_errors_summary() : m.intake_send_failed();
       return;
     }
-    failure = Object.keys(found).length > 0 ? m.intake_errors_summary() : m.intake_send_failed();
+    failure = m.intake_form_changed();
+    const dropped = await readAgain();
+    stale.push(...(dropped ?? []));
+    if (stale.length > 0) choicesWent(stale);
+  }
+
+  /**
+   * Reads the form again, once, and keeps what still applies of the answers
+   * (`keptAnswers`); the questions whose choices were dropped, or nothing if the
+   * form was not read, or a later reading is the one shown.
+   */
+  async function readAgain(): Promise<string[] | undefined> {
+    const fresh = await onChanged?.();
+    if (!fresh) return undefined;
+    const kept = keptAnswers(fresh.fields, answers);
+    answers = kept.answers;
+    return kept.dropped;
+  }
+
+  /** Says which questions' choices went since the form was read, each under itself too. */
+  function choicesWent(stale: readonly string[]): void {
+    const labels = form.fields
+      .filter((field) => stale.includes(field.propertyId))
+      .map((field) => field.label);
+    const said = { ...errors };
+    for (const id of stale) said[pointerOf(id)] = m.intake_choice_gone();
+    errors = said;
+    if (labels.length > 0) failure = m.intake_choices_changed({ questions: labels.join(', ') });
   }
 
   /** Moves to the first answer said wrong, once it is drawn as such. */
@@ -136,21 +175,29 @@
       return;
     }
     sending = true;
+    let refusal: { error: unknown } | undefined;
     try {
       const sent = await send({
         title: title.trim(),
         note,
         values: submittedValues(form.fields, answers),
         consentAccepted: consent,
+        // The words agreed to: the server takes the consent only to the words it has.
+        ...(form.consentRequired && form.consentDigest !== undefined
+          ? { consentDigest: form.consentDigest }
+          : {}),
       });
       thanks = sent.thankYouMessage.trim() || m.intake_thanks();
     } catch (error) {
-      refused(error);
+      refusal = { error };
     } finally {
+      // The button takes a press again by the time what is wrong is shown, while
+      // a form that changed is read again.
       sending = false;
     }
-    // The button takes a press again by the time what is wrong is shown.
-    if (thanks === undefined) await focusFirstError(root);
+    if (refusal === undefined) return;
+    await refused(refusal.error);
+    await focusFirstError(root);
   }
 
   function another(): void {

@@ -4,10 +4,14 @@
  * lookup of the names, with the cards past a full first page read as `cards`
  * reads them; from a backend without it, read by read as before. The people the
  * snapshot brings are known at once and not asked for; whom it left out (one the
- * reader does not see) is asked for as before.
+ * reader does not see) is asked for as before, and so is whom it named past
+ * its bound; whom it answered for is not. A board read again is asked for
+ * with the tag of its last answer, and a `304` is that answer, kept in memory
+ * alone.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { KEPT_SNAPSHOTS } from '$lib/api/board-snapshot.ts';
 import { MAX_PER_PAGE } from '$lib/state/page-reads.ts';
 import type { Backend, BoardSnapshot, User } from '$lib/state/backend.ts';
 import type { MemoryBackend } from '$lib/state/memory/backend.ts';
@@ -93,6 +97,7 @@ function snapshotOf(cards: readonly Record<string, unknown>[]): Record<string, u
     cards,
     members: [{ containerId: 'b1', userId: 'u1', role: 'admin' }],
     permissions: { canEdit: true },
+    usersComplete: true,
     users: [
       {
         id: 'u1',
@@ -121,6 +126,111 @@ function serve(answer: (url: string) => unknown): string[] {
   });
   return asked;
 }
+
+/** What a request to the snapshot carried: its tag, and how the browser's cache took part. */
+interface Asked {
+  ifNoneMatch: string | undefined;
+  cache: RequestCache | undefined;
+}
+
+/**
+ * Answers the snapshot as the server does: with the tag `etag` and, where the
+ * request carries it, `304` and no body. The cards past the first page are
+ * `later`.
+ */
+function serveTagged(
+  etag: () => string,
+  snapshot: () => Record<string, unknown>,
+  later: () => unknown[] = () => [],
+): Asked[] {
+  const asked: Asked[] = [];
+  vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+    if (!url.includes('/snapshot')) {
+      return Promise.resolve(Response.json(url.includes('page=1&') ? later() : []));
+    }
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    const ifNoneMatch = headers['If-None-Match'];
+    asked.push({ ifNoneMatch, cache: init.cache });
+    const tag = etag();
+    if (ifNoneMatch === tag) return Promise.resolve(new Response(null, { status: 304 }));
+    return Promise.resolve(
+      new Response(JSON.stringify(snapshot()), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', ETag: tag },
+      }),
+    );
+  });
+  return asked;
+}
+
+describe('a board read again', () => {
+  it('is asked for with the tag of its last answer, and a 304 is that answer', async () => {
+    let tag = '"one"';
+    let title = 'Plan';
+    const asked = serveTagged(
+      () => tag,
+      () => {
+        const told = snapshotOf([card('c1')]);
+        return { ...told, board: { ...(told.board as object), title } };
+      },
+    );
+    const backend = serverBackend('/base');
+    expect((await backend.boardSnapshot('b1')).board.title).toBe('Plan');
+    title = 'Changed, but the server says it is not';
+    const again = await backend.boardSnapshot('b1');
+    expect(again.board.title).toBe('Plan');
+    expect(again.cards.map((one) => one.id)).toEqual(['c1']);
+    tag = '"two"';
+    title = 'Renamed';
+    expect((await backend.boardSnapshot('b1')).board.title).toBe('Renamed');
+    expect(asked).toEqual([
+      { ifNoneMatch: undefined, cache: 'no-store' },
+      { ifNoneMatch: '"one"', cache: 'no-store' },
+      { ifNoneMatch: '"one"', cache: 'no-store' },
+    ]);
+  });
+
+  it('reads the cards past a full first page again, though the first is the same', async () => {
+    const full = Array.from({ length: MAX_PER_PAGE }, (_, at) => card(`c${String(at)}`));
+    let later = [card('late')];
+    serveTagged(
+      () => '"same"',
+      () => snapshotOf(full),
+      () => later,
+    );
+    const backend = serverBackend('/base');
+    expect((await backend.boardSnapshot('b1')).cards.at(-1)?.id).toBe('late');
+    later = [card('later still')];
+    const again = await backend.boardSnapshot('b1');
+    expect(again.cards.at(-1)?.id).toBe('later still');
+  });
+
+  it('keeps the answers of the boards read last alone', async () => {
+    const asked = serveTagged(
+      () => '"tag"',
+      () => snapshotOf([]),
+    );
+    const backend = serverBackend('/base');
+    for (let at = 0; at <= KEPT_SNAPSHOTS; at += 1) {
+      // Each board answers as `b1` does: the board is the server's, whichever is asked.
+      await backend.boardSnapshot(`b${String(at)}`).catch(() => undefined);
+    }
+    await backend.boardSnapshot('b0').catch(() => undefined);
+    expect(asked.at(-1)?.ifNoneMatch).toBeUndefined();
+  });
+});
+
+describe('whom a snapshot answered for', () => {
+  it('is everyone it names when it told of all of them, and only those it told of else', async () => {
+    const board = snapshotOf([{ ...card('c1'), createdBy: 'unseen' }]);
+    serve(() => board);
+    const complete = await serverBackend('/base').boardSnapshot('b1');
+    expect([...complete.settledUserIds].sort()).toEqual(['u1', 'unseen']);
+    serve(() => ({ ...board, usersComplete: false }));
+    const bounded = await serverBackend('/base').boardSnapshot('b1');
+    expect([...bounded.settledUserIds]).toEqual(['u1']);
+  });
+});
 
 describe('the snapshot of a board from the server', () => {
   it('is asked for once, with the people it names', async () => {
@@ -177,13 +287,15 @@ function withSnapshot(
       backend.members(boardId),
       backend.myPermissions(boardId),
     ]);
+    const users = told([...made.world.users.values()]);
     return {
       board,
       views,
       cards,
       members,
       permissions,
-      users: told([...made.world.users.values()]),
+      users,
+      settledUserIds: new Set(users.map((user) => user.id)),
     };
   };
   return Object.assign(backend, { boardSnapshot: vi.fn(asked) });

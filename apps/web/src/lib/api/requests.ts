@@ -271,6 +271,15 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     );
   }
 
+  /** Sends a request under the workspace and gives back its answer as it comes. */
+  protected inWorkspaceResponse(
+    path: WorkspacePath,
+    params: Record<string, string>,
+    options: RequestOptions,
+  ): Promise<Response> {
+    return this.#http.respond(underWorkspace(path), this.workspaceOf(params), options);
+  }
+
   /** The bytes at `path` under the workspace (a file). */
   protected inWorkspaceBytes(
     path: WorkspacePath,
