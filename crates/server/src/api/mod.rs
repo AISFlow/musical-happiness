@@ -37,6 +37,7 @@ mod diaries;
 mod diary_versions;
 mod email_change;
 mod email_verification;
+mod etag;
 mod favorites;
 mod file_leases;
 mod file_versions;

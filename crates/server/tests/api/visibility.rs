@@ -1082,6 +1082,15 @@ fn the_people_of_a_workspace(me: &str) -> Vec<(Method, String, Value)> {
     ]
 }
 
+/// What a board, `board`, tells of one of its cards by the card's identifier.
+fn card_requests(board: &str) -> Vec<(Method, String, Value)> {
+    vec![(
+        Method::GET,
+        format!("{TEST_WS}/boards/{board}/cards/{{}}/form-consent"),
+        Value::Null,
+    )]
+}
+
 fn time_entry_requests() -> Vec<(Method, String, Value)> {
     vec![
         (
@@ -1296,6 +1305,7 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
     requests.extend(the_people_of_a_workspace(me));
     requests.extend(organization_requests(org));
     requests.extend(time_entry_requests());
+    requests.extend(card_requests(board));
 
     let unknown = new_id();
     for (method, path, body) in requests {

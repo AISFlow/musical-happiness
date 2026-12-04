@@ -174,6 +174,19 @@ impl Gate {
         .expect("the second transaction waits for the first");
     }
 
+    /// Opens a gate of rows ([`Gate::holding`]) by committing what its transaction did:
+    /// what waited at it reads the rows as they are then.
+    pub(crate) async fn commit(mut self) {
+        assert!(
+            matches!(self.closed_by, ClosedBy::Rows),
+            "only a gate of rows has a transaction to commit"
+        );
+        sqlx::query("COMMIT")
+            .execute(&mut self.conn)
+            .await
+            .expect("the gate commits");
+    }
+
     /// Opens the gate, and lets every transaction through it from then on.
     pub(crate) async fn open(mut self) {
         let opening = match self.closed_by {

@@ -554,6 +554,8 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // No key: what keeps a record of the audit log from being changed, or
     // removed but with its workspace.
     ("audit_log", "audit_log_kept"),
+    // No key: what a card was sent agreeing to through a form is not rewritten.
+    ("board_form_consents", "board_form_consents_are_kept"),
     // No key says an intake form is of a board of a shared organization.
     ("board_forms", "board_forms_of_shared_boards"),
     (
