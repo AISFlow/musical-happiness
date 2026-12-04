@@ -136,8 +136,20 @@
     open = false;
   }
 
+  /**
+   * Whether the view can be narrowed to the part listed: by an editor, to a part a filter
+   * can say, of the view's own cards (or of the board's, where the view has no filter), so
+   * that the view then shows the cards the list did.
+   */
+  const filterable = $derived(
+    board.canEdit &&
+      drill !== undefined &&
+      drill.filters.length > 0 &&
+      (insights.scope === 'view' || view.fields.filter.filters.length === 0),
+  );
+
   function filterView(): void {
-    if (!drill || drill.filters.length === 0 || !board.canEdit) return;
+    if (!drill || !filterable) return;
     void board.setViewFields(
       view.id,
       { filter: narrowedFilter(view.fields.filter, drill.filters) },
@@ -158,7 +170,7 @@
     <DrillDown
       title={m.insights_drill_title({ label: drill.label, count: format.count(drillCards.length) })}
       cards={drillCards}
-      onFilter={board.canEdit && drill.filters.length > 0 ? filterView : undefined}
+      onFilter={filterable ? filterView : undefined}
       onOpen={openCard}
       onClose={() => {
         insights.selection = undefined;

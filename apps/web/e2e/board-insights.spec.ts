@@ -174,6 +174,8 @@ async function statusParts(page: Page): Promise<void> {
   await page.keyboard.press('Enter');
   await expect(drill(page)).toContainText('In progress: 1');
   await expect(drill(page).getByTestId('insights-drill-card')).toHaveText(['Design the screens']);
+  // Of the whole board on a view with a filter of its own: the view could not show them.
+  await expect(drill(page).getByTestId('insights-drill-filter')).toHaveCount(0);
   await marks(page, 'insights-bars').filter({ hasText: 'Done' }).click();
   await expect(drill(page).getByTestId('insights-drill-card')).toHaveText(['Agree on the scope']);
   await drill(page).getByTestId('insights-drill-close').click();
