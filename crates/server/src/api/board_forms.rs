@@ -129,8 +129,9 @@ async fn handle_create_board_form(
     Path((_, board_id)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    let settings: BoardFormSettings = decode_object(&body)?;
+    // Asked before the body is read, as every route asks.
     admin_of(&ws, &board_id).await?;
+    let settings: BoardFormSettings = decode_object(&body)?;
     if settings.enabled {
         may_take_cards(&ws)?;
     }
@@ -162,8 +163,8 @@ async fn handle_update_board_form(
     Path((_, board_id, form_id)): Path<(String, String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    let patch: BoardFormPatch = decode_object(&body)?;
     admin_of(&ws, &board_id).await?;
+    let patch: BoardFormPatch = decode_object(&body)?;
     if patch.enabled == Some(true) {
         may_take_cards(&ws)?;
     }

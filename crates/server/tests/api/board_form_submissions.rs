@@ -170,7 +170,12 @@ async fn an_address_that_sent_many_cards_is_held_back() {
     }
     let held = submit(&anonymous, &f, &an_idea("one too many")).await;
     assert_eq!(held.status, StatusCode::TOO_MANY_REQUESTS);
-    assert!(!held.header("Retry-After").is_empty(), "how long to wait");
+    // The page reads the wait from the body; the header says the same.
+    let wait = held.value()["retryAfter"]
+        .as_u64()
+        .expect("the body says how long to wait");
+    assert!(wait >= 1, "at least a second");
+    assert_eq!(held.header("Retry-After"), wait.to_string());
     anonymous.get(&f.address()).await.check_ok();
     assert_eq!(
         cards_of(&f).await.len(),
