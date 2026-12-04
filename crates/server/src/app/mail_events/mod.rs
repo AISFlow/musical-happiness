@@ -232,11 +232,10 @@ impl App {
         // What names no configured topic is refused before its address is counted: it
         // costs no more than its reading, and SNS sends every account's topics from
         // the same addresses.
-        let envelope = serde_json::from_slice::<sns::Envelope>(body).ok();
-        let Some((envelope, topic)) = envelope.and_then(|envelope| {
-            let topic = events.topics.iter().find(|t| t.arn == envelope.topic_arn)?;
-            Some((envelope, topic))
-        }) else {
+        let Ok(envelope) = serde_json::from_slice::<sns::Envelope>(body) else {
+            return Outcome::NotOurs;
+        };
+        let Some(topic) = events.topics.iter().find(|t| t.arn == envelope.topic_arn) else {
             return Outcome::NotOurs;
         };
         if let Err(wait) = events.limit.admit(client, Instant::now()) {
