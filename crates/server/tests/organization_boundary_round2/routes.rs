@@ -710,6 +710,7 @@ impl Items<'_> {
             .replace("{containerId}", &pick(&self.board.id, UNKNOWN_ID))
             .replace("{boardId}", &pick(&self.board.id, UNKNOWN_ID))
             .replace("{viewId}", &pick(&self.card.id, UNKNOWN_ID))
+            .replace("{formId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{cardId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{attachmentId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{blockId}", &pick(&self.card.id, UNKNOWN_ID))

@@ -372,3 +372,95 @@ async fn a_board_of_the_own_space_has_no_forms() {
         .check_not_found();
     ts.teardown().await;
 }
+
+#[tokio::test]
+async fn a_board_template_has_no_forms() {
+    let f = fixture().await;
+    let template: Container =
+        f.ts.client
+            .post(
+                &format!("{TEST_WS}/boards"),
+                &json!({"workspaceId": TEST_WORKSPACE_ID, "visibility": "open",
+                    "title": "A template", "isTemplate": true}),
+            )
+            .await
+            .created_json();
+    assert!(template.is_template, "a template");
+    let forms = format!("{TEST_WS}/boards/{}/forms", template.id);
+    f.ts.client.get(&forms).await.check_not_found();
+    f.ts.client
+        .post(&forms, &json!({"title": "Ask", "enabled": false}))
+        .await
+        .check_not_found();
+    let id = f.form["id"].as_str().expect("an id");
+    f.ts.client
+        .patch(&format!("{forms}/{id}"), &json!({"enabled": false}))
+        .await
+        .check_not_found();
+    f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_form_naming_what_its_board_no_longer_has_is_turned_off_and_edited() {
+    let f = fixture().await;
+    // The option a question waits for, the property of the value set unasked and the
+    // one drawn go from the board.
+    f.ts.client
+        .patch(
+            &format!("{TEST_WS}/containers/{}", f.board.id),
+            &json!({"updatedCardProperties": [select("kind", &["idea"])],
+                "deletedCardProperties": ["source", "cohort"]}),
+        )
+        .await
+        .check_ok();
+    let off: Value =
+        f.ts.client
+            .patch(&f.form_path(), &json!({"enabled": false}))
+            .await
+            .ok_json();
+    assert_eq!(off["enabled"], json!(false));
+    assert_eq!(off["fields"], f.form["fields"], "kept as it was");
+    let anonymous = f.ts.anonymous();
+    anonymous.get(&f.address()).await.check_not_found();
+    f.ts.client
+        .patch(&f.form_path(), &json!({"enabled": true}))
+        .await
+        .check_ok();
+    // As stored, the address asks what the board still has, and takes a card.
+    let read: Value = anonymous.get(&f.address()).await.ok_json();
+    let asked: Vec<&str> = read["fields"]
+        .as_array()
+        .expect("fields")
+        .iter()
+        .filter_map(|field| field["propertyId"].as_str())
+        .collect();
+    assert_eq!(asked, ["kind", "urgent", "mail"]);
+    let idea = json!({"title": "An idea", "values": {"kind": "idea"}, "consentAccepted": true});
+    anonymous
+        .post(&format!("{}/submit", f.address()), &idea)
+        .await
+        .check_ok();
+    // What still names what went is refused where it does.
+    let stale =
+        f.ts.client
+            .patch(
+                &f.form_path(),
+                &json!({"defaultProperties": {"source": "paper"}}),
+            )
+            .await;
+    stale.check_bad_request();
+    assert_eq!(stale.refused_at(), "/defaultProperties/source");
+    // What the editor sends once it took away what went is taken.
+    let mut edited = settings();
+    edited["fields"][1]
+        .as_object_mut()
+        .expect("a field")
+        .remove("showWhen");
+    edited["defaultProperties"] = json!({});
+    edited["randomAssignment"] = Value::Null;
+    let saved: Value = f.ts.client.patch(&f.form_path(), &edited).await.ok_json();
+    assert_eq!(saved["fields"][1].get("showWhen"), None);
+    assert_eq!(saved["randomAssignment"], Value::Null);
+    assert_eq!(saved["enabled"], json!(true), "left as it was");
+    f.ts.teardown().await;
+}

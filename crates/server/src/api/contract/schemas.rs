@@ -195,7 +195,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("BoardFormSettings", Members::AllBut(&["randomAssignment"])),
     ("FormField", Members::AllBut(&["showWhen"])),
     ("FieldCondition", Members::All),
-    ("RandomAssignment", Members::All),
+    ("RandomAssignment", Members::AllBut(&["strategy"])),
     ("PublicBoardForm", Members::All),
     ("PublicFormField", Members::AllBut(&["showWhen"])),
     ("FormSubmitted", Members::All),

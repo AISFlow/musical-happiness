@@ -119,6 +119,7 @@
             type="checkbox"
             class="size-5 shrink-0 accent-primary"
             checked={chosen.includes(option.id)}
+            aria-invalid={error ? 'true' : undefined}
             onchange={(event) => {
               toggle(option.id, event.currentTarget.checked);
             }}

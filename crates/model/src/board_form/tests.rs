@@ -248,6 +248,191 @@ fn a_shown_field_is_required_and_checked() {
     );
 }
 
+/// A board with a property of every kind a form asks for, each named by its kind, and a
+/// form that asks every one of them, required.
+fn every_kind() -> (Vec<CardPropertyDefinition>, BoardFormSettings) {
+    let definitions: Vec<CardPropertyDefinition> = ASKED_TYPES
+        .iter()
+        .map(|&kind| {
+            let name = serde_json::to_value(kind).expect("a kind");
+            let id = name.as_str().expect("a kind's name");
+            let mut definition = select(id, &["a", "b"]);
+            definition.property_type = kind;
+            definition
+        })
+        .collect();
+    let settings = BoardFormSettings {
+        title: "Every kind".to_owned(),
+        fields: definitions
+            .iter()
+            .map(|definition| FormField {
+                required: true,
+                ..field(&definition.id)
+            })
+            .collect(),
+        ..BoardFormSettings::default()
+    };
+    (definitions, settings)
+}
+
+#[test]
+fn a_list_of_one_empty_text_answers_no_question() {
+    let (definitions, settings) = every_kind();
+    let public = PublicBoardForm::of(&settings, &definitions);
+    let values: JsonMap = definitions
+        .iter()
+        .map(|definition| (definition.id.clone(), json!([""])))
+        .collect();
+    let refused = public
+        .answers(&submission(&Value::Object(values)))
+        .expect_err("refused");
+    let every: Vec<_> = definitions
+        .iter()
+        .map(|definition| (format!("/values/{}", definition.id), RefusalReason::Invalid))
+        .collect();
+    assert_eq!(pointers(&refused), every);
+    let refused = public
+        .answers(&submission(
+            &json!({"multiSelect": ["a", ""], "text": ["words"]}),
+        ))
+        .expect_err("refused");
+    let invalid: Vec<_> = pointers(&refused)
+        .into_iter()
+        .filter(|(_, reason)| *reason == RefusalReason::Invalid)
+        .collect();
+    assert_eq!(
+        invalid,
+        [
+            ("/values/text".to_owned(), RefusalReason::Invalid),
+            ("/values/multiSelect".to_owned(), RefusalReason::Invalid),
+        ],
+    );
+    let mut defaults = settings;
+    defaults.fields.clear();
+    defaults
+        .default_properties
+        .insert("phone".to_owned(), json!([""]));
+    defaults
+        .default_properties
+        .insert("text".to_owned(), json!(["a"]));
+    assert_eq!(
+        pointers(&defaults.check(&definitions).expect_err("refused")),
+        [
+            (
+                "/defaultProperties/phone".to_owned(),
+                RefusalReason::Invalid
+            ),
+            ("/defaultProperties/text".to_owned(), RefusalReason::Invalid),
+        ],
+    );
+}
+
+#[test]
+fn only_the_character_u0000_is_refused_not_its_escape_written_out() {
+    let (definitions, settings) = every_kind();
+    let public = PublicBoardForm::of(&settings, &definitions);
+    let mut values = json!({
+        "text": "\\u0000", "number": "1", "select": "a", "multiSelect": ["a", "b", "a"],
+        "date": {"from": "2026-12-04"}, "checkbox": "true", "url": "https://example.test",
+        "email": "a@example.test", "phone": "+82 10",
+    });
+    let taken = public.answers(&submission(&values)).expect("taken");
+    assert_eq!(taken["text"], json!("\\u0000"));
+    assert_eq!(taken["multiSelect"], json!(["a", "b"]));
+    values["text"] = json!("a\0b");
+    values["phone"] = json!("1\u{0}");
+    let refused = public.answers(&submission(&values)).expect_err("refused");
+    assert_eq!(
+        pointers(&refused),
+        [
+            ("/values/text".to_owned(), RefusalReason::Invalid),
+            ("/values/phone".to_owned(), RefusalReason::Invalid),
+        ],
+    );
+}
+
+#[test]
+fn what_no_longer_fits_the_board_is_pruned_as_the_form_already_goes_without_it() {
+    let stored = settings();
+    let mut definitions = board();
+    // The first question's property is deleted, a second question waits for it, a
+    // checkbox another waits for becomes a text, the option set unasked goes, and so
+    // does an option of the assignment.
+    definitions.retain(|definition| definition.id != "kind");
+    let urgent = definitions
+        .iter_mut()
+        .find(|definition| definition.id == "urgent")
+        .expect("urgent");
+    urgent.property_type = PropertyType::Text;
+    for definition in &mut definitions {
+        let gone = match definition.id.as_str() {
+            "source" => "web",
+            "cohort" => "a",
+            _ => continue,
+        };
+        definition.options.retain(|option| option.id != gone);
+    }
+    assert!(stored.check(&definitions).is_err(), "stale as stored");
+    let pruned = stored.clone().pruned(&definitions);
+    assert_eq!(pruned.check(&definitions), Ok(()));
+    assert_eq!(
+        PublicBoardForm::of(&pruned, &definitions),
+        PublicBoardForm::of(&stored, &definitions),
+        "whoever fills it in is shown what they were"
+    );
+    let asked: Vec<&str> = pruned
+        .fields
+        .iter()
+        .map(|field| field.property_id.as_str())
+        .collect();
+    assert_eq!(asked, ["urgent", "tags"]);
+    assert_eq!(pruned.default_properties, JsonMap::new());
+    assert_eq!(
+        pruned.random_assignment.map(|drawn| drawn.option_ids),
+        Some(vec!["b".to_owned()])
+    );
+    assert_eq!(
+        (pruned.title, pruned.consent_text),
+        (stored.title, stored.consent_text),
+        "the texts stay"
+    );
+}
+
+#[test]
+fn an_assignment_without_options_goes_and_a_choice_set_unasked_keeps_what_is_left() {
+    let mut stored = settings();
+    let mut definitions = board();
+    let mut labels = select("labels", &["p", "q"]);
+    labels.property_type = PropertyType::MultiSelect;
+    definitions.push(labels);
+    definitions.push(CardPropertyDefinition::new(
+        "notes",
+        "Notes",
+        PropertyType::Text,
+    ));
+    stored
+        .default_properties
+        .insert("labels".to_owned(), json!(["p", "q"]));
+    stored
+        .default_properties
+        .insert("notes".to_owned(), json!(null));
+    assert_eq!(stored.check(&definitions), Ok(()));
+    for definition in &mut definitions {
+        match definition.id.as_str() {
+            "cohort" => definition.options.clear(),
+            "labels" => definition.options.retain(|option| option.id == "p"),
+            _ => {}
+        }
+    }
+    let pruned = stored.pruned(&definitions);
+    assert_eq!(pruned.check(&definitions), Ok(()));
+    assert_eq!(pruned.random_assignment, None);
+    assert_eq!(
+        Value::Object(pruned.default_properties),
+        json!({"source": "web", "labels": ["p"]})
+    );
+}
+
 #[test]
 fn the_values_set_unasked_win_and_stale_ones_go() {
     let mut answers = JsonMap::new();

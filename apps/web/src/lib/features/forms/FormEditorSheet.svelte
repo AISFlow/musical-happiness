@@ -3,16 +3,22 @@
   dialog: its title and description, the words of its title question, button
   and thanks, its questions (`FormQuestionsEditor`), what every card gets
   unasked and what is drawn for it (`FormCardValuesEditor`), and the consent
-  it asks for. Nothing is sent until "Save"; what the server refuses is said
-  above the buttons and the sheet stays open. The sheet is the whole width of
-  a phone, and scrolls inside while its title and buttons stay.
+  it asks for. It opens and saves without what names a property or an option
+  the board no longer has (`prunedSettings`), so that what the admin did not
+  touch never stops a save. Nothing is sent until "Save"; what the server
+  refuses is said above the buttons, by where it is, and the sheet stays open.
+  The sheet is the whole width of a phone, clear of its notch, home bar and
+  keyboard, and scrolls inside while its title and buttons stay.
 -->
 <script lang="ts">
+  import XIcon from '@lucide/svelte/icons/x';
   import { untrack } from 'svelte';
 
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
+  import { pointerMember } from '$lib/logic/intake-form.ts';
   import type { Container } from '$lib/logic/wire.ts';
   import type { BoardForm, BoardFormSettings } from '$lib/state/board-form-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -24,6 +30,7 @@
   import FormCardValuesEditor from './FormCardValuesEditor.svelte';
   import { formProblem } from './form-problems.ts';
   import FormQuestionsEditor from './FormQuestionsEditor.svelte';
+  import { prunedSettings } from './form-settings.ts';
 
   interface Props {
     open: boolean;
@@ -55,8 +62,9 @@
     };
   }
 
-  // The sheet is made anew for each form it opens on: what it was given is where it starts.
-  let draft = $state(untrack(() => settingsOf(form)));
+  // The sheet is made anew for each form it opens on: what it was given, less what the
+  // board no longer has, is where it starts.
+  let draft = $state(untrack(() => prunedSettings(settingsOf(form), board.cardProperties)));
   /** What the form sets unasked or draws, which no question may ask for. */
   const reserved = $derived(
     new Set([
@@ -66,6 +74,38 @@
   );
   let saving = $state(false);
   let failure = $state('');
+  /** Consent is asked for and nothing says what is agreed to. */
+  const consentMissing = $derived(draft.consentRequired && draft.consentText.trim() === '');
+
+  /** Asks for consent, with the words a respondent would be shown where none are written. */
+  function askConsent(on: boolean): void {
+    draft.consentRequired = on;
+    if (on && draft.consentText.trim() === '') draft.consentText = m.intake_consent_default();
+  }
+
+  /** What a member of the settings the server refused is called in the sheet. */
+  function placeOf(pointer: string): string {
+    const index = pointerMember(pointer, 'fields');
+    if (index !== undefined) {
+      const field = draft.fields[Number(index)];
+      const property = board.cardProperties.find((one) => one.id === field?.propertyId);
+      return field?.label || property?.name || m.boardform_questions();
+    }
+    const unasked = pointerMember(pointer, 'defaultProperties');
+    if (unasked !== undefined) {
+      return board.cardProperties.find((one) => one.id === unasked)?.name ?? m.boardform_defaults();
+    }
+    const named: Record<string, () => string> = {
+      title: m.boardform_form_title,
+      description: m.boardform_form_description,
+      titleFieldLabel: m.boardform_title_label,
+      submitLabel: m.boardform_submit_label,
+      thankYouMessage: m.boardform_thanks,
+      consentText: m.boardform_consent_text,
+      randomAssignment: m.boardform_assign,
+    };
+    return named[pointer.split('/')[1] ?? '']?.() ?? '';
+  }
 
   closeOnBack(
     () => open,
@@ -76,14 +116,16 @@
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (saving || draft.title.trim() === '') return;
+    if (saving || draft.title.trim() === '' || consentMissing) return;
     saving = true;
     failure = '';
     try {
-      await onSave({ ...$state.snapshot(draft), title: draft.title.trim() });
+      // What went from the board while the sheet was open goes too.
+      const settings = prunedSettings($state.snapshot(draft), board.cardProperties);
+      await onSave({ ...settings, title: draft.title.trim() });
       open = false;
     } catch (error) {
-      failure = formProblem(error);
+      failure = formProblem(error, placeOf);
     } finally {
       saving = false;
     }
@@ -91,15 +133,25 @@
 </script>
 
 <Sheet.Root bind:open>
+  <!-- Inline, so that its sizing adds nothing to the stylesheet every page loads. -->
   <Sheet.Content
     side="right"
     class="w-full gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
+    style="height: calc(100dvh - var(--keyboard)); padding: var(--safe-top) var(--safe-right) max(0px, calc(var(--safe-bottom) - var(--keyboard))) var(--safe-left)"
+    showCloseButton={false}
     data-testid="form-editor"
   >
-    <Sheet.Header class="border-b px-4 py-3">
-      <Sheet.Title class="pr-10 text-base font-semibold">
+    <Sheet.Header class="shrink-0 flex-row items-center gap-2 border-b py-2 pr-2 pl-4">
+      <Sheet.Title class="min-w-0 flex-1 text-base font-semibold">
         {form ? m.boardform_editor_edit() : m.boardform_editor_new()}
       </Sheet.Title>
+      <Sheet.Close>
+        {#snippet child({ props }: { props: Record<string, unknown> })}
+          <IconButton {...props} label={m.ui_close()}>
+            <XIcon />
+          </IconButton>
+        {/snippet}
+      </Sheet.Close>
     </Sheet.Header>
     <form id={`${uid}-form`} class="flex min-h-0 flex-1 flex-col" onsubmit={save}>
       <div class="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-4 py-4">
@@ -143,7 +195,10 @@
         <section class="grid gap-2">
           <label class="flex min-h-touch items-center justify-between gap-3 text-sm font-semibold">
             {m.boardform_consent()}
-            <Switch bind:checked={draft.consentRequired} data-testid="form-editor-consent" />
+            <Switch
+              bind:checked={() => draft.consentRequired, askConsent}
+              data-testid="form-editor-consent"
+            />
           </label>
           {#if draft.consentRequired}
             <label class="grid gap-1 text-sm">
@@ -151,11 +206,17 @@
               <Textarea
                 bind:value={draft.consentText}
                 maxlength={4000}
-                placeholder={m.intake_consent_default()}
                 class="min-h-16"
+                aria-invalid={consentMissing ? 'true' : undefined}
+                aria-describedby={consentMissing ? `${uid}-consent-missing` : undefined}
                 data-testid="form-editor-consent-text"
               />
             </label>
+            {#if consentMissing}
+              <p id={`${uid}-consent-missing`} class="text-sm text-destructive">
+                {m.boardform_consent_text_needed()}
+              </p>
+            {/if}
           {/if}
         </section>
 
@@ -186,7 +247,7 @@
           </Button>
           <SubmitButton
             working={saving}
-            disabled={draft.title.trim() === ''}
+            disabled={draft.title.trim() === '' || consentMissing}
             testId="form-editor-save"
           >
             {m.boardform_save()}

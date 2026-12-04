@@ -5,8 +5,9 @@
  * browser signed in as nobody fills it in at 390 pixels (inputs of 16px, as
  * tall as a finger, nothing wider than the page), a missing answer and
  * missing consent are said before anything is sent, the card it sends lands
- * on the open board without a reload with the server's values, and a new
- * link leaves the old one opening nothing. Pictures go to
+ * on the open board without a reload with the server's values, a new link
+ * leaves the old one opening nothing, and a form naming properties the board
+ * no longer has is still saved and turned off. Pictures go to
  * `target/screens/intake-forms/` when `FVOCI_SCREENS` is set.
  */
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
@@ -267,6 +268,16 @@ test('a form made in the share dialog takes a card from anyone with its link, un
   await page.goto(secondPath);
   await expect(page.getByRole('heading', { name: 'Report a problem' })).toBeVisible();
 
+  // The property of the value set unasked goes from the board: the editor, opened on the
+  // board as it is now, saves the form without it.
+  const boardApiPath = `/api/v1/w/${board.workspaceId}/containers/${board.boardId}`;
+  const withoutSource = await api.patch(boardApiPath, {
+    data: { deletedCardProperties: ['source'] },
+  });
+  expect(withoutSource.status()).toBe(200);
+  await ownerPage.reload();
+  await ownerPage.getByTestId('share-board').click();
+
   // Changed: a new title, and the draw taken away (sent as null).
   const formsPath = `/api/v1/w/${board.workspaceId}/boards/${board.boardId}/forms`;
   await row.getByTestId('board-form-edit').click();
@@ -281,6 +292,13 @@ test('a form made in the share dialog takes a card from anyone with its link, un
   expect(edited?.title).toBe('Report a bug');
   expect(edited?.randomAssignment ?? undefined).toBeUndefined();
   expect(edited?.fields).toHaveLength(4);
+  expect(edited?.defaultProperties).toEqual({});
+
+  // A question's property goes too: turning the form off is never refused, and keeps it.
+  const withoutUrgent = await api.patch(boardApiPath, {
+    data: { deletedCardProperties: ['urgent'] },
+  });
+  expect(withoutUrgent.status()).toBe(200);
 
   // Turned off, its link opens nothing; the switch shows what the server holds.
   const enabled = row.getByTestId('board-form-enabled');
@@ -291,6 +309,7 @@ test('a form made in the share dialog takes a card from anyone with its link, un
   await expect(page.getByTestId('intake-missing')).toBeVisible();
   const [off] = (await (await api.get(formsPath)).json()) as Schemas['BoardForm'][];
   expect(off?.enabled).toBe(false);
+  expect(off?.fields).toHaveLength(4);
 
   // Deleted, after asking: the row goes, and the form with it; the card stays.
   await row.getByTestId('board-form-delete').click();

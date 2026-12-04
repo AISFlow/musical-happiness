@@ -4,8 +4,9 @@
   and to change it (`FormEditorSheet`), give it a new link or delete it, each
   of the last two asked first. A form takes no responses while the
   organization's public links are off: turning one on then says so. The list
-  is read as the dialog opens; a reading that ends after a later one is
-  dropped.
+  is read as the dialog opens; what is changed here before it comes is laid
+  over it. The changes of one form are sent one after another, each once the
+  one before it is answered, so that its last answer is its last change.
 -->
 <script lang="ts">
   import LinkIcon from '@lucide/svelte/icons/link';
@@ -21,6 +22,7 @@
   import type { Container } from '$lib/logic/wire.ts';
   import type { BoardForm, BoardForms, BoardFormSettings } from '$lib/state/board-form-types.ts';
   import type { Workspace } from '$lib/state/index.ts';
+  import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
 
@@ -47,7 +49,19 @@
   let editorRound = $state(0);
   let asking = $state.raw<{ kind: 'rotate' | 'delete'; form: BoardForm }>();
   let askOpen = $state(false);
-  let reading = 0;
+  // Over the share dialog, the question has an entry of its own that "back" closes first.
+  closeOnBack(
+    () => askOpen,
+    () => {
+      askOpen = false;
+    },
+  );
+  /** What was changed here since the list was asked for: a form as it is now, or `null` once deleted. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- consulted, never shown
+  const changedHere = new Map<string, BoardForm | null>();
+  /** The last change sent of each form, which its next one waits for. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- consulted, never shown
+  const sending = new Map<string, Promise<unknown>>();
 
   const workspaceId = $derived(workspace.info?.id ?? '');
 
@@ -58,22 +72,38 @@
   }
 
   async function load(): Promise<void> {
-    const round = ++reading;
     try {
       const listed = await (await calls()).list(workspaceId, board.id);
-      if (round !== reading) return;
-      forms = listed;
+      const kept = listed
+        .filter((form) => changedHere.get(form.id) !== null)
+        .map((form) => changedHere.get(form.id) ?? form);
+      const made = [...changedHere.values()].filter(
+        (form): form is BoardForm => form !== null && !listed.some((one) => one.id === form.id),
+      );
+      forms = [...kept, ...made];
       failure = '';
     } catch {
-      if (round === reading) failure = m.boardform_load_failed();
+      failure = m.boardform_load_failed();
     } finally {
-      if (round === reading) loaded = true;
+      loaded = true;
     }
   }
   void load();
 
+  /** Sends `change` of the form `formId` once its change before is answered, whatever that was. */
+  function inTurn<T>(formId: string, change: () => Promise<T>): Promise<T> {
+    const after = sending.get(formId) ?? Promise.resolve();
+    const sent = after.then(change, change);
+    sending.set(formId, sent);
+    const done = () => {
+      if (sending.get(formId) === sent) sending.delete(formId);
+    };
+    sent.then(done, done);
+    return sent;
+  }
+
   function replace(changed: BoardForm): void {
-    reading += 1;
+    changedHere.set(changed.id, changed);
     forms = forms.some((form) => form.id === changed.id)
       ? forms.map((form) => (form.id === changed.id ? changed : form))
       : [...forms, changed];
@@ -90,7 +120,9 @@
 
   function toggle(form: BoardForm, enabled: boolean): Promise<void> {
     return act(async (calls) => {
-      replace(await calls.update(workspaceId, board.id, form.id, { enabled }));
+      replace(
+        await inTurn(form.id, () => calls.update(workspaceId, board.id, form.id, { enabled })),
+      );
     });
   }
 
@@ -100,29 +132,31 @@
     editorOpen = true;
   }
 
+  /** Saves what the editor sends; whether a form takes responses is the switch's alone. */
   async function save(settings: BoardFormSettings): Promise<void> {
     const server = await calls();
     const form = editing;
-    const saved = form
-      ? await server.update(workspaceId, board.id, form.id, {
-          ...settings,
-          randomAssignment: settings.randomAssignment ?? null,
-        })
-      : await server.create(workspaceId, board.id, settings);
-    replace(saved);
+    if (!form) {
+      replace(await server.create(workspaceId, board.id, settings));
+      return;
+    }
+    const { enabled: _enabled, ...changed } = settings;
+    const patch = { ...changed, randomAssignment: changed.randomAssignment ?? null };
+    replace(await inTurn(form.id, () => server.update(workspaceId, board.id, form.id, patch)));
   }
 
   function confirmed(): void {
     const asked = asking;
     if (!asked) return;
+    const formId = asked.form.id;
     void act(async (calls) => {
       if (asked.kind === 'rotate') {
-        replace(await calls.rotate(workspaceId, board.id, asked.form.id));
+        replace(await inTurn(formId, () => calls.rotate(workspaceId, board.id, formId)));
         return;
       }
-      await calls.remove(workspaceId, board.id, asked.form.id);
-      reading += 1;
-      forms = forms.filter((form) => form.id !== asked.form.id);
+      await inTurn(formId, () => calls.remove(workspaceId, board.id, formId));
+      changedHere.set(formId, null);
+      forms = forms.filter((form) => form.id !== formId);
     });
   }
 

@@ -1,14 +1,16 @@
 //! A form as whoever holds its address reads and sends it.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::settings_check::{asked_definition, check_value, is_value_of};
 use super::{BoardFormSettings, FORM_NOTE_MAX_CHARS, FieldCondition, is_asked_type};
 use crate::block::BLOCK_TITLE_MAX_CHARS;
 use crate::{
-    CardPropertyDefinition, JsonMap, PropertyOption, PropertyType, RefusalReason, Refusals,
-    clear_values_of_another_kind,
+    Body, Card, CardPropertyDefinition, JsonMap, PropertyOption, PropertyType, RefusalReason,
+    Refusals, clear_values_of_another_kind,
 };
 
 /// A form as whoever holds its address reads it: what it asks and says, and nothing of
@@ -220,6 +222,53 @@ impl PublicBoardForm {
     }
 }
 
+impl FormSubmission {
+    /// The card this submission to a form of `settings` makes on a board whose
+    /// properties are `definitions`, `card` as its identifier, board and times: titled
+    /// as it says, with the answers to the questions the form shows
+    /// ([`PublicBoardForm::answers`]), the values the form sets unasked
+    /// ([`submitted_values`]), and the note as its body.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`PublicBoardForm::answers`] refuses, then a note that is no body.
+    pub fn card(
+        &self,
+        settings: &BoardFormSettings,
+        definitions: &[CardPropertyDefinition],
+        card: Card,
+    ) -> Result<Card, Refusals> {
+        let answers = PublicBoardForm::of(settings, definitions).answers(self)?;
+        Ok(Card {
+            title: self.title.trim().to_owned(),
+            properties: submitted_values(answers, &settings.default_properties, definitions),
+            body: self.note_body()?,
+            ..card
+        })
+    }
+
+    /// The note as the body of a card: a paragraph for each of its lines, with no marks;
+    /// `None` for a note of nothing but white space.
+    fn note_body(&self) -> Result<Option<Body>, Refusals> {
+        if self.note.trim().is_empty() {
+            return Ok(None);
+        }
+        let paragraphs: Vec<Value> = self
+            .note
+            .lines()
+            .map(|line| match line {
+                "" => json!({"type": "paragraph"}),
+                text => json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}),
+            })
+            .collect();
+        Body::parse(json!({"type": "doc", "content": paragraphs})).map_err(|error| {
+            let mut refused = Refusals::new();
+            refused.refuse("note", RefusalReason::Invalid, error.to_string());
+            refused
+        })
+    }
+}
+
 fn check_title_and_note(refused: &mut Refusals, submission: &FormSubmission) {
     let texts = [
         ("title", &submission.title, BLOCK_TITLE_MAX_CHARS),
@@ -281,13 +330,14 @@ impl PublicFormField {
         check_value(&definition, value)?;
         Ok(match value {
             Value::Array(items) => {
-                let mut kept: Vec<Value> = Vec::with_capacity(items.len());
-                for item in items {
-                    if !kept.contains(item) {
-                        kept.push(item.clone());
-                    }
-                }
-                Value::Array(kept)
+                let mut seen: HashSet<&str> = HashSet::with_capacity(items.len());
+                Value::Array(
+                    items
+                        .iter()
+                        .filter(|item| item.as_str().is_none_or(|text| seen.insert(text)))
+                        .cloned()
+                        .collect(),
+                )
             }
             other => other.clone(),
         })

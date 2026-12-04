@@ -20,7 +20,7 @@ pub(crate) mod params;
 mod schemas;
 mod tags;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::{InvalidInput, Problem};
 use serde_json::{Map, Value, json};
@@ -347,8 +347,8 @@ fn object_at<'v>(
 }
 
 /// Brings the schemas to what the contract says: `Problem` is among them, none
-/// carries the defaults of the decoding, and each has the members [`SCHEMAS`] says are
-/// always there.
+/// carries the defaults of the decoding, each has the members [`SCHEMAS`] says are
+/// always there, and no part of one is closed to the members of its other parts.
 fn finish_schemas(document: &mut Value) -> Result<(), ContractError> {
     let schemas = object_at(document, "/components/schemas")?;
     for (name, schema) in [
@@ -377,7 +377,40 @@ fn finish_schemas(document: &mut Value) -> Result<(), ContractError> {
         open_free_objects(schema);
         require_members(name, schema, *members)?;
     }
+    inline_closed_parts(schemas);
     Ok(())
+}
+
+/// Writes inline, without its closing, every part of a schema's `allOf` that refers to
+/// a schema closed to other members (`additionalProperties: false`, of a type that
+/// refuses what it does not know): the members of the other parts would be refused by
+/// it, and no value would fit the whole. The schema referred to stays closed where it
+/// is used by itself, as a request body is.
+fn inline_closed_parts(schemas: &mut Map<String, Value>) {
+    let closed: BTreeMap<String, Value> = schemas
+        .iter()
+        .filter(|(_, schema)| schema.get("additionalProperties") == Some(&Value::Bool(false)))
+        .map(|(name, schema)| (name.clone(), schema.clone()))
+        .collect();
+    let parts = schemas
+        .values_mut()
+        .filter_map(|schema| schema.get_mut("allOf").and_then(Value::as_array_mut))
+        .flatten();
+    for part in parts {
+        let referred = part
+            .get("$ref")
+            .and_then(Value::as_str)
+            .and_then(|reference| reference.strip_prefix("#/components/schemas/"))
+            .and_then(|name| closed.get(name));
+        let Some(Value::Object(mut inline)) = referred.cloned() else {
+            continue;
+        };
+        inline.remove("additionalProperties");
+        if let Some(description) = part.get("description") {
+            inline.insert("description".to_owned(), description.clone());
+        }
+        *part = Value::Object(inline);
+    }
 }
 
 /// Every kind of problem, as the contract lists them: the `type` on a server at the

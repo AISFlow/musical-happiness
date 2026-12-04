@@ -2,16 +2,16 @@
 //! cards whoever holds a form's address sends.
 //!
 //! Every write of a form holds its board first ([`containers::lock_container_of_kind`]),
-//! as every write of a card does: what a form asks is checked against the board's
-//! properties as they are while it is stored, and a card a form sends is stored with
-//! the form's count of cards in one transaction. Which form an address opens, before
-//! its organization is known, is asked in [`crate::directory`].
-
-use std::collections::BTreeMap;
+//! as every write of a card does, and so does every change of the board's properties,
+//! which updates the board's row: what a form asks is checked against the board's
+//! properties as they are while it is stored, and a card a form sends is checked
+//! against the form, the board's properties and the organization's policy as they are
+//! while it is stored, with the form's count of cards, in one transaction. Which form an
+//! address opens, before its organization is known, is asked in [`crate::directory`].
 
 use fvoci_model::{
-    Block, BoardForm, BoardFormPatch, BoardFormSettings, CardPropertyDefinition, ContainerKind,
-    FORMS_PER_BOARD, RandomAssignment, RefusalReason, Refusals,
+    Block, BoardForm, BoardFormPatch, BoardFormSettings, Card, Container, ContainerKind,
+    FORMS_PER_BOARD, FormSubmission, RefusalReason, Refusals,
 };
 use serde_json::Value;
 use subtle::ConstantTimeEq as _;
@@ -21,6 +21,7 @@ use crate::blocks::insert_blocks;
 use crate::card_room;
 use crate::containers;
 use crate::db::{Id, OptId, Param, Row, Scope, Time};
+use crate::directory::IN_USE;
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
@@ -31,7 +32,7 @@ const FORM_COLUMNS: &str = "id, container_id, token, title, description, enabled
      consent_required, consent_text, random_assignment, assignment_counts, \
      submission_count, created_by, created_at, updated_at";
 
-/// A card a form sends, as [`Store::submit_board_form`] stores it.
+/// What is sent to a form, as [`Store::submit_board_form`] checks it and stores its card.
 pub struct FormCard<'a, R> {
     /// The form, by its identifier.
     pub form_id: &'a str,
@@ -39,21 +40,38 @@ pub struct FormCard<'a, R> {
     pub container_id: &'a str,
     /// The token the card came with: the form takes it only while it is the form's.
     pub token: &'a str,
-    /// The card, with the values of its answers and of what the form sets unasked.
-    pub card: Block,
+    /// What was sent.
+    pub submission: &'a FormSubmission,
+    /// The identifier of the card it makes.
+    pub card_id: &'a str,
+    /// When it was sent, in milliseconds since the Unix epoch.
+    pub at: i64,
     /// The source of randomness the form's assignment draws from.
     pub rolls: R,
 }
 
 impl<R> std::fmt::Debug for FormCard<'_, R> {
-    /// Leaves out the token and the source of randomness.
+    /// Leaves out the token, what was sent and the source of randomness.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FormCard")
             .field("form_id", &self.form_id)
             .field("container_id", &self.container_id)
-            .field("card", &self.card.id)
+            .field("card_id", &self.card_id)
             .finish_non_exhaustive()
     }
+}
+
+/// The card a form took ([`Store::submit_board_form`]).
+#[derive(Debug)]
+pub struct FormTaken {
+    /// The card, as stored.
+    pub card: Block,
+    /// The other cards of the board that the write numbered anew.
+    pub renumbered: Vec<Block>,
+    /// The workspace of the board.
+    pub workspace_id: String,
+    /// What the form shows once it was sent, as it was when the card was taken.
+    pub thank_you_message: String,
 }
 
 impl Store {
@@ -100,7 +118,7 @@ impl Store {
     /// ([`BoardFormSettings::check`]) or a board that has [`FORMS_PER_BOARD`] forms.
     pub async fn create_board_form(&self, form: &BoardForm) -> Result<BoardForm, StoreError> {
         self.transaction(async |scope| {
-            let definitions = hold_board(scope, &form.board_id).await?;
+            let definitions = hold_board(scope, &form.board_id).await?.card_properties;
             form.settings.check(&definitions)?;
             let mut sql = scope.sql("SELECT count(*) FROM board_forms WHERE container_id = ");
             sql.bind(Id(&form.board_id));
@@ -123,8 +141,12 @@ impl Store {
     }
 
     /// Changes the settings of a form of a board as `patch` says, checked against the
-    /// board's properties as it is held. A form whose assignment is of another property
-    /// than before, or is taken away, starts counting its draws anew.
+    /// board's properties as it is held. A patch that only turns the form on or off is
+    /// not checked: what the form had stays as it was, even where a property it named
+    /// went since. Any other is laid over what the form had less what no longer fits the
+    /// board ([`BoardFormSettings::pruned`]), so that only what it sends is refused. A
+    /// form whose assignment is of another property than before, or is taken away,
+    /// starts counting its draws anew.
     ///
     /// # Errors
     ///
@@ -137,12 +159,21 @@ impl Store {
         patch: BoardFormPatch,
     ) -> Result<BoardForm, StoreError> {
         self.transaction(async |scope| {
-            let definitions = hold_board(scope, container_id).await?;
+            let definitions = hold_board(scope, container_id).await?.card_properties;
             let form = find_form(scope, container_id, form_id)
                 .await?
                 .ok_or_else(|| StoreError::not_found(format_args!("form ID={form_id}")))?;
-            let settings = form.settings.clone().patched(patch);
-            settings.check(&definitions)?;
+            let turns_only = BoardFormPatch {
+                enabled: patch.enabled,
+                ..BoardFormPatch::default()
+            } == patch;
+            let settings = if turns_only {
+                form.settings.clone().patched(patch)
+            } else {
+                let settings = form.settings.clone().pruned(&definitions).patched(patch);
+                settings.check(&definitions)?;
+                settings
+            };
             write_settings(scope, form_id, &settings, &form.settings).await?;
             find_form(scope, container_id, form_id)
                 .await?
@@ -204,22 +235,27 @@ impl Store {
         .await
     }
 
-    /// Stores the card a form sends, made by nobody, with the option its assignment draws
-    /// for it, and counts it as the form's, in one transaction; and returns it as stored
-    /// with the other cards of the board the write numbered anew.
+    /// Checks what is sent to a form and stores the card it makes, made by nobody, with
+    /// the option its assignment draws for it, and counts it as the form's, in one
+    /// transaction; and returns it as stored with the other cards of the board the
+    /// write numbered anew.
     ///
-    /// The form takes the card only while it is on the board, takes cards, and still has
-    /// the token the card came with: a form turned off, given a new token or deleted
-    /// after the address was read takes nothing.
+    /// Everything is read again in the transaction with the board held: the form takes
+    /// the card only while it is on the board, takes cards, still has the token the
+    /// card came with, and its organization is one that people work in together, in
+    /// use, with its public links on. The answers are checked against the form's
+    /// settings and the board's properties as they are then, and the card is made of
+    /// those: what changed after the address was read is what counts.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NotFound`] if the form takes no card under the token, and
+    /// Returns [`StoreError::NotFound`] if the form takes no card under the token,
+    /// [`StoreError::Refused`] with every member of the submission that is refused, and
     /// what [`Store::insert_blocks`] returns for the card.
     pub async fn submit_board_form<R>(
         &self,
         submitted: FormCard<'_, R>,
-    ) -> Result<(Block, Vec<Block>), StoreError>
+    ) -> Result<FormTaken, StoreError>
     where
         R: Iterator<Item = u64> + Send,
     {
@@ -227,45 +263,59 @@ impl Store {
             form_id,
             container_id,
             token,
-            card,
+            submission,
+            card_id,
+            at,
             rolls,
         } = submitted;
-        let mut blocks = [card];
-        let renumbered = self
-            .transaction(async |scope| {
-                let definitions = hold_board(scope, container_id).await?;
-                let (assignment, mut counts) =
-                    taking_form(scope, container_id, form_id, token).await?;
-                if let Some(assignment) = &assignment
-                    && let Some(option) = assignment.choose(&counts, &definitions, rolls)
-                {
-                    let option = option.to_owned();
-                    set_value(&mut blocks[0], &assignment.property_id, &option);
-                    *counts.entry(option).or_default() += 1;
-                }
-                let mut sql = scope.sql(
-                    "UPDATE board_forms SET submission_count = submission_count + 1, \
-                     assignment_counts = ",
+        self.transaction(async |scope| {
+            let board = hold_board(scope, container_id).await?;
+            let definitions = &board.card_properties;
+            let form = taking_form(scope, container_id, form_id, token).await?;
+            let made = Card {
+                id: card_id.to_owned(),
+                board_id: container_id.to_owned(),
+                created_at: at,
+                updated_at: at,
+                ..Card::default()
+            };
+            let mut card = submission.card(&form.settings, definitions, made)?;
+            let mut counts = form.assignment_counts;
+            if let Some(assignment) = &form.settings.random_assignment
+                && let Some(option) = assignment.choose(&counts, definitions, rolls)
+            {
+                card.properties.insert(
+                    assignment.property_id.clone(),
+                    Value::String(option.to_owned()),
                 );
-                sql.bind(Param::jsonb(&counts)?)
-                    .push_bind(" WHERE id = ", Id(form_id));
-                scope.execute(sql).await?;
-                let telling = Telling::of(scope);
-                insert_blocks(scope, &mut blocks, "", NewBodyFiles::Recorded, telling).await?;
-                card_room::take_renumbered(scope, [blocks[0].id.as_str()]).await
+                *counts.entry(option.to_owned()).or_default() += 1;
+            }
+            let mut sql = scope.sql(
+                "UPDATE board_forms SET submission_count = submission_count + 1, \
+                 assignment_counts = ",
+            );
+            sql.bind(Param::jsonb(&counts)?)
+                .push_bind(" WHERE id = ", Id(form_id));
+            scope.execute(sql).await?;
+            let mut blocks = [Block::from(card)];
+            let telling = Telling::of(scope);
+            insert_blocks(scope, &mut blocks, "", NewBodyFiles::Recorded, telling).await?;
+            let renumbered = card_room::take_renumbered(scope, [blocks[0].id.as_str()]).await?;
+            let [card] = blocks;
+            Ok(FormTaken {
+                card,
+                renumbered,
+                workspace_id: board.workspace_id,
+                thank_you_message: form.settings.thank_you_message,
             })
-            .await?;
-        let [card] = blocks;
-        Ok((card, renumbered))
+        })
+        .await
     }
 }
 
-/// Holds the board `container_id`, as every write of a card does, and returns its
-/// properties: a form is only of a board that is no template.
-async fn hold_board(
-    scope: &mut Scope<'_>,
-    container_id: &str,
-) -> Result<Vec<CardPropertyDefinition>, StoreError> {
+/// Holds the board `container_id`, as every write of a card does, and returns it as it
+/// is then: a form is only of a board that is no template.
+async fn hold_board(scope: &mut Scope<'_>, container_id: &str) -> Result<Container, StoreError> {
     let not_found = || StoreError::not_found(format_args!("board ID={container_id}"));
     if containers::lock_container_of_kind(scope, container_id).await? != Some(ContainerKind::Board)
     {
@@ -277,48 +327,48 @@ async fn hold_board(
     if board.is_template {
         return Err(not_found());
     }
-    Ok(board.card_properties)
+    Ok(board)
 }
 
-/// The assignment and the counts of its draws of a form of the board that takes cards
-/// under `token`; [`StoreError::NotFound`] for any other.
+/// The form of the board that takes cards under `token`, as it is with the board held,
+/// in an organization that people work in together, in use, with its public links on;
+/// [`StoreError::NotFound`] for any other. Every write of a form holds the board first,
+/// so what is read is not changed before the transaction ends; a change of the
+/// organization's policy after it is read is one made after the card was taken.
 async fn taking_form(
     scope: &mut Scope<'_>,
     container_id: &str,
     form_id: &str,
     token: &str,
-) -> Result<(Option<RandomAssignment>, BTreeMap<String, u64>), StoreError> {
-    let mut sql = scope.sql(
-        "SELECT token, enabled, random_assignment, assignment_counts FROM board_forms \
-         WHERE id = ",
-    );
+) -> Result<BoardForm, StoreError> {
+    let mut sql = scope.sql([
+        "SELECT ",
+        FORM_COLUMNS,
+        " FROM board_forms AS f WHERE f.id = ",
+    ]);
     sql.bind(Id(form_id))
-        .push_bind(" AND container_id = ", Id(container_id));
-    let row = scope.fetch_optional(sql).await?;
-    let open = row.filter(|row| {
-        let held: bool = row
-            .text(0)
-            .is_ok_and(|held| held.as_bytes().ct_eq(token.as_bytes()).into());
-        held && row.bool(1).unwrap_or(false)
-    });
-    let Some(row) = open else {
-        return Err(StoreError::not_found(format_args!("form ID={form_id}")));
-    };
-    Ok((
-        from_json(row.json(2, "random_assignment")?, "random_assignment")?,
-        from_json(row.json(3, "assignment_counts")?, "assignment_counts")?,
-    ))
-}
-
-/// Sets the value of the property `property_id` of a card block to the option `option`.
-fn set_value(card: &mut Block, property_id: &str, option: &str) {
-    let properties = card
-        .fields
-        .entry("properties")
-        .or_insert_with(|| Value::Object(fvoci_model::JsonMap::new()));
-    if let Value::Object(values) = properties {
-        values.insert(property_id.to_owned(), Value::String(option.to_owned()));
-    }
+        .push_bind(" AND f.container_id = ", Id(container_id))
+        .push(
+            " AND EXISTS (SELECT 1 FROM containers AS b \
+             JOIN workspaces AS t ON t.id = b.workspace_id \
+             JOIN organizations AS o ON o.id = t.org_id WHERE b.id = f.container_id",
+        )
+        .push_bind(" AND o.kind = ", "shared")
+        .push_bind(" AND o.public_links = ", true)
+        .push(IN_USE)
+        .push(&scope.same_organization(&[("f", "b"), ("b", "t")]))
+        .push(")");
+    let form = scope
+        .fetch_optional(sql)
+        .await?
+        .as_ref()
+        .map(form_of_row)
+        .transpose()?;
+    form.filter(|form| {
+        let held: bool = form.token.as_bytes().ct_eq(token.as_bytes()).into();
+        held && form.settings.enabled
+    })
+    .ok_or_else(|| StoreError::not_found(format_args!("form ID={form_id}")))
 }
 
 async fn insert_form(scope: &mut Scope<'_>, form: &BoardForm) -> Result<(), StoreError> {

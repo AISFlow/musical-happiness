@@ -3725,6 +3725,7 @@
   "intake_thanks": "감사합니다. 응답을 보냈습니다.",
   "intake_another": "다른 응답 제출",
   "intake_consent_default": "이 정보를 보내는 데 동의합니다.",
+  "intake_form_changed": "작성하는 동안 양식이 바뀌었습니다. 답을 확인하고 다시 보내 주세요.",
   "boardform_title": "접수 양식",
   "boardform_lead": "양식 링크가 있는 사람은 로그인하지 않고 이 보드에 카드를 추가할 수 있습니다.",
   "boardform_new": "새 양식",
@@ -3776,5 +3777,7 @@
   "boardform_assign_balanced": "가장 적게 뽑힌 선택지",
   "boardform_save": "저장",
   "boardform_cancel": "취소",
-  "boardform_no_properties": "이 보드에는 양식이 물을 수 있는 속성이 없습니다. 먼저 텍스트, 선택, 날짜 같은 속성을 추가하세요."
+  "boardform_no_properties": "이 보드에는 양식이 물을 수 있는 속성이 없습니다. 먼저 텍스트, 선택, 날짜 같은 속성을 추가하세요.",
+  "boardform_consent_text_needed": "응답자가 무엇에 동의하는지 적어 주세요.",
+  "boardform_refused_at": "변경을 저장하지 못했습니다. 확인할 곳: {places}"
 }

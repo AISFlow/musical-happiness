@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     CardPropertyDefinition, JsonMap, PropertyType, RefusalReason, Refusals,
-    validate_card_property_kinds, validate_card_property_values,
+    clear_values_of_another_kind, validate_card_property_kinds, validate_card_property_values,
 };
 
 impl BoardFormSettings {
@@ -70,6 +70,72 @@ impl BoardFormSettings {
             check_assignment(&mut refused, assignment, set, definitions);
         }
         refused.into_result()
+    }
+
+    /// The settings with what no longer fits the board's properties `definitions` taken
+    /// away, as whoever fills the form in already goes without it ([`PublicBoardForm::of`]
+    /// and [`submitted_values`]): a field of a property gone or of a kind a form does not
+    /// ask for, or shown on a value its earlier field no longer has; a value set unasked
+    /// of such a property, or that no longer fits it; and the options of the assignment
+    /// that its `select` property no longer has, or the assignment once none is left or
+    /// its property is gone. What is kept passes [`BoardFormSettings::check`] against
+    /// `definitions` if the settings passed it when they were stored.
+    ///
+    /// [`PublicBoardForm::of`]: super::PublicBoardForm::of
+    /// [`submitted_values`]: super::submitted_values
+    #[must_use]
+    pub fn pruned(mut self, definitions: &[CardPropertyDefinition]) -> Self {
+        let mut fields: Vec<FormField> = Vec::with_capacity(self.fields.len());
+        for field in std::mem::take(&mut self.fields) {
+            let asked = asked_definition(definitions, &field.property_id).is_some()
+                && !fields
+                    .iter()
+                    .any(|kept| kept.property_id == field.property_id);
+            let shown = field
+                .show_when
+                .as_ref()
+                .is_none_or(|condition| condition_holds_on(condition, &fields, definitions));
+            if asked && shown {
+                fields.push(field);
+            }
+        }
+        self.fields = fields;
+        let asked: HashSet<&str> = self
+            .fields
+            .iter()
+            .map(|field| field.property_id.as_str())
+            .collect();
+        let defaults = &mut self.default_properties;
+        defaults.retain(|id, _| {
+            !asked.contains(id.as_str()) && asked_definition(definitions, id).is_some()
+        });
+        clear_values_of_another_kind(defaults, definitions);
+        defaults.retain(|id, value| {
+            !value.is_null()
+                && asked_definition(definitions, id)
+                    .is_some_and(|definition| check_value(definition, value).is_ok())
+        });
+        let set = |id: &str| asked.contains(id) || self.default_properties.contains_key(id);
+        self.random_assignment = self
+            .random_assignment
+            .take()
+            .filter(|assignment| !set(&assignment.property_id))
+            .and_then(|assignment| assignment.pruned(definitions));
+        self
+    }
+}
+
+impl RandomAssignment {
+    /// The assignment with only the options its `select` property still has, each once;
+    /// `None` if the property is gone, is no `select`, or has none of them left.
+    fn pruned(mut self, definitions: &[CardPropertyDefinition]) -> Option<Self> {
+        let definition = definitions.iter().find(|definition| {
+            definition.id == self.property_id && definition.property_type == PropertyType::Select
+        })?;
+        let mut seen: HashSet<String> = HashSet::with_capacity(self.option_ids.len());
+        self.option_ids
+            .retain(|option| is_value_of(definition, option) && seen.insert(option.clone()));
+        (!self.option_ids.is_empty()).then_some(self)
     }
 }
 
@@ -211,7 +277,8 @@ fn check_defaults(
 }
 
 /// Checks `value` as the value of `definition`: its shape, its kind, and that no text of
-/// it is longer than an answer may be or holds U+0000.
+/// it is longer than an answer may be or holds U+0000. A text and a phone number are a
+/// text or nothing (`null`), never a list, and no choice of a `multiSelect` is empty.
 ///
 /// # Errors
 ///
@@ -231,8 +298,21 @@ pub(super) fn check_value(
     {
         return Err(format!("at most {FORM_ANSWER_MAX_CHARS} characters"));
     }
-    if texts.iter().any(|text| text.contains('\0')) || value.to_string().contains("\\u0000") {
+    if holds_nul(value) {
         return Err("the value holds the character U+0000".to_owned());
+    }
+    match definition.property_type {
+        PropertyType::Text | PropertyType::Phone if !(value.is_string() || value.is_null()) => {
+            return Err("a text".to_owned());
+        }
+        PropertyType::MultiSelect
+            if value
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item == "")) =>
+        {
+            return Err("a list of the property's option IDs".to_owned());
+        }
+        _ => {}
     }
     let mut one = JsonMap::new();
     one.insert(definition.id.clone(), value.clone());
@@ -287,5 +367,17 @@ fn check_assignment(
                 "names an option of the property, once",
             );
         }
+    }
+}
+
+/// Whether a text of `value`, or a name of a member of it, holds the character U+0000.
+fn holds_nul(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains('\0'),
+        Value::Array(items) => items.iter().any(holds_nul),
+        Value::Object(members) => members
+            .iter()
+            .any(|(name, member)| name.contains('\0') || holds_nul(member)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }

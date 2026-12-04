@@ -999,8 +999,77 @@
       "BoardForm": {
         "allOf": [
           {
-            "$ref": "#/components/schemas/BoardFormSettings",
-            "description": "What the admins set."
+            "description": "What the admins set.",
+            "properties": {
+              "consentRequired": {
+                "description": "Whether the form is not sent without agreeing to `consentText`.",
+                "type": "boolean"
+              },
+              "consentText": {
+                "description": "What is agreed to; not empty while `consentRequired`.",
+                "type": "string"
+              },
+              "defaultProperties": {
+                "additionalProperties": true,
+                "description": "What every card the form makes gets unasked: values of properties of the kinds a\nform asks for, none of which the form asks. Never shown to whoever fills it in.",
+                "type": "object"
+              },
+              "description": {
+                "description": "What is shown under the title.",
+                "type": "string"
+              },
+              "enabled": {
+                "description": "Whether the form takes cards. Left out when it is made, true.",
+                "type": "boolean"
+              },
+              "fields": {
+                "description": "The properties asked for, in the order the form shows them.",
+                "items": {
+                  "$ref": "#/components/schemas/FormField"
+                },
+                "type": "array"
+              },
+              "randomAssignment": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RandomAssignment",
+                    "description": "The option drawn for every card; left out or `null`, none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "submitLabel": {
+                "description": "The label of the button that sends the form; empty, the client's own.",
+                "type": "string"
+              },
+              "thankYouMessage": {
+                "description": "What is shown once the form was sent; empty, the client's own.",
+                "type": "string"
+              },
+              "title": {
+                "description": "The form's title, shown at its head; not empty.",
+                "type": "string"
+              },
+              "titleFieldLabel": {
+                "description": "The label of the field that is the card's title; empty, the client's own.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "consentRequired",
+              "consentText",
+              "defaultProperties",
+              "description",
+              "enabled",
+              "fields",
+              "submitLabel",
+              "thankYouMessage",
+              "title",
+              "titleFieldLabel"
+            ],
+            "type": "object"
           },
           {
             "properties": {
@@ -10701,8 +10770,7 @@
         },
         "required": [
           "optionIds",
-          "propertyId",
-          "strategy"
+          "propertyId"
         ],
         "type": "object"
       },
@@ -17601,7 +17669,7 @@
     },
     "/api/v1/forms/{token}/submit": {
       "post": {
-        "description": "Sends the form a card: its `title` (required), a `note` that becomes its body, the\nanswers to the form's questions by property (`values`), and `consentAccepted`,\nrequired true where the form asks for consent. A question that its `showWhen` hides\nneeds no answer, and what is sent for it is dropped; one that is shown and required\nmust be answered, and every answer must fit its property. What is refused is\nanswered 400 with every member at fault. The card is made by nobody, with the values\nthe form sets unasked over the answers, and the option its assignment draws; it is\ncounted as the form's in the same transaction, and whoever follows the board is told.\nThe answer is the form's thank-you message. No session is needed, and one that comes\nalong is not looked at. 404 unless the token opens a form that takes cards; 409 if\nthe board's properties changed while the card was sent; 429 for an address that sent\n30 cards within ten minutes.",
+        "description": "Sends the form a card: its `title` (required), a `note` that becomes its body, the\nanswers to the form's questions by property (`values`), and `consentAccepted`,\nrequired true where the form asks for consent. A question that its `showWhen` hides\nneeds no answer, and what is sent for it is dropped; one that is shown and required\nmust be answered, and every answer must fit its property. What is refused is\nanswered 400 with every member at fault. The card is made by nobody, with the values\nthe form sets unasked over the answers, and the option its assignment draws; it is\ncounted as the form's in the same transaction, and whoever follows the board is told.\nThe answers are checked against the form, the board's properties and the\norganization's policy as they are when the card is stored. The answer is the form's\nthank-you message. No session is needed, and one that comes along is not looked at.\n404 unless the token opens a form that takes cards; 429 for an address that sent 30\ncards within ten minutes.",
         "operationId": "submitPublicForm",
         "parameters": [
           {

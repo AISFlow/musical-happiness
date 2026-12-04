@@ -148,3 +148,14 @@ export function movedField<F extends ConditionalField>(
     return earlier ? each : { ...each, showWhen: undefined };
   });
 }
+
+/**
+ * The member a JSON Pointer of the server's refusal names under `/<member>/`,
+ * unescaped: `/values/a~1b` names the answer under the property `a/b`.
+ */
+export function pointerMember(pointer: string, member: string): string | undefined {
+  const prefix = `/${member}/`;
+  if (!pointer.startsWith(prefix)) return undefined;
+  const [name = ''] = pointer.slice(prefix.length).split('/');
+  return name.replaceAll('~1', '/').replaceAll('~0', '~');
+}

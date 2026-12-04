@@ -4,7 +4,7 @@
  * server's refusals and its limit said where they belong, the thanks and
  * another response; an address that takes no cards says only that.
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import FormApp from '$lib/features/forms/FormApp.svelte';
@@ -137,5 +137,88 @@ describe('the page of an intake form', () => {
       "This form isn't available",
     );
     expect(screen.queryByTestId('intake-form')).toBeNull();
+  });
+
+  it('says a refused note under it, and takes it away once the note changes', async () => {
+    const refusal = new BackendError(400, {
+      errors: [{ pointer: '/note', detail: 'no body', reason: 'invalid' }],
+    });
+    shown(() => Promise.reject(refusal));
+    await screen.findByTestId('intake-form');
+    await fireEvent.input(screen.getByTestId('intake-title'), { target: { value: 'Broken' } });
+    await fireEvent.click(screen.getByTestId('intake-consent'));
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    const note = screen.getByTestId('intake-note');
+    await waitFor(() => {
+      expect(note).toHaveAttribute('aria-invalid', 'true');
+    });
+    expect(note).toHaveAccessibleDescription('Check this answer.');
+    await fireEvent.input(note, { target: { value: 'More' } });
+    expect(note).not.toHaveAttribute('aria-invalid');
+    expect(screen.queryByText('Check this answer.')).toBeNull();
+  });
+
+  it('marks every box of a choice that is missing', async () => {
+    const tags: PublicForm = {
+      ...FORM,
+      consentRequired: false,
+      fields: [
+        {
+          propertyId: 'tags',
+          label: 'Tags',
+          helpText: '',
+          required: true,
+          type: 'multiSelect',
+          options: [
+            { id: 'x', label: 'X', color: 'blue' },
+            { id: 'y', label: 'Y', color: 'blue' },
+          ],
+        },
+      ],
+    };
+    const forms: PublicForms = {
+      read: () => Promise.resolve(tags),
+      submit: () => Promise.reject(new Error('not sent')),
+    };
+    render(FormApp, { forms: Promise.resolve(forms), token: 'secret' });
+    await screen.findByTestId('intake-form');
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    for (const box of [screen.getByLabelText('X'), screen.getByLabelText('Y')]) {
+      expect(box).toHaveAttribute('aria-invalid', 'true');
+    }
+  });
+
+  it('says that the form changed, reads it again, and shows only the last reading', async () => {
+    let answerLater: (form: PublicForm) => void = () => undefined;
+    const later = new Promise<PublicForm>((resolve) => {
+      answerLater = resolve;
+    });
+    const read = vi
+      .fn<PublicForms['read']>()
+      .mockResolvedValueOnce(FORM)
+      .mockReturnValueOnce(later)
+      .mockResolvedValueOnce({ ...FORM, title: 'Read last', fields: [] });
+    const refusal = new BackendError(400, {
+      errors: [{ pointer: '/values/kind', detail: 'not asked', reason: 'unknown' }],
+    });
+    const forms: PublicForms = { read, submit: () => Promise.reject(refusal) };
+    render(FormApp, { forms: Promise.resolve(forms), token: 'secret' });
+    await screen.findByTestId('intake-form');
+    await fireEvent.input(screen.getByTestId('intake-title'), { target: { value: 'Broken' } });
+    await fireEvent.click(screen.getByTestId('intake-consent'));
+    // The server's form no longer asks the kind: the answer is under no question of its.
+    await fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'idea' } });
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText(/This form changed while you filled it in/)).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByRole('heading', { name: 'Read last' })).toBeInTheDocument();
+    answerLater({ ...FORM, title: 'Read too late' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByRole('heading', { name: 'Read last' })).toBeInTheDocument();
+    // The form read anew is filled in again: what was said of the old one stays until then.
+    expect(screen.getByTestId('intake-failure')).toHaveTextContent(
+      /This form changed while you filled it in/,
+    );
+    expect(read).toHaveBeenCalledTimes(3);
   });
 });

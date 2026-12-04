@@ -49,8 +49,8 @@ pub(super) fn public_routes() -> OpenApiRouter<App> {
 }
 
 /// The board of the path, for one who may manage its forms: its admins, in an
-/// organization people share. A board of a user's own space has no forms: it is not
-/// there for these routes.
+/// organization people share. A board of a user's own space, and a template, has no
+/// forms: it is not there for these routes.
 async fn admin_of(ws: &InWorkspace, board_id: &str) -> Result<(), AppError> {
     if ws.kind == OrgKind::Personal {
         return Err(AppError::not_found("board"));
@@ -63,7 +63,9 @@ async fn admin_of(ws: &InWorkspace, board_id: &str) -> Result<(), AppError> {
         "access denied to the forms of the board",
     )
     .await?;
-    ws.app.container(board_id).await?;
+    if ws.app.container(board_id).await?.is_template {
+        return Err(AppError::not_found("board"));
+    }
     Ok(())
 }
 
@@ -303,10 +305,11 @@ async fn handle_get_public_form(form: InForm) -> ApiResult {
 /// answered 400 with every member at fault. The card is made by nobody, with the values
 /// the form sets unasked over the answers, and the option its assignment draws; it is
 /// counted as the form's in the same transaction, and whoever follows the board is told.
-/// The answer is the form's thank-you message. No session is needed, and one that comes
-/// along is not looked at. 404 unless the token opens a form that takes cards; 409 if
-/// the board's properties changed while the card was sent; 429 for an address that sent
-/// 30 cards within ten minutes.
+/// The answers are checked against the form, the board's properties and the
+/// organization's policy as they are when the card is stored. The answer is the form's
+/// thank-you message. No session is needed, and one that comes along is not looked at.
+/// 404 unless the token opens a form that takes cards; 429 for an address that sent 30
+/// cards within ten minutes.
 #[utoipa::path(
     post,
     path = "/forms/{token}/submit",

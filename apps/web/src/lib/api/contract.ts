@@ -452,10 +452,11 @@ export interface paths {
          *     answered 400 with every member at fault. The card is made by nobody, with the values
          *     the form sets unasked over the answers, and the option its assignment draws; it is
          *     counted as the form's in the same transaction, and whoever follows the board is told.
-         *     The answer is the form's thank-you message. No session is needed, and one that comes
-         *     along is not looked at. 404 unless the token opens a form that takes cards; 409 if
-         *     the board's properties changed while the card was sent; 429 for an address that sent
-         *     30 cards within ten minutes.
+         *     The answers are checked against the form, the board's properties and the
+         *     organization's policy as they are when the card is stored. The answer is the form's
+         *     thank-you message. No session is needed, and one that comes along is not looked at.
+         *     404 unless the token opens a form that takes cards; 429 for an address that sent 30
+         *     cards within ten minutes.
          */
         post: operations["submitPublicForm"];
         delete?: never;
@@ -9442,7 +9443,34 @@ export interface components {
          */
         BlockType: "card" | "view" | "comment" | "attachment" | "page" | "entry" | "unit" | "chapter";
         /** @description A form as the admins of its board read it. */
-        BoardForm: components["schemas"]["BoardFormSettings"] & {
+        BoardForm: {
+            /** @description Whether the form is not sent without agreeing to `consentText`. */
+            consentRequired: boolean;
+            /** @description What is agreed to; not empty while `consentRequired`. */
+            consentText: string;
+            /**
+             * @description What every card the form makes gets unasked: values of properties of the kinds a
+             *     form asks for, none of which the form asks. Never shown to whoever fills it in.
+             */
+            defaultProperties: {
+                [key: string]: unknown;
+            };
+            /** @description What is shown under the title. */
+            description: string;
+            /** @description Whether the form takes cards. Left out when it is made, true. */
+            enabled: boolean;
+            /** @description The properties asked for, in the order the form shows them. */
+            fields: components["schemas"]["FormField"][];
+            randomAssignment?: components["schemas"]["RandomAssignment"] | null;
+            /** @description The label of the button that sends the form; empty, the client's own. */
+            submitLabel: string;
+            /** @description What is shown once the form was sent; empty, the client's own. */
+            thankYouMessage: string;
+            /** @description The form's title, shown at its head; not empty. */
+            title: string;
+            /** @description The label of the field that is the card's title; empty, the client's own. */
+            titleFieldLabel: string;
+        } & {
             /** @description How many cards each option of the assignment was drawn for, by option. */
             assignmentCounts: {
                 [key: string]: unknown;
@@ -14174,7 +14202,7 @@ export interface components {
             /** @description The `select` property the drawn option is set on. */
             propertyId: string;
             /** @description How they are drawn. Left out, `uniform`. */
-            strategy: components["schemas"]["AssignmentStrategy"];
+            strategy?: components["schemas"]["AssignmentStrategy"];
         };
         /** @description Who answered a block with one emoji. */
         Reaction: {

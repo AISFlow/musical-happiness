@@ -16,7 +16,10 @@ import type { Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 import { underWorkspace } from './requests.ts';
 
-/** A form as the contract has it, as the web keeps it: the counts of its draws as numbers. */
+/**
+ * A form as the contract has it, as the web keeps it: the counts of its draws as
+ * numbers, and the strategy of its assignment, which is uniform where it is left out.
+ */
 function boardFormOf(form: Schemas['BoardForm']): BoardForm {
   const counts: Record<string, number> = {};
   for (const [option, count] of Object.entries(form.assignmentCounts)) {
@@ -38,7 +41,14 @@ function boardFormOf(form: Schemas['BoardForm']): BoardForm {
     defaultProperties: form.defaultProperties,
     consentRequired: form.consentRequired,
     consentText: form.consentText,
-    ...(form.randomAssignment ? { randomAssignment: form.randomAssignment } : {}),
+    ...(form.randomAssignment
+      ? {
+          randomAssignment: {
+            ...form.randomAssignment,
+            strategy: form.randomAssignment.strategy ?? 'uniform',
+          },
+        }
+      : {}),
     assignmentCounts: counts,
     submissionCount: form.submissionCount,
     createdBy: form.createdBy,

@@ -3725,6 +3725,7 @@
   "intake_thanks": "Thank you. Your response was sent.",
   "intake_another": "Submit another response",
   "intake_consent_default": "I agree to send this information.",
+  "intake_form_changed": "This form changed while you filled it in. Check your answers and send them again.",
   "boardform_title": "Intake forms",
   "boardform_lead": "Anyone with a form's link can add a card to this board without signing in.",
   "boardform_new": "New form",
@@ -3776,5 +3777,7 @@
   "boardform_assign_balanced": "The least drawn option",
   "boardform_save": "Save",
   "boardform_cancel": "Cancel",
-  "boardform_no_properties": "This board has no properties a form can ask for. Add a text, select, date or similar property first."
+  "boardform_no_properties": "This board has no properties a form can ask for. Add a text, select, date or similar property first.",
+  "boardform_consent_text_needed": "Write what respondents agree to.",
+  "boardform_refused_at": "The change was not saved. Check: {places}"
 }

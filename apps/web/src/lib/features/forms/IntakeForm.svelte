@@ -4,15 +4,23 @@
   goes as that answer changes, and what it held is not sent while it is
   hidden), a note, and consent where the form asks for it. What is missing is
   said under each question before anything is sent; what the server refuses is
-  said there too. Once sent, the form says its thanks and offers to send
-  another.
+  said there too. An answer refused under a question not shown here, or as one
+  the form no longer asks, means that the form changed since it was read: that
+  is said, and the form is read again (`onChanged`). Once sent, the form says
+  its thanks and offers to send another.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
 
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { isBlank, shownFields, submittedValues, type Answer } from '$lib/logic/intake-form.ts';
+  import {
+    isBlank,
+    pointerMember,
+    shownFields,
+    submittedValues,
+    type Answer,
+  } from '$lib/logic/intake-form.ts';
   import type { PublicForm } from '$lib/state/board-form-types.ts';
   import { isBackendError } from '$lib/state/index.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -30,9 +38,11 @@
       values: Record<string, unknown>;
       consentAccepted: boolean;
     }) => Promise<{ thankYouMessage: string }>;
+    /** Reads the form again: it asks otherwise than it did when it was read. */
+    onChanged?: () => void;
   }
 
-  let { form, send }: Props = $props();
+  let { form, send, onChanged }: Props = $props();
   const uid = $props.id();
 
   let title = $state('');
@@ -93,6 +103,15 @@
             : m.intake_error_invalid();
     }
     errors = found;
+    const changed = error.errors.some((entry) => {
+      const asked = entry.pointer ? pointerMember(entry.pointer, 'values') : undefined;
+      return asked !== undefined && (!shown.has(asked) || entry.reason === 'unknown');
+    });
+    if (changed) {
+      failure = m.intake_form_changed();
+      onChanged?.();
+      return;
+    }
     failure = Object.keys(found).length > 0 ? m.intake_errors_summary() : m.intake_send_failed();
   }
 
@@ -210,10 +229,17 @@
         id={`${uid}-note`}
         class="min-h-24 text-base"
         bind:value={note}
+        oninput={() => {
+          clear('/note');
+        }}
         maxlength={10000}
         aria-invalid={errors['/note'] ? 'true' : undefined}
+        aria-describedby={errors['/note'] ? `${uid}-note-error` : undefined}
         data-testid="intake-note"
       />
+      {#if errors['/note']}
+        <p id={`${uid}-note-error`} class="text-sm text-destructive">{errors['/note']}</p>
+      {/if}
     </div>
 
     {#if form.consentRequired}

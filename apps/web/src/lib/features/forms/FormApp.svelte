@@ -4,8 +4,9 @@
   (`IntakeForm`). An address that takes no cards (never was, turned off, given
   a new token, or of an organization whose public links are off) says only
   that it is not there: the server answers all of them alike. A form that could
-  not be read for another reason offers to try again. The page is narrow and
-  scrolls as a whole; nothing in it is wider than a phone.
+  not be read for another reason offers to try again. A reading asked for
+  again stops the one before it: only the last one's answer is shown. The page
+  is narrow and scrolls as a whole; nothing in it is wider than a phone.
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -30,12 +31,23 @@
   let failed = $state<'missing' | 'failed'>();
   nameWindow(() => [form?.title || m.app_name()]);
 
+  /** The reading under way; a later one stops it. */
+  let reading: AbortController | undefined;
+
   async function read(): Promise<void> {
+    reading?.abort();
+    const mine = new AbortController();
+    reading = mine;
     failed = undefined;
     try {
-      form = await (await forms).read(token);
+      const read = await (await forms).read(token, mine.signal);
+      if (reading === mine) form = read;
     } catch (error) {
-      failed = isBackendError(error) && error.status === 404 ? 'missing' : 'failed';
+      if (reading !== mine) return;
+      const missing = isBackendError(error) && error.status === 404;
+      // A form that is gone is not shown; one that could not be read again stays.
+      if (missing) form = undefined;
+      failed = missing ? 'missing' : 'failed';
     }
   }
   void read();
@@ -56,6 +68,7 @@
       <IntakeForm
         form={shown}
         send={async (submission: FormSubmission) => (await forms).submit(token, submission)}
+        onChanged={() => void read()}
       />
     {:else if failed === 'missing'}
       <div class="grid gap-2" data-testid="intake-missing">

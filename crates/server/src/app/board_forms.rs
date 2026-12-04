@@ -10,12 +10,10 @@
 use std::collections::BTreeMap;
 
 use fvoci_model::{
-    Block, BlockError, BoardForm, BoardFormPatch, BoardFormSettings, Body, Card, Container,
-    FormSubmission, FormSubmitted, PublicBoardForm, RefusalReason, Refusals, new_id,
-    submitted_values,
+    BoardForm, BoardFormPatch, BoardFormSettings, Container, FormSubmission, FormSubmitted,
+    PublicBoardForm, new_id,
 };
 use fvoci_store::{FormCard, StoreError};
-use serde_json::{Value, json};
 
 use super::blocks::{ChangeAction, log_notification};
 use super::changes::Changes;
@@ -146,44 +144,35 @@ impl App {
     /// Stores the card that the holder of the address of `form`, under `token`, sends:
     /// made by nobody, titled as they say, with their answers to the questions the form
     /// shows them, the values it sets unasked, the option its assignment draws, and
-    /// their note as its body. Whoever follows the board is told before the answer.
+    /// their note as its body. The answers are checked against the form, the board's
+    /// properties and the organization's policy as they are while the card is stored
+    /// ([`fvoci_store::Store::submit_board_form`]). Whoever follows the board is told
+    /// before the answer.
     ///
     /// # Errors
     ///
-    /// Returns 400 with every member the submission is refused at, 409 if the board's
-    /// properties changed between the reading of the form and the storing of the card,
-    /// and not found for a form that took no cards by then.
+    /// Returns 400 with every member the submission is refused at, and not found for a
+    /// form that took no cards by then.
     pub async fn submit_board_form(
         &self,
         form: &OpenBoardForm,
         token: &str,
         submission: &FormSubmission,
     ) -> Result<FormSubmitted, AppError> {
-        let (settings, board) = self.form_and_board(form).await?;
-        let definitions = &board.card_properties;
-        let answers = PublicBoardForm::of(&settings, definitions).answers(submission)?;
-        let now = now_millis();
-        let card = Card {
-            id: new_id(),
-            board_id: form.container_id.clone(),
-            title: submission.title.trim().to_owned(),
-            properties: submitted_values(answers, &settings.default_properties, definitions),
-            body: note_body(&submission.note)?,
-            created_at: now,
-            updated_at: now,
-            ..Card::default()
-        };
-        let card = Block::from(card);
-        let cards = vec![(card.id.clone(), form.container_id.clone())];
+        let card_id = new_id();
+        let cards = vec![(card_id.clone(), form.container_id.clone())];
         let (form_id, board_id) = (form.form_id.clone(), form.container_id.clone());
         let token = token.to_owned();
-        let (stored, renumbered) = self
+        let submission = submission.clone();
+        let accepted = self
             .write_blocks(vec![board_id.clone()], cards, async move |app| {
                 let submitted = FormCard {
                     form_id: &form_id,
                     container_id: &board_id,
                     token: &token,
-                    card,
+                    submission: &submission,
+                    card_id: &card_id,
+                    at: now_millis(),
                     rolls: random_rolls(),
                 };
                 app.store_telling(ChangeNotification::Send)
@@ -192,16 +181,20 @@ impl App {
                     .map_err(not_taken)
             })
             .await?;
-        log_notification(ChangeNotification::Send, ChangeAction::Add, &stored.id);
+        log_notification(
+            ChangeNotification::Send,
+            ChangeAction::Add,
+            &accepted.card.id,
+        );
         self.tell_now(
-            Changes::in_workspace(&board.workspace_id)
-                .changed([stored])
-                .changed(renumbered),
+            Changes::in_workspace(&accepted.workspace_id)
+                .changed([accepted.card])
+                .changed(accepted.renumbered),
         )
         .await;
         Ok(FormSubmitted {
             submitted: true,
-            thank_you_message: settings.thank_you_message,
+            thank_you_message: accepted.thank_you_message,
         })
     }
 
@@ -233,26 +226,6 @@ impl App {
     }
 }
 
-/// The note of a submission as the body of its card: a paragraph for each of its lines,
-/// with no marks; `None` for a note of nothing but white space.
-fn note_body(note: &str) -> Result<Option<Body>, AppError> {
-    if note.trim().is_empty() {
-        return Ok(None);
-    }
-    let paragraphs: Vec<Value> = note
-        .lines()
-        .map(|line| match line {
-            "" => json!({"type": "paragraph"}),
-            text => json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}),
-        })
-        .collect();
-    Body::parse(json!({"type": "doc", "content": paragraphs})).map_err(|error| {
-        let mut refused = Refusals::new();
-        refused.refuse("note", RefusalReason::Invalid, error.to_string());
-        AppError::from(refused)
-    })
-}
-
 /// Numbers from the operating system's source of randomness, for the draw of a form's
 /// assignment; it ends where the source fails, and the card is then drawn nothing.
 fn random_rolls() -> impl Iterator<Item = u64> + Send {
@@ -264,15 +237,11 @@ fn random_rolls() -> impl Iterator<Item = u64> + Send {
 }
 
 /// What the store's refusal of a submitted card is told as: a form that took no card
-/// under the token is not there, and a value the board's properties refuse now, which
-/// the form let through as they were a moment before, is a conflict to try again.
+/// under the token is not there, whatever was wrong.
 fn not_taken(error: StoreError) -> AppError {
-    match error {
-        error if error.is_not_found() => AppError::not_found(FORM),
-        StoreError::InvalidBlock {
-            source: BlockError::InvalidCardProperties(_),
-            ..
-        } => AppError::conflict("the form changed while the card was sent: send it again"),
-        error => error.into(),
+    if error.is_not_found() {
+        AppError::not_found(FORM)
+    } else {
+        error.into()
     }
 }

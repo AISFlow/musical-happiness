@@ -3,7 +3,8 @@
   properties set on it whatever the answers (`defaults`, which win over an
   answer under the same property), and an option of a select property drawn at
   random by the server for each card (`assignment`): any of the options chosen,
-  or one drawn the fewest times so far.
+  or one drawn the fewest times so far. A draw is of a select that has options,
+  and from one of them at least: the last one chosen stays chosen.
 -->
 <script lang="ts">
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
@@ -15,6 +16,8 @@
   import type { AssignmentStrategy, RandomAssignment } from '$lib/state/board-form-types.ts';
   import { Input } from '$lib/ui/input/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
+
+  import { localDay } from './form-settings.ts';
 
   interface Props {
     defaults: Record<string, unknown>;
@@ -41,7 +44,10 @@
   const selects = $derived(
     properties.filter(
       (property) =>
-        property.type === 'select' && !asked.has(property.id) && !(property.id in defaults),
+        property.type === 'select' &&
+        property.options.length > 0 &&
+        !asked.has(property.id) &&
+        !(property.id in defaults),
     ),
   );
   const drawnFrom = $derived(assignment ? byId.get(assignment.propertyId) : undefined);
@@ -56,7 +62,7 @@
       case 'checkbox':
         return 'true';
       case 'date':
-        return { from: new Date().toISOString().slice(0, 10) };
+        return { from: localDay() };
       default:
         return '';
     }
@@ -89,7 +95,7 @@
   }
 
   function toggleOption(optionId: string, on: boolean): void {
-    if (!assignment) return;
+    if (!assignment || (!on && assignment.optionIds.length <= 1)) return;
     const optionIds = on
       ? [...assignment.optionIds, optionId]
       : assignment.optionIds.filter((one) => one !== optionId);
@@ -241,11 +247,13 @@
           <legend class="text-sm">{m.boardform_assign_options()}</legend>
           <div class="flex flex-wrap gap-x-4">
             {#each drawnFrom.options as option (option.id)}
+              {@const chosen = assignment.optionIds.includes(option.id)}
               <label class="flex min-h-touch items-center gap-2 text-sm">
                 <input
                   type="checkbox"
                   class="size-4 accent-primary"
-                  checked={assignment.optionIds.includes(option.id)}
+                  checked={chosen}
+                  disabled={chosen && assignment.optionIds.length === 1}
                   onchange={(event) => {
                     toggleOption(option.id, event.currentTarget.checked);
                   }}

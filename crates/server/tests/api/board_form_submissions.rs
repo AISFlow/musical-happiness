@@ -194,3 +194,47 @@ async fn a_body_over_the_limit_of_no_session_is_refused() {
     assert_eq!(cards_of(&f).await, Vec::new());
     f.ts.teardown().await;
 }
+
+#[tokio::test]
+async fn a_list_of_an_empty_text_answers_nothing_and_an_escape_written_out_is_text() {
+    let f = fixture().await;
+    f.ts.client
+        .patch(
+            &format!("{TEST_WS}/containers/{}", f.board.id),
+            &json!({"updatedCardProperties": [
+                {"id": "phone", "name": "Phone", "type": "phone", "options": []},
+                {"id": "tags", "name": "Tags", "type": "multiSelect",
+                 "options": [{"id": "x", "label": "X"}, {"id": "y", "label": "Y"}]},
+            ]}),
+        )
+        .await
+        .check_ok();
+    let asks = json!({"title": "Each", "fields": [
+        {"propertyId": "steps", "required": true},
+        {"propertyId": "phone", "required": true},
+        {"propertyId": "tags", "required": true},
+    ]});
+    let made: Value = f.ts.client.post(&f.forms(), &asks).await.created_json();
+    let address = format!("/forms/{}/submit", made["token"].as_str().expect("a token"));
+    let anonymous = f.ts.anonymous();
+    let empty = json!({"title": "Empty", "values": {"steps": [""], "phone": [""], "tags": [""]}});
+    let refused = anonymous.post(&address, &empty).await;
+    refused.check_bad_request();
+    assert_eq!(
+        refused.refused_places(),
+        ["/values/steps", "/values/phone", "/values/tags"]
+    );
+    let some_empty =
+        json!({"title": "Some", "values": {"steps": "a", "phone": "1", "tags": ["x", ""]}});
+    let refused = anonymous.post(&address, &some_empty).await;
+    refused.check_bad_request();
+    assert_eq!(refused.refused_places(), ["/values/tags"]);
+    let written_out = json!({"title": "Escaped",
+        "values": {"steps": "\\u0000", "phone": "+1 555", "tags": ["x", "x", "y"]}});
+    anonymous.post(&address, &written_out).await.check_ok();
+    let cards = cards_of(&f).await;
+    assert_eq!(cards.len(), 1, "nothing was stored for the refused ones");
+    assert_eq!(cards[0].properties.get("steps"), Some(&json!("\\u0000")));
+    assert_eq!(cards[0].properties.get("tags"), Some(&json!(["x", "y"])));
+    f.ts.teardown().await;
+}

@@ -6,11 +6,11 @@
 use std::collections::BTreeMap;
 
 use fvoci_model::{
-    AssignmentStrategy, Block, BoardForm, BoardFormPatch, BoardFormSettings, Card,
-    CardPropertyDefinition, Container, ContainerVisibility, FormField, PropertyColor,
-    PropertyOption, PropertyType, RandomAssignment, new_id,
+    AssignmentStrategy, Block, BoardForm, BoardFormPatch, BoardFormSettings,
+    CardPropertyDefinition, Container, ContainerPatch, ContainerVisibility, FormField,
+    FormSubmission, PropertyColor, PropertyOption, PropertyType, RandomAssignment, new_id,
 };
-use fvoci_store::{FormCard, Store, StoreError};
+use fvoci_store::{FormCard, OpenForm, Store, StoreError};
 use serde_json::json;
 
 use crate::common::{self, TestStore};
@@ -77,18 +77,24 @@ fn token(seed: char) -> String {
     std::iter::repeat_n(seed, 43).collect()
 }
 
-fn card(board_id: &str) -> Block {
-    let mut properties = fvoci_model::JsonMap::new();
-    properties.insert("kind".to_owned(), json!("bug"));
-    Block::from(Card {
-        id: new_id(),
-        board_id: board_id.to_owned(),
+/// What is sent: a title and the kind `kind`, without consent.
+fn sent(kind: &str) -> FormSubmission {
+    FormSubmission {
         title: "It broke".to_owned(),
-        properties,
-        created_at: 1_700_000_000_000,
-        updated_at: 1_700_000_000_000,
-        ..Card::default()
-    })
+        values: json!({"kind": kind})
+            .as_object()
+            .cloned()
+            .unwrap_or_default(),
+        ..FormSubmission::default()
+    }
+}
+
+/// What is sent, consent given.
+fn consenting(kind: &str) -> FormSubmission {
+    FormSubmission {
+        consent_accepted: true,
+        ..sent(kind)
+    }
 }
 
 /// A form of the board, which asks nothing but the title of a card.
@@ -108,16 +114,45 @@ async fn submit(
     token: &str,
     roll: u64,
 ) -> Result<Block, StoreError> {
+    let opened = OpenForm {
+        org_id: String::new(),
+        form_id: form.id.clone(),
+        container_id: form.board_id.clone(),
+    };
+    send(store, &opened, token, &sent("bug"), roll).await
+}
+
+/// Sends `submission` to the form an address opened, under `token`.
+async fn send(
+    store: &Store,
+    opened: &OpenForm,
+    token: &str,
+    submission: &FormSubmission,
+    roll: u64,
+) -> Result<Block, StoreError> {
     store
         .submit_board_form(FormCard {
-            form_id: &form.id,
-            container_id: &form.board_id,
+            form_id: &opened.form_id,
+            container_id: &opened.container_id,
             token,
-            card: card(&form.board_id),
+            submission,
+            card_id: &new_id(),
+            at: 1_700_000_000_000,
             rolls: std::iter::repeat(roll),
         })
         .await
-        .map(|(card, _)| card)
+        .map(|taken| taken.card)
+}
+
+/// The members a refusal names.
+fn refused_at(error: &StoreError) -> Vec<String> {
+    match error {
+        StoreError::Refused(refused) => refused
+            .iter()
+            .map(|refusal| refusal.pointer.clone())
+            .collect(),
+        other => panic!("not refused: {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -262,6 +297,122 @@ async fn a_submission_is_stored_with_its_count_and_drawn_group_by_nobody() {
         .await
         .expect("read");
     assert_eq!(cards.len(), 4, "nothing stored for what was refused");
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_form_naming_what_its_board_no_longer_has_is_turned_off_and_changed() {
+    let test = common::setup().await;
+    let admin = common::user(&test, "admin").await;
+    let board_id = board(&test, &admin).await;
+    let made = test
+        .create_board_form(&form(&board_id, &admin, &token('i')))
+        .await
+        .expect("the form is made");
+    // The property the form asks for goes, and so does an option it draws.
+    let narrowed = ContainerPatch {
+        deleted_card_properties: vec!["kind".to_owned()],
+        updated_card_properties: vec![select("cohort", &["b"])],
+        ..ContainerPatch::default()
+    };
+    test.patch_container(&board_id, &narrowed, &admin)
+        .await
+        .expect("the board's properties change");
+    for enabled in [false, true] {
+        let turned = BoardFormPatch {
+            enabled: Some(enabled),
+            ..BoardFormPatch::default()
+        };
+        let turned = test
+            .update_board_form(&board_id, &made.id, turned)
+            .await
+            .expect("turning a form on or off is never refused");
+        assert_eq!(turned.settings.enabled, enabled);
+        assert_eq!(turned.settings.fields, made.settings.fields, "as it was");
+    }
+    let renamed = BoardFormPatch {
+        title: Some("Tell us again".to_owned()),
+        ..BoardFormPatch::default()
+    };
+    let renamed = test
+        .update_board_form(&board_id, &made.id, renamed)
+        .await
+        .expect("a change of what still fits is taken");
+    assert_eq!(renamed.settings.fields, Vec::new(), "what is gone goes");
+    assert_eq!(
+        renamed
+            .settings
+            .random_assignment
+            .map(|drawn| drawn.option_ids),
+        Some(vec!["b".to_owned()])
+    );
+    let stale = BoardFormPatch {
+        fields: Some(made.settings.fields.clone()),
+        ..BoardFormPatch::default()
+    };
+    let error = test
+        .update_board_form(&board_id, &made.id, stale)
+        .await
+        .expect_err("what it sends is checked");
+    assert_eq!(refused_at(&error), ["/fields/0/propertyId"]);
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_submission_is_checked_against_the_form_and_policy_as_they_are_when_it_is_stored() {
+    let test = common::setup().await;
+    let admin = common::user(&test, "admin").await;
+    let board_id = board(&test, &admin).await;
+    let made = test
+        .create_board_form(&form(&board_id, &admin, &token('j')))
+        .await
+        .expect("the form is made");
+    // The address is read first, as a request does before it sends anything.
+    let opened = test
+        .open_board_form(&token('j'))
+        .await
+        .expect("read")
+        .expect("the address opens the form");
+    let consent = BoardFormPatch {
+        consent_required: Some(true),
+        consent_text: Some("I agree".to_owned()),
+        ..BoardFormPatch::default()
+    };
+    test.update_board_form(&board_id, &made.id, consent)
+        .await
+        .expect("consent is asked for from now on");
+    let error = send(&test, &opened, &token('j'), &sent("bug"), 0)
+        .await
+        .expect_err("refused without consent");
+    assert_eq!(refused_at(&error), ["/consentAccepted"]);
+    send(&test, &opened, &token('j'), &consenting("bug"), 0)
+        .await
+        .expect("taken with consent");
+    let narrowed = ContainerPatch {
+        updated_card_properties: vec![select("kind", &["idea"])],
+        ..ContainerPatch::default()
+    };
+    test.patch_container(&board_id, &narrowed, &admin)
+        .await
+        .expect("an option goes");
+    let error = send(&test, &opened, &token('j'), &consenting("bug"), 0)
+        .await
+        .expect_err("an option the board no longer has");
+    assert_eq!(refused_at(&error), ["/values/kind"]);
+    let off = format!(
+        "UPDATE organizations SET public_links = false WHERE id = '{}'",
+        test.org_id
+    );
+    common::execute_raw(&test.database_connection(), &off).await;
+    let error = send(&test, &opened, &token('j'), &consenting("idea"), 0)
+        .await
+        .expect_err("public links are off");
+    assert!(error.is_not_found(), "{error:?}");
+    let cards = test
+        .get_blocks(&fvoci_store::BlockFilter::container(&board_id))
+        .await
+        .expect("read");
+    assert_eq!(cards.len(), 1, "nothing stored for what was refused");
     test.teardown().await;
 }
 

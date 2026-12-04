@@ -362,6 +362,43 @@ fn what_is_always_there_is_what_the_server_writes() {
     }
 }
 
+/// A schema that has another's members inline (`allOf`) is not closed to its own by a
+/// part that refuses what it does not know: some value fits it.
+#[test]
+fn no_part_of_a_schema_refuses_the_members_of_its_other_parts() {
+    let text = document().expect("the document");
+    let document: Value = serde_json::from_str(&text).expect("JSON");
+    let schemas = &document["components"]["schemas"];
+    let mut closed_parts = Vec::new();
+    for (name, schema) in schemas.as_object().expect("schemas") {
+        for part in schema["allOf"].as_array().into_iter().flatten() {
+            let part = match part["$ref"].as_str() {
+                Some(reference) => &schemas[reference.rsplit('/').next().expect("a name")],
+                None => part,
+            };
+            if part["additionalProperties"] == json!(false) {
+                closed_parts.push(name.clone());
+            }
+        }
+    }
+    assert_eq!(closed_parts, Vec::<String>::new());
+    let form = &schemas["BoardForm"]["allOf"];
+    assert_eq!(
+        form[0]["properties"], schemas["BoardFormSettings"]["properties"],
+        "the settings are a form's members"
+    );
+    assert_eq!(
+        schemas["BoardFormSettings"]["additionalProperties"],
+        json!(false),
+        "settings sent by themselves are still closed"
+    );
+    assert_eq!(
+        required_of(schemas, &schemas["RandomAssignment"]),
+        ["optionIds", "propertyId"],
+        "an assignment left without its strategy draws uniformly"
+    );
+}
+
 /// The words of a closed set are those the server writes, letter for letter.
 #[test]
 fn a_closed_set_of_words_lists_the_words_as_they_are_written() {
