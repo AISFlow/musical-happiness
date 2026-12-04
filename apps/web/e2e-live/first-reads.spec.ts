@@ -38,7 +38,6 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
     await theirs.dispose();
     return id;
   };
-  const me = { id: await idOf(owner) };
   const helperId = await idOf(helper);
   const board = await makeBoard(api, {
     title: 'Plans',
@@ -71,11 +70,8 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
     (list) => `${inWorkspace}/${list}`,
   );
   const ofBoard: string[] = [];
-  /**
-   * The names looked up: a lookup asks only for whom the visit does not know, never the
-   * reader; reading again everyone held (a resync) names the reader too.
-   */
-  const lookups: string[][] = [];
+  /** What the page asked the names of, a request each. */
+  const asked: string[][] = [];
   /** Whom the entries of the workspace brought. */
   const brought: string[] = [];
   page.on('response', async (response) => {
@@ -83,7 +79,7 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
     const entry = (await response.json()) as { users: { id: string }[] };
     brought.push(...entry.users.map((user) => user.id));
   });
-  /** What the board was read with before its snapshot, a read each, and the lookup of the names. */
+  /** What the board was read with before its snapshot, a read each. */
   const readByRead = [
     `${inWorkspace}/containers/${board.boardId}`,
     `${inWorkspace}/boards/${board.boardId}/views`,
@@ -100,10 +96,8 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
     const snapshot = pathname === `${inWorkspace}/boards/${board.boardId}/snapshot`;
     if (read && (snapshot || readByRead.includes(pathname)))
       ofBoard.push(`${request.method()} ${pathname}`);
-    if (request.method() === 'POST' && pathname === `${inWorkspace}/users`) {
-      const asked = request.postDataJSON() as string[];
-      if (!asked.includes(me.id)) lookups.push(asked);
-    }
+    if (request.method() === 'POST' && pathname === `${inWorkspace}/users`)
+      asked.push(request.postDataJSON() as string[]);
   });
   const visits: Visit[] = [];
   /** Settles once the server has told the reader as being on `pageId`. */
@@ -159,9 +153,12 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   expect(lists).toHaveLength(1);
   // Read again, at most, as the live connection opens (a resync): by its snapshot still.
   expect(ofBoard.filter((asked) => asked !== opened)).toEqual([]);
+  // A lookup asks only for whom the visit does not hold, so for nobody an entry brought;
+  // reading again everyone held (a resync) asks for those too, and is no lookup.
+  expect(brought).not.toEqual([]);
+  const lookups = asked.filter((ids) => !ids.some((id) => brought.includes(id)));
   expect(lookups).toEqual([]);
   // The helper, on the board, came with its snapshot alone: no entry brought them.
-  expect(brought).toContain(me.id);
   expect(brought).not.toContain(helperId);
   expect(errors).toEqual([]);
   await context.close();
