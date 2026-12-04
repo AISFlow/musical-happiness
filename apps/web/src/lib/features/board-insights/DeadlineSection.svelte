@@ -53,28 +53,30 @@
   }
 </script>
 
+{#snippet controls()}
+  {#if horizon}
+    <PropertySelect
+      label={m.insights_deadline_property()}
+      properties={insights.dates}
+      value={horizon.property.id}
+      testId="insights-date-property"
+      onchange={(id: string) => {
+        insights.dateId = id;
+        insights.selection = undefined;
+      }}
+    />
+  {/if}
+{/snippet}
+
 {#if horizon}
   <ChartSection
     {title}
     testId="insights-deadlines"
+    controls={insights.dates.length > 1 ? controls : undefined}
     onDownload={() => {
       if (svg) onDownload(svg, title);
     }}
   >
-    {#snippet controls()}
-      {#if insights.dates.length > 1}
-        <PropertySelect
-          label={m.insights_deadline_property()}
-          properties={insights.dates}
-          value={horizon.property.id}
-          testId="insights-date-property"
-          onchange={(id: string) => {
-            insights.dateId = id;
-            insights.selection = undefined;
-          }}
-        />
-      {/if}
-    {/snippet}
     <BarChart
       bind:svg
       rows={insights.horizonBars}

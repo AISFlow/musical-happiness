@@ -31,7 +31,8 @@
   import DeadlineSection from './DeadlineSection.svelte';
   import DistributionSection from './DistributionSection.svelte';
   import DrillDown from './DrillDown.svelte';
-  import { narrowedFilter, todayAndWeekEnd } from './insights-math.ts';
+  import { narrowedFilter } from './insights-filter.ts';
+  import { todayAndWeekEnd } from './insights-math.ts';
   import { markdownReport } from './insights-report.ts';
   import { InsightsState, type Scope, type SectionId } from './insights-state.svelte.ts';
   import { saveChartSvg } from './insights-svg.ts';
@@ -136,6 +137,13 @@
     open = false;
   }
 
+  /** The view's filter narrowed to the part listed, where a filter can say it and the server keeps it. */
+  const narrowed = $derived(
+    drill && drill.filters.length > 0
+      ? narrowedFilter(view.fields.filter, drill.filters)
+      : undefined,
+  );
+
   /**
    * Whether the view can be narrowed to the part listed: by an editor, to a part a filter
    * can say, of the view's own cards (or of the board's, where the view has no filter), so
@@ -143,25 +151,22 @@
    */
   const filterable = $derived(
     board.canEdit &&
-      drill !== undefined &&
-      drill.filters.length > 0 &&
+      narrowed !== undefined &&
       (insights.scope === 'view' || view.fields.filter.filters.length === 0),
   );
 
   function filterView(): void {
-    if (!drill || !filterable) return;
-    void board.setViewFields(
-      view.id,
-      { filter: narrowedFilter(view.fields.filter, drill.filters) },
-      'filter',
-    );
+    if (!narrowed || !filterable) return;
+    void board.setViewFields(view.id, { filter: narrowed }, 'filter');
     open = false;
   }
 
+  /** Saves a chart, and says the name of the file as it was saved. */
   function download(svg: SVGSVGElement, title: string): void {
-    const name = `${boardTitle} ${title}`;
-    if (content) saveChartSvg(svg, title, name, content);
-    said = m.insights_saved_svg({ name: `${name}.svg` });
+    if (!content) return;
+    said = m.insights_saved_svg({
+      name: saveChartSvg(svg, title, `${boardTitle} ${title}`, content),
+    });
   }
 </script>
 

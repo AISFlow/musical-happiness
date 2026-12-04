@@ -3489,6 +3489,7 @@
   "insights_chart_label": "{title} by {property}",
   "insights_readout_hint": "Point at or focus a bar to read it; press it to list its cards.",
   "insights_readout_hint_donut": "Point at or focus a part to read it; press it to list its cards.",
+  "insights_readout_hint_parts": "Point at or focus a bar to read it; press it to list its cards. Left and right arrows move among a bar's parts.",
   "insights_other": "Other",
   "insights_no_value": "No value",
   "insights_unassigned": "Unassigned",

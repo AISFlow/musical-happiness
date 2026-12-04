@@ -89,6 +89,24 @@ describe('the summary', () => {
     expect(compensatedSum([0.1, 0.2, 0.3])).toBe(0.6);
   });
 
+  it('sums and averages huge values of both signs without overflowing on the way', () => {
+    const MAX = Number.MAX_VALUE;
+    const summed = (values: number[]) => {
+      const stats = statsOf(values, values.length);
+      return [stats.sum, stats.mean];
+    };
+    expect(summed([-MAX, MAX])).toEqual([0, 0]);
+    expect(summed([MAX, -MAX])).toEqual([0, 0]);
+    expect(summed([-MAX, 0, MAX])).toEqual([0, 0]);
+    expect(summed([-MAX, -MAX, MAX, MAX])).toEqual([0, 0]);
+    expect(summed([MAX, MAX, -MAX])).toEqual([MAX, MAX / 3]);
+    // Where the whole is too large to be a number, the sum says so and the mean does not.
+    expect(summed([MAX, MAX])).toEqual([Number.POSITIVE_INFINITY, MAX]);
+    expect(summed([-MAX, -MAX])).toEqual([Number.NEGATIVE_INFINITY, -MAX]);
+    expect(summed([MAX, MAX, MAX, 1])).toEqual([Number.POSITIVE_INFINITY, (MAX / 4) * 3]);
+    expect(compensatedSum([-MAX, -MAX, MAX, MAX, 1e16, 1, 1, -1e16])).toBe(2);
+  });
+
   it('agrees with the summary row of a table on the sum and the median', () => {
     const cards = sixCards().filter((one) => numberOf(one, 'hours') !== undefined);
     const stats = cardStats(cards, 'hours');
@@ -102,6 +120,7 @@ describe('the summary', () => {
     expect(lines.map((line) => [line.label, line.stats.count, line.stats.sum])).toEqual([
       ['Planned', 1, 80],
       ['In progress', 1, 30],
+      ['In review', 0, 0],
       ['Blocked', 0, 0],
       ['Done', 1, 12],
       ['No value', 1, 4],

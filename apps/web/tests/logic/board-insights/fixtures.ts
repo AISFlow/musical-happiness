@@ -1,6 +1,7 @@
 /**
- * A board for the insights' tests: a status, tags, an owner and helpers, a
- * due date, hours and a flag, and the cards to count on it.
+ * A board for the insights' tests: a status (one of its options, "In review",
+ * held by no card), tags, an owner and helpers, a due date, hours and a flag,
+ * and the cards to count on it.
  */
 import type {
   InsightsBoard,
@@ -21,6 +22,7 @@ export const STATUS: PropertyTemplate = {
   options: [
     { id: 'planned', label: 'Planned', color: 'gray' },
     { id: 'doing', label: 'In progress', color: 'blue' },
+    { id: 'review', label: 'In review', color: 'purple' },
     { id: 'blocked', label: 'Blocked', color: 'red' },
     { id: 'done', label: 'Done', color: 'green' },
   ],

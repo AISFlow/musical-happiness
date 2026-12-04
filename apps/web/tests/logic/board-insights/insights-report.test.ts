@@ -14,6 +14,7 @@ import {
 } from '$lib/features/board-insights/insights-math.ts';
 import {
   cell,
+  heading,
   markdownReport,
   markdownTable,
 } from '$lib/features/board-insights/insights-report.ts';
@@ -124,6 +125,7 @@ describe('the Markdown report', () => {
         '| --- | ---: | ---: |',
         '| Planned | 2 | 33.3% |',
         '| In progress | 1 | 16.7% |',
+        '| In review | 0 | 0% |',
         '| Blocked | 1 | 16.7% |',
         '| Done | 1 | 16.7% |',
         '| No value | 1 | 16.7% |',
@@ -156,12 +158,42 @@ describe('the Markdown report', () => {
         '| All | 4 | 2 | 126 | 31.5 | 21 | 10–42.5 | 4 | 80 |',
         '| Planned | 1 | 1 | 80 | 80 | 80 | 80–80 | 80 | 80 |',
         '| In progress | 1 | 0 | 30 | 30 | 30 | 30–30 | 30 | 30 |',
+        '| In review | 0 | 0 | — | — | — | — | — | — |',
         '| Blocked | 0 | 1 | — | — | — | — | — | — |',
         '| Done | 1 | 0 | 12 | 12 | 12 | 12–12 | 12 | 12 |',
         '| No value | 1 | 0 | 4 | 4 | 4 | 4–4 | 4 | 4 |',
         '',
       ].join('\n'),
     );
+  });
+
+  it('keeps each heading on one line, and a "#" at its end its own', () => {
+    expect(heading('Release #')).toBe('Release \\#');
+    expect(heading('C#')).toBe('C\\#');
+    expect(heading('Two\nlines ## ')).toBe('Two lines \\#\\#');
+    expect(heading('A # in the middle')).toBe('A # in the middle');
+    const cards = sixCards();
+    const report = markdownReport(
+      {
+        board: 'Plan\nB',
+        scope: 'All board cards',
+        today: '2026-12-16',
+        kpis: { total: 6 },
+        distribution: distributionOf(cards, { ...STATUS, name: 'Stage\r\nof work' }, NAMES),
+        workload: workloadOf(cards, { ...OWNER, name: 'Lead #' }, { ...STATUS, name: 'C#' }, NAMES),
+        horizon: horizonFor(cards, { ...DUE, name: 'Release #' }, undefined, CLOCK),
+        numbers: { name: 'Hours\n#', overall: cardStats(cards, 'hours'), lines: [] },
+      },
+      EN,
+    );
+    expect(report.split('\n').filter((line) => line.startsWith('#'))).toEqual([
+      '# Plan B — insights',
+      '## Summary',
+      '## Distribution: Stage of work',
+      '## Workload: Lead # × C\\#',
+      '## Deadlines: Release \\#',
+      '## Numbers: Hours \\#',
+    ]);
   });
 
   it('reports the summary alone for a board with nothing else to count', () => {

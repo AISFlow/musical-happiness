@@ -11,17 +11,22 @@ import {
   completionOf,
   defaultGrouping,
   distributionOf,
+  doneByRuleOf,
   duePropertyOf,
   horizonFor,
   horizonOf,
   kpisOf,
-  narrowedFilter,
   todayAndWeekEnd,
   workloadOf,
+  workloadStatuses,
+  type Bucket,
   type InsightsClock,
 } from '$lib/features/board-insights/insights-math.ts';
-import { applyQuickFilters } from '$lib/logic/quick-filter.ts';
+import { MAX_FILTER_DEPTH, narrowedFilter } from '$lib/features/board-insights/insights-filter.ts';
 import type { CalendarDate } from '$lib/logic/dates.ts';
+import { isClauseMet } from '$lib/logic/filter.ts';
+import { applyQuickFilters } from '$lib/logic/quick-filter.ts';
+import type { Card, FilterGroup, PropertyTemplate } from '$lib/logic/wire.ts';
 
 import {
   BOARD,
@@ -46,6 +51,15 @@ const clock = (timeZone: string, nowMs = NOON_SEOUL): InsightsClock => ({
   weekStart: 1,
 });
 const ids = (cards: { cardIds: string[] }[]) => cards.map((part) => part.cardIds);
+
+/** The cards a part's filter lets through, where it has one: they must be the part's own. */
+const filtered = (cards: readonly Card[], bucket: Bucket, properties: PropertyTemplate[]) =>
+  bucket.filter &&
+  cards
+    .filter(
+      (one) => bucket.filter && isClauseMet(bucket.filter, properties, one, { timeZone: 'UTC' }),
+    )
+    .map((one) => one.id);
 const day = (text: string) => text as CalendarDate;
 
 describe('what a board says', () => {
@@ -103,6 +117,28 @@ describe('the headline counts', () => {
     expect(none.checklist).toBeUndefined();
   });
 
+  it('counts as overdue on a board without a rule what the quick filter does, ticked or not', () => {
+    // No rule of done, and a checkbox that is no status: the quick filter leaves none out.
+    const milestone: PropertyTemplate = { ...FLAG, name: 'Milestone' };
+    const board = { properties: [DUE, milestone], dueDatePropertyId: 'due' };
+    const late = [
+      card('x', { due: { from: '2026-12-01' }, flag: 'true' }),
+      card('y', { due: { from: '2026-12-02' } }),
+    ];
+    expect(doneByRuleOf(board)).toBeUndefined();
+    expect(completionOf(board)?.(late[0] as Card)).toBe(true);
+    for (const timeZone of ['UTC', 'Asia/Seoul', 'America/Los_Angeles']) {
+      const chips = applyQuickFilters(
+        late,
+        ['overdue'],
+        { cardProperties: board.properties, doneWhen: undefined, dueDatePropertyId: 'due' },
+        { timeZone, weekStart: 1, now: NOON_SEOUL },
+      );
+      expect(chips.map((one) => one.id)).toEqual(['x', 'y']);
+      expect(kpisOf(late, board, clock(timeZone), new Set()).overdue).toBe(2);
+    }
+  });
+
   it('counts as overdue the cards the quick filter "Overdue" lets through', () => {
     const cards = sixCards();
     for (const timeZone of ['UTC', 'Asia/Seoul', 'America/Los_Angeles']) {
@@ -128,17 +164,20 @@ describe('the parts of a property', () => {
     expect(parts.buckets.map((part) => [part.label, part.color])).toEqual([
       ['Planned', 'option-gray'],
       ['In progress', 'option-blue'],
+      ['In review', 'option-purple'],
       ['Blocked', 'option-red'],
       ['Done', 'option-green'],
       ['No value', 'input-border'],
     ]);
-    expect(ids(parts.buckets)).toEqual([['c', 'd'], ['b'], ['e'], ['a'], ['f']]);
+    // "In review" holds no card, and keeps its place.
+    expect(ids(parts.buckets)).toEqual([['c', 'd'], ['b'], [], ['e'], ['a'], ['f']]);
     expect(parts.buckets[0]?.filter).toEqual({
       propertyId: 'status',
       condition: 'includes',
       values: ['planned'],
     });
-    expect(parts.buckets[4]?.filter?.condition).toBe('isEmpty');
+    expect(parts.buckets[2]?.filter?.values).toEqual(['review']);
+    expect(parts.buckets[5]?.filter?.condition).toBe('isEmpty');
   });
 
   it('counts a card once in each value of a multi-select, which then make no whole', () => {
@@ -155,6 +194,39 @@ describe('the parts of a property', () => {
     const odd = [card('x', { status: 'gone' }), card('y', { tags: ['ui', 'ui'] })];
     expect(distributionOf(odd, STATUS, NAMES).buckets.at(-1)?.cardIds).toEqual(['x', 'y']);
     expect(distributionOf(odd, TAGS, NAMES).buckets[0]?.cardIds).toEqual(['y']);
+  });
+
+  it("offers a part a filter only where the filter shows that part's cards and no others", () => {
+    const odd = [
+      ...cards,
+      card('gone', { status: 'deleted-option', owner: [''], flag: 'yes' }),
+      card('blank', { status: '', owner: '', flag: '' }),
+    ];
+    const properties = [STATUS, TAGS, OWNER, HELPERS, FLAG];
+    for (const [set, property] of [
+      [cards, STATUS],
+      [cards, OWNER],
+      [cards, FLAG],
+      [cards, HELPERS],
+      [odd, STATUS],
+      [odd, OWNER],
+      [odd, FLAG],
+    ] as const) {
+      for (const bucket of distributionOf(set, property, NAMES).buckets) {
+        if (bucket.filter) expect(filtered(set, bucket, properties)).toEqual(bucket.cardIds);
+      }
+    }
+    // A card holding a deleted option is of "No value", which `isEmpty` would hide: no filter.
+    const status = distributionOf(odd, STATUS, NAMES).buckets.at(-1);
+    expect(status?.cardIds).toEqual(['f', 'gone', 'blank']);
+    expect(status?.filter).toBeUndefined();
+    expect(distributionOf(odd, OWNER, NAMES).buckets.at(-1)?.filter).toBeUndefined();
+    expect(distributionOf(odd, FLAG, NAMES).buckets.map((one) => one.filter)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    // Without such a card, "No value" keeps its filter.
+    expect(distributionOf(cards, STATUS, NAMES).buckets.at(-1)?.filter?.condition).toBe('isEmpty');
   });
 
   it('splits by people most cards first, then by name, the unassigned last', () => {
@@ -210,6 +282,23 @@ describe('the workload', () => {
       condition: 'includes',
       values: ['ada'],
     });
+  });
+
+  it('names the statuses held in the status order, "No value" last, each once', () => {
+    const load = workloadOf(sixCards(), OWNER, STATUS, NAMES);
+    expect(workloadStatuses(load).map((one) => one.key)).toEqual([
+      'planned',
+      'doing',
+      'blocked',
+      'done',
+      '',
+    ]);
+    expect(workloadStatuses(workloadOf(sixCards(), OWNER, undefined, NAMES))).toEqual([]);
+  });
+
+  it('gives a status part held by a deleted option no filter', () => {
+    const load = workloadOf([card('x', { owner: 'ada', status: 'gone' })], OWNER, STATUS, NAMES);
+    expect(load.rows[0]?.segments.map((one) => [one.key, one.filter])).toEqual([['', undefined]]);
   });
 
   it('draws one part per person without a status', () => {
@@ -314,5 +403,22 @@ describe('narrowing a view', () => {
       operation: 'and',
       filters: [clause],
     });
+  });
+
+  it('does not nest a filter of "any" deeper than the server keeps', () => {
+    /** A filter of "any" whose groups nest `depth` deep, the outermost at 0. */
+    const nested = (depth: number): FilterGroup =>
+      depth === 0
+        ? { operation: 'or', filters: [clause] }
+        : { operation: 'or', filters: [clause, nested(depth - 1)] };
+    const deepest = MAX_FILTER_DEPTH - 1;
+    expect(narrowedFilter(nested(deepest), [clause])).toEqual({
+      operation: 'and',
+      filters: [nested(deepest), clause],
+    });
+    expect(narrowedFilter(nested(MAX_FILTER_DEPTH), [clause])).toBeUndefined();
+    // Conditions that must all hold are added beside the others, no deeper.
+    const all: FilterGroup = { operation: 'and', filters: [nested(MAX_FILTER_DEPTH - 1)] };
+    expect(narrowedFilter(all, [clause])?.filters).toHaveLength(2);
   });
 });

@@ -3,7 +3,9 @@
  * table for each of the distribution, the workload, the deadlines and the
  * numbers the board has. What a reader typed (a card's title, an option's
  * label) goes into a cell with its pipes escaped and its lines joined, so
- * that no label breaks a table.
+ * that no label breaks a table; a heading's words (a board's title, a
+ * property's name) are joined on one line as well, and a `#` at their end is
+ * escaped, as Markdown would take it for the heading's closing mark.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 
@@ -45,6 +47,14 @@ export function cell(text: string): string {
     .trim();
 }
 
+/**
+ * `text` as the words of a heading: as in a cell, and a run of `#` at its end
+ * escaped, so that `Release #` or `C#` keeps its `#`.
+ */
+export function heading(text: string): string {
+  return cell(text).replace(/#+$/, (run) => run.replaceAll('#', '\\#'));
+}
+
 /** A Markdown table; the columns `numeric` names are aligned to the right. */
 export function markdownTable(
   headers: readonly string[],
@@ -63,7 +73,7 @@ function distributionSection(distribution: Distribution, format: Formats): strin
     format.percent(distribution.total === 0 ? 0 : bucket.cardIds.length / distribution.total),
   ]);
   return [
-    `## ${m.insights_distribution()}: ${distribution.property.name}`,
+    `## ${heading(`${m.insights_distribution()}: ${distribution.property.name}`)}`,
     markdownTable([m.insights_value(), m.insights_count(), m.insights_share()], rows, [1, 2]),
   ].join('\n\n');
 }
@@ -71,18 +81,19 @@ function distributionSection(distribution: Distribution, format: Formats): strin
 function workloadSection(workload: Workload, format: Formats): string {
   const statuses = workloadStatuses(workload);
   const headers = [workload.person.name, m.insights_count(), ...statuses.map((one) => one.label)];
-  const rows = workload.rows.map((row) => [
-    row.label,
-    format.count(row.cardIds.length),
-    ...statuses.map((one) =>
-      format.count(row.segments.find((segment) => segment.key === one.key)?.cardIds.length ?? 0),
-    ),
-  ]);
+  const rows = workload.rows.map((row) => {
+    const counts = new Map(row.segments.map((segment) => [segment.key, segment.cardIds.length]));
+    return [
+      row.label,
+      format.count(row.cardIds.length),
+      ...statuses.map((one) => format.count(counts.get(one.key) ?? 0)),
+    ];
+  });
   const title = workload.status
     ? `${workload.person.name} × ${workload.status.name}`
     : workload.person.name;
   return [
-    `## ${m.insights_workload()}: ${title}`,
+    `## ${heading(`${m.insights_workload()}: ${title}`)}`,
     markdownTable(
       headers,
       rows,
@@ -97,7 +108,7 @@ function horizonSection(horizon: Horizon, format: Formats): string {
     format.count(bucket.cardIds.length),
   ]);
   const parts = [
-    `## ${m.insights_deadlines()}: ${horizon.property.name}`,
+    `## ${heading(`${m.insights_deadlines()}: ${horizon.property.name}`)}`,
     markdownTable([m.insights_deadline_property(), m.insights_count()], rows, [1]),
   ];
   if (horizon.doneLeftOut > 0) {
@@ -142,7 +153,7 @@ function numbersSection(numbers: NumbersReport, format: Formats): string {
     ...numbers.lines.map((line) => [line.label, ...statCells(line.stats, format)]),
   ];
   return [
-    `## ${m.insights_numbers()}: ${numbers.name}`,
+    `## ${heading(`${m.insights_numbers()}: ${numbers.name}`)}`,
     markdownTable(statHeaders(), rows, [1, 2, 3, 4, 5, 6, 7, 8]),
   ].join('\n\n');
 }
@@ -153,7 +164,7 @@ export function markdownReport(input: ReportInput, format: Formats): string {
     (tile) => `- ${tile.label}: ${tile.value}${tile.detail ? ` (${tile.detail})` : ''}`,
   );
   const sections = [
-    `# ${cell(m.insights_report_title({ board: input.board }))}`,
+    `# ${heading(m.insights_report_title({ board: input.board }))}`,
     [
       m.insights_report_scope({ scope: input.scope }),
       m.insights_report_today({ date: input.today }),

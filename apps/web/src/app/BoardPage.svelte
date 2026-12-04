@@ -133,8 +133,12 @@
   let importOpen = $state(false);
   /** The journal R&R studio, from "…" of the view. */
   let rnrOpen = $state(false);
-  /** The board's insights, from the header of the view: for every reader, a public link's too. */
-  let insightsOpen = $state(false);
+  /**
+   * The board's insights, from the header of the view: for every reader, a public link's too.
+   * Going to another board closes them, and an opening still waiting for its chunk is let go:
+   * asked for on one board, they never open on the next.
+   */
+  let insightsOpen = $derived(routeBoardId ? false : false);
 
   /** Joins the open board shown, then puts the focus on the board, where the button was. */
   async function join(): Promise<void> {

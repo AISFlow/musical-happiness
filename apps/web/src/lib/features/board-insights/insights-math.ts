@@ -7,12 +7,14 @@
  * given by the caller.
  *
  * A card is done by the board's rule (`doneWhen`), as the quick filters and
- * the server read it; a board without one is read by its status property
- * (`statusPropertyOf`), as its sub-cards' progress is. A board with neither
- * has no "done", and nothing here pretends it has. A card is due on the last
- * day of its due date (the board's `dueDatePropertyId`, else its first date
- * property), and overdue when that day is before the reader's today and it
- * is not done: the quick filter "Overdue" counts the same cards.
+ * the server read it; for the share done and the sub-cards, a board without
+ * one is read by its status property (`statusPropertyOf`), as its sub-cards'
+ * progress is. A board with neither has no "done", and nothing here pretends
+ * it has. A card is due on the last day of its due date (the board's
+ * `dueDatePropertyId`, else its first date property), and overdue when that
+ * day is before the reader's today and it is not done by the board's rule:
+ * the quick filter "Overdue" counts the same cards, and on a board without a
+ * rule it leaves none out, whatever a status or a checkbox says.
  */
 import { weekOf } from '$lib/logic/calendar.ts';
 import { isCardCompleted, statusPropertyOf } from '$lib/logic/card-hierarchy.ts';
@@ -25,9 +27,10 @@ import {
   type Card,
   type DoneRule,
   type FilterClause,
-  type FilterGroup,
   type PropertyTemplate,
 } from '$lib/logic/wire.ts';
+
+import { clause, emptyToFilters } from './insights-filter.ts';
 
 /** What the insights read of a board. */
 export interface InsightsBoard {
@@ -93,6 +96,16 @@ export function completionOf(board: InsightsBoard): ((card: Card) => boolean) | 
   return (card) => isCardCompleted(card, board.properties, status);
 }
 
+/**
+ * Whether a card is done by the board's rule alone, as the quick filters read
+ * it (`Overdue`); undefined where the board has none. The deadlines and the
+ * count of the overdue read this, so that they count what that filter shows.
+ */
+export function doneByRuleOf(board: InsightsBoard): ((card: Card) => boolean) | undefined {
+  const rule = doneRuleOf(board.doneWhen, board.properties);
+  return rule && ((card) => isCardDone(rule, card));
+}
+
 /** The board's due date: the property it names, else its first date property. */
 export function duePropertyOf(board: InsightsBoard): PropertyTemplate | undefined {
   const dates = board.properties.filter((property) => property.type === 'date');
@@ -140,36 +153,59 @@ export interface Distribution {
   buckets: Bucket[];
 }
 
-const clause = (propertyId: string, condition: FilterClause['condition'], values: string[]) => ({
-  propertyId,
-  condition,
-  values,
-});
-
-/** The parts of a checkbox: ticked and not, both always shown. */
+/**
+ * The parts of a checkbox: ticked and not, both always shown. A box holds
+ * `true` or nothing; where a card holds something else (written by another
+ * client), a filter would not part the cards as these parts do, and they
+ * offer none.
+ */
 function checkboxBuckets(
   cards: readonly Card[],
   property: PropertyTemplate,
   names: InsightsNames,
 ): Bucket[] {
-  const ticked = cards.filter((card) => cardProperty(card, property.id) === 'true');
-  const tickedIds = new Set(ticked.map((card) => card.id));
+  const ticked: string[] = [];
+  const unticked: string[] = [];
+  let exact = true;
+  for (const card of cards) {
+    const isTicked = cardProperty(card, property.id) === 'true';
+    (isTicked ? ticked : unticked).push(card.id);
+    if (!isTicked && !emptyToFilters(card, property)) exact = false;
+  }
   return [
     {
       key: 'true',
       label: names.checked,
       color: 'option-green',
-      cardIds: [...tickedIds],
-      filter: clause(property.id, 'isSet', []),
+      cardIds: ticked,
+      filter: exact ? clause(property.id, 'isSet', []) : undefined,
     },
     {
       key: 'false',
       label: names.unchecked,
       color: 'option-gray',
-      cardIds: cards.filter((card) => !tickedIds.has(card.id)).map((card) => card.id),
-      filter: clause(property.id, 'isNotSet', []),
+      cardIds: unticked,
+      filter: exact ? clause(property.id, 'isNotSet', []) : undefined,
     },
   ];
+}
+
+/**
+ * The part of the cards with no value: its filter (`isEmpty`) only where it
+ * matches them all. A card that holds only an option deleted since (or
+ * anything else that names nothing) has no value here, but is no empty one
+ * to a filter, which would then hide it.
+ */
+function noValueBucket(property: PropertyTemplate, label: string, cards: readonly Card[]): Bucket {
+  return {
+    key: NO_VALUE,
+    label,
+    color: 'input-border',
+    cardIds: cards.map((card) => card.id),
+    filter: cards.every((card) => emptyToFilters(card, property))
+      ? clause(property.id, 'isEmpty', [])
+      : undefined,
+  };
 }
 
 /** The parts of a select: one per option in the board's order (empty ones too), then "No value". */
@@ -180,10 +216,10 @@ function optionBuckets(
 ): Bucket[] {
   const known = new Set(property.options.map((option) => option.id));
   const parts = new Map<string, string[]>(property.options.map((option) => [option.id, []]));
-  const none: string[] = [];
+  const none: Card[] = [];
   for (const card of cards) {
     const chosen = valuesOf(card, property).filter((id) => known.has(id));
-    if (chosen.length === 0) none.push(card.id);
+    if (chosen.length === 0) none.push(card);
     for (const id of new Set(chosen)) parts.get(id)?.push(card.id);
   }
   const buckets: Bucket[] = property.options.map((option) => ({
@@ -194,16 +230,7 @@ function optionBuckets(
     filter: clause(property.id, 'includes', [option.id]),
   }));
   if (none.length === 0) return buckets;
-  return [
-    ...buckets,
-    {
-      key: NO_VALUE,
-      label: names.noValue,
-      color: 'input-border',
-      cardIds: none,
-      filter: clause(property.id, 'isEmpty', []),
-    },
-  ];
+  return [...buckets, noValueBucket(property, names.noValue, none)];
 }
 
 /** The parts of a person property: the people named, most cards first, then "Unassigned". */
@@ -213,11 +240,15 @@ function peopleBuckets(
   names: InsightsNames,
 ): Bucket[] {
   const parts = new Map<string, string[]>();
-  const none: string[] = [];
+  const none: Card[] = [];
   for (const card of cards) {
     const people = new Set(valuesOf(card, property));
-    if (people.size === 0) none.push(card.id);
-    for (const id of people) parts.set(id, [...(parts.get(id) ?? []), card.id]);
+    if (people.size === 0) none.push(card);
+    for (const id of people) {
+      const own = parts.get(id);
+      if (own) own.push(card.id);
+      else parts.set(id, [card.id]);
+    }
   }
   const buckets = [...parts].map(([id, cardIds]) => ({
     key: id,
@@ -233,16 +264,7 @@ function peopleBuckets(
       (one.key < other.key ? -1 : 1),
   );
   if (none.length === 0) return buckets;
-  return [
-    ...buckets,
-    {
-      key: NO_VALUE,
-      label: names.unassigned,
-      color: 'input-border',
-      cardIds: none,
-      filter: clause(property.id, 'isEmpty', []),
-    },
-  ];
+  return [...buckets, noValueBucket(property, names.unassigned, none)];
 }
 
 /** How `cards` are spread over the values of `property`. */
@@ -303,15 +325,18 @@ export function workloadStatuses(
 ): { key: string; label: string; color: string }[] {
   const { status } = workload;
   if (!status) return [];
-  const segments = workload.rows.flatMap((row) => row.segments);
-  const order = (key: string): number => {
-    const at = status.options.findIndex((option) => option.id === key);
-    return at < 0 ? status.options.length : at;
-  };
-  return segments
-    .filter((segment, at) => segments.findIndex((one) => one.key === segment.key) === at)
-    .sort((one, two) => order(one.key) - order(two.key))
-    .map(({ key, label, color }) => ({ key, label, color }));
+  const first = new Map<string, Bucket>();
+  for (const row of workload.rows) {
+    for (const segment of row.segments) {
+      if (!first.has(segment.key)) first.set(segment.key, segment);
+    }
+  }
+  const options = new Set(status.options.map((option) => option.id));
+  const held = [
+    ...status.options.flatMap((option) => first.get(option.id) ?? []),
+    ...[...first.values()].filter((segment) => !options.has(segment.key)),
+  ];
+  return held.map(({ key, label, color }) => ({ key, label, color }));
 }
 
 // ------------------------------------------------------------------ deadlines
@@ -434,7 +459,9 @@ export function kpisOf(
   const person = board.properties.find(isPeople);
   const doneCount = done ? cards.filter(done).length : 0;
   const subs = cards.filter((card) => card.parentId !== card.id && parents.has(card.parentId));
-  const overdue = due ? horizonFor(cards, due, done, clock).buckets[0]?.cardIds.length : undefined;
+  const overdue = due
+    ? horizonFor(cards, due, doneByRuleOf(board), clock).buckets[0]?.cardIds.length
+    : undefined;
   return {
     total: cards.length,
     completed: done ? { count: doneCount, ratio: ratio(doneCount, cards.length) } : undefined,
@@ -448,14 +475,4 @@ export function kpisOf(
         : undefined,
     checklist: checklistOf(cards),
   };
-}
-
-/**
- * The filter of a view narrowed by `clauses` as well: added to its conditions
- * where they must all hold, else held beside the whole of it.
- */
-export function narrowedFilter(filter: FilterGroup, clauses: readonly FilterClause[]): FilterGroup {
-  if (filter.operation === 'and') return { ...filter, filters: [...filter.filters, ...clauses] };
-  if (filter.filters.length === 0) return { operation: 'and', filters: [...clauses] };
-  return { operation: 'and', filters: [filter, ...clauses] };
 }

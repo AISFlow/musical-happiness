@@ -233,18 +233,21 @@ export function parseModulePreloads(indexHtml: string): string[] {
 }
 
 /**
- * Features fetched only when a body's `/` opens them, kept out by folder: no
- * module of one is in the static closure of the boot or a pre-auth entry
- * (`PREAUTH_ENTRIES`) or of `WorkspaceShellHost`; the pages whose bodies open
- * one (`BoardPage`, `WikiPage`, `FileViewer`) hold only the modules that
- * open it (`opens`, a host and its opener), never the feature itself.
+ * Features fetched only when they are opened (a body's `/`, a board's
+ * insights), kept out by folder: no module of one is in the static closure
+ * of the boot or a pre-auth entry (`PREAUTH_ENTRIES`) or of
+ * `WorkspaceShellHost`; the pages that open one (`BoardPage`, `WikiPage`,
+ * `FileViewer`) hold only the modules that open it (`opens`, a host and its
+ * opener), never the feature itself. The board's insights have no opener of
+ * their own: `BoardPage` imports their dialog on demand.
  */
-export const LAZY_FEATURES = [
+export const LAZY_FEATURES: readonly { directory: string; opens: readonly string[] }[] = [
   {
     directory: 'src/lib/features/filing-compare/',
     opens: ['FilingCompareHost.svelte', 'opener.svelte.ts'],
   },
-] as const;
+  { directory: 'src/lib/features/board-insights/', opens: [] },
+];
 
 /** The chunk stems whose closures hold no module of a lazy feature. */
 const WITHOUT_LAZY_FEATURES = [...PREAUTH_ENTRIES, 'WorkspaceShellHost'] as const;
@@ -266,7 +269,7 @@ export function lazyFeatureLeaks(chunks: readonly ChunkGraphNode[]): string[] {
           const at = norm.indexOf(directory);
           if (at < 0) continue;
           const inside = norm.slice(at + directory.length);
-          if (opening && (opens as readonly string[]).includes(inside)) continue;
+          if (opening && opens.includes(inside)) continue;
           problems.push(
             `"${stem}" static closure leaks lazy feature module "${directory}${inside}" via "${reached.fileName}"`,
           );

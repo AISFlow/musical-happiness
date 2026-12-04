@@ -14,14 +14,20 @@
   let { numbers, format }: { numbers: NumbersReport; format: Formats } = $props();
 
   const headers = $derived(statHeaders());
+  /** The line of all the cards, then a line per part; keyed apart, whatever a part's key is. */
   const lines = $derived([
     {
-      key: '(all)',
+      key: 'summary',
       label: m.insights_all_cards(),
       color: '',
       cells: statCells(numbers.overall, format),
     },
-    ...numbers.lines.map((line) => ({ ...line, cells: statCells(line.stats, format) })),
+    ...numbers.lines.map((line) => ({
+      key: `part:${line.key}`,
+      label: line.label,
+      color: line.color,
+      cells: statCells(line.stats, format),
+    })),
   ]);
 </script>
 

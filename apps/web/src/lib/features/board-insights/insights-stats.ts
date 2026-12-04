@@ -10,9 +10,13 @@
  * Quartiles are interpolated between the closest ranks (Hyndman and Fan's
  * method 7, Excel's `PERCENTILE.INC`, NumPy's default), so the median is
  * the mean of the middle two of an even count, as the summary row has it.
- * The mean is kept as a running mean, which stays finite where a sum of
- * huge values does not; the sum is compensated (Neumaier), so adding many
- * small values to a large one loses none of them.
+ * The sum is compensated (Neumaier), so adding many small values to a large
+ * one loses none of them. Where a partial sum of huge values passes the
+ * largest number although the whole does not (−MAX, −MAX, MAX, MAX), the
+ * values are summed again scaled down by a power of two, which no partial sum
+ * can then pass; the sum is infinite only where the whole is that large. The
+ * mean is that sum over the count, taken from the scaled sum where the whole
+ * is too large, so it is finite wherever the values are.
  */
 import { cardProperty, plainPropertyValue, type Card } from '$lib/logic/wire.ts';
 
@@ -63,11 +67,12 @@ export function quantile(sorted: readonly number[], p: number): number {
   return Number.isFinite(step) ? low + fraction * step : low * (1 - fraction) + high * fraction;
 }
 
-/** The sum of `values`, with the low digits a plain sum drops kept (Neumaier's summation). */
-export function compensatedSum(values: readonly number[]): number {
+/** The sum of `values` times `scale`, with the low digits a plain sum drops kept (Neumaier's). */
+function neumaier(values: readonly number[], scale: number): number {
   let sum = 0;
   let lost = 0;
-  for (const value of values) {
+  for (const raw of values) {
+    const value = raw * scale;
     const next = sum + value;
     lost += Math.abs(sum) >= Math.abs(value) ? sum - next + value : value - next + sum;
     sum = next;
@@ -75,18 +80,37 @@ export function compensatedSum(values: readonly number[]): number {
   return Number.isFinite(sum) ? sum + lost : sum;
 }
 
+/**
+ * The sum of finite `values` and their mean (NaN where there are none), with
+ * no partial sum overflowing where the whole does not.
+ */
+function sumAndMean(values: readonly number[]): { sum: number; mean: number } {
+  const count = values.length;
+  if (count === 0) return { sum: 0, mean: Number.NaN };
+  const plain = neumaier(values, 1);
+  if (Number.isFinite(plain) || !values.every(Number.isFinite)) {
+    return { sum: plain, mean: plain / count };
+  }
+  // A power of two at most 1 / count: no partial sum of the scaled values passes MAX.
+  const scale = 2 ** -Math.ceil(Math.log2(count));
+  const scaled = neumaier(values, scale);
+  return { sum: scaled / scale, mean: scaled / count / scale };
+}
+
+/** The sum of `values`, compensated, and infinite only where the whole is too large to be a number. */
+export function compensatedSum(values: readonly number[]): number {
+  return sumAndMean(values).sum;
+}
+
 /** The summary of `values`, of `cards` cards in all (those without a value are the missing). */
 export function statsOf(values: readonly number[], cards: number): NumberStats {
   const sorted = [...values].sort((one, other) => one - other);
-  let mean = 0;
-  sorted.forEach((value, at) => {
-    mean += (value - mean) / (at + 1);
-  });
+  const { sum, mean } = sumAndMean(sorted);
   return {
     count: sorted.length,
     missing: Math.max(0, cards - sorted.length),
-    sum: compensatedSum(sorted),
-    mean: sorted.length === 0 ? Number.NaN : mean,
+    sum,
+    mean,
     median: quantile(sorted, 0.5),
     p25: quantile(sorted, 0.25),
     p75: quantile(sorted, 0.75),

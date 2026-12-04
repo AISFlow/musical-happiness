@@ -64,41 +64,43 @@
   }
 </script>
 
+{#snippet controls()}
+  {#if workload && insights.people.length > 1}
+    <PropertySelect
+      label={m.insights_workload_person()}
+      properties={insights.people}
+      value={workload.person.id}
+      testId="insights-person"
+      onchange={(id: string) => {
+        insights.personId = id;
+        insights.selection = undefined;
+      }}
+    />
+  {/if}
+  {#if workload && insights.statuses.length > 0}
+    <PropertySelect
+      label={m.insights_workload_status()}
+      properties={insights.statuses}
+      value={workload.status?.id ?? ''}
+      none={m.insights_workload_none()}
+      testId="insights-status-property"
+      onchange={(id: string) => {
+        insights.statusId = id;
+        insights.selection = undefined;
+      }}
+    />
+  {/if}
+{/snippet}
+
 {#if workload}
   <ChartSection
     {title}
     testId="insights-workload"
+    controls={insights.people.length > 1 || insights.statuses.length > 0 ? controls : undefined}
     onDownload={() => {
       if (svg) onDownload(svg, title);
     }}
   >
-    {#snippet controls()}
-      {#if insights.people.length > 1}
-        <PropertySelect
-          label={m.insights_workload_person()}
-          properties={insights.people}
-          value={workload.person.id}
-          testId="insights-person"
-          onchange={(id: string) => {
-            insights.personId = id;
-            insights.selection = undefined;
-          }}
-        />
-      {/if}
-      {#if insights.statuses.length > 0}
-        <PropertySelect
-          label={m.insights_workload_status()}
-          properties={insights.statuses}
-          value={workload.status?.id ?? ''}
-          none={m.insights_workload_none()}
-          testId="insights-status-property"
-          onchange={(id: string) => {
-            insights.statusId = id;
-            insights.selection = undefined;
-          }}
-        />
-      {/if}
-    {/snippet}
     <BarChart
       bind:svg
       rows={insights.workloadBars}
@@ -107,7 +109,7 @@
       {describe}
       count={format.count}
       {selected}
-      hint={m.insights_readout_hint()}
+      hint={workload.status ? m.insights_readout_hint_parts() : m.insights_readout_hint()}
       testId="insights-workload-bars"
       onSelect={(key: string, part?: string) => {
         insights.choose('workload', key, part);

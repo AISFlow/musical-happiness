@@ -6,6 +6,8 @@
  * a canvas of one pixel); a background of the surface it was on; a `<title>`. What only
  * the page needs goes: classes, inline styles, focus, roles, `data-`
  * attributes, and the shapes marked `data-export="skip"` (a focus ring).
+ * The control characters XML 1.0 has no place for (a label may hold one) are
+ * left out of its words, so that the file always parses.
  *
  * `standaloneSvg` takes what reads the styles (`Resolve`), so that it can be
  * tried without a browser; `computedResolve` is the browser's.
@@ -33,6 +35,13 @@ export type Painted = (typeof PAINTED)[number];
 
 /** What an element of the chart is painted with, by attribute. */
 export type Resolve = (element: Element) => Partial<Record<Painted, string>>;
+
+/** The characters XML 1.0 allows nowhere: the C0 controls but tab, line feed and return. */
+// eslint-disable-next-line no-control-regex -- control characters are what is dropped
+const NOT_IN_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g;
+
+/** `text` without the characters XML 1.0 allows nowhere. */
+export const xmlSafe = (text: string): string => text.replace(NOT_IN_XML, '');
 
 /** Whether an attribute is one the page alone needs. */
 function pageOnly(name: string): boolean {
@@ -82,6 +91,16 @@ export function standaloneSvg(
     }
   });
   for (const element of skipped) element.remove();
+  for (const element of [copy, ...copy.querySelectorAll('*')]) {
+    for (const attribute of element.attributes) {
+      const safe = xmlSafe(attribute.value);
+      if (safe !== attribute.value) attribute.value = safe;
+    }
+    for (const node of element.childNodes) {
+      const words = node.nodeType === node.TEXT_NODE ? (node.nodeValue ?? '') : '';
+      if (xmlSafe(words) !== words) node.nodeValue = xmlSafe(words);
+    }
+  }
   const { width, height } = sizeOf(svg);
   // Declared in its own namespace, the serializer writes it once and adds none of its own.
   copy.setAttributeNS(XMLNS_NS, 'xmlns', SVG_NS);
@@ -94,7 +113,7 @@ export function standaloneSvg(
   background.setAttribute('height', '100%');
   background.setAttribute('fill', options.background);
   const title = doc.createElementNS(SVG_NS, 'title');
-  title.textContent = options.title;
+  title.textContent = xmlSafe(options.title);
   for (const old of copy.querySelectorAll(':scope > title')) old.remove();
   copy.prepend(title, background);
   const text = new XMLSerializer().serializeToString(copy);
@@ -106,7 +125,10 @@ const hex = (byte: number): string => byte.toString(16).padStart(2, '0');
 
 /**
  * Reads any CSS colour as sRGB through a canvas of one pixel: `none` for a
- * transparent one, else `#rrggbb` and its alpha.
+ * transparent one, else `#rrggbb` and its alpha. A colour the canvas cannot
+ * read (an empty one, a word it does not know) is `none`: the fill is made
+ * transparent before each, as a canvas keeps its last fill where it is given
+ * one it cannot read. Without a canvas (a browser that gives none), all are.
  */
 export function colorReader(): (color: string) => { color: string; alpha: number } {
   const canvas = document.createElement('canvas');
@@ -118,8 +140,9 @@ export function colorReader(): (color: string) => { color: string; alpha: number
     const known = read.get(color);
     if (known) return known;
     let found = { color: 'none', alpha: 0 };
-    if (context && color !== 'none' && color !== 'transparent') {
+    if (context && color.trim() !== '' && color !== 'none' && color !== 'transparent') {
       context.clearRect(0, 0, 1, 1);
+      context.fillStyle = 'transparent';
       context.fillStyle = color;
       context.fillRect(0, 0, 1, 1);
       const [red = 0, green = 0, blue = 0, alpha = 0] = context.getImageData(0, 0, 1, 1).data;
@@ -168,21 +191,23 @@ export function computedResolve(): Resolve {
   };
 }
 
-/** Saves the chart `svg` as `<name>.svg`, painted as it is shown on `surface`. */
+/**
+ * Saves the chart `svg` as `<name>.svg`, painted as it is shown on `surface`;
+ * gives the name of the file as it is saved (what no file name may hold left out).
+ */
 export function saveChartSvg(
   svg: SVGSVGElement,
   title: string,
   name: string,
   surface: Element,
-): void {
+): string {
   const { color } = colorReader()(getComputedStyle(surface).backgroundColor);
   const text = standaloneSvg(svg, {
     title,
     background: color === 'none' ? 'white' : color,
     resolve: computedResolve(),
   });
-  saveBlob(
-    new Blob([text], { type: 'image/svg+xml;charset=utf-8' }),
-    fileName(name, '.svg', 'chart'),
-  );
+  const saved = fileName(name, '.svg', 'chart');
+  saveBlob(new Blob([text], { type: 'image/svg+xml;charset=utf-8' }), saved);
+  return saved;
 }

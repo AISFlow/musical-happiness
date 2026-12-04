@@ -7,7 +7,9 @@
  * Marks follow one spec: a bar at most 20 px thick in a row of 44 (a finger's
  * height, and the row is what is pressed), square at the baseline and
  * rounded 4 px at its end; touching parts parted by a 2 px gap of the
- * surface. A label too long for its column is cut with "…" and given whole
+ * surface, and none narrower than 2 px. A bar, its gaps and the least widths
+ * of its parts all stay inside the plot, and its total after it inside the
+ * chart, however many parts it has. A label too long for its column is cut with "…" and given whole
  * to a screen reader and the tooltip; widths are estimated (a wide character,
  * Hangul or Han, as 1 em; any other as 0.6 em), as the chart has to be laid
  * out before it is drawn.
@@ -60,8 +62,12 @@ export const BAR_HEIGHT = 20;
 export const FONT_SIZE = 13;
 /** The surface gap between touching parts. */
 const GAP = 2;
-/** Room for the total after the longest bar. */
+/** The least width of a part, so that every part shows. */
+const LEAST = 2;
+/** Room for the total after the longest bar, at the least. */
 const VALUE_ROOM = 48;
+/** Between a bar's end and its total. */
+const VALUE_GAP = 6;
 const PADDING = 8;
 
 /** Whether a character is drawn about as wide as it is tall (Hangul, Han, kana, full width). */
@@ -91,36 +97,84 @@ export function fitLabel(text: string, room: number, fontSize = FONT_SIZE): stri
   return `${kept.trimEnd()}…`;
 }
 
-/** The parts of a row laid along `plotWidth` for a scale whose end is `most`. */
-function placeParts(input: BarInput, plotX: number, plotWidth: number, most: number): BarPart[] {
-  const parts: BarPart[] = [];
-  let x = plotX;
-  for (const part of input.parts) {
-    if (part.count <= 0) continue;
-    const full = most === 0 ? 0 : (part.count / most) * plotWidth;
-    // Every part shows, however small; the gap is taken out of the part after which it falls.
-    const width = Math.max(2, full - (parts.length > 0 ? GAP : 0));
-    const start = parts.length > 0 ? x + GAP : x;
-    parts.push({ ...part, x: start, width });
-    x = start + width;
+/**
+ * The widths of parts that fill `room` in proportion to their `counts`,
+ * none narrower than `least`: a part that would be is given `least`, and the
+ * others share what is left, until none is (`room` holds `least` for each).
+ */
+function shareOut(counts: readonly number[], room: number, least: number): number[] {
+  const pinned = new Set<number>();
+  for (;;) {
+    let free = room - pinned.size * least;
+    let weight = 0;
+    counts.forEach((count, at) => {
+      if (!pinned.has(at)) weight += count;
+    });
+    const before = pinned.size;
+    counts.forEach((count, at) => {
+      if (!pinned.has(at) && (free * count) / weight < least) pinned.add(at);
+    });
+    if (pinned.size === before || pinned.size === counts.length) {
+      free = room - pinned.size * least;
+      return counts.map((count, at) =>
+        pinned.has(at) || weight === 0 ? least : (free * count) / weight,
+      );
+    }
   }
-  return parts;
+}
+
+/**
+ * The parts of a row laid along `plotWidth` for a scale whose end is `most`.
+ * The bar is as long as its total says, or as long as its parts' least
+ * widths and gaps need, never past the plot: where even those do not fit,
+ * the widths and gaps are narrowed alike until they do.
+ */
+function placeParts(input: BarInput, plotX: number, plotWidth: number, most: number): BarPart[] {
+  const shown = input.parts.filter((part) => part.count > 0);
+  if (shown.length === 0 || most <= 0) return [];
+  const total = shown.reduce((sum, part) => sum + part.count, 0);
+  const need = shown.length * LEAST + (shown.length - 1) * GAP;
+  const narrow = need > plotWidth ? plotWidth / need : 1;
+  const least = LEAST * narrow;
+  const gap = GAP * narrow;
+  const length = Math.min(plotWidth, Math.max((total / most) * plotWidth, need * narrow));
+  const widths = shareOut(
+    shown.map((part) => part.count),
+    length - (shown.length - 1) * gap,
+    least,
+  );
+  const end = plotX + length;
+  let x = plotX;
+  return shown.map((part, at) => {
+    // The last part ends where the bar does, whatever the sums rounded on the way.
+    const width = at === shown.length - 1 ? end - x : (widths[at] ?? least);
+    const placed = { ...part, x, width };
+    x += width + gap;
+    return placed;
+  });
 }
 
 /**
  * The layout of a bar chart `width` pixels wide: the labels in a column of
  * at most 40 % of it (and 168 px), the bars after it, each row's total after
- * its bar.
+ * its bar, written as `valueText` writes it (the room after the plot is that
+ * of the widest).
  */
-export function barLayout(inputs: readonly BarInput[], width: number): BarLayout {
+export function barLayout(
+  inputs: readonly BarInput[],
+  width: number,
+  valueText: (value: number) => string = String,
+): BarLayout {
   const usable = Math.max(160, Math.floor(width));
   const longest = Math.max(0, ...inputs.map((input) => textWidth(input.label)));
   const labelWidth = Math.min(Math.ceil(longest) + PADDING, Math.floor(usable * 0.4), 168);
   const plotX = labelWidth + PADDING;
-  const plotWidth = Math.max(24, usable - plotX - VALUE_ROOM);
   const totals = inputs.map((input) =>
     input.parts.reduce((sum, part) => sum + Math.max(0, part.count), 0),
   );
+  const widest = Math.max(0, ...totals.map((total) => textWidth(valueText(total))));
+  const valueRoom = Math.max(VALUE_ROOM, Math.ceil(widest) + VALUE_GAP + 2);
+  const plotWidth = Math.max(24, usable - plotX - valueRoom);
   const most = Math.max(0, ...totals);
   const rows = inputs.map((input, at): BarRowLayout => {
     const parts = placeParts(input, plotX, plotWidth, most);
@@ -132,7 +186,7 @@ export function barLayout(inputs: readonly BarInput[], width: number): BarLayout
       total: totals[at] ?? 0,
       y: at * ROW_HEIGHT,
       parts,
-      valueX: (end ? end.x + end.width : plotX) + 6,
+      valueX: (end ? end.x + end.width : plotX) + VALUE_GAP,
     };
   });
   return {
@@ -244,6 +298,27 @@ export function donutSlices(
 }
 
 /**
+ * The key of the part a donut folds the smallest into. A part kept whole is
+ * keyed by its own key behind `part:` (`donutKey`), so that no part's key,
+ * whatever it is, is ever taken for this one, nor this one for a part's.
+ */
+export const FOLDED_KEY = 'folded';
+
+/** The key of a part kept whole on a donut. */
+export const donutKey = (key: string): string => `part:${key}`;
+
+/** A part of a donut: one part of the cards kept whole, or the smallest folded into one. */
+export interface DonutPart {
+  /** `donutKey` of the part kept, or `FOLDED_KEY`. */
+  key: string;
+  label: string;
+  count: number;
+  color: string;
+  /** The keys of the parts it holds: the one kept, or those folded. */
+  folded: string[];
+}
+
+/**
  * At most `most` parts for a donut: the largest, in their order, and the
  * rest folded into one named `other`, so that no colour has to repeat.
  */
@@ -251,9 +326,14 @@ export function foldParts(
   parts: readonly { key: string; label: string; count: number; color: string }[],
   most: number,
   other: string,
-): { key: string; label: string; count: number; color: string; folded: string[] }[] {
+): DonutPart[] {
   const shown = parts.filter((part) => part.count > 0);
-  if (shown.length <= most) return shown.map((part) => ({ ...part, folded: [part.key] }));
+  const whole = (part: (typeof shown)[number]): DonutPart => ({
+    ...part,
+    key: donutKey(part.key),
+    folded: [part.key],
+  });
+  if (shown.length <= most) return shown.map(whole);
   const kept = new Set(
     [...shown]
       .sort((one, two) => two.count - one.count)
@@ -262,15 +342,21 @@ export function foldParts(
   );
   const rest = shown.filter((part) => !kept.has(part.key));
   return [
-    ...shown.filter((part) => kept.has(part.key)).map((part) => ({ ...part, folded: [part.key] })),
+    ...shown.filter((part) => kept.has(part.key)).map(whole),
     {
-      key: 'other',
+      key: FOLDED_KEY,
       label: other,
       count: rest.reduce((sum, part) => sum + part.count, 0),
       color: 'input-border',
       folded: rest.map((part) => part.key),
     },
   ];
+}
+
+/** The parts of `parts` a donut's part holds: the one it keeps whole, or those it folds. */
+export function heldBy<T extends { key: string }>(part: DonutPart, parts: readonly T[]): T[] {
+  const held = new Set(part.folded);
+  return parts.filter((one) => held.has(one.key));
 }
 
 /** Distinct tokens, in a fixed order, for parts with no colour of their own (people). */

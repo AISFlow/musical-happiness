@@ -6,7 +6,8 @@
   The legend's rows, a finger's height each, are the chart's stop of the Tab
   key and what is pressed (a slice can be pressed too): the arrow keys, Home
   and End move among them, Enter or Space lists a part's cards. What the
-  part pointed at or focused counts is said in the line under the chart.
+  part pointed at or focused counts is said in the line under the chart, as
+  it is counted now.
 -->
 <script lang="ts">
   import { donutLayout, donutSlices, SWATCH } from './insights-chart.ts';
@@ -48,11 +49,16 @@
 
   let width = $state(0);
   let focusAt = $state(0);
-  let said = $state('');
+  /** The part last pointed at or focused, by key. */
+  let pointed = $state<string | undefined>(undefined);
 
   const layout = $derived(donutLayout(parts, width));
   const slices = $derived(donutSlices(parts, layout.cx, layout.cy, layout.outer, layout.inner));
   const at = $derived(Math.min(focusAt, Math.max(0, parts.length - 1)));
+  /** What the part pointed at counts now; the hint where it is no longer drawn. */
+  const said = $derived(
+    pointed !== undefined && parts.some((part) => part.key === pointed) ? describe(pointed) : hint,
+  );
 
   function focusRow(index: number): void {
     const many = layout.rows.length;
@@ -103,7 +109,7 @@
           onclick={() => {
             onSelect(slice.key);
           }}
-          onpointerenter={() => (said = describe(slice.key))}
+          onpointerenter={() => (pointed = slice.key)}
         >
           <title>{describe(slice.key)}</title>
         </path>
@@ -126,9 +132,9 @@
           }}
           onfocus={() => {
             focusAt = index;
-            said = describe(row.key);
+            pointed = row.key;
           }}
-          onpointerenter={() => (said = describe(row.key))}
+          onpointerenter={() => (pointed = row.key)}
         >
           <rect
             class="hit"
@@ -157,7 +163,7 @@
       {/each}
     </svg>
   {/if}
-  <p class="readout" aria-live="polite" data-testid="{testId}-readout">{said || hint}</p>
+  <p class="readout" aria-live="polite" data-testid="{testId}-readout">{said}</p>
 </div>
 
 <style>

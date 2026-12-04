@@ -5,10 +5,12 @@
   named by the legend at the top.
 
   The rows are one stop of the Tab key: the arrow keys, Home and End move
-  among them, and Enter or Space (or a press) lists a row's cards. A press
-  on one part of a stacked bar lists that part's alone. What the row or part
-  under the pointer or the focus counts is said in a line under the chart,
-  which a screen reader hears; every row's name and count are also its own.
+  among them, and Enter or Space (or a press) lists a row's cards. On a
+  stacked bar, left and right move among its parts instead (left of the
+  first is the whole bar again), and Enter or Space lists the part's cards
+  alone, as a press on it does. What the row or part under the pointer or
+  the focus counts is said in a line under the chart, which a screen reader
+  hears, as it is counted now; every row's name and count are also its own.
 -->
 <script lang="ts">
   import {
@@ -17,6 +19,7 @@
     legendLayout,
     SWATCH,
     type BarInput,
+    type BarRowLayout,
     type LegendItem,
   } from './insights-chart.ts';
 
@@ -53,11 +56,21 @@
 
   let width = $state(0);
   let focusAt = $state(0);
-  let said = $state('');
+  /** The part of the focused row the arrow keys are on; none for the whole row. */
+  let partAt = $state<number | undefined>(undefined);
+  /** The row (and part of it) last pointed at or focused, by key. */
+  let pointed = $state<{ row: string; part?: string | undefined } | undefined>(undefined);
 
   const legendBox = $derived(legendLayout(legend, Math.max(160, width)));
   const top = $derived(legendBox.height > 0 ? legendBox.height + 8 : 0);
-  const layout = $derived(barLayout(rows, width));
+  const layout = $derived(barLayout(rows, width, count));
+  /** What the row or part pointed at counts now; the hint where it is no longer drawn. */
+  const said = $derived.by(() => {
+    const row = pointed && layout.rows.find((one) => one.key === pointed?.row);
+    if (!row) return hint;
+    const part = row.parts.find((one) => one.key === pointed?.part);
+    return describe(row.key, part?.key);
+  });
   const height = $derived(top + layout.height);
   const at = $derived(Math.min(focusAt, Math.max(0, layout.rows.length - 1)));
   const barTop = $derived((layout.rowHeight - layout.barHeight) / 2);
@@ -67,7 +80,15 @@
     const count = layout.rows.length;
     if (count === 0) return;
     focusAt = (index + count) % count;
+    partAt = undefined;
     svg?.querySelector<SVGGElement>(`[data-row="${focusAt}"]`)?.focus();
+  }
+
+  /** Moves among the parts of a stacked bar, `step` at a time; before the first is the whole bar. */
+  function movePart(row: BarRowLayout, step: number): void {
+    const next = (partAt ?? -1) + step;
+    partAt = next < 0 ? undefined : Math.min(next, row.parts.length - 1);
+    pointed = { row: row.key, part: partAt === undefined ? undefined : row.parts[partAt]?.key };
   }
 
   /** The part of a stacked bar an event happened on; none on a bar of one part. */
@@ -76,7 +97,12 @@
     return event.target.closest('[data-part]')?.getAttribute('data-part') ?? undefined;
   }
 
-  function onkeydown(event: KeyboardEvent, index: number, key: string): void {
+  function onkeydown(event: KeyboardEvent, index: number, row: BarRowLayout): void {
+    if (row.parts.length > 1 && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
+      event.preventDefault();
+      movePart(row, event.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
     const moves: Record<string, number> = {
       ArrowDown: index + 1,
       ArrowRight: index + 1,
@@ -91,7 +117,7 @@
       focusRow(next);
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      onSelect(key);
+      onSelect(row.key, partAt === undefined ? undefined : row.parts[partAt]?.key);
     }
   }
 </script>
@@ -137,14 +163,18 @@
             onSelect(row.key, partOf(event, row.parts.length));
           }}
           onkeydown={(event) => {
-            onkeydown(event, index, row.key);
+            onkeydown(event, index, row);
           }}
           onfocus={() => {
+            if (focusAt !== index) partAt = undefined;
             focusAt = index;
-            said = describe(row.key);
+            pointed = {
+              row: row.key,
+              part: partAt === undefined ? undefined : row.parts[partAt]?.key,
+            };
           }}
           onpointermove={(event) => {
-            said = describe(row.key, partOf(event, row.parts.length));
+            pointed = { row: row.key, part: partOf(event, row.parts.length) };
           }}
         >
           <rect
@@ -167,15 +197,19 @@
           <text class="label" x={layout.labelWidth} y={y + layout.rowHeight / 2} dy="0.35em">
             {row.shown}
           </text>
-          {#each row.parts as part, partAt (part.key)}
+          {#each row.parts as part, partIndex (part.key)}
             <path
-              class={['mark', selected === `${row.key}/${part.key}` && 'picked']}
+              class={[
+                'mark',
+                selected === `${row.key}/${part.key}` && 'picked',
+                index === at && partAt === partIndex && 'aimed',
+              ]}
               d={barPath(
                 part.x,
                 y + barTop,
                 part.width,
                 layout.barHeight,
-                partAt === row.parts.length - 1,
+                partIndex === row.parts.length - 1,
               )}
               style:fill="var(--{part.color})"
               data-part={part.key}
@@ -189,7 +223,7 @@
       {/each}
     </svg>
   {/if}
-  <p class="readout" aria-live="polite" data-testid="{testId}-readout">{said || hint}</p>
+  <p class="readout" aria-live="polite" data-testid="{testId}-readout">{said}</p>
 </div>
 
 <style>
@@ -202,11 +236,8 @@
     font-family: inherit;
     font-size: 13px;
   }
-  .label,
-  .legend {
-    fill: var(--foreground);
-  }
   .label {
+    fill: var(--foreground);
     text-anchor: end;
   }
   .value,
@@ -220,6 +251,11 @@
     stroke-width: 1;
   }
   .mark.picked {
+    stroke-opacity: 1;
+    stroke-width: 2;
+  }
+  .row:focus-visible .mark.aimed {
+    stroke: var(--ring);
     stroke-opacity: 1;
     stroke-width: 2;
   }

@@ -14,6 +14,7 @@ import {
   donutSlices,
   fitLabel,
   foldParts,
+  FOLDED_KEY,
   legendLayout,
   ROW_HEIGHT,
   textWidth,
@@ -76,6 +77,62 @@ describe('bars', () => {
     expect(r && p && r.x + r.width - p.x).toBeCloseTo(stacked.plotWidth);
   });
 
+  it('keeps a bar of many small parts, its gaps and its total inside a phone-wide chart', () => {
+    const parts = [part('big', 1000), ...Array.from({ length: 20 }, (_, at) => part(`s${at}`, 1))];
+    for (let width = 310; width <= 340; width += 1) {
+      const layout = barLayout(
+        [
+          { key: 'someone', label: 'Someone', parts },
+          { key: 'ada', label: 'Ada', parts: [part('one', 3)] },
+        ],
+        width,
+      );
+      const plotEnd = layout.plotX + layout.plotWidth;
+      for (const row of layout.rows) {
+        let before = layout.plotX;
+        for (const one of row.parts) {
+          expect(one.x).toBeGreaterThanOrEqual(before);
+          expect(one.width).toBeGreaterThan(0);
+          before = one.x + one.width;
+        }
+        expect(before).toBeLessThanOrEqual(plotEnd);
+        expect(row.valueX + textWidth(String(row.total))).toBeLessThanOrEqual(width);
+      }
+      const [big, ...small] = layout.rows[0]?.parts ?? [];
+      // Every small part shows, 2 px at the least, parted by 2 px; the large one takes the rest.
+      for (const one of small) expect(one.width).toBeGreaterThanOrEqual(2 - 1e-9);
+      expect(small).toHaveLength(20);
+      expect(big?.width).toBeGreaterThan(small[0]?.width ?? 0);
+      const last = layout.rows[0]?.parts.at(-1);
+      expect(last && last.x + last.width).toBeCloseTo(plotEnd, 9);
+    }
+  });
+
+  it('narrows the parts and gaps alike where even their least widths do not fit', () => {
+    const many = Array.from({ length: 100 }, (_, at) => part(`p${at}`, 1));
+    const layout = barLayout([{ key: 'x', label: 'Ada', parts: many }], 160);
+    const parts = layout.rows[0]?.parts ?? [];
+    expect(parts).toHaveLength(100);
+    for (const [at, one] of parts.entries()) {
+      expect(one.width).toBeGreaterThan(0);
+      const next = parts[at + 1];
+      if (next) expect(next.x).toBeGreaterThan(one.x + one.width);
+    }
+    const last = parts.at(-1);
+    expect(last && last.x + last.width).toBeLessThanOrEqual(layout.plotX + layout.plotWidth + 1e-9);
+  });
+
+  it('makes room after the plot for the widest total as it is written', () => {
+    const write = (value: number): string => value.toLocaleString('en-US');
+    const layout = barLayout(
+      [{ key: 'x', label: 'Ada', parts: [part('x', 1_234_567)] }],
+      320,
+      write,
+    );
+    const row = layout.rows[0];
+    expect(row && row.valueX + textWidth(write(row.total))).toBeLessThanOrEqual(320);
+  });
+
   it('gives a narrow phone a label column of 40 % at most and keeps the plot', () => {
     const layout = barLayout(
       [{ key: 'x', label: '아주 긴 담당자 이름이 있는 줄입니다', parts: [part('x', 1)] }],
@@ -117,11 +174,29 @@ describe('the donut', () => {
     const parts = ['a', 'b', 'c', 'd'].map((key, at) => part(key, [5, 1, 4, 2][at] ?? 0));
     const folded = foldParts(parts, 3, 'Other');
     expect(folded.map((one) => [one.key, one.count, one.folded])).toEqual([
-      ['a', 5, ['a']],
-      ['c', 4, ['c']],
-      ['other', 3, ['b', 'd']],
+      ['part:a', 5, ['a']],
+      ['part:c', 4, ['c']],
+      [FOLDED_KEY, 3, ['b', 'd']],
     ]);
     expect(foldParts(parts, 4, 'Other')).toHaveLength(4);
+  });
+
+  it('keys "Other" apart from every part, an option named "other" or "folded" too', () => {
+    const keys = ['other', 'folded', 'part:a', 'a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    // "other", "folded" and "part:a" the smallest, folded; then the largest, kept.
+    for (const counts of [
+      [1, 1, 1, 9, 9, 9, 9, 9, 9, 9],
+      [9, 9, 9, 9, 9, 9, 9, 1, 1, 1],
+    ]) {
+      const parts = keys.map((key, at) => part(key, counts[at] ?? 0));
+      const folded = foldParts(parts, 8, 'Other');
+      const shown = folded.map((one) => one.key);
+      expect(new Set(shown).size).toBe(shown.length);
+      expect(shown.filter((key) => key === FOLDED_KEY)).toHaveLength(1);
+      expect(folded.flatMap((one) => one.folded).sort()).toEqual([...keys].sort());
+      const other = folded.find((one) => one.key === FOLDED_KEY);
+      expect(other?.count).toBe(3);
+    }
   });
 
   it('sets the legend beside the donut where there is room, under it on a phone', () => {

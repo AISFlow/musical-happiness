@@ -45,6 +45,7 @@ import {
 } from './board-insights.support.ts';
 import { dialog as cardDialog } from './kanban.support.ts';
 import { clipboardPermissions, engineOf } from './keyboard.support.ts';
+import { boardLink, showSidebar, topBar } from './shell.support.ts';
 
 test.use({ timezoneId: 'Asia/Seoul', locale: 'en-US' });
 test.describe.configure({ timeout: 90_000 });
@@ -256,6 +257,30 @@ async function workloadAndDeadlines(page: Page): Promise<void> {
   );
 }
 
+/** A stacked bar by the keyboard: right moves to its first part, Enter lists that part alone. */
+async function workloadPartByKeys(page: Page): Promise<void> {
+  const split = insights(page).getByTestId('insights-status-property');
+  await split.selectOption({ label: 'Phase' });
+  const rows = marks(page, 'insights-workload-bars');
+  const parts = await rows.evaluateAll((all) =>
+    all.map((row) => row.querySelectorAll('[data-part]').length),
+  );
+  const stacked = rows.nth(parts.findIndex((count) => count > 1));
+  await stacked.focus();
+  await page.keyboard.press('ArrowRight');
+  const readout = chart(page, 'insights-workload-bars-readout');
+  await expect(readout).toHaveText(/ · [^:]+: 1 \(16\.7%\)$/);
+  await page.keyboard.press('Enter');
+  await expect(drill(page).getByTestId('insights-drill-card')).toHaveCount(1);
+  await expect(stacked.locator('[data-part]').first()).toHaveClass(/picked/);
+  await page.keyboard.press('ArrowLeft');
+  await expect(readout).toHaveText(/: 2 \(33\.3%\) — /);
+  await page.keyboard.press('Enter');
+  await expect(drill(page).getByTestId('insights-drill-card')).toHaveCount(2);
+  await drill(page).getByTestId('insights-drill-close').click();
+  await split.selectOption({ label: 'Status' });
+}
+
 /** The report on the clipboard. */
 async function reportCopied(page: Page): Promise<void> {
   await insights(page).getByTestId('insights-copy-markdown').click();
@@ -298,7 +323,10 @@ async function chartSaved(page: Page, info: TestInfo): Promise<void> {
       svg,
     ),
   ).toBe(true);
-  await expect(insights(page).getByTestId('insights-status')).toHaveText(/^Saved: .+\.svg$/);
+  // The status line names the file as the page saved it; WebKit's download writes its spaces as "_".
+  const name = 'Project schedule Distribution by Phase.svg';
+  await expect(insights(page).getByTestId('insights-status')).toHaveText(`Saved: ${name}`);
+  expect([name, name.replaceAll(' ', '_')]).toContain(saved.suggestedFilename());
 }
 
 /** "Back" closes the insights on the board as it was; a part's card opened takes their place, and "Back" closes it. */
@@ -356,10 +384,43 @@ test('the board in counts and charts, its parts listed, reported and saved (desk
   await statusParts(page);
   await phaseAndNumbers(page);
   await workloadAndDeadlines(page);
+  await workloadPartByKeys(page);
   await reportCopied(page);
   await chartSaved(page, info);
   await cardOpened(page, before);
   await viewNarrowed(page);
+});
+
+test('insights asked for on one board, still loading, never open on the next', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'desktop', 'the row of a desktop');
+  // The dialog's chunk is held until the reader has gone to another board.
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/static/BoardInsightsDialog-*.js', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/');
+  await expect(header(page)).toBeVisible();
+  await tool(page, 'insights').click();
+  await showSidebar(page);
+  await boardLink(page, 'Issue tracker').click();
+  await expect(topBar(page).getByTestId('board-title')).toHaveValue('Issue tracker');
+  const arrived = page.waitForResponse('**/static/BoardInsightsDialog-*.js');
+  release();
+  await arrived;
+  // Given the chunk a moment to mount whatever it would: nothing opens here.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  await expect(insights(page)).toHaveCount(0);
+  // Asked for here, they open on this board.
+  await openInsights(page, 'auto');
+  await expect(insights(page)).toContainText('Issue tracker');
 });
 
 test('the insights on a phone: one column a finger can use, closed by "Back"', async ({

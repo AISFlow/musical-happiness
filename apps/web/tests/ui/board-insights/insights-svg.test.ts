@@ -4,9 +4,13 @@
  * page (classes, theme variables, focus rings, roles), and a title and a
  * background that make the file read alone.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { standaloneSvg, type Resolve } from '$lib/features/board-insights/insights-svg.ts';
+import {
+  colorReader,
+  standaloneSvg,
+  type Resolve,
+} from '$lib/features/board-insights/insights-svg.ts';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -97,5 +101,78 @@ describe('a chart as an SVG file', () => {
       standaloneSvg(svg, { title: 'x', background: 'white', resolve }),
     ).documentElement;
     expect(root.getAttribute('viewBox')).toBe('0 0 200 50');
+  });
+
+  it('leaves out the control characters XML has no place for, so that the file parses', () => {
+    const svg = chart();
+    const label = svg.querySelector('text.label');
+    label?.replaceChildren('Plan\u0001ned\u000B\u001F');
+    label?.setAttribute('aria-describedby', 'x');
+    svg.querySelector('path')?.setAttribute('d', 'M0,0\u0008 H10 V20 H0 Z');
+    const text = standaloneSvg(svg, { title: 'Sta\u0002tus\ttab', background: 'white', resolve });
+    const controls = Array.from({ length: text.length }, (_, at) => text.charCodeAt(at)).filter(
+      (code) => code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d,
+    );
+    expect(controls).toEqual([]);
+    const doc = parsed(text);
+    expect(doc.querySelector('parsererror')).toBeNull();
+    expect(doc.querySelector('text')?.textContent).toBe('Planned');
+    expect(doc.querySelector('title')?.textContent).toBe('Status\ttab');
+  });
+});
+
+describe('reading a colour', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** A canvas that, like a browser's, keeps its last fill where it is given one it cannot read. */
+  function fakeCanvas(): void {
+    const known: Record<string, number[]> = {
+      transparent: [0, 0, 0, 0],
+      '#ff0000': [255, 0, 0, 255],
+      'rgb(0 0 255 / 50%)': [0, 0, 255, 128],
+    };
+    let fill = '#000000';
+    let pixel = [0, 0, 0, 0];
+    const context = {
+      clearRect: () => {
+        pixel = [0, 0, 0, 0];
+      },
+      get fillStyle() {
+        return fill;
+      },
+      set fillStyle(value: string) {
+        if (value in known) fill = value;
+      },
+      fillRect: () => {
+        pixel = known[fill] ?? [0, 0, 0, 0];
+      },
+      getImageData: () => ({ data: Uint8ClampedArray.from(pixel) }),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      context as unknown as CanvasRenderingContext2D,
+    );
+  }
+
+  it('reads a colour as sRGB hex and its alpha', () => {
+    fakeCanvas();
+    const read = colorReader();
+    expect(read('#ff0000')).toEqual({ color: '#ff0000', alpha: 1 });
+    expect(read('rgb(0 0 255 / 50%)')).toEqual({ color: '#0000ff', alpha: 128 / 255 });
+  });
+
+  it('never gives a colour it cannot read the fill of the one before', () => {
+    fakeCanvas();
+    const read = colorReader();
+    expect(read('#ff0000').color).toBe('#ff0000');
+    expect(read('not-a-colour')).toEqual({ color: 'none', alpha: 0 });
+    expect(read('')).toEqual({ color: 'none', alpha: 0 });
+    expect(read('none')).toEqual({ color: 'none', alpha: 0 });
+  });
+
+  it('reads every colour as none where the browser gives no canvas', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    expect(colorReader()('#ff0000')).toEqual({ color: 'none', alpha: 0 });
   });
 });

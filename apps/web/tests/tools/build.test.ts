@@ -668,6 +668,29 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     expect(lazyFeatureLeaks(windows)).toHaveLength(1);
   });
 
+  it('keeps the board insights out of the boot, pre-auth and shell closures, and out of the board page that loads them', () => {
+    const feature = 'src/lib/features/board-insights/';
+    const stems = ['index', 'App', 'WorkspaceShellHost', 'BoardPage'];
+    const chunkOf = (stem: string): string =>
+      `static/${stem}-000000000000000${String(stems.indexOf(stem))}.js`;
+    const graph = (extra: Record<string, readonly string[]>): ChunkGraphNode[] =>
+      stems.map((stem) => ({
+        fileName: chunkOf(stem),
+        imports: [],
+        moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`, ...(extra[stem] ?? [])],
+      }));
+    expect(lazyFeatureLeaks(graph({}))).toEqual([]);
+    for (const stem of stems) {
+      for (const module of ['BoardInsightsDialog.svelte', 'insights-math.ts']) {
+        expect(lazyFeatureLeaks(graph({ [stem]: [`/repo/apps/web/${feature}${module}`] }))).toEqual(
+          [
+            `"${stem}" static closure leaks lazy feature module "${feature}${module}" via "${chunkOf(stem)}"`,
+          ],
+        );
+      }
+    }
+  });
+
   it('fails closeBundle via this.error when dist/index.html cannot be read instead of silently skipping preload verification', async () => {
     const cache = path.join(WEB_ROOT, 'node_modules/.cache');
     mkdirSync(cache, { recursive: true });

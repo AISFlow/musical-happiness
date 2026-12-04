@@ -39,30 +39,36 @@
         })
       : m.insights_distribution(),
   );
-  const selected = $derived(
-    insights.selection?.section === 'distribution' ? insights.selection.key : undefined,
-  );
-  /** The cards of each part, by its key: a donut's "Other" counts what it folds. */
-  const counts = $derived(
-    new Map([
-      ...(distribution?.buckets ?? []).map(
-        (bucket) => [bucket.key, bucket.cardIds.length] as const,
-      ),
-      ...insights.donutParts.map((part) => [part.key, part.count] as const),
-    ]),
-  );
+  /** The part listed, by the key of the chart it was pressed on (a bar's, or the donut's). */
+  const selected = $derived.by(() => {
+    const selection = insights.selection;
+    if (selection?.section !== 'distribution') return { bar: undefined, donut: undefined };
+    return selection.donut
+      ? { bar: undefined, donut: selection.key }
+      : { bar: selection.key, donut: undefined };
+  });
 
-  function share(key: string): string {
+  const shareOf = (count: number): string => {
     const total = distribution?.total ?? 0;
-    return format.percent(total === 0 ? 0 : (counts.get(key) ?? 0) / total);
+    return format.percent(total === 0 ? 0 : count / total);
+  };
+
+  /** What a part of the cards counts, as it is said. */
+  const said = (label: string, count: number): string =>
+    m.insights_mark({ label, count: format.count(count), share: shareOf(count) });
+
+  /** A bar's part, by its bucket's key. */
+  function describeBar(key: string): string {
+    const bucket = distribution?.buckets.find((one) => one.key === key);
+    return bucket ? said(bucket.label, bucket.cardIds.length) : key;
   }
 
-  function describe(key: string): string {
-    const label =
-      distribution?.buckets.find((bucket) => bucket.key === key)?.label ??
-      insights.donutParts.find((part) => part.key === key)?.label ??
-      key;
-    return m.insights_mark({ label, count: format.count(counts.get(key) ?? 0), share: share(key) });
+  /** A donut's part, by its own key: one part kept whole, or those folded into "Other". */
+  const donutPart = (key: string) => insights.donutParts.find((part) => part.key === key);
+
+  function describeDonut(key: string): string {
+    const part = donutPart(key);
+    return part ? said(part.label, part.count) : key;
   }
 
   function choose(kind: ChartKind): void {
@@ -117,10 +123,10 @@
         parts={insights.donutParts}
         label={title}
         total={distribution.total}
-        {describe}
+        describe={describeDonut}
         count={format.count}
-        {share}
-        {selected}
+        share={(key: string) => shareOf(donutPart(key)?.count ?? 0)}
+        selected={selected.donut}
         hint={m.insights_readout_hint_donut()}
         testId="insights-donut"
         onSelect={(key: string) => {
@@ -132,9 +138,9 @@
         bind:svg
         rows={insights.distributionBars}
         label={title}
-        describe={(key: string) => describe(key)}
+        describe={(key: string) => describeBar(key)}
         count={format.count}
-        {selected}
+        selected={selected.bar}
         hint={m.insights_readout_hint()}
         testId="insights-bars"
         onSelect={(key: string) => {
