@@ -45,7 +45,7 @@ async fn invitation_mail_delivers_the_same_link_privately_in_recipient_or_sender
             assert!(message.decoded.contains("lang=\"ko\""));
             assert!(!message.message.contains("outside@example.test"));
             [
-                format!("이 메일을 받은 이유: {ORG_NAME}의 관리자가"),
+                format!("이 메일을 받은 이유: {ORG_NAME}에 속한 사람이"),
                 "저장하지 않습니다".to_owned(),
                 "이 서버의 운영자에게 요청하세요".to_owned(),
             ]
@@ -53,7 +53,7 @@ async fn invitation_mail_delivers_the_same_link_privately_in_recipient_or_sender
             assert!(message.decoded.contains("lang=\"en\""));
             assert!(!message.message.contains("user2@sample.com"));
             [
-                format!("an administrator of {ORG_NAME} entered this address"),
+                format!("a person in {ORG_NAME} entered this address"),
                 "is not stored".to_owned(),
                 "Ask the operator of this server".to_owned(),
             ]
@@ -350,7 +350,7 @@ async fn invitation_mail_without_the_recipients_language_is_written_in_the_sende
 }
 
 /// The tokens of the invitation links in `message`, in the order they appear.
-fn invite_tokens(message: &crate::fake_smtp::Received) -> Vec<String> {
+pub(crate) fn invite_tokens(message: &crate::fake_smtp::Received) -> Vec<String> {
     let mut tokens: Vec<String> = message
         .decoded
         .split("/invite/")

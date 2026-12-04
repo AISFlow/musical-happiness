@@ -107,7 +107,7 @@ export function buildPersonalDataPackage(world: World, userId: string): Personal
     workspaces,
     // The memory world keeps no invitation an account was made with: each signed up.
     collectionNotice: {
-      sources: [{ kind: 'direct', purpose: 'account_service', firstAt: user.createdAt }],
+      sources: [{ kind: 'direct', firstAt: user.createdAt }],
       suspensionRight: {
         law: 'pipa_article_37',
         privacyUrl: world.legalUrls.privacyUrl,

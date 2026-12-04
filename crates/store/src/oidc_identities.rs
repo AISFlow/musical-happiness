@@ -3,7 +3,7 @@
 //! Signing in through a provider, and the provider itself, are in `oidc.rs`.
 
 use crate::Store;
-use crate::db::{Id, LockRank, OptId, RowLock, Scope, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::email_revert;
 use crate::error::StoreError;
 use crate::oidc::Identity;
@@ -112,18 +112,19 @@ impl Store {
             // Tied unless it is somebody's already, in one statement: of two links of
             // one identity at once the second waits for the first and ties nothing, and
             // the transaction goes on to read whose it is.
-            let org_id = scope.org_id().unwrap_or_default();
+            let org_id = scope.org_id();
             let mut sql = scope.sql(
                 "INSERT INTO user_identities (issuer, subject, user_id, email, created_at, \
-                 org_id) VALUES (",
+                 org_name) VALUES (",
             );
             sql.bind(identity.issuer)
                 .push_bind(", ", identity.subject)
                 .push_bind(", ", Id(&user_id))
                 .push_bind(", ", provider_email)
                 .push_bind(", ", Time(created))
-                .push_bind(", ", OptId(&org_id))
-                .push(") ON CONFLICT (issuer, subject) DO NOTHING");
+                .push(", ");
+            crate::account_origin::push_org_name(&mut sql, org_id.as_deref());
+            sql.push(") ON CONFLICT (issuer, subject) DO NOTHING");
             let newly = scope.execute(sql).await? > 0;
             let mut sql = scope.sql("SELECT user_id FROM user_identities WHERE issuer = ");
             sql.bind(identity.issuer)
@@ -353,9 +354,9 @@ pub(crate) async fn insert_identity(
     email: &str,
     now: i64,
 ) -> Result<(), StoreError> {
-    let org_id = scope.org_id().unwrap_or_default();
+    let org_id = scope.org_id();
     let mut sql = scope.sql(
-        "INSERT INTO user_identities (issuer, subject, user_id, email, created_at, org_id) \
+        "INSERT INTO user_identities (issuer, subject, user_id, email, created_at, org_name) \
          VALUES (",
     );
     sql.bind(identity.issuer)
@@ -363,8 +364,9 @@ pub(crate) async fn insert_identity(
         .push_bind(", ", Id(user_id))
         .push_bind(", ", email)
         .push_bind(", ", Time(now))
-        .push_bind(", ", OptId(&org_id))
-        .push(")");
+        .push(", ");
+    crate::account_origin::push_org_name(&mut sql, org_id.as_deref());
+    sql.push(")");
     match scope.execute(sql).await {
         Ok(_) => Ok(()),
         Err(StoreError::Database(error)) => Err(crate::users::unique_violation(error)),

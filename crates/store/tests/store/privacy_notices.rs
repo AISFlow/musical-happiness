@@ -3,15 +3,17 @@
 //! accounts it claims for a year's notice, once each, and the record of the notices,
 //! which keeps its proof apart from an erased account.
 
-use fvoci_model::{CollectionSource, PrivacyDestructionChannel, PrivacyDestructionKind, new_id};
+use fvoci_model::{
+    CollectionSource, ContainerRole, PrivacyDestructionChannel, PrivacyDestructionKind, new_id,
+};
 use fvoci_store::testing::time_sql;
 use fvoci_store::{
-    Acceptor, Erasing, ErasureAudit, ErasureEnd, ErasureStart, NoticeBatch, NoticeClaim, Store,
-    subject_ref_hash,
+    Acceptor, Erasing, ErasureAudit, ErasureEnd, ErasureStart, MailedTo, NewLink, NoticeBatch,
+    NoticeClaim, NoticeOutcome, Store, subject_ref_hash,
 };
 
 use crate::common::{self, TestStore};
-use crate::invitations::{NOW, accept, link, newcomer};
+use crate::invitations::{LATER, NOW, accept, link, newcomer};
 use crate::lock_gate::{Gate, ended};
 
 const DAY: i64 = 86_400_000;
@@ -44,11 +46,14 @@ async fn account(test: &TestStore, username: &str, made: i64) -> String {
     user_id
 }
 
-/// The rows of the record of the notices, as `user|subject|year|policy|sent`.
+/// The rows of the record of the notices, as `user|subject|year|policy|claimed`, and
+/// `|delivered <time>` or `|refused <time>` for one with an outcome.
 async fn records(test: &TestStore) -> Vec<String> {
     test.texts_unchecked(
         "SELECT concat_ws('|', COALESCE(user_id::text, '-'), COALESCE(subject_ref, '-'), \
-         notice_year, policy_version, (extract(epoch FROM sent_at) * 1000)::bigint) \
+         notice_year, policy_version, (extract(epoch FROM claimed_at) * 1000)::bigint, \
+         'delivered ' || (extract(epoch FROM delivered_at) * 1000)::bigint, \
+         'refused ' || (extract(epoch FROM refused_at) * 1000)::bigint) \
          FROM user_privacy_notice_log ORDER BY user_id, notice_year",
     )
     .await
@@ -64,9 +69,11 @@ async fn sources(store: &Store, user_id: &str) -> Vec<CollectionSource> {
         .sources
 }
 
-/// An account its person made has one source, themselves, since it was made; one made
-/// by accepting an organization's invitation names the organization and when the
-/// invitation was made, as it is named now.
+/// An account its person made has one source, themselves, since it was made, and so
+/// has one made through a link they were given, which takes the address they type, even
+/// a link mailed to another address; one made through the link a mailed link made for
+/// its address, which a person of the organization entered, names the organization, as
+/// it was named then, and when that link was made.
 #[tokio::test]
 async fn the_sources_tell_a_sign_up_from_an_invitation_and_name_the_organization() {
     let test = common::setup().await;
@@ -81,25 +88,76 @@ async fn the_sources_tell_a_sign_up_from_an_invitation_and_name_the_organization
     .await
     .expect("the organization is named");
     let maker = common::user(&test, "acme_maker").await;
-    link(&test, &maker, "acme-link", None, None).await;
-    let mut invited = newcomer("invited_bea");
-    accept(
-        &test,
-        "acme-link",
-        Acceptor::NewAccount {
-            user: &mut invited,
-            skip_handle: None,
-        },
-        NOW,
-    )
+    let boards = common::create_test_boards(&test, &test.workspace_id, &maker, 1).await;
+    let guest_of = Some((boards[0].id.as_str(), ContainerRole::Viewer));
+    let made_for_all = link(&test, &maker, "acme-link", guest_of, None).await;
+    let made_for_one = NOW - DAY;
+    test.create_invitation(&NewLink {
+        workspace_id: &test.workspace_id,
+        guest_of,
+        token_hash: "acme-mailed",
+        created_by: &maker,
+        now: made_for_one,
+        expires_at: LATER,
+        max_uses: Some(1),
+        mailed: Some(MailedTo {
+            parent_id: &made_for_all.id,
+            recipient: "invited_bea@example.com",
+        }),
+    })
     .await
-    .expect("the acceptance is stored")
-    .expect("the link is live");
-    let found = sources(&test, &invited.id).await;
+    .expect("the link for one recipient is stored");
+    test.create_invitation(&NewLink {
+        workspace_id: &test.workspace_id,
+        guest_of,
+        token_hash: "acme-forwarded",
+        created_by: &maker,
+        now: made_for_one,
+        expires_at: LATER,
+        max_uses: Some(1),
+        mailed: Some(MailedTo {
+            parent_id: &made_for_all.id,
+            recipient: "someone_else@example.com",
+        }),
+    })
+    .await
+    .expect("the link for another recipient is stored");
+    let accepting = async |token_hash: &str, username: &str| {
+        let mut user = newcomer(username);
+        accept(
+            &test,
+            token_hash,
+            Acceptor::NewAccount {
+                user: &mut user,
+                skip_handle: None,
+            },
+            NOW,
+        )
+        .await
+        .expect("the acceptance is stored")
+        .expect("the link is live");
+        user
+    };
+    let given = accepting("acme-link", "given_cy").await;
+    let invited = accepting("acme-mailed", "invited_bea").await.id;
+    let forwarded = accepting("acme-forwarded", "forwarded_dee").await;
     assert_eq!(
-        found,
-        [CollectionSource::invitation(Some("Acme".to_owned()), NOW)],
-        "the organization that invited, as it is named now, and the invitation's time"
+        sources(&test, &given.id).await,
+        [CollectionSource::direct(given.created_at)],
+        "a link given to anyone takes the address its person types"
+    );
+    assert_eq!(
+        sources(&test, &forwarded.id).await,
+        [CollectionSource::direct(forwarded.created_at)],
+        "a link mailed to another address takes the one its person types"
+    );
+    assert_eq!(
+        sources(&test, &invited).await,
+        [CollectionSource::invitation(
+            Some("Acme".to_owned()),
+            made_for_one
+        )],
+        "the organization that invited, and when the link for the address was made"
     );
     test.execute_unchecked(&format!(
         "UPDATE organizations SET name = 'Acme Korea' WHERE id = '{org_id}'"
@@ -107,11 +165,12 @@ async fn the_sources_tell_a_sign_up_from_an_invitation_and_name_the_organization
     .await
     .expect("the organization is renamed");
     assert_eq!(
-        sources(&test, &invited.id).await,
+        sources(&test, &invited).await,
         [CollectionSource::invitation(
-            Some("Acme Korea".to_owned()),
-            NOW
-        )]
+            Some("Acme".to_owned()),
+            made_for_one
+        )],
+        "the name it had when the data was collected"
     );
     test.teardown().await;
 }
@@ -182,7 +241,7 @@ async fn an_account_owed_the_notice_is_claimed_once_a_year() {
     );
 
     let recipient = test
-        .privacy_notice_recipient(&owed, YEAR)
+        .privacy_notice_recipient(&owed, YEAR, SWEEP)
         .await
         .expect("the recipient is read")
         .expect("the account is owed it still");
@@ -191,7 +250,7 @@ async fn an_account_owed_the_notice_is_claimed_once_a_year() {
     assert_eq!(recipient.sources, [CollectionSource::direct(old)]);
     for (user_id, year) in [(&owed, YEAR + 5), (&young, YEAR)] {
         assert_eq!(
-            test.privacy_notice_recipient(user_id, year)
+            test.privacy_notice_recipient(user_id, year, SWEEP)
                 .await
                 .expect("the recipient is read"),
             None,
@@ -207,7 +266,7 @@ async fn an_account_owed_the_notice_is_claimed_once_a_year() {
     .await
     .expect("the processing is stopped");
     assert_eq!(
-        test.privacy_notice_recipient(&owed, YEAR)
+        test.privacy_notice_recipient(&owed, YEAR, SWEEP)
             .await
             .expect("the recipient is read"),
         None
@@ -262,9 +321,10 @@ async fn claims_go_on_where_the_last_stopped_and_never_take_an_account_twice() {
     test.teardown().await;
 }
 
-/// The record of the notices is changed by nothing but an account's erasure, which
-/// takes the account out of it: its rows keep the year, the policy and the time, and
-/// name the account by the digest the privacy destruction log names it by.
+/// The record of the notices is changed by nothing but its outcome, a claim made again
+/// and an account's erasure, which takes the account out of it: its rows keep the year,
+/// the policy and the time, and name the account by the digest the privacy destruction
+/// log names it by.
 #[tokio::test]
 async fn an_erased_account_leaves_its_notices_without_its_identity() {
     let test = common::setup().await;
@@ -283,7 +343,7 @@ async fn an_erased_account_leaves_its_notices_without_its_identity() {
         ),
         format!("DELETE FROM user_privacy_notice_log WHERE user_id = '{target}'"),
         format!(
-            "INSERT INTO user_privacy_notice_log (id, user_id, notice_year, sent_at) \
+            "INSERT INTO user_privacy_notice_log (id, user_id, notice_year, claimed_at) \
              VALUES ('{}', '{target}', {YEAR}, now())",
             new_id()
         ),
@@ -306,7 +366,7 @@ async fn an_erased_account_leaves_its_notices_without_its_identity() {
     assert_eq!(found, expected);
     let origin = test
         .texts_unchecked(&format!(
-            "SELECT concat_ws('|', origin, COALESCE(origin_org_id::text, '-'), \
+            "SELECT concat_ws('|', origin, COALESCE(origin_org_name, '-'), \
              COALESCE(origin_at::text, '-')) FROM users WHERE id = '{target}'"
         ))
         .await
@@ -328,38 +388,228 @@ async fn an_erased_account_leaves_its_notices_without_its_identity() {
     test.teardown().await;
 }
 
-/// An account erased from start to end while a claim that read it as owed is under way
-/// is not claimed: the claim holds the accounts it is about to record and reads them
-/// again, and finds the erasure. The gate stops the claim at the first account it holds
-/// (against changes, not references: the erasure refers to it as it likes), after its
-/// window was read and before it holds the second.
+/// A notice delivered or refused is owed no more that year, and its outcome is written
+/// once, to the claim it is of; one left without an outcome a day after its claim is
+/// claimed again, and the outcome of the claim before is not written to it.
 #[tokio::test]
-async fn an_account_erased_while_a_claim_reads_it_is_not_claimed() {
+async fn a_claim_answered_is_owed_no_more_and_one_left_a_day_is_claimed_again() {
+    let test = common::setup().await;
+    let delivered = account(&test, "delivered_ann", SWEEP - 400 * DAY).await;
+    let refused = account(&test, "refused_bo", SWEEP - 400 * DAY).await;
+    let waiting = account(&test, "waiting_cat", SWEEP - 400 * DAY).await;
+    let mut accounts = vec![delivered.clone(), refused.clone(), waiting.clone()];
+    accounts.sort();
+    let first = test
+        .claim_privacy_notices(claim(YEAR, None, 10))
+        .await
+        .expect("the claim runs");
+    assert_eq!(first.claimed, accounts);
+    let answer = async |user_id: &str, claimed_at: i64, outcome: NoticeOutcome| {
+        test.record_privacy_notice_outcome(user_id, YEAR, claimed_at, outcome, SWEEP + 60_000)
+            .await
+            .expect("the outcome is written")
+    };
+    assert!(answer(&delivered, SWEEP, NoticeOutcome::Delivered).await);
+    assert!(answer(&refused, SWEEP, NoticeOutcome::Refused).await);
+    assert!(
+        !answer(&delivered, SWEEP, NoticeOutcome::Refused).await,
+        "an outcome is written once"
+    );
+    for user_id in [&delivered, &refused] {
+        assert_eq!(
+            test.privacy_notice_recipient(user_id, YEAR, SWEEP)
+                .await
+                .expect("the recipient is read"),
+            None,
+            "answered"
+        );
+    }
+
+    let at = |now: i64| NoticeClaim {
+        now,
+        made_before: now - 365 * DAY,
+        ..claim(YEAR, None, 10)
+    };
+    let within = test
+        .claim_privacy_notices(at(SWEEP + DAY - 1))
+        .await
+        .expect("the claim runs");
+    assert_eq!(
+        within.claimed,
+        Vec::<String>::new(),
+        "the claim waits a day"
+    );
+    let later = SWEEP + DAY;
+    let again = test
+        .claim_privacy_notices(at(later))
+        .await
+        .expect("the claim runs");
+    assert_eq!(
+        again.claimed,
+        std::slice::from_ref(&waiting),
+        "only the claim left without an outcome is made again"
+    );
+    let recipient = async |claimed_at: i64| {
+        test.privacy_notice_recipient(&waiting, YEAR, claimed_at)
+            .await
+            .expect("the recipient is read")
+    };
+    assert_eq!(
+        recipient(SWEEP).await,
+        None,
+        "a message of the claim before, still on its way, goes no more"
+    );
+    assert!(
+        recipient(later).await.is_some(),
+        "this claim's message goes"
+    );
+    assert!(
+        !answer(&waiting, SWEEP, NoticeOutcome::Delivered).await,
+        "the outcome of the claim before is not this claim's"
+    );
+    assert!(answer(&waiting, later, NoticeOutcome::Delivered).await);
+    let mut expected = vec![
+        format!("{delivered}|-|{YEAR}||{SWEEP}|delivered {}", SWEEP + 60_000),
+        format!("{refused}|-|{YEAR}||{SWEEP}|refused {}", SWEEP + 60_000),
+        format!("{waiting}|-|{YEAR}||{later}|delivered {}", SWEEP + 60_000),
+    ];
+    expected.sort();
+    assert_eq!(records(&test).await, expected);
+
+    test.teardown().await;
+}
+
+/// A claim's record takes no change but its one outcome, or a claim made again a day
+/// later while it has none: not both outcomes, not another policy or claim time with
+/// the outcome, not a claim moved back or made again within the day, and nothing once
+/// it has an outcome.
+#[tokio::test]
+async fn a_claims_record_takes_no_other_change() {
+    let test = common::setup().await;
+    let delivered = account(&test, "delivered_eli", SWEEP - 400 * DAY).await;
+    let refused = account(&test, "refused_fay", SWEEP - 400 * DAY).await;
+    let other = account(&test, "other_dan", SWEEP - 400 * DAY).await;
+    let later = SWEEP;
+    test.claim_privacy_notices(claim(YEAR, None, 10))
+        .await
+        .expect("the claim runs");
+    for (user_id, outcome) in [
+        (&delivered, NoticeOutcome::Delivered),
+        (&refused, NoticeOutcome::Refused),
+    ] {
+        assert!(
+            test.record_privacy_notice_outcome(user_id, YEAR, SWEEP, outcome, SWEEP)
+                .await
+                .expect("the outcome is written")
+        );
+    }
+    let row =
+        |set: &str| format!("UPDATE user_privacy_notice_log SET {set} WHERE user_id = '{other}'");
+    for statement in [
+        row(&format!("claimed_at = {}", time_sql(later - DAY))),
+        row(&format!("claimed_at = {}", time_sql(later + DAY - 1))),
+        row(&format!(
+            "delivered_at = {0}, refused_at = {0}",
+            time_sql(later)
+        )),
+        row(&format!(
+            "delivered_at = {}, policy_version = 'x'",
+            time_sql(later)
+        )),
+        row(&format!(
+            "delivered_at = {}, claimed_at = {}",
+            time_sql(later),
+            time_sql(later + 2 * DAY)
+        )),
+        format!(
+            "UPDATE user_privacy_notice_log SET delivered_at = {} WHERE user_id = '{delivered}'",
+            time_sql(later)
+        ),
+        format!(
+            "UPDATE user_privacy_notice_log SET claimed_at = {}, refused_at = NULL \
+             WHERE user_id = '{refused}'",
+            time_sql(later + DAY)
+        ),
+    ] {
+        assert!(
+            test.execute_unchecked(&statement).await.is_err(),
+            "refused: {statement}"
+        );
+    }
+    test.execute_unchecked(&row(&format!("claimed_at = {}", time_sql(later + DAY))))
+        .await
+        .expect("a claim made again a day later");
+    test.teardown().await;
+}
+
+/// A claim waits for nobody: an account another transaction holds (its erasure, or
+/// another change of it, under way) is passed over, and a later claim takes it if it
+/// is owed the notice still.
+#[tokio::test]
+async fn a_claim_passes_over_an_account_another_transaction_holds() {
     let test = common::setup().await;
     let kept = account(&test, "kept_cid", SWEEP - 400 * DAY).await;
-    let erased = account(&test, "erased_dot", SWEEP - 400 * DAY).await;
-    assert!(kept < erased, "the claim holds the kept account first");
-    let mut gate = Gate::holding(
+    let held = account(&test, "held_dot", SWEEP - 400 * DAY).await;
+    let gate = Gate::holding(
         &test,
-        &format!("SELECT 1 FROM users WHERE id = '{kept}' FOR NO KEY UPDATE"),
+        &format!("SELECT 1 FROM users WHERE id = '{held}' FOR NO KEY UPDATE"),
     )
     .await;
+    let batch = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        test.claim_privacy_notices(claim(YEAR, None, 10)),
+    )
+    .await
+    .expect("the claim waits for nobody")
+    .expect("the claim runs");
+    assert_eq!(batch.claimed, std::slice::from_ref(&kept), "{batch:?}");
+    gate.open().await;
+    let later = test
+        .claim_privacy_notices(claim(YEAR, None, 10))
+        .await
+        .expect("the claim runs");
+    assert_eq!(later.claimed, std::slice::from_ref(&held), "{later:?}");
+    test.teardown().await;
+}
+
+/// An erasure begun while a claim holds the account waits for the claim, and then
+/// finds the claim's record and de-identifies it: no record is left naming an erased
+/// account. The gate stops the claim as it records, holding the accounts it claims.
+#[tokio::test]
+async fn an_erasure_begun_during_a_claim_waits_for_it_and_finds_its_record() {
+    let test = common::setup().await;
+    let kept = account(&test, "kept_eve", SWEEP - 400 * DAY).await;
+    let erased = account(&test, "erased_fox", SWEEP - 400 * DAY).await;
+    let mut gate = Gate::before(&test, "INSERT", "user_privacy_notice_log", "true").await;
     let store = test.store.clone();
     let claiming =
         tokio::spawn(async move { store.claim_privacy_notices(claim(YEAR, None, 10)).await });
-    gate.stopped(&claiming).await;
-
-    tokio::time::timeout(std::time::Duration::from_secs(20), erase(&test, &erased))
-        .await
-        .expect("the erasure does not wait for the claim");
+    let claimer = gate.stopped(&claiming).await;
+    let second = gate.second_store(&test).await;
+    let target = erased.clone();
+    let beginning = tokio::spawn(async move {
+        second
+            .system()
+            .begin_account_erasure(&target, SWEEP, Erasing::AtOnce)
+            .await
+    });
+    gate.waits_for(claimer, &beginning).await;
     gate.open().await;
-    let batch = ended(claiming).await.expect("the claim runs");
-    assert_eq!(
-        batch.claimed,
-        std::slice::from_ref(&kept),
-        "the erased account is not claimed"
-    );
-    assert_eq!(records(&test).await, [format!("{kept}|-|{YEAR}||{SWEEP}")]);
+    let mut both = vec![kept.clone(), erased.clone()];
+    both.sort();
+    assert_eq!(ended(claiming).await.expect("the claim runs").claimed, both);
+    let started = ended(beginning).await.expect("the erasure begins");
+    assert!(matches!(started, ErasureStart::Begun(_)), "{started:?}");
+    finish_erasure(&test, &erased).await;
+    let digest = subject_ref_hash("account", &erased);
+    let mut expected = vec![
+        format!("-|{digest}|{YEAR}||{SWEEP}"),
+        format!("{kept}|-|{YEAR}||{SWEEP}"),
+    ];
+    expected.sort();
+    let mut found = records(&test).await;
+    found.sort();
+    assert_eq!(found, expected);
     test.teardown().await;
 }
 
@@ -371,6 +621,12 @@ async fn erase(test: &TestStore, user_id: &str) {
         .await
         .expect("the erasure begins");
     assert!(matches!(started, ErasureStart::Begun(_)), "{started:?}");
+    finish_erasure(test, user_id).await;
+}
+
+/// Erases the account `user_id`, whose erasure began, out of every organization, and
+/// ends its erasure.
+async fn finish_erasure(test: &TestStore, user_id: &str) {
     for org_id in test
         .organizations_of_account(user_id)
         .await

@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use fvoci_server::config::Configuration;
 use serde_json::{Value, json};
 
 use crate::common::{ORG_NAME, PASSWORD, Setup, TestServer};
@@ -13,6 +14,11 @@ use crate::fake_smtp::FakeSmtp;
 /// The operator's command that sends the yearly notice now.
 #[cfg(unix)]
 const ROUTE: &str = "/api/v1/admin/privacy-notices/send";
+
+/// The notice says no personal data was given to a third party.
+fn no_provision(config: &mut Configuration) {
+    config.legal.privacy_notice_provision = Some("none".to_owned());
+}
 
 /// Makes every account a year and a month old: owed the notice of the year.
 async fn age_the_accounts(th: &TestServer) {
@@ -49,8 +55,8 @@ async fn notices_recorded(th: &TestServer) -> Vec<String> {
 }
 
 /// The export names where the account's data came from: the founder signed up, and the
-/// member was invited by the organization the export names. Where to ask for the
-/// processing to stop is the privacy policy, as an absolute URL.
+/// member joined through a link for anyone, giving their address themselves. Where to
+/// ask for the processing to stop is the privacy policy, as an absolute URL.
 #[tokio::test]
 async fn the_export_says_where_the_accounts_data_came_from() {
     let th = Setup::native()
@@ -88,7 +94,6 @@ async fn the_export_says_where_the_accounts_data_came_from() {
         "{notice}"
     );
     assert_eq!(notice["sources"][0]["kind"], json!("direct"));
-    assert_eq!(notice["sources"][0]["purpose"], json!("account_service"));
     assert!(notice["sources"][0]["firstAt"].is_i64());
     let right = &notice["suspensionRight"];
     assert_eq!(right["law"], json!("pipa_article_37"));
@@ -102,15 +107,14 @@ async fn the_export_says_where_the_accounts_data_came_from() {
     let member: Value = member.get("/users/me/personal-data").await.ok_json();
     let sources = &member["collectionNotice"]["sources"];
     assert_eq!(sources.as_array().map(Vec::len), Some(1), "{sources}");
-    assert_eq!(sources[0]["kind"], json!("invitation"));
-    assert_eq!(sources[0]["purpose"], json!("invitation_delivery"));
-    assert_eq!(sources[0]["organization"], json!(ORG_NAME));
+    assert_eq!(sources[0]["kind"], json!("direct"));
     th.teardown().await;
 }
 
 /// With `annual_privacy_notice` off the server sends no notice by itself; the
 /// operator's command sends each account owed it the notice of the year, in both
-/// languages for one who chose none, and a second command sends nothing more.
+/// languages for one who chose none, with what was given to third parties, and a second
+/// command sends nothing more.
 #[cfg(unix)]
 #[tokio::test]
 async fn the_operator_sends_the_yearly_notice_once() {
@@ -120,6 +124,7 @@ async fn the_operator_sends_the_yearly_notice_once() {
     let socket = socket_path();
     let th = Setup::native()
         .smtp(smtp.settings())
+        .configure(no_provision)
         .admin_socket(&socket)
         .start()
         .await
@@ -147,6 +152,8 @@ async fn the_operator_sends_the_yearly_notice_once() {
             "/?settings=privacy".to_owned(),
             "제37조".to_owned(),
             "Article 37".to_owned(),
+            "제3자에게 제공한 개인정보가 없습니다".to_owned(),
+            "we provided your personal data to no third party".to_owned(),
         ] {
             assert!(
                 message.decoded.contains(&said),
@@ -160,10 +167,9 @@ async fn the_operator_sends_the_yearly_notice_once() {
         .find(|message| message.recipient == "user2@sample.com")
         .expect("the member's notice");
     assert!(
-        to_member
-            .decoded
-            .contains(&format!("{ORG_NAME} invited you")),
-        "{}",
+        to_member.decoded.contains("You gave it yourself")
+            && !to_member.decoded.contains("invited you"),
+        "a link for anyone: {}",
         to_member.decoded
     );
 
@@ -200,6 +206,7 @@ async fn a_full_queue_stops_the_sweep_where_it_is() {
     let socket = socket_path();
     let th = Setup::native()
         .smtp(smtp.settings())
+        .configure(no_provision)
         // Two places: the notices take what is beyond half of them, one at a time.
         .configure(|config| {
             config.smtp.mail_invitation_queue = 2;
@@ -261,6 +268,7 @@ async fn a_deferred_notice_goes_to_no_address_but_the_one_it_was_written_to() {
     let socket = socket_path();
     let th = Setup::native()
         .smtp(smtp.settings())
+        .configure(no_provision)
         .admin_socket(&socket)
         .start()
         .await
@@ -322,6 +330,7 @@ async fn the_server_sends_the_yearly_notice_by_itself_where_it_is_on() {
     let th = Setup::native()
         .smtp(smtp.settings())
         .configure(|config| config.legal.annual_privacy_notice = true)
+        .configure(no_provision)
         .start()
         .await
         .init_basic()

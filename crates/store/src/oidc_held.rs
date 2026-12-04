@@ -16,7 +16,7 @@ use fvoci_model::{AuditAction, LoginOrigin, Session};
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
-use crate::db::{FromRow, Id, LockRank, OptId, Row, RowLock, Scope, Time};
+use crate::db::{FromRow, Id, LockRank, Row, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::oidc::{self, Identity, hold_provider_of_organization, read_provider};
 use crate::oidc_former::read_former;
@@ -367,9 +367,9 @@ pub(crate) async fn tie_unless_taken(
     // Later than any revert link of the account, also one made in the same millisecond:
     // reverting a change made before this tie always removes it.
     let created = crate::email_revert::after_latest(scope, tying.user_id, tying.now).await?;
-    let org_id = scope.org_id().unwrap_or_default();
+    let org_id = scope.org_id();
     let mut sql = scope.sql(
-        "INSERT INTO user_identities (issuer, subject, user_id, email, created_at, org_id) \
+        "INSERT INTO user_identities (issuer, subject, user_id, email, created_at, org_name) \
          VALUES (",
     );
     sql.bind(identity.issuer)
@@ -377,8 +377,9 @@ pub(crate) async fn tie_unless_taken(
         .push_bind(", ", Id(tying.user_id))
         .push_bind(", ", tying.email)
         .push_bind(", ", Time(created))
-        .push_bind(", ", OptId(&org_id))
-        .push(") ON CONFLICT (issuer, subject) DO NOTHING");
+        .push(", ");
+    crate::account_origin::push_org_name(&mut sql, org_id.as_deref());
+    sql.push(") ON CONFLICT (issuer, subject) DO NOTHING");
     if scope.execute(sql).await? > 0 {
         return Ok(Tied::Newly);
     }

@@ -118,6 +118,7 @@ impl Configuration {
     /// setting reads, and settings that work against each other.
     fn warnings(&self) -> Vec<String> {
         let mut warnings: Vec<String> = self.unread_keys_warning().into_iter().collect();
+        warnings.extend(self.legal.notice_warning());
         // Reached over HTTPS without ending TLS itself: something in front of the server
         // does, and every request arrives from its address. Unless the server is told
         // which address that is, all clients are one client to the login limits (one

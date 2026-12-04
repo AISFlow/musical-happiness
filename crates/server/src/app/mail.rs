@@ -28,7 +28,7 @@ use crate::metrics::{MailFailure, MailKind, Metrics, ResetMailDrop};
 
 pub(super) use content::{Content, DueReminderMail, Invited, Place};
 use outbound::{Mailbox, Outbound, Outcome, Outgoing};
-pub(super) use privacy::{AnnualNotice, PrivacyContact};
+pub(super) use privacy::{AnnualNotice, PrivacyContact, Provision};
 pub(super) use secret_link::{SecretLink, SecretPage};
 pub(super) use share::Organizations;
 

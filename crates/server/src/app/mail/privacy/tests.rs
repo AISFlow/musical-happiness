@@ -94,7 +94,7 @@ fn without_a_policy_the_operator_is_asked() {
     assert!(
         content
             .plain
-            .contains("an administrator of an organization")
+            .contains("a person in an organization entered")
     );
     assert!(
         content
@@ -104,6 +104,14 @@ fn without_a_policy_the_operator_is_asked() {
 }
 
 fn annual(language: Option<Language>, policy: Option<&str>) -> Content {
+    annual_providing(language, policy, &Provision::None)
+}
+
+fn annual_providing(
+    language: Option<Language>,
+    policy: Option<&str>,
+    provision: &Provision,
+) -> Content {
     let sources = [
         CollectionSource::direct(1_700_000_000_000),
         CollectionSource::invitation(Some(MARKUP.to_owned()), 1_710_000_000_000),
@@ -122,9 +130,11 @@ fn annual(language: Option<Language>, policy: Option<&str>) -> Content {
                 policy,
                 server: "https://fvoci.test",
             },
+            provision,
         },
         language,
     )
+    .expect("every source has a day")
 }
 
 /// The yearly notice names the year, every source with its day, the settings and
@@ -158,6 +168,39 @@ fn the_yearly_notice_tells_each_source_and_the_ways_to_stop_it() {
             .contains("이 서버의 운영자에게 문의하세요:\nhttps://fvoci.test")
     );
     assert!(!both.plain.contains("privacy policy:"));
+}
+
+/// The yearly notice says what was given to third parties, in both languages and both
+/// parts: nothing, or what the operator's record lists, linked.
+#[test]
+fn the_yearly_notice_says_what_was_given_to_third_parties() {
+    let none = annual_providing(None, None, &Provision::None);
+    for said in [
+        "we provided your personal data to no third party",
+        "제3자에게 제공한 개인정보가 없습니다",
+    ] {
+        assert!(none.plain.contains(said), "{said}: {}", none.plain);
+        assert!(none.html.contains(said), "{said}: {}", none.html);
+    }
+    let record = "https://fvoci.test/provision?y=2026&k=1";
+    let listed = annual_providing(None, None, &Provision::Record(record.to_owned()));
+    for said in [
+        "is in this record:\nhttps://fvoci.test/provision?y=2026&k=1",
+        "다음 기록에 있습니다:\nhttps://fvoci.test/provision?y=2026&k=1",
+    ] {
+        assert!(listed.plain.contains(said), "{said}: {}", listed.plain);
+    }
+    assert_eq!(
+        listed
+            .html
+            .matches("href=\"https://fvoci.test/provision?y=2026&amp;k=1\"")
+            .count(),
+        2,
+        "{}",
+        listed.html
+    );
+    assert!(!listed.plain.contains("no third party"));
+    assert!(!listed.plain.contains("제공한 개인정보가 없습니다"));
 }
 
 /// Sweeps that take places for notices at the same moment take, all together, the room

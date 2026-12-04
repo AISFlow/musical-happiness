@@ -175,9 +175,7 @@ impl Store {
             }
             let mut user = signup.to_account();
             user.email_verified_at = Some(now);
-            let origin = Origin::Invitation {
-                invited_at: link.created_at,
-            };
+            let origin = Origin::of_link(&link, &user.email);
             accounts::insert_account_from(scope, &mut user, InstanceRole::User, origin, None)
                 .await?;
             let_in(scope, &link, &user.id, inviter.of_container).await?;

@@ -95,15 +95,14 @@ export interface PersonalDataWorkspace {
   joinedAt: number;
 }
 
-/** What the data of a source is processed for (PIPA Article 20). */
-export type CollectionPurpose = 'account_service' | 'organization_sign_in' | 'invitation_delivery';
-
-/** One source of the account's personal data, `kind` saying which (PIPA Article 20). */
+/**
+ * One source of the account's personal data, `kind` saying which and so what it is
+ * processed for: each kind has one purpose (PIPA Article 20).
+ */
 export type CollectionSource =
-  | { kind: 'direct'; purpose: CollectionPurpose; firstAt: number }
+  | { kind: 'direct'; firstAt: number }
   | {
       kind: 'oidc';
-      purpose: CollectionPurpose;
       /** The provider's issuer; `null` for one whose identity is no longer tied. */
       issuer: string | null;
       organization: string | null;
@@ -111,8 +110,7 @@ export type CollectionSource =
     }
   | {
       kind: 'invitation';
-      purpose: CollectionPurpose;
-      /** The organization that invited, as it is named now; `null` once it is gone. */
+      /** The organization that invited, as it was named when the account was made. */
       organization: string | null;
       firstAt: number;
     };

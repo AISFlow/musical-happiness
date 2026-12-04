@@ -58,7 +58,7 @@ const SAMPLE_PACKAGE: PersonalDataPackage = {
   organizations: [],
   workspaces: [],
   collectionNotice: {
-    sources: [{ kind: 'direct', purpose: 'account_service', firstAt: Date.UTC(2026, 0, 15) }],
+    sources: [{ kind: 'direct', firstAt: Date.UTC(2026, 0, 15) }],
     suspensionRight: { law: 'pipa_article_37', privacyUrl: null, suspendedAt: null },
   },
 };
@@ -68,13 +68,11 @@ const INVITED: CollectionNotice = {
   sources: [
     {
       kind: 'invitation',
-      purpose: 'invitation_delivery',
       organization: '<b>Acme</b>',
       firstAt: Date.UTC(2026, 0, 10),
     },
     {
       kind: 'oidc',
-      purpose: 'organization_sign_in',
       issuer: 'https://login.example.test/tenant',
       organization: null,
       firstAt: Date.UTC(2026, 1, 3),
@@ -151,7 +149,7 @@ describe('CollectionSources', () => {
     const sources = await screen.findAllByTestId('collection-source');
     expect(sources.map((source) => source.dataset.kind)).toEqual(['invitation', 'oidc']);
     expect(sources[0]).toHaveTextContent(
-      'An administrator of <b>Acme</b> entered your email address to invite you.',
+      'A person in <b>Acme</b> entered your email address to invite you.',
     );
     expect(sources[0]?.querySelector('b')).toBeNull();
     expect(sources[0]).toHaveTextContent('Since Jan 10, 2026');
@@ -176,7 +174,7 @@ describe('CollectionSources', () => {
     expect(problem).toHaveTextContent('개인정보를 받은 곳을 불러오지 못했습니다.');
     await fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     const [source] = await screen.findAllByTestId('collection-source');
-    expect(source).toHaveTextContent('가입하면서 직접 입력했습니다.');
+    expect(source).toHaveTextContent('계정을 만들면서 직접 입력했습니다.');
     expect(screen.getByTestId('collection-suspend-right')).toHaveTextContent(
       '이 서버의 운영자에게 요청하세요.',
     );

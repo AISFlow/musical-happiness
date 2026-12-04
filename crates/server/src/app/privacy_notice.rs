@@ -9,27 +9,37 @@
 //! (the account still owed it) before it is written. An account is owed the notice once
 //! it is a year old ([`NOTICE_AGE`]): a year of use is what the notice reports on.
 //!
-//! The claim is the record: a notice the queue loses with a stopped server is not sent
-//! again that year, and the person reads it all in their account's settings at any time.
-//! With `annual_privacy_notice` on, the server sweeps every hour, and rests a day after
-//! a sweep that read every account; the operator's command on the administration socket
-//! runs one sweep now, from where the operator's last one stopped.
+//! What became of each notice is written to its claim: delivered when the mail server
+//! took it, refused when it refused it for good, and the year's notice is not sent again
+//! to either. Any other end (given up, withdrawn, lost with a stopped server) leaves the
+//! claim to wait, and its account is owed the notice again a day after the claim
+//! (`fvoci_store::CLAIM_ANSWERED_WITHIN`). The notice says what was given to third
+//! parties as the operator tells it (`privacy_notice_provision`): without that, no
+//! notice is sent.
+//!
+//! With `annual_privacy_notice` on, the server sweeps every five minutes while a sweep
+//! stops short (the queue had no room left), and rests a day after a sweep that read
+//! every account; the operator's command on the administration socket runs one sweep
+//! now, from where the operator's last one stopped.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fvoci_model::PersonalDataPackage;
-use fvoci_store::{NOTICE_WINDOW_MOST, NoticeClaim, NoticeRecipient};
+use fvoci_store::{NOTICE_WINDOW_MOST, NoticeClaim, NoticeOutcome, NoticeRecipient};
+use serde::Serialize;
 
 use super::App;
 use super::language::Language;
-use super::mail::{AnnualNotice, Content, Letter, PrivacyContact, Queued};
+use super::mail::{AnnualNotice, Content, Delivered, Letter, PrivacyContact, Provision, Queued};
 use crate::auth::now_millis;
+use crate::config::NoticeProvision;
 use crate::error::AppError;
 use crate::scheduler::RecurringTask;
 
-/// How often the server looks for accounts owed the notice, while it is on.
-const NOTICE_INTERVAL: Duration = Duration::from_hours(1);
+/// How often the server looks for accounts owed the notice, while it is on: a sweep
+/// that stopped for room goes on this soon after, as the queue empties.
+const NOTICE_INTERVAL: Duration = Duration::from_mins(5);
 
 /// How long the server rests after a sweep that read every account: an account turns a
 /// year old by the day.
@@ -43,11 +53,13 @@ const NOTICE_AGE: i64 = 365 * 24 * 60 * 60 * 1000;
 const NOTICE_MOST_WINDOWS: usize = 100;
 
 /// The privacy policy and the server, as absolute URLs: where the law's notices send a
-/// person to read the policy or to ask the operator.
+/// person to read the policy or to ask the operator; and what the yearly notice says
+/// was given to third parties.
 #[derive(Debug, Clone)]
 pub(crate) struct PrivacyLinks {
     policy: Option<String>,
     server: String,
+    provision: Option<Provision>,
 }
 
 impl PrivacyLinks {
@@ -58,21 +70,28 @@ impl PrivacyLinks {
             server: &self.server,
         }
     }
+
+    /// What the yearly notice says was given to third parties, its record as an
+    /// absolute URL; `None` while the operator has not said (`privacy_notice_provision`).
+    fn provision(&self) -> Option<&Provision> {
+        self.provision.as_ref()
+    }
 }
 
-/// What one sweep did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NoticeSweep {
+/// What one sweep did, as the operator's command answers it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoticeSweep {
     /// The calendar year (UTC) whose notices it claimed.
-    pub(crate) year: i32,
+    pub year: i32,
     /// How many notices it claimed and queued.
-    pub(crate) queued: u64,
+    pub queued: u64,
     /// Whether it read every account to the last: not when the mail queue had no room
     /// left, nor past [`NOTICE_MOST_WINDOWS`] windows.
-    pub(crate) complete: bool,
+    pub complete: bool,
     /// The account after which the next sweep reads where this one stopped; `None`
     /// from the first (and once it read every account).
-    pub(crate) next_after: Option<String>,
+    pub next_after: Option<String>,
 }
 
 /// What the checks of one notice's delivery read, and the address its message was
@@ -121,10 +140,14 @@ struct Progress {
 }
 
 /// Starts the server's own sweeps of the yearly notice; `None` while
-/// `annual_privacy_notice` or outgoing mail is off.
+/// `annual_privacy_notice` or outgoing mail is off, or `privacy_notice_provision` is
+/// not set (which the configuration's check warned of at start).
 pub(crate) fn start_upkeep(app: &App) -> Option<RecurringTask> {
     let config = app.config();
-    if !config.legal.annual_privacy_notice || !config.mail_enabled() {
+    if !config.legal.annual_privacy_notice
+        || !config.mail_enabled()
+        || app.settings().legal().provision.is_none()
+    {
         return None;
     }
     let app = app.clone();
@@ -144,25 +167,30 @@ pub(crate) fn start_upkeep(app: &App) -> Option<RecurringTask> {
 fn year_of(millis: i64) -> Result<i32, AppError> {
     jiff::Timestamp::from_millisecond(millis)
         .map(|time| i32::from(jiff::tz::TimeZone::UTC.to_datetime(time).year()))
-        .map_err(|_| AppError::internal("current timestamp is outside supported years"))
+        .map_err(|error| AppError::internal(format!("the time {millis} has no year: {error}")))
 }
 
 impl App {
-    /// The privacy policy (`privacy_url`) as an absolute URL, a path of the server read
+    /// The privacy policy (`privacy_url`) and the record of what was given to third
+    /// parties (`privacy_notice_provision`) as absolute URLs, a path of the server read
     /// at `server_url`, and the server's own address.
     pub(crate) fn privacy_links(&self) -> PrivacyLinks {
         let server = self.settings().server_url();
-        let policy = self.settings().legal().privacy.as_ref().map(|url| {
-            let url = url.as_str();
+        let absolute = |url: &str| {
             if url.starts_with('/') {
                 server.at(url)
             } else {
                 url.to_owned()
             }
-        });
+        };
+        let legal = self.settings().legal();
         PrivacyLinks {
-            policy,
+            policy: legal.privacy.as_ref().map(|url| absolute(url.as_str())),
             server: server.as_str().to_owned(),
+            provision: legal.provision.as_ref().map(|provision| match provision {
+                NoticeProvision::None => Provision::None,
+                NoticeProvision::Record(record) => Provision::Record(absolute(record.as_str())),
+            }),
         }
     }
 
@@ -182,16 +210,22 @@ impl App {
     ///
     /// # Errors
     ///
-    /// 404, as for a route that is not there, while outgoing mail is off; an error if
-    /// the server lock is not held or a query fails, after which the notices claimed
-    /// before it are still sent.
-    pub(crate) async fn send_privacy_notices(
+    /// 404, as for a route that is not there, while outgoing mail is off; 409 while
+    /// `privacy_notice_provision` is not set; an error if the server lock is not held or
+    /// a query fails, after which the notices claimed before it are still sent.
+    pub async fn send_privacy_notices(
         &self,
         now: i64,
         after: Option<String>,
     ) -> Result<NoticeSweep, AppError> {
         if !self.config().mail_enabled() {
             return Err(AppError::not_found("route"));
+        }
+        if self.settings().legal().provision.is_none() {
+            return Err(AppError::conflict(
+                "privacy_notice_provision is not set: the yearly notice must say what was \
+                 given to third parties, \"none\" or the address of the record of it",
+            ));
         }
         self.sweep_privacy_notices(now, after).await
     }
@@ -269,7 +303,7 @@ impl App {
                 .await?;
             // The places the claim found nobody for are given back as they drop.
             for (user_id, place) in batch.claimed.into_iter().zip(places) {
-                app.mail_privacy_notice(place, user_id, year);
+                app.mail_privacy_notice(place, user_id, year, now);
                 queued += 1;
             }
             after = batch.next_after;
@@ -286,10 +320,11 @@ impl App {
         })
     }
 
-    /// Mails the notice of `year` claimed for `user_id`, in the background, while the
-    /// account is still owed it when its turn comes, and, once the message is written,
-    /// while the account's address is still the one it was written to.
-    fn mail_privacy_notice(&self, place: Queued, user_id: String, year: i32) {
+    /// Mails the notice of `year` claimed for `user_id` at `claimed_at`, in the
+    /// background, while the account is still owed it when its turn comes, and, once
+    /// the message is written, while the account's address is still the one it was
+    /// written to; and writes to the claim what became of it.
+    fn mail_privacy_notice(&self, place: Queued, user_id: String, year: i32, claimed_at: i64) {
         let app = self.clone();
         let links = self.privacy_links();
         let settings = self.settings().server_url().at("/?settings=privacy");
@@ -306,15 +341,19 @@ impl App {
                             let recipient = recipient.ok_or_else(|| {
                                 AppError::internal("a yearly notice written before it was asked")
                             })?;
+                            let provision = links.provision().ok_or_else(|| {
+                                AppError::internal("a yearly notice with no word of provision")
+                            })?;
                             let notice = AnnualNotice {
                                 year,
                                 sources: &recipient.sources,
                                 settings: &settings,
                                 contact: links.contact(),
+                                provision,
                             };
                             let language = Language::written_in(&recipient.language);
                             Ok::<Letter, AppError>(Letter {
-                                content: Content::annual_privacy_notice(&notice, language),
+                                content: Content::annual_privacy_notice(&notice, language)?,
                                 to: recipient.email,
                             })
                         }
@@ -324,8 +363,10 @@ impl App {
                         let user_id = user_id.clone();
                         let read = Arc::clone(&read);
                         async move {
-                            let recipient =
-                                app.store().privacy_notice_recipient(&user_id, year).await?;
+                            let recipient = app
+                                .store()
+                                .privacy_notice_recipient(&user_id, year, claimed_at)
+                                .await?;
                             Ok::<bool, AppError>(
                                 read.lock().expect("lock poisoned").stands(recipient),
                             )
@@ -333,9 +374,52 @@ impl App {
                     },
                 )
                 .await;
-            if let Err(error) = outcome {
-                tracing::warn!(%error, "unable to deliver a yearly privacy notice");
-            }
+            app.record_notice_outcome(&user_id, year, claimed_at, outcome)
+                .await;
         });
+    }
+
+    /// Writes to the claim of `user_id`'s notice of `year`, made at `claimed_at`, what
+    /// became of its message: delivered or refused. Any other end leaves the claim, and
+    /// the account is owed the notice again a day after it; `deliver` logged and counted
+    /// the message's end already.
+    async fn record_notice_outcome(
+        &self,
+        user_id: &str,
+        year: i32,
+        claimed_at: i64,
+        outcome: Result<Delivered, AppError>,
+    ) {
+        let written = match outcome {
+            Ok(Delivered::Sent) => NoticeOutcome::Delivered,
+            Ok(Delivered::Refused) => NoticeOutcome::Refused,
+            Ok(Delivered::GivenUp | Delivered::Withdrawn | Delivered::Unwritten) => {
+                tracing::debug!(
+                    year,
+                    "a yearly privacy notice is owed again a day after its claim"
+                );
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(%error, year, "unable to deliver a yearly privacy notice");
+                return;
+            }
+        };
+        match self
+            .store()
+            .record_privacy_notice_outcome(user_id, year, claimed_at, written, now_millis())
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => tracing::debug!(
+                year,
+                "the claim of a yearly privacy notice was made again or ended meanwhile"
+            ),
+            Err(error) => tracing::warn!(
+                %error,
+                year,
+                "unable to record what became of a yearly privacy notice"
+            ),
+        }
     }
 }

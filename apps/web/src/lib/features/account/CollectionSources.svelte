@@ -62,13 +62,14 @@
     }
   }
 
+  /** What the data of a source is processed for: one purpose for each kind. */
   function purpose(source: CollectionSource): string {
-    switch (source.purpose) {
-      case 'account_service':
+    switch (source.kind) {
+      case 'direct':
         return m.account_privacy_purpose_account_service();
-      case 'organization_sign_in':
+      case 'oidc':
         return m.account_privacy_purpose_organization_sign_in();
-      case 'invitation_delivery':
+      case 'invitation':
         return m.account_privacy_purpose_invitation_delivery();
     }
   }

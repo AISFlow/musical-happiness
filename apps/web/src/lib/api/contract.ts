@@ -10331,8 +10331,9 @@ export interface components {
             };
         };
         /**
-         * @description What PIPA Article 20 asks to be told of an account: where its data came from, what
-         *     each source's data is processed for, and how to have the processing stopped.
+         * @description What PIPA Article 20 asks to be told of an account: where its data came from, and
+         *     how to have the processing stopped. What each source's data is processed for is not
+         *     sent: each source's `kind` has one purpose, which `CollectionSource` names.
          */
         CollectionNotice: {
             /** @description The sources, oldest first (by `firstAt`, then by kind). */
@@ -10341,14 +10342,8 @@ export interface components {
             suspensionRight: components["schemas"]["SuspensionRight"];
         };
         /**
-         * @description What the data of a source is processed for: a key that the reader's language turns
-         *     into its text (`account_service`, `organization_sign_in`, `invitation_delivery`).
-         * @enum {string}
-         */
-        CollectionPurpose: "account_service" | "organization_sign_in" | "invitation_delivery";
-        /**
-         * @description One source of an account's personal data; `kind` says which, and each kind has one
-         *     purpose (`purpose`).
+         * @description One source of an account's personal data; `kind` says which, and so what its data
+         *     is processed for: each kind has one purpose, which its variant names.
          */
         CollectionSource: (components["schemas"]["DirectCollection"] & {
             /** @enum {string} */
@@ -11181,8 +11176,6 @@ export interface components {
              * @description When the account was made, in milliseconds since the Unix epoch.
              */
             firstAt: number;
-            /** @description What it is processed for: always `account_service`. */
-            purpose: components["schemas"]["CollectionPurpose"];
         };
         /** @description Rule on a board defining when one of its cards counts as completed (`done`). */
         DoneWhen: {
@@ -11738,14 +11731,15 @@ export interface components {
         InvitationCollection: {
             /**
              * Format: int64
-             * @description When the invitation the account was made with was made, in milliseconds since
-             *     the Unix epoch.
+             * @description When the link the account was made with was made for the person's address, in
+             *     milliseconds since the Unix epoch.
              */
             firstAt: number;
-            /** @description The name, as it is now, of the organization that invited; `null` once it is gone. */
+            /**
+             * @description The name the organization that invited had when the account was made; `null` if
+             *     it had none.
+             */
             organization: string | null;
-            /** @description What it is processed for: always `invitation_delivery`. */
-            purpose: components["schemas"]["CollectionPurpose"];
         };
         /** @description A request to email an existing invitation to one or more recipients. */
         InvitationMail: {
@@ -13047,12 +13041,10 @@ export interface components {
              */
             issuer: string | null;
             /**
-             * @description The name, as it is now, of the organization whose provider it is; `null` once
-             *     the organization is gone, or for an identity that names none.
+             * @description The name the organization whose provider it is had when the identity was tied,
+             *     or the account made; `null` for an identity that names none.
              */
             organization: string | null;
-            /** @description What it is processed for: always `organization_sign_in`. */
-            purpose: components["schemas"]["CollectionPurpose"];
         };
         /**
          * @description The provider an organization moved away from, kept for a while: nobody signs in

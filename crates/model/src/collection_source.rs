@@ -20,8 +20,10 @@ use crate::compliance::ParseComplianceValueError;
 pub enum AccountOrigin {
     /// Its person signed up: everything of it came from them.
     Direct,
-    /// Its person accepted an organization's invitation without an account, or
-    /// confirmed a registration they began through one.
+    /// Its person made it with the link an organization mailed to the address a person
+    /// of the organization entered, at that address (accepted at once, or by a
+    /// registration they confirmed). Any other link takes the address its person types,
+    /// and makes a [`Self::Direct`] account.
     Invitation,
     /// Its person signed in through an organization's provider for the first time,
     /// which vouched for who they are and gave their name and address.
@@ -59,34 +61,23 @@ impl FromStr for AccountOrigin {
     }
 }
 
-/// What the data of a source is processed for: a key that the reader's language turns
-/// into its text (`account_service`, `organization_sign_in`, `invitation_delivery`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum CollectionPurpose {
-    /// To keep the account its person made and give them the service they use with it.
-    AccountService,
-    /// To let an organization's provider sign its person in, and to show the name and
-    /// keep the address the provider gives.
-    OrganizationSignIn,
-    /// To deliver an organization's invitation, and to make the account its link was
-    /// accepted with.
-    InvitationDelivery,
-}
-
-/// One source of an account's personal data; `kind` says which, and each kind has one
-/// purpose (`purpose`).
+/// One source of an account's personal data; `kind` says which, and so what its data
+/// is processed for: each kind has one purpose, which its variant names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CollectionSource {
-    /// The person gave it themselves, signing up.
+    /// The person gave it themselves, signing up or joining through a link. Processed to
+    /// keep the account and give them the service they use with it.
     Direct(DirectCollection),
     /// An organization's `OpenID Connect` provider gave it: who the person is there,
     /// their address and their name. One for each identity tied to the account, and
-    /// one for an account a provider made whose identity is no longer tied.
+    /// one for an account a provider made whose identity is no longer tied. Processed to
+    /// let the provider sign the person in, and to show the name and keep the address
+    /// it gives.
     Oidc(OidcCollection),
-    /// An administrator of an organization entered the person's address to invite them,
-    /// and the account was made with that invitation.
+    /// A person of an organization entered the person's address to invite them, and the
+    /// account was made at that address with the link made for it alone. Processed to
+    /// deliver the invitation and make the account its link was accepted with.
     Invitation(InvitationCollection),
 }
 
@@ -94,8 +85,6 @@ pub enum CollectionSource {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectCollection {
-    /// What it is processed for: always `account_service`.
-    pub purpose: CollectionPurpose,
     /// When the account was made, in milliseconds since the Unix epoch.
     pub first_at: i64,
 }
@@ -104,13 +93,11 @@ pub struct DirectCollection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OidcCollection {
-    /// What it is processed for: always `organization_sign_in`.
-    pub purpose: CollectionPurpose,
     /// The provider's issuer; `null` for the provider that made an account whose
     /// identity is no longer tied to it.
     pub issuer: Option<String>,
-    /// The name, as it is now, of the organization whose provider it is; `null` once
-    /// the organization is gone, or for an identity that names none.
+    /// The name the organization whose provider it is had when the identity was tied,
+    /// or the account made; `null` for an identity that names none.
     pub organization: Option<String>,
     /// When the identity was first tied, or the account made, in milliseconds since
     /// the Unix epoch.
@@ -121,12 +108,11 @@ pub struct OidcCollection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InvitationCollection {
-    /// What it is processed for: always `invitation_delivery`.
-    pub purpose: CollectionPurpose,
-    /// The name, as it is now, of the organization that invited; `null` once it is gone.
+    /// The name the organization that invited had when the account was made; `null` if
+    /// it had none.
     pub organization: Option<String>,
-    /// When the invitation the account was made with was made, in milliseconds since
-    /// the Unix epoch.
+    /// When the link the account was made with was made for the person's address, in
+    /// milliseconds since the Unix epoch.
     pub first_at: i64,
 }
 
@@ -134,17 +120,13 @@ impl CollectionSource {
     /// What the person gave themselves, signing up at `first_at`.
     #[must_use]
     pub const fn direct(first_at: i64) -> Self {
-        Self::Direct(DirectCollection {
-            purpose: CollectionPurpose::AccountService,
-            first_at,
-        })
+        Self::Direct(DirectCollection { first_at })
     }
 
     /// What the provider `issuer` of `organization` gave, first at `first_at`.
     #[must_use]
     pub const fn oidc(issuer: Option<String>, organization: Option<String>, first_at: i64) -> Self {
         Self::Oidc(OidcCollection {
-            purpose: CollectionPurpose::OrganizationSignIn,
             issuer,
             organization,
             first_at,
@@ -155,20 +137,9 @@ impl CollectionSource {
     #[must_use]
     pub const fn invitation(organization: Option<String>, first_at: i64) -> Self {
         Self::Invitation(InvitationCollection {
-            purpose: CollectionPurpose::InvitationDelivery,
             organization,
             first_at,
         })
-    }
-
-    /// What the data of the source is processed for.
-    #[must_use]
-    pub const fn purpose(&self) -> CollectionPurpose {
-        match self {
-            Self::Direct(source) => source.purpose,
-            Self::Oidc(source) => source.purpose,
-            Self::Invitation(source) => source.purpose,
-        }
     }
 
     /// When the source first gave the data, in milliseconds since the Unix epoch.
@@ -179,12 +150,6 @@ impl CollectionSource {
             Self::Oidc(source) => source.first_at,
             Self::Invitation(source) => source.first_at,
         }
-    }
-
-    /// Whether somebody other than the person gave the data: what Article 20 is about.
-    #[must_use]
-    pub const fn is_third_party(&self) -> bool {
-        !matches!(self, Self::Direct(_))
     }
 }
 
@@ -211,8 +176,9 @@ pub struct SuspensionRight {
     pub suspended_at: Option<i64>,
 }
 
-/// What PIPA Article 20 asks to be told of an account: where its data came from, what
-/// each source's data is processed for, and how to have the processing stopped.
+/// What PIPA Article 20 asks to be told of an account: where its data came from, and
+/// how to have the processing stopped. What each source's data is processed for is not
+/// sent: each source's `kind` has one purpose, which [`CollectionSource`] names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectionNotice {
@@ -220,15 +186,6 @@ pub struct CollectionNotice {
     pub sources: Vec<CollectionSource>,
     /// The right to have the processing stopped (Article 37).
     pub suspension_right: SuspensionRight,
-}
-
-impl CollectionNotice {
-    /// Whether any source is one other than the person: an organization's provider or
-    /// invitation.
-    #[must_use]
-    pub fn has_third_party_source(&self) -> bool {
-        self.sources.iter().any(CollectionSource::is_third_party)
-    }
 }
 
 #[cfg(test)]
@@ -251,36 +208,8 @@ mod tests {
         assert!("".parse::<AccountOrigin>().is_err());
     }
 
-    #[test]
-    fn each_kind_carries_its_one_purpose() {
-        let sources = [
-            CollectionSource::direct(1),
-            CollectionSource::oidc(Some("https://id.example".to_owned()), None, 2),
-            CollectionSource::invitation(Some("Acme".to_owned()), 3),
-        ];
-        let purposes: Vec<CollectionPurpose> =
-            sources.iter().map(CollectionSource::purpose).collect();
-        assert_eq!(
-            purposes,
-            [
-                CollectionPurpose::AccountService,
-                CollectionPurpose::OrganizationSignIn,
-                CollectionPurpose::InvitationDelivery,
-            ]
-        );
-        let third: Vec<bool> = sources
-            .iter()
-            .map(CollectionSource::is_third_party)
-            .collect();
-        assert_eq!(third, [false, true, true]);
-        assert_eq!(
-            sources.iter().map(CollectionSource::first_at).sum::<i64>(),
-            6
-        );
-    }
-
     /// The wire form is the documented one: `kind` beside the fields, in camel case,
-    /// and the purpose and the law as their keys.
+    /// and the law as its key.
     #[test]
     fn the_wire_form_is_tagged_by_kind() {
         let notice = CollectionNotice {
@@ -299,10 +228,8 @@ mod tests {
             written,
             json!({
                 "sources": [
-                    {"kind": "invitation", "purpose": "invitation_delivery",
-                     "organization": "Acme", "firstAt": 10},
-                    {"kind": "oidc", "purpose": "organization_sign_in", "issuer": null,
-                     "organization": null, "firstAt": 20},
+                    {"kind": "invitation", "organization": "Acme", "firstAt": 10},
+                    {"kind": "oidc", "issuer": null, "organization": null, "firstAt": 20},
                 ],
                 "suspensionRight": {"law": "pipa_article_37",
                     "privacyUrl": "https://fvoci.test/privacy", "suspendedAt": null},
@@ -310,6 +237,5 @@ mod tests {
         );
         let read: CollectionNotice = serde_json::from_value(written).expect("read back");
         assert_eq!(read, notice);
-        assert!(read.has_third_party_source());
     }
 }

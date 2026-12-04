@@ -35,7 +35,6 @@ export {
   type CardRevertInput,
   type CardRevertOutput,
   type CollectionNotice,
-  type CollectionPurpose,
   type CollectionSource,
   type ConsentRecord,
   type ConsentSource,

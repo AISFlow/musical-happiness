@@ -387,13 +387,12 @@ impl Store {
             let user_id = match acceptor {
                 Acceptor::Account(user_id) => user_id.to_owned(),
                 Acceptor::NewAccount { user, skip_handle } => {
+                    let origin = Origin::of_link(&link, &user.email);
                     accounts::insert_account_from(
                         scope,
                         user,
                         InstanceRole::User,
-                        Origin::Invitation {
-                            invited_at: link.created_at,
-                        },
+                        origin,
                         skip_handle,
                     )
                     .await?;
@@ -405,13 +404,12 @@ impl Store {
                     if let Some((browser, turn)) = replacing {
                         signups::discard_of_browser(scope, browser, turn).await?;
                     }
+                    let origin = Origin::of_link(&link, &user.email);
                     accounts::insert_account_from(
                         scope,
                         user,
                         InstanceRole::User,
-                        Origin::Invitation {
-                            invited_at: link.created_at,
-                        },
+                        origin,
                         skip_handle,
                     )
                     .await?;

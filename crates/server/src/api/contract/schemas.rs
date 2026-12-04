@@ -422,7 +422,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("PersonalDataPackage", Members::All),
     ("CollectionNotice", Members::All),
     ("CollectionSource", Members::AsWritten),
-    ("CollectionPurpose", Members::AsWritten),
     ("DirectCollection", Members::All),
     ("OidcCollection", Members::All),
     ("InvitationCollection", Members::All),

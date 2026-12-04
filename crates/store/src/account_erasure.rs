@@ -481,7 +481,7 @@ impl Store {
                      delete_after = NULL, terms_version = NULL, terms_accepted_at = NULL, \
                      privacy_version = NULL, privacy_accepted_at = NULL, \
                      age_confirmed_at = NULL, processing_suspended_at = NULL, \
-                     processing_suspended_reason = NULL, origin_org_id = NULL, \
+                     processing_suspended_reason = NULL, origin_org_name = NULL, \
                      origin_at = NULL, is_admin = ",
                 );
                 sql.bind(false)

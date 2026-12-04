@@ -20,12 +20,12 @@ struct SendPrivacyNoticesData {
 }
 
 /// Claims and queues the yearly privacy notice (PIPA Article 20-2) of the accounts owed
-/// it, as the server does every hour with `annual_privacy_notice` on, whether or not
+/// it, as the server does by itself with `annual_privacy_notice` on, whether or not
 /// it is: one sweep, from the account after `after`, as far as the mail queue has room.
 /// 200 with the year, how many it queued, whether it read every account (`complete`:
 /// not when the queue had no room left), and where the next goes on from
 /// (`nextAfter`); 400 for an `after` that is no identifier; 404 while outgoing mail is
-/// off.
+/// off; 409 while `privacy_notice_provision` is not set.
 pub(super) async fn handle_send(State(app): State<App>, body: Bytes) -> ApiResult {
     let result = async {
         // No body is a sweep from the first account, as `{}` and `null` are.
@@ -44,12 +44,7 @@ pub(super) async fn handle_send(State(app): State<App>, body: Bytes) -> ApiResul
             );
         }
         let swept = app.send_privacy_notices(now_millis(), after).await?;
-        Ok(json_response(&serde_json::json!({
-            "year": swept.year,
-            "queued": swept.queued,
-            "complete": swept.complete,
-            "nextAfter": swept.next_after,
-        })))
+        Ok(json_response(&swept))
     }
     .await;
     record_operator(

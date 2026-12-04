@@ -7,6 +7,18 @@ use fvoci_model::{CollectionSource, TimeZone, WorkspaceRole, day_at};
 
 use super::content::{Content, PLACE_LONGEST, escape, one_line};
 use crate::app::language::Language;
+use crate::error::AppError;
+
+/// What the yearly notice says of the personal data given to third parties (PIPA Article
+/// 20-2): the operator's word (`privacy_notice_provision`), since only they know.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Provision {
+    /// None was given to a third party.
+    None,
+    /// The operator's record of what was given, to whom, for what and which items, as
+    /// an absolute URL.
+    Record(String),
+}
 
 /// Where a person asks to have the processing of their data stopped, or their data
 /// deleted (Article 37): the privacy policy, or else the operator of the server.
@@ -83,7 +95,7 @@ impl PrivacyContact<'_> {
 
 impl Content {
     /// The message with the notice of PIPA Article 20 after it: who entered the address
-    /// it was sent to (an administrator of `organization`, as the message names it),
+    /// it was sent to (a person in `organization`, as the message names it),
     /// that it may be ignored, what is kept of the address for a link of `role`, and
     /// where to ask for the processing to stop or the address to go.
     pub(crate) fn with_invitation_notice(
@@ -97,7 +109,7 @@ impl Content {
         let (why, kept, asking) = match language {
             Language::English => (
                 format!(
-                    "Why you received this: an administrator of {} entered this address to invite you. If you were not expecting it, simply ignore this message.",
+                    "Why you received this: a person in {} entered this address to invite you. If you were not expecting it, simply ignore this message.",
                     if name.is_empty() {
                         "an organization"
                     } else {
@@ -116,7 +128,7 @@ impl Content {
             ),
             Language::Korean => (
                 format!(
-                    "이 메일을 받은 이유: {}의 관리자가 초대하려고 이 주소를 입력했습니다. 초대를 기다리지 않았다면 이 메일을 무시하면 됩니다.",
+                    "이 메일을 받은 이유: {}에 속한 사람이 초대하려고 이 주소를 입력했습니다. 초대를 기다리지 않았다면 이 메일을 무시하면 됩니다.",
                     if name.is_empty() {
                         "어느 조직"
                     } else {
@@ -159,10 +171,14 @@ impl Content {
     /// The yearly notice of how the account's data was collected, used and given
     /// (Article 20-2), in the person's language, or in Korean and then English for one
     /// who chose none.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a source whose time has no day of the calendar.
     pub(crate) fn annual_privacy_notice(
         notice: &AnnualNotice<'_>,
         language: Option<Language>,
-    ) -> Self {
+    ) -> Result<Self, AppError> {
         let languages: &[Language] = match language {
             Some(Language::English) => &[Language::English],
             Some(Language::Korean) => &[Language::Korean],
@@ -175,7 +191,7 @@ impl Content {
         let parts: Vec<Vec<Paragraph>> = languages
             .iter()
             .map(|language| notice.paragraphs(*language))
-            .collect();
+            .collect::<Result<_, AppError>>()?;
         let plain: Vec<String> = parts
             .iter()
             .map(|part| {
@@ -188,7 +204,7 @@ impl Content {
             .map(|part| part.iter().map(Paragraph::html).collect())
             .collect();
         let first = languages.first().copied().unwrap_or(Language::English);
-        Self {
+        Ok(Self {
             subject: subjects.join(" / "),
             plain: format!("{}\n", plain.join("\n\n----\n\n")),
             html: format!(
@@ -197,7 +213,7 @@ impl Content {
                 html.join("<hr>")
             ),
             language: first,
-        }
+        })
     }
 }
 
@@ -212,6 +228,8 @@ pub(crate) struct AnnualNotice<'a> {
     pub(crate) settings: &'a str,
     /// Where to ask for the processing to stop.
     pub(crate) contact: PrivacyContact<'a>,
+    /// What was given to third parties.
+    pub(crate) provision: &'a Provision,
 }
 
 impl AnnualNotice<'_> {
@@ -225,7 +243,7 @@ impl AnnualNotice<'_> {
         }
     }
 
-    fn paragraphs(&self, language: Language) -> Vec<Paragraph> {
+    fn paragraphs(&self, language: Language) -> Result<Vec<Paragraph>, AppError> {
         let mut paragraphs = Vec::new();
         let (lead, purposes, items, sources) = match language {
             Language::English => (
@@ -251,11 +269,12 @@ impl AnnualNotice<'_> {
         paragraphs.push(Paragraph::of(purposes.to_owned()));
         paragraphs.push(Paragraph::of(items.to_owned()));
         paragraphs.push(self.processors(language));
+        paragraphs.push(self.provision(language));
         let lines: Vec<String> = self
             .sources
             .iter()
-            .map(|source| format!("- {}", source_line(source, language)))
-            .collect();
+            .map(|source| Ok(format!("- {}", source_line(source, language)?)))
+            .collect::<Result<_, AppError>>()?;
         paragraphs.push(Paragraph::of(format!("{sources}\n{}", lines.join("\n"))));
         paragraphs.push(Paragraph::linking(
             match language {
@@ -272,7 +291,27 @@ impl AnnualNotice<'_> {
                 Language::Korean => "개인정보의 처리 정지(제37조)를 요구하거나, 계정 설정에서 계정을 직접 삭제할 수 있습니다.",
             },
         ));
-        paragraphs
+        Ok(paragraphs)
+    }
+
+    /// What was given to third parties: nothing, or what the operator's record lists.
+    fn provision(&self, language: Language) -> Paragraph {
+        match (self.provision, language) {
+            (Provision::None, Language::English) => Paragraph::of(
+                "Provision to third parties: we provided your personal data to no third party.".to_owned(),
+            ),
+            (Provision::None, Language::Korean) => {
+                Paragraph::of("제3자 제공: 제3자에게 제공한 개인정보가 없습니다.".to_owned())
+            }
+            (Provision::Record(record), Language::English) => Paragraph::linking(
+                "Provision to third parties: whom we provided your personal data to, for what purpose, and which items, is in this record:".to_owned(),
+                record,
+            ),
+            (Provision::Record(record), Language::Korean) => Paragraph::linking(
+                "제3자 제공: 개인정보를 제공받은 자, 그 이용 목적과 제공한 항목은 다음 기록에 있습니다:".to_owned(),
+                record,
+            ),
+        }
     }
 
     /// Who else processes the data and where: the privacy policy lists the processors
@@ -300,8 +339,13 @@ impl AnnualNotice<'_> {
 }
 
 /// One source of the account's data, as a line of the notice.
-fn source_line(source: &CollectionSource, language: Language) -> String {
-    let day = day_at(source.first_at(), &TimeZone::default()).unwrap_or_default();
+fn source_line(source: &CollectionSource, language: Language) -> Result<String, AppError> {
+    let day = day_at(source.first_at(), &TimeZone::default()).ok_or_else(|| {
+        AppError::internal(format!(
+            "the time {} of a source has no day",
+            source.first_at()
+        ))
+    })?;
     let org = |name: Option<&str>| {
         let name = one_line(name.unwrap_or_default(), PLACE_LONGEST);
         match (name.is_empty(), language) {
@@ -310,21 +354,21 @@ fn source_line(source: &CollectionSource, language: Language) -> String {
             (true, Language::Korean) => "어느 조직".to_owned(),
         }
     };
-    match (source, language) {
+    Ok(match (source, language) {
         (CollectionSource::Direct(_), Language::English) => {
             format!(
-                "You gave it yourself when you signed up ({day}), for your account and the service."
+                "You gave it yourself when you made your account ({day}), for your account and the service."
             )
         }
         (CollectionSource::Direct(_), Language::Korean) => {
-            format!("가입하면서 직접 입력했습니다({day}). 계정과 서비스 제공에 씁니다.")
+            format!("계정을 만들면서 직접 입력했습니다({day}). 계정과 서비스 제공에 씁니다.")
         }
         (CollectionSource::Invitation(from), Language::English) => format!(
-            "{} invited you ({day}): an administrator there entered your email address to deliver the invitation.",
+            "{} invited you ({day}): a person in that organization entered your email address to deliver the invitation.",
             org(from.organization.as_deref())
         ),
         (CollectionSource::Invitation(from), Language::Korean) => format!(
-            "{}의 초대({day}): 그 조직의 관리자가 초대를 전하려고 이메일 주소를 입력했습니다.",
+            "{}의 초대({day}): 그 조직에 속한 사람이 초대를 전하려고 이메일 주소를 입력했습니다.",
             org(from.organization.as_deref())
         ),
         (CollectionSource::Oidc(from), Language::English) => format!(
@@ -339,14 +383,21 @@ fn source_line(source: &CollectionSource, language: Language) -> String {
             provider_host(from.issuer.as_deref())
                 .map_or_else(String::new, |host| format!("({host})"))
         ),
-    }
+    })
 }
 
 /// The host of a provider's issuer, which names the provider: providers have no other
-/// name the server keeps.
+/// name the server keeps. An issuer that is no URL with a host is named as it is.
 fn provider_host(issuer: Option<&str>) -> Option<String> {
-    let url = reqwest::Url::parse(issuer?).ok()?;
-    url.host_str().map(|host| one_line(host, PLACE_LONGEST))
+    let issuer = issuer?;
+    let host = match reqwest::Url::parse(issuer) {
+        Ok(url) => url.host_str().map(str::to_owned),
+        Err(error) => {
+            tracing::debug!(%error, issuer, "an issuer that is no URL is named as it is");
+            None
+        }
+    };
+    Some(one_line(host.as_deref().unwrap_or(issuer), PLACE_LONGEST))
 }
 
 #[cfg(test)]

@@ -62,6 +62,7 @@ mod overview;
 mod page;
 mod page_tree;
 mod person_name;
+mod personal_data;
 mod problem;
 mod public_containers;
 mod public_link;
@@ -181,8 +182,8 @@ pub use category::{
 };
 pub use client_config::ClientConfig;
 pub use collection_source::{
-    AccountOrigin, CollectionNotice, CollectionPurpose, CollectionSource, DirectCollection,
-    InvitationCollection, OidcCollection, SuspensionLaw, SuspensionRight,
+    AccountOrigin, CollectionNotice, CollectionSource, DirectCollection, InvitationCollection,
+    OidcCollection, SuspensionLaw, SuspensionRight,
 };
 pub use comment_version::CommentVersion;
 pub use compliance::{
@@ -194,11 +195,9 @@ pub use compliance::{
     OperatorPolicies, OperatorPoliciesRequest, OperatorReasonRequest, OperatorSuspensionRequest,
     OperatorSuspensionResult, OperatorUserOrganization, OperatorUserSearchRequest,
     OperatorUserSearchResponse, OperatorUserSummary, POLICY_VERSION_MAX_CHARS,
-    ParseComplianceValueError, PersonalDataAccount, PersonalDataApiToken, PersonalDataIdentity,
-    PersonalDataOrganization, PersonalDataPackage, PersonalDataSession, PersonalDataWorkspace,
-    PrivacyDestructionChannel, PrivacyDestructionEntry, PrivacyDestructionKind,
-    PrivacyDestructionPage, ReconsentRequest, operator_note, operator_reason,
-    operator_search_query, policy_version,
+    ParseComplianceValueError, PrivacyDestructionChannel, PrivacyDestructionEntry,
+    PrivacyDestructionKind, PrivacyDestructionPage, ReconsentRequest, operator_note,
+    operator_reason, operator_search_query, policy_version,
 };
 pub use container::{
     Container, ContainerError, ContainerKind, ContainerKinds, ContainerMember,
@@ -312,6 +311,10 @@ pub use page_tree::{DEFAULT_PAGE_DEPTH, DEFAULT_WIKI_PAGES, PageLimits, PageTree
 pub use person_name::{
     Credential, MAX_CREDENTIALS, NAME_PART_MAX_LENGTH, NameShown, PersonName, PersonNameChange,
     Title, UnknownCode,
+};
+pub use personal_data::{
+    PersonalDataAccount, PersonalDataApiToken, PersonalDataIdentity, PersonalDataOrganization,
+    PersonalDataPackage, PersonalDataSession, PersonalDataWorkspace,
 };
 pub use problem::{InvalidInput, PROBLEM_MEDIA_TYPE, Problem, json_pointer, pointer_token};
 pub use public_containers::PublicContainers;

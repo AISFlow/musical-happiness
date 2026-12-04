@@ -2540,7 +2540,7 @@
         "type": "object"
       },
       "CollectionNotice": {
-        "description": "What PIPA Article 20 asks to be told of an account: where its data came from, what\neach source's data is processed for, and how to have the processing stopped.",
+        "description": "What PIPA Article 20 asks to be told of an account: where its data came from, and\nhow to have the processing stopped. What each source's data is processed for is not\nsent: each source's `kind` has one purpose, which `CollectionSource` names.",
         "properties": {
           "sources": {
             "description": "The sources, oldest first (by `firstAt`, then by kind).",
@@ -2560,23 +2560,14 @@
         ],
         "type": "object"
       },
-      "CollectionPurpose": {
-        "description": "What the data of a source is processed for: a key that the reader's language turns\ninto its text (`account_service`, `organization_sign_in`, `invitation_delivery`).",
-        "enum": [
-          "account_service",
-          "organization_sign_in",
-          "invitation_delivery"
-        ],
-        "type": "string"
-      },
       "CollectionSource": {
-        "description": "One source of an account's personal data; `kind` says which, and each kind has one\npurpose (`purpose`).",
+        "description": "One source of an account's personal data; `kind` says which, and so what its data\nis processed for: each kind has one purpose, which its variant names.",
         "oneOf": [
           {
             "allOf": [
               {
                 "$ref": "#/components/schemas/DirectCollection",
-                "description": "The person gave it themselves, signing up."
+                "description": "The person gave it themselves, signing up or joining through a link. Processed to\nkeep the account and give them the service they use with it."
               },
               {
                 "properties": {
@@ -2593,13 +2584,13 @@
                 "type": "object"
               }
             ],
-            "description": "The person gave it themselves, signing up."
+            "description": "The person gave it themselves, signing up or joining through a link. Processed to\nkeep the account and give them the service they use with it."
           },
           {
             "allOf": [
               {
                 "$ref": "#/components/schemas/OidcCollection",
-                "description": "An organization's `OpenID Connect` provider gave it: who the person is there,\ntheir address and their name. One for each identity tied to the account, and\none for an account a provider made whose identity is no longer tied."
+                "description": "An organization's `OpenID Connect` provider gave it: who the person is there,\ntheir address and their name. One for each identity tied to the account, and\none for an account a provider made whose identity is no longer tied. Processed to\nlet the provider sign the person in, and to show the name and keep the address\nit gives."
               },
               {
                 "properties": {
@@ -2616,13 +2607,13 @@
                 "type": "object"
               }
             ],
-            "description": "An organization's `OpenID Connect` provider gave it: who the person is there,\ntheir address and their name. One for each identity tied to the account, and\none for an account a provider made whose identity is no longer tied."
+            "description": "An organization's `OpenID Connect` provider gave it: who the person is there,\ntheir address and their name. One for each identity tied to the account, and\none for an account a provider made whose identity is no longer tied. Processed to\nlet the provider sign the person in, and to show the name and keep the address\nit gives."
           },
           {
             "allOf": [
               {
                 "$ref": "#/components/schemas/InvitationCollection",
-                "description": "An administrator of an organization entered the person's address to invite them,\nand the account was made with that invitation."
+                "description": "A person of an organization entered the person's address to invite them, and the\naccount was made at that address with the link made for it alone. Processed to\ndeliver the invitation and make the account its link was accepted with."
               },
               {
                 "properties": {
@@ -2639,7 +2630,7 @@
                 "type": "object"
               }
             ],
-            "description": "An administrator of an organization entered the person's address to invite them,\nand the account was made with that invitation."
+            "description": "A person of an organization entered the person's address to invite them, and the\naccount was made at that address with the link made for it alone. Processed to\ndeliver the invitation and make the account its link was accepted with."
           }
         ]
       },
@@ -4312,15 +4303,10 @@
             "description": "When the account was made, in milliseconds since the Unix epoch.",
             "format": "int64",
             "type": "integer"
-          },
-          "purpose": {
-            "$ref": "#/components/schemas/CollectionPurpose",
-            "description": "What it is processed for: always `account_service`."
           }
         },
         "required": [
-          "firstAt",
-          "purpose"
+          "firstAt"
         ],
         "type": "object"
       },
@@ -5389,26 +5375,21 @@
         "description": "Data an organization's invitation brought.",
         "properties": {
           "firstAt": {
-            "description": "When the invitation the account was made with was made, in milliseconds since\nthe Unix epoch.",
+            "description": "When the link the account was made with was made for the person's address, in\nmilliseconds since the Unix epoch.",
             "format": "int64",
             "type": "integer"
           },
           "organization": {
-            "description": "The name, as it is now, of the organization that invited; `null` once it is gone.",
+            "description": "The name the organization that invited had when the account was made; `null` if\nit had none.",
             "type": [
               "string",
               "null"
             ]
-          },
-          "purpose": {
-            "$ref": "#/components/schemas/CollectionPurpose",
-            "description": "What it is processed for: always `invitation_delivery`."
           }
         },
         "required": [
           "firstAt",
-          "organization",
-          "purpose"
+          "organization"
         ],
         "type": "object"
       },
@@ -7861,22 +7842,17 @@
             ]
           },
           "organization": {
-            "description": "The name, as it is now, of the organization whose provider it is; `null` once\nthe organization is gone, or for an identity that names none.",
+            "description": "The name the organization whose provider it is had when the identity was tied,\nor the account made; `null` for an identity that names none.",
             "type": [
               "string",
               "null"
             ]
-          },
-          "purpose": {
-            "$ref": "#/components/schemas/CollectionPurpose",
-            "description": "What it is processed for: always `organization_sign_in`."
           }
         },
         "required": [
           "firstAt",
           "issuer",
-          "organization",
-          "purpose"
+          "organization"
         ],
         "type": "object"
       },
