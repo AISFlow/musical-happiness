@@ -4,13 +4,27 @@
 //! and a change of the organization's policy wait for each other, met at a gate.
 
 use fvoci_model::{
-    BoardFormPatch, ContainerPatch, FormSubmission, OrganizationPatch, consent_digest, new_id,
+    BoardForm, BoardFormPatch, BoardFormSettings, ContainerPatch, FormSubmission,
+    OrganizationPatch, consent_digest, new_id,
 };
 use fvoci_store::StoreError;
 
 use crate::board_forms::{board, form, refused_at, select, send, sent, token};
 use crate::common::{self, TestStore};
 use crate::lock_gate::{Gate, ended};
+
+/// The form `form` makes, asking for consent to "I agree".
+fn asking_consent(board_id: &str, user_id: &str, token: &str) -> BoardForm {
+    let made = form(board_id, user_id, token);
+    BoardForm {
+        settings: BoardFormSettings {
+            consent_required: true,
+            consent_text: "I agree".to_owned(),
+            ..made.settings
+        },
+        ..made
+    }
+}
 
 /// What is sent, consent given to "I agree".
 fn consenting(kind: &str) -> FormSubmission {
@@ -87,10 +101,9 @@ async fn a_submission_is_checked_against_the_form_and_policy_as_they_are_when_it
     test.teardown().await;
 }
 
-/// Each column of the line of what the card `card_id` was sent agreeing to, written
-/// over: refused, by the trigger that keeps the line as it was stored.
-async fn refuses_a_rewrite_of_what_it_agreed_to(test: &TestStore, card_id: &str) {
-    for (column, value) in [
+/// Each column of the line of what a card was sent agreeing to, with another value.
+fn rewrites() -> [(&'static str, String); 4] {
+    [
         ("consent_text", "'Other words'".to_owned()),
         (
             "consent_digest",
@@ -98,8 +111,13 @@ async fn refuses_a_rewrite_of_what_it_agreed_to(test: &TestStore, card_id: &str)
         ),
         ("accepted_at", "now()".to_owned()),
         ("card_id", format!("'{}'", new_id())),
-        ("form_id", format!("'{}'", new_id())),
-    ] {
+    ]
+}
+
+/// Each of `rewrites` of the line of what the card `card_id` was sent agreeing to:
+/// refused, by the trigger that keeps the line as it was stored.
+async fn refuses(test: &TestStore, card_id: &str, rewrites: &[(&str, String)]) {
+    for (column, value) in rewrites {
         let rewrite = format!(
             "UPDATE board_form_consents SET {column} = {value} WHERE card_id = '{card_id}'"
         );
@@ -115,8 +133,9 @@ async fn refuses_a_rewrite_of_what_it_agreed_to(test: &TestStore, card_id: &str)
     }
 }
 
-/// How many cards the board holds, and how many the form counts as its own.
-async fn taken(test: &TestStore, board_id: &str, form_id: &str) -> (usize, u64) {
+/// How many cards the board holds, how many the form counts as its own, and how many
+/// lines of what a card was sent agreeing to the organization keeps.
+async fn taken(test: &TestStore, board_id: &str, form_id: &str) -> (usize, u64, i64) {
     let cards = test
         .get_blocks(&fvoci_store::BlockFilter::container(board_id))
         .await
@@ -127,7 +146,8 @@ async fn taken(test: &TestStore, board_id: &str, form_id: &str) -> (usize, u64) 
         .expect("read")
         .expect("the form is there")
         .submission_count;
-    (cards.len(), counted)
+    let consents = test.count_rows("board_form_consents").await.expect("read");
+    (cards.len(), counted, consents)
 }
 
 #[tokio::test]
@@ -135,11 +155,8 @@ async fn a_card_keeps_the_words_it_was_sent_agreeing_to_and_other_words_are_refu
     let test = common::setup().await;
     let admin = common::user(&test, "admin").await;
     let board_id = board(&test, &admin).await;
-    let mut asking = form(&board_id, &admin, &token('c'));
-    asking.settings.consent_required = true;
-    asking.settings.consent_text = "I agree".to_owned();
     let made = test
-        .create_board_form(&asking)
+        .create_board_form(&asking_consent(&board_id, &admin, &token('c')))
         .await
         .expect("the form is made");
     let opened = test
@@ -156,7 +173,7 @@ async fn a_card_keeps_the_words_it_was_sent_agreeing_to_and_other_words_are_refu
         .expect("read")
         .expect("what the card was sent agreeing to");
     assert_eq!(kept.card_id, card.id);
-    assert_eq!(kept.form_id, made.id);
+    assert_eq!(kept.form_id.as_deref(), Some(made.id.as_str()));
     assert_eq!(kept.consent_text, "I agree");
     assert_eq!(kept.consent_digest, consent_digest("I agree"));
     assert_eq!(kept.accepted_at, 1_700_000_000_000);
@@ -182,7 +199,7 @@ async fn a_card_keeps_the_words_it_was_sent_agreeing_to_and_other_words_are_refu
     }
     assert_eq!(
         taken(&test, &board_id, &made.id).await,
-        (1, 1),
+        (1, 1, 1),
         "nothing written"
     );
     assert_eq!(
@@ -193,19 +210,28 @@ async fn a_card_keeps_the_words_it_was_sent_agreeing_to_and_other_words_are_refu
         Some("I agree".to_owned()),
         "the words agreed to stay what they were"
     );
-    refuses_a_rewrite_of_what_it_agreed_to(&test, &card.id).await;
+    let other_form = ("form_id", format!("'{}'", new_id()));
+    // Emptied while the form is there: only the form's deletion empties it.
+    let no_form = ("form_id", "NULL".to_owned());
+    refuses(
+        &test,
+        &card.id,
+        &[rewrites().as_slice(), &[other_form, no_form]].concat(),
+    )
+    .await;
 
     test.delete_board_form(&board_id, &made.id)
         .await
         .expect("the form goes");
+    refuses(&test, &card.id, &rewrites()).await;
     let kept = test
         .board_form_consent(&board_id, &card.id)
         .await
         .expect("read")
         .expect("the words stay without the form");
     assert_eq!(
-        (kept.form_id.as_str(), kept.consent_text.as_str()),
-        ("", "I agree")
+        (kept.form_id, kept.consent_text.as_str()),
+        (None, "I agree")
     );
     assert_eq!(
         test.board_form_consent(&new_id(), &card.id)
@@ -233,7 +259,7 @@ async fn a_card_waits_for_a_change_of_the_policy_and_is_refused_once_links_are_o
     let admin = common::user(&test, "admin").await;
     let board_id = board(&test, &admin).await;
     let made = test
-        .create_board_form(&form(&board_id, &admin, &token('p')))
+        .create_board_form(&asking_consent(&board_id, &admin, &token('p')))
         .await
         .expect("the form is made");
     let opened = test
@@ -248,28 +274,30 @@ async fn a_card_waits_for_a_change_of_the_policy_and_is_refused_once_links_are_o
     let mut gate = Gate::holding(&test, &off).await;
     let store = test.store.clone();
     let sending =
-        tokio::spawn(async move { send(&store, &opened, &token('p'), &sent("bug"), 0).await });
+        tokio::spawn(
+            async move { send(&store, &opened, &token('p'), &consenting("bug"), 0).await },
+        );
     gate.stopped(&sending).await;
     gate.commit().await;
     let error = ended(sending).await.expect_err("the links went off first");
     assert!(error.is_not_found(), "{error:?}");
     assert_eq!(
         taken(&test, &board_id, &made.id).await,
-        (0, 0),
+        (0, 0, 0),
         "nothing written"
     );
     test.teardown().await;
 }
 
 /// A change of the organization that does not happen (rolled back) lets the card that
-/// waited for it through.
+/// waited for it through, with what it agreed to.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_card_that_waited_for_a_change_rolled_back_is_taken() {
     let test = common::setup().await;
     let admin = common::user(&test, "admin").await;
     let board_id = board(&test, &admin).await;
     let made = test
-        .create_board_form(&form(&board_id, &admin, &token('r')))
+        .create_board_form(&asking_consent(&board_id, &admin, &token('r')))
         .await
         .expect("the form is made");
     let opened = test
@@ -284,11 +312,17 @@ async fn a_card_that_waited_for_a_change_rolled_back_is_taken() {
     let mut gate = Gate::holding(&test, &off).await;
     let store = test.store.clone();
     let sending =
-        tokio::spawn(async move { send(&store, &opened, &token('r'), &sent("bug"), 0).await });
+        tokio::spawn(
+            async move { send(&store, &opened, &token('r'), &consenting("bug"), 0).await },
+        );
     gate.stopped(&sending).await;
     gate.open().await;
     ended(sending).await.expect("taken: the links stayed on");
-    assert_eq!(taken(&test, &board_id, &made.id).await, (1, 1));
+    assert_eq!(
+        taken(&test, &board_id, &made.id).await,
+        (1, 1, 1),
+        "the card, its count and what it agreed to"
+    );
     test.teardown().await;
 }
 
@@ -331,7 +365,7 @@ async fn a_change_of_the_policy_waits_for_the_card_being_taken() {
         .expect("taken under the policy it held");
     let policy = ended(changing).await.expect("the links go off after it");
     assert!(!policy.public_links);
-    assert_eq!(taken(&test, &board_id, &made.id).await, (1, 1));
+    assert_eq!(taken(&test, &board_id, &made.id).await, (1, 1, 0));
     test.teardown().await;
 }
 

@@ -59,7 +59,7 @@ pub(crate) async fn forget_gone_cards(scope: &mut Scope<'_>) -> Result<(), Store
 
 impl Store {
     /// What the card `card_id` of the board `board_id` was sent agreeing to through an
-    /// intake form: the words, their digest, the form (empty once it is deleted) and
+    /// intake form: the words, their digest, the form (none once it is deleted) and
     /// when. `None` for a card the board does not have, and for one that was not sent
     /// through a form that asked for consent.
     ///
@@ -95,7 +95,7 @@ impl Store {
 fn consent_of_row(row: &Row) -> Result<FormConsentRecord, StoreError> {
     Ok(FormConsentRecord {
         card_id: row.id(0)?,
-        form_id: row.id(1)?,
+        form_id: row.opt_id(1)?,
         consent_digest: row.text(2)?,
         consent_text: row.text(3)?,
         accepted_at: row.time(4)?,

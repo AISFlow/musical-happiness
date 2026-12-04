@@ -11459,8 +11459,8 @@ export interface components {
             consentDigest: string;
             /** @description The words agreed to, as the form had them when the card was stored. */
             consentText: string;
-            /** @description The form it was sent through; empty once the form is deleted. */
-            formId: string;
+            /** @description The form it was sent through; none once the form is deleted. */
+            formId?: string | null;
         };
         /** @description A property of the board that a form asks for. */
         FormField: {

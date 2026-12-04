@@ -29,18 +29,35 @@ pub(super) fn if_none_match_matches(headers: &HeaderMap, current_etag: &str) -> 
     headers
         .get_all(IF_NONE_MATCH)
         .iter()
-        .filter_map(|value| value.to_str().ok())
-        .any(|value| {
-            let trimmed = value.trim();
-            if trimmed == "*" {
-                return true;
-            }
-            trimmed.split(',').any(|part| {
-                let candidate = part.trim();
-                let opaque = candidate.strip_prefix("W/").unwrap_or(candidate);
-                opaque == current_etag
-            })
-        })
+        .any(|value| names(value.as_bytes(), current_etag.as_bytes()))
+}
+
+/// Whether the field value `list` is `*`, or a list of entity tags one of which is
+/// `tag`, with or without a `W/`. It is read as bytes, tag by tag: a tag's quotes hold
+/// any byte but a quote (RFC 9110 §8.8.3: `obs-text`, and commas, included). What is
+/// no tag is passed over to the next comma.
+fn names(list: &[u8], tag: &[u8]) -> bool {
+    if list.trim_ascii() == b"*" {
+        return true;
+    }
+    let mut rest = list;
+    loop {
+        let element = rest.trim_ascii_start();
+        let opaque = element.strip_prefix(b"W/").unwrap_or(element);
+        let closing = opaque
+            .strip_prefix(b"\"")
+            .and_then(|inside| inside.iter().position(|&byte| byte == b'"'));
+        // A quoted tag runs to its closing quote, over any comma it holds.
+        let after = match closing {
+            Some(at) if &opaque[..at + 2] == tag => return true,
+            Some(at) => &opaque[at + 2..],
+            None => opaque,
+        };
+        match after.iter().position(|&byte| byte == b',') {
+            Some(comma) => rest = &after[comma + 1..],
+            None => return false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -77,5 +94,25 @@ mod tests {
         assert!(asked("*"));
         assert!(!asked("\"other\""));
         assert!(!if_none_match_matches(&HeaderMap::new(), &tag));
+    }
+
+    #[test]
+    fn if_none_match_is_read_as_bytes_tag_by_tag() {
+        let tag = strong(&[b"x"]);
+        let asked = |value: &[u8]| {
+            let mut headers = HeaderMap::new();
+            headers.insert(IF_NONE_MATCH, HeaderValue::from_bytes(value).unwrap());
+            if_none_match_matches(&headers, &tag)
+        };
+        let after = |first: &[u8]| [first, b", ", tag.as_bytes()].concat();
+        // `obs-text` in another tag, which is no `str`.
+        assert!(asked(&after(b"\"\x80\"")));
+        assert!(asked(&after(b"W/\"caf\xc3\xa9\xff\"")));
+        // A comma inside another tag's quotes; elements that are empty or no tag.
+        assert!(asked(&after(b"\"a,b\"")));
+        assert!(asked(&after(b", ,junk")));
+        assert!(!asked(b"\"\x80\""));
+        let quoted_inside = [b"\"x, ".as_slice(), &tag.as_bytes()[1..]].concat();
+        assert!(!asked(&quoted_inside));
     }
 }

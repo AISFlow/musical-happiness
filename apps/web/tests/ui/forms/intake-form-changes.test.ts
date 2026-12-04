@@ -329,4 +329,74 @@ describe('a form whose choices changed', () => {
     expect(screen.getByLabelText('Red')).toBeChecked();
     expect(screen.getByLabelText('Blue')).toBeChecked();
   });
+
+  it('leaves an answer changed while it is read again as it is', async () => {
+    let installNew: (form: PublicForm) => void = () => undefined;
+    const slow = new Promise<PublicForm>((resolve) => {
+      installNew = resolve;
+    });
+    const read = vi.fn<PublicForms['read']>().mockResolvedValueOnce(FORM).mockReturnValue(slow);
+    const submit = vi
+      .fn<(sent: FormSubmission) => Promise<unknown>>()
+      .mockRejectedValueOnce(refusedChoices('kind'))
+      .mockResolvedValue(undefined);
+    opened(read, submit);
+    await filledIn();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    const kind = screen.getByLabelText('Kind');
+    await waitFor(() => {
+      expect(kind).toHaveAttribute('aria-invalid', 'true');
+    });
+    // Another choice, while the form is read again: not the one the server refused.
+    await fireEvent.change(kind, { target: { value: 'idea' } });
+    const ideaOnly = { ...KIND, options: [{ id: 'idea', label: 'Idea', color: 'blue' as const }] };
+    installNew({ ...FORM, fields: [ideaOnly, TAGS, WHERE] });
+    await readAgain();
+    expect(screen.getByText(/This form changed while you filled it in/)).toBeInTheDocument();
+    expect(screen.queryByText(/The choices of/)).toBeNull();
+    expect(kind).toHaveValue('idea');
+    expect(kind).not.toHaveAttribute('aria-invalid', 'true');
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    await screen.findByTestId('intake-thanks');
+    expect(submit.mock.calls[1]?.[0]).toMatchObject({ values: { kind: 'idea' } });
+  });
+
+  it('names, when it cannot be read again, only the refused choices still as sent', async () => {
+    let failToRead: (error: unknown) => void = () => undefined;
+    const failing = new Promise<PublicForm>((_resolve, reject) => {
+      failToRead = reject;
+    });
+    const read = vi.fn<PublicForms['read']>().mockResolvedValueOnce(FORM).mockReturnValue(failing);
+    opened(read, () => Promise.reject(refusedChoices('kind', 'tags')));
+    await filledIn();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    const kind = screen.getByLabelText('Kind');
+    await waitFor(() => {
+      expect(kind).toHaveAttribute('aria-invalid', 'true');
+    });
+    await fireEvent.change(kind, { target: { value: 'idea' } });
+    failToRead(new BackendError(503, {}));
+    await readAgain();
+    expect(screen.getByText(/The choices of Tags changed/)).toBeInTheDocument();
+    expect(screen.queryByText(/The choices of Kind/)).toBeNull();
+    expect(kind).not.toHaveAttribute('aria-invalid', 'true');
+  });
 });
+
+/** The server's refusal of the choices of `properties`, which their questions no longer offer. */
+function refusedChoices(...properties: string[]): BackendError {
+  return new BackendError(400, {
+    errors: properties.map((id) => ({
+      pointer: `/values/${id}`,
+      detail: 'no such option',
+      reason: 'unknown_option',
+    })),
+  });
+}
+
+/** Lets the reading of the form again end: consent takes a check once more. */
+async function readAgain(): Promise<void> {
+  await waitFor(() => {
+    expect(screen.getByTestId('intake-consent')).toBeEnabled();
+  });
+}

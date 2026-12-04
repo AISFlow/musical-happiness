@@ -40,8 +40,9 @@ pub struct ConsentGiven {
 pub struct FormConsentRecord {
     /// The card.
     pub card_id: String,
-    /// The form it was sent through; empty once the form is deleted.
-    pub form_id: String,
+    /// The form it was sent through; none once the form is deleted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form_id: Option<String>,
     /// The digest of the words agreed to ([`consent_digest`]), as the form told it and
     /// the submission sent it back.
     pub consent_digest: String,
@@ -94,8 +95,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        CardPropertyDefinition, PropertyColor, PropertyOption, PropertyType, PublicBoardForm,
-        RefusalReason,
+        CardPropertyDefinition, JsonMap, PropertyColor, PropertyOption, PropertyType,
+        PublicBoardForm, RefusalReason,
     };
 
     fn asking_consent(text: &str) -> BoardFormSettings {
@@ -115,6 +116,14 @@ mod tests {
             consent_digest: digest.map(str::to_owned),
             ..FormSubmission::default()
         }
+    }
+
+    /// The answers `kind` to Kind and `tags` to Tags.
+    fn chosen(kind: &str, tags: &[&str]) -> JsonMap {
+        JsonMap::from_iter([
+            ("kind".to_owned(), json!(kind)),
+            ("tags".to_owned(), json!(tags)),
+        ])
     }
 
     /// A submission naming the words of `digest`, if any, without agreeing to them.
@@ -220,10 +229,7 @@ mod tests {
             .collect();
         let form = PublicBoardForm::of(&settings, &[kind, tags]);
         let mut submission = declining(None);
-        submission.values = json!({"kind": "bug", "tags": ["red", "blue"]})
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
+        submission.values = chosen("bug", &["red", "blue"]);
         let refused = form.answers(&submission).expect_err("refused");
         let found: Vec<(String, RefusalReason)> = refused
             .iter()
@@ -236,10 +242,7 @@ mod tests {
                 ("/values/tags".to_owned(), RefusalReason::UnknownOption),
             ]
         );
-        submission.values = json!({"kind": "idea", "tags": ["red"]})
-            .as_object()
-            .cloned()
-            .unwrap_or_default();
+        submission.values = chosen("idea", &["red"]);
         assert!(form.answers(&submission).is_ok(), "the choices it offers");
     }
 }

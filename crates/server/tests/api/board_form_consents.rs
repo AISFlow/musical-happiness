@@ -182,7 +182,11 @@ async fn only_the_board_s_admins_read_what_a_card_agreed_to_and_it_outlives_its_
         .check_ok();
     f.ts.client.delete(&f.form_path()).await.check_no_content();
     let record: Value = f.ts.client.get(&path).await.ok_json();
-    assert_eq!(record["formId"], json!(""), "the form is gone");
+    assert_eq!(
+        record.get("formId"),
+        None,
+        "the form is gone: no form is named"
+    );
     assert_eq!(record["consentText"], json!("I agree to be contacted."));
     f.ts.teardown().await;
 }

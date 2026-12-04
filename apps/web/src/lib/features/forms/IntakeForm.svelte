@@ -167,8 +167,10 @@
     // A consent the form read again took back, as it shows other words, is said first.
     const consentWent = read?.consentWent === true ? m.intake_consent_changed() : undefined;
     if (consentWent !== undefined) failure = `${consentWent} ${failure}`;
-    stale.push(...(read?.dropped ?? []));
-    if (stale.length > 0) choicesWent(stale, consentWent);
+    // The choices that went are the answers the form read again dropped. Unread, they
+    // are those the server named that are as they were sent: one changed since is clear.
+    const went = read ? read.dropped : stale.filter((id) => Object.hasOwn(errors, pointerOf(id)));
+    if (went.length > 0) choicesWent(went, consentWent);
   }
 
   /**

@@ -4659,16 +4659,18 @@
             "type": "string"
           },
           "formId": {
-            "description": "The form it was sent through; empty once the form is deleted.",
-            "type": "string"
+            "description": "The form it was sent through; none once the form is deleted.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "acceptedAt",
           "cardId",
           "consentDigest",
-          "consentText",
-          "formId"
+          "consentText"
         ],
         "type": "object"
       },

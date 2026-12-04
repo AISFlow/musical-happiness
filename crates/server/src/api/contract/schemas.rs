@@ -199,7 +199,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("PublicBoardForm", Members::AllBut(&["consentDigest"])),
     ("PublicFormField", Members::AllBut(&["showWhen"])),
     ("FormSubmitted", Members::All),
-    ("FormConsentRecord", Members::All),
+    ("FormConsentRecord", Members::AllBut(&["formId"])),
     ("SnippetPart", Members::All),
     ("Subscription", Members::AllBut(&["deletedAt"])),
     ("WelcomeBoard", Members::All),

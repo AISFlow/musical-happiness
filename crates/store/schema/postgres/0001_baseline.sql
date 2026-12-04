@@ -149,8 +149,8 @@ END $$;
 REVOKE ALL ON FUNCTION board_forms_of_shared_boards() FROM PUBLIC;
 
 -- What a card was sent agreeing to is not rewritten: its line goes whole, with the card,
--- and of the line only the form may go (`form_id` emptied, as the form's key does when
--- the form is deleted).
+-- and of the line only the form may go, once the form is gone (`form_id` emptied, as the
+-- form's key does when the form is deleted; never while the form is there).
 CREATE FUNCTION board_form_consents_are_kept() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
@@ -159,7 +159,10 @@ BEGIN
     IF NEW.form_id IS NULL
        AND (NEW.org_id, NEW.card_id, NEW.consent_digest, NEW.consent_text, NEW.accepted_at)
            IS NOT DISTINCT FROM
-           (OLD.org_id, OLD.card_id, OLD.consent_digest, OLD.consent_text, OLD.accepted_at) THEN
+           (OLD.org_id, OLD.card_id, OLD.consent_digest, OLD.consent_text, OLD.accepted_at)
+       AND NOT EXISTS (
+           SELECT 1 FROM board_forms AS f WHERE f.org_id = OLD.org_id AND f.id = OLD.form_id
+       ) THEN
         RETURN NEW;
     END IF;
     RAISE EXCEPTION 'what a card was sent agreeing to is not changed'

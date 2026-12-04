@@ -1,16 +1,17 @@
 //! Digests as they are written down: in lowercase hexadecimal, two digits a byte.
 
-use std::fmt::Write as _;
-
 use sha2::{Digest as _, Sha256};
+
+/// The lowercase hexadecimal digit of each nibble.
+const DIGITS: &[u8; 16] = b"0123456789abcdef";
 
 /// `bytes` in lowercase hexadecimal, two digits a byte.
 #[must_use]
 pub fn lower_hex(bytes: &[u8]) -> String {
     let mut hex = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
-        // Writing to a `String` cannot fail.
-        let _ = write!(hex, "{byte:02x}");
+        hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        hex.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
     }
     hex
 }
@@ -29,6 +30,13 @@ mod tests {
     fn bytes_are_two_lowercase_digits_each() {
         assert_eq!(lower_hex(&[0x00, 0x0f, 0xa0, 0xff]), "000fa0ff");
         assert_eq!(lower_hex(&[]), "");
+        let every: Vec<u8> = (0..=u8::MAX).collect();
+        let written: Vec<String> = every.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(
+            lower_hex(&every),
+            written.concat(),
+            "every byte as `{{:02x}}` writes it"
+        );
     }
 
     #[test]
