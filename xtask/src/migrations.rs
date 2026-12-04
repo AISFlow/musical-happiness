@@ -24,7 +24,9 @@ pub(crate) const GUARD: Guard = Guard {
     name: "migrations and STEPS",
     switch: Switch::On,
     fix: "before launch fold the change into 0001_baseline.sql; after it, add the file to \
-          STEPS in crates/store/src/schema/steps.rs, numbered after the last",
+          STEPS in crates/store/src/schema/steps.rs, numbered after the last; a statement \
+          that cannot run in one transaction (CONCURRENTLY, COMMIT) is dropped or becomes an \
+          operator's step outside the migrations",
 };
 
 /// The directory of the migrations and the file that lists them, from the root.

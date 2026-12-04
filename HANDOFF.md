@@ -147,17 +147,29 @@ Every key, its environment variable and default is in `docs/configuration.md` (i
 
 ## 4. Shipped Capability Inventory
 
-What exists, by area; the code and `contracts/openapi.json` hold the details.
-
-- **Identity and tenancy**: email-first login with a mutable `@handle`, email verification, password reset, 30-day grace account deletion; organizations (`shared`, `personal`), workspaces, teams, guests, OIDC SSO, scoped API tokens, an MCP server; the `/admin` operator console behind step-up confirmation and reason logging into the PIPA ledgers; self-service personal-data export.
-- **Boards**: six views (Kanban, Table, Gallery, Calendar, Gantt, Timeline), card hierarchy, comments, versions, reactions, activity, bulk edits, filters, CSV/Markdown/archive import and export; real-time collaborative bodies (Yjs workers, WebSocket presence); the atomic board snapshot (`GET /api/v1/w/{workspaceId}/boards/{boardId}/snapshot`, one `REPEATABLE READ READ ONLY` transaction); Board Insights; public intake forms (`/forms/{token}`).
-- **Knowledge**: hierarchical wikis with backlinks and versions, the knowledge graph and canvas, `⌘K` search, Today and time tracking.
-- **Vertical modules**: courses (lectures, attendance, quizzes and exams, spaced reviews), trips (itineraries, multi-currency settlement, maps with an optional server-side Google proxy), and the personal space with the 3-year `Diary`, which never leaves it (no org admin, `/admin`, `.ics`, AI, map proxy or public link).
-- **Files**: sandboxed previews (HWP/HWPX through `@rhwp/core`, toggled by `FVOCI_ALLOW_HWP_VIEWER`; DOCX, PPTX, PDF, images) and the four browser-local studios.
-- **AI assistant**: summaries, drafts and self-check quizzes for cards, wiki pages and course units, with the operator's key or an organization's sealed key; never the `Diary`.
+- **Identity, Multi-Tenancy & Security**:
+  - Email-first login with auto-generated mutable `@handle`, Argon2id password hashing, optional email verification, password reset, email-change confirmation, 30-day grace account deletion with automatic hourly erasure & de-identification.
+  - Organizations (`shared` + `personal`), Workspaces, Teams, Guests (scoped per-container invites & child links), OIDC SSO (with dual-provider migration grace window), scoped API tokens, and MCP server (`15` tools).
+  - `/admin` SaaS operator console requiring Step-Up password confirmation + mandatory access reason logging into immutable PIPA ledgers (`operator_audit_log`, `admin_privilege_log`, `privacy_destruction_log`, `user_consent_log`), plus self-service JSON personal-data export.
+- **Boards, Real-Time Collab & Analytics**:
+  - 6 views (Kanban, Table, Gallery, Calendar with time-grid/DST handling, Gantt with cycle-safe auto-shift & milestones, Timeline), card hierarchy, comments/versions, emoji reactions, activity history, favorites, bulk edits, quick/compound filters, CSV/Markdown/archive import & export.
+  - Real-time collaborative card/page bodies via sandboxed Yjs worker processes + WebSocket presence & notifications, plus body version history and diff/restore.
+  - **Atomic Board Snapshot**: `GET /api/v1/w/{workspaceId}/boards/{boardId}/snapshot` serves the complete board state in a single `REPEATABLE READ READ ONLY` transaction behind `org_wall` with `Sight::InWorkspace` guest visibility boundaries.
+  - **Board Insights Studio**: Lazy-loaded analytics studio (KPIs, Bar/Donut, Assignee×Status workload, 6-bucket Deadline horizon, power-of-two rescaled numeric stats + R-7 IQR, drill-down view filtering, Markdown copy, standalone sRGB SVG export, read-only public `/shared/...` support).
+  - **Public Intake Forms**: `board_forms` table in `0001_baseline.sql` with `org_wall` RLS and `board_forms_of_shared_boards` trigger; anonymous `/forms/{token}` intake creating board cards inside a single board-locked transaction, conditional fields, hidden defaults, OS CSPRNG uniform/balanced random assignment, constant-time token lookup, uniform `404`, `30/10m` per-IPv6-`/64` rate limit, `64 KiB` body cap, and stale-property pruning.
+- **Wikis, Knowledge Graph & Cross-Module Navigation**:
+  - Hierarchical Wikis (depth up to 10, up to 5,000 pages, backlinks, page versions, Markdown/ZIP import/export), interactive Knowledge Graph & Canvas, Unified `⌘K` Search, and Workspace Entry / Today / Time tracking.
+- **Vertical Modules & Personal Space**:
+  - **Courses (`Course/Unit`)**: Lectures, studies, meetings, attendance/progress (participant-scoped), quizzes/exams (class averages disclosed only after close with `>= 5` participants), spaced reviews, and study time logs.
+  - **Trips (`Trip`)**: Multi-day itineraries, multi-currency expense settlement, built-in vector maps + optional server-proxied Google Maps Platform (zero client IP/cookie forwarding).
+  - **Personal Space (`My Space`) & 3-Year `Diary`**: Multi-volume personal diaries with **5-way 0% isolation** (blocked from org admins, `/admin`, `.ics` feeds, external AI, and external map proxies; public links strictly forbidden).
+- **File Viewers & 4 Browser-Local Studios**:
+  - Sandboxed in-browser preview for HWP/HWPX (`@rhwp/core 0.9.0`, toggleable via `FVOCI_ALLOW_HWP_VIEWER`), DOCX, PPTX, PDF, and images, with up to 50 file versions.
+  - 4 dedicated zero-upload local studios (`DocumentStudio`, `AcademicStudio`, `FilingCompareStudio`, `AcademicRnrStudio`) running 100% in browser memory until the user explicitly saves to a board or wiki.
+- **Built-in AI Assistant**:
+  - Card, wiki page, and course unit summarization/drafting/self-check quizzes via operator key or org-level AES-256-GCM sealed BYOK (`Diary` 0% excluded).
 
 ---
-
 
 ## 5. Known Operational Limits & Intentional Non-Goals
 
