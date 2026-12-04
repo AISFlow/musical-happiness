@@ -19,6 +19,7 @@ import {
 } from '$lib/features/board-insights/insights-report.ts';
 import { cardStats, statsByBucket } from '$lib/features/board-insights/insights-stats.ts';
 import { formatsOf, kpiTiles, namesOf } from '$lib/features/board-insights/insights-texts.ts';
+import type { UserNames } from '$lib/logic/users.ts';
 
 import { BOARD, DUE, NAMES, OWNER, sixCards, STATUS } from './fixtures.ts';
 
@@ -37,10 +38,17 @@ describe('numbers in words', () => {
     expect(formatsOf('de-DE').number(1234.5)).toBe('1.234,5');
   });
 
-  it('names a person, and a person gone as deleted', () => {
-    const names = namesOf((id) => (id === 'ada' ? 'Ada' : undefined));
-    expect(names.person('ada')).toBe('Ada');
+  it('names a person as a person property does: deleted where gone, unknown where not known', () => {
+    const users: Record<string, UserNames> = {
+      ada: { username: 'ada', displayName: 'Ada Lovelace' },
+      grace: { username: 'grace', displayName: '' },
+      gone: { username: '', displayName: '' },
+    };
+    const names = namesOf((id) => users[id]);
+    expect(names.person('ada')).toBe('Ada Lovelace (@ada)');
+    expect(names.person('grace')).toBe('grace');
     expect(names.person('gone')).toBe('Deleted user');
+    expect(names.person('stranger')).toBe('Unknown user');
   });
 
   it('shows only the headline counts the board has', () => {
@@ -63,7 +71,7 @@ describe('numbers in words', () => {
   });
 });
 
-describe('Markdown', () => {
+describe('a cell of Markdown', () => {
   it('escapes pipes and backslashes and joins lines in a cell', () => {
     expect(cell('a|b')).toBe('a\\|b');
     expect(cell('C:\\path')).toBe('C:\\\\path');
@@ -72,7 +80,9 @@ describe('Markdown', () => {
       '| Name | Cards |\n| --- | ---: |\n| x\\|y | 1 |',
     );
   });
+});
 
+describe('the Markdown report', () => {
   it('reports every part the board has, as lists and tables', () => {
     const cards = sixCards();
     const distribution = distributionOf(cards, STATUS, NAMES);

@@ -8,7 +8,8 @@
  * listed, one opened, and the view filtered to them; the report copied as
  * Markdown and a chart saved as an SVG file of its own; "Back" closing it;
  * and on a phone (390 × 844) every field at least 16 px, every control at
- * least 44 px and nothing wider than the screen.
+ * least 44 px and nothing wider than the screen. The reader of a public link
+ * is in `board-insights-shared.spec.ts`.
  *
  * The board is the seed's "Project schedule", on the clock and with the
  * rules of `quick-filters.spec.ts` (done: the status "Done"; due: "Period";
@@ -30,6 +31,18 @@ import { readFile } from 'node:fs/promises';
 
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 
+import {
+  cards,
+  chart,
+  drill,
+  header,
+  insights,
+  kpi,
+  labels,
+  marks,
+  openInsights,
+  tool,
+} from './board-insights.support.ts';
 import { dialog as cardDialog } from './kanban.support.ts';
 import { clipboardPermissions, engineOf } from './keyboard.support.ts';
 
@@ -53,18 +66,6 @@ interface Dev {
     };
   };
 }
-
-const header = (page: Page): Locator => page.getByTestId('view-header');
-const tool = (page: Page, name: string): Locator => header(page).locator(`[data-tool="${name}"]`);
-const cards = (page: Page): Locator => page.locator('[data-card]');
-const insights = (page: Page): Locator => page.getByTestId('board-insights');
-const kpi = (page: Page, key: string): Locator => insights(page).locator(`[data-kpi="${key}"]`);
-const chart = (page: Page, testId: string): Locator => insights(page).getByTestId(testId);
-/** The bars or legend lines of a chart, by what they say to a screen reader. */
-const marks = (page: Page, testId: string): Locator => chart(page, testId).getByRole('button');
-const labels = (scope: Locator): Promise<(string | null)[]> =>
-  scope.evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')));
-const drill = (page: Page): Locator => insights(page).getByTestId('insights-drill');
 
 async function showView(page: Page, name: string): Promise<void> {
   await tool(page, 'views').click();
@@ -105,23 +106,6 @@ async function open(page: Page, view: string): Promise<void> {
     await store.setCardProperty(card('Build'), budget, '250.5');
   });
   await expect(page.getByTestId('quick-filters').locator('[data-quick-filter]')).toHaveCount(4);
-}
-
-/** Opens the insights as a reader of that screen does: its button, or "…" on a phone. */
-async function openInsights(page: Page, from: 'row' | 'menu'): Promise<void> {
-  if (from === 'row') {
-    await tool(page, 'insights').click();
-  } else {
-    await expect(tool(page, 'insights')).toHaveCount(0);
-    await tool(page, 'more').click();
-    await page.getByRole('menuitem', { name: 'Insights', exact: true }).click();
-  }
-  await expect(insights(page)).toBeVisible();
-  await expect(kpi(page, 'total')).toBeVisible();
-  // It opens with a zoom from 95%: what it holds is measured once that is over.
-  await insights(page).evaluate(async (dialog) => {
-    await Promise.all(dialog.getAnimations({ subtree: true }).map((one) => one.finished));
-  });
 }
 
 /** The fields of the insights whose text is smaller than 16 px. */

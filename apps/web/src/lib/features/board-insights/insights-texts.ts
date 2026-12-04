@@ -5,6 +5,7 @@
  * mean of no values) is a dash.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { isGone, userDisplayName, type UserNames } from '$lib/logic/users.ts';
 
 import type { HorizonId, InsightsNames, Kpis } from './insights-math.ts';
 
@@ -29,10 +30,19 @@ export function formatsOf(locale: string): Formats {
   };
 }
 
-/** The words for what has no name of its own; a person by `nameOf`, or as deleted. */
-export function namesOf(nameOf: (userId: string) => string | undefined): InsightsNames {
+/**
+ * The words for what has no name of its own, and a person as a person
+ * property shows them (`userOf` finds them among the users the reader
+ * knows): by their name, as deleted where the account is gone, as unknown
+ * where the reader does not know them (the reader of a public link).
+ */
+export function namesOf(userOf: (userId: string) => UserNames | undefined): InsightsNames {
   return {
-    person: (userId) => nameOf(userId) || m.people_deleted_user(),
+    person: (userId) => {
+      const user = userOf(userId);
+      if (!user) return m['centerPanel.unknown-user']();
+      return isGone(user) ? m.people_deleted_user() : userDisplayName(user);
+    },
     noValue: m.insights_no_value(),
     unassigned: m.insights_unassigned(),
     checked: m.insights_checked(),

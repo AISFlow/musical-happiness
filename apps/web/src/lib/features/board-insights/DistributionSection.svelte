@@ -121,7 +121,7 @@
         count={format.count}
         {share}
         {selected}
-        hint={m.insights_readout_hint()}
+        hint={m.insights_readout_hint_donut()}
         testId="insights-donut"
         onSelect={(key: string) => {
           insights.choose('distribution', key);

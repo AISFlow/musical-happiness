@@ -79,7 +79,10 @@
     viewCards,
     viewGroupBy: view.fields.groupBy,
     clock,
-    names: namesOf((userId) => workspace.userName(userId)),
+    names: namesOf(
+      (userId) =>
+        workspace.user(userId) ?? (userId === workspace.me?.id ? workspace.me : undefined),
+    ),
     parents: new Set(board.cardsById.keys()),
     other: m.insights_other(),
   }));

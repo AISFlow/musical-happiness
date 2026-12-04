@@ -3488,6 +3488,7 @@
   "insights_mark": "{label}: {count} ({share})",
   "insights_chart_label": "{property} 기준 {title}",
   "insights_readout_hint": "막대를 가리키거나 포커스하면 수치를 읽고, 누르면 카드 목록을 엽니다.",
+  "insights_readout_hint_donut": "조각을 가리키거나 포커스하면 수치를 읽고, 누르면 카드 목록을 엽니다.",
   "insights_other": "기타",
   "insights_no_value": "값 없음",
   "insights_unassigned": "담당자 없음",
