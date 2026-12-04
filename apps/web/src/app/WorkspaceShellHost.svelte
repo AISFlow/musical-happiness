@@ -14,10 +14,16 @@
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte';
+
   import FileViewerHost from '$lib/components/file-viewer/FileViewerHost.svelte';
   import { viewing } from '$lib/components/file-viewer/viewing.svelte.ts';
   import type { FilePlace } from '$lib/file-viewer/session.svelte.ts';
   import { daysLeft } from '$lib/features/account/account-deletion.ts';
+  import {
+    asksForPrivacySettings,
+    withoutPrivacySettingsAsked,
+  } from '$lib/features/account/collection-sources.ts';
   import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
   import NextCardToast from '$lib/features/card/NextCardToast.svelte';
   import AppShell, { type PaneTools } from '$lib/features/shell/AppShell.svelte';
@@ -136,6 +142,18 @@
     if (settingsOpen && privacy) accountSettingsChunk.ensure();
   });
 
+  /** The settings were opened at their privacy part, by the yearly privacy notice's link. */
+  let privacyAsked = $state(false);
+
+  onMount(() => {
+    if (!asksForPrivacySettings(initialSearch)) return;
+    privacyAsked = true;
+    settingsOpen = true;
+    // Told once: a reload does not open them again.
+    const address = withoutPrivacySettingsAsked(location.href);
+    if (address !== undefined) history.replaceState(history.state, '', address);
+  });
+
   // Drops any open or in-flight file viewer/editor when the workspace locks or leaves its container.
   const activeContainerId = $derived(shownContainerId(router.route));
   const viewingScope = $derived(
@@ -225,6 +243,7 @@
           onUnlink={unlink}
           {justLinked}
           {linkedAsked}
+          {privacyAsked}
           onDelete={askDeletion}
           onLeft={(orgId: string) => {
             administered.left(orgId);
@@ -304,7 +323,14 @@
         })
     : undefined}
   accountSettings={privacy ? accountSettings : undefined}
-  bind:settingsOpen
+  bind:settingsOpen={
+    () => settingsOpen,
+    (open: boolean) => {
+      settingsOpen = open;
+      // Asked for once: the next opening is the reader's own.
+      if (!open) privacyAsked = false;
+    }
+  }
   bind:shortcutsOpen
   onWarm={warmPage}
 >

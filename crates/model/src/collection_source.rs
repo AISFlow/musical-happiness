@@ -193,6 +193,7 @@ impl CollectionSource {
 #[serde(rename_all = "snake_case")]
 pub enum SuspensionLaw {
     /// The Personal Information Protection Act of Korea, Article 37.
+    #[serde(rename = "pipa_article_37")]
     PipaArticle37,
 }
 

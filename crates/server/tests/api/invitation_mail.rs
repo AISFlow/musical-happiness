@@ -40,12 +40,30 @@ async fn invitation_mail_delivers_the_same_link_privately_in_recipient_or_sender
         assert!(message.decoded.contains(&format!("/invite/{token}")));
         assert!(!message.decoded.contains(&link.id) && !message.decoded.contains(&link.created_by));
         assert!(!message.decoded.contains(ROOT_WORKSPACE_ID));
-        if message.recipient == "user2@sample.com" {
+        // Where the address came from and what is kept of it (PIPA Article 20).
+        let notice = if message.recipient == "user2@sample.com" {
             assert!(message.decoded.contains("lang=\"ko\""));
             assert!(!message.message.contains("outside@example.test"));
+            [
+                format!("이 메일을 받은 이유: {ORG_NAME}의 관리자가"),
+                "저장하지 않습니다".to_owned(),
+                "이 서버의 운영자에게 요청하세요".to_owned(),
+            ]
         } else {
             assert!(message.decoded.contains("lang=\"en\""));
             assert!(!message.message.contains("user2@sample.com"));
+            [
+                format!("an administrator of {ORG_NAME} entered this address"),
+                "is not stored".to_owned(),
+                "Ask the operator of this server".to_owned(),
+            ]
+        };
+        for said in notice {
+            assert!(
+                message.decoded.contains(&said),
+                "{said}: {}",
+                message.decoded
+            );
         }
     }
     let links: Vec<Invitation> = th.client.get(&path).await.ok_json();
@@ -147,6 +165,7 @@ async fn invitation_mail_sends_guest_links_and_stops_when_guests_are_disabled() 
         .check_no_content();
     let mail = smtp.received(1).await;
     assert!(mail[0].decoded.contains("used once"));
+    assert!(mail[0].decoded.contains("one-use link made for you"));
     assert!(!mail[0].decoded.contains(&board.id));
     assert_eq!(link.max_uses, Some(1));
     th.client

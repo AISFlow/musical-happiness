@@ -167,7 +167,11 @@ async fn an_account_owed_the_notice_is_claimed_once_a_year() {
         .claim_privacy_notices(claim(YEAR + 1, None, 50))
         .await
         .expect("the next year's claim runs");
-    assert_eq!(next_year.claimed, [owed.clone()]);
+    assert_eq!(
+        next_year.claimed,
+        std::slice::from_ref(&owed),
+        "owed again the next year"
+    );
     assert_eq!(
         records(&test).await,
         [
@@ -357,5 +361,5 @@ async fn erase(test: &TestStore, user_id: &str) {
         )
         .await
         .expect("the erasure ends");
-    assert_eq!(ended, ErasureEnd::Erased);
+    assert_eq!(ended, ErasureEnd::Erased, "the account is erased");
 }

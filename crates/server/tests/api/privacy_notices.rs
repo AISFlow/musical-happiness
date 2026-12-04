@@ -1,0 +1,227 @@
+//! What the Personal Information Protection Act asks the server to tell a person: where
+//! their account's data came from, in their export (Article 20), and the yearly notice
+//! of how it was used (Article 20-2), sent by the server itself where the operator turns
+//! it on, or by the operator's command on the administration socket.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::common::{ORG_NAME, PASSWORD, Setup, TestServer};
+use crate::fake_smtp::FakeSmtp;
+
+/// The operator's command that sends the yearly notice now.
+#[cfg(unix)]
+const ROUTE: &str = "/api/v1/admin/privacy-notices/send";
+
+/// Makes every account a year and a month old: owed the notice of the year.
+async fn age_the_accounts(th: &TestServer) {
+    th.app
+        .store()
+        .execute_unchecked("UPDATE users SET created_at = created_at - INTERVAL '400 days'")
+        .await
+        .expect("the accounts are made older");
+}
+
+/// Waits for the server to open its administration socket at `socket`: it opens it as
+/// it starts serving, after it was started.
+#[cfg(unix)]
+async fn socket_opened(socket: &std::path::Path) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !socket.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the administration socket opens");
+}
+
+/// The notices recorded, as `user|year`, in order.
+async fn notices_recorded(th: &TestServer) -> Vec<String> {
+    th.app
+        .store()
+        .texts_unchecked(
+            "SELECT u.username || '|' || l.notice_year FROM user_privacy_notice_log AS l \
+             JOIN users AS u ON u.id = l.user_id ORDER BY u.username",
+        )
+        .await
+        .expect("the notices are read")
+}
+
+/// The export names where the account's data came from: the founder signed up, and the
+/// member was invited by the organization the export names. Where to ask for the
+/// processing to stop is the privacy policy, as an absolute URL.
+#[tokio::test]
+async fn the_export_says_where_the_accounts_data_came_from() {
+    let th = Setup::native()
+        .configure(|config| config.legal.privacy_url = Some("/privacy".to_owned()))
+        .start()
+        .await;
+    // With a privacy policy every account agrees to it as it is made.
+    let founding = json!({
+        "username": "founder", "email": "founder@sample.com", "password": PASSWORD,
+        "organizationName": ORG_NAME, "acceptedPrivacy": true, "confirmedAge": true,
+    });
+    th.anonymous()
+        .post("/register", &founding)
+        .await
+        .check_created();
+    let founder = th.login("founder@sample.com", PASSWORD).await;
+    let joining = json!({
+        "token": th.member_link().await,
+        "account": {
+            "username": "member", "email": "member@sample.com", "password": PASSWORD,
+            "acceptedPrivacy": true, "confirmedAge": true,
+        },
+    });
+    th.anonymous()
+        .post("/invitations/accept", &joining)
+        .await
+        .check_ok();
+    let member = th.login("member@sample.com", PASSWORD).await;
+
+    let founder: Value = founder.get("/users/me/personal-data").await.ok_json();
+    let notice = &founder["collectionNotice"];
+    assert_eq!(
+        notice["sources"].as_array().map(Vec::len),
+        Some(1),
+        "{notice}"
+    );
+    assert_eq!(notice["sources"][0]["kind"], json!("direct"));
+    assert_eq!(notice["sources"][0]["purpose"], json!("account_service"));
+    assert!(notice["sources"][0]["firstAt"].is_i64());
+    let right = &notice["suspensionRight"];
+    assert_eq!(right["law"], json!("pipa_article_37"));
+    assert_eq!(right["suspendedAt"], Value::Null);
+    let policy = right["privacyUrl"].as_str().expect("the policy's address");
+    assert!(
+        policy.starts_with("http") && policy.ends_with("/privacy"),
+        "{policy}"
+    );
+
+    let member: Value = member.get("/users/me/personal-data").await.ok_json();
+    let sources = &member["collectionNotice"]["sources"];
+    assert_eq!(sources.as_array().map(Vec::len), Some(1), "{sources}");
+    assert_eq!(sources[0]["kind"], json!("invitation"));
+    assert_eq!(sources[0]["purpose"], json!("invitation_delivery"));
+    assert_eq!(sources[0]["organization"], json!(ORG_NAME));
+    th.teardown().await;
+}
+
+/// With `annual_privacy_notice` off the server sends no notice by itself; the
+/// operator's command sends each account owed it the notice of the year, in both
+/// languages for one who chose none, and a second command sends nothing more.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_operator_sends_the_yearly_notice_once() {
+    use crate::admin::socket::{socket_path, socket_request};
+
+    let smtp = FakeSmtp::start_on(0).await;
+    let socket = socket_path();
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .admin_socket(&socket)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    age_the_accounts(&th).await;
+    let th = th.killed_and_started_again(async |_| {}).await;
+    socket_opened(&socket).await;
+
+    let sent = socket_request(&socket, "POST", ROUTE, "").await;
+    assert_eq!(sent.status, 200, "{}", sent.body);
+    let sent: Value = serde_json::from_str(&sent.body).expect("JSON");
+    assert_eq!(sent["queued"], json!(2), "none was sent before: {sent}");
+    assert_eq!(sent["nextAfter"], Value::Null);
+    let year = sent["year"].as_i64().expect("the year");
+    assert_eq!(
+        notices_recorded(&th).await,
+        [format!("user1|{year}"), format!("user2|{year}")]
+    );
+    let messages = smtp.received(2).await;
+    for message in &messages {
+        for said in [
+            format!("{year}년 안내입니다"),
+            format!("This is your {year} notice"),
+            "/?settings=privacy".to_owned(),
+            "제37조".to_owned(),
+            "Article 37".to_owned(),
+        ] {
+            assert!(
+                message.decoded.contains(&said),
+                "{said}: {}",
+                message.decoded
+            );
+        }
+    }
+    let to_member = messages
+        .iter()
+        .find(|message| message.recipient == "user2@sample.com")
+        .expect("the member's notice");
+    assert!(
+        to_member
+            .decoded
+            .contains(&format!("{ORG_NAME} invited you")),
+        "{}",
+        to_member.decoded
+    );
+
+    let again = socket_request(&socket, "POST", ROUTE, r#"{"after": null}"#).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    let again: Value = serde_json::from_str(&again.body).expect("JSON");
+    assert_eq!(again["queued"], json!(0), "{again}");
+    assert!(th.app.finish_background(Duration::from_secs(5)).await);
+    assert_eq!(smtp.messages().await.len(), 2);
+
+    let refused = socket_request(&socket, "POST", ROUTE, r#"{"after": 7}"#).await;
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    th.teardown().await;
+    smtp.stop().await;
+}
+
+/// Without outgoing mail there is nothing to send the notice by: the command is a route
+/// that is not there.
+#[cfg(unix)]
+#[tokio::test]
+async fn without_mail_the_command_is_not_there() {
+    use crate::admin::socket::{socket_path, socket_request};
+
+    let socket = socket_path();
+    let th = Setup::native().admin_socket(&socket).start().await;
+    socket_opened(&socket).await;
+    let answer = socket_request(&socket, "POST", ROUTE, "").await;
+    assert_eq!(answer.status, 404, "{}", answer.body);
+    th.teardown().await;
+}
+
+/// With `annual_privacy_notice` on, the server sends the notice by itself as it starts,
+/// to the accounts a year old alone: one made since is not owed it yet.
+#[tokio::test]
+async fn the_server_sends_the_yearly_notice_by_itself_where_it_is_on() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .configure(|config| config.legal.annual_privacy_notice = true)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    age_the_accounts(&th).await;
+    th.add_user("young").await;
+    let th = th.killed_and_started_again(async |_| {}).await;
+    let messages = smtp.received(2).await;
+    let mut recipients: Vec<&str> = messages
+        .iter()
+        .map(|message| message.recipient.as_str())
+        .collect();
+    recipients.sort_unstable();
+    assert_eq!(recipients, ["user1@sample.com", "user2@sample.com"]);
+    // The sweep recorded what it claimed before it queued the first message.
+    let recorded = notices_recorded(&th).await;
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+    assert!(th.app.finish_background(Duration::from_secs(5)).await);
+    assert_eq!(smtp.messages().await.len(), 2);
+    th.teardown().await;
+    smtp.stop().await;
+}

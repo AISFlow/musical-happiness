@@ -38,15 +38,15 @@ Strict workspace lints (`[workspace.lints]`) enforce `-D warnings`, `unwrap_used
 
 ## 2. PostgreSQL 18 Baseline Schema (`0001_baseline.sql`)
 
-All database state starts from a **single locked baseline migration**: `crates/store/schema/postgres/0001_baseline.sql` (**2,582 lines**; zero `0002+` incremental files). PostgreSQL **17, 18, and 19** are officially supported (PostgreSQL 16 and earlier are rejected at startup; SQLite is unsupported and rejected before touching disk).
+All database state starts from a **single locked baseline migration**: `crates/store/schema/postgres/0001_baseline.sql` (**2,641 lines**; zero `0002+` incremental files). PostgreSQL **17, 18, and 19** are officially supported (PostgreSQL 16 and earlier are rejected at startup; SQLite is unsupported and rejected before touching disk).
 
 ### 2.1 Structural Summary
 
 | Schema Element | Count | Enforcement Mechanism |
 |---|---|---|
-| Tables (`CREATE TABLE`) | **84** | Normalized `timestamptz` timestamps, UUIDv7 IDs, composite `(org_id, ...)` foreign keys across tenant tables |
+| Tables (`CREATE TABLE`) | **85** | Normalized `timestamptz` timestamps, UUIDv7 IDs, composite `(org_id, ...)` foreign keys across tenant tables |
 | Row-Level Security (`org_wall`) | **67** | Every org-scoped table has both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` bound to `current_setting('fvoci.org', true)` / `fvoci.system` |
-| Triggers (`CREATE TRIGGER`) | **20** | Cross-table invariants including `board_forms_of_shared_boards` (blocks forms on `Diary` / `personal` orgs) and immutable audit/PIPA ledger protections |
+| Triggers (`CREATE TRIGGER`) | **21** | Cross-table invariants including `board_forms_of_shared_boards` (blocks forms on `Diary` / `personal` orgs) and immutable audit/PIPA ledger protections |
 | Indexes (`CREATE [UNIQUE] INDEX`) | **180** | Verified by `crates/store/tests/store/foreign_key_indexes.rs` (every FK has a leading-column index) |
 | Offline SQLx Cache (`.sqlx/`) | **5** | Compile-time `checked_select!` queries verified on PG 17, 18, and 19 without a live DB (`SQLX_OFFLINE=true`) |
 
@@ -183,6 +183,7 @@ All runtime secrets in `docker/compose.yaml` are mounted as `/run/secrets/*` fil
   - Email-first login with auto-generated mutable `@handle`, Argon2id password hashing, optional email verification, password reset, email-change confirmation, 30-day grace account deletion with automatic hourly erasure & de-identification.
   - Organizations (`shared` + `personal`), Workspaces, Teams, Guests (scoped per-container invites & child links), OIDC SSO (with dual-provider migration grace window), scoped API tokens, and MCP server (`15` tools).
   - `/admin` SaaS operator console requiring Step-Up password confirmation + mandatory access reason logging into immutable PIPA ledgers (`operator_audit_log`, `admin_privilege_log`, `privacy_destruction_log`, `user_consent_log`), plus self-service JSON personal-data export.
+  - **PIPA Art. 20 / 20-2 notices**: typed collection sources per account (`direct` / `oidc` / `invitation`, `users.origin*`) in `GET /api/v1/users/me/personal-data` (`collectionNotice`, Art. 37 pointer) and Account Settings → Privacy (`/?settings=privacy`); Art. 20 footer in member/guest invitation mail; opt-in yearly notice (`FVOCI_ANNUAL_PRIVACY_NOTICE`, hourly sweep claimed in `user_privacy_notice_log`, de-identified on erasure) and the admin socket's `POST /api/v1/admin/privacy-notices/send`.
 - **Boards, Real-Time Collab & Analytics**:
   - 6 views (Kanban, Table, Gallery, Calendar with time-grid/DST handling, Gantt with cycle-safe auto-shift & milestones, Timeline), card hierarchy, comments/versions, emoji reactions, activity history, favorites, bulk edits, quick/compound filters, CSV/Markdown/archive import & export.
   - Real-time collaborative card/page bodies via sandboxed Yjs worker processes + WebSocket presence & notifications, plus body version history and diff/restore.

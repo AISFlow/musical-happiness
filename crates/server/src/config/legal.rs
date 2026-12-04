@@ -1,20 +1,23 @@
 //! What the operator of a server answers for besides running it: the pages of its terms
 //! (`terms_url`, `privacy_url`), which the web app links to and a registration agrees
-//! to, and whether the web app opens Hangul documents (`allow_hwp_viewer`).
+//! to, whether the web app opens Hangul documents (`allow_hwp_viewer`), and whether the
+//! server mails each account the yearly notice of how its data was used
+//! (`annual_privacy_notice`, PIPA Article 20-2).
 
 use anyhow::bail;
 use serde::Deserialize;
 
 use super::security::{is_valid_https, is_valid_uri_tail};
 
-pub(super) const ENV_KEYS: [(&str, super::EnvKind); 3] = [
+pub(super) const ENV_KEYS: [(&str, super::EnvKind); 4] = [
     ("terms_url", super::EnvKind::Text),
     ("privacy_url", super::EnvKind::Text),
     ("allow_hwp_viewer", super::EnvKind::Flag),
+    ("annual_privacy_notice", super::EnvKind::Flag),
 ];
 
-/// The keys `terms_url`, `privacy_url` and `allow_hwp_viewer`, flattened into the main
-/// configuration file.
+/// The keys `terms_url`, `privacy_url`, `allow_hwp_viewer` and `annual_privacy_notice`,
+/// flattened into the main configuration file.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default)]
@@ -27,6 +30,11 @@ pub struct LegalSettings {
     /// Whether the web app opens Hangul (HWP, HWPX) documents, in its viewer and its
     /// editor (rhwp). Off, it offers them as downloads only, and never fetches rhwp.
     pub allow_hwp_viewer: bool,
+    /// Whether the server mails, once each calendar year, every account that is owed it
+    /// the notice of how its data was collected, used and given (PIPA Article 20-2).
+    /// Off, the operator sends it on a day of their choosing through the administration
+    /// socket, or leaves people to read it in their account's settings.
+    pub annual_privacy_notice: bool,
 }
 
 impl Default for LegalSettings {
@@ -35,6 +43,7 @@ impl Default for LegalSettings {
             terms_url: None,
             privacy_url: None,
             allow_hwp_viewer: true,
+            annual_privacy_notice: false,
         }
     }
 }
@@ -122,6 +131,10 @@ mod tests {
             "no page unless one is set"
         );
         assert!(LegalSettings::default().allow_hwp_viewer, "on unless set");
+        assert!(
+            !LegalSettings::default().annual_privacy_notice,
+            "off unless set"
+        );
     }
 
     #[test]
@@ -230,6 +243,7 @@ mod tests {
             terms_url: Some("/terms".to_owned()),
             privacy_url: Some("http://fvoci.com/privacy".to_owned()),
             allow_hwp_viewer: false,
+            annual_privacy_notice: false,
         };
         let refused = settings.links().expect_err("the privacy page").to_string();
         assert!(refused.contains("privacy_url"), "{refused}");

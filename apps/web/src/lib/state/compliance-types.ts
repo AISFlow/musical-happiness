@@ -95,6 +95,43 @@ export interface PersonalDataWorkspace {
   joinedAt: number;
 }
 
+/** What the data of a source is processed for (PIPA Article 20). */
+export type CollectionPurpose = 'account_service' | 'organization_sign_in' | 'invitation_delivery';
+
+/** One source of the account's personal data, `kind` saying which (PIPA Article 20). */
+export type CollectionSource =
+  | { kind: 'direct'; purpose: CollectionPurpose; firstAt: number }
+  | {
+      kind: 'oidc';
+      purpose: CollectionPurpose;
+      /** The provider's issuer; `null` for one whose identity is no longer tied. */
+      issuer: string | null;
+      organization: string | null;
+      firstAt: number;
+    }
+  | {
+      kind: 'invitation';
+      purpose: CollectionPurpose;
+      /** The organization that invited, as it is named now; `null` once it is gone. */
+      organization: string | null;
+      firstAt: number;
+    };
+
+/** The right to have the processing stopped (PIPA Article 37), and where to ask. */
+export interface SuspensionRight {
+  law: 'pipa_article_37';
+  /** The privacy policy, as an absolute URL; `null` without one. */
+  privacyUrl: string | null;
+  suspendedAt: number | null;
+}
+
+/** Where the account's data came from, and how to have its processing stopped. */
+export interface CollectionNotice {
+  /** Oldest first. */
+  sources: CollectionSource[];
+  suspensionRight: SuspensionRight;
+}
+
 export interface PersonalDataPackage {
   exportedAt: number;
   account: PersonalDataAccount;
@@ -104,6 +141,7 @@ export interface PersonalDataPackage {
   consents: ConsentRecord[];
   organizations: PersonalDataOrganization[];
   workspaces: PersonalDataWorkspace[];
+  collectionNotice: CollectionNotice;
 }
 
 /** Data-subject rights capability exposed on both `Account` and `Backend.privacy`. */

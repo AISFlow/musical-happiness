@@ -361,7 +361,7 @@ impl Server {
         let restock = app::start_template_restock(&self.app);
         let search = search::start_upkeep(&self.app);
         let telling = app::start_notification_upkeep(&self.app);
-        let due_reminders = app::start_due_reminders_upkeep(&self.app);
+        let mail_upkeep = app::start_mail_upkeep(&self.app);
 
         let service = self
             .router()
@@ -435,9 +435,7 @@ impl Server {
         if let Some(telling) = telling {
             telling.cancel().await;
         }
-        if let Some(due_reminders) = due_reminders {
-            due_reminders.cancel().await;
-        }
+        mail_upkeep.cancel().await;
         served.context("serving HTTP")
     }
 

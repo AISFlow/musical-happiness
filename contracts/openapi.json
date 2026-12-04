@@ -2539,6 +2539,110 @@
         },
         "type": "object"
       },
+      "CollectionNotice": {
+        "description": "What PIPA Article 20 asks to be told of an account: where its data came from, what\neach source's data is processed for, and how to have the processing stopped.",
+        "properties": {
+          "sources": {
+            "description": "The sources, oldest first (by `firstAt`, then by kind).",
+            "items": {
+              "$ref": "#/components/schemas/CollectionSource"
+            },
+            "type": "array"
+          },
+          "suspensionRight": {
+            "$ref": "#/components/schemas/SuspensionRight",
+            "description": "The right to have the processing stopped (Article 37)."
+          }
+        },
+        "required": [
+          "sources",
+          "suspensionRight"
+        ],
+        "type": "object"
+      },
+      "CollectionPurpose": {
+        "description": "What the data of a source is processed for: a key that the reader's language turns\ninto its text (`account_service`, `organization_sign_in`, `invitation_delivery`).",
+        "enum": [
+          "account_service",
+          "organization_sign_in",
+          "invitation_delivery"
+        ],
+        "type": "string"
+      },
+      "CollectionSource": {
+        "description": "One source of an account's personal data; `kind` says which, and each kind has one\npurpose (`purpose`).",
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DirectCollection",
+                "description": "The person gave it themselves, signing up."
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "direct"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "The person gave it themselves, signing up."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OidcCollection",
+                "description": "An organization's `OpenID Connect` provider gave it: who the person is there,\ntheir address and their name. One for each identity tied to the account, and\none for an account a provider made whose identity is no longer tied."
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "oidc"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "An organization's `OpenID Connect` provider gave it: who the person is there,\ntheir address and their name. One for each identity tied to the account, and\none for an account a provider made whose identity is no longer tied."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InvitationCollection",
+                "description": "An administrator of an organization entered the person's address to invite them,\nand the account was made with that invitation."
+              },
+              {
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "invitation"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "An administrator of an organization entered the person's address to invite them,\nand the account was made with that invitation."
+          }
+        ]
+      },
       "ColumnMapping": {
         "additionalProperties": false,
         "description": "How one column of a sheet is imported.",
@@ -4201,6 +4305,25 @@
         ],
         "type": "object"
       },
+      "DirectCollection": {
+        "description": "Data the person gave themselves.",
+        "properties": {
+          "firstAt": {
+            "description": "When the account was made, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/CollectionPurpose",
+            "description": "What it is processed for: always `account_service`."
+          }
+        },
+        "required": [
+          "firstAt",
+          "purpose"
+        ],
+        "type": "object"
+      },
       "DoneWhen": {
         "additionalProperties": false,
         "description": "Rule on a board defining when one of its cards counts as completed (`done`).",
@@ -5259,6 +5382,33 @@
           "role",
           "uses",
           "workspaceId"
+        ],
+        "type": "object"
+      },
+      "InvitationCollection": {
+        "description": "Data an organization's invitation brought.",
+        "properties": {
+          "firstAt": {
+            "description": "When the invitation the account was made with was made, in milliseconds since\nthe Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "organization": {
+            "description": "The name, as it is now, of the organization that invited; `null` once it is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/CollectionPurpose",
+            "description": "What it is processed for: always `invitation_delivery`."
+          }
+        },
+        "required": [
+          "firstAt",
+          "organization",
+          "purpose"
         ],
         "type": "object"
       },
@@ -7695,6 +7845,41 @@
         ],
         "type": "object"
       },
+      "OidcCollection": {
+        "description": "Data an organization's provider gave.",
+        "properties": {
+          "firstAt": {
+            "description": "When the identity was first tied, or the account made, in milliseconds since\nthe Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "issuer": {
+            "description": "The provider's issuer; `null` for the provider that made an account whose\nidentity is no longer tied to it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization": {
+            "description": "The name, as it is now, of the organization whose provider it is; `null` once\nthe organization is gone, or for an identity that names none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/CollectionPurpose",
+            "description": "What it is processed for: always `organization_sign_in`."
+          }
+        },
+        "required": [
+          "firstAt",
+          "issuer",
+          "organization",
+          "purpose"
+        ],
+        "type": "object"
+      },
       "OidcFormerProvider": {
         "description": "The provider an organization moved away from, kept for a while: nobody signs in\nthrough it, but somebody the new provider vouches for who has no account yet may\nshow who they were at it, and so tie the new identity to the account they had.",
         "properties": {
@@ -9510,6 +9695,10 @@
             },
             "type": "array"
           },
+          "collectionNotice": {
+            "$ref": "#/components/schemas/CollectionNotice",
+            "description": "Where the account's data came from, and how to have its processing stopped\n(PIPA Articles 20 and 37)."
+          },
           "consents": {
             "description": "Recorded consent and re-consent history, newest first.",
             "items": {
@@ -9554,6 +9743,7 @@
         "required": [
           "account",
           "apiTokens",
+          "collectionNotice",
           "consents",
           "exportedAt",
           "identities",
@@ -12017,6 +12207,43 @@
           "createdAt",
           "notifiedAt",
           "userId"
+        ],
+        "type": "object"
+      },
+      "SuspensionLaw": {
+        "description": "The law that gives a person the right to have the processing of their data stopped.",
+        "enum": [
+          "pipa_article_37"
+        ],
+        "type": "string"
+      },
+      "SuspensionRight": {
+        "description": "The right to have the processing of one's data stopped, and where to ask for it.",
+        "properties": {
+          "law": {
+            "$ref": "#/components/schemas/SuspensionLaw",
+            "description": "The law that gives it: `pipa_article_37`."
+          },
+          "privacyUrl": {
+            "description": "Where the server's privacy policy, which says whom to ask, is read, as an\nabsolute URL (`privacy_url`); `null` when the operator set none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "suspendedAt": {
+            "description": "Since when the processing of the account is stopped, in milliseconds since the\nUnix epoch; `null` while it is not.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "law",
+          "privacyUrl",
+          "suspendedAt"
         ],
         "type": "object"
       },
