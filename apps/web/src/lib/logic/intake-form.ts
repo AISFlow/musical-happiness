@@ -133,11 +133,11 @@ export function conditionCandidates<F extends ConditionalField>(
  * shown only by an earlier one.
  */
 export function movedField<F extends ConditionalField>(
-  fields: readonly F[],
+  questions: readonly F[],
   from: number,
   to: number,
 ): F[] {
-  const moved = [...fields];
+  const moved = [...questions];
   const [field] = moved.splice(from, 1);
   if (!field) return moved;
   moved.splice(to, 0, field);
