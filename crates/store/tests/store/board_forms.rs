@@ -133,7 +133,7 @@ async fn a_form_is_made_changed_given_a_new_token_and_deleted() {
     assert_eq!(made.created_by, admin);
     assert_eq!(
         test.board_forms(&board_id).await.expect("listed"),
-        [made.clone()]
+        std::slice::from_ref(&made)
     );
 
     let patch = BoardFormPatch {
@@ -166,11 +166,9 @@ async fn a_form_is_made_changed_given_a_new_token_and_deleted() {
     test.delete_board_form(&board_id, &made.id)
         .await
         .expect("deleted");
-    assert!(
-        test.board_forms(&board_id)
-            .await
-            .expect("listed")
-            .is_empty()
+    assert_eq!(
+        test.board_forms(&board_id).await.expect("listed"),
+        Vec::new()
     );
     let again = test.delete_board_form(&board_id, &made.id).await;
     assert!(again.expect_err("gone").is_not_found());
@@ -325,7 +323,10 @@ async fn the_forms_of_one_organization_are_not_another_s_and_no_own_space_has_on
         .expect("the form is made");
     let (other_org, _) = common::organization(&test, "Other").await;
     let other = test.for_org(&other_org).expect("an identifier");
-    assert!(other.board_forms(&board_id).await.expect("read").is_empty());
+    assert_eq!(
+        other.board_forms(&board_id).await.expect("read"),
+        Vec::new()
+    );
     assert_eq!(
         other.board_form(&board_id, &made.id).await.expect("read"),
         None

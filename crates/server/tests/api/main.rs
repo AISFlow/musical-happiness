@@ -31,6 +31,8 @@ mod block_summaries;
 mod blocks;
 mod board_broadcasts;
 mod board_copies;
+mod board_form_submissions;
+mod board_forms;
 mod board_snapshot;
 mod board_snapshot_latency;
 mod board_snapshot_refusals;

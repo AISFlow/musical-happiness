@@ -38,11 +38,11 @@ fn field(property_id: &str) -> FormField {
     }
 }
 
-fn when(property_id: &str, value: &str) -> Option<FieldCondition> {
-    Some(FieldCondition {
+fn when(property_id: &str, value: &str) -> FieldCondition {
+    FieldCondition {
         property_id: property_id.to_owned(),
         equals_option_id: value.to_owned(),
-    })
+    }
 }
 
 fn settings() -> BoardFormSettings {
@@ -57,12 +57,12 @@ fn settings() -> BoardFormSettings {
             },
             FormField {
                 required: true,
-                show_when: when("kind", "bug"),
+                show_when: Some(when("kind", "bug")),
                 ..field("steps")
             },
             field("urgent"),
             FormField {
-                show_when: when("urgent", "true"),
+                show_when: Some(when("urgent", "true")),
                 ..field("mail")
             },
             field("tags"),
@@ -98,8 +98,8 @@ fn settings_are_refused_member_by_member() {
     bad.consent_text = String::new();
     bad.fields.push(field("owner"));
     bad.fields.push(field("kind"));
-    bad.fields[0].show_when = when("urgent", "true");
-    bad.fields[2].show_when = when("steps", "x");
+    bad.fields[0].show_when = Some(when("urgent", "true"));
+    bad.fields[2].show_when = Some(when("steps", "x"));
     bad.default_properties
         .insert("kind".to_owned(), json!("bug"));
     bad.default_properties
@@ -175,7 +175,7 @@ fn the_public_form_tells_only_what_fills_it_in() {
         .collect();
     assert_eq!(labels, ["kind", "Steps", "Urgent", "Mail", "tags"]);
     assert_eq!(public.fields[0].options.len(), 2);
-    assert!(public.fields[1].options.is_empty());
+    assert_eq!(public.fields[1].options, Vec::new());
 }
 
 #[test]
@@ -192,7 +192,7 @@ fn a_field_of_a_property_gone_or_shown_on_a_value_gone_is_left_out() {
     assert_eq!(ids, ["kind", "tags"]);
 }
 
-fn submission(values: Value) -> FormSubmission {
+fn submission(values: &Value) -> FormSubmission {
     FormSubmission {
         title: "It broke".to_owned(),
         values: values.as_object().cloned().unwrap_or_default(),
@@ -205,7 +205,7 @@ fn submission(values: Value) -> FormSubmission {
 fn a_hidden_field_is_not_required_and_its_answer_is_dropped() {
     let public = PublicBoardForm::of(&settings(), &board());
     let answers = public
-        .answers(&submission(json!({
+        .answers(&submission(&json!({
             "kind": "idea", "steps": "ignored", "urgent": "false", "mail": "not mail",
             "tags": ["x", "x", "y"],
         })))
@@ -223,7 +223,7 @@ fn a_shown_field_is_required_and_checked() {
         .answers(&FormSubmission {
             consent_accepted: false,
             title: " ".to_owned(),
-            ..submission(json!({"kind": "bug", "urgent": "true", "mail": "nope", "x": 1}))
+            ..submission(&json!({"kind": "bug", "urgent": "true", "mail": "nope", "x": 1}))
         })
         .expect_err("refused");
     assert_eq!(
@@ -237,7 +237,7 @@ fn a_shown_field_is_required_and_checked() {
         ],
     );
     let refused = public
-        .answers(&submission(json!({"kind": "nope", "tags": ["z"]})))
+        .answers(&submission(&json!({"kind": "nope", "tags": ["z"]})))
         .expect_err("refused");
     assert_eq!(
         pointers(&refused),

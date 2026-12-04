@@ -110,7 +110,7 @@ fn the_contract_says_when_each_reason_comes() {
 }
 
 /// The operations that need no session at all.
-const NO_SESSION: [&str; 18] = [
+const NO_SESSION: [&str; 20] = [
     "completeEmailVerification",
     "completePasswordReset",
     "confirmEmailChange",
@@ -119,6 +119,7 @@ const NO_SESSION: [&str; 18] = [
     "getCalendarFeedIcs",
     "getClientConfig",
     "getLoginOptions",
+    "getPublicForm",
     "login",
     "ping",
     "previewInvitation",
@@ -129,6 +130,7 @@ const NO_SESSION: [&str; 18] = [
     "revertEmailChange",
     "startOidcCarryOver",
     "startOidcLogin",
+    "submitPublicForm",
 ];
 /// The operations that read a shared container with its read token, and look at no session.
 const READ_TOKEN: [&str; 11] = [
@@ -657,6 +659,7 @@ const ORDERS: &[(&str, &str)] = &[
         "getWorkspaceUsersById",
         "Oldest account first, not in the order of the request",
     ),
+    ("listBoardForms", "the oldest first"),
     ("listCardFiles", "oldest first"),
     ("listContainerFiles", "oldest first"),
     (

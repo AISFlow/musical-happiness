@@ -141,12 +141,9 @@ impl Store {
             let form = find_form(scope, container_id, form_id)
                 .await?
                 .ok_or_else(|| StoreError::not_found(format_args!("form ID={form_id}")))?;
-            let before = form.settings.random_assignment.as_ref();
             let settings = form.settings.clone().patched(patch);
             settings.check(&definitions)?;
-            let counts_anew = before.map(|a| &a.property_id)
-                != settings.random_assignment.as_ref().map(|a| &a.property_id);
-            write_settings(scope, form_id, &settings, counts_anew).await?;
+            write_settings(scope, form_id, &settings, &form.settings).await?;
             find_form(scope, container_id, form_id)
                 .await?
                 .ok_or_else(|| StoreError::not_found(format_args!("form ID={form_id}")))
@@ -298,13 +295,13 @@ async fn taking_form(
     sql.bind(Id(form_id))
         .push_bind(" AND container_id = ", Id(container_id));
     let row = scope.fetch_optional(sql).await?;
-    let taken = row.filter(|row| {
+    let open = row.filter(|row| {
         let held: bool = row
             .text(0)
             .is_ok_and(|held| held.as_bytes().ct_eq(token.as_bytes()).into());
         held && row.bool(1).unwrap_or(false)
     });
-    let Some(row) = taken else {
+    let Some(row) = open else {
         return Err(StoreError::not_found(format_args!("form ID={form_id}")));
     };
     Ok((
@@ -366,12 +363,20 @@ fn push_settings(
     Ok(())
 }
 
+/// Writes `settings` over those of a form, which were `before`: the counts of its draws
+/// start anew where the property it draws for changes.
 async fn write_settings(
     scope: &mut Scope<'_>,
     form_id: &str,
     settings: &BoardFormSettings,
-    counts_anew: bool,
+    before: &BoardFormSettings,
 ) -> Result<(), StoreError> {
+    let drawn_for = |settings: &BoardFormSettings| {
+        settings
+            .random_assignment
+            .as_ref()
+            .map(|assignment| assignment.property_id.clone())
+    };
     let mut sql = scope.sql(
         "UPDATE board_forms SET (title, description, enabled, \
          submit_label, thank_you_message, title_field_label, fields, default_properties, \
@@ -379,7 +384,7 @@ async fn write_settings(
     );
     push_settings(&mut sql, settings, "")?;
     sql.push(")");
-    if counts_anew {
+    if drawn_for(before) != drawn_for(settings) {
         sql.push(", assignment_counts = '{}'::jsonb");
     }
     sql.push_bind(", updated_at = ", Time(scope.now_millis()))

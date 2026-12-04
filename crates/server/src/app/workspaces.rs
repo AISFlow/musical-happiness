@@ -391,6 +391,36 @@ impl App {
             .transpose()
     }
 
+    /// The application as whoever holds the address of an intake form reaches the form's
+    /// board, with the form: behind the wall of its organization, whichever the request
+    /// came in for, and reaching boards alone. `None` if the token opens no form that
+    /// takes cards ([`fvoci_store::Store::open_board_form`]), and for every token while
+    /// the server is configured without public links. The token is looked up each
+    /// time: a form turned off or given a new token opens nothing from the next request.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if the form cannot be looked up.
+    pub async fn enter_board_form(
+        &self,
+        token: &str,
+    ) -> Result<Option<(Self, super::OpenBoardForm)>, AppError> {
+        if !self.config().allow_public_links {
+            return Ok(None);
+        }
+        let Some(form) = self.store().open_board_form(token).await? else {
+            return Ok(None);
+        };
+        let app = self
+            .in_organization(&form.org_id)?
+            .reaching(ContainerKinds::BOARDS);
+        let form = super::OpenBoardForm {
+            form_id: form.form_id,
+            container_id: form.container_id,
+        };
+        Ok(Some((app, form)))
+    }
+
     /// Tells, in each workspace the user is a member of in any organization, whoever
     /// follows it and sees the user that their name changed.
     pub(super) fn broadcast_person_change_in_background(&self, user_id: String) {
