@@ -194,7 +194,7 @@
         class="roomy:min-h-touch"
         disabled={mail.loading}
         data-testid="operator-mail-refresh"
-        onclick={() => void mail.load({ reset: true }).catch(() => undefined)}
+        onclick={() => void mail.load({ reset: true })}
       >
         <RefreshCwIcon class="size-3.5" aria-hidden="true" />
         <span>{m.operator_refresh()}</span>
@@ -271,7 +271,7 @@
           class="roomy:min-h-touch"
           disabled={mail.loading}
           data-testid="operator-mail-load-more"
-          onclick={() => void mail.load({ reset: false }).catch(() => undefined)}
+          onclick={() => void mail.load({ reset: false })}
         >
           {mail.loading ? m.operator_working() : m.operator_load_more()}
         </Button>

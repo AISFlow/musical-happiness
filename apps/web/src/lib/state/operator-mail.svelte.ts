@@ -37,7 +37,12 @@ export class OperatorMailStore {
     this.#hooks = hooks;
   }
 
-  async load(options: { reset?: boolean } = {}): Promise<void> {
+  /**
+   * Reads the list's first page (`reset`, the default) or its next one, and says whether
+   * it did. A failure the owning store does not handle is kept in `error`, which the tab
+   * shows; a read overtaken by a later one changes nothing.
+   */
+  async load(options: { reset?: boolean } = {}): Promise<boolean> {
     const gen = ++this.#listGen;
     const reset = options.reset ?? true;
     const before = reset ? undefined : this.nextBefore;
@@ -45,18 +50,17 @@ export class OperatorMailStore {
     this.error = undefined;
     try {
       const page = await this.#api.listMailSuppressions({ limit: PAGE_SIZE, before });
-      if (gen !== this.#listGen) return;
+      if (gen !== this.#listGen) return false;
       this.entries = reset ? page.entries : [...this.entries, ...page.entries];
       this.nextBefore = page.nextBefore ?? undefined;
       this.loaded = true;
+      return true;
     } catch (error) {
       if (gen === this.#listGen) {
         if (reset) this.loaded = false;
-        if (!this.#hooks.intercept(error)) {
-          this.error = error;
-          throw error;
-        }
+        if (!this.#hooks.intercept(error)) this.error = error;
       }
+      return false;
     } finally {
       if (gen === this.#listGen) this.loading = false;
     }
@@ -114,6 +118,6 @@ export class OperatorMailStore {
 
   async #afterChange(): Promise<void> {
     await this.#hooks.changed();
-    if (this.loaded) await this.load({ reset: true }).catch(() => undefined);
+    if (this.loaded) await this.load({ reset: true });
   }
 }

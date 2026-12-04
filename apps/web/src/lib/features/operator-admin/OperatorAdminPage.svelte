@@ -68,7 +68,7 @@
         }
       } else if (tab === 'mail') {
         if (!store.mail.loaded && !store.mail.loading) {
-          void store.mail.load({ reset: true }).catch(() => undefined);
+          void store.mail.load({ reset: true });
         }
       }
     });

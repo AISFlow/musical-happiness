@@ -46,7 +46,7 @@ function mailActions(world: Awaited<ReturnType<typeof setup>>['world']) {
 describe('the suppression list of outgoing mail', () => {
   it('suppresses, finds and lifts an address that it keeps only as a digest', async () => {
     const { world, store } = await setup();
-    await store.mail.load({ reset: true });
+    expect(await store.mail.load({ reset: true })).toBe(true);
     expect(store.mail.loaded).toBe(true);
     expect(store.mail.entries).toEqual([]);
 
@@ -143,6 +143,24 @@ describe('the suppression list of outgoing mail', () => {
     await early;
     expect(store.mail.lookup?.addressRef).toBe(late?.addressRef);
     expect(store.mail.lookup?.addressRef).not.toBe('hmac-sha256:early');
+  });
+
+  it('keeps a failed read of the list for the tab to show, without rejecting', async () => {
+    const { api } = await setup();
+    const failure = new BackendError(503, { detail: 'the database is away' });
+    const stub = new Proxy(api, {
+      get(target, key) {
+        if (key === 'listMailSuppressions') return () => Promise.reject(failure);
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+      },
+    }) as OperatorAdminApi;
+    const store = new OperatorAdminStore(stub);
+    await store.load();
+    expect(await store.mail.load()).toBe(false);
+    expect(store.mail.error).toBe(failure);
+    expect(store.mail.loaded).toBe(false);
+    expect(store.mail.loading).toBe(false);
   });
 
   it('says that a server without a secret key keeps no list', () => {
