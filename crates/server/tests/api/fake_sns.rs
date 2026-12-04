@@ -1,6 +1,7 @@
 //! A stand-in for Amazon SNS: the certificate of a key of its own at the path of a
 //! signing certificate, the messages it signs with that key (`SignatureVersion` 2), and
-//! the confirmations of subscriptions it is asked for. The server under test fetches
+//! the confirmations of subscriptions it is asked for. Two other paths of certificates
+//! answer as SNS may: one it does not have (404), one it cannot give now (503). The server under test fetches
 //! from it in place of the SNS host the URLs name (`sns_test_origin`). And the signature
 //! a relay of the other providers' events puts on them ([`relay_signature`]).
 #![allow(
@@ -8,7 +9,6 @@
     reason = "the parity tests of organizations use a part of it, the API tests all"
 )]
 
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +19,7 @@ use aws_lc_rs::rsa::KeySize;
 use aws_lc_rs::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use axum::Router;
 use axum::extract::RawQuery;
+use axum::http::StatusCode;
 use axum::routing::get;
 use base64::Engine as _;
 use fvoci_server::config::mail_events::MailEventSettings;
@@ -30,10 +31,18 @@ pub(crate) const TOPIC: &str = "arn:aws:sns:us-east-1:123456789012:fvoci-ses";
 /// The path of the certificate, at SNS's host in the topic's region.
 const CERTIFICATE_PATH: &str = "/SimpleNotificationService-0123456789abcdef0123456789abcdef.pem";
 
+/// The path of a certificate SNS does not have: answered 404.
+pub(crate) const MISSING_CERTIFICATE_PATH: &str = "/SimpleNotificationService-missing.pem";
+
+/// The path of a certificate SNS cannot give now: answered 503.
+pub(crate) const UNAVAILABLE_CERTIFICATE_PATH: &str = "/SimpleNotificationService-unavailable.pem";
+
 /// What the fake was asked for.
 #[derive(Clone, Default)]
 struct Seen {
     certificates: Arc<AtomicUsize>,
+    missing: Arc<AtomicUsize>,
+    unavailable: Arc<AtomicUsize>,
     confirmations: Arc<Mutex<Vec<String>>>,
 }
 
@@ -79,8 +88,24 @@ impl FakeSns {
                 async { "<ConfirmSubscriptionResponse/>" }
             }
         };
+        let missing = {
+            let seen = seen.clone();
+            move || {
+                seen.missing.fetch_add(1, Ordering::SeqCst);
+                async { StatusCode::NOT_FOUND }
+            }
+        };
+        let unavailable = {
+            let seen = seen.clone();
+            move || {
+                seen.unavailable.fetch_add(1, Ordering::SeqCst);
+                async { StatusCode::SERVICE_UNAVAILABLE }
+            }
+        };
         let app = Router::new()
             .route(CERTIFICATE_PATH, get(certificate))
+            .route(MISSING_CERTIFICATE_PATH, get(missing))
+            .route(UNAVAILABLE_CERTIFICATE_PATH, get(unavailable))
             .route("/", get(confirm));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -109,6 +134,15 @@ impl FakeSns {
     /// How often the certificate was fetched.
     pub(crate) fn certificate_fetches(&self) -> usize {
         self.seen.certificates.load(Ordering::SeqCst)
+    }
+
+    /// How often the certificate SNS does not have, and the one it cannot give now,
+    /// were asked for.
+    pub(crate) fn unfetchable_fetches(&self) -> (usize, usize) {
+        (
+            self.seen.missing.load(Ordering::SeqCst),
+            self.seen.unavailable.load(Ordering::SeqCst),
+        )
     }
 
     /// The queries of the confirmations asked for.
@@ -150,7 +184,9 @@ impl FakeSns {
         let mut text = String::new();
         for name in names {
             if let Some(value) = envelope.get(*name).and_then(Value::as_str) {
-                let _ = write!(text, "{name}\n{value}\n");
+                for piece in [*name, "\n", value, "\n"] {
+                    text.push_str(piece);
+                }
             }
         }
         let mut signature = vec![0; self.key.public_modulus_len()];
@@ -211,10 +247,5 @@ pub(crate) fn complaint(recipient: &str, feedback_id: &str) -> Value {
 pub(crate) fn relay_signature(secret: &str, at: i64, body: &str) -> String {
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
     let tag = hmac::sign(&key, format!("{at}.{body}").as_bytes());
-    tag.as_ref()
-        .iter()
-        .fold(String::from("sha256="), |mut text, byte| {
-            let _ = write!(text, "{byte:02x}");
-            text
-        })
+    format!("sha256={}", fvoci_model::lower_hex(tag.as_ref()))
 }

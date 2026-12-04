@@ -2790,7 +2790,7 @@
   "operator_mail_title": "Suppression list of outgoing mail",
   "operator_mail_description": "Addresses no mail is sent to after a hard bounce, a spam complaint, repeated soft bounces, or an operator's decision. The list keeps addresses only as keyed digests, so enter an address to look it up.",
   "operator_mail_address_label": "Email address",
-  "operator_mail_address_placeholder": "name@example.com",
+  "operator_mail_address_placeholder": "The recipient's email address",
   "operator_mail_address_required": "Enter an email address.",
   "operator_mail_reason_placeholder": "e.g. support ticket #1234",
   "operator_mail_lookup": "Look up",

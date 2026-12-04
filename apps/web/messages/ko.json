@@ -2790,7 +2790,7 @@
   "operator_mail_title": "보내지 않는 메일 주소 목록",
   "operator_mail_description": "영구 반송, 스팸 신고, 반복된 일시 반송, 또는 운영자의 결정으로 더는 메일을 보내지 않는 주소입니다. 목록은 주소를 키로 만든 다이제스트로만 저장하므로, 주소를 입력해 찾습니다.",
   "operator_mail_address_label": "이메일 주소",
-  "operator_mail_address_placeholder": "name@example.com",
+  "operator_mail_address_placeholder": "받는 사람의 이메일 주소",
   "operator_mail_address_required": "이메일 주소를 입력해 주세요.",
   "operator_mail_reason_placeholder": "예: 문의 #1234",
   "operator_mail_lookup": "찾기",

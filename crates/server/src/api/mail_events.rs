@@ -6,14 +6,13 @@
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
 use axum::http::HeaderMap;
-use serde::Deserialize;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::auth::address_of;
 use super::contract::tag;
 use super::limits::BodyLimit;
 use super::{ApiResult, no_content};
-use crate::app::App;
+use crate::app::{App, RelayEvent};
 use crate::client_address::ClientAddress;
 
 /// What the paths of these endpoints begin with, under the API's prefix.
@@ -60,14 +59,18 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 /// confirmed. Whatever is not taken is answered with the same 403, which says nothing
 /// of why; an address with too many requests, or too many refused, within a minute is
 /// answered 429 (a message of no configured topic is not counted: SNS sends every AWS
-/// account's topics from the same addresses); a verified message that could not be
-/// taken, 503, and SNS tries it again.
+/// account's topics from the same addresses); a message whose certificate SNS could
+/// not give now (no answer, its error, 408 or 429), a confirmation SNS did not take,
+/// or a verified message that could not be taken, 503, and SNS tries it again.
 #[utoipa::path(
     post, path = "/mail-events/sns", operation_id = "takeSnsMailEvent",
     tag = tag::SYSTEM, security(()),
     request_body(
         content = String, content_type = "text/plain",
         description = "The JSON of SNS's message, as SNS sends it.",
+    ),
+    params(
+        ("x-amz-sns-message-type" = String, Header, description = "The message's `Type`, as SNS names it; a message without it, or naming another, is refused."),
     ),
     responses((status = 204, description = "Taken, taken before, or nothing to take.")),
 )]
@@ -80,28 +83,6 @@ async fn sns(
     app.take_sns_mail_event(&body, header(&headers, SNS_TYPE_HEADER), address_of(client))
         .await?;
     Ok(no_content())
-}
-
-/// An event a relay signed with `mail_events_secret`.
-#[derive(Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-#[expect(
-    dead_code,
-    reason = "the contract's schema; the app reads the body itself"
-)]
-struct SignedMailEvent {
-    /// The provider's identifier of the event, the same however often it is sent: 1 to
-    /// 200 characters without control characters. The same `id` of a provider is taken
-    /// once.
-    id: String,
-    /// `oci`, `cloudflare`, or `relay` for any other way of sending.
-    provider: String,
-    /// `hard_bounce` (the address does not take mail), `soft_bounce` (it did not for a
-    /// while) or `complaint` (its person said the mail is unwanted).
-    #[serde(rename = "type")]
-    kind: String,
-    /// The addresses the event is about: 1 to 100.
-    recipients: Vec<String>,
 }
 
 /// Take an event a relay signed
@@ -118,7 +99,7 @@ struct SignedMailEvent {
 /// and 503, and drops what is answered 403.
 #[utoipa::path(
     post, path = "/mail-events/signed", operation_id = "takeSignedMailEvent",
-    tag = tag::SYSTEM, security(()), request_body = SignedMailEvent,
+    tag = tag::SYSTEM, security(()), request_body = RelayEvent,
     params(
         ("Fvoci-Mail-Event-Timestamp" = String, Header, description = "The Unix time, in seconds, of the signature."),
         ("Fvoci-Mail-Event-Signature" = String, Header, description = "`sha256=` and the hexadecimal HMAC-SHA256 of the timestamp, `.` and the body."),

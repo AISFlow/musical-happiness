@@ -1,7 +1,7 @@
 //! The events a relay signs for a provider whose own events cannot be verified here
 //! (OCI Email Delivery, Cloudflare Email Service), or for any other way of sending.
 //!
-//! The relay sends `POST /api/v1/mail-events/signed` with a JSON body ([`SignedEvent`])
+//! The relay sends `POST /api/v1/mail-events/signed` with a JSON body ([`RelayEvent`])
 //! and two headers: `Fvoci-Mail-Event-Timestamp`, the Unix time in seconds, and
 //! `Fvoci-Mail-Event-Signature`, `sha256=` and the HMAC-SHA256, in lower-case hexadecimal, of
 //! the timestamp, a `.` and the body under `mail_events_secret`. A timestamp more than
@@ -13,28 +13,87 @@ use fvoci_model::MailEventSource;
 use fvoci_store::MailEventKind;
 use serde::Deserialize;
 
+use super::is_event_id;
 use super::ses::{MAX_RECIPIENTS, address_of};
 
 /// How far the timestamp may be from the server's clock, either way.
 pub(super) const MAX_SKEW_SECONDS: i64 = 5 * 60;
 
-/// The most characters of an event's identifier.
-const MAX_ID_CHARS: usize = 200;
-
-/// An event a relay signs.
-#[derive(Debug, Deserialize)]
+/// An event a relay signed with `mail_events_secret`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct SignedEvent {
-    /// The provider's identifier of the event, the same however often it is sent:
-    /// 1 to 200 characters, none of them a control character.
-    pub(super) id: String,
-    /// `oci`, `cloudflare` or `relay` (any other way).
-    pub(super) provider: String,
-    /// `hard_bounce`, `soft_bounce` or `complaint`.
+pub(crate) struct RelayEvent {
+    /// The provider's identifier of the event, the same however often it is sent: 1 to
+    /// 200 characters without control characters. The same `id` of a provider is taken
+    /// once.
+    #[schema(min_length = 1, max_length = 200)]
+    id: String,
+    provider: RelayProvider,
     #[serde(rename = "type")]
-    pub(super) kind: String,
-    /// The recipients the event is about: 1 to 100 addresses.
-    pub(super) recipients: Vec<String>,
+    kind: RelayEventType,
+    /// The addresses the event is about: 1 to 100.
+    #[schema(min_items = 1, max_items = 100)]
+    recipients: Vec<String>,
+}
+
+/// Who sent the mail: `oci` (OCI Email Delivery), `cloudflare` (Cloudflare Email
+/// Service), or `relay` for any other way of sending.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RelayProvider {
+    Oci,
+    Cloudflare,
+    Relay,
+}
+
+impl From<RelayProvider> for MailEventSource {
+    fn from(provider: RelayProvider) -> Self {
+        match provider {
+            RelayProvider::Oci => Self::Oci,
+            RelayProvider::Cloudflare => Self::Cloudflare,
+            RelayProvider::Relay => Self::Relay,
+        }
+    }
+}
+
+/// What became of the mail: `hard_bounce` (the address does not take mail),
+/// `soft_bounce` (it did not for a while) or `complaint` (its person said the mail is
+/// unwanted).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RelayEventType {
+    HardBounce,
+    SoftBounce,
+    Complaint,
+}
+
+impl From<RelayEventType> for MailEventKind {
+    fn from(kind: RelayEventType) -> Self {
+        match kind {
+            RelayEventType::HardBounce => Self::HardBounce,
+            RelayEventType::SoftBounce => Self::SoftBounce,
+            RelayEventType::Complaint => Self::Complaint,
+        }
+    }
+}
+
+/// Why a body signed with the secret is no event to take. It says nothing of what the
+/// body holds, which may be an address.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub(super) enum Unreadable {
+    /// The body is no [`RelayEvent`].
+    #[error("the body is no relay event ({category:?} at line {line}, column {column})")]
+    Body {
+        category: serde_json::error::Category,
+        line: usize,
+        column: usize,
+    },
+    /// The identifier is empty, too long, or has a control character.
+    #[error("the event's id is not 1 to 200 characters without control characters")]
+    Id,
+    /// The recipients are no 1 to 100 addresses.
+    #[error("the event's recipients are not 1 to 100 addresses")]
+    Recipients,
 }
 
 /// A signed event, read.
@@ -94,42 +153,41 @@ fn hex_tag(text: &str) -> Option<[u8; 32]> {
     Some(tag)
 }
 
-/// Reads the body of a signed event: `None` if it is no such event.
-pub(super) fn read(body: &[u8]) -> Option<Event> {
-    let event: SignedEvent = serde_json::from_slice(body).ok()?;
-    let source = match event.provider.as_str() {
-        "oci" => MailEventSource::Oci,
-        "cloudflare" => MailEventSource::Cloudflare,
-        "relay" => MailEventSource::Relay,
-        _ => return None,
-    };
-    let kind = match event.kind.as_str() {
-        "hard_bounce" => MailEventKind::HardBounce,
-        "soft_bounce" => MailEventKind::SoftBounce,
-        "complaint" => MailEventKind::Complaint,
-        _ => return None,
-    };
-    let id_ok = (1..=MAX_ID_CHARS).contains(&event.id.chars().count())
-        && !event.id.chars().any(char::is_control);
+/// Reads the body of a signed event.
+///
+/// # Errors
+///
+/// Returns [`Unreadable`] if the body is no [`RelayEvent`], or its identifier or its
+/// recipients are not ones to take.
+pub(super) fn read(body: &[u8]) -> Result<Event, Unreadable> {
+    let event: RelayEvent = serde_json::from_slice(body).map_err(|error| Unreadable::Body {
+        category: error.classify(),
+        line: error.line(),
+        column: error.column(),
+    })?;
+    if !is_event_id(&event.id) {
+        return Err(Unreadable::Id);
+    }
     let recipients: Vec<String> = event
         .recipients
         .iter()
         .map(|recipient| address_of(recipient).to_owned())
         .collect();
-    let recipients_ok = (1..=MAX_RECIPIENTS).contains(&recipients.len())
-        && recipients.iter().all(|address| address.contains('@'));
-    (id_ok && recipients_ok).then_some(Event {
-        source,
+    if !(1..=MAX_RECIPIENTS).contains(&recipients.len())
+        || !recipients.iter().all(|address| address.contains('@'))
+    {
+        return Err(Unreadable::Recipients);
+    }
+    Ok(Event {
+        source: event.provider.into(),
         id: event.id,
-        kind,
+        kind: event.kind.into(),
         recipients,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fmt::Write as _;
-
     use super::*;
 
     const NOW: i64 = 1_796_428_800;
@@ -140,12 +198,7 @@ mod tests {
         signed.push(b'.');
         signed.extend_from_slice(body);
         let tag = hmac::sign(&key, &signed);
-        tag.as_ref()
-            .iter()
-            .fold(String::from("sha256="), |mut text, byte| {
-                let _ = write!(text, "{byte:02x}");
-                text
-            })
+        format!("sha256={}", fvoci_model::lower_hex(tag.as_ref()))
     }
 
     #[test]
@@ -190,7 +243,7 @@ mod tests {
             "recipients":["A@Example.test","<b@example.test>"]}"#;
         assert_eq!(
             read(body),
-            Some(Event {
+            Ok(Event {
                 source: MailEventSource::Oci,
                 id: "oci-1".to_owned(),
                 kind: MailEventKind::HardBounce,
@@ -201,19 +254,39 @@ mod tests {
             r#"{"id":"1","provider":"ses","type":"hard_bounce","recipients":["a@b"]}"#,
             r#"{"id":"1","provider":"operator","type":"hard_bounce","recipients":["a@b"]}"#,
             r#"{"id":"1","provider":"oci","type":"delivery","recipients":["a@b"]}"#,
-            r#"{"id":"","provider":"oci","type":"complaint","recipients":["a@b"]}"#,
-            r#"{"id":"a\nb","provider":"oci","type":"complaint","recipients":["a@b"]}"#,
-            r#"{"id":"1","provider":"oci","type":"complaint","recipients":[]}"#,
-            r#"{"id":"1","provider":"oci","type":"complaint","recipients":["nobody"]}"#,
             r#"{"id":"1","provider":"oci","type":"complaint","recipients":["a@b"],"x":1}"#,
+            r#"{"id":"1","provider":"oci","type":"complaint"}"#,
             "not json",
         ] {
-            assert_eq!(read(bad.as_bytes()), None, "{bad}");
+            assert!(
+                matches!(read(bad.as_bytes()), Err(Unreadable::Body { .. })),
+                "{bad}"
+            );
         }
         let long = format!(
             r#"{{"id":"{}","provider":"relay","type":"soft_bounce","recipients":["a@b"]}}"#,
-            "x".repeat(MAX_ID_CHARS + 1)
+            "x".repeat(201)
         );
-        assert_eq!(read(long.as_bytes()), None);
+        for bad in [
+            r#"{"id":"","provider":"oci","type":"complaint","recipients":["a@b"]}"#,
+            r#"{"id":"a\nb","provider":"oci","type":"complaint","recipients":["a@b"]}"#,
+            &long,
+        ] {
+            assert_eq!(read(bad.as_bytes()), Err(Unreadable::Id), "{bad}");
+        }
+        for bad in [
+            r#"{"id":"1","provider":"oci","type":"complaint","recipients":[]}"#,
+            r#"{"id":"1","provider":"oci","type":"complaint","recipients":["nobody"]}"#,
+        ] {
+            assert_eq!(read(bad.as_bytes()), Err(Unreadable::Recipients), "{bad}");
+        }
+    }
+
+    #[test]
+    fn why_an_event_is_unread_names_no_address_it_holds() {
+        let body =
+            br#"{"id":"1","provider":"oci","type":"complaint","recipients":"who@example.test"}"#;
+        let error = read(body).expect_err("no list of recipients");
+        assert!(!error.to_string().contains("who@"), "{error}");
     }
 }

@@ -1,12 +1,13 @@
 //! What the server fetches from SNS: its signing certificates, whose keys are kept by
 //! their URL (the name of a certificate changes with it), and the confirmation of a
 //! subscription. Only URLs [`super::sns`] checked are fetched, over HTTPS, at public
-//! addresses only, without proxies or redirects, and a certificate is read up to
-//! [`MAX_CERTIFICATE_BYTES`].
+//! addresses only (a host that is an address is refused before any connection, as the
+//! resolver never sees it), without proxies or redirects, and a certificate is read up
+//! to [`MAX_CERTIFICATE_BYTES`].
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::Url;
 use tokio_rustls::rustls::pki_types::CertificateDer;
@@ -23,14 +24,59 @@ const MAX_KEPT: usize = 16;
 /// How long a fetch takes at most, connecting included.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a URL that named no certificate is answered without asking SNS again.
+const MISS_KEPT_FOR: Duration = Duration::from_mins(5);
+
 /// A fetch from SNS that gave nothing to go on. Its cause is logged, never answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FetchFailed;
+pub(super) enum FetchFailed {
+    /// SNS did not answer, or said it could not now (a server's error, 408, 429): the
+    /// sender may try again.
+    Transient,
+    /// What the URL names is no certificate, or not one to take (any other status, no
+    /// X.509 certificate in PEM, too long): asking again changes nothing.
+    Permanent,
+}
 
-#[derive(Debug, Default)]
-struct Kept {
-    keys: HashMap<String, Arc<[u8]>>,
+/// Up to [`MAX_KEPT`] values by URL; the oldest goes first.
+#[derive(Debug)]
+struct Kept<V> {
+    values: HashMap<String, V>,
     order: VecDeque<String>,
+}
+
+impl<V> Default for Kept<V> {
+    fn default() -> Self {
+        Self {
+            values: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+}
+
+impl<V> Kept<V> {
+    fn get(&self, url: &Url) -> Option<&V> {
+        self.values.get(url.as_str())
+    }
+
+    fn insert(&mut self, url: &Url, value: V) {
+        if !self.values.contains_key(url.as_str()) {
+            if self.order.len() >= MAX_KEPT
+                && let Some(oldest) = self.order.pop_front()
+            {
+                self.values.remove(&oldest);
+            }
+            self.order.push_back(url.as_str().to_owned());
+        }
+        self.values.insert(url.as_str().to_owned(), value);
+    }
+}
+
+/// The keys of the certificates fetched, and when each URL that named none was asked.
+#[derive(Debug, Default)]
+struct Known {
+    keys: Kept<Arc<[u8]>>,
+    misses: Kept<Instant>,
 }
 
 /// The client of SNS and the keys of the certificates fetched with it.
@@ -39,7 +85,7 @@ pub(super) struct Certificates {
     http: reqwest::Client,
     /// Where the fetches go instead of the host of their URL: a server of the tests.
     test_origin: Option<Url>,
-    kept: Mutex<Kept>,
+    known: Mutex<Known>,
 }
 
 impl Certificates {
@@ -67,7 +113,7 @@ impl Certificates {
         Ok(Self {
             http,
             test_origin,
-            kept: Mutex::new(Kept::default()),
+            known: Mutex::new(Known::default()),
         })
     }
 
@@ -82,30 +128,40 @@ impl Certificates {
         target
     }
 
-    /// The public key (`SubjectPublicKeyInfo`, DER) of the certificate at `url`.
+    /// The public key (`SubjectPublicKeyInfo`, DER) of the certificate at `url`. A URL
+    /// that named none is not asked again for [`MISS_KEPT_FOR`].
     pub(super) async fn key(&self, url: &Url) -> Result<Arc<[u8]>, FetchFailed> {
-        if let Some(key) = self.kept().keys.get(url.as_str()) {
-            return Ok(Arc::clone(key));
-        }
-        let pem = self.read(url).await?;
-        let key: Arc<[u8]> = CertificateDer::from_pem_slice(&pem)
-            .ok()
-            .and_then(|certificate| subject_public_key_info(&certificate).map(Arc::from))
-            .ok_or_else(|| {
-                tracing::warn!("the signing certificate of SNS is no X.509 certificate in PEM");
-                FetchFailed
-            })?;
-        let mut kept = self.kept();
-        if !kept.keys.contains_key(url.as_str()) {
-            if kept.order.len() >= MAX_KEPT
-                && let Some(oldest) = kept.order.pop_front()
-            {
-                kept.keys.remove(&oldest);
+        {
+            let known = self.known();
+            if let Some(key) = known.keys.get(url) {
+                return Ok(Arc::clone(key));
             }
-            kept.order.push_back(url.as_str().to_owned());
-            kept.keys.insert(url.as_str().to_owned(), Arc::clone(&key));
+            if known
+                .misses
+                .get(url)
+                .is_some_and(|at| at.elapsed() < MISS_KEPT_FOR)
+            {
+                return Err(FetchFailed::Permanent);
+            }
         }
-        Ok(key)
+        let read = self.read(url).await.and_then(|pem| {
+            let unreadable = |cause: &dyn std::fmt::Display| {
+                tracing::warn!(%cause, "the signing certificate of SNS is no X.509 certificate in PEM");
+                FetchFailed::Permanent
+            };
+            let certificate =
+                CertificateDer::from_pem_slice(&pem).map_err(|error| unreadable(&error))?;
+            subject_public_key_info(&certificate)
+                .map(Arc::from)
+                .map_err(|error| unreadable(&error))
+        });
+        let mut known = self.known();
+        match &read {
+            Ok(key) => known.keys.insert(url, Arc::clone(key)),
+            Err(FetchFailed::Permanent) => known.misses.insert(url, Instant::now()),
+            Err(FetchFailed::Transient) => {}
+        }
+        read
     }
 
     /// Confirms a subscription at its checked `url`.
@@ -113,33 +169,45 @@ impl Certificates {
         self.read(url).await.map(drop)
     }
 
-    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
-        self.kept.lock().expect("the keys of SNS")
+    fn known(&self) -> std::sync::MutexGuard<'_, Known> {
+        self.known.lock().expect("the keys of SNS")
     }
 
     /// The body of a `GET` of `url` that answered 2xx, up to [`MAX_CERTIFICATE_BYTES`].
     async fn read(&self, url: &Url) -> Result<Vec<u8>, FetchFailed> {
-        let failed = |what: &str, cause: &dyn std::fmt::Display| {
+        let failed = |what: &str, cause: &dyn std::fmt::Display, failure| {
             tracing::warn!(host = url.host_str(), %cause, "a fetch from SNS failed: {what}");
-            FetchFailed
+            failure
         };
+        if self.test_origin.is_none() && !names_a_host(url) {
+            return Err(failed("an address", &url.as_str(), FetchFailed::Permanent));
+        }
         let mut response = self
             .http
             .get(self.target(url))
             .send()
             .await
-            .map_err(|error| failed("no answer", &error))?;
-        if !response.status().is_success() {
-            return Err(failed("its status", &response.status()));
+            .map_err(|error| failed("no answer", &error, FetchFailed::Transient))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(failed(
+                "its status",
+                &status,
+                status_failure(status.as_u16()),
+            ));
         }
         let mut body = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|error| failed("its body", &error))?
+            .map_err(|error| failed("its body", &error, FetchFailed::Transient))?
         {
             if body.len() + chunk.len() > MAX_CERTIFICATE_BYTES {
-                return Err(failed("too long", &MAX_CERTIFICATE_BYTES));
+                return Err(failed(
+                    "too long",
+                    &MAX_CERTIFICATE_BYTES,
+                    FetchFailed::Permanent,
+                ));
             }
             body.extend_from_slice(&chunk);
         }
@@ -147,66 +215,32 @@ impl Certificates {
     }
 }
 
+/// Whether `url` names its host by a name: an address would be connected to as it is,
+/// without the resolver that keeps the fetches to public addresses.
+fn names_a_host(url: &Url) -> bool {
+    url.domain().is_some()
+}
+
+/// What an answer of `status`, no success, says of asking again: SNS's own error (5xx),
+/// a timeout (408) and a limit (429) pass; anything else names no certificate to take.
+const fn status_failure(status: u16) -> FetchFailed {
+    match status {
+        408 | 429 | 500..=599 => FetchFailed::Transient,
+        _ => FetchFailed::Permanent,
+    }
+}
+
 /// The `SubjectPublicKeyInfo` of an X.509 certificate, whole (its own tag and length
-/// included): the seventh element of the `TBSCertificate`, the first of the certificate
-/// (RFC 5280, section 4.1). The key itself is read by the verification.
-pub(super) fn subject_public_key_info(certificate: &[u8]) -> Option<Vec<u8>> {
-    let (certificate, _) = element(certificate, SEQUENCE)?;
-    let (mut tbs, _) = element(certificate.contents, SEQUENCE)?;
-    // The version is optional and tagged [0]; the serial number, the algorithm of the
-    // signature, the issuer, the validity and the subject come before the key.
-    if tbs.contents.first() == Some(&0xa0) {
-        tbs.contents = element(tbs.contents, 0xa0)?.1;
-    }
-    let mut rest = tbs.contents;
-    for tag in [0x02, SEQUENCE, SEQUENCE, SEQUENCE, SEQUENCE] {
-        rest = element(rest, tag)?.1;
-    }
-    let (key, _) = element(rest, SEQUENCE)?;
-    Some(key.whole.to_vec())
-}
-
-const SEQUENCE: u8 = 0x30;
-
-/// One DER element: the bytes of it whole and of its contents.
-struct Element<'a> {
-    whole: &'a [u8],
-    contents: &'a [u8],
-}
-
-/// The element at the start of `bytes`, which must have `tag` and a definite length of
-/// up to four bytes; and the bytes after it.
-fn element(bytes: &[u8], tag: u8) -> Option<(Element<'_>, &[u8])> {
-    let (&first, rest) = bytes.split_first()?;
-    let (&length_byte, mut rest) = rest.split_first()?;
-    if first != tag {
-        return None;
-    }
-    let length = if length_byte < 0x80 {
-        usize::from(length_byte)
-    } else {
-        let count = usize::from(length_byte & 0x7f);
-        if count == 0 || count > 4 || rest.len() < count {
-            return None;
-        }
-        let (digits, after) = rest.split_at(count);
-        rest = after;
-        digits
-            .iter()
-            .fold(0_usize, |length, digit| (length << 8) | usize::from(*digit))
-    };
-    if rest.len() < length {
-        return None;
-    }
-    let header = bytes.len() - rest.len();
-    let (contents, after) = rest.split_at(length);
-    Some((
-        Element {
-            whole: &bytes[..header + length],
-            contents,
-        },
-        after,
-    ))
+/// included). The key itself is read by the verification.
+///
+/// # Errors
+///
+/// Returns the parser's error if `certificate` is no X.509 certificate.
+pub(super) fn subject_public_key_info(
+    certificate: &CertificateDer<'_>,
+) -> Result<Vec<u8>, webpki::Error> {
+    let parsed = webpki::EndEntityCert::try_from(certificate)?;
+    Ok(parsed.subject_public_key_info().as_ref().to_vec())
 }
 
 #[cfg(test)]
@@ -222,8 +256,39 @@ mod tests {
             .expect("a certificate");
         let read = subject_public_key_info(certificate.der()).expect("its key");
         assert_eq!(read, rcgen::PublicKeyData::subject_public_key_info(&key));
-        assert!(subject_public_key_info(b"").is_none());
-        assert!(subject_public_key_info(&certificate.der()[..40]).is_none());
-        assert!(subject_public_key_info(&[0x30, 0x84, 0xff, 0xff, 0xff, 0xff]).is_none());
+    }
+
+    #[test]
+    fn only_a_host_named_by_a_name_is_fetched() {
+        for (url, named) in [
+            ("https://sns.us-east-1.amazonaws.com/a.pem", true),
+            ("https://127.0.0.1/a.pem", false),
+            ("https://[::1]/a.pem", false),
+            ("https://0x7f.1/a.pem", false),
+        ] {
+            let url = Url::parse(url).expect("a URL");
+            assert_eq!(names_a_host(&url), named, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_status_that_may_pass_is_transient_and_any_other_permanent() {
+        for status in [500, 502, 503, 504, 599, 408, 429] {
+            assert_eq!(status_failure(status), FetchFailed::Transient, "{status}");
+        }
+        for status in [301, 400, 403, 404, 410, 414, 600] {
+            assert_eq!(status_failure(status), FetchFailed::Permanent, "{status}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_address_is_refused_before_any_connection() {
+        let certificates = Certificates::new(None).expect("a client");
+        let url = Url::parse("https://127.0.0.1:9/SimpleNotificationService-a.pem").expect("a URL");
+        assert_eq!(certificates.key(&url).await, Err(FetchFailed::Permanent));
+        assert_eq!(
+            certificates.confirm(&url).await,
+            Err(FetchFailed::Permanent)
+        );
     }
 }

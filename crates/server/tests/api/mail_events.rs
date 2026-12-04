@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 
 use crate::common::{ApiResponse, Setup, TestServer};
 use crate::fake_smtp::FakeSmtp;
-use crate::fake_sns::{FakeSns, TOPIC, bounce, complaint, relay_signature};
+use crate::fake_sns::{
+    FakeSns, MISSING_CERTIFICATE_PATH, TOPIC, UNAVAILABLE_CERTIFICATE_PATH, bounce, complaint,
+    relay_signature,
+};
 use crate::metrics::{sample, scrape_until};
 use crate::oidc::secret_key;
 
@@ -48,13 +51,20 @@ pub(crate) async fn post_sns(ts: &TestServer, body: &str) -> ApiResponse {
         .ok()
         .and_then(|message| message["Type"].as_str().map(str::to_owned))
         .unwrap_or_else(|| "Notification".to_owned());
-    let request = ts
+    post_sns_named(ts, body, Some(&kind)).await
+}
+
+/// Posts `body` to SNS's endpoint with `kind` in its `x-amz-sns-message-type` header,
+/// or without that header.
+async fn post_sns_named(ts: &TestServer, body: &str, kind: Option<&str>) -> ApiResponse {
+    let mut request = ts
         .anonymous()
         .raw_request(Method::POST, "/api/v1/mail-events/sns")
-        .header("content-type", "text/plain; charset=UTF-8")
-        .header("x-amz-sns-message-type", kind)
-        .body(body.to_owned());
-    crate::common::Client::send(request).await
+        .header("content-type", "text/plain; charset=UTF-8");
+    if let Some(kind) = kind {
+        request = request.header("x-amz-sns-message-type", kind);
+    }
+    crate::common::Client::send(request.body(body.to_owned())).await
 }
 
 /// What a refusal says, without what names the one request (`instance`, `requestId`).
@@ -234,6 +244,15 @@ async fn whatever_is_not_signed_right_is_refused_alike() {
         refusals.windows(2).all(|pair| pair[0] == pair[1]),
         "one refusal for all"
     );
+    for kind in [None, Some("SubscriptionConfirmation")] {
+        let answer = post_sns_named(&ts, &good.to_string(), kind).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{kind:?}");
+        refusals.push(refusal(&answer));
+    }
+    assert!(
+        refusals.windows(2).all(|pair| pair[0] == pair[1]),
+        "the header SNS names the type in is the type"
+    );
     let none = listed(&ts).await;
     assert!(none.is_empty(), "{none:?}");
     assert_eq!(
@@ -261,6 +280,58 @@ async fn whatever_is_not_signed_right_is_refused_alike() {
     assert_eq!(
         post_sns(&ts, &oversize).await.status,
         StatusCode::PAYLOAD_TOO_LARGE
+    );
+}
+
+/// A message of a configured topic whose certificate SNS does not have is refused as
+/// any message not signed right is (403, counted `refused`), and SNS is not asked of
+/// that URL again for a while; one whose certificate SNS cannot give now is answered
+/// 503 (counted `failed`) for SNS to send again, and SNS is asked again each time.
+#[tokio::test]
+async fn a_certificate_sns_has_not_is_refused_and_one_it_cannot_give_now_is_tried_again() {
+    let sns = FakeSns::start().await;
+    let ts = server(&sns, None).await;
+    let good = sns.notification("m-1", &bounce("Permanent", "a@example.test", "f-1"));
+    let mut elsewhere = good.clone();
+    elsewhere["TopicArn"] = json!("arn:aws:sns:us-east-1:123456789012:other");
+    let uniform = refusal(&post_sns(&ts, &sns.sign(elsewhere).to_string()).await);
+    let at = |path: &str| {
+        let mut message = good.clone();
+        message["SigningCertURL"] = json!(format!("https://sns.us-east-1.amazonaws.com{path}"));
+        message.to_string()
+    };
+    for _ in 0..2 {
+        let answer = post_sns(&ts, &at(MISSING_CERTIFICATE_PATH)).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN);
+        assert_eq!(refusal(&answer), uniform);
+    }
+    for _ in 0..2 {
+        let answer = post_sns(&ts, &at(UNAVAILABLE_CERTIFICATE_PATH)).await;
+        assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    }
+    assert_eq!(
+        sns.unfetchable_fetches(),
+        (1, 2),
+        "a certificate SNS has not is asked for once"
+    );
+    let none = listed(&ts).await;
+    assert!(none.is_empty(), "{none:?}");
+    let metrics = scrape_until(&ts, |body| {
+        sample(
+            body,
+            "fvoci_mail_events_total",
+            &[("endpoint", "sns"), ("result", "failed")],
+        ) == Some(2.0)
+    })
+    .await;
+    assert_eq!(
+        sample(
+            &metrics,
+            "fvoci_mail_events_total",
+            &[("endpoint", "sns"), ("result", "refused")],
+        ),
+        Some(3.0),
+        "the two refused and the one of another topic"
     );
 }
 

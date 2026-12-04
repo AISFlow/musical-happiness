@@ -48,8 +48,9 @@ pub(crate) enum MailEventResult {
     Refused,
     /// Refused because its address sent too much.
     Limited,
-    /// Verified but not taken (the database, or a confirmation, failed): the sender is
-    /// asked to try again.
+    /// Not taken for now: SNS did not give a certificate (no answer, its error, 408 or
+    /// 429) or did not take a confirmation, or the database failed. The sender is asked
+    /// to try again.
     Failed,
 }
 
@@ -164,7 +165,8 @@ impl MailEventMetrics {
                  (sns, signed) and result: taken, duplicate (taken before, changed \
                  nothing), ignored (verified, of no bounce or complaint), refused (not \
                  verified, unknown topic, stale or malformed), limited (its address sent \
-                 too many), failed (verified but not taken: asked to try again).",
+                 too many), failed (not taken for now, SNS not answering or the \
+                 database failing: asked to try again).",
             )
             .namespace(PREFIX),
             &["endpoint", "result"],

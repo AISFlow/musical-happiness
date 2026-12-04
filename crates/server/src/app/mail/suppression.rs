@@ -47,17 +47,9 @@ impl AddressDigests {
     /// The digest of `address`, in whatever case and with whatever spaces around it.
     pub(crate) fn of(&self, address: &str) -> String {
         let normalized = address.trim().to_lowercase();
-        let tag = hmac::sign(&self.key, normalized.as_bytes());
-        let mut hex = String::with_capacity(64);
-        for byte in tag.as_ref() {
-            hex.push(char::from(HEX[usize::from(byte >> 4)]));
-            hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
-        }
-        hex
+        fvoci_model::lower_hex(hmac::sign(&self.key, normalized.as_bytes()).as_ref())
     }
 }
-
-const HEX: &[u8; 16] = b"0123456789abcdef";
 
 /// The future a lookup of the list returns.
 pub(super) type Lookup<'a> =
@@ -87,7 +79,7 @@ impl SuppressionList for StoredList {
     fn reason_of<'a>(&'a self, address: &'a str) -> Lookup<'a> {
         Box::pin(async move {
             match self.store.mail_suppressed(&self.digests.of(address)).await {
-                Ok(found) => found.map(|suppressed| suppressed.reason),
+                Ok(reason) => reason,
                 Err(error) => {
                     tracing::warn!(
                         %error,
@@ -133,7 +125,10 @@ mod tests {
         let digests = AddressDigests::new(&key(1));
         let one = digests.of("Person@Example.TEST");
         assert_eq!(one.len(), 64);
-        assert!(one.bytes().all(|b| HEX.contains(&b)), "{one}");
+        assert!(
+            one.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "{one}"
+        );
         assert_eq!(one, digests.of("  person@example.test "));
         assert_ne!(one, digests.of("other@example.test"));
         assert_ne!(one, AddressDigests::new(&key(2)).of("person@example.test"));

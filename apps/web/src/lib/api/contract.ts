@@ -713,8 +713,9 @@ export interface paths {
          *     confirmed. Whatever is not taken is answered with the same 403, which says nothing
          *     of why; an address with too many requests, or too many refused, within a minute is
          *     answered 429 (a message of no configured topic is not counted: SNS sends every AWS
-         *     account's topics from the same addresses); a verified message that could not be
-         *     taken, 503, and SNS tries it again.
+         *     account's topics from the same addresses); a message whose certificate SNS could
+         *     not give now (no answer, its error, 408 or 429), a confirmation SNS did not take,
+         *     or a verified message that could not be taken, 503, and SNS tries it again.
          */
         post: operations["takeSnsMailEvent"];
         delete?: never;
@@ -14695,6 +14696,32 @@ export interface components {
          * @enum {string}
          */
         RelationKind: "fs" | "ss" | "ff" | "sf";
+        /** @description An event a relay signed with `mail_events_secret`. */
+        RelayEvent: {
+            /**
+             * @description The provider's identifier of the event, the same however often it is sent: 1 to
+             *     200 characters without control characters. The same `id` of a provider is taken
+             *     once.
+             */
+            id: string;
+            provider: components["schemas"]["RelayProvider"];
+            /** @description The addresses the event is about: 1 to 100. */
+            recipients: string[];
+            type: components["schemas"]["RelayEventType"];
+        };
+        /**
+         * @description What became of the mail: `hard_bounce` (the address does not take mail),
+         *     `soft_bounce` (it did not for a while) or `complaint` (its person said the mail is
+         *     unwanted).
+         * @enum {string}
+         */
+        RelayEventType: "hard_bounce" | "soft_bounce" | "complaint";
+        /**
+         * @description Who sent the mail: `oci` (OCI Email Delivery), `cloudflare` (Cloudflare Email
+         *     Service), or `relay` for any other way of sending.
+         * @enum {string}
+         */
+        RelayProvider: "oci" | "cloudflare" | "relay";
         RequestEmailChange: {
             /** @description The address the account is to have. White space around it is dropped. */
             email: string;
@@ -14925,24 +14952,6 @@ export interface components {
             travelers: components["schemas"]["TripTraveler"][];
             /** @description Plan B wishlist; private notes redacted when configured. */
             wishlist: components["schemas"]["TripWishlistItem"][];
-        };
-        /** @description An event a relay signed with `mail_events_secret`. */
-        SignedMailEvent: {
-            /**
-             * @description The provider's identifier of the event, the same however often it is sent: 1 to
-             *     200 characters without control characters. The same `id` of a provider is taken
-             *     once.
-             */
-            id: string;
-            /** @description `oci`, `cloudflare`, or `relay` for any other way of sending. */
-            provider: string;
-            /** @description The addresses the event is about: 1 to 100. */
-            recipients: string[];
-            /**
-             * @description `hard_bounce` (the address does not take mail), `soft_bounce` (it did not for a
-             *     while) or `complaint` (its person said the mail is unwanted).
-             */
-            type: string;
         };
         /** @description A stretch of a snippet: text as it is in the body, never markup. */
         SnippetPart: {
@@ -18142,7 +18151,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SignedMailEvent"];
+                "application/json": components["schemas"]["RelayEvent"];
             };
         };
         responses: {
@@ -18167,7 +18176,10 @@ export interface operations {
     takeSnsMailEvent: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The message's `Type`, as SNS names it; a message without it, or naming another, is refused. */
+                "x-amz-sns-message-type": string;
+            };
             path?: never;
             cookie?: never;
         };

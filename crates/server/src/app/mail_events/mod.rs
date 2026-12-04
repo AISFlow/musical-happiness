@@ -19,6 +19,8 @@ mod sns;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use signed::RelayEvent;
+
 use std::fmt;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -33,6 +35,7 @@ use crate::config::Configuration;
 use crate::config::mail_events::SnsTopic;
 use crate::error::AppError;
 use crate::metrics::{JobOutcome, MailEventEndpoint, MailEventResult};
+use certificates::FetchFailed;
 
 /// How long ago an SNS message may have been signed: SNS stops retrying long before.
 const SNS_MAX_AGE_MILLIS: i64 = 24 * 60 * 60 * 1000;
@@ -146,12 +149,14 @@ fn is_event_id(id: &str) -> bool {
 impl App {
     /// Takes a message SNS posted: a notification of SES's bounces or complaints, or
     /// the confirmation of a subscription to a configured topic. `message_type` is its
-    /// `x-amz-sns-message-type` header, if any.
+    /// `x-amz-sns-message-type` header, which SNS always sends; a message without it is
+    /// refused.
     ///
     /// # Errors
     ///
     /// The one refusal (403) for whatever is not taken, 429 for an address that sent
-    /// too much, 503 if a verified message could not be taken (SNS tries again).
+    /// too much, 503 if SNS did not give its certificate now or did not take the
+    /// confirmation, or a verified message could not be taken (SNS tries again).
     pub(crate) async fn take_sns_mail_event(
         &self,
         body: &[u8],
@@ -252,17 +257,22 @@ impl App {
         else {
             return Outcome::Refused;
         };
-        if message_type.is_some_and(|named| named != envelope.kind) {
+        if message_type != Some(envelope.kind.as_str()) {
             return Outcome::Refused;
         }
         let Some(url) = sns::certificate_url(&envelope.signing_cert_url, topic) else {
             return Outcome::Refused;
         };
-        let Ok(key) = events.certificates.key(&url).await else {
-            // Counted as a refusal: a URL of SNS's host that names no certificate is
-            // fetched once per refusal the address has left.
-            events.limit.refused(client);
-            return Outcome::Failed;
+        let key = match events.certificates.key(&url).await {
+            Ok(key) => key,
+            Err(FetchFailed::Permanent) => return Outcome::Refused,
+            Err(FetchFailed::Transient) => {
+                // Counted as a refusal too: while SNS does not answer, a message that
+                // names a URL of its host is fetched once per refusal the address has
+                // left.
+                events.limit.refused(client);
+                return Outcome::Failed;
+            }
         };
         if !envelope.is_signed_by(&key) {
             return Outcome::Refused;
@@ -278,6 +288,7 @@ impl App {
                 let Some(url) = checked else {
                     return Outcome::Refused;
                 };
+                // Verified: whatever SNS answers, it may send the confirmation again.
                 if events.certificates.confirm(&url).await.is_err() {
                     return Outcome::Failed;
                 }
@@ -352,8 +363,12 @@ impl App {
         if let Err(wait) = events.limit.admit(client, Instant::now()) {
             return Outcome::Limited(wait);
         }
-        let Some(event) = signed::read(body) else {
-            return Outcome::Refused;
+        let event = match signed::read(body) {
+            Ok(event) => event,
+            Err(error) => {
+                tracing::warn!(%error, "the relay signed an event that is not taken");
+                return Outcome::Refused;
+            }
         };
         let taking = Taking {
             source: event.source,

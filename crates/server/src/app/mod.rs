@@ -104,6 +104,7 @@ pub use comments::is_comment_on;
 pub(crate) use download::download;
 pub(crate) use due_reminders::start_upkeep as start_due_reminders_upkeep;
 pub use mail::UnsentMail;
+pub(crate) use mail_events::RelayEvent;
 pub(crate) use notifications::start_upkeep as start_notification_upkeep;
 pub use notifications::tend as tend_notifications;
 pub(crate) use presence::PresenceAccess;

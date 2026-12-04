@@ -14,6 +14,7 @@ use fvoci_store::{
 use serde_json::json;
 
 use crate::common;
+use crate::lock_gate::{Gate, ended};
 
 const T0: i64 = 1_800_000_000_000;
 const DAY: i64 = 86_400_000;
@@ -50,7 +51,6 @@ async fn reason_of(store: &Store, digest: &str) -> Option<MailSuppressionReason>
         .mail_suppressed(digest)
         .await
         .expect("the list is read")
-        .map(|suppressed| suppressed.reason)
 }
 
 /// A bounce for good puts each of its recipients on the list at once; the same event
@@ -397,4 +397,73 @@ async fn the_record_of_events_is_not_changed_by_the_server() {
         .await;
     assert!(refused.is_err(), "{refused:?}");
     test.teardown().await;
+}
+
+/// What a bounce for good or the operator's suppression of an address did, once it ends.
+type Ended = Result<(), fvoci_store::StoreError>;
+
+/// What puts the address on the list while a bounce for a while of it comes.
+#[derive(Clone, Copy)]
+enum Suppressor {
+    HardBounce,
+    Operator,
+}
+
+/// A bounce for a while of an address that another transaction is putting on the list
+/// waits for that transaction, and is then counted on the list instead of in a window:
+/// no count of bounces for a while stands beside a suppression of the same address.
+async fn a_soft_bounce_waits_for_the_suppression(by: Suppressor) {
+    let test = common::setup().await;
+    let actor = common::user(&test, "operator").await;
+    let mut gate = Gate::before(&test, "INSERT", "mail_suppressions", "true").await;
+    let soft_store = gate.second_store(&test).await;
+    let store = test.store.clone();
+    let suppress = tokio::spawn(async move {
+        let one = [digest(50)];
+        match by {
+            Suppressor::Operator => {
+                let audit = |row: &fvoci_model::MailSuppression, _| {
+                    audit("mail_suppression_add", json!({"id": row.id}), &actor)
+                };
+                store.suppress_mail_by_hand(&one[0], T0, audit).await?;
+            }
+            Suppressor::HardBounce => {
+                let hard = event("h", MailEventKind::HardBounce, &one, T0);
+                store.take_mail_event(&hard, POLICY).await?;
+            }
+        }
+        Ended::Ok(())
+    });
+    let suppressing = gate.stopped(&suppress).await;
+    let soft = tokio::spawn(async move {
+        let one = [digest(50)];
+        let soft = event("s", MailEventKind::SoftBounce, &one, T0 + 1);
+        soft_store.take_mail_event(&soft, POLICY).await
+    });
+    gate.waits_for(suppressing, &soft).await;
+    gate.open().await;
+    ended(suppress).await.expect("the address is suppressed");
+    let taken = ended(soft).await.expect("the soft bounce is taken");
+    assert_eq!(taken.counted, 0, "counted on the list");
+    let (row, counted) = test
+        .mail_suppression_lookup(&digest(50), T0 - DAY)
+        .await
+        .expect("looked up");
+    assert_eq!(counted, 0, "no window beside the list");
+    assert_eq!(
+        row.expect("on the list").event_count,
+        2,
+        "the bounce for a while is one more event of the suppression"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_soft_bounce_waits_for_a_hard_bounce_of_its_address() {
+    a_soft_bounce_waits_for_the_suppression(Suppressor::HardBounce).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_soft_bounce_waits_for_the_operator_suppressing_its_address() {
+    a_soft_bounce_waits_for_the_suppression(Suppressor::Operator).await;
 }

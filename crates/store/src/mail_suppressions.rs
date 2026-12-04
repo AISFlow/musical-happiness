@@ -69,13 +69,6 @@ pub struct MailEventTaken {
     pub counted: u32,
 }
 
-/// The digest of an address on the list and why it is there, as the queue reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Suppressed {
-    /// Why the address is on the list.
-    pub reason: MailSuppressionReason,
-}
-
 impl Store {
     /// Takes one event of a provider: records its identifier and, unless that was
     /// recorded before, applies it to each of its recipients, all in one transaction.
@@ -109,6 +102,7 @@ impl Store {
             }
             let mut taken = MailEventTaken::default();
             for digest in digests {
+                hold_address(scope, digest).await?;
                 let applied = match event.kind {
                     MailEventKind::HardBounce => {
                         suppress(scope, digest, MailSuppressionReason::HardBounce, event).await?
@@ -134,16 +128,17 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn mail_suppressed(&self, digest: &str) -> Result<Option<Suppressed>, StoreError> {
+    pub async fn mail_suppressed(
+        &self,
+        digest: &str,
+    ) -> Result<Option<MailSuppressionReason>, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql("SELECT reason FROM mail_suppressions WHERE address_digest = ");
             sql.bind(digest);
-            let Some(reason) = scope.first::<String>(sql).await? else {
-                return Ok(None);
-            };
-            Ok(Some(Suppressed {
-                reason: parse(&reason)?,
-            }))
+            match scope.first::<String>(sql).await? {
+                Some(reason) => Ok(Some(parse(&reason)?)),
+                None => Ok(None),
+            }
         })
         .await
     }
@@ -278,6 +273,19 @@ async fn count_soft(
         },
     )
     .await
+}
+
+/// Waits for the turn of the address of `digest`, and holds it until the transaction
+/// ends. Every change of whether an address is on the list, or of its count of bounces
+/// for a while, takes the turn first: reading whether the address is there and changing
+/// its count is then one step to every other change of it, whether its row is there
+/// yet or not. Two transactions of several addresses take them in one order (sorted).
+pub(crate) async fn hold_address(scope: &mut Scope<'_>, digest: &str) -> Result<(), StoreError> {
+    let mut sql =
+        scope.sql("SELECT pg_advisory_xact_lock(hashtext('mail_suppressions'), hashtext(");
+    sql.bind(digest).push("))");
+    scope.fetch_optional(sql).await?;
+    Ok(())
 }
 
 /// Counts `events` more of the address of `digest` if it is on the list, seen from

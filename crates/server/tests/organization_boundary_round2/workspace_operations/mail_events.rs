@@ -32,6 +32,7 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer, sns: &FakeSns
         .anonymous()
         .raw_request(Method::POST, "/api/v1/mail-events/sns")
         .header("content-type", "text/plain; charset=UTF-8")
+        .header("x-amz-sns-message-type", "Notification")
         .body(delivery.to_string());
     let answer = Client::send(request).await;
     answer.check_no_content();
