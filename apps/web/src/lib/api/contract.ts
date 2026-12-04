@@ -404,6 +404,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/forms/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An intake form, as whoever holds its address reads it
+         * @description What the form asks: its title, description and the labels of its title field and
+         *     its button, whether it asks for consent and in which words, and its questions in
+         *     order, each with the type of its answer, the options of a `select` or `multiSelect`,
+         *     whether it must be answered, and the earlier question whose answer shows it
+         *     (`showWhen`). A question of a property the board no longer has, or that waits for a
+         *     value no longer there, is left out. Nothing else of the board is told: not the
+         *     board, its workspace or organization, who made the form, the values it sets unasked,
+         *     what it draws, or how many cards it took. No session is needed, and one that comes
+         *     along is not looked at. 404 unless the token opens a form that takes cards; 429 for
+         *     an address that has had many such answers within a minute.
+         */
+        get: operations["getPublicForm"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/forms/{token}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a card to an intake form
+         * @description Sends the form a card: its `title` (required), a `note` that becomes its body, the
+         *     answers to the form's questions by property (`values`), and `consentAccepted`,
+         *     required true where the form asks for consent. A question that its `showWhen` hides
+         *     needs no answer, and what is sent for it is dropped; one that is shown and required
+         *     must be answered, and every answer must fit its property. What is refused is
+         *     answered 400 with every member at fault. The card is made by nobody, with the values
+         *     the form sets unasked over the answers, and the option its assignment draws; it is
+         *     counted as the form's in the same transaction, and whoever follows the board is told.
+         *     The answers are checked against the form, the board's properties and the
+         *     organization's policy as they are when the card is stored. The answer is the form's
+         *     thank-you message. No session is needed, and one that comes along is not looked at.
+         *     404 unless the token opens a form that takes cards; 429 for an address that sent 30
+         *     cards within ten minutes.
+         */
+        post: operations["submitPublicForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invitations/accept": {
         parameters: {
             query?: never;
@@ -3851,6 +3912,96 @@ export interface paths {
         get: operations["listCardFiles"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/forms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The intake forms of a board
+         * @description The forms of the board, the oldest first, with their tokens, how many cards each took
+         *     (`submissionCount`) and how many of them each option of its assignment was drawn for
+         *     (`assignmentCounts`). For the board's admins (403 for anybody else who sees it); a
+         *     board of the user's own space has none, and is not there (404).
+         */
+        get: operations["listBoardForms"];
+        put?: never;
+        /**
+         * Make an intake form of a board
+         * @description Makes a form whose address (`/forms/{token}`, the token the server makes) takes
+         *     cards for the board from anybody who holds it, without an account. It asks for the
+         *     card's title, a note that becomes its body, and the values of at most 50 of the
+         *     board's properties (`fields`) of the types `text`, `number`, `select`,
+         *     `multiSelect`, `date`, `checkbox`, `url`, `email` and `phone`; a field may be shown
+         *     only while an earlier `select` or `checkbox` field has a value (`showWhen`). It may
+         *     set values unasked (`defaultProperties`), ask for consent (`consentRequired`), and
+         *     draw an option of a `select` property for each card (`randomAssignment`). Settings
+         *     that do not fit the board's properties are refused (400) at the member at fault; a
+         *     board has at most 20 forms. For the board's admins (403 for anybody else). A form
+         *     that takes cards (`enabled`) is refused with 403 and the reason `public_links_off`
+         *     while the organization has its public links off, and with 403 and the reason
+         *     `sharing_disabled` where the server is configured without public links.
+         */
+        post: operations["createBoardForm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/forms/{formId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an intake form of a board
+         * @description Deletes the form: its address opens nothing from then on, and the cards it took
+         *     stay on the board. For the board's admins; a form of another board is not there
+         *     (404).
+         */
+        delete: operations["deleteBoardForm"];
+        options?: never;
+        head?: never;
+        /**
+         * Change an intake form of a board
+         * @description Changes what the patch sends of the form's settings, as `createBoardForm` takes
+         *     them, and keeps the rest; `randomAssignment` set to `null` takes the assignment
+         *     away, and an assignment of another property counts its draws anew. Turning the form
+         *     on is refused as making one that takes cards is; turning it off never is. For the
+         *     board's admins; a form of another board is not there (404).
+         */
+        patch: operations["updateBoardForm"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/forms/{formId}/rotate-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give an intake form a new token
+         * @description Gives the form a new token the server makes: its old address opens nothing from
+         *     then on (404). For the board's admins; a form of another board is not there (404).
+         */
+        post: operations["rotateBoardFormToken"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9141,6 +9292,11 @@ export interface components {
             workspaceId: string;
         };
         /**
+         * @description How a `RandomAssignment` draws.
+         * @enum {string}
+         */
+        AssignmentStrategy: "uniform" | "balanced";
+        /**
          * @description A member's attendance status for a course study meeting.
          * @enum {string}
          */
@@ -9286,6 +9442,124 @@ export interface components {
          * @enum {string}
          */
         BlockType: "card" | "view" | "comment" | "attachment" | "page" | "entry" | "unit" | "chapter";
+        /** @description A form as the admins of its board read it. */
+        BoardForm: {
+            /** @description Whether the form is not sent without agreeing to `consentText`. */
+            consentRequired: boolean;
+            /** @description What is agreed to; not empty while `consentRequired`. */
+            consentText: string;
+            /**
+             * @description What every card the form makes gets unasked: values of properties of the kinds a
+             *     form asks for, none of which the form asks. Never shown to whoever fills it in.
+             */
+            defaultProperties: {
+                [key: string]: unknown;
+            };
+            /** @description What is shown under the title. */
+            description: string;
+            /** @description Whether the form takes cards. Left out when it is made, true. */
+            enabled: boolean;
+            /** @description The properties asked for, in the order the form shows them. */
+            fields: components["schemas"]["FormField"][];
+            randomAssignment?: components["schemas"]["RandomAssignment"] | null;
+            /** @description The label of the button that sends the form; empty, the client's own. */
+            submitLabel: string;
+            /** @description What is shown once the form was sent; empty, the client's own. */
+            thankYouMessage: string;
+            /** @description The form's title, shown at its head; not empty. */
+            title: string;
+            /** @description The label of the field that is the card's title; empty, the client's own. */
+            titleFieldLabel: string;
+        } & {
+            /** @description How many cards each option of the assignment was drawn for, by option. */
+            assignmentCounts: {
+                [key: string]: unknown;
+            };
+            /** @description The board the form sends cards to. */
+            boardId: string;
+            /**
+             * Format: int64
+             * @description When the form was made, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Who made the form; empty once their account is gone. */
+            createdBy: string;
+            /** @description The form's identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description How many cards the form made.
+             */
+            submissionCount: number;
+            /**
+             * @description The secret of the form's address (`/forms/{token}`): whoever holds it sends cards.
+             *     The server makes it.
+             */
+            token: string;
+            /**
+             * Format: int64
+             * @description When its settings or its token last changed, in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /**
+         * @description A change of a form's `BoardFormSettings`: each member that is sent replaces what
+         *     the form had, and `randomAssignment: null` takes the assignment away.
+         */
+        BoardFormPatch: {
+            /** @description Whether agreeing is required. */
+            consentRequired?: boolean | null;
+            /** @description The new text agreed to. */
+            consentText?: string | null;
+            /** @description The new values set unasked, all of them. */
+            defaultProperties?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description The new description. */
+            description?: string | null;
+            /** @description Whether the form takes cards. */
+            enabled?: boolean | null;
+            /** @description The new fields, all of them. */
+            fields?: components["schemas"]["FormField"][] | null;
+            randomAssignment?: components["schemas"]["RandomAssignment"] | null;
+            /** @description The new label of the button. */
+            submitLabel?: string | null;
+            /** @description The new message shown once it was sent. */
+            thankYouMessage?: string | null;
+            /** @description The new title. */
+            title?: string | null;
+            /** @description The new label of the title field. */
+            titleFieldLabel?: string | null;
+        };
+        /** @description What a board's admins set of a form. */
+        BoardFormSettings: {
+            /** @description Whether the form is not sent without agreeing to `consentText`. */
+            consentRequired: boolean;
+            /** @description What is agreed to; not empty while `consentRequired`. */
+            consentText: string;
+            /**
+             * @description What every card the form makes gets unasked: values of properties of the kinds a
+             *     form asks for, none of which the form asks. Never shown to whoever fills it in.
+             */
+            defaultProperties: {
+                [key: string]: unknown;
+            };
+            /** @description What is shown under the title. */
+            description: string;
+            /** @description Whether the form takes cards. Left out when it is made, true. */
+            enabled: boolean;
+            /** @description The properties asked for, in the order the form shows them. */
+            fields: components["schemas"]["FormField"][];
+            randomAssignment?: components["schemas"]["RandomAssignment"] | null;
+            /** @description The label of the button that sends the form; empty, the client's own. */
+            submitLabel: string;
+            /** @description What is shown once the form was sent; empty, the client's own. */
+            thankYouMessage: string;
+            /** @description The form's title, shown at its head; not empty. */
+            title: string;
+            /** @description The label of the field that is the card's title; empty, the client's own. */
+            titleFieldLabel: string;
+        };
         /**
          * @description A board as its reader opens it: what `getContainer`, `getBoardViews`, `getCards`,
          *     `getMembers`, `getMyContainerPermissions` and `getWorkspaceUsersById` answer, read
@@ -10926,6 +11200,19 @@ export interface components {
          * @enum {string}
          */
         FavoriteKind: "container" | "card" | "page" | "unit";
+        /**
+         * @description When a field is shown: while an earlier field of the form, a `select` or a
+         *     `checkbox`, has this value.
+         */
+        FieldCondition: {
+            /**
+             * @description The option of the `select` it must have, or `"true"` (checked) or `"false"`
+             *     (not checked) for a `checkbox`.
+             */
+            equalsOptionId: string;
+            /** @description The property of the earlier field. */
+            propertyId: string;
+        };
         /** @description A form with one file. */
         FileForm: {
             /**
@@ -11098,6 +11385,38 @@ export interface components {
             password: string;
             /** @description The secret from the reset link's fragment. */
             token: string;
+        };
+        /** @description A property of the board that a form asks for. */
+        FormField: {
+            /** @description What is shown under the field. */
+            helpText: string;
+            /** @description What the field is called on the form; empty, the property's name. */
+            label: string;
+            /** @description The property, one of the board's of a kind a form asks for (`ASKED_TYPES`). */
+            propertyId: string;
+            /** @description Whether the form is not sent without it, while it is shown. */
+            required: boolean;
+            showWhen?: components["schemas"]["FieldCondition"] | null;
+        };
+        /** @description What whoever fills a form in sends. */
+        FormSubmission: {
+            /** @description Whether the consent text was agreed to. */
+            consentAccepted?: boolean;
+            /** @description A note, the card's body: plain text, each line a paragraph. */
+            note?: string;
+            /** @description The card's title; not blank. */
+            title: string;
+            /** @description The answers, by the `propertyId` of their field. */
+            values?: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description What sending a form answers: that it was taken, and nothing of the card it made. */
+        FormSubmitted: {
+            /** @description Always true. */
+            submitted: boolean;
+            /** @description What to show; empty, the client's own. */
+            thankYouMessage: string;
         };
         /**
          * @description Whose Google Maps API key a request uses.
@@ -11946,6 +12265,32 @@ export interface components {
             title?: string;
             /** @description Whether the board is open or private. */
             visibility: components["schemas"]["ContainerVisibility"];
+        };
+        /** @description An intake form to make: its title, and what else it is to be other than empty. */
+        NewBoardForm: {
+            /** @description Whether a card is taken only with consent. */
+            consentRequired?: boolean | null;
+            /** @description The words consent is asked in: required with `consentRequired`. */
+            consentText?: string | null;
+            /** @description The values it sets on every card unasked, by property, as a card's `properties`. */
+            defaultProperties?: {
+                [key: string]: unknown;
+            } | null;
+            /** @description What the form says below its title, at most 4000 characters. */
+            description?: string | null;
+            /** @description Whether the form takes cards; `true` if left out. */
+            enabled?: boolean | null;
+            /** @description Its questions, in order: at most 50. */
+            fields?: components["schemas"]["FormField"][] | null;
+            randomAssignment?: components["schemas"]["RandomAssignment"] | null;
+            /** @description The words of its button; the client's own if empty. */
+            submitLabel?: string | null;
+            /** @description What it says once a card is taken; the client's own if empty. */
+            thankYouMessage?: string | null;
+            /** @description The form's title, at most 200 characters. */
+            title: string;
+            /** @description The label of the card's title; the client's own if empty. */
+            titleFieldLabel?: string | null;
         };
         /** @description Request body for creating a board view (`POST /w/{ws}/boards/{boardId}/views`). */
         NewBoardView: {
@@ -13775,6 +14120,44 @@ export interface components {
          */
         PropertyType: "text" | "number" | "select" | "multiSelect" | "date" | "person" | "multiPerson" | "file" | "checkbox" | "url" | "email" | "phone" | "createdTime" | "createdBy" | "updatedTime" | "updatedBy" | "relation";
         /**
+         * @description A form as whoever holds its address reads it: what it asks and says, and nothing of
+         *     the board, its organization or its people, nor what the form sets unasked.
+         */
+        PublicBoardForm: {
+            /** @description Whether it is not sent without agreeing to `consentText`. */
+            consentRequired: boolean;
+            /** @description What is agreed to. */
+            consentText: string;
+            /** @description What is shown under the title. */
+            description: string;
+            /** @description The fields, in order: of each, only what fills it in. */
+            fields: components["schemas"]["PublicFormField"][];
+            /** @description The label of the button that sends it; empty, the client's own. */
+            submitLabel: string;
+            /** @description What is shown once it was sent; empty, the client's own. */
+            thankYouMessage: string;
+            /** @description The form's title. */
+            title: string;
+            /** @description The label of the field that is the card's title; empty, the client's own. */
+            titleFieldLabel: string;
+        };
+        /** @description A field of a `PublicBoardForm`. */
+        PublicFormField: {
+            /** @description What is shown under it. */
+            helpText: string;
+            /** @description What the field is called. */
+            label: string;
+            /** @description The options of a `select` or `multiSelect` field; empty for any other. */
+            options: components["schemas"]["PropertyOption"][];
+            /** @description What the answer is sent under, in `values`. */
+            propertyId: string;
+            /** @description Whether the form is not sent without it while it is shown. */
+            required: boolean;
+            showWhen?: components["schemas"]["FieldCondition"] | null;
+            /** @description What kind of answer it takes. */
+            type: components["schemas"]["PropertyType"];
+        };
+        /**
          * @description The public link state of a board.
          *
          *     The JSON form is what is answered to those who may manage the board's public link:
@@ -13808,6 +14191,18 @@ export interface components {
              *     working.
              */
             regenerate?: boolean | null;
+        };
+        /**
+         * @description An option of a `select` property that the server draws for every card a form makes,
+         *     from a source of secrets: the group a respondent is put in, which they are not told.
+         */
+        RandomAssignment: {
+            /** @description The options drawn from, each once. */
+            optionIds: string[];
+            /** @description The `select` property the drawn option is set on. */
+            propertyId: string;
+            /** @description How they are drawn. Left out, `uniform`. */
+            strategy?: components["schemas"]["AssignmentStrategy"];
         };
         /** @description Who answered a block with one emoji. */
         Reaction: {
@@ -17128,6 +17523,74 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPublicForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token of the intake form, as `createBoardForm` and `rotateBoardFormToken` answer it. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The form. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicBoardForm"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    submitPublicForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token of the intake form, as `createBoardForm` and `rotateBoardFormToken` answer it. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FormSubmission"];
+            };
+        };
+        responses: {
+            /** @description The card is taken. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormSubmitted"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
             default: {
@@ -22146,6 +22609,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ListedFile"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBoardForms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The forms. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardForm"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createBoardForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewBoardForm"];
+            };
+        };
+        responses: {
+            /** @description The form, with its token. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardForm"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteBoardForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the intake form: a form of the board of the path. 404 for a form of another board. */
+                formId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The form is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateBoardForm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the intake form: a form of the board of the path. 404 for a form of another board. */
+                formId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoardFormPatch"];
+            };
+        };
+        responses: {
+            /** @description The form as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardForm"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rotateBoardFormToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the intake form: a form of the board of the path. 404 for a form of another board. */
+                formId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The form, with its new token. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardForm"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */

@@ -12,6 +12,7 @@ mod api_tokens;
 mod audience;
 mod auth;
 mod blocks;
+mod board_forms;
 mod board_ops;
 mod board_parts;
 mod board_snapshot;
@@ -112,6 +113,7 @@ pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
 pub use startup::{check_database, migrate_database};
 pub(crate) use startup::{open_store, prepare_store};
 pub(crate) use template_stock::start_restock as start_template_restock;
+mod form_submissions;
 mod public_links;
 mod shared_reads;
 mod signups;
@@ -143,6 +145,7 @@ pub use access::{ContainerAccess, DeletedContainerAccess, as_managed};
 pub use ai::{Assisting, Suggesting, ai_key_context};
 pub use audience::{Audience, Former, UnsaidByLink};
 pub use blocks::ChangeNotification;
+pub use board_forms::OpenBoardForm;
 pub(crate) use body_markdown::comment_text_of_markdown;
 pub use body_markdown::{BodyInMarkdown, MarkdownReader, body_of_markdown};
 pub use caller::{Caller, CallerAuth};
@@ -163,6 +166,7 @@ pub use export::ExportedArchive;
 pub(crate) use export::utc_day;
 pub(crate) use file_name::check_file_name;
 pub(crate) use files::FILE;
+pub use form_submissions::{FORM_SUBMISSION_WINDOW, FormSubmissions, MAX_FORM_SUBMISSIONS};
 pub use geo::geo_key_context;
 pub use housekeeping::TrashPurged;
 pub use import::{
@@ -385,6 +389,8 @@ struct Inner {
     server_lock: server_lock::Holder,
     /// The limit on reads of shared boards whose token opens nothing.
     shared_reads: SharedReads,
+    /// The limit on what the intake forms take from one address.
+    form_submissions: FormSubmissions,
     /// Revision-exact cache for workspace entry, API token reach, and container access.
     request_wall: request_wall::RequestWall,
     /// Who has which file open in the editor (`file_leases`).
@@ -505,6 +511,7 @@ impl App {
                 collab,
                 server_lock: server_lock::Holder::default(),
                 shared_reads: SharedReads::default(),
+                form_submissions: FormSubmissions::default(),
                 request_wall,
                 file_leases: file_leases::FileLeases::default(),
                 search,
@@ -736,6 +743,11 @@ impl App {
     /// The limit on reads of shared boards whose token opens nothing.
     pub(crate) fn shared_reads(&self) -> &SharedReads {
         &self.inner.shared_reads
+    }
+
+    /// The limit on what the intake forms take from one address.
+    pub(crate) fn form_submissions(&self) -> &FormSubmissions {
+        &self.inner.form_submissions
     }
 
     /// Who has which file open in the editor.

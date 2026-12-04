@@ -14,8 +14,8 @@
 
 use fvoci_model::{
     BlockType, Body, CardOpen, CardPropertyDefinition, CategoryType, ContainerRole,
-    ContainerVisibility, Credential, Density, DoneWhen, HourCycle, JsonMap, MinimumRole, NameShown,
-    NewBoardView, Theme, Title, WeekStart,
+    ContainerVisibility, Credential, Density, DoneWhen, FormField, HourCycle, JsonMap, MinimumRole,
+    NameShown, NewBoardView, RandomAssignment, Theme, Title, WeekStart,
 };
 use utoipa::ToSchema;
 
@@ -208,6 +208,35 @@ pub(crate) struct PublicLinkRequest {
     /// With `enabled`, `true` gives the container a new read token; the old one stops
     /// working.
     regenerate: Option<bool>,
+}
+
+/// An intake form to make: its title, and what else it is to be other than empty.
+#[derive(Debug, ToSchema)]
+#[schema(rename_all = "camelCase")]
+pub(crate) struct NewBoardForm {
+    /// The form's title, at most 200 characters.
+    title: String,
+    /// What the form says below its title, at most 4000 characters.
+    description: Option<String>,
+    /// Whether the form takes cards; `true` if left out.
+    enabled: Option<bool>,
+    /// The words of its button; the client's own if empty.
+    submit_label: Option<String>,
+    /// What it says once a card is taken; the client's own if empty.
+    thank_you_message: Option<String>,
+    /// The label of the card's title; the client's own if empty.
+    title_field_label: Option<String>,
+    /// Its questions, in order: at most 50.
+    fields: Option<Vec<FormField>>,
+    /// The values it sets on every card unasked, by property, as a card's `properties`.
+    #[schema(value_type = Option<Object>)]
+    default_properties: Option<JsonMap>,
+    /// Whether a card is taken only with consent.
+    consent_required: Option<bool>,
+    /// The words consent is asked in: required with `consentRequired`.
+    consent_text: Option<String>,
+    /// The option of a `select` property drawn for each card.
+    random_assignment: Option<RandomAssignment>,
 }
 
 /// A subscription to make.

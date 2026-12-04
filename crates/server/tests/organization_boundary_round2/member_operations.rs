@@ -20,6 +20,8 @@ struct Named {
     workspace: String,
     board: String,
     view: String,
+    /// An intake form of the founder's on the board, which takes no cards.
+    form: String,
     card: String,
     card_comment: String,
     /// An attachment of the founder's on the card.
@@ -65,7 +67,7 @@ struct Named {
 /// too, for what the sweep names: one board and one card for every operation. Any
 /// other 404 fails the test, as an answer of the second organization equal to a
 /// wrong first one would hide a lookup in another organization.
-const NOT_THERE_FOR_A_MEMBER: [&str; 59] = [
+const NOT_THERE_FOR_A_MEMBER: [&str; 61] = [
     // No workspace of an organization has a diary: a diary is of a user's own space.
     "getDiaries",
     "createDiary",
@@ -113,6 +115,9 @@ const NOT_THERE_FOR_A_MEMBER: [&str; 59] = [
     // A token the member never made.
     "revokeApiToken",
     "getCalendarFeedIcs",
+    // An intake form's address the member was never given.
+    "getPublicForm",
+    "submitPublicForm",
     // A link the member did not make, and the empty body of the sweep.
     "acceptInvitation",
     "revokeInvitation",
@@ -248,6 +253,7 @@ impl Named {
             .replace("{containerId}", &self.board)
             .replace("{boardId}", &self.board)
             .replace("{viewId}", &self.view)
+            .replace("{formId}", &self.form)
             .replace("{cardId}", &self.card)
             .replace("{attachmentId}", &self.attachment)
             .replace("{blockId}", &self.card)
@@ -407,6 +413,25 @@ async fn share_token(founder: &Client, at: &str, container: &str) -> String {
     text(&sharing, "token")
 }
 
+/// A view of the board, and an intake form of it that takes no cards, by the founder.
+async fn view_and_form(founder: &Client, at: &str, board: &str, name: &str) -> (String, String) {
+    let view = founder
+        .post(
+            &format!("{at}/boards/{board}/views"),
+            &json!({"title": format!("{name} view"), "viewType": "board"}),
+        )
+        .await
+        .value();
+    let form = founder
+        .post(
+            &format!("{at}/boards/{board}/forms"),
+            &json!({"title": format!("{name} form"), "enabled": false}),
+        )
+        .await
+        .value();
+    (text(&view["view"], "id"), text(&form, "id"))
+}
+
 /// Signs up `name` with an organization of that name, and makes, as its founder, what the sweep
 /// names; then lets a plain member in by a link for members.
 async fn organization(server: &TestServer, name: &str) -> Named {
@@ -423,14 +448,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         .await
         .value();
     let board = text(&board, "id");
-    let view = founder
-        .post(
-            &format!("{at}/boards/{board}/views"),
-            &json!({"title": format!("{name} view"), "viewType": "board"}),
-        )
-        .await
-        .value();
-    let view = text(&view["view"], "id");
+    let (view, form) = view_and_form(&founder, &at, &board, name).await;
     let card = founder
         .post(
             &format!("{at}/boards/{board}/cards"),
@@ -479,6 +497,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         member_id,
         category: text(&categories[0], "id"),
         view,
+        form,
         card: card_id,
         card_comment,
         attachment,

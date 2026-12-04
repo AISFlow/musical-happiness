@@ -14,6 +14,7 @@ mod archive;
 mod auth;
 mod block;
 mod block_ids;
+mod board_form;
 mod board_ops;
 mod board_snapshot;
 mod body;
@@ -129,6 +130,13 @@ pub use block::{
 pub use block_ids::{
     UnmatchedRelation, collect_block_references, generate_block_ids, renew_block_ids,
     rewrite_block_ids,
+};
+pub use board_form::{
+    ASKED_TYPES, ASSIGNMENT_OPTIONS_MAX, AssignmentStrategy, BoardForm, BoardFormPatch,
+    BoardFormSettings, FORM_ANSWER_MAX_CHARS, FORM_FIELDS_MAX, FORM_HELP_MAX_CHARS,
+    FORM_LABEL_MAX_CHARS, FORM_NOTE_MAX_CHARS, FORM_TEXT_MAX_CHARS, FORMS_PER_BOARD,
+    FieldCondition, FormField, FormSubmission, FormSubmitted, PublicBoardForm, PublicFormField,
+    RandomAssignment, is_asked_type, pick_index, submitted_values,
 };
 pub use board_ops::{
     BlankBoardScaffolding, BoardLocale, BoardViewPatch, CardBatchIds, CardBatchPatch, CardDuePoint,

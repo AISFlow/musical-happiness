@@ -13,6 +13,7 @@ import type { Account, Backend, OperatorAdminApi, People } from '$lib/state/inde
 import type { EmailChange } from '$lib/state/email-change.ts';
 import type { EmailVerification, WaitingAccount } from '$lib/state/email-verification.ts';
 import type { PasswordRecovery } from '$lib/state/password-recovery.ts';
+import type { PublicForms } from '$lib/state/board-form-types.ts';
 import type { Organizations } from '$lib/state/organization.ts';
 
 import { readBasePath } from './router.svelte.ts';
@@ -295,6 +296,17 @@ export async function startEmailChange(): Promise<EmailChange> {
   ]);
   const base = readBasePath(document);
   return new ServerEmailChange(new Http(base === '' ? '' : `/${base}`));
+}
+
+/** An intake form's address is read and sent to without an account (`/forms/…`). */
+export async function startPublicForms(): Promise<PublicForms> {
+  const [{ ServerPublicForms }, { Http }] = await Promise.all([
+    import('$lib/api/public-forms.ts'),
+    import('$lib/api/http.ts'),
+  ]);
+  const base = readBasePath(document);
+  // Without cookies: what is sent by a form's link is nobody's, whoever is signed in.
+  return new ServerPublicForms(new Http(base === '' ? '' : `/${base}`, 'omit'));
 }
 
 /** Recovery is available before there is an account or a workspace to load. */

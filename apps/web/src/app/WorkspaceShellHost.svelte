@@ -8,6 +8,9 @@
 
   const accountSettingsChunk = new LazyChunk(() => import('./AccountSettings.svelte'));
   const passwordNoticeChunk = new LazyChunk(() => import('./PasswordNoticeHost.svelte'));
+  const boardFormsChunk = new LazyChunk(
+    () => import('$lib/features/forms/BoardFormsSection.svelte'),
+  );
 </script>
 
 <script lang="ts">
@@ -18,6 +21,10 @@
   import ReconsentBanner from '$lib/features/account/ReconsentBanner.svelte';
   import NextCardToast from '$lib/features/card/NextCardToast.svelte';
   import AppShell, { type PaneTools } from '$lib/features/shell/AppShell.svelte';
+  import {
+    provideBoardShareSection,
+    type BoardShareSection,
+  } from '$lib/features/shell/board-share-section.ts';
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
   import { reconsentStatusOf, type LegalPolicy } from '$lib/logic/legal-links.ts';
   import type { ContainerPlace } from '$lib/logic/urls.ts';
@@ -88,6 +95,10 @@
   }: Props = $props();
 
   const privacy = $derived(account ?? workspace.backend.privacy);
+  // A board's share dialog draws its intake forms, fetched the first time one opens.
+  provideBoardShareSection(boardForms);
+  const formUrl = (token: string): string =>
+    new URL(router.href({ formToken: token }), location.href).href;
   const isOperatorAdmin = $derived(workspace.me?.isAdmin === true);
   let legalPolicy = $state.raw<LegalPolicy | undefined>(undefined);
   let policyGen = 0;
@@ -219,6 +230,16 @@
             administered.left(orgId);
           }}
         />
+      {/snippet}
+    </LazyView>
+  {/if}
+{/snippet}
+
+{#snippet boardForms({ workspace: shown, board }: BoardShareSection)}
+  {#if shown.backend.boardForms}
+    <LazyView chunk={boardFormsChunk} quiet>
+      {#snippet children(BoardFormsSection)}
+        <BoardFormsSection workspace={shown} {board} {formUrl} />
       {/snippet}
     </LazyView>
   {/if}

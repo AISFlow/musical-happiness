@@ -6,7 +6,8 @@
  *   (b) `index.html` `<link rel="modulepreload">` entries exceed `EXPECTED_BOOT_PRELOADS`,
  *   (c) pre-authentication entries (`App`, `SignInPage`, `InvitePage`, `AccountLeaving`, and
  *       the pages a mailed link or the sign-in form opens: `ResetPasswordApp`,
- *       `VerifyEmailApp`, `RevertEmailApp`, `ConfirmEmailApp`) statically reach
+ *       `VerifyEmailApp`, `RevertEmailApp`, `ConfirmEmailApp`, and an intake form's
+ *       `FormEntry`) statically reach
  *       `WorkspaceShellHost`, `BoardPage`, or `i18n-{shell,board,org,docs,file-versions}`, or
  *   (d) lazy-split UI modules leak back into `WorkspaceShellHost` or `BoardPage`'s
  *       static import closures, or
@@ -56,6 +57,7 @@ export const PREAUTH_ENTRIES = [
   'VerifyEmailApp',
   'RevertEmailApp',
   'ConfirmEmailApp',
+  'FormEntry',
 ] as const;
 
 /** Chunk stems forbidden inside any pre-authentication entry's static import closure. */
@@ -118,6 +120,8 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/academic/export/hwpx.ts',
   'src/lib/features/academic/cite/format.ts',
   'src/app/TripPage.svelte',
+  'src/lib/features/forms/BoardFormsSection.svelte',
+  'src/lib/features/forms/FormEditorSheet.svelte',
   'src/app/SharedTripPage.svelte',
   'src/lib/features/trip/TripScreen.svelte',
   'src/lib/features/trip/TripRouteMap.svelte',

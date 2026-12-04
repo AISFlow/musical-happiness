@@ -119,6 +119,12 @@ const REACHED: &[(&str, Reaches)] = &[
     ("reorderCardProperties", Reaches::BOARDS),
     ("importSpreadsheetCards", Reaches::BOARDS),
     ("createBoardView", Reaches::BOARDS),
+    // Its intake forms.
+    ("listBoardForms", Reaches::BOARDS),
+    ("createBoardForm", Reaches::BOARDS),
+    ("updateBoardForm", Reaches::BOARDS),
+    ("deleteBoardForm", Reaches::BOARDS),
+    ("rotateBoardFormToken", Reaches::BOARDS),
     ("moveBoardView", Reaches::BOARDS),
     ("duplicateBoardView", Reaches::BOARDS),
     ("moveViewCards", Reaches::BOARDS),
@@ -370,6 +376,9 @@ struct Things {
     block: String,
     /// A view of the board (otherwise an unknown identifier).
     view: String,
+    /// An intake form of the board, which takes no cards (otherwise an unknown
+    /// identifier).
+    form: String,
     /// An attachment of the board's card (otherwise an unknown identifier).
     attachment: String,
     /// A comment on the card; on the page.
@@ -401,6 +410,7 @@ impl Things {
             container: UNKNOWN_ID.to_owned(),
             block: UNKNOWN_ID.to_owned(),
             view: UNKNOWN_ID.to_owned(),
+            form: UNKNOWN_ID.to_owned(),
             attachment: UNKNOWN_ID.to_owned(),
             comment: UNKNOWN_ID.to_owned(),
             meeting: UNKNOWN_ID.to_owned(),
@@ -491,6 +501,18 @@ impl World {
             ),
             _ => self.card_with_a_comment(&container).await,
         };
+        let form = if view == UNKNOWN_ID {
+            UNKNOWN_ID.to_owned()
+        } else {
+            let made = client
+                .post(
+                    &format!("{ROOT_WS}/boards/{container}/forms"),
+                    &json!({"title": "Ask", "enabled": false}),
+                )
+                .await;
+            made.check_done();
+            text(&made.value(), "id")
+        };
         let attachment = if view == UNKNOWN_ID {
             UNKNOWN_ID.to_owned()
         } else {
@@ -525,6 +547,7 @@ impl World {
             container,
             block,
             view,
+            form,
             attachment,
             comment,
             meeting,
@@ -890,6 +913,7 @@ impl World {
             .replace("{wikiId}", &things.container)
             .replace("{cardId}", block)
             .replace("{viewId}", &things.view)
+            .replace("{formId}", &things.form)
             .replace("{attachmentId}", &things.attachment)
             .replace("{blockId}", block)
             .replace("{pageId}", block)
@@ -959,7 +983,8 @@ impl World {
     /// The body an operation is sent with: one it takes.
     fn body(&self, operation: &str, things: &Things) -> Value {
         match operation {
-            "patchContainer" | "patchCard" | "patchPage" | "patchUnit" | "patchBoardView" => {
+            "patchContainer" | "patchCard" | "patchPage" | "patchUnit" | "patchBoardView"
+            | "updateBoardForm" => {
                 json!({"title": "changed"})
             }
             "createUnit" => json!({"title": "another unit"}),
@@ -998,6 +1023,7 @@ impl World {
             "reorderCardProperties" => json!([]),
             "createCard" => json!({"title": "another card"}),
             "createBoardView" => json!({"title": "Board view"}),
+            "createBoardForm" => json!({"title": "Ask", "enabled": false}),
             "moveBoardView" => json!({"after": null}),
             "batchPatchCards" => json!({"cardIds": [things.block], "updatedProperties": {}}),
             "revertCards" => json!({"cards": [{"cardId": things.block}]}),

@@ -620,6 +620,10 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     "getSharedTrip",
     "getSharedUnit",
     "getSharedUnitTree",
+    // A board's intake form is filled in by anyone with its link, and asks for no
+    // session; a token that opens no form answers as nothing (`board_form_submissions`).
+    "getPublicForm",
+    "submitPublicForm",
     "getUserSettings",
     "hello",
     // Leaving an organization is the account's own, as deleting the account takes it

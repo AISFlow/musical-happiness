@@ -14,6 +14,7 @@ pub(crate) mod tag {
     pub(crate) const TRIPS: &str = "trips";
     pub(crate) const MEMBERS: &str = "members";
     pub(crate) const PUBLIC_LINKS: &str = "public-links";
+    pub(crate) const FORMS: &str = "forms";
     pub(crate) const CARDS: &str = "cards";
     pub(crate) const REFERENCES: &str = "references";
     pub(crate) const SIDEBAR: &str = "sidebar";
@@ -30,7 +31,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 24] = [
+pub(super) const TAGS: [(&str, &str); 25] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -92,6 +93,11 @@ pub(super) const TAGS: [(&str, &str); 24] = [
     (
         tag::PUBLIC_LINKS,
         "Sharing a board with whoever has its public link.",
+    ),
+    (
+        tag::FORMS,
+        "The intake forms of a board: its admins make them, and whoever holds a form's \
+         address sends the board a card through it, without an account.",
     ),
     (tag::CARDS, "The blocks of type `card`, as cards."),
     (

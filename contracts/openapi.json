@@ -678,6 +678,14 @@
         ],
         "type": "object"
       },
+      "AssignmentStrategy": {
+        "description": "How a `RandomAssignment` draws.",
+        "enum": [
+          "uniform",
+          "balanced"
+        ],
+        "type": "string"
+      },
       "AttendanceStatus": {
         "description": "A member's attendance status for a course study meeting.",
         "enum": [
@@ -987,6 +995,302 @@
           "chapter"
         ],
         "type": "string"
+      },
+      "BoardForm": {
+        "allOf": [
+          {
+            "description": "What the admins set.",
+            "properties": {
+              "consentRequired": {
+                "description": "Whether the form is not sent without agreeing to `consentText`.",
+                "type": "boolean"
+              },
+              "consentText": {
+                "description": "What is agreed to; not empty while `consentRequired`.",
+                "type": "string"
+              },
+              "defaultProperties": {
+                "additionalProperties": true,
+                "description": "What every card the form makes gets unasked: values of properties of the kinds a\nform asks for, none of which the form asks. Never shown to whoever fills it in.",
+                "type": "object"
+              },
+              "description": {
+                "description": "What is shown under the title.",
+                "type": "string"
+              },
+              "enabled": {
+                "description": "Whether the form takes cards. Left out when it is made, true.",
+                "type": "boolean"
+              },
+              "fields": {
+                "description": "The properties asked for, in the order the form shows them.",
+                "items": {
+                  "$ref": "#/components/schemas/FormField"
+                },
+                "type": "array"
+              },
+              "randomAssignment": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RandomAssignment",
+                    "description": "The option drawn for every card; left out or `null`, none."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "submitLabel": {
+                "description": "The label of the button that sends the form; empty, the client's own.",
+                "type": "string"
+              },
+              "thankYouMessage": {
+                "description": "What is shown once the form was sent; empty, the client's own.",
+                "type": "string"
+              },
+              "title": {
+                "description": "The form's title, shown at its head; not empty.",
+                "type": "string"
+              },
+              "titleFieldLabel": {
+                "description": "The label of the field that is the card's title; empty, the client's own.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "consentRequired",
+              "consentText",
+              "defaultProperties",
+              "description",
+              "enabled",
+              "fields",
+              "submitLabel",
+              "thankYouMessage",
+              "title",
+              "titleFieldLabel"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "assignmentCounts": {
+                "additionalProperties": true,
+                "description": "How many cards each option of the assignment was drawn for, by option.",
+                "type": "object"
+              },
+              "boardId": {
+                "description": "The board the form sends cards to.",
+                "type": "string"
+              },
+              "createdAt": {
+                "description": "When the form was made, in milliseconds since the Unix epoch.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "createdBy": {
+                "description": "Who made the form; empty once their account is gone.",
+                "type": "string"
+              },
+              "id": {
+                "description": "The form's identifier.",
+                "type": "string"
+              },
+              "submissionCount": {
+                "description": "How many cards the form made.",
+                "format": "int64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "token": {
+                "description": "The secret of the form's address (`/forms/{token}`): whoever holds it sends cards.\nThe server makes it.",
+                "type": "string"
+              },
+              "updatedAt": {
+                "description": "When its settings or its token last changed, in milliseconds since the Unix epoch.",
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "assignmentCounts",
+              "boardId",
+              "createdAt",
+              "createdBy",
+              "id",
+              "submissionCount",
+              "token",
+              "updatedAt"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A form as the admins of its board read it."
+      },
+      "BoardFormPatch": {
+        "additionalProperties": false,
+        "description": "A change of a form's `BoardFormSettings`: each member that is sent replaces what\nthe form had, and `randomAssignment: null` takes the assignment away.",
+        "properties": {
+          "consentRequired": {
+            "description": "Whether agreeing is required.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "consentText": {
+            "description": "The new text agreed to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "defaultProperties": {
+            "additionalProperties": true,
+            "description": "The new values set unasked, all of them.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "The new description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "Whether the form takes cards.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "fields": {
+            "description": "The new fields, all of them.",
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "randomAssignment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RandomAssignment",
+                "description": "The new assignment; `null` for none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "submitLabel": {
+            "description": "The new label of the button.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thankYouMessage": {
+            "description": "The new message shown once it was sent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "The new title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "titleFieldLabel": {
+            "description": "The new label of the title field.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "BoardFormSettings": {
+        "additionalProperties": false,
+        "description": "What a board's admins set of a form.",
+        "properties": {
+          "consentRequired": {
+            "description": "Whether the form is not sent without agreeing to `consentText`.",
+            "type": "boolean"
+          },
+          "consentText": {
+            "description": "What is agreed to; not empty while `consentRequired`.",
+            "type": "string"
+          },
+          "defaultProperties": {
+            "additionalProperties": true,
+            "description": "What every card the form makes gets unasked: values of properties of the kinds a\nform asks for, none of which the form asks. Never shown to whoever fills it in.",
+            "type": "object"
+          },
+          "description": {
+            "description": "What is shown under the title.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether the form takes cards. Left out when it is made, true.",
+            "type": "boolean"
+          },
+          "fields": {
+            "description": "The properties asked for, in the order the form shows them.",
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            },
+            "type": "array"
+          },
+          "randomAssignment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RandomAssignment",
+                "description": "The option drawn for every card; left out or `null`, none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "submitLabel": {
+            "description": "The label of the button that sends the form; empty, the client's own.",
+            "type": "string"
+          },
+          "thankYouMessage": {
+            "description": "What is shown once the form was sent; empty, the client's own.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The form's title, shown at its head; not empty.",
+            "type": "string"
+          },
+          "titleFieldLabel": {
+            "description": "The label of the field that is the card's title; empty, the client's own.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "consentRequired",
+          "consentText",
+          "defaultProperties",
+          "description",
+          "enabled",
+          "fields",
+          "submitLabel",
+          "thankYouMessage",
+          "title",
+          "titleFieldLabel"
+        ],
+        "type": "object"
       },
       "BoardSnapshot": {
         "description": "A board as its reader opens it: what `getContainer`, `getBoardViews`, `getCards`,\n`getMembers`, `getMyContainerPermissions` and `getWorkspaceUsersById` answer, read\ntogether.",
@@ -4011,6 +4315,25 @@
         ],
         "type": "string"
       },
+      "FieldCondition": {
+        "additionalProperties": false,
+        "description": "When a field is shown: while an earlier field of the form, a `select` or a\n`checkbox`, has this value.",
+        "properties": {
+          "equalsOptionId": {
+            "description": "The option of the `select` it must have, or `\"true\"` (checked) or `\"false\"`\n(not checked) for a `checkbox`.",
+            "type": "string"
+          },
+          "propertyId": {
+            "description": "The property of the earlier field.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "equalsOptionId",
+          "propertyId"
+        ],
+        "type": "object"
+      },
       "FileForm": {
         "description": "A form with one file.",
         "properties": {
@@ -4307,6 +4630,91 @@
         "required": [
           "password",
           "token"
+        ],
+        "type": "object"
+      },
+      "FormField": {
+        "additionalProperties": false,
+        "description": "A property of the board that a form asks for.",
+        "properties": {
+          "helpText": {
+            "description": "What is shown under the field.",
+            "type": "string"
+          },
+          "label": {
+            "description": "What the field is called on the form; empty, the property's name.",
+            "type": "string"
+          },
+          "propertyId": {
+            "description": "The property, one of the board's of a kind a form asks for (`ASKED_TYPES`).",
+            "type": "string"
+          },
+          "required": {
+            "description": "Whether the form is not sent without it, while it is shown.",
+            "type": "boolean"
+          },
+          "showWhen": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FieldCondition",
+                "description": "When the field is shown; left out, always."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "helpText",
+          "label",
+          "propertyId",
+          "required"
+        ],
+        "type": "object"
+      },
+      "FormSubmission": {
+        "additionalProperties": false,
+        "description": "What whoever fills a form in sends.",
+        "properties": {
+          "consentAccepted": {
+            "description": "Whether the consent text was agreed to.",
+            "type": "boolean"
+          },
+          "note": {
+            "description": "A note, the card's body: plain text, each line a paragraph.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The card's title; not blank.",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": true,
+            "description": "The answers, by the `propertyId` of their field.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
+      "FormSubmitted": {
+        "description": "What sending a form answers: that it was taken, and nothing of the card it made.",
+        "properties": {
+          "submitted": {
+            "description": "Always true.",
+            "type": "boolean"
+          },
+          "thankYouMessage": {
+            "description": "What to show; empty, the client's own.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submitted",
+          "thankYouMessage"
         ],
         "type": "object"
       },
@@ -5817,6 +6225,97 @@
         },
         "required": [
           "visibility"
+        ],
+        "type": "object"
+      },
+      "NewBoardForm": {
+        "description": "An intake form to make: its title, and what else it is to be other than empty.",
+        "properties": {
+          "consentRequired": {
+            "description": "Whether a card is taken only with consent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "consentText": {
+            "description": "The words consent is asked in: required with `consentRequired`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "defaultProperties": {
+            "additionalProperties": true,
+            "description": "The values it sets on every card unasked, by property, as a card's `properties`.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "What the form says below its title, at most 4000 characters.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "Whether the form takes cards; `true` if left out.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "fields": {
+            "description": "Its questions, in order: at most 50.",
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "randomAssignment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RandomAssignment",
+                "description": "The option of a `select` property drawn for each card."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "submitLabel": {
+            "description": "The words of its button; the client's own if empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thankYouMessage": {
+            "description": "What it says once a card is taken; the client's own if empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "The form's title, at most 200 characters.",
+            "type": "string"
+          },
+          "titleFieldLabel": {
+            "description": "The label of the card's title; the client's own if empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "title"
         ],
         "type": "object"
       },
@@ -10104,6 +10603,109 @@
         ],
         "type": "string"
       },
+      "PublicBoardForm": {
+        "description": "A form as whoever holds its address reads it: what it asks and says, and nothing of\nthe board, its organization or its people, nor what the form sets unasked.",
+        "properties": {
+          "consentRequired": {
+            "description": "Whether it is not sent without agreeing to `consentText`.",
+            "type": "boolean"
+          },
+          "consentText": {
+            "description": "What is agreed to.",
+            "type": "string"
+          },
+          "description": {
+            "description": "What is shown under the title.",
+            "type": "string"
+          },
+          "fields": {
+            "description": "The fields, in order: of each, only what fills it in.",
+            "items": {
+              "$ref": "#/components/schemas/PublicFormField"
+            },
+            "type": "array"
+          },
+          "submitLabel": {
+            "description": "The label of the button that sends it; empty, the client's own.",
+            "type": "string"
+          },
+          "thankYouMessage": {
+            "description": "What is shown once it was sent; empty, the client's own.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The form's title.",
+            "type": "string"
+          },
+          "titleFieldLabel": {
+            "description": "The label of the field that is the card's title; empty, the client's own.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "consentRequired",
+          "consentText",
+          "description",
+          "fields",
+          "submitLabel",
+          "thankYouMessage",
+          "title",
+          "titleFieldLabel"
+        ],
+        "type": "object"
+      },
+      "PublicFormField": {
+        "description": "A field of a `PublicBoardForm`.",
+        "properties": {
+          "helpText": {
+            "description": "What is shown under it.",
+            "type": "string"
+          },
+          "label": {
+            "description": "What the field is called.",
+            "type": "string"
+          },
+          "options": {
+            "description": "The options of a `select` or `multiSelect` field; empty for any other.",
+            "items": {
+              "$ref": "#/components/schemas/PropertyOption"
+            },
+            "type": "array"
+          },
+          "propertyId": {
+            "description": "What the answer is sent under, in `values`.",
+            "type": "string"
+          },
+          "required": {
+            "description": "Whether the form is not sent without it while it is shown.",
+            "type": "boolean"
+          },
+          "showWhen": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FieldCondition",
+                "description": "When it is shown; left out, always."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "$ref": "#/components/schemas/PropertyType",
+            "description": "What kind of answer it takes."
+          }
+        },
+        "required": [
+          "helpText",
+          "label",
+          "options",
+          "propertyId",
+          "required",
+          "type"
+        ],
+        "type": "object"
+      },
       "PublicLink": {
         "description": "The public link state of a board.\n\nThe JSON form is what is answered to those who may manage the board's public link:\nwhether it is enabled, the read token while it is, and when the state last changed.\nA board that never had a public link is `{\"enabled\": false}`.",
         "properties": {
@@ -10143,6 +10745,32 @@
         },
         "required": [
           "enabled"
+        ],
+        "type": "object"
+      },
+      "RandomAssignment": {
+        "additionalProperties": false,
+        "description": "An option of a `select` property that the server draws for every card a form makes,\nfrom a source of secrets: the group a respondent is put in, which they are not told.",
+        "properties": {
+          "optionIds": {
+            "description": "The options drawn from, each once.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "propertyId": {
+            "description": "The `select` property the drawn option is set on.",
+            "type": "string"
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/AssignmentStrategy",
+            "description": "How they are drawn. Left out, `uniform`."
+          }
+        },
+        "required": [
+          "optionIds",
+          "propertyId"
         ],
         "type": "object"
       },
@@ -16990,6 +17618,108 @@
         "summary": "Mail a new confirmation link",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/forms/{token}": {
+      "get": {
+        "description": "What the form asks: its title, description and the labels of its title field and\nits button, whether it asks for consent and in which words, and its questions in\norder, each with the type of its answer, the options of a `select` or `multiSelect`,\nwhether it must be answered, and the earlier question whose answer shows it\n(`showWhen`). A question of a property the board no longer has, or that waits for a\nvalue no longer there, is left out. Nothing else of the board is told: not the\nboard, its workspace or organization, who made the form, the values it sets unasked,\nwhat it draws, or how many cards it took. No session is needed, and one that comes\nalong is not looked at. 404 unless the token opens a form that takes cards; 429 for\nan address that has had many such answers within a minute.",
+        "operationId": "getPublicForm",
+        "parameters": [
+          {
+            "description": "The token of the intake form, as `createBoardForm` and `rotateBoardFormToken` answer it.",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicBoardForm"
+                }
+              }
+            },
+            "description": "The form."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "An intake form, as whoever holds its address reads it",
+        "tags": [
+          "forms"
+        ]
+      }
+    },
+    "/api/v1/forms/{token}/submit": {
+      "post": {
+        "description": "Sends the form a card: its `title` (required), a `note` that becomes its body, the\nanswers to the form's questions by property (`values`), and `consentAccepted`,\nrequired true where the form asks for consent. A question that its `showWhen` hides\nneeds no answer, and what is sent for it is dropped; one that is shown and required\nmust be answered, and every answer must fit its property. What is refused is\nanswered 400 with every member at fault. The card is made by nobody, with the values\nthe form sets unasked over the answers, and the option its assignment draws; it is\ncounted as the form's in the same transaction, and whoever follows the board is told.\nThe answers are checked against the form, the board's properties and the\norganization's policy as they are when the card is stored. The answer is the form's\nthank-you message. No session is needed, and one that comes along is not looked at.\n404 unless the token opens a form that takes cards; 429 for an address that sent 30\ncards within ten minutes.",
+        "operationId": "submitPublicForm",
+        "parameters": [
+          {
+            "description": "The token of the intake form, as `createBoardForm` and `rotateBoardFormToken` answer it.",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FormSubmission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormSubmitted"
+                }
+              }
+            },
+            "description": "The card is taken."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Send a card to an intake form",
+        "tags": [
+          "forms"
         ]
       }
     },
@@ -24502,6 +25232,305 @@
           "files"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/forms": {
+      "get": {
+        "description": "The forms of the board, the oldest first, with their tokens, how many cards each took\n(`submissionCount`) and how many of them each option of its assignment was drawn for\n(`assignmentCounts`). For the board's admins (403 for anybody else who sees it); a\nboard of the user's own space has none, and is not there (404).",
+        "operationId": "listBoardForms",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BoardForm"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The forms."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "The intake forms of a board",
+        "tags": [
+          "forms"
+        ]
+      },
+      "post": {
+        "description": "Makes a form whose address (`/forms/{token}`, the token the server makes) takes\ncards for the board from anybody who holds it, without an account. It asks for the\ncard's title, a note that becomes its body, and the values of at most 50 of the\nboard's properties (`fields`) of the types `text`, `number`, `select`,\n`multiSelect`, `date`, `checkbox`, `url`, `email` and `phone`; a field may be shown\nonly while an earlier `select` or `checkbox` field has a value (`showWhen`). It may\nset values unasked (`defaultProperties`), ask for consent (`consentRequired`), and\ndraw an option of a `select` property for each card (`randomAssignment`). Settings\nthat do not fit the board's properties are refused (400) at the member at fault; a\nboard has at most 20 forms. For the board's admins (403 for anybody else). A form\nthat takes cards (`enabled`) is refused with 403 and the reason `public_links_off`\nwhile the organization has its public links off, and with 403 and the reason\n`sharing_disabled` where the server is configured without public links.",
+        "operationId": "createBoardForm",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewBoardForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardForm"
+                }
+              }
+            },
+            "description": "The form, with its token."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Make an intake form of a board",
+        "tags": [
+          "forms"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/forms/{formId}": {
+      "delete": {
+        "description": "Deletes the form: its address opens nothing from then on, and the cards it took\nstay on the board. For the board's admins; a form of another board is not there\n(404).",
+        "operationId": "deleteBoardForm",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the intake form: a form of the board of the path. 404 for a form of another board.",
+            "in": "path",
+            "name": "formId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The form is deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Delete an intake form of a board",
+        "tags": [
+          "forms"
+        ]
+      },
+      "patch": {
+        "description": "Changes what the patch sends of the form's settings, as `createBoardForm` takes\nthem, and keeps the rest; `randomAssignment` set to `null` takes the assignment\naway, and an assignment of another property counts its draws anew. Turning the form\non is refused as making one that takes cards is; turning it off never is. For the\nboard's admins; a form of another board is not there (404).",
+        "operationId": "updateBoardForm",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the intake form: a form of the board of the path. 404 for a form of another board.",
+            "in": "path",
+            "name": "formId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoardFormPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardForm"
+                }
+              }
+            },
+            "description": "The form as it is now."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Change an intake form of a board",
+        "tags": [
+          "forms"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/forms/{formId}/rotate-token": {
+      "post": {
+        "description": "Gives the form a new token the server makes: its old address opens nothing from\nthen on (404). For the board's admins; a form of another board is not there (404).",
+        "operationId": "rotateBoardFormToken",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the intake form: a form of the board of the path. 404 for a form of another board.",
+            "in": "path",
+            "name": "formId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardForm"
+                }
+              }
+            },
+            "description": "The form, with its new token."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Give an intake form a new token",
+        "tags": [
+          "forms"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/import-spreadsheet": {
@@ -39664,6 +40693,10 @@
     {
       "description": "Sharing a board with whoever has its public link.",
       "name": "public-links"
+    },
+    {
+      "description": "The intake forms of a board: its admins make them, and whoever holds a form's address sends the board a card through it, without an account.",
+      "name": "forms"
     },
     {
       "description": "The blocks of type `card`, as cards.",

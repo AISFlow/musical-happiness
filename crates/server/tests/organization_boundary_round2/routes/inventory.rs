@@ -700,6 +700,23 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/boards/{boardId}/views", "getBoardViews"),
     ("GET", "/boards/{boardId}/snapshot", "getBoardSnapshot"),
+    ("GET", "/boards/{boardId}/forms", "listBoardForms"),
+    ("POST", "/boards/{boardId}/forms", "createBoardForm"),
+    (
+        "PATCH",
+        "/boards/{boardId}/forms/{formId}",
+        "updateBoardForm",
+    ),
+    (
+        "DELETE",
+        "/boards/{boardId}/forms/{formId}",
+        "deleteBoardForm",
+    ),
+    (
+        "POST",
+        "/boards/{boardId}/forms/{formId}/rotate-token",
+        "rotateBoardFormToken",
+    ),
     ("GET", "/boards/{boardId}/views/{viewId}", "getBoardView"),
     (
         "PATCH",

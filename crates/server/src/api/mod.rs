@@ -11,6 +11,7 @@ mod api_tokens;
 mod archive;
 mod attachments;
 mod auth;
+mod board_forms;
 mod board_ops;
 mod board_snapshot;
 mod board_spreadsheet;
@@ -214,6 +215,7 @@ fn routes() -> Routes {
         .merge(search::routes())
         .merge(content_search::routes())
         .merge(public_links::routes())
+        .merge(board_forms::routes())
         .merge(reactions::routes())
         .merge(subscriptions::routes())
         .merge(templates::routes())
@@ -240,7 +242,9 @@ fn routes() -> Routes {
         json,
         unauthenticated,
         uploads,
-        shared: shared::routes().merge(calendar_feed::feed_routes()),
+        shared: shared::routes()
+            .merge(calendar_feed::feed_routes())
+            .merge(board_forms::public_routes()),
     }
 }
 

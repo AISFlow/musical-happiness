@@ -25,6 +25,7 @@ import type { FileVersions } from '../state/file-versions.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
+import type { BoardForms } from '../state/board-form-types.ts';
 
 import { AccountRequests } from './account-requests.ts';
 import { ServerApiTokens } from './api-tokens.ts';
@@ -125,6 +126,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #trips: Promise<Trips> | undefined;
+  /** The intake forms of boards, fetched as their own chunk the first time (`board-forms.ts`). */
+  readonly boardForms = (): Promise<BoardForms> =>
+    (this.#boardForms ??= import('./board-forms.ts').then(
+      ({ ServerBoardForms }) => new ServerBoardForms(this.#http),
+      (error: unknown) => {
+        this.#boardForms = undefined;
+        throw error;
+      },
+    ));
+  #boardForms: Promise<BoardForms> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**
