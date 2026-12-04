@@ -3918,6 +3918,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A board as its reader opens it
+         * @description What a client reads of a board on opening it, in one answer read in one snapshot of
+         *     the database: the board (`board`) as `getContainer` answers it; its views (`views`)
+         *     as `getBoardViews` lists them, oldest first; the first page of its cards (`cards`)
+         *     as `getCards` answers it for `perPage` 1000 and nothing else asked, oldest first,
+         *     where a full page says there may be more, which `getCards` reads from `page` 1 on;
+         *     its members (`members`) as `getMembers` lists them to the user; what the user may do
+         *     there (`permissions`) as `getMyContainerPermissions` says; and the people these name
+         *     (`users`) as `getWorkspaceUsersById` answers for them, oldest account first: who
+         *     made the board, who made and last changed each card of the page, whom those are
+         *     given to in its properties of people, and its members. Whom the user does not see
+         *     there is left out, as one who does not exist.
+         *
+         *     For whoever may read the board and list its members, decided in the same snapshot,
+         *     as `getBoardViews`, `getCards` and `getMembers` decide it: whoever works in the
+         *     workspace reads an open board without joining it; 404 for a board that is not there
+         *     for the user (none, one of another workspace, another kind of container, one they do
+         *     not see, or one they only manage), 403 for one they see without the permission. A
+         *     session's alone, as `getMembers` is: a personal API token is refused (403, reason
+         *     `token_forbidden_endpoint`).
+         */
+        get: operations["getBoardSnapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards/{boardId}/trash/cards": {
         parameters: {
             query?: never;
@@ -9248,6 +9286,33 @@ export interface components {
          * @enum {string}
          */
         BlockType: "card" | "view" | "comment" | "attachment" | "page" | "entry" | "unit" | "chapter";
+        /**
+         * @description A board as its reader opens it: what `getContainer`, `getBoardViews`, `getCards`,
+         *     `getMembers`, `getMyContainerPermissions` and `getWorkspaceUsersById` answer, read
+         *     together.
+         */
+        BoardSnapshot: {
+            /** @description The board, as `getContainer` answers it. */
+            board: components["schemas"]["Container"];
+            /**
+             * @description The first page of its cards, as `getCards` answers it for `perPage` at its most
+             *     and nothing else asked: the oldest first. A full page says there may be more,
+             *     which `getCards` reads from its second page on.
+             */
+            cards: components["schemas"]["Card"][];
+            /** @description Its members, as `getMembers` lists them. */
+            members: components["schemas"]["ContainerMember"][];
+            /** @description What the reader may do there, as `getMyContainerPermissions` answers it. */
+            permissions: components["schemas"]["ContainerPermissions"];
+            /**
+             * @description The people the board, its cards and its members name that the reader sees in the
+             *     workspace, as `getWorkspaceUsersById` answers for them: who made the board, who
+             *     made and last changed each card, whom the cards are given to, and the members.
+             */
+            users: components["schemas"]["User"][];
+            /** @description Its views, as `getBoardViews` lists them: the oldest first. */
+            views: components["schemas"]["Block"][];
+        };
         /** @description Request body for duplicating a board view (`POST .../views/{viewId}/duplicate`). */
         BoardViewDuplicate: {
             /**
@@ -22175,6 +22240,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": string[];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getBoardSnapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The board, its views, cards and members, what the user may do there, and the people these name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardSnapshot"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */

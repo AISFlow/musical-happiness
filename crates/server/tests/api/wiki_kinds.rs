@@ -146,6 +146,7 @@ const REACHED: &[(&str, Reaches)] = &[
     ("revertCards", Reaches::BOARDS),
     ("getBoardCardPreviews", Reaches::BOARDS),
     ("getBoardViews", Reaches::BOARDS),
+    ("getBoardSnapshot", Reaches::BOARDS),
     ("getBoardView", Reaches::BOARDS),
     ("patchBoardView", Reaches::BOARDS),
     ("deleteBoardView", Reaches::BOARDS),

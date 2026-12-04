@@ -988,6 +988,56 @@
         ],
         "type": "string"
       },
+      "BoardSnapshot": {
+        "description": "A board as its reader opens it: what `getContainer`, `getBoardViews`, `getCards`,\n`getMembers`, `getMyContainerPermissions` and `getWorkspaceUsersById` answer, read\ntogether.",
+        "properties": {
+          "board": {
+            "$ref": "#/components/schemas/Container",
+            "description": "The board, as `getContainer` answers it."
+          },
+          "cards": {
+            "description": "The first page of its cards, as `getCards` answers it for `perPage` at its most\nand nothing else asked: the oldest first. A full page says there may be more,\nwhich `getCards` reads from its second page on.",
+            "items": {
+              "$ref": "#/components/schemas/Card"
+            },
+            "type": "array"
+          },
+          "members": {
+            "description": "Its members, as `getMembers` lists them.",
+            "items": {
+              "$ref": "#/components/schemas/ContainerMember"
+            },
+            "type": "array"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/ContainerPermissions",
+            "description": "What the reader may do there, as `getMyContainerPermissions` answers it."
+          },
+          "users": {
+            "description": "The people the board, its cards and its members name that the reader sees in the\nworkspace, as `getWorkspaceUsersById` answers for them: who made the board, who\nmade and last changed each card, whom the cards are given to, and the members.",
+            "items": {
+              "$ref": "#/components/schemas/User"
+            },
+            "type": "array"
+          },
+          "views": {
+            "description": "Its views, as `getBoardViews` lists them: the oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/Block"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "board",
+          "cards",
+          "members",
+          "permissions",
+          "users",
+          "views"
+        ],
+        "type": "object"
+      },
       "BoardViewDuplicate": {
         "additionalProperties": false,
         "description": "Request body for duplicating a board view (`POST .../views/{viewId}/duplicate`).",
@@ -24599,6 +24649,58 @@
           }
         },
         "summary": "Put the card properties of a board in an order",
+        "tags": [
+          "boards"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/snapshot": {
+      "get": {
+        "description": "What a client reads of a board on opening it, in one answer read in one snapshot of\nthe database: the board (`board`) as `getContainer` answers it; its views (`views`)\nas `getBoardViews` lists them, oldest first; the first page of its cards (`cards`)\nas `getCards` answers it for `perPage` 1000 and nothing else asked, oldest first,\nwhere a full page says there may be more, which `getCards` reads from `page` 1 on;\nits members (`members`) as `getMembers` lists them to the user; what the user may do\nthere (`permissions`) as `getMyContainerPermissions` says; and the people these name\n(`users`) as `getWorkspaceUsersById` answers for them, oldest account first: who\nmade the board, who made and last changed each card of the page, whom those are\ngiven to in its properties of people, and its members. Whom the user does not see\nthere is left out, as one who does not exist.\n\nFor whoever may read the board and list its members, decided in the same snapshot,\nas `getBoardViews`, `getCards` and `getMembers` decide it: whoever works in the\nworkspace reads an open board without joining it; 404 for a board that is not there\nfor the user (none, one of another workspace, another kind of container, one they do\nnot see, or one they only manage), 403 for one they see without the permission. A\nsession's alone, as `getMembers` is: a personal API token is refused (403, reason\n`token_forbidden_endpoint`).",
+        "operationId": "getBoardSnapshot",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoardSnapshot"
+                }
+              }
+            },
+            "description": "The board, its views, cards and members, what the user may do there, and the people these name."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "A board as its reader opens it",
         "tags": [
           "boards"
         ]

@@ -12,6 +12,7 @@ mod archive;
 mod attachments;
 mod auth;
 mod board_ops;
+mod board_snapshot;
 mod board_spreadsheet;
 mod body;
 mod body_versions;
@@ -174,6 +175,7 @@ fn routes() -> Routes {
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())
+        .merge(board_snapshot::routes())
         .merge(attachments::routes())
         .merge(card_activity::routes())
         .merge(card_comments::routes())

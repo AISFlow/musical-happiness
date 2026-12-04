@@ -15,7 +15,7 @@ import type {
 } from '../logic/wire.ts';
 
 import type { CardActivityOfBackend } from './activity-types.ts';
-import type { ServerAuthorityOfBackend } from './authority-types.ts';
+import type { ContainerPermissions, ServerAuthorityOfBackend } from './authority-types.ts';
 import type {
   AccountSettings,
   AccountSettingsPatch,
@@ -88,6 +88,21 @@ export {
 export type * from './import-types.ts';
 export type * from './spreadsheet-import-types.ts';
 export * from './problems.ts';
+
+/**
+ * A board as its reader opens it, read at once (`getBoardSnapshot`): what
+ * `container`, `views`, `cards`, `members` and `myPermissions` answer, read in
+ * one snapshot, and the people these name whom the reader sees, as `usersById`
+ * answers for them.
+ */
+export interface BoardSnapshot {
+  board: Container;
+  views: BoardView[];
+  cards: CardSummary[];
+  members: ContainerMember[];
+  permissions: ContainerPermissions;
+  users: User[];
+}
 
 export interface Backend
   extends
@@ -250,6 +265,13 @@ export interface Backend
     containerId: string,
     hidden: boolean,
   ): Promise<void>;
+
+  /**
+   * The board as its reader opens it, read at once (`getBoardSnapshot`). A
+   * backend without it is read by `container`, `views`, `cards`, `members`
+   * and `myPermissions`, the names by `usersById`.
+   */
+  boardSnapshot?(boardId: string): Promise<BoardSnapshot>;
 
   // Views.
   views(boardId: string): Promise<BoardView[]>;

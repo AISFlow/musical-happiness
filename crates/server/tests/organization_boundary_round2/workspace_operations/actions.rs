@@ -670,6 +670,7 @@ async fn board_views_and_card_ops(case: &mut Case, board: &str, card: &str) {
     let view = case.remember(&created_view["view"], "id");
     let of_view = &[("boardId", board), ("viewId", view.as_str())];
     case.present("getBoardViews", at, &view).await;
+    case.present("getBoardSnapshot", at, &view).await;
     case.present("getBoardView", of_view, &view).await;
     case.run(
         "patchBoardView",

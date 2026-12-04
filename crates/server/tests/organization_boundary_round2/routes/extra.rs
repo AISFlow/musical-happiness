@@ -255,10 +255,11 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
     // the activity of cards (getCardActivity), 79 with the export in Markdown
     // (exportContainerMarkdown), 81 with the cards set back in one request (revertCards)
     // and the previews of a board's cards (getBoardCardPreviews), 82 with file
-    // version text diffing (getFileVersionDiff), and 85 with the spreadsheet import
-    // (previewSpreadsheet, importSpreadsheetBoard, importSpreadsheetCards).
+    // version text diffing (getFileVersionDiff), 85 with the spreadsheet import
+    // (previewSpreadsheet, importSpreadsheetBoard, importSpreadsheetCards), and 86 with
+    // the board opened in one read (getBoardSnapshot).
     assert_eq!(
-        count, 85,
+        count, 86,
         "the operations that moved or came after under the workspace, and the two that went"
     );
     assert!(violations.is_empty(), "{}", violations.join("\n"));
