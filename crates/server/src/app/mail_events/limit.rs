@@ -4,8 +4,11 @@
 //! A provider's bursts of bounces fit far below the first; an address that guesses at
 //! signatures meets the second soon. An address past either is answered 429 until its
 //! minute ends, which SNS and a relay take as "try again later". An SNS message of no
-//! configured topic is refused before it is counted: SNS sends every account's topics
-//! from the same addresses, and another account's must not close them to ours.
+//! configured topic, and a relay's event not signed with the secret, are refused before
+//! they are counted: SNS sends every account's topics from the same addresses, a relay
+//! may send from addresses others share (a Cloudflare Worker), and what others send
+//! must not close those addresses to ours. What is counted is what claims to be ours:
+//! a message of a configured topic, and an event the relay signed.
 //!
 //! The counts are kept in memory and forgotten when the process ends; the oldest go
 //! when there are too many.

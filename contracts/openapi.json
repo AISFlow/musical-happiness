@@ -18213,7 +18213,7 @@
     },
     "/api/v1/mail-events/signed": {
       "post": {
-        "description": "A bounce or a complaint of a provider whose own events cannot be verified here (OCI\nEmail Delivery, Cloudflare Email Service), sent by a relay the operator runs. The\nrelay signs it with `mail_events_secret`: `Fvoci-Mail-Event-Timestamp` is the Unix\ntime in seconds, and `Fvoci-Mail-Event-Signature` is `sha256=` and the HMAC-SHA256,\nin lower-case hexadecimal, of the timestamp, a `.` and the body. A timestamp more\nthan five minutes from the server's clock is refused. The event is taken as SES's\nare (`takeSnsMailEvent`), once per `provider` and `id`, and refused alike.",
+        "description": "A bounce or a complaint of a provider whose own events cannot be verified here (OCI\nEmail Delivery, Cloudflare Email Service), sent by a relay the operator runs. The\nrelay signs it with `mail_events_secret`: `Fvoci-Mail-Event-Timestamp` is the Unix\ntime in seconds, and `Fvoci-Mail-Event-Signature` is `sha256=` and the HMAC-SHA256,\nin lower-case hexadecimal, of the timestamp, a `.` and the body. A timestamp more\nthan five minutes from the server's clock is refused. The event is taken as SES's\nare (`takeSnsMailEvent`), once per `provider` and `id`, and refused alike; only\nevents signed with the secret count toward their address's limit, since a relay may\nsend from addresses others share. A relay sends again on 429 (after `Retry-After`)\nand 503, and drops what is answered 403.",
         "operationId": "takeSignedMailEvent",
         "parameters": [
           {

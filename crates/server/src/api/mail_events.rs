@@ -112,7 +112,10 @@ struct SignedMailEvent {
 /// time in seconds, and `Fvoci-Mail-Event-Signature` is `sha256=` and the HMAC-SHA256,
 /// in lower-case hexadecimal, of the timestamp, a `.` and the body. A timestamp more
 /// than five minutes from the server's clock is refused. The event is taken as SES's
-/// are (`takeSnsMailEvent`), once per `provider` and `id`, and refused alike.
+/// are (`takeSnsMailEvent`), once per `provider` and `id`, and refused alike; only
+/// events signed with the secret count toward their address's limit, since a relay may
+/// send from addresses others share. A relay sends again on 429 (after `Retry-After`)
+/// and 503, and drops what is answered 403.
 #[utoipa::path(
     post, path = "/mail-events/signed", operation_id = "takeSignedMailEvent",
     tag = tag::SYSTEM, security(()), request_body = SignedMailEvent,

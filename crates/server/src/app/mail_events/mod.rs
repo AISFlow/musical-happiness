@@ -106,8 +106,11 @@ enum Outcome {
     Ignored,
     Refused,
     /// Refused as [`Self::Refused`] is, but not counted against its address: an SNS
-    /// message of no configured topic. SNS sends from addresses every AWS account
-    /// shares, and another account's topic must not close them to ours.
+    /// message of no configured topic, or a relay's event not signed with the secret.
+    /// SNS sends every AWS account's topics from the same addresses, and a relay may
+    /// send from addresses others share too (a Cloudflare Worker): what anyone else
+    /// sends from them must not close them to ours. Telling either apart costs no more
+    /// than reading it.
     NotOurs,
     Limited(Duration),
     Failed,
@@ -337,17 +340,17 @@ impl App {
         client: Option<IpAddr>,
     ) -> Outcome {
         let events = &self.inner.mail_events;
-        if let Err(wait) = events.limit.admit(client, Instant::now()) {
-            return Outcome::Limited(wait);
-        }
         let now = now_millis();
         let (Some(digests), Some(secret), Some(timestamp), Some(signature)) =
             (&events.digests, &events.secret, timestamp, signature)
         else {
-            return Outcome::Refused;
+            return Outcome::NotOurs;
         };
         if !secret.verifies(timestamp, signature, body, now.div_euclid(1000)) {
-            return Outcome::Refused;
+            return Outcome::NotOurs;
+        }
+        if let Err(wait) = events.limit.admit(client, Instant::now()) {
+            return Outcome::Limited(wait);
         }
         let Some(event) = signed::read(body) else {
             return Outcome::Refused;

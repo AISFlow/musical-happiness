@@ -282,6 +282,33 @@ async fn an_event_larger_than_the_small_limit_is_taken() {
     );
 }
 
+/// A relay's events not signed with the secret are refused without counting against
+/// their address: a relay may send from addresses others share (a Cloudflare Worker),
+/// and what others send from them must not hold back the relay's own events.
+#[tokio::test]
+async fn forged_relay_events_do_not_close_a_shared_address() {
+    let sns = FakeSns::start().await;
+    let ts = server(&sns, None).await;
+    let at = now_seconds();
+    let forged = json!({"id": "x-1", "provider": "cloudflare", "type": "complaint", "recipients": ["b@example.test"]});
+    for _ in 0..30 {
+        let answer = post_signed(&ts, &forged, "another-secret-of-the-api-tests-0123", at).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    }
+    let event = json!({"id": "cf-1", "provider": "cloudflare", "type": "complaint", "recipients": ["a@example.test"]});
+    post_signed(&ts, &event, RELAY_SECRET, at)
+        .await
+        .check_no_content();
+    assert_eq!(
+        listed(&ts).await,
+        [(
+            MailSuppressionReason::Complaint,
+            MailEventSource::Cloudflare,
+            1
+        )]
+    );
+}
+
 #[tokio::test]
 async fn a_relay_event_is_taken_once_by_its_provider_and_id() {
     let sns = FakeSns::start().await;
