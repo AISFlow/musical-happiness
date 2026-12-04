@@ -18709,7 +18709,7 @@
     },
     "/api/v1/operator/mail-suppressions": {
       "get": {
-        "description": "One page of the addresses outgoing mail is not sent to, the most recently\nsuppressed first. Each names its address by its keyed digest (`addressRef`), never\nthe address: why it is there (`hard_bounce`, `complaint`, `manual`,\n`soft_bounce_threshold`), who reported it, and when.",
+        "description": "One page of the addresses outgoing mail is not sent to, the most recently\nsuppressed first. Each names its address by its keyed digest (`addressRef`), never\nthe address: why it is there (`hard_bounce`, `complaint`, `manual`,\n`soft_bounce_threshold`), who reported it, and when. Records\n`list_mail_suppressions` in `operator_audit_log` before answering.",
         "operationId": "operatorListMailSuppressions",
         "parameters": [
           {

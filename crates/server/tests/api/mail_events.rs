@@ -74,7 +74,11 @@ pub(crate) async fn post_signed(
     secret: &str,
     at: i64,
 ) -> ApiResponse {
-    let body = event.to_string();
+    post_signed_body(ts, event.to_string(), secret, at).await
+}
+
+/// Posts `body` as it is to the relay's endpoint, signed with `secret` at `at`.
+async fn post_signed_body(ts: &TestServer, body: String, secret: &str, at: i64) -> ApiResponse {
     let signature = relay_signature(secret, at, &body);
     let request = ts
         .anonymous()
@@ -257,6 +261,24 @@ async fn whatever_is_not_signed_right_is_refused_alike() {
     assert_eq!(
         post_sns(&ts, &oversize).await.status,
         StatusCode::PAYLOAD_TOO_LARGE
+    );
+}
+
+/// The endpoints take what a provider sends in one go, past the 64 KiB of the other
+/// routes without a session: their own limit is the one that counts.
+#[tokio::test]
+async fn an_event_larger_than_the_small_limit_is_taken() {
+    let sns = FakeSns::start().await;
+    let ts = server(&sns, None).await;
+    let event = json!({"id": "big-1", "provider": "relay", "type": "complaint", "recipients": ["a@example.test"]});
+    let mut body = event.to_string();
+    body.push_str(&" ".repeat(128 * 1024));
+    post_signed_body(&ts, body, RELAY_SECRET, now_seconds())
+        .await
+        .check_no_content();
+    assert_eq!(
+        listed(&ts).await,
+        [(MailSuppressionReason::Complaint, MailEventSource::Relay, 1)]
     );
 }
 

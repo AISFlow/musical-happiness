@@ -46,7 +46,8 @@ fn context<'a>(user_id: &'a str, ip: &'a str, ua: &'a str) -> OperatorContext<'a
 /// One page of the addresses outgoing mail is not sent to, the most recently
 /// suppressed first. Each names its address by its keyed digest (`addressRef`), never
 /// the address: why it is there (`hard_bounce`, `complaint`, `manual`,
-/// `soft_bounce_threshold`), who reported it, and when.
+/// `soft_bounce_threshold`), who reported it, and when. Records
+/// `list_mail_suppressions` in `operator_audit_log` before answering.
 #[utoipa::path(
     get, path = "/operator/mail-suppressions", operation_id = "operatorListMailSuppressions",
     tag = tag::OPERATOR, params(OperatorRegisterLimit, OperatorRegisterBefore),
@@ -55,13 +56,17 @@ fn context<'a>(user_id: &'a str, ip: &'a str, ua: &'a str) -> OperatorContext<'a
 async fn list(
     State(app): State<App>,
     RequiredSession(session): RequiredSession,
+    client: Option<Extension<ClientAddress>>,
+    headers: HeaderMap,
     QueryParams(query): QueryParams<RegisterListQuery>,
 ) -> ApiResult {
     app.require_operator_step_up(&session).await?;
     let limit = parse_limit(&query.limit)?;
     let before = parse_before(&query.before);
+    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
+    let ctx = context(&session.user_id, &ip, &ua);
     let page = app
-        .operator_list_mail_suppressions(OperatorRegisterQuery { limit, before })
+        .operator_list_mail_suppressions(&ctx, OperatorRegisterQuery { limit, before })
         .await?;
     Ok(json_response(&page))
 }

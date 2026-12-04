@@ -436,7 +436,11 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
 
   async listMailSuppressions(query: OperatorRegisterQuery = {}): Promise<MailSuppressionPage> {
     this.#requireStepUp();
-    return Promise.resolve(suppressionPage(this.#world, query));
+    const page = suppressionPage(this.#world, query);
+    this.#recordAudit('list_mail_suppressions', 'list the suppression list of outgoing mail', {
+      detail: { entryCount: page.entries.length },
+    });
+    return Promise.resolve(page);
   }
 
   async lookupMailSuppression(address: string, reason: string): Promise<MailSuppressionLookup> {

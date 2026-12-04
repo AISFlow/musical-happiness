@@ -950,7 +950,8 @@ export interface paths {
          * @description One page of the addresses outgoing mail is not sent to, the most recently
          *     suppressed first. Each names its address by its keyed digest (`addressRef`), never
          *     the address: why it is there (`hard_bounce`, `complaint`, `manual`,
-         *     `soft_bounce_threshold`), who reported it, and when.
+         *     `soft_bounce_threshold`), who reported it, and when. Records
+         *     `list_mail_suppressions` in `operator_audit_log` before answering.
          */
         get: operations["operatorListMailSuppressions"];
         put?: never;

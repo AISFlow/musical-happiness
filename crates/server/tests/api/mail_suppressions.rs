@@ -182,6 +182,7 @@ async fn check_the_record(operator: &Client) {
             ("suppress_mail_address", "succeeded"),
             ("suppress_mail_address", "succeeded"),
             ("lookup_mail_suppression", "succeeded"),
+            ("list_mail_suppressions", "succeeded"),
             ("lift_mail_suppression", "succeeded"),
             ("lift_mail_suppression", "refused"),
             ("lift_mail_suppression", "refused"),

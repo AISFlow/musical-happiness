@@ -38,16 +38,16 @@ Strict workspace lints (`[workspace.lints]`) enforce `-D warnings`, `unwrap_used
 
 ## 2. PostgreSQL 18 Baseline Schema (`0001_baseline.sql`)
 
-All database state starts from a **single locked baseline migration**: `crates/store/schema/postgres/0001_baseline.sql` (**2,582 lines**; zero `0002+` incremental files). PostgreSQL **17, 18, and 19** are officially supported (PostgreSQL 16 and earlier are rejected at startup; SQLite is unsupported and rejected before touching disk).
+All database state starts from a **single locked baseline migration**: `crates/store/schema/postgres/0001_baseline.sql` (**2,668 lines**; zero `0002+` incremental files). PostgreSQL **17, 18, and 19** are officially supported (PostgreSQL 16 and earlier are rejected at startup; SQLite is unsupported and rejected before touching disk).
 
 ### 2.1 Structural Summary
 
 | Schema Element | Count | Enforcement Mechanism |
 |---|---|---|
-| Tables (`CREATE TABLE`) | **84** | Normalized `timestamptz` timestamps, UUIDv7 IDs, composite `(org_id, ...)` foreign keys across tenant tables |
+| Tables (`CREATE TABLE`) | **87** | Normalized `timestamptz` timestamps, UUIDv7 IDs, composite `(org_id, ...)` foreign keys across tenant tables |
 | Row-Level Security (`org_wall`) | **67** | Every org-scoped table has both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` bound to `current_setting('fvoci.org', true)` / `fvoci.system` |
 | Triggers (`CREATE TRIGGER`) | **20** | Cross-table invariants including `board_forms_of_shared_boards` (blocks forms on `Diary` / `personal` orgs) and immutable audit/PIPA ledger protections |
-| Indexes (`CREATE [UNIQUE] INDEX`) | **180** | Verified by `crates/store/tests/store/foreign_key_indexes.rs` (every FK has a leading-column index) |
+| Indexes (`CREATE [UNIQUE] INDEX`) | **183** | Verified by `crates/store/tests/store/foreign_key_indexes.rs` (every FK has a leading-column index) |
 | Offline SQLx Cache (`.sqlx/`) | **5** | Compile-time `checked_select!` queries verified on PG 17, 18, and 19 without a live DB (`SQLX_OFFLINE=true`) |
 
 ### 2.2 Role & Isolation Model
@@ -234,7 +234,7 @@ Use one of the two ready-to-paste coordinator kickoff prompts below (plus its ma
 ```text
 This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it.
 
-You are cold-starting as the fvoci coordinator session in Mode A (Pre-Launch Wave Resume, Wave 22x+). First read `HANDOFF.md`, `docs/handoff.md`, `apps/web/docs/handoff.md`, and `AGENTS.md`, then verify the repository is on clean `origin/master` (PostgreSQL 18 `0001_baseline.sql` with 84 tables, 67 `org_wall` RLS policies, 20 triggers, 180 indexes; OpenAPI 300 paths / 402 operations; 25 Svelte 5 feature modules; zero length exceptions).
+You are cold-starting as the fvoci coordinator session in Mode A (Pre-Launch Wave Resume, Wave 22x+). First read `HANDOFF.md`, `docs/handoff.md`, `apps/web/docs/handoff.md`, and `AGENTS.md`, then verify the repository is on clean `origin/master` (PostgreSQL 18 `0001_baseline.sql` with 87 tables, 67 `org_wall` RLS policies, 20 triggers, 183 indexes; OpenAPI 305 paths / 408 operations; 25 Svelte 5 feature modules; zero length exceptions).
 
 Operating rules to preserve strictly:
 1. Worktrees & Git Hygiene: Spawn every implementation lane in its own conflict-isolated ORCA worktree off `origin/master` (never commit directly to `master`, never force-push or amend/rebase pushed commits, omit co-author trailers, and keep every `orca-ide` command suffixed with `< /dev/null`). Open every worker prompt with the exact ownership line and instruct workers to read `.agents/skills/` before editing Rust, store, or Svelte files.

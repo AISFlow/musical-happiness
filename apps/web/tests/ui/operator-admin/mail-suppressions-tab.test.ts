@@ -91,7 +91,7 @@ describe('MailSuppressionsTab', () => {
       'Not on the suppression list.',
     );
     const actions = world.operatorAuditLog
-      .filter((entry) => entry.action.includes('mail'))
+      .filter((entry) => entry.action.includes('mail') && entry.action !== 'list_mail_suppressions')
       .map((entry) => entry.action);
     expect(actions).toEqual(['suppress_mail_address', 'lift_mail_suppression']);
   });

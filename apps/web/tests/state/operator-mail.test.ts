@@ -36,9 +36,10 @@ async function setup(confirmed = true) {
   return { world, readerId, api, store };
 }
 
+/** The audited actions on addresses: the reads of the list are recorded apart. */
 function mailActions(world: Awaited<ReturnType<typeof setup>>['world']) {
   return world.operatorAuditLog
-    .filter((entry) => entry.action.includes('mail'))
+    .filter((entry) => entry.action.includes('mail') && entry.action !== 'list_mail_suppressions')
     .map((entry) => [entry.action, entry.outcome, entry.detail] as const);
 }
 
@@ -82,6 +83,11 @@ describe('the suppression list of outgoing mail', () => {
       undefined,
     ]);
     expect(JSON.stringify(world.operatorAuditLog).toLowerCase()).not.toContain('user@example.test');
+    const reads = world.operatorAuditLog.filter(
+      (entry) => entry.action === 'list_mail_suppressions',
+    );
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((entry) => entry.outcome === 'succeeded')).toBe(true);
   });
 
   it('needs a reason and an address, and pages the list the latest first', async () => {

@@ -1,8 +1,9 @@
 //! What the operator does with the suppression list of outgoing mail
 //! (`/api/v1/operator/mail-suppressions*`, behind the operator's step-up): reads a page
-//! of it, which names no address; and looks an address up, puts one on the list by
-//! hand, or lifts a suppression, each with a reason and recorded in
-//! `operator_audit_log` with the address's digest, never the address. Putting an
+//! of it, which names no address, recorded as the register of privileges is (a fixed
+//! reason, before the page is answered); and looks an address up, puts one on the list
+//! by hand, or lifts a suppression, each with the operator's reason. Every record in
+//! `operator_audit_log` names the address by its digest, never the address. Putting an
 //! address on the list and lifting it commit their record in the same transaction.
 
 use fvoci_model::{
@@ -17,25 +18,42 @@ use super::{OperatorContext, OperatorRegisterQuery};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 
+const LIST: &str = "list_mail_suppressions";
 const LOOKUP: &str = "lookup_mail_suppression";
 const SUPPRESS: &str = "suppress_mail_address";
 const LIFT: &str = "lift_mail_suppression";
 
 impl App {
-    /// One page of the suppression list, the most recently suppressed first.
+    /// One page of the suppression list, the most recently suppressed first. The read
+    /// is recorded as `list_mail_suppressions` before the page is answered, and a
+    /// failed read is recorded too.
     ///
     /// # Errors
     ///
-    /// Returns the store's error.
+    /// Returns the store's error, of the read or of its record.
     pub async fn operator_list_mail_suppressions(
         &self,
+        ctx: &OperatorContext<'_>,
         query: OperatorRegisterQuery<'_>,
     ) -> Result<MailSuppressionPage, AppError> {
+        const REASON: &str = "list the suppression list of outgoing mail";
         let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
-        Ok(self
+        let listed = self
             .store()
             .list_mail_suppressions(limit, query.before)
-            .await?)
+            .await
+            .map_err(AppError::from);
+        let (outcome, detail) = match &listed {
+            Ok(page) => (
+                OperatorAuditOutcome::Succeeded,
+                json!({ "entryCount": page.entries.len() }),
+            ),
+            Err(error) => (audit_outcome(error), json!({ "status": error.status() })),
+        };
+        let target = AuditTarget::default();
+        self.write_web_audit(ctx, LIST, target, REASON, outcome, detail)
+            .await?;
+        listed
     }
 
     /// What the list holds of the request's address: its suppression, if any, and the
