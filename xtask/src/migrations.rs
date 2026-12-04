@@ -9,9 +9,11 @@
 //! its `version`s are.
 //!
 //! sqlx runs each file in one transaction, forward only. So a file holds no statement
-//! that ends the transaction or needs to run outside one ([`OUTSIDE_A_TRANSACTION`]):
+//! that controls the transaction ([`TRANSACTION_CONTROL`]) or needs to run outside one:
 //! `CREATE INDEX CONCURRENTLY` fails there, and a `COMMIT` between batches would leave
 //! half a migration applied and recorded as none.
+
+mod sql;
 
 use std::path::Path;
 
@@ -25,8 +27,8 @@ pub(crate) const GUARD: Guard = Guard {
     switch: Switch::On,
     fix: "before launch fold the change into 0001_baseline.sql; after it, add the file to \
           STEPS in crates/store/src/schema/steps.rs, numbered after the last; a statement \
-          that cannot run in one transaction (CONCURRENTLY, COMMIT) is dropped or becomes an \
-          operator's step outside the migrations",
+          that controls the transaction or cannot run in one (COMMIT, BEGIN, SAVEPOINT, \
+          CONCURRENTLY) is dropped or becomes an operator's step outside the migrations",
 };
 
 /// The directory of the migrations and the file that lists them, from the root.
@@ -36,8 +38,24 @@ const LIST: &str = "crates/store/src/schema/steps.rs";
 /// How the list includes a file, before its name.
 const INCLUDED: &str = "/schema/postgres/";
 
-/// What a migration may not hold, in lowercase: a word anywhere, or a statement alone.
-const OUTSIDE_A_TRANSACTION: [&str; 3] = ["concurrently", "commit;", "rollback;"];
+/// The leading words of the statements that open, end or mark a transaction, which a
+/// migration, run in one transaction of its own, may not hold. `COMMIT PREPARED` and
+/// `ROLLBACK PREPARED` lead with `commit` and `rollback`; `WORK` and `TRANSACTION` may
+/// follow any of them.
+const TRANSACTION_CONTROL: [&[&str]; 9] = [
+    &["begin"],
+    &["start", "transaction"],
+    &["commit"],
+    &["end"],
+    &["rollback"],
+    &["abort"],
+    &["savepoint"],
+    &["release"],
+    &["prepare", "transaction"],
+];
+
+/// The word of a statement that cannot run inside a transaction block.
+const CONCURRENTLY: &str = "concurrently";
 
 /// The guard's places in the workspace.
 ///
@@ -74,103 +92,34 @@ pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
     Ok((format!("{} migrations", files.len()), places))
 }
 
-/// The lines of a migration that end its transaction or need to run outside one: a
-/// statement `COMMIT;` or `ROLLBACK;` alone on its line, and the word `CONCURRENTLY`
-/// anywhere but in a comment. (`END;`, which PostgreSQL also reads as a commit, is left
-/// alone: it closes every block of a function.)
+/// The statements of a migration that control its transaction (their leading words are
+/// one of [`TRANSACTION_CONTROL`]) or cannot run inside one (`CONCURRENTLY`), read after
+/// comments, literals and dollar-quoted bodies are blanked, so a function's
+/// `BEGIN … END` is no statement of the migration. Each is told at the line where it
+/// starts.
 pub(crate) fn transaction_places(path: &str, text: &str) -> Vec<Place> {
-    let code = code_of(text);
-    text.lines()
-        .zip(code.lines())
-        .enumerate()
-        .filter_map(|(index, (line, code))| {
-            let code = code.trim().to_lowercase();
-            let alone = OUTSIDE_A_TRANSACTION[1..].contains(&code.as_str());
-            let concurrent = code
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .any(|word| word == OUTSIDE_A_TRANSACTION[0]);
-            (alone || concurrent).then(|| {
-                Place::new(
-                    path,
-                    index + 1,
-                    format!(
-                        "`{}` cannot run in the one transaction of a migration",
-                        line.trim()
-                    ),
-                )
-            })
-        })
-        .collect()
-}
-
-/// `text` with its comments, string literals and quoted identifiers blanked and its
-/// lines kept, so that a word in them is not read as a statement.
-fn code_of(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut code = String::with_capacity(text.len());
-    let mut at = 0;
-    while at < chars.len() {
-        let next = chars.get(at + 1).copied();
-        let end = match (chars[at], next) {
-            ('-', Some('-')) => chars[at..]
-                .iter()
-                .position(|&c| c == '\n')
-                .map_or(chars.len(), |length| at + length),
-            ('/', Some('*')) => comment_end(&chars, at),
-            (quote @ ('\'' | '"'), _) => quoted_end(&chars, at, quote),
-            (c, _) => {
-                code.push(c);
-                at += 1;
-                continue;
-            }
-        };
-        code.extend(
-            chars[at..end]
-                .iter()
-                .map(|&c| if c == '\n' { '\n' } else { ' ' }),
-        );
-        at = end;
-    }
-    code
-}
-
-/// Where the block comment that opens at `start` ends; block comments nest.
-fn comment_end(chars: &[char], start: usize) -> usize {
-    let mut depth = 0_usize;
-    let mut at = start;
-    while at + 1 < chars.len() {
-        match (chars[at], chars[at + 1]) {
-            ('/', '*') => {
-                depth += 1;
-                at += 2;
-            }
-            ('*', '/') => {
-                depth = depth.saturating_sub(1);
-                at += 2;
-                if depth == 0 {
-                    return at;
-                }
-            }
-            _ => at += 1,
+    let code = sql::code_of(text);
+    let lines: Vec<&str> = text.lines().collect();
+    let mut places = Vec::new();
+    for (line, statement) in sql::statements(&code) {
+        let words = sql::words(statement);
+        let controls = TRANSACTION_CONTROL.iter().any(|leading| {
+            words.len() >= leading.len()
+                && words
+                    .iter()
+                    .zip(leading.iter())
+                    .all(|(word, wanted)| word == wanted)
+        });
+        if controls || words.iter().any(|word| word == CONCURRENTLY) {
+            let shown = lines.get(line - 1).map_or("", |shown| shown.trim());
+            places.push(Place::new(
+                path,
+                line,
+                format!("`{shown}` cannot run in the one transaction of a migration"),
+            ));
         }
     }
-    chars.len()
-}
-
-/// Where the text quoted by `quote` from `start` ends; a doubled quote is one quote.
-fn quoted_end(chars: &[char], start: usize, quote: char) -> usize {
-    let mut at = start + 1;
-    while at < chars.len() {
-        if chars[at] == quote {
-            if chars.get(at + 1) == Some(&quote) {
-                at += 2;
-                continue;
-            }
-            return at + 1;
-        }
-        at += 1;
-    }
-    chars.len()
+    places
 }
 
 /// The places where the files of the directory and the list disagree.
@@ -339,31 +288,64 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_statement_outside_one_transaction_is_refused() {
-        let text = "CREATE INDEX CONCURRENTLY a ON b (c);\nCOMMIT;\n-- COMMIT; in a comment\n\
-                    CREATE FUNCTION f() RETURNS void AS $$ BEGIN\n  PERFORM 1;\nEND;\n$$;\n\
-                    create index concurrently_named on b (c);\n";
-        let found: Vec<String> = transaction_places("x.sql", text)
+    /// The places of a migration, as text.
+    fn statement_places(text: &str) -> Vec<String> {
+        transaction_places("x.sql", text)
             .iter()
             .map(ToString::to_string)
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn a_statement_that_controls_the_transaction_is_refused() {
+        for statement in [
+            "BEGIN;",
+            "begin work;",
+            "BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;",
+            "START TRANSACTION;",
+            "COMMIT;",
+            "COMMIT ;",
+            "COMMIT WORK;",
+            "commit transaction;",
+            "COMMIT PREPARED 'x';",
+            "END;",
+            "end work;",
+            "ROLLBACK;",
+            "ROLLBACK TO SAVEPOINT a;",
+            "ROLLBACK PREPARED 'x';",
+            "ABORT;",
+            "SAVEPOINT a;",
+            "RELEASE SAVEPOINT a;",
+            "RELEASE a;",
+            "PREPARE TRANSACTION 'x';",
+            "CREATE INDEX CONCURRENTLY a ON b (c);",
+        ] {
+            let found = statement_places(&format!("SELECT 1;\n{statement}\n"));
+            assert_eq!(found.len(), 1, "{statement}: {found:?}");
+            assert!(found[0].starts_with("x.sql:2: `"), "{statement}: {found:?}");
+        }
         assert_eq!(
-            found,
+            statement_places("UPDATE t SET a = 1; COMMIT;\nCOMMIT\n  WORK\n;\n"),
             [
-                "x.sql:1: `CREATE INDEX CONCURRENTLY a ON b (c);` cannot run in the one transaction of a migration",
-                "x.sql:2: `COMMIT;` cannot run in the one transaction of a migration",
-            ]
+                "x.sql:1: `UPDATE t SET a = 1; COMMIT;` cannot run in the one transaction of a migration",
+                "x.sql:2: `COMMIT` cannot run in the one transaction of a migration",
+            ],
+            "a statement after another on its line, and one over several lines"
         );
     }
 
     #[test]
-    fn words_in_comments_and_literals_are_not_statements() {
-        let text = "/* Build this index non-concurrently: the server is stopped.\nCOMMIT;\n*/\n\
-                    COMMENT ON TABLE t IS 'Updated concurrently, it''s said';\n\
-                    CREATE INDEX \"concurrently\" ON t (c);\n";
-        assert_eq!(code_of(text).lines().count(), text.lines().count());
-        assert_eq!(transaction_places("x.sql", text), []);
+    fn bodies_comments_and_literals_hold_no_statement() {
+        let text = "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$\nBEGIN\n  \
+                    SAVEPOINT_COUNT := 1;\n  RETURN NEW;\nEND;\n$$;\n\
+                    DO $body$ BEGIN PERFORM 1; END $body$;\n\
+                    /* Build this index non-concurrently: the server is stopped.\nCOMMIT;\n*/\n\
+                    COMMENT ON TABLE t IS 'Updated concurrently; COMMIT; it''s said';\n\
+                    CREATE INDEX \"concurrently\" ON t (c);\n\
+                    -- ROLLBACK;\n\
+                    CREATE TABLE u (begin_at timestamptz, ended boolean);\n\
+                    SELECT CASE WHEN true THEN 1 END;\n";
+        assert_eq!(statement_places(text), NONE);
     }
 
     #[test]
