@@ -263,8 +263,42 @@ test('a form made in the share dialog takes a card from anyone with its link, un
   await expect(page.getByTestId('intake-missing')).toBeVisible();
   const visitorApi = visitor.request;
   expect((await visitorApi.get(`/api/v1${formPath}`)).status()).toBe(404);
-  await page.goto(new URL(secondLink).pathname);
+  const secondPath = new URL(secondLink).pathname;
+  await page.goto(secondPath);
   await expect(page.getByRole('heading', { name: 'Report a problem' })).toBeVisible();
+
+  // Changed: a new title, and the draw taken away (sent as null).
+  const formsPath = `/api/v1/w/${board.workspaceId}/boards/${board.boardId}/forms`;
+  await row.getByTestId('board-form-edit').click();
+  await expect(editor).toBeVisible();
+  await expect(editor.getByTestId('form-editor-title')).toHaveValue('Report a problem');
+  await editor.getByTestId('form-editor-title').fill('Report a bug');
+  await editor.getByTestId('form-assign').click();
+  await editor.getByTestId('form-editor-save').click();
+  await expect(editor).toHaveCount(0);
+  await expect(row).toContainText('Report a bug');
+  const [edited] = (await (await api.get(formsPath)).json()) as Schemas['BoardForm'][];
+  expect(edited?.title).toBe('Report a bug');
+  expect(edited?.randomAssignment ?? undefined).toBeUndefined();
+  expect(edited?.fields).toHaveLength(4);
+
+  // Turned off, its link opens nothing; the switch shows what the server holds.
+  const enabled = row.getByTestId('board-form-enabled');
+  await expect(enabled).toHaveAttribute('aria-checked', 'true');
+  await enabled.click();
+  await expect(enabled).toHaveAttribute('aria-checked', 'false');
+  await page.goto(secondPath);
+  await expect(page.getByTestId('intake-missing')).toBeVisible();
+  const [off] = (await (await api.get(formsPath)).json()) as Schemas['BoardForm'][];
+  expect(off?.enabled).toBe(false);
+
+  // Deleted, after asking: the row goes, and the form with it; the card stays.
+  await row.getByTestId('board-form-delete').click();
+  await confirm.getByRole('button', { name: 'Delete' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(section.getByText('No forms yet.')).toBeVisible();
+  expect(await (await api.get(formsPath)).json()).toEqual([]);
+  await expect(ownerPage.getByText('The export button does nothing')).toBeVisible();
 
   expect(errors).toEqual([]);
   expect(ownerErrors).toEqual([]);
