@@ -188,7 +188,6 @@ impl App {
             Language::written_in(self.user_settings(sender).await?.language.as_str());
         let requested = Language::written_in(&request.language);
         let server = self.settings().server_url();
-        let links = self.privacy_links();
         for ((recipient, place), allowed) in
             request.recipients.into_iter().zip(queued).zip(admitted)
         {
@@ -250,7 +249,7 @@ impl App {
                             .with_invitation_notice(
                                 &names.organization,
                                 invitation.role,
-                                &links.contact(),
+                                &self.privacy_links().contact(),
                             ),
                             to: recipient,
                         })
