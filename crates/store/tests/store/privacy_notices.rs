@@ -572,6 +572,32 @@ async fn a_claim_passes_over_an_account_another_transaction_holds() {
     test.teardown().await;
 }
 
+/// An account whose erasure began after a claim read its window, and before the claim
+/// held it, is not claimed: the claim reads its accounts again as it holds them. The
+/// gate holds the table of accounts against holding its rows, not against reading
+/// them, so the claim stops as it holds its accounts, its window read; the erasure
+/// begins in the gate's own transaction, which then ends.
+#[tokio::test]
+async fn an_account_whose_erasure_began_after_its_window_was_read_is_not_claimed() {
+    let test = common::setup().await;
+    let kept = account(&test, "kept_gil", SWEEP - 400 * DAY).await;
+    let erased = account(&test, "erased_hal", SWEEP - 400 * DAY).await;
+    let mut gate = Gate::holding(&test, "LOCK TABLE users IN EXCLUSIVE MODE").await;
+    let store = test.store.clone();
+    let claiming =
+        tokio::spawn(async move { store.claim_privacy_notices(claim(YEAR, None, 10)).await });
+    gate.stopped(&claiming).await;
+    gate.commit_after(&format!(
+        "UPDATE users SET deleted_at = {0}, erase_started_at = {0} WHERE id = '{erased}'",
+        time_sql(SWEEP)
+    ))
+    .await;
+    let batch = ended(claiming).await.expect("the claim runs");
+    assert_eq!(batch.claimed, std::slice::from_ref(&kept), "{batch:?}");
+    assert_eq!(records(&test).await, [format!("{kept}|-|{YEAR}||{SWEEP}")]);
+    test.teardown().await;
+}
+
 /// An erasure begun while a claim holds the account waits for the claim, and then
 /// finds the claim's record and de-identifies it: no record is left naming an erased
 /// account. The gate stops the claim as it records, holding the accounts it claims.

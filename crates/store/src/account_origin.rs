@@ -21,8 +21,11 @@ const SOURCES_LIMIT: i64 = 1_000;
 /// How an account is being made, for [`crate::accounts::insert_account_from`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
-    /// Its person signs up, or joins through a link and gives their address themselves.
+    /// Its person signs up, giving their address themselves.
     Direct,
+    /// Its person joins through a link and gives their address themselves: a direct
+    /// account, whose consent was collected where the link was accepted.
+    Linked,
     /// Its person accepts a link of the scope's organization made at `invited_at` for
     /// their address alone, which a person of the organization entered, or confirms a
     /// registration begun through one.
@@ -52,14 +55,14 @@ impl Origin {
                 invited_at: link.created_at,
             }
         } else {
-            Self::Direct
+            Self::Linked
         }
     }
 
     /// The kind kept in `users.origin`.
     const fn kind(self) -> AccountOrigin {
         match self {
-            Self::Direct => AccountOrigin::Direct,
+            Self::Direct | Self::Linked => AccountOrigin::Direct,
             Self::Invitation { .. } => AccountOrigin::Invitation,
             Self::Oidc => AccountOrigin::Oidc,
         }
@@ -68,7 +71,7 @@ impl Origin {
     /// Where the consent given while the account is made was collected.
     pub(crate) const fn consent_source(self) -> ConsentSource {
         match self {
-            Self::Invitation { .. } => ConsentSource::InviteAccept,
+            Self::Invitation { .. } | Self::Linked => ConsentSource::InviteAccept,
             Self::Direct | Self::Oidc => ConsentSource::Signup,
         }
     }
@@ -87,13 +90,13 @@ pub(crate) async fn record(
     user_id: &str,
     origin: Origin,
 ) -> Result<(), StoreError> {
-    if origin == Origin::Direct {
+    if matches!(origin, Origin::Direct | Origin::Linked) {
         return Ok(());
     }
     let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
     let invited_at = match origin {
         Origin::Invitation { invited_at } => Some(invited_at),
-        Origin::Direct | Origin::Oidc => None,
+        Origin::Direct | Origin::Linked | Origin::Oidc => None,
     };
     let mut sql = scope.sql("UPDATE users SET origin = ");
     sql.bind(origin.kind().as_str())
