@@ -103,7 +103,7 @@ pub(crate) async fn read_sources(
             )?;
     let created_at = row.time(1)?;
     let origin_org_id = row.id(3)?;
-    let origin_org = row.opt_text(4)?;
+    let origin_org = row.opt_text(4)?.filter(|name| !name.is_empty());
     let identities = read_identities(scope, user_id).await?;
     let mut sources = Vec::with_capacity(identities.len() + 1);
     match origin {
@@ -169,7 +169,7 @@ async fn read_identities(
             Ok(TiedIdentity {
                 issuer: row.text(0)?,
                 org_id: row.id(1)?,
-                organization: row.opt_text(2)?,
+                organization: row.opt_text(2)?.filter(|name| !name.is_empty()),
                 tied_at: row.time(3)?,
             })
         })
