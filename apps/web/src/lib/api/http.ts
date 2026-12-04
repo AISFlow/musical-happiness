@@ -35,6 +35,13 @@ function errorStatus(status: number): ErrorStatus {
   return (ERROR_STATUSES as readonly number[]).includes(status) ? (status as ErrorStatus) : 500;
 }
 
+/**
+ * Whether `headers` make the request conditional (`If-None-Match`, its name in
+ * any case, as header names are): a `304` is then an answer, not a failure.
+ */
+const asksIfChanged = (headers: Record<string, string>): boolean =>
+  Object.keys(headers).some((name) => name.toLowerCase() === 'if-none-match');
+
 const isText = (value: unknown): value is string => typeof value === 'string';
 const isCount = (value: unknown): value is number => typeof value === 'number';
 
@@ -339,7 +346,7 @@ export class Http {
         rotates: options.rotates,
         signal: options.signal,
         rethrowAbort: true,
-        conditional: 'If-None-Match' in headers,
+        conditional: asksIfChanged(headers),
       },
     );
   }

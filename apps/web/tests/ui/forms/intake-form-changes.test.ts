@@ -7,7 +7,7 @@
  * drops only the choices that went, keeps every other answer, and names the
  * questions whose choices changed.
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import FormApp from '$lib/features/forms/FormApp.svelte';
@@ -126,6 +126,77 @@ describe('a form whose consent text changed', () => {
       consentAccepted: true,
     });
   });
+
+  it('takes no check while it is read again, and a check of the old words is not to the new', async () => {
+    let installNew: (form: PublicForm) => void = () => undefined;
+    const slow = new Promise<PublicForm>((resolve) => {
+      installNew = resolve;
+    });
+    const read = vi.fn<PublicForms['read']>().mockResolvedValueOnce(FORM).mockReturnValue(slow);
+    const submit = vi
+      .fn<(sent: FormSubmission) => Promise<unknown>>()
+      .mockRejectedValueOnce(new BackendError(409, { reason: 'consent_changed' }))
+      .mockResolvedValue(undefined);
+    opened(read, submit);
+    await filledIn();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText(/The consent text changed/)).toBeInTheDocument();
+    expect(read).toHaveBeenCalledTimes(2);
+
+    // The old words are still shown while the form is read again: the box takes no check.
+    const consent = screen.getByTestId('intake-consent');
+    expect(screen.getByText('You may write back to me.')).toBeInTheDocument();
+    expect(consent).not.toBeChecked();
+    expect(consent).toBeDisabled();
+    // A check that reaches the box all the same (jsdom's click passes `disabled`) is to the old words.
+    await fireEvent.click(consent);
+    expect(consent).toBeChecked();
+
+    installNew({ ...FORM, consentText: 'New words.', consentDigest: NEW_DIGEST });
+    expect(await screen.findByText('New words.')).toBeInTheDocument();
+    expect(consent).not.toBeChecked();
+    await waitFor(() => {
+      expect(consent).toBeEnabled();
+    });
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText('Agree to send your response.')).toBeInTheDocument();
+    expect(consent).toHaveAttribute('aria-invalid', 'true');
+    expect(submit).toHaveBeenCalledTimes(1);
+
+    await fireEvent.click(consent);
+    expect(consent).toBeChecked();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    await screen.findByTestId('intake-thanks');
+    expect(submit.mock.calls.map(([sent]) => sent.consentDigest)).toEqual([OLD_DIGEST, NEW_DIGEST]);
+    expect(submit.mock.calls[1]?.[0]).toMatchObject({ consentAccepted: true });
+  });
+
+  it('names the questions whose choices went as it was read again, after the new words', async () => {
+    const read = vi
+      .fn<PublicForms['read']>()
+      .mockResolvedValueOnce(FORM)
+      .mockResolvedValue({
+        ...FORM,
+        consentText: 'New words.',
+        consentDigest: NEW_DIGEST,
+        fields: [{ ...KIND, options: [{ id: 'idea', label: 'Idea', color: 'blue' }] }, TAGS, WHERE],
+      });
+    opened(read, () => Promise.reject(new BackendError(409, { reason: 'consent_changed' })));
+    await filledIn();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText('New words.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('intake-failure')).toHaveTextContent(
+        /^The consent text changed.* The choices of Kind changed while you filled in the form\./,
+      );
+    });
+    expect(screen.getByLabelText('Kind')).toHaveValue('');
+    expect(screen.getByLabelText('Kind')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText('The choice you made is no longer offered.')).toBeInTheDocument();
+    expect(screen.getByTestId('intake-consent')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Red')).toBeChecked();
+    expect(screen.getByLabelText('Where')).toHaveValue('Export');
+  });
 });
 
 describe('a form whose choices changed', () => {
@@ -175,6 +246,42 @@ describe('a form whose choices changed', () => {
       values: { tags: ['red'], where: 'Export' },
       consentDigest: OLD_DIGEST,
     });
+  });
+
+  it('takes back a consent the form read again shows other words for', async () => {
+    const read = vi
+      .fn<PublicForms['read']>()
+      .mockResolvedValueOnce(FORM)
+      .mockResolvedValue({
+        ...FORM,
+        consentText: 'New words.',
+        consentDigest: NEW_DIGEST,
+        fields: [{ ...KIND, options: [{ id: 'idea', label: 'Idea', color: 'blue' }] }, TAGS, WHERE],
+      });
+    const stale = new BackendError(400, {
+      errors: [{ pointer: '/values/kind', detail: 'no such option', reason: 'unknown_option' }],
+    });
+    const submit = vi
+      .fn<(sent: FormSubmission) => Promise<unknown>>()
+      .mockRejectedValueOnce(stale)
+      .mockResolvedValue(undefined);
+    opened(read, submit);
+    await filledIn();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText(/The choices of Kind changed/)).toBeInTheDocument();
+    expect(screen.getByText('New words.')).toBeInTheDocument();
+    const consent = screen.getByTestId('intake-consent');
+    expect(consent).not.toBeChecked();
+    expect(consent).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText('Agree to send your response.')).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(screen.getByTestId('intake-failure')).toHaveTextContent('Some answers need attention.');
+    expect(submit).toHaveBeenCalledTimes(1);
+
+    await fireEvent.click(consent);
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    await screen.findByTestId('intake-thanks');
+    expect(submit.mock.calls.map(([sent]) => sent.consentDigest)).toEqual([OLD_DIGEST, NEW_DIGEST]);
   });
 
   it('names a question whose choice went though the server named none of it', async () => {

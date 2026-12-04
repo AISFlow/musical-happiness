@@ -12,7 +12,11 @@
   choices went are named. A form whose consent text changed since it was read
   (`consent_changed`: the consent sent was to other words, or to none) is read
   again too, with every answer kept and consent unchecked, saying that the
-  text changed. Once sent, the form says its thanks and offers to send another.
+  text changed, and the questions whose choices went named as above. Consent
+  is to the words shown when the box was checked, sent as their digest: any
+  reading of the form that shows other words unchecks it, one that shows the
+  same words keeps it, and the box takes no check while the form is read
+  again. Once sent, the form says its thanks and offers to send another.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -51,7 +55,21 @@
 
   let title = $state('');
   let note = $state('');
-  let consent = $state(false);
+  /** The consent words the form shows: their digest, where it tells one, and their text. */
+  const shownWords = $derived(`${form.consentDigest ?? ''}\n${form.consentText}`);
+  /**
+   * The words agreed to, as the form showed them when the box was checked:
+   * their digest, where it told one. Unchecking takes it back, and so does a
+   * form that shows other words, however it was read; one that shows the same
+   * words keeps it.
+   */
+  let agreedTo = $derived<{ digest: string | undefined } | undefined>(
+    // Taken back whenever the words shown change, and only then.
+    shownWords ? undefined : undefined,
+  );
+  const consent = $derived(agreedTo !== undefined);
+  /** The reading of the form under way, once it changed; a later one replaces it. */
+  let rereading = $state.raw<object>();
   let answers = $state<Record<string, Answer>>({});
   /** What is wrong, by the JSON Pointer of the member of the submission. */
   let errors = $state.raw<Record<string, string>>({});
@@ -96,13 +114,14 @@
       return;
     }
     if (error.status === 409 && error.reason === 'consent_changed') {
-      consent = false;
+      agreedTo = undefined;
       errors = {};
       failure = m.intake_consent_changed();
+      const dropped = await readAgain();
+      if (dropped === undefined) return;
       // Said as missing once the form read again is the one shown, if it asks for consent.
-      if ((await readAgain()) !== undefined && form.consentRequired) {
-        errors = { '/consentAccepted': m.intake_error_consent() };
-      }
+      if (form.consentRequired) errors = { '/consentAccepted': m.intake_error_consent() };
+      if (dropped.length > 0) choicesWent(dropped, failure);
       return;
     }
     const found: Record<string, string> = {};
@@ -136,25 +155,41 @@
   /**
    * Reads the form again, once, and keeps what still applies of the answers
    * (`keptAnswers`); the questions whose choices were dropped, or nothing if the
-   * form was not read, or a later reading is the one shown.
+   * form was not read, or a later reading is the one shown. A consent the
+   * form read again took back, as it shows other words, is said as missing.
    */
   async function readAgain(): Promise<string[] | undefined> {
-    const fresh = await onChanged?.();
-    if (!fresh) return undefined;
-    const kept = keptAnswers(fresh.fields, answers);
-    answers = kept.answers;
-    return kept.dropped;
+    const mine = {};
+    rereading = mine;
+    const agreed = agreedTo !== undefined;
+    try {
+      const fresh = await onChanged?.();
+      if (!fresh) return undefined;
+      const kept = keptAnswers(fresh.fields, answers);
+      answers = kept.answers;
+      if (agreed && agreedTo === undefined && form.consentRequired) {
+        errors = { ...errors, '/consentAccepted': m.intake_error_consent() };
+      }
+      return kept.dropped;
+    } finally {
+      if (rereading === mine) rereading = undefined;
+    }
   }
 
-  /** Says which questions' choices went since the form was read, each under itself too. */
-  function choicesWent(stale: readonly string[]): void {
+  /**
+   * Says which questions' choices went since the form was read, each under
+   * itself too, after `notice` where there is one.
+   */
+  function choicesWent(stale: readonly string[], notice?: string): void {
     const labels = form.fields
       .filter((field) => stale.includes(field.propertyId))
       .map((field) => field.label);
     const said = { ...errors };
     for (const id of stale) said[pointerOf(id)] = m.intake_choice_gone();
     errors = said;
-    if (labels.length > 0) failure = m.intake_choices_changed({ questions: labels.join(', ') });
+    if (labels.length === 0) return;
+    const changed = m.intake_choices_changed({ questions: labels.join(', ') });
+    failure = notice === undefined ? changed : `${notice} ${changed}`;
   }
 
   /** Moves to the first answer said wrong, once it is drawn as such. */
@@ -182,9 +217,10 @@
         note,
         values: submittedValues(form.fields, answers),
         consentAccepted: consent,
-        // The words agreed to: the server takes the consent only to the words it has.
-        ...(form.consentRequired && form.consentDigest !== undefined
-          ? { consentDigest: form.consentDigest }
+        // The words agreed to, as they were when the box was checked: the server
+        // takes the consent only to the words it has.
+        ...(form.consentRequired && agreedTo?.digest !== undefined
+          ? { consentDigest: agreedTo.digest }
           : {}),
       });
       thanks = sent.thankYouMessage.trim() || m.intake_thanks();
@@ -203,7 +239,7 @@
   function another(): void {
     title = '';
     note = '';
-    consent = false;
+    agreedTo = undefined;
     answers = {};
     errors = {};
     failure = '';
@@ -298,7 +334,13 @@
           <input
             type="checkbox"
             class="size-5 shrink-0 accent-primary"
-            bind:checked={consent}
+            bind:checked={
+              () => consent,
+              (checked) => {
+                agreedTo = checked ? { digest: form.consentDigest } : undefined;
+              }
+            }
+            disabled={rereading !== undefined}
             required
             aria-invalid={errors['/consentAccepted'] ? 'true' : undefined}
             aria-describedby={errors['/consentAccepted'] ? `${uid}-consent-error` : undefined}

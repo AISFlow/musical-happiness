@@ -211,12 +211,22 @@ describe('a board read again', () => {
       () => snapshotOf([]),
     );
     const backend = serverBackend('/base');
-    for (let at = 0; at <= KEPT_SNAPSHOTS; at += 1) {
+    /** The tag `board` is asked for with, read now. */
+    const askedWith = async (board: string) => {
       // Each board answers as `b1` does: the board is the server's, whichever is asked.
-      await backend.boardSnapshot(`b${String(at)}`).catch(() => undefined);
+      await backend.boardSnapshot(board);
+      return asked.at(-1)?.ifNoneMatch;
+    };
+    for (let at = 0; at < KEPT_SNAPSHOTS; at += 1) {
+      expect(await askedWith(`b${String(at)}`)).toBeUndefined();
     }
-    await backend.boardSnapshot('b0').catch(() => undefined);
-    expect(asked.at(-1)?.ifNoneMatch).toBeUndefined();
+    // As many boards as are kept: the first is asked for with its tag, and is then
+    // the one read last.
+    expect(await askedWith('b0')).toBe('"tag"');
+    // One past them: the board read longest ago (`b1`) goes, the others stay.
+    expect(await askedWith(`b${String(KEPT_SNAPSHOTS)}`)).toBeUndefined();
+    expect(await askedWith('b1')).toBeUndefined();
+    expect(await askedWith('b0')).toBe('"tag"');
   });
 });
 
