@@ -28,6 +28,7 @@ mod card_property;
 mod card_revert;
 mod category;
 mod client_config;
+mod collection_source;
 mod comment_version;
 mod compliance;
 mod container;
@@ -179,6 +180,10 @@ pub use category::{
     SidebarVisibility,
 };
 pub use client_config::ClientConfig;
+pub use collection_source::{
+    AccountOrigin, CollectionNotice, CollectionPurpose, CollectionSource, DirectCollection,
+    InvitationCollection, OidcCollection, SuspensionLaw, SuspensionRight,
+};
 pub use comment_version::CommentVersion;
 pub use compliance::{
     AdminPrivilegeChannel, AdminPrivilegeEntry, AdminPrivilegePage, ConsentRecord, ConsentSource,

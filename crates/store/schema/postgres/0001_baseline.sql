@@ -284,6 +284,36 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION user_consent_log_is_kept() FROM PUBLIC;
 
+-- A notice record is kept three years, goes with a user row that is deleted, and is
+-- changed once only: when its account is erased, its user becomes the digest the
+-- privacy destruction log names the account by.
+CREATE FUNCTION user_privacy_notice_log_is_kept() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE'
+       AND (OLD.sent_at <= CURRENT_TIMESTAMP - INTERVAL '1096 days'
+            OR (OLD.user_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM users WHERE id = OLD.user_id))) THEN
+        RETURN OLD;
+    END IF;
+    IF TG_OP = 'UPDATE'
+       AND OLD.user_id IS NOT NULL
+       AND NEW.user_id IS NULL
+       AND NEW.subject_ref IS NOT NULL
+       AND EXISTS (
+           SELECT 1 FROM users WHERE id = OLD.user_id AND erase_started_at IS NOT NULL
+       )
+       AND (NEW.id, NEW.notice_year, NEW.policy_version, NEW.sent_at)
+           IS NOT DISTINCT FROM (OLD.id, OLD.notice_year, OLD.policy_version, OLD.sent_at) THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'a record of the user privacy notice log is not changed or removed'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION user_privacy_notice_log_is_kept() FROM PUBLIC;
+
 CREATE TABLE instance (
     id smallint NOT NULL,
     bootstrapped boolean NOT NULL DEFAULT false,
@@ -328,7 +358,13 @@ CREATE TABLE users (
     age_confirmed_at timestamptz,
     processing_suspended_at timestamptz,
     processing_suspended_reason text,
+    origin text NOT NULL DEFAULT 'direct',
+    origin_org_id uuid,
+    origin_at timestamptz,
     CONSTRAINT users_pkey PRIMARY KEY (id),
+    CONSTRAINT users_origin_check CHECK (origin IN ('direct', 'invitation', 'oidc')),
+    CONSTRAINT users_origin_org_check CHECK (origin_org_id IS NULL OR origin <> 'direct'),
+    CONSTRAINT users_origin_at_check CHECK (origin_at IS NULL OR origin = 'invitation'),
     CONSTRAINT users_check2 CHECK (erased_at IS NULL OR erase_started_at IS NOT NULL),
     CONSTRAINT users_delete_after_check CHECK (delete_after IS NULL OR deleted_at IS NOT NULL),
     CONSTRAINT users_erase_started_at_check CHECK (erase_started_at IS NULL
@@ -2398,6 +2434,7 @@ CREATE TABLE user_identities (
     user_id uuid NOT NULL,
     email text NOT NULL,
     created_at timestamptz NOT NULL,
+    org_id uuid,
     CONSTRAINT user_identities_pkey PRIMARY KEY (issuer, subject),
     CONSTRAINT user_identities_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
@@ -2544,6 +2581,28 @@ CREATE INDEX user_consent_log_user_created_idx
 CREATE TRIGGER user_consent_log_is_kept
     BEFORE DELETE OR UPDATE ON user_consent_log
     FOR EACH ROW EXECUTE FUNCTION user_consent_log_is_kept();
+
+CREATE TABLE user_privacy_notice_log (
+    id uuid NOT NULL,
+    user_id uuid,
+    subject_ref text,
+    notice_year smallint NOT NULL,
+    policy_version text NOT NULL DEFAULT '',
+    sent_at timestamptz NOT NULL,
+    CONSTRAINT user_privacy_notice_log_pkey PRIMARY KEY (id),
+    CONSTRAINT user_privacy_notice_log_user_year_key UNIQUE (user_id, notice_year),
+    CONSTRAINT user_privacy_notice_log_subject_check
+        CHECK ((user_id IS NULL) = (subject_ref IS NOT NULL)),
+    CONSTRAINT user_privacy_notice_log_subject_ref_check
+        CHECK (subject_ref IS NULL OR length(btrim(subject_ref)) > 0),
+    CONSTRAINT user_privacy_notice_log_notice_year_check
+        CHECK (notice_year BETWEEN 2000 AND 9999),
+    CONSTRAINT user_privacy_notice_log_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE TRIGGER user_privacy_notice_log_is_kept
+    BEFORE DELETE OR UPDATE ON user_privacy_notice_log
+    FOR EACH ROW EXECUTE FUNCTION user_privacy_notice_log_is_kept();
 
 INSERT INTO instance (id, bootstrapped) VALUES (1, FALSE);
 INSERT INTO organizations (id, name, is_system, default_workspace_id, settings, created_at,

@@ -59,6 +59,7 @@ pub(crate) const GLOBAL_TABLES: &[&str] = &[
     "user_client_state",
     "user_consent_log",
     "user_identities",
+    "user_privacy_notice_log",
     "user_settings",
     "users",
 ];

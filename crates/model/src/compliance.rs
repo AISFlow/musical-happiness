@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::api_token::ApiTokenScope;
 use crate::auth::AuthParamError;
+use crate::collection_source::CollectionNotice;
 use crate::organization::{OrgRole, WorkspaceRole};
 use crate::person_name::PersonName;
 use crate::refusal::RefusalReason;
@@ -163,7 +164,7 @@ pub struct ParseComplianceValueError {
 }
 
 impl ParseComplianceValueError {
-    fn new(kind: &'static str, value: &str) -> Self {
+    pub(crate) fn new(kind: &'static str, value: &str) -> Self {
         Self {
             kind,
             value: value.to_owned(),
@@ -603,6 +604,9 @@ pub struct PersonalDataPackage {
     pub organizations: Vec<PersonalDataOrganization>,
     /// Shared workspaces the account belongs to (excludes personal spaces).
     pub workspaces: Vec<PersonalDataWorkspace>,
+    /// Where the account's data came from, and how to have its processing stopped
+    /// (PIPA Articles 20 and 37).
+    pub collection_notice: CollectionNotice,
 }
 
 /// Active instance-level policy versions stored in `instance`.
