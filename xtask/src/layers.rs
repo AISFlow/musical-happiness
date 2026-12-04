@@ -7,8 +7,8 @@
 //!
 //! Every use that breaks the rule fails the step; there is no list of uses let pass.
 
-mod scan;
-mod walk;
+pub(crate) mod scan;
+pub(crate) mod walk;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
