@@ -14,7 +14,7 @@
 | Crate / Directory | Role & Architectural Boundaries |
 |---|---|
 | `crates/model` (`fvoci-model`) | Pure domain types, validation (`Refusals`), rich-text `Body` schema & sanitization, card property types, board forms (`board_form`), CSV formula hardening (`csv_cell`), OIDC/PIPA/AI/Geo value models. Zero I/O, zero database or HTTP dependencies. |
-| `crates/store` (`fvoci-store`) | PostgreSQL 17–19 persistence layer (`sqlx` 0.9, `SQLX_OFFLINE` via `.sqlx/`), `0001_baseline.sql` schema & migration runner, tenant-scoped `Scope` enforcing `SET LOCAL fvoci.org_id`, cross-org directory lookups (`directory/`), object storage abstraction (`local` disk & S3/R2 via `object_store`), and `REPEATABLE READ READ ONLY` snapshot reads. |
+| `crates/store` (`fvoci-store`) | PostgreSQL 17–19 persistence layer (`sqlx` 0.9, `SQLX_OFFLINE` via `.sqlx/`), `0001_baseline.sql` schema & migration runner, tenant-scoped `Scope` enforcing `SET LOCAL fvoci.org`, cross-org directory lookups (`directory/`), object storage abstraction (`local` disk & S3/R2 via `object_store`), and `REPEATABLE READ READ ONLY` snapshot reads. |
 | `crates/collab` (`fvoci-collab`) | Isolated Yjs CRDT collaborative body engine (`yrs = "=0.28.2"`). Untrusted client binary updates are pre-scanned by `scan.rs` before decoding and executed in dedicated child worker processes (`RLIMIT_AS`, no DB/socket/file access). |
 | `crates/server` (`fvoci-server`) | Axum 0.8 HTTP + WebSocket API (`api/`), application services & authorization (`app/`), session/OIDC/API token/MCP authentication, embedded i18n templates (`assets/templates/`), OpenSearch (`nori`) / Meilisearch indexing, transactional mail (SMTP, Cloudflare, SES, OCI), AI assistant proxy (operator key + AES-256-GCM BYOK), Google Maps geo proxy, Prometheus `/metrics` listener, and Unix admin socket. |
 | `xtask` | Automated quality gate (`cargo xtask check` — 9 zero-exception checks), container-managed integration runner (`cargo xtask test`), OpenAPI drift checker (`cargo xtask openapi [--write]`), and Docker compose smoke harness (`cargo xtask docker`). |
@@ -45,7 +45,7 @@ All database state starts from a **single locked baseline migration**: `crates/s
 | Schema Element | Count | Enforcement Mechanism |
 |---|---|---|
 | Tables (`CREATE TABLE`) | **84** | Normalized `timestamptz` timestamps, UUIDv7 IDs, composite `(org_id, ...)` foreign keys across tenant tables |
-| Row-Level Security (`org_wall`) | **67** | Every org-scoped table has both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` bound to `fvoci.org_id` / `fvoci.system` |
+| Row-Level Security (`org_wall`) | **67** | Every org-scoped table has both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY` bound to `current_setting('fvoci.org', true)` / `fvoci.system` |
 | Triggers (`CREATE TRIGGER`) | **20** | Cross-table invariants including `board_forms_of_shared_boards` (blocks forms on `Diary` / `personal` orgs) and immutable audit/PIPA ledger protections |
 | Indexes (`CREATE [UNIQUE] INDEX`) | **180** | Verified by `crates/store/tests/store/foreign_key_indexes.rs` (every FK has a leading-column index) |
 | Offline SQLx Cache (`.sqlx/`) | **5** | Compile-time `checked_select!` queries verified on PG 17, 18, and 19 without a live DB (`SQLX_OFFLINE=true`) |
@@ -80,7 +80,10 @@ cargo xtask test
 # Override container names/ports for isolated parallel runs:
 # FVOCI_TEST_PG_CONTAINER=... FVOCI_TEST_PG_PORT=... FVOCI_TEST_S3_CONTAINER=... FVOCI_TEST_S3_PORT=... cargo xtask test
 
-# 4. Contract & SQLx regeneration (only when routes or checked queries change)
+# 4. Install workspace JS dependencies once (required before `api:types` and all `pnpm --filter web` commands)
+pnpm install --frozen-lockfile
+
+# 5. Contract & SQLx regeneration (only when routes or checked queries change)
 #    Note: `cargo xtask test` creates the unprivileged `fvoci` role inside `fvoci-test-postgres`
 #    and stops the container on exit; start it before running `sqlx-prepare.sh` or `e2e:live`.
 cargo xtask openapi --write
@@ -90,8 +93,7 @@ until docker exec fvoci-test-postgres pg_isready -U postgres -d fvoci; do sleep 
 FVOCI_STORE_TEST_SUPERUSER_CONN_STRING="postgres://postgres:fvoci-test@127.0.0.1:15434/fvoci?sslmode=disable" \
   .github/scripts/sqlx-prepare.sh
 
-# 5. Web app verification (typecheck, lint, prettier, licenses, i18n, lengths, Svelte autofixer, 3-TZ unit tests, build, E2E)
-pnpm install --frozen-lockfile
+# 6. Web app verification (typecheck, lint, prettier, licenses, i18n, lengths, Svelte autofixer, 3-TZ unit tests, build, E2E)
 pnpm --filter web run check
 pnpm --filter web run test            # runs Vitest across UTC, Asia/Seoul, Pacific/Kiritimati
 pnpm --filter web run build
@@ -99,7 +101,7 @@ pnpm --filter web run e2e             # Chromium desktop + mobile
 pnpm --filter web run e2e:apple       # WebKit Safari / iPhone / iPad
 pnpm --filter web run test:storybook
 
-# 6. Live full-stack E2E (requires built server binary + web dist + running `fvoci-test-postgres` with `fvoci` role)
+# 7. Live full-stack E2E (requires built server binary + web dist + running `fvoci-test-postgres` with `fvoci` role)
 cargo build -p fvoci-server --bins --examples
 docker start fvoci-test-postgres
 until docker exec fvoci-test-postgres pg_isready -U postgres -d fvoci; do sleep 1; done
@@ -138,11 +140,16 @@ docker compose -f docker/compose.yaml -f override.yaml up -d --wait
 # Optional profiles: --profile s3 (SeaweedFS), --profile mail (Mailpit),
 #                    --profile tunnel (cloudflared), --profile observability (Prometheus on 127.0.0.1:9090)
 
-# 4. Safe backup, offsite mirror (rclone), zero-leak update, and clean restore
+# 4. Safe backup, offsite mirror (rclone), and zero-leak update
 docker/backup.sh -f docker/compose.yaml -f override.yaml --offsite
 # Before updating: place the release's updated `docker/` files and set `FVOCI_IMAGE`
 # (and `FVOCI_SEARCH_IMAGE` if changed) in `docker/.env`; `--commit <sha>` verifies `/api/v1/ping` after pull/up.
 docker/update.sh -f docker/compose.yaml -f override.yaml --commit <sha>
+
+# 5. Clean-room restore into fresh volumes (refuses any existing fvoci container, non-empty DB, or non-empty volume):
+#    First take a safety backup above if preserving an existing host, then tear down and remove project volumes
+#    (`docker compose -f docker/compose.yaml -f override.yaml down` + remove `postgres-data` and `fvoci-data`),
+#    place the matching `docker/.env` (same `FVOCI_SECRET_KEY`), and run:
 docker/restore.sh -f docker/compose.yaml -f override.yaml <backup-folder>
 ```
 
