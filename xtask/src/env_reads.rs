@@ -132,21 +132,49 @@ impl Reader {
         }
     }
 
-    /// The texts among the tokens of a macro.
+    /// The paths and texts among the tokens of a macro, which syn leaves unparsed: a
+    /// path is names joined by `::`.
     fn tokens(&mut self, tokens: TokenStream) {
+        let mut path = Vec::new();
+        let mut line = 0;
+        let mut colons = 0;
         for token in tokens {
             match token {
-                TokenTree::Group(group) => self.tokens(group.stream()),
-                TokenTree::Literal(literal) => {
-                    let line = literal.span().start().line;
-                    if let Ok(syn::Lit::Str(text)) =
-                        syn::parse_str::<syn::Lit>(&literal.to_string())
-                    {
-                        self.text(line, &text.value());
+                TokenTree::Ident(name) => {
+                    if colons != 2 || path.is_empty() {
+                        self.end_path(line, &mut path);
+                        line = name.span().start().line;
+                    }
+                    path.push(name.to_string());
+                    colons = 0;
+                }
+                TokenTree::Punct(punct) if punct.as_char() == ':' => colons += 1,
+                other => {
+                    self.end_path(line, &mut path);
+                    colons = 0;
+                    match other {
+                        TokenTree::Group(group) => self.tokens(group.stream()),
+                        TokenTree::Literal(literal) => self.literal(&literal),
+                        TokenTree::Ident(_) | TokenTree::Punct(_) => {}
                     }
                 }
-                TokenTree::Ident(_) | TokenTree::Punct(_) => {}
             }
+        }
+        self.end_path(line, &mut path);
+    }
+
+    /// Reads a path gathered from the tokens of a macro, and starts the next.
+    fn end_path(&mut self, line: usize, path: &mut Vec<String>) {
+        if !path.is_empty() {
+            self.path(line, path);
+            path.clear();
+        }
+    }
+
+    /// A literal among the tokens of a macro, read if it is a string.
+    fn literal(&mut self, literal: &proc_macro2::Literal) {
+        if let Ok(syn::Lit::Str(text)) = syn::parse_str::<syn::Lit>(&literal.to_string()) {
+            self.text(literal.span().start().line, &text.value());
         }
     }
 
@@ -230,6 +258,8 @@ mod tests {
             "use std::env;\nfn a() { env::vars(); }",
             "use std::env::var;\nfn a() {}",
             "fn a() { tracing_subscriber::EnvFilter::try_from_env(\"FVOCI_PORT\"); }",
+            "fn a() { let v = vec![std::env::var(\"FVOCI_PORT\")]; }",
+            "fn a() { tracing::info!(\"{:?}\", ::std::env::var_os(\"X\")); }",
         ] {
             let found = places(&["fvoci_server", "app", "probe"], text);
             assert_eq!(found.len(), 1, "{text}: {found:?}");
