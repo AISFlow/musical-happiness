@@ -19,6 +19,7 @@ mod api_tokens;
 mod audit;
 mod block_derived;
 mod blocks;
+mod board_forms;
 mod board_ops;
 mod board_snapshot;
 mod board_spreadsheet;
@@ -145,6 +146,7 @@ pub use audit::{AuditEntry, AuditPlace};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
+pub use board_forms::FormCard;
 pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
@@ -171,8 +173,8 @@ pub use course_exams::{
 pub use course_meetings::{MeetingNotificationPlace, MeetingNotified};
 pub use diaries::{DiaryMade, EntryMade};
 pub use directory::{
-    Looking, Making, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken, SharedContainer,
-    Sight, WorkspaceAccess,
+    Looking, Making, OpenForm, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken,
+    SharedContainer, Sight, WorkspaceAccess,
 };
 pub use email_change::{
     EMAIL_CHANGE_LIFETIME_MILLIS, EMAIL_CHANGE_LINK_LIFETIME_MILLIS, EmailChanged,

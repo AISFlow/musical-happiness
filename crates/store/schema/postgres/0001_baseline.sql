@@ -130,6 +130,24 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION diaries_have_no_link() FROM PUBLIC;
 
+-- An intake form takes cards from people outside: it is of a board, and of an
+-- organization that people work in together, never of an account's own space.
+CREATE FUNCTION board_forms_of_shared_boards() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM containers AS c
+                   JOIN organizations AS o ON o.id = c.org_id
+                   WHERE c.id = NEW.container_id AND c.org_id = NEW.org_id
+                     AND c.kind = 'board' AND o.kind = 'shared') THEN
+        RAISE EXCEPTION 'an intake form is of a board of a shared organization'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION board_forms_of_shared_boards() FROM PUBLIC;
+
 CREATE FUNCTION organizations_keep_their_kind() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
@@ -629,6 +647,63 @@ CREATE POLICY org_templates ON blocks FOR SELECT USING (
     org_id = '00000000-0000-7000-8000-00000000a000'
     AND (SELECT NULLIF(current_setting('fvoci.org', true), '')) IS NOT NULL);
 CREATE POLICY org_wall ON blocks USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- A board's public intake forms: whoever holds a form's token sends cards to the
+-- board without an account. `fields` are the properties asked, `default_properties`
+-- and `random_assignment` what the server sets on every card unasked, and
+-- `assignment_counts` how many cards each option of the assignment got (its
+-- `balanced` strategy). The token is the server's secret, as a public link's is; the
+-- admins read it again to copy the address. A form goes with its board, also into the
+-- trash, and does not come back with it.
+CREATE TABLE board_forms (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    token text NOT NULL,
+    title text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    enabled boolean NOT NULL DEFAULT true,
+    submit_label text NOT NULL DEFAULT '',
+    thank_you_message text NOT NULL DEFAULT '',
+    title_field_label text NOT NULL DEFAULT '',
+    fields jsonb NOT NULL DEFAULT '[]',
+    default_properties jsonb NOT NULL DEFAULT '{}',
+    consent_required boolean NOT NULL DEFAULT false,
+    consent_text text NOT NULL DEFAULT '',
+    random_assignment jsonb,
+    assignment_counts jsonb NOT NULL DEFAULT '{}',
+    submission_count bigint NOT NULL DEFAULT 0,
+    created_by uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT board_forms_pkey PRIMARY KEY (id),
+    CONSTRAINT board_forms_token_key UNIQUE (token),
+    CONSTRAINT board_forms_token_check CHECK (char_length(token) >= 32),
+    CONSTRAINT board_forms_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
+    CONSTRAINT board_forms_fields_check CHECK (jsonb_typeof(fields) = 'array'),
+    CONSTRAINT board_forms_default_properties_check
+        CHECK (jsonb_typeof(default_properties) = 'object'),
+    CONSTRAINT board_forms_random_assignment_check
+        CHECK (random_assignment IS NULL OR jsonb_typeof(random_assignment) = 'object'),
+    CONSTRAINT board_forms_assignment_counts_check
+        CHECK (jsonb_typeof(assignment_counts) = 'object'),
+    CONSTRAINT board_forms_submission_count_check CHECK (submission_count >= 0),
+    CONSTRAINT board_forms_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT board_forms_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX board_forms_container_id_idx ON board_forms (container_id, created_at, id);
+CREATE INDEX board_forms_created_by_idx ON board_forms (created_by)
+    WHERE created_by IS NOT NULL;
+CREATE TRIGGER board_forms_of_shared_boards
+    BEFORE INSERT OR UPDATE OF org_id, container_id ON board_forms
+    FOR EACH ROW EXECUTE FUNCTION board_forms_of_shared_boards();
+ALTER TABLE board_forms ENABLE ROW LEVEL SECURITY;
+ALTER TABLE board_forms FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON board_forms USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 

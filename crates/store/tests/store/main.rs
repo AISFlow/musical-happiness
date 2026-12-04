@@ -21,6 +21,7 @@ mod attachment_search;
 mod block_reads_and_patches;
 mod blocks;
 mod blocks_and_deletion;
+mod board_forms;
 mod board_kinds;
 mod board_operations;
 mod board_search;

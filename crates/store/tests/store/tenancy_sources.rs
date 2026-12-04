@@ -120,7 +120,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 17] = [
+    const ALLOWED: [&str; 18] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -130,6 +130,7 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/account_deletion.rs",
         "store/src/account_erasure.rs",
         "store/src/directory.rs",
+        "store/src/directory/board_forms.rs",
         "store/src/directory/every_organization.rs",
         "store/src/directory/sign_in.rs",
         "store/src/operator_compliance.rs",
@@ -895,13 +896,14 @@ fn the_operators_webhooks_are_posted_from_one_place() {
 /// personal spaces and shared organizations cannot mix (`1.4.3 H-5`).
 #[test]
 fn system_queries_on_org_tables_scope_by_caller_or_open_organization() {
-    const SYSTEM_READERS: [&str; 12] = [
+    const SYSTEM_READERS: [&str; 13] = [
         "notifications.rs",
         "notification_triage.rs",
         "time_entries.rs",
         "account_deletion.rs",
         "account_erasure.rs",
         "directory.rs",
+        "directory/board_forms.rs",
         "directory/every_organization.rs",
         "directory/sign_in.rs",
         "operator_compliance.rs",
