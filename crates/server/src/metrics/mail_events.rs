@@ -3,7 +3,6 @@
 //! requests of the providers' events, by endpoint and by what became of them. No label
 //! names an address or an event.
 
-use fvoci_model::MailSuppressionReason;
 use prometheus::{IntCounter, IntCounterVec, Opts, Registry};
 
 use super::{Metrics, PREFIX};
@@ -87,18 +86,52 @@ impl MailEventResult {
     }
 }
 
-/// The index of a reason among [`MailSuppressionReason::ALL`].
-fn reason_index(reason: MailSuppressionReason) -> usize {
-    MailSuppressionReason::ALL
-        .iter()
-        .position(|each| *each == reason)
-        .expect("every reason is in ALL")
+/// Why a message was not sent: the values of the `reason` label, one for each reason
+/// an address is on the suppression list, spelled as the list spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SuppressedFor {
+    /// A provider reported a permanent bounce.
+    HardBounce,
+    /// The recipient marked a message as spam.
+    Complaint,
+    /// The operator put the address on the list.
+    Manual,
+    /// The address bounced for a while as often as the threshold.
+    SoftBounceThreshold,
+}
+
+impl SuppressedFor {
+    const ALL: [Self; 4] = [
+        Self::HardBounce,
+        Self::Complaint,
+        Self::Manual,
+        Self::SoftBounceThreshold,
+    ];
+
+    /// The label's value.
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::HardBounce => "hard_bounce",
+            Self::Complaint => "complaint",
+            Self::Manual => "manual",
+            Self::SoftBounceThreshold => "soft_bounce_threshold",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::HardBounce => 0,
+            Self::Complaint => 1,
+            Self::Manual => 2,
+            Self::SoftBounceThreshold => 3,
+        }
+    }
 }
 
 /// The metrics of the suppression list and of the providers' events.
 #[derive(Debug)]
 pub(super) struct MailEventMetrics {
-    /// By the index of the reason in [`MailSuppressionReason::ALL`].
+    /// By [`SuppressedFor::index`].
     suppressed: [IntCounter; 4],
     /// By [`MailEventEndpoint::index`], then by [`MailEventResult::index`].
     events: [[IntCounter; 6]; 2],
@@ -119,7 +152,7 @@ impl MailEventMetrics {
             &["reason"],
         )?;
         registry.register(Box::new(suppressed.clone()))?;
-        let suppressed = MailSuppressionReason::ALL.map(|reason| {
+        let suppressed = SuppressedFor::ALL.map(|reason| {
             let counter = suppressed.with_label_values(&[reason.as_str()]);
             counter.reset();
             counter
@@ -150,9 +183,9 @@ impl MailEventMetrics {
 
 impl Metrics {
     /// Counts a message not sent because its recipient is suppressed for `reason`.
-    pub(crate) fn mail_suppressed(&self, reason: MailSuppressionReason) {
+    pub(crate) fn mail_suppressed(&self, reason: SuppressedFor) {
         if let Some(kept) = &self.kept {
-            kept.mail.events.suppressed[reason_index(reason)].inc();
+            kept.mail.events.suppressed[reason.index()].inc();
         }
     }
 
@@ -176,8 +209,11 @@ mod tests {
         for (place, result) in MailEventResult::ALL.into_iter().enumerate() {
             assert_eq!(result.index(), place, "{result:?}");
         }
+        for (place, reason) in SuppressedFor::ALL.into_iter().enumerate() {
+            assert_eq!(reason.index(), place, "{reason:?}");
+        }
         let metrics = Metrics::kept().expect("the metrics register");
-        metrics.mail_suppressed(MailSuppressionReason::Complaint);
+        metrics.mail_suppressed(SuppressedFor::Complaint);
         metrics.mail_event(MailEventEndpoint::Signed, MailEventResult::Duplicate);
         let kept = metrics.kept.as_ref().expect("kept");
         let counts: Vec<u64> = kept

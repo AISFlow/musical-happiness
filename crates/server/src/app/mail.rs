@@ -671,7 +671,8 @@ impl Mailer {
                 reason = reason.as_str(),
                 "mail not sent: its recipient is on the suppression list"
             );
-            self.metrics.mail_suppressed(reason);
+            self.metrics
+                .mail_suppressed(suppression::counted_as(reason));
             return None;
         }
         Some(

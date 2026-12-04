@@ -16,6 +16,7 @@ use fvoci_model::MailSuppressionReason;
 use fvoci_store::Store;
 
 use crate::auth::sealed::SecretKey;
+use crate::metrics::SuppressedFor;
 
 /// What the key of the digests is derived for: changing it, or the server's key,
 /// leaves every digest on the list matching no address.
@@ -99,11 +100,28 @@ impl SuppressionList for StoredList {
     }
 }
 
+/// The label a message not sent for `reason` is counted under.
+pub(super) const fn counted_as(reason: MailSuppressionReason) -> SuppressedFor {
+    match reason {
+        MailSuppressionReason::HardBounce => SuppressedFor::HardBounce,
+        MailSuppressionReason::Complaint => SuppressedFor::Complaint,
+        MailSuppressionReason::Manual => SuppressedFor::Manual,
+        MailSuppressionReason::SoftBounceThreshold => SuppressedFor::SoftBounceThreshold,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use base64::Engine as _;
 
     use super::*;
+
+    #[test]
+    fn each_reason_is_counted_under_its_own_spelling() {
+        for reason in MailSuppressionReason::ALL {
+            assert_eq!(counted_as(reason).as_str(), reason.as_str(), "{reason:?}");
+        }
+    }
 
     fn key(byte: u8) -> SecretKey {
         SecretKey::from_base64(&base64::engine::general_purpose::STANDARD.encode([byte; 32]))

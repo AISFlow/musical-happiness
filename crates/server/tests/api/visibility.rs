@@ -1082,6 +1082,16 @@ fn the_people_of_a_workspace(me: &str) -> Vec<(Method, String, Value)> {
     ]
 }
 
+/// The routes of the instance's operator that name something: the suppression list
+/// of outgoing mail, whose entries no organization has.
+fn operator_requests() -> Vec<(Method, String, Value)> {
+    vec![(
+        Method::POST,
+        "/operator/mail-suppressions/{}/lift".to_owned(),
+        json!({"reason": "visibility"}),
+    )]
+}
+
 fn time_entry_requests() -> Vec<(Method, String, Value)> {
     vec![
         (
@@ -1296,12 +1306,7 @@ async fn text_that_is_no_identifier_answers_as_an_identifier_of_nothing() {
     requests.extend(the_people_of_a_workspace(me));
     requests.extend(organization_requests(org));
     requests.extend(time_entry_requests());
-    // The instance's suppression list of outgoing mail, whose entries no organization has.
-    requests.push((
-        Method::POST,
-        "/operator/mail-suppressions/{}/lift".to_owned(),
-        json!({"reason": "visibility"}),
-    ));
+    requests.extend(operator_requests());
 
     let unknown = new_id();
     for (method, path, body) in requests {
