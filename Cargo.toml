@@ -170,6 +170,11 @@ exhaustive_enums = "allow"
 string_add = "warn"
 wildcard_imports = "warn"
 
+# An error dropped with `.ok();` is an error nobody hears of. (`let _ =`, `map_err(|_| …)`:
+# `cargo clippy -- -W clippy::let_underscore_must_use -W clippy::map_err_ignore` counts
+# what is left of those.)
+unused_result_ok = "warn"
+
 dbg_macro = "warn"
 todo = "warn"
 print_stdout = "warn"
