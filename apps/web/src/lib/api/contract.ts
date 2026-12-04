@@ -414,15 +414,19 @@ export interface paths {
         /**
          * An intake form, as whoever holds its address reads it
          * @description What the form asks: its title, description and the labels of its title field and
-         *     its button, whether it asks for consent and in which words, and its questions in
-         *     order, each with the type of its answer, the options of a `select` or `multiSelect`,
+         *     its button, whether it asks for consent and in which words (`consentText`) with
+         *     their digest (`consentDigest`, the SHA-256 of the text's UTF-8 bytes in lowercase
+         *     hexadecimal, told only where consent is asked for), and its questions in order, each with the type of its answer, the options of a `select` or `multiSelect`,
          *     whether it must be answered, and the earlier question whose answer shows it
          *     (`showWhen`). A question of a property the board no longer has, or that waits for a
          *     value no longer there, is left out. Nothing else of the board is told: not the
          *     board, its workspace or organization, who made the form, the values it sets unasked,
-         *     what it draws, or how many cards it took. No session is needed, and one that comes
-         *     along is not looked at. 404 unless the token opens a form that takes cards; 429 for
-         *     an address that has had many such answers within a minute.
+         *     what it draws, or how many cards it took. The token, the form, its board and the
+         *     policy of its organization are read in one snapshot: a new token or a change of the
+         *     form or its board committed meanwhile is all of what is answered, or none of it. No
+         *     session is needed, and one that comes along is not looked at. 404 unless the token
+         *     opens a form that takes cards; 429 for an address that has had many such answers
+         *     within a minute.
          */
         get: operations["getPublicForm"];
         put?: never;
@@ -446,14 +450,22 @@ export interface paths {
          * Send a card to an intake form
          * @description Sends the form a card: its `title` (required), a `note` that becomes its body, the
          *     answers to the form's questions by property (`values`), and `consentAccepted`,
-         *     required true where the form asks for consent. A question that its `showWhen` hides
-         *     needs no answer, and what is sent for it is dropped; one that is shown and required
-         *     must be answered, and every answer must fit its property. What is refused is
-         *     answered 400 with every member at fault. The card is made by nobody, with the values
+         *     required true where the form asks for consent, with `consentDigest`, the digest of
+         *     the words agreed to as `getPublicForm` told it. Consent is taken only to the words
+         *     the form has as the card is stored: a digest of other words, or none where the form
+         *     asks for consent (it asks where it did not when it was read), is answered 409 with
+         *     the reason `consent_changed`, and nothing is stored. A question that its `showWhen`
+         *     hides needs no answer, and what is sent for it is dropped; one that is shown and
+         *     required must be answered, and every answer must fit its property: a choice its
+         *     `select` or `multiSelect` no longer offers (taken away or replaced since the form
+         *     was read) is refused under `/values/<propertyId>` with the reason `unknown_option`.
+         *     What is refused is answered 400 with every member at fault. The card is made by nobody, with the values
          *     the form sets unasked over the answers, and the option its assignment draws; it is
-         *     counted as the form's in the same transaction, and whoever follows the board is told.
-         *     The answers are checked against the form, the board's properties and the
-         *     organization's policy as they are when the card is stored. The answer is the form's
+         *     counted as the form's in the same transaction, with the words agreed to and when,
+         *     which the board's admins read (`getCardFormConsent`), and whoever follows the board is
+         *     told. The answers are checked against the form, the board's properties and the
+         *     organization's policy as they are when the card is stored: the policy is held
+         *     against a change meanwhile, so that no card is taken once public links are off. The answer is the form's
          *     thank-you message. No session is needed, and one that comes along is not looked at.
          *     404 unless the token opens a form that takes cards; 429 for an address that sent 30
          *     cards within ten minutes.
@@ -3918,6 +3930,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/cards/{cardId}/form-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a card was sent agreeing to through an intake form
+         * @description For the board's admins, as the routes of its forms are: the consent text of the
+         *     form as it was when the card was sent through it (`consentText`), its digest
+         *     (`consentDigest`, as the form told it and the submission sent it back), the form
+         *     (`formId`, empty once the form is deleted) and when (`acceptedAt`). It is kept while
+         *     the card is in the trash, and read again once the card is restored; it goes when the
+         *     card does. 404 for a card the board does not have (one in its trash too), and for one
+         *     that was not sent through a form that asked for consent.
+         */
+        get: operations["getCardFormConsent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards/{boardId}/forms": {
         parameters: {
             query?: never;
@@ -4085,10 +4123,12 @@ export interface paths {
          *     where a full page says there may be more, which `getCards` reads from `page` 1 on;
          *     its members (`members`) as `getMembers` lists them to the user; what the user may do
          *     there (`permissions`) as `getMyContainerPermissions` says; and the people these name
-         *     (`users`) as `getWorkspaceUsersById` answers for them, oldest account first: who
-         *     made the board, who made and last changed each card of the page, whom those are
-         *     given to in its properties of people, and its members. Whom the user does not see
-         *     there is left out, as one who does not exist.
+         *     (`users`) as `getWorkspaceUsersById` answers for them: who made the board, who made
+         *     and last changed each card of the page, whom those are given to in its properties of
+         *     people, then its members, each in the order of their identifiers. Whom the user does
+         *     not see there is left out, as one who does not exist. At most 500 people are told of:
+         *     past them `usersComplete` is false, and the rest are asked for by name
+         *     (`getWorkspaceUsersById`) where they are shown.
          *
          *     For whoever may read the board and list its members, decided in the same snapshot,
          *     as `getBoardViews`, `getCards` and `getMembers` decide it: whoever works in the
@@ -4097,6 +4137,14 @@ export interface paths {
          *     not see, or one they only manage), 403 for one they see without the permission. A
          *     session's alone, as `getMembers` is: a personal API token is refused (403, reason
          *     `token_forbidden_endpoint`).
+         *
+         *     Every answer carries a strong `ETag`, the digest of the snapshot's JSON and of the
+         *     user it was read for: a change of anything the snapshot tells the user (a card, a
+         *     member's name, a permission, whom the user sees) is another tag. A request whose
+         *     `If-None-Match` names the tag of the snapshot as it reads now is answered 304 with no
+         *     body, once the snapshot is read and the user's access decided as above. The answer is
+         *     the user's alone and is checked again each time it is used (`Cache-Control: private,
+         *     no-cache`, `Vary: Cookie, Authorization`).
          */
         get: operations["getBoardSnapshot"];
         put?: never;
@@ -9581,9 +9629,15 @@ export interface components {
             /**
              * @description The people the board, its cards and its members name that the reader sees in the
              *     workspace, as `getWorkspaceUsersById` answers for them: who made the board, who
-             *     made and last changed each card, whom the cards are given to, and the members.
+             *     made and last changed each card, whom the cards are given to, and the members,
+             *     of the first `SNAPSHOT_USERS_MAX` the board names.
              */
             users: components["schemas"]["User"][];
+            /**
+             * @description Whether `users` answers for everyone the board names: false where it names more
+             *     than `SNAPSHOT_USERS_MAX` people, the rest of whom are asked for by name.
+             */
+            usersComplete: boolean;
             /** @description Its views, as `getBoardViews` lists them: the oldest first. */
             views: components["schemas"]["Block"][];
         };
@@ -11386,6 +11440,28 @@ export interface components {
             /** @description The secret from the reset link's fragment. */
             token: string;
         };
+        /**
+         * @description What a card a form made was sent agreeing to, as the board's admins read it with
+         *     the card: which words, by their digest and as they were, and when.
+         */
+        FormConsentRecord: {
+            /**
+             * Format: int64
+             * @description When the card was stored with the consent, in milliseconds since the Unix epoch.
+             */
+            acceptedAt: number;
+            /** @description The card. */
+            cardId: string;
+            /**
+             * @description The digest of the words agreed to (`consent_digest`), as the form told it and
+             *     the submission sent it back.
+             */
+            consentDigest: string;
+            /** @description The words agreed to, as the form had them when the card was stored. */
+            consentText: string;
+            /** @description The form it was sent through; none once the form is deleted. */
+            formId?: string | null;
+        };
         /** @description A property of the board that a form asks for. */
         FormField: {
             /** @description What is shown under the field. */
@@ -11402,6 +11478,12 @@ export interface components {
         FormSubmission: {
             /** @description Whether the consent text was agreed to. */
             consentAccepted?: boolean;
+            /**
+             * @description The `consentDigest` of the form as it was read: the words agreed to. Required
+             *     where the form asks for consent; a consent to other words is refused (409,
+             *     `consent_changed`).
+             */
+            consentDigest?: string | null;
             /** @description A note, the card's body: plain text, each line a paragraph. */
             note?: string;
             /** @description The card's title; not blank. */
@@ -11645,7 +11727,9 @@ export interface components {
              * @description Why it was refused, stable: the `reason` of the problem where it has one, else
              *     what the check found: `required` (missing or blank), `too_short`, `too_long`,
              *     `invalid_format` (not the form the member has), `invalid_characters`, `unknown`
-             *     (the request has no such member), or `invalid` where no finer cause is told.
+             *     (the request has no such member), `unknown_option` (a choice the question no
+             *     longer offers: taken away or replaced since it was read), or `invalid` where no
+             *     finer cause is told.
              */
             reason: string;
         };
@@ -14124,6 +14208,12 @@ export interface components {
          *     the board, its organization or its people, nor what the form sets unasked.
          */
         PublicBoardForm: {
+            /**
+             * @description The digest of `consentText` (the SHA-256 of its UTF-8 bytes in lowercase
+             *     hexadecimal), while consent is required: a submission sends it back as
+             *     `consentDigest`, naming the words it agrees to.
+             */
+            consentDigest?: string | null;
             /** @description Whether it is not sent without agreeing to `consentText`. */
             consentRequired: boolean;
             /** @description What is agreed to. */
@@ -22622,6 +22712,42 @@ export interface operations {
             };
         };
     };
+    getCardFormConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the card. */
+                cardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the card was sent agreeing to. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FormConsentRecord"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listBoardForms: {
         parameters: {
             query?: never;
@@ -22901,7 +23027,10 @@ export interface operations {
     getBoardSnapshot: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the snapshot the client keeps, as an answer of this operation told it to the same user: where the snapshot reads the same now, it is answered 304 with no body, and the client shows the one it keeps. A list of tags is compared with each, and `W/` before one is not looked at. */
+                "If-None-Match"?: string;
+            };
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
@@ -22915,11 +23044,30 @@ export interface operations {
             /** @description The board, its views, cards and members, what the user may do there, and the people these name. */
             200: {
                 headers: {
+                    /** @description `private, no-cache`: the user's alone, checked again each time it is used. */
+                    "Cache-Control"?: string;
+                    /** @description The strong tag of the snapshot as it was read for the user. */
+                    ETag?: string;
+                    /** @description `Cookie, Authorization`. */
+                    Vary?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["BoardSnapshot"];
                 };
+            };
+            /** @description The snapshot reads as the one whose tag `If-None-Match` names. No body. */
+            304: {
+                headers: {
+                    /** @description `private, no-cache`. */
+                    "Cache-Control"?: string;
+                    /** @description The strong tag of the snapshot, the one asked about. */
+                    ETag?: string;
+                    /** @description `Cookie, Authorization`. */
+                    Vary?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
             default: {

@@ -41,6 +41,7 @@ mod csv_cell;
 mod date_value;
 mod deleted_item;
 mod diary;
+mod digest;
 mod favorite;
 mod file_lease;
 mod file_version;
@@ -133,10 +134,11 @@ pub use block_ids::{
 };
 pub use board_form::{
     ASKED_TYPES, ASSIGNMENT_OPTIONS_MAX, AssignmentStrategy, BoardForm, BoardFormPatch,
-    BoardFormSettings, FORM_ANSWER_MAX_CHARS, FORM_FIELDS_MAX, FORM_HELP_MAX_CHARS,
-    FORM_LABEL_MAX_CHARS, FORM_NOTE_MAX_CHARS, FORM_TEXT_MAX_CHARS, FORMS_PER_BOARD,
-    FieldCondition, FormField, FormSubmission, FormSubmitted, PublicBoardForm, PublicFormField,
-    RandomAssignment, is_asked_type, pick_index, submitted_values,
+    BoardFormSettings, CONSENT_DIGEST_CHARS, ConsentChanged, ConsentGiven, FORM_ANSWER_MAX_CHARS,
+    FORM_FIELDS_MAX, FORM_HELP_MAX_CHARS, FORM_LABEL_MAX_CHARS, FORM_NOTE_MAX_CHARS,
+    FORM_TEXT_MAX_CHARS, FORMS_PER_BOARD, FieldCondition, FormConsentRecord, FormField,
+    FormSubmission, FormSubmitted, PublicBoardForm, PublicFormField, RandomAssignment,
+    consent_digest, is_asked_type, pick_index, submitted_values,
 };
 pub use board_ops::{
     BlankBoardScaffolding, BoardLocale, BoardViewPatch, CardBatchIds, CardBatchPatch, CardDuePoint,
@@ -145,7 +147,7 @@ pub use board_ops::{
     DuplicateAs, MAX_CARD_BATCH, NewCardAttachment, RestoredCards, default_blank_board_scaffolding,
     extract_card_due_first_date, extract_card_due_point, is_card_done,
 };
-pub use board_snapshot::BoardSnapshot;
+pub use board_snapshot::{BoardSnapshot, SNAPSHOT_USERS_MAX};
 pub use body::{
     BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_VERSION, Body,
     BodyChange, BodyError, BodySummary, TaskCount,
@@ -247,6 +249,7 @@ pub use diary::{
     ParseMonthDayError, ParseMoodError, entry_body_updated_at, entry_date, entry_mood,
     is_empty_entry,
 };
+pub use digest::{lower_hex, sha256_hex};
 pub use favorite::{Favorite, FavoriteKind, MAX_FAVORITES, UnknownFavoriteKind};
 pub use file_lease::{FileLease, FileLeaseRequest, HeldFileLease};
 pub use file_version::{
