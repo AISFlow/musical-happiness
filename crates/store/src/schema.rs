@@ -72,6 +72,7 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "api_token_workspaces",
     "audit_log",
     "blocks",
+    "board_form_consents",
     "board_forms",
     "body_docs",
     "body_links",

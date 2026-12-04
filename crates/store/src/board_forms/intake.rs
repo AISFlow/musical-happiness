@@ -1,15 +1,17 @@
 //! What whoever holds a form's address sends: the card a form takes, checked and stored
-//! in one transaction with the board held.
+//! in one transaction with the organization's policy and the board held, with what it
+//! was sent agreeing to.
 
 use fvoci_model::{Block, BoardForm, Card, FormSubmission};
 use serde_json::Value;
 use subtle::ConstantTimeEq as _;
 
+use super::consents;
 use super::rows::{FORM_COLUMNS, form_of_row, hold_board};
 use crate::Store;
 use crate::blocks::insert_blocks;
 use crate::card_room;
-use crate::db::{Id, Param, Scope};
+use crate::db::{Id, LockRank, Param, RowLock, Scope};
 use crate::directory::IN_USE;
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
@@ -63,18 +65,26 @@ impl Store {
     /// transaction; and returns it as stored with the other cards of the board the
     /// write numbered anew.
     ///
-    /// Everything is read again in the transaction with the board held: the form takes
-    /// the card only while it is on the board, takes cards, still has the token the
-    /// card came with, and its organization is one that people work in together, in
-    /// use, with its public links on. The answers are checked against the form's
-    /// settings and the board's properties as they are then, and the card is made of
-    /// those: what changed after the address was read is what counts.
+    /// The organization's row is held first, against any change (`FOR SHARE`), as the
+    /// order of the locks has it taken before the board's (`hold_policy`): a change
+    /// of its policy waits for the card, and the card for a change under way, so that
+    /// no card is taken once its public links are off. Everything is read again in the
+    /// transaction with both held: the form takes the card only while it is on the
+    /// board, takes cards, still has the token the card came with, and its organization
+    /// is one that people work in together, in use, with its public links on. Consent
+    /// is taken only to the words the form has then
+    /// ([`FormSubmission::consent_to`]), and kept with the card. The answers are
+    /// checked against the form's settings and the board's properties as they are
+    /// then, and the card is made of those: what changed after the address was read is
+    /// what counts.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NotFound`] if the form takes no card under the token,
-    /// [`StoreError::Refused`] with every member of the submission that is refused, and
-    /// what [`Store::insert_blocks`] returns for the card.
+    /// [`StoreError::ConsentChanged`] if the submission consents to other words than
+    /// the form asks to agree to, [`StoreError::Refused`] with every member of the
+    /// submission that is refused, and what [`Store::insert_blocks`] returns for the
+    /// card. Nothing is written for any of them.
     pub async fn submit_board_form<R>(
         &self,
         submitted: FormCard<'_, R>,
@@ -92,9 +102,11 @@ impl Store {
             rolls,
         } = submitted;
         self.transaction(async |scope| {
+            hold_policy(scope, form_id).await?;
             let board = hold_board(scope, container_id).await?;
             let definitions = &board.card_properties;
             let form = taking_form(scope, container_id, form_id, token).await?;
+            let consent = submission.consent_to(&form.settings)?;
             let made = Card {
                 id: card_id.to_owned(),
                 board_id: container_id.to_owned(),
@@ -123,6 +135,9 @@ impl Store {
             let mut blocks = [Block::from(card)];
             let telling = Telling::of(scope);
             insert_blocks(scope, &mut blocks, "", NewBodyFiles::Recorded, telling).await?;
+            if let Some(given) = &consent {
+                consents::record(scope, card_id, form_id, given, at).await?;
+            }
             let renumbered = card_room::take_renumbered(scope, [blocks[0].id.as_str()]).await?;
             let [card] = blocks;
             Ok(FormTaken {
@@ -136,11 +151,37 @@ impl Store {
     }
 }
 
+/// Holds the row of the handle's organization against any change (`FOR SHARE`) to the
+/// end of the transaction, at its rank ([`LockRank::Organization`], before the board's,
+/// as `record_container_copied_out` holds it): [`StoreError::NotFound`] (of the form
+/// `form_id`) unless it is in use, one people work in together, with its public links
+/// on. A change of the organization (`update_organization`, which holds the row for
+/// an update) waits for the transaction, and the transaction for a change under way,
+/// whose policy it then reads.
+async fn hold_policy(scope: &mut Scope<'_>, form_id: &str) -> Result<(), StoreError> {
+    let org_key = scope.org_id().ok_or(StoreError::NoOrganization)?;
+    let mut sql = scope.sql(
+        "SELECT kind, public_links FROM organizations \
+         WHERE deleted_at IS NULL AND is_system = false AND id = ",
+    );
+    sql.bind(scope.org()?);
+    sql.push_lock(scope.row_lock(LockRank::Organization, &org_key, RowLock::Share));
+    let takes_cards = match scope.fetch_optional(sql).await? {
+        Some(row) => row.text(0)? == "shared" && row.bool(1)?,
+        None => false,
+    };
+    if takes_cards {
+        Ok(())
+    } else {
+        Err(StoreError::not_found(format_args!("form ID={form_id}")))
+    }
+}
+
 /// The form of the board that takes cards under `token`, as it is with the board held,
 /// in an organization that people work in together, in use, with its public links on;
 /// [`StoreError::NotFound`] for any other. Every write of a form holds the board first,
-/// so what is read is not changed before the transaction ends; a change of the
-/// organization's policy after it is read is one made after the card was taken.
+/// so what is read is not changed before the transaction ends; nor is the
+/// organization's policy, held by [`hold_policy`].
 async fn taking_form(
     scope: &mut Scope<'_>,
     container_id: &str,

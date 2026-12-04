@@ -9,7 +9,7 @@ use crate::db::{Id, OptId, Param, Row, Scope, Time};
 use crate::error::StoreError;
 
 /// The columns of a form, in the order [`form_of_row`] reads them.
-pub(super) const FORM_COLUMNS: &str = "id, container_id, token, title, description, enabled, \
+pub(crate) const FORM_COLUMNS: &str = "id, container_id, token, title, description, enabled, \
      submit_label, thank_you_message, title_field_label, fields, default_properties, \
      consent_required, consent_text, random_assignment, assignment_counts, \
      submission_count, created_by, created_at, updated_at";
@@ -106,7 +106,7 @@ pub(super) async fn write_settings(
     Ok(())
 }
 
-pub(super) async fn find_form(
+pub(crate) async fn find_form(
     scope: &mut Scope<'_>,
     container_id: &str,
     form_id: &str,
@@ -135,7 +135,7 @@ fn from_json<T: serde::de::DeserializeOwned + Default>(
     })
 }
 
-pub(super) fn form_of_row(row: &Row) -> Result<BoardForm, StoreError> {
+pub(crate) fn form_of_row(row: &Row) -> Result<BoardForm, StoreError> {
     Ok(BoardForm {
         id: row.id(0)?,
         board_id: row.id(1)?,

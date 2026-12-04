@@ -15,11 +15,15 @@ use crate::Store;
 use crate::db::{Id, Time};
 use crate::error::StoreError;
 
+mod consents;
 mod intake;
 mod rows;
 
+pub(crate) use consents::forget_gone_cards as forget_consents_of_gone_cards;
+pub(crate) use rows::find_form;
+
 pub use intake::{FormCard, FormTaken};
-use rows::{FORM_COLUMNS, find_form, form_of_row, hold_board, insert_form, write_settings};
+use rows::{FORM_COLUMNS, form_of_row, hold_board, insert_form, write_settings};
 
 impl Store {
     /// The forms of a board, the oldest first.
@@ -62,7 +66,7 @@ impl Store {
     ///
     /// Returns [`StoreError::NotFound`] if there is no such board, or it is a template;
     /// [`StoreError::Refused`] for settings that do not fit the board
-    /// ([`BoardFormSettings::check`]) or a board that has [`FORMS_PER_BOARD`] forms.
+    /// ([`fvoci_model::BoardFormSettings::check`]) or a board that has [`FORMS_PER_BOARD`] forms.
     pub async fn create_board_form(&self, form: &BoardForm) -> Result<BoardForm, StoreError> {
         self.transaction(async |scope| {
             let definitions = hold_board(scope, &form.board_id).await?.card_properties;
@@ -91,7 +95,7 @@ impl Store {
     /// board's properties as it is held. A patch that only turns the form on or off is
     /// not checked: what the form had stays as it was, even where a property it named
     /// went since. Any other is laid over what the form had less what no longer fits the
-    /// board ([`BoardFormSettings::pruned`]), so that only what it sends is refused. A
+    /// board ([`fvoci_model::BoardFormSettings::pruned`]), so that only what it sends is refused. A
     /// form whose assignment is of another property than before, or is taken away,
     /// starts counting its draws anew.
     ///

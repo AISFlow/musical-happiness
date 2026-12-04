@@ -679,6 +679,7 @@ CREATE TABLE board_forms (
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
     CONSTRAINT board_forms_pkey PRIMARY KEY (id),
+    CONSTRAINT board_forms_org_id_id_key UNIQUE (org_id, id),
     CONSTRAINT board_forms_token_key UNIQUE (token),
     CONSTRAINT board_forms_token_check CHECK (char_length(token) >= 32),
     CONSTRAINT board_forms_title_check CHECK (char_length(title) BETWEEN 1 AND 200),
@@ -704,6 +705,36 @@ CREATE TRIGGER board_forms_of_shared_boards
 ALTER TABLE board_forms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE board_forms FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON board_forms USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- What whoever sent a card through a form that asks for consent agreed to: the form's
+-- consent text as it was when the card was stored, its digest (the SHA-256 of the
+-- text's bytes in lowercase hexadecimal, which the form told and the submission sent
+-- back), and when. One line a card, which the board's admins read with it. A line
+-- hangs on no block by a key, as a card's activity does: it stays while the card is in
+-- the trash, and goes when the card is gone for good, with its board, or with its
+-- organization. The form may go first: the line keeps the words, without the form.
+CREATE TABLE board_form_consents (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    card_id uuid NOT NULL,
+    form_id uuid,
+    consent_digest text NOT NULL,
+    consent_text text NOT NULL,
+    accepted_at timestamptz NOT NULL,
+    CONSTRAINT board_form_consents_pkey PRIMARY KEY (org_id, card_id),
+    CONSTRAINT board_form_consents_digest_check CHECK (consent_digest ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT board_form_consents_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT board_form_consents_form_org_fkey
+        FOREIGN KEY (org_id, form_id) REFERENCES board_forms (org_id, id)
+        ON DELETE SET NULL (form_id)
+);
+CREATE INDEX board_form_consents_form_idx
+    ON board_form_consents (form_id) WHERE form_id IS NOT NULL;
+ALTER TABLE board_form_consents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE board_form_consents FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON board_form_consents USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
