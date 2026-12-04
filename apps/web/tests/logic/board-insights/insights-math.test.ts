@@ -22,7 +22,11 @@ import {
   type Bucket,
   type InsightsClock,
 } from '$lib/features/board-insights/insights-math.ts';
-import { MAX_FILTER_DEPTH, narrowedFilter } from '$lib/features/board-insights/insights-filter.ts';
+import {
+  MAX_FILTER_DEPTH,
+  narrowedFilter,
+  showsEvery,
+} from '$lib/features/board-insights/insights-filter.ts';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import { isClauseMet } from '$lib/logic/filter.ts';
 import { applyQuickFilters } from '$lib/logic/quick-filter.ts';
@@ -420,5 +424,13 @@ describe('narrowing a view', () => {
     // Conditions that must all hold are added beside the others, no deeper.
     const all: FilterGroup = { operation: 'and', filters: [nested(MAX_FILTER_DEPTH - 1)] };
     expect(narrowedFilter(all, [clause])?.filters).toHaveLength(2);
+  });
+
+  it('offers it only where the view shows every card listed already', () => {
+    // The board's cards, one of them hidden by a quick filter or the search of the reader.
+    const shown = [card('a'), card('b')];
+    expect(showsEvery(['a', 'b'], shown)).toBe(true);
+    expect(showsEvery([], shown)).toBe(true);
+    expect(showsEvery(['a', 'done'], shown)).toBe(false);
   });
 });

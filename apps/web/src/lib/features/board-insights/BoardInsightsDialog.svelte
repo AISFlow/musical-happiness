@@ -31,7 +31,7 @@
   import DeadlineSection from './DeadlineSection.svelte';
   import DistributionSection from './DistributionSection.svelte';
   import DrillDown from './DrillDown.svelte';
-  import { narrowedFilter } from './insights-filter.ts';
+  import { narrowedFilter, showsEvery } from './insights-filter.ts';
   import { todayAndWeekEnd } from './insights-math.ts';
   import { markdownReport } from './insights-report.ts';
   import { InsightsState, type Scope, type SectionId } from './insights-state.svelte.ts';
@@ -146,13 +146,14 @@
 
   /**
    * Whether the view can be narrowed to the part listed: by an editor, to a part a filter
-   * can say, of the view's own cards (or of the board's, where the view has no filter), so
-   * that the view then shows the cards the list did.
+   * can say whose cards the view shows already, so that the view then shows the cards the
+   * list did. Of the whole board, a card its filter, a quick filter or the search hides is not.
    */
   const filterable = $derived(
     board.canEdit &&
+      drill !== undefined &&
       narrowed !== undefined &&
-      (insights.scope === 'view' || view.fields.filter.filters.length === 0),
+      showsEvery(drill.cardIds, viewCards),
   );
 
   function filterView(): void {

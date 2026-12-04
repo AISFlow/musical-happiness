@@ -3,8 +3,9 @@
  * cards, and the view's filter narrowed by them. A part is given one only
  * where it says exactly that part: a view narrowed by it then shows the
  * cards the part listed, no more and no fewer (`isClauseMet` of
- * `$lib/logic/filter.ts` is what reads it). The narrowed filter nests no
- * deeper than the server keeps a view's filter.
+ * `$lib/logic/filter.ts` is what reads it), where the view shows them all
+ * already. The narrowed filter nests no deeper than the server keeps a
+ * view's filter.
  */
 import {
   cardProperty,
@@ -30,6 +31,19 @@ export const clause = (
 export function emptyToFilters(card: Card, property: PropertyTemplate): boolean {
   const plain = plainPropertyValue(cardProperty(card, property.id));
   return !(typeof plain === 'string' || Array.isArray(plain)) || plain.length === 0;
+}
+
+/**
+ * Whether the view, showing `shown` now, shows every card listed. Narrowed by
+ * a part's filter, the view keeps its own filter and the reader's quick
+ * filters and search: it then shows just the listed cards only where each of
+ * them passes those already. Of the view's cards it always does; of the
+ * board's, a card the view's filter, a quick filter ("Not done") or the
+ * search leaves out would be listed and never shown.
+ */
+export function showsEvery(cardIds: readonly string[], shown: readonly Card[]): boolean {
+  const ids = new Set(shown.map((card) => card.id));
+  return cardIds.every((id) => ids.has(id));
 }
 
 /**

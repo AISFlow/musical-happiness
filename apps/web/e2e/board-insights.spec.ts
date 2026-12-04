@@ -5,7 +5,8 @@
  * or of the whole board; the headline counts; the parts of a property as
  * bars and as a donut, by the keyboard and by the pointer; the workload,
  * the deadlines and the numbers of a number property; a part's cards
- * listed, one opened, and the view filtered to them; the report copied as
+ * listed, one opened, and the view filtered to them (not where it hides
+ * some of them, by the reader's quick filter too); the report copied as
  * Markdown and a chart saved as an SVG file of its own; "Back" closing it;
  * and on a phone (390 × 844) every field at least 16 px, every control at
  * least 44 px and nothing wider than the screen. The reader of a public link
@@ -350,10 +351,30 @@ async function cardOpened(page: Page, before: string): Promise<void> {
   expect(page.url()).toBe(before);
 }
 
-/** The view narrowed to a part's cards, the choices made before kept while the board is open. */
+/**
+ * The view narrowed to a part's cards, the choices made before kept while the board is open;
+ * not where the reader's quick filter hides some of them, which narrowing the view leaves on.
+ */
 async function viewNarrowed(page: Page): Promise<void> {
   await showView(page, 'Task table');
   await expect(cards(page)).toHaveCount(6);
+  const notDone = page
+    .getByTestId('quick-filters')
+    .getByRole('button', { name: 'Not done', exact: true });
+  await notDone.click();
+  await expect(cards(page)).toHaveCount(5);
+  await openInsights(page, 'row');
+  await insights(page).getByTestId('insights-group-by').selectOption({ label: 'Status' });
+  await marks(page, 'insights-bars').filter({ hasText: 'Done' }).click();
+  await expect(drill(page).getByTestId('insights-drill-card')).toHaveText(['Agree on the scope']);
+  await expect(drill(page).getByTestId('insights-drill-filter')).toHaveCount(0);
+  await marks(page, 'insights-bars').filter({ hasText: 'Planned' }).click();
+  await expect(drill(page).getByTestId('insights-drill-filter')).toBeVisible();
+  await page.goBack();
+  await expect(insights(page)).toHaveCount(0);
+  await notDone.click();
+  await expect(cards(page)).toHaveCount(6);
+
   await openInsights(page, 'row');
   // The choices made before are kept while the board is open: back to the status.
   await expect(insights(page).getByTestId('insights-scope-all')).toHaveAttribute(
