@@ -16,6 +16,7 @@ use axum::response::IntoResponse;
 use futures_util::stream;
 use fvoci_model::{FileRecord, Problem};
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 use tokio_util::io::StreamReader;
 use unicode_normalization::UnicodeNormalization as _;
 use utoipa::ToSchema;
@@ -779,7 +780,7 @@ fn millis_to_system_time(created_at: i64) -> SystemTime {
 /// Builds a strong quoted `ETag` from the SHA-256 digest of the immutable storage `path`
 /// without exposing the raw path itself.
 fn strong_etag(path: &str) -> String {
-    etag::strong(&[path.as_bytes()])
+    etag::quoted(&Sha256::digest(path.as_bytes()))
 }
 
 /// Whether `If-Range` (RFC 9110 §13.1.5) permits honouring `Range`: true when absent,

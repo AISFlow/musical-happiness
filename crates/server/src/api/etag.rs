@@ -15,7 +15,11 @@ pub(super) fn strong(parts: &[&[u8]]) -> String {
         hasher.update(u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
         hasher.update(part);
     }
-    let digest = hasher.finalize();
+    quoted(&hasher.finalize())
+}
+
+/// A strong entity tag of `digest`: its bytes in lowercase hexadecimal, quoted.
+pub(super) fn quoted(digest: &[u8]) -> String {
     let mut tag = String::with_capacity(2 + digest.len() * 2);
     tag.push('"');
     for byte in digest {
