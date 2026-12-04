@@ -141,7 +141,11 @@ docker compose -f docker/compose.yaml -f override.yaml up -d --wait
 #                    --profile tunnel (cloudflared), --profile observability (Prometheus on 127.0.0.1:9090)
 
 # 4. Safe backup, offsite mirror (rclone), and zero-leak update
-docker/backup.sh -f docker/compose.yaml -f override.yaml --offsite
+#    Local backup works out of the box; for `--offsite`, first copy `docker/offsite.conf.example`
+#    to `~/.config/fvoci/offsite.conf` (`chmod 600`) and configure your destination bucket.
+docker/backup.sh -f docker/compose.yaml -f override.yaml
+# With `~/.config/fvoci/offsite.conf` configured:
+# docker/backup.sh -f docker/compose.yaml -f override.yaml --offsite
 # Before updating: place the release's updated `docker/` files and set `FVOCI_IMAGE`
 # (and `FVOCI_SEARCH_IMAGE` if changed) in `docker/.env`; `--commit <sha>` verifies `/api/v1/ping` after pull/up.
 docker/update.sh -f docker/compose.yaml -f override.yaml --commit <sha>
