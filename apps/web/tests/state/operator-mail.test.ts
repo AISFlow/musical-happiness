@@ -1,0 +1,149 @@
+/**
+ * The suppression list of outgoing mail in `/admin`: the in-memory endpoints keep
+ * addresses only as digests and record each audited action, and the tab's store
+ * pages, looks up, suppresses and lifts, dropping answers that came too late.
+ */
+import { describe, expect, it } from 'vitest';
+
+import { operatorErrorMessage } from '$lib/features/operator-admin/operator-export.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
+import {
+  BackendError,
+  type MailSuppression,
+  type MailSuppressionLookup,
+  type OperatorAdminApi,
+} from '$lib/state/index.ts';
+import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
+import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
+import { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+async function setup(confirmed = true) {
+  const { world, readerId } = seedWorld(await loadTemplates());
+  world.passwords.set(readerId, 'operator-pass-1234');
+  if (confirmed) world.passwordConfirmedAt.set(readerId, world.now());
+  ensureSeedComplianceLogs(world, readerId);
+  const api = new MemoryOperatorAdmin(world, readerId);
+  const store = new OperatorAdminStore(api);
+  await store.load();
+  return { world, readerId, api, store };
+}
+
+function mailActions(world: Awaited<ReturnType<typeof setup>>['world']) {
+  return world.operatorAuditLog
+    .filter((entry) => entry.action.includes('mail'))
+    .map((entry) => [entry.action, entry.outcome, entry.detail] as const);
+}
+
+describe('the suppression list of outgoing mail', () => {
+  it('suppresses, finds and lifts an address that it keeps only as a digest', async () => {
+    const { world, store } = await setup();
+    await store.mail.load({ reset: true });
+    expect(store.mail.loaded).toBe(true);
+    expect(store.mail.entries).toEqual([]);
+
+    const suppressed = await store.mail.suppress('User@Example.test', 'a complaint by phone');
+    expect(suppressed?.reason).toBe('manual');
+    expect(suppressed?.source).toBe('operator');
+    expect(suppressed?.addressRef).toMatch(/^hmac-sha256:[0-9a-f]{64}$/);
+    expect(store.mail.entries.map((entry) => entry.id)).toEqual([suppressed?.id]);
+    expect(store.mail.lookup?.suppression?.id).toBe(suppressed?.id);
+
+    const again = await store.mail.suppress(' user@example.test ', 'twice');
+    expect(again?.id).toBe(suppressed?.id);
+    const found = await store.mail.lookUp('USER@example.test', 'a ticket');
+    expect(found?.suppression?.id).toBe(suppressed?.id);
+    expect(found?.softBounces).toBe(0);
+
+    const id = suppressed?.id ?? '';
+    await store.mail.lift(id, 'the person asked');
+    expect(store.mail.entries).toEqual([]);
+    expect(store.mail.lookup?.suppression).toBeNull();
+    await expect(store.mail.lift(id, 'again')).rejects.toMatchObject({ status: 404 });
+
+    const actions = mailActions(world);
+    expect(actions.map(([action]) => action)).toEqual([
+      'suppress_mail_address',
+      'suppress_mail_address',
+      'lookup_mail_suppression',
+      'lift_mail_suppression',
+    ]);
+    expect(actions.map(([, , detail]) => (detail as { added?: boolean }).added)).toEqual([
+      true,
+      false,
+      undefined,
+      undefined,
+    ]);
+    expect(JSON.stringify(world.operatorAuditLog).toLowerCase()).not.toContain('user@example.test');
+  });
+
+  it('needs a reason and an address, and pages the list the latest first', async () => {
+    const { api } = await setup();
+    await expect(api.suppressMailAddress('a@example.test', ' ')).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.lookupMailSuppression('nobody', 'check')).rejects.toMatchObject({
+      status: 400,
+    });
+    const made: MailSuppression[] = [];
+    for (const address of ['a@example.test', 'b@example.test', 'c@example.test']) {
+      made.push(await api.suppressMailAddress(address, 'bulk check'));
+    }
+    const first = await api.listMailSuppressions({ limit: 2 });
+    expect(first.entries).toHaveLength(2);
+    expect(first.nextBefore).toBe(first.entries[1]?.id);
+    const rest = await api.listMailSuppressions({ limit: 2, before: first.nextBefore ?? '' });
+    const ids = [...first.entries, ...rest.entries].map((entry) => entry.id).sort();
+    expect(ids).toEqual(made.map((entry) => entry.id).sort());
+    expect(rest.nextBefore).toBeUndefined();
+  });
+
+  it('asks for the password again when the step-up has run out', async () => {
+    const { world, readerId, store } = await setup();
+    world.passwordConfirmedAt.delete(readerId);
+    expect(await store.mail.suppress('a@example.test', 'check')).toBeUndefined();
+    expect(store.stepUpModal).toBe(true);
+    expect(store.status).toBe('ready');
+    expect(mailActions(world)).toEqual([]);
+  });
+
+  it('keeps the answer of the latest lookup when an earlier one answers later', async () => {
+    const { api } = await setup();
+    const slow = deferred<MailSuppressionLookup>();
+    const answers = [slow.promise];
+    // The memory backend's own methods, but a first lookup that answers last.
+    const stub = new Proxy(api, {
+      get(target, key) {
+        if (key === 'lookupMailSuppression') {
+          return (address: string, reason: string) =>
+            answers.shift() ?? target.lookupMailSuppression(address, reason);
+        }
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+      },
+    }) as OperatorAdminApi;
+    const store = new OperatorAdminStore(stub);
+    await store.load();
+    const early = store.mail.lookUp('early@example.test', 'first');
+    const late = await store.mail.lookUp('late@example.test', 'second');
+    slow.resolve({ addressRef: 'hmac-sha256:early', suppression: null, softBounces: 0 });
+    await early;
+    expect(store.mail.lookup?.addressRef).toBe(late?.addressRef);
+    expect(store.mail.lookup?.addressRef).not.toBe('hmac-sha256:early');
+  });
+
+  it('says that a server without a secret key keeps no list', () => {
+    const refused = new BackendError(409, {
+      reason: 'secret_key_required',
+      detail: 'the server has no secret_key to keep the suppression list with',
+    });
+    expect(operatorErrorMessage(refused)).toBe(m.operator_mail_err_no_key());
+  });
+});
