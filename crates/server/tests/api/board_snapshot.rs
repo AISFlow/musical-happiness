@@ -23,14 +23,14 @@ const VIEWS: usize = 5;
 const CREW: usize = MEMBERS - 4;
 
 /// A board of the root workspace with its people: who administers it, an editor and a
-/// guest of the workspace on it, a writer who left it, and a member of the workspace
+/// guest of the workspace on it, a writer who left the organization, and a member of the workspace
 /// whom cards are given to without their being on it or writing there.
 pub(crate) struct Populated {
     pub(crate) board: String,
     pub(crate) admin: Client,
     pub(crate) editor: Client,
     pub(crate) guest: Client,
-    /// Wrote cards on the board, and is on it no longer.
+    /// Wrote cards on the board, and left the organization since.
     pub(crate) writer: String,
     /// Cards are given to them; they are on no board with the guest and wrote nothing.
     pub(crate) assignee: String,
@@ -107,6 +107,13 @@ pub(crate) async fn populated(th: &TestServer) -> Populated {
         };
         insert_block(th, card, by).await;
     }
+    // The writer leaves the organization: whoever reads the board is told of them by
+    // what they wrote there alone, which the organization's rows still hold.
+    th.app
+        .store()
+        .leave_organization(&writer)
+        .await
+        .expect("the writer leaves the organization");
     Populated {
         board,
         admin: th.client.clone(),
@@ -276,8 +283,9 @@ fn user_ids(snapshot: &Value) -> BTreeSet<String> {
 /// same board, views, cards, members and permissions, and the people those name whom
 /// the reader sees. Each is told everyone the board names but the guest, who is not
 /// told of whom a card is given to while they are on no board with them and wrote
-/// nothing there; the writer who left the board they are told of, as of whoever wrote
-/// on a board they read.
+/// nothing there; the writer who left the organization they are told of, as of whoever
+/// wrote on a board they read: the snapshot finds them behind the organization's wall,
+/// where `getWorkspaceUsersById` looks past it.
 #[tokio::test]
 async fn whoever_opens_a_board_reads_what_its_reads_answer() {
     let th = Setup::native().start().await.init_basic().await;
