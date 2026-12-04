@@ -114,9 +114,11 @@ impl From<OptTime> for Bound {
 
 impl From<Id<'_>> for Bound {
     fn from(id: Id<'_>) -> Self {
+        // Read once: what is bound, and whether the text was an identifier at all.
+        let parsed = id.parsed();
         Self {
-            param: Param::Id(Some(id.uuid())),
-            invalid_id: id.parsed().is_none().then(|| id.0.to_owned()),
+            param: Param::Id(Some(parsed.unwrap_or_else(Uuid::nil))),
+            invalid_id: parsed.is_none().then(|| id.0.to_owned()),
             invalid_time: None,
         }
     }

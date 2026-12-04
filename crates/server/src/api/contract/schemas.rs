@@ -60,6 +60,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("AccountToday", Members::All),
     ("WorkspaceToday", Members::All),
     ("WorkspaceEntry", Members::All),
+    ("BoardSnapshot", Members::All),
     ("TodayWorkspaceMeta", Members::All),
     (
         "TodayCardItem",

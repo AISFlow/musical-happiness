@@ -254,6 +254,8 @@ async fn a_space_takes_the_password_alone_once_its_account_has_one() {
     let board = board_in_the_space(&ts, &own, &client.me().await.id).await;
     assert!(boards_of(&client).await.contains(&board), "listed");
     assert_eq!(counted_in_the_space(&client).await, json!(1));
+    let opened_board = format!("{own_path}/boards/{board}/snapshot");
+    client.get(&opened_board).await.check_ok();
 
     let set = client
         .put("/users/me/password", &json!({"password": FIRST_PASSWORD}))
@@ -269,6 +271,7 @@ async fn a_space_takes_the_password_alone_once_its_account_has_one() {
     assert!(!closed.sso_required, "no provider is asked for: {closed:?}");
     check_asks_for_the_password(&client, &own_path).await;
     check_asks_for_the_password(&client, &format!("{own_path}/boards")).await;
+    check_asks_for_the_password(&client, &opened_board).await;
     for suffix in ["/archive/export", "/boards/search?q=board", "/audit"] {
         check_asks_for_the_password(&client, &format!("{own_path}{suffix}")).await;
     }
@@ -288,6 +291,7 @@ async fn a_space_takes_the_password_alone_once_its_account_has_one() {
     by_password.get(&own_path).await.check_ok();
     by_password.get(&org_path).await.check_ok();
     assert!(boards_of(&by_password).await.contains(&board), "listed");
+    by_password.get(&opened_board).await.check_ok();
     assert_eq!(counted_in_the_space(&by_password).await, json!(1));
     ts.teardown().await;
     fake.stop();

@@ -115,3 +115,49 @@ impl Time {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::time::{EARLIEST_MILLIS, LATEST_MILLIS};
+    use super::*;
+
+    /// A checked read begins `SELECT` and a space, first thing, in capitals; whatever
+    /// begins otherwise may write, or is written otherwise than the store writes one.
+    #[test]
+    fn only_a_plain_select_is_taken_for_a_checked_read() {
+        for text in ["SELECT 1", "SELECT id FROM users WHERE id = $1", "SELECT "] {
+            assert!(is_plain_select_text(text), "{text}");
+        }
+        for text in [
+            "WITH gone AS (DELETE FROM users RETURNING id) SELECT id FROM gone",
+            " SELECT 1",
+            "select 1",
+            "SELECTx",
+            "SELECT\n1",
+            "SELECT",
+            "",
+            "UPDATE users SET name = '' RETURNING id",
+        ] {
+            assert!(!is_plain_select_text(text), "{text}");
+        }
+    }
+
+    /// A time binds as a checked read's parameter where a `timestamptz` holds it, and its
+    /// two ends; any other is refused, naming it, before anything runs.
+    #[test]
+    fn a_time_no_database_holds_is_refused_as_a_parameter() {
+        for millis in [0, EARLIEST_MILLIS, LATEST_MILLIS, i64::MAX, i64::MIN] {
+            assert_eq!(
+                Time(millis).checked().ok(),
+                Some(PgTime(millis)),
+                "{millis}"
+            );
+        }
+        for millis in [EARLIEST_MILLIS - 1, LATEST_MILLIS + 1] {
+            assert!(
+                matches!(Time(millis).checked(), Err(StoreError::TimeOutOfRange(at)) if at == millis),
+                "{millis}"
+            );
+        }
+    }
+}

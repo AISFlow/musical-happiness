@@ -15,6 +15,7 @@ mod auth;
 mod block;
 mod block_ids;
 mod board_ops;
+mod board_snapshot;
 mod body;
 mod body_markdown;
 mod body_version;
@@ -136,6 +137,7 @@ pub use board_ops::{
     DuplicateAs, MAX_CARD_BATCH, NewCardAttachment, RestoredCards, default_blank_board_scaffolding,
     extract_card_due_first_date, extract_card_due_point, is_card_done,
 };
+pub use board_snapshot::BoardSnapshot;
 pub use body::{
     BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_VERSION, Body,
     BodyChange, BodyError, BodySummary, TaskCount,

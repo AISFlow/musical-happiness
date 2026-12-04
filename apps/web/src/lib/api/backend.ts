@@ -26,6 +26,7 @@ import type {
   Attachment,
   Backend,
   BoardDraft,
+  BoardSnapshot,
   BoardViewWriteResult,
   BodyDoc,
   BodyDocHears,
@@ -65,6 +66,7 @@ import type {
 import { openRoomLater } from '../state/doc-opener.ts';
 import { BlockTurns } from '../state/write.ts';
 
+import { readBoardSnapshot } from './board-snapshot.ts';
 import { ServerBlocks } from './block-requests.ts';
 import { ServerBulk } from './bulk-requests.ts';
 import { ServerContainers } from './container-requests.ts';
@@ -310,6 +312,22 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   }
   setContainerHidden(w: string, c: string, id: string, hidden: boolean): Promise<void> {
     return this.#sidebar.setContainerHidden(w, c, id, hidden);
+  }
+
+  boardSnapshot(boardId: string): Promise<BoardSnapshot> {
+    return readBoardSnapshot(
+      {
+        inWorkspace: <T>(...request: Parameters<ServerRequests['inWorkspace']>): Promise<T> =>
+          this.inWorkspace<T>(...request),
+        learnPlaces: (boards) => {
+          this.learnPlaces(boards);
+        },
+        learnView: (view) => {
+          this.#blocks.learnView(view);
+        },
+      },
+      boardId,
+    );
   }
 
   views(boardId: string): Promise<BoardView[]> {

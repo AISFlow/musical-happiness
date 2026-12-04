@@ -3,9 +3,10 @@
  * workspaces as the app starts (the organization they administer is found
  * among those, not by reading them again), the workspace it enters, read in
  * one request with its people, sidebar and lists (`getWorkspaceEntry`) and
- * not list by list, and the visit of a wiki that the reader goes to without a
- * page in the address, told with the page it opens on rather than first
- * without it.
+ * not list by list, a board it opens, read in one request with the people it
+ * names (`getBoardSnapshot`) and not read by read with a lookup of the names
+ * after, and the visit of a wiki that the reader goes to without a page in the
+ * address, told with the page it opens on rather than first without it.
  */
 import { expect, test } from '@playwright/test';
 
@@ -52,12 +53,27 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   const listByList = ['users', 'categories', 'boards', 'wikis', 'diaries', 'courses', 'trips'].map(
     (list) => `${inWorkspace}/${list}`,
   );
+  const ofBoard: string[] = [];
+  /** What the board was read with before its snapshot, a read each, and the lookup of the names. */
+  const readByRead = [
+    `${inWorkspace}/containers/${board.boardId}`,
+    `${inWorkspace}/boards/${board.boardId}/views`,
+    `${inWorkspace}/boards/${board.boardId}/cards`,
+    `${inWorkspace}/containers/${board.boardId}/members`,
+    `${inWorkspace}/containers/${board.boardId}/my-permissions`,
+  ];
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
     if (pathname === '/api/v1/users/me/workspaces') lists.push(request.url());
     const read = request.method() === 'GET';
     if (read && (pathname === `${inWorkspace}/entry` || listByList.includes(pathname)))
       entered.push(pathname);
+    const snapshot = pathname === `${inWorkspace}/boards/${board.boardId}/snapshot`;
+    if (
+      (read && (snapshot || readByRead.includes(pathname))) ||
+      (request.method() === 'POST' && pathname === `${inWorkspace}/users`)
+    )
+      ofBoard.push(`${request.method()} ${pathname}`);
   });
   const visits: Visit[] = [];
   /** Settles once the server has told the reader as being on `pageId`. */
@@ -92,6 +108,9 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   );
   await page.goto(boardPath(board, board.viewId));
   await expect(page.getByText('Kick-off')).toBeVisible();
+  // The board is read in one request, with the names it carries: none is looked up after.
+  const opened = `GET ${inWorkspace}/boards/${board.boardId}/snapshot`;
+  expect(ofBoard).toEqual([opened]);
   await administered;
   expect(lists).toHaveLength(1);
   // Read again, at most, as the live connection opens (a resync): by its entry still.
@@ -107,6 +126,8 @@ test('the workspaces are read once, and a wiki is told as visited once, with its
   expect(ofWiki).toEqual([expect.objectContaining({ cardId: firstPage.id })]);
 
   expect(lists).toHaveLength(1);
+  // Read again, at most, as the live connection opens (a resync): by its snapshot still.
+  expect(ofBoard.filter((asked) => asked !== opened)).toEqual([]);
   expect(errors).toEqual([]);
   await context.close();
 });

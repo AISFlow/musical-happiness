@@ -699,6 +699,7 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "getBoardCardPreviews",
     ),
     ("GET", "/boards/{boardId}/views", "getBoardViews"),
+    ("GET", "/boards/{boardId}/snapshot", "getBoardSnapshot"),
     ("GET", "/boards/{boardId}/views/{viewId}", "getBoardView"),
     (
         "PATCH",

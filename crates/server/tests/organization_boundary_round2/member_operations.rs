@@ -909,6 +909,7 @@ const MEMBER_READ_OPERATIONS: &[&str] = &[
     "searchWorkspaceBoards",
     "getContainer",
     "getCards",
+    "getBoardSnapshot",
     "getCard",
     "getCardByNumber",
     "getWikis",
