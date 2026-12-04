@@ -24,10 +24,13 @@ import type { WorkspacePath } from './requests.ts';
 /** How many boards' answers are kept at most: the last ones read. */
 export const KEPT_SNAPSHOTS = 8;
 
-/** The answer of a board's snapshot, and its tag. */
+/**
+ * The answer of a board's snapshot, as its body came, and its tag: each read
+ * of it is an answer of its own, which no reader can change for the next one.
+ */
 interface Kept {
   readonly etag: string;
-  readonly told: Schemas['BoardSnapshot'];
+  readonly body: string;
 }
 
 /** The answers of the boards read last, by board, the one read longest ago first. */
@@ -71,6 +74,8 @@ export interface SnapshotDeps {
   learnPlaces(boards: readonly Container[]): void;
   /** Each view as read, which later writes of it start from. */
   learnView(view: BoardView): void;
+  /** Whom the snapshot said its reader does not see: not asked for in the rest of this task. */
+  leaveUnasked(workspaceId: string, ids: ReadonlySet<string>): void;
 }
 
 /** The server's answer for `boardId`: the one kept, where the server says it is still the answer. */
@@ -79,39 +84,43 @@ async function told(deps: SnapshotDeps, boardId: string): Promise<Schemas['Board
   const kept = deps.kept.take(boardId);
   const headers: Record<string, string> = kept ? { 'If-None-Match': kept.etag } : {};
   const response = await deps.respond(path, { boardId }, { headers, cache: 'no-store' });
-  if (response.status === 304 && kept) return kept.told;
+  if (response.status === 304 && kept) return JSON.parse(kept.body) as Schemas['BoardSnapshot'];
+  let body: string;
   let answer: Schemas['BoardSnapshot'];
   try {
-    answer = (await response.json()) as Schemas['BoardSnapshot'];
+    body = await response.text();
+    answer = JSON.parse(body) as Schemas['BoardSnapshot'];
   } catch {
     deps.kept.forget(boardId);
     throw new BackendError(0, { detail: `GET ${path}: not the server's answer` });
   }
   const etag = response.headers.get('ETag');
-  if (etag) deps.kept.keep(boardId, { etag, told: answer });
+  if (etag) deps.kept.keep(boardId, { etag, body });
   else deps.kept.forget(boardId);
   return answer;
 }
 
 /**
- * Whom the snapshot answered for: everyone its own parts name (the board's
- * maker, the writers and assignees of its page of cards, its members) when it
- * told of all of them (`usersComplete`), else only those it told of. Asking
- * the server again for one of them finds nobody new.
+ * Whom the snapshot said its reader does not see: when it told of everyone its
+ * own parts name (`usersComplete`: the board's maker, the writers and assignees
+ * of its page of cards, its members), those of them it did not tell of. Past
+ * its bound it says nothing of whom it left out.
  */
-function settledBy(
+function unseenBy(
   answer: Schemas['BoardSnapshot'],
   board: Container,
   firstCards: readonly CardSummary[],
   members: readonly ContainerMember[],
 ): ReadonlySet<string> {
-  if (!answer.usersComplete) return new Set(answer.users.map((user) => user.id));
-  return new Set([
+  if (!answer.usersComplete) return new Set();
+  const told = new Set(answer.users.map((user) => user.id));
+  const named = [
     board.createdBy,
     ...authorIds(firstCards),
     ...assignedIds(firstCards, board.cardProperties),
     ...members.map(memberId),
-  ]);
+  ];
+  return new Set(named.filter((id) => !told.has(id)));
 }
 
 /**
@@ -142,6 +151,8 @@ export async function readBoardSnapshot(
   // The first page comes first, each card of it once.
   const firstCards = cards.slice(0, answer.cards.length);
   const members = answer.members.map(memberOf);
+  // The reading of the board, which follows in this task, does not ask for them.
+  deps.leaveUnasked(board.workspaceId, unseenBy(answer, board, firstCards, members));
   return {
     board,
     views,
@@ -149,6 +160,5 @@ export async function readBoardSnapshot(
     members,
     permissions: answer.permissions,
     users: answer.users.map(userOf),
-    settledUserIds: settledBy(answer, board, firstCards, members),
   };
 }

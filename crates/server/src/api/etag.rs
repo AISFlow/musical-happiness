@@ -20,19 +20,7 @@ pub(super) fn strong(parts: &[&[u8]]) -> String {
 
 /// A strong entity tag of `digest`: its bytes in lowercase hexadecimal, quoted.
 pub(super) fn quoted(digest: &[u8]) -> String {
-    let mut tag = String::with_capacity(2 + digest.len() * 2);
-    tag.push('"');
-    for byte in digest {
-        tag.push(lower_hex_digit(byte >> 4));
-        tag.push(lower_hex_digit(byte & 0x0f));
-    }
-    tag.push('"');
-    tag
-}
-
-/// The lower-case hexadecimal digit of a nibble.
-fn lower_hex_digit(nibble: u8) -> char {
-    char::from_digit(u32::from(nibble), 16).unwrap_or('0')
+    format!("\"{}\"", fvoci_model::lower_hex(digest))
 }
 
 /// Whether the request's `If-None-Match` names `current_etag` (or is `*`), compared

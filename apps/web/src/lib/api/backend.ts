@@ -329,6 +329,9 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
         learnView: (view) => {
           this.#blocks.learnView(view);
         },
+        leaveUnasked: (workspaceId, ids) => {
+          this.leaveUnasked(workspaceId, ids);
+        },
       },
       boardId,
     );

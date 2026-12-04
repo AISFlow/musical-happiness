@@ -200,6 +200,27 @@ describe('a form whose consent text changed', () => {
 });
 
 describe('a form whose choices changed', () => {
+  it('says the consent went when the form read again only changed its words', async () => {
+    const read = vi
+      .fn<PublicForms['read']>()
+      .mockResolvedValueOnce(FORM)
+      .mockResolvedValue({ ...FORM, consentText: 'New words.', consentDigest: NEW_DIGEST });
+    const unknown = new BackendError(400, {
+      errors: [{ pointer: '/values/gone', detail: 'not asked', reason: 'unknown' }],
+    });
+    opened(read, () => Promise.reject(unknown));
+    await filledIn();
+    await fireEvent.click(screen.getByTestId('intake-submit'));
+    expect(await screen.findByText('New words.')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('intake-failure')).toHaveTextContent(
+        /^The consent text changed while you filled in the form\..* This form changed while you filled it in\./,
+      );
+    });
+    expect(screen.getByTestId('intake-consent')).not.toBeChecked();
+    expect(screen.getByTestId('intake-consent')).toHaveAttribute('aria-invalid', 'true');
+  });
+
   it('is read again once, drops only the choices that went, and names their questions', async () => {
     const changed: PublicForm = {
       ...FORM,
@@ -270,6 +291,10 @@ describe('a form whose choices changed', () => {
     await fireEvent.click(screen.getByTestId('intake-submit'));
     expect(await screen.findByText(/The choices of Kind changed/)).toBeInTheDocument();
     expect(screen.getByText('New words.')).toBeInTheDocument();
+    // Why the box went unchecked is said first, as when the server refused the words.
+    expect(screen.getByTestId('intake-failure')).toHaveTextContent(
+      /^The consent text changed while you filled in the form\..* The choices of Kind changed/,
+    );
     const consent = screen.getByTestId('intake-consent');
     expect(consent).not.toBeChecked();
     expect(consent).toHaveAttribute('aria-invalid', 'true');

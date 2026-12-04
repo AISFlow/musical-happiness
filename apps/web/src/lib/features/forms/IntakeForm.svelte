@@ -50,6 +50,25 @@
     onChanged?: () => Promise<PublicForm | undefined>;
   }
 
+  /** What reading the form again changed of what was filled in. */
+  interface Reread {
+    /** The questions whose chosen options went. */
+    dropped: string[];
+    /** Whether the consent given went, as the form shows other words. */
+    consentWent: boolean;
+  }
+
+  /** What was agreed to: the words' digest, where the form told one. */
+  interface Agreement {
+    digest: string | undefined;
+  }
+
+  /**
+   * No agreement to `_words`, the words the form shows: what consent starts
+   * at, and goes back to whenever the words change.
+   */
+  const noAgreementTo = (_words: string): Agreement | undefined => undefined;
+
   let { form, send, onChanged }: Props = $props();
   const uid = $props.id();
 
@@ -63,10 +82,7 @@
    * form that shows other words, however it was read; one that shows the same
    * words keeps it.
    */
-  let agreedTo = $derived<{ digest: string | undefined } | undefined>(
-    // Taken back whenever the words shown change, and only then.
-    shownWords ? undefined : undefined,
-  );
+  let agreedTo = $derived(noAgreementTo(shownWords));
   const consent = $derived(agreedTo !== undefined);
   /** The reading of the form under way, once it changed; a later one replaces it. */
   let rereading = $state.raw<object>();
@@ -117,11 +133,11 @@
       agreedTo = undefined;
       errors = {};
       failure = m.intake_consent_changed();
-      const dropped = await readAgain();
-      if (dropped === undefined) return;
+      const read = await readAgain();
+      if (read === undefined) return;
       // Said as missing once the form read again is the one shown, if it asks for consent.
       if (form.consentRequired) errors = { '/consentAccepted': m.intake_error_consent() };
-      if (dropped.length > 0) choicesWent(dropped, failure);
+      if (read.dropped.length > 0) choicesWent(read.dropped, failure);
       return;
     }
     const found: Record<string, string> = {};
@@ -147,18 +163,21 @@
       return;
     }
     failure = m.intake_form_changed();
-    const dropped = await readAgain();
-    stale.push(...(dropped ?? []));
-    if (stale.length > 0) choicesWent(stale);
+    const read = await readAgain();
+    // A consent the form read again took back, as it shows other words, is said first.
+    const consentWent = read?.consentWent === true ? m.intake_consent_changed() : undefined;
+    if (consentWent !== undefined) failure = `${consentWent} ${failure}`;
+    stale.push(...(read?.dropped ?? []));
+    if (stale.length > 0) choicesWent(stale, consentWent);
   }
 
   /**
    * Reads the form again, once, and keeps what still applies of the answers
-   * (`keptAnswers`); the questions whose choices were dropped, or nothing if the
-   * form was not read, or a later reading is the one shown. A consent the
-   * form read again took back, as it shows other words, is said as missing.
+   * (`keptAnswers`): what the reading changed of what was filled in, or nothing
+   * if the form was not read, or a later reading is the one shown. A consent
+   * the form read again took back, as it shows other words, is said as missing.
    */
-  async function readAgain(): Promise<string[] | undefined> {
+  async function readAgain(): Promise<Reread | undefined> {
     const mine = {};
     rereading = mine;
     const agreed = agreedTo !== undefined;
@@ -167,10 +186,9 @@
       if (!fresh) return undefined;
       const kept = keptAnswers(fresh.fields, answers);
       answers = kept.answers;
-      if (agreed && agreedTo === undefined && form.consentRequired) {
-        errors = { ...errors, '/consentAccepted': m.intake_error_consent() };
-      }
-      return kept.dropped;
+      const consentWent = agreed && agreedTo === undefined && form.consentRequired;
+      if (consentWent) errors = { ...errors, '/consentAccepted': m.intake_error_consent() };
+      return { dropped: kept.dropped, consentWent };
     } finally {
       if (rereading === mine) rereading = undefined;
     }

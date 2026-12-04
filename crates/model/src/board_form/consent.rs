@@ -9,9 +9,9 @@
 //! changed back is the text that was agreed to, and a consent to it is taken again.
 
 use serde::Serialize;
-use sha2::{Digest as _, Sha256};
 
 use super::{BoardFormSettings, FormSubmission};
+use crate::sha256_hex;
 
 /// The number of hexadecimal digits of a [`consent_digest`].
 pub const CONSENT_DIGEST_CHARS: usize = 64;
@@ -20,14 +20,7 @@ pub const CONSENT_DIGEST_CHARS: usize = 64;
 /// stored), in lowercase hexadecimal.
 #[must_use]
 pub fn consent_digest(text: &str) -> String {
-    let digest = Sha256::digest(text.as_bytes());
-    let mut hex = String::with_capacity(CONSENT_DIGEST_CHARS);
-    for byte in digest {
-        for nibble in [byte >> 4, byte & 0x0f] {
-            hex.push(char::from_digit(u32::from(nibble), 16).unwrap_or('0'));
-        }
-    }
-    hex
+    sha256_hex(text.as_bytes())
 }
 
 /// What a submission agreed to: the consent text of the form as it was when the card

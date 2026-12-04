@@ -116,26 +116,20 @@ export async function handleBoardRefreshFailure(
 /**
  * Reads the board `boardId` of the workspace shown: at once where the backend
  * can (`boardSnapshot`), whose answer brings the names it carries, else read by
- * read. Whom the reading names and the backend did not answer for is asked for.
+ * read. Whom the reading names and the backend did not bring is asked for.
  */
 export async function readBoard(workspace: Workspace, boardId: string) {
   const backend = workspace.backend;
   const visit = workspace.info;
-  const read = backend.boardSnapshot
+  const { board, views, cards, members, permissions, users } = backend.boardSnapshot
     ? await backend.boardSnapshot(boardId)
     : await readOneByOne(backend, boardId, visit?.id);
-  const { board, views, cards, members, permissions, users, settledUserIds } = read;
   ofWorkspace(board, visit?.id);
   if (workspace.info === visit) {
     seedUsers(workspace, users);
-    const unsettled = (ids: readonly string[]) => ids.filter((id) => !settledUserIds.has(id));
-    const memberIds = unsettled(members.map(memberId));
+    const memberIds = members.map(memberId);
     const named = [...authorIds(cards), ...assignedIds(cards, board.cardProperties)];
-    // Asked for in the background, once the board is shown: whom the reading
-    // names and did not answer for (past the snapshot's bound, or on later pages).
-    void workspace.learnUsers(unsettled([board.createdBy, ...named, ...memberIds]), {
-      members: memberIds,
-    });
+    void workspace.learnUsers([board.createdBy, ...named, ...memberIds], { members: memberIds });
     listOpened(workspace, board);
   }
   return [board, views, cards, members, permissions] as const;
@@ -154,7 +148,7 @@ async function readOneByOne(
     backend.members(boardId),
     backend.myPermissions(boardId),
   ]);
-  return { board, views, cards, members, permissions, users: [], settledUserIds: new Set() };
+  return { board, views, cards, members, permissions, users: [] };
 }
 
 /**

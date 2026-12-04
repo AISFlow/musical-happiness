@@ -148,6 +148,25 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION board_forms_of_shared_boards() FROM PUBLIC;
 
+-- What a card was sent agreeing to is not rewritten: its line goes whole, with the card,
+-- and of the line only the form may go (`form_id` emptied, as the form's key does when
+-- the form is deleted).
+CREATE FUNCTION board_form_consents_are_kept() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NEW.form_id IS NULL
+       AND (NEW.org_id, NEW.card_id, NEW.consent_digest, NEW.consent_text, NEW.accepted_at)
+           IS NOT DISTINCT FROM
+           (OLD.org_id, OLD.card_id, OLD.consent_digest, OLD.consent_text, OLD.accepted_at) THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'what a card was sent agreeing to is not changed'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION board_form_consents_are_kept() FROM PUBLIC;
+
 CREATE FUNCTION organizations_keep_their_kind() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
@@ -732,6 +751,9 @@ CREATE TABLE board_form_consents (
 );
 CREATE INDEX board_form_consents_form_idx
     ON board_form_consents (form_id) WHERE form_id IS NOT NULL;
+CREATE TRIGGER board_form_consents_are_kept
+    BEFORE UPDATE ON board_form_consents
+    FOR EACH ROW EXECUTE FUNCTION board_form_consents_are_kept();
 ALTER TABLE board_form_consents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE board_form_consents FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON board_form_consents USING (

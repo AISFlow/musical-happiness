@@ -103,8 +103,6 @@ export interface BoardSnapshot {
   members: ContainerMember[];
   permissions: ContainerPermissions;
   users: User[];
-  /** Whom `users` answers for: asking for one of them again finds nobody new. */
-  settledUserIds: ReadonlySet<string>;
 }
 
 export interface Backend

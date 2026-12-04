@@ -87,6 +87,34 @@ async fn a_submission_is_checked_against_the_form_and_policy_as_they_are_when_it
     test.teardown().await;
 }
 
+/// Each column of the line of what the card `card_id` was sent agreeing to, written
+/// over: refused, by the trigger that keeps the line as it was stored.
+async fn refuses_a_rewrite_of_what_it_agreed_to(test: &TestStore, card_id: &str) {
+    for (column, value) in [
+        ("consent_text", "'Other words'".to_owned()),
+        (
+            "consent_digest",
+            format!("'{}'", consent_digest("Other words")),
+        ),
+        ("accepted_at", "now()".to_owned()),
+        ("card_id", format!("'{}'", new_id())),
+        ("form_id", format!("'{}'", new_id())),
+    ] {
+        let rewrite = format!(
+            "UPDATE board_form_consents SET {column} = {value} WHERE card_id = '{card_id}'"
+        );
+        let error = test
+            .execute_unchecked(&rewrite)
+            .await
+            .expect_err("what a card agreed to is not rewritten")
+            .to_string();
+        assert!(
+            error.contains("what a card was sent agreeing to is not changed"),
+            "{column}: {error}"
+        );
+    }
+}
+
 /// How many cards the board holds, and how many the form counts as its own.
 async fn taken(test: &TestStore, board_id: &str, form_id: &str) -> (usize, u64) {
     let cards = test
@@ -165,6 +193,7 @@ async fn a_card_keeps_the_words_it_was_sent_agreeing_to_and_other_words_are_refu
         Some("I agree".to_owned()),
         "the words agreed to stay what they were"
     );
+    refuses_a_rewrite_of_what_it_agreed_to(&test, &card.id).await;
 
     test.delete_board_form(&board_id, &made.id)
         .await
@@ -185,6 +214,12 @@ async fn a_card_keeps_the_words_it_was_sent_agreeing_to_and_other_words_are_refu
         None,
         "read with its board alone"
     );
+    // The line goes whole, as it does when its card is gone for good.
+    let gone = format!(
+        "DELETE FROM board_form_consents WHERE card_id = '{}'",
+        card.id
+    );
+    assert_eq!(test.execute_unchecked(&gone).await.expect("removed"), 1);
     test.teardown().await;
 }
 

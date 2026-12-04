@@ -41,6 +41,7 @@ mod csv_cell;
 mod date_value;
 mod deleted_item;
 mod diary;
+mod digest;
 mod favorite;
 mod file_lease;
 mod file_version;
@@ -248,6 +249,7 @@ pub use diary::{
     ParseMonthDayError, ParseMoodError, entry_body_updated_at, entry_date, entry_mood,
     is_empty_entry,
 };
+pub use digest::{lower_hex, sha256_hex};
 pub use favorite::{Favorite, FavoriteKind, MAX_FAVORITES, UnknownFavoriteKind};
 pub use file_lease::{FileLease, FileLeaseRequest, HeldFileLease};
 pub use file_version::{
