@@ -1318,11 +1318,15 @@
             "description": "What the reader may do there, as `getMyContainerPermissions` answers it."
           },
           "users": {
-            "description": "The people the board, its cards and its members name that the reader sees in the\nworkspace, as `getWorkspaceUsersById` answers for them: who made the board, who\nmade and last changed each card, whom the cards are given to, and the members.",
+            "description": "The people the board, its cards and its members name that the reader sees in the\nworkspace, as `getWorkspaceUsersById` answers for them: who made the board, who\nmade and last changed each card, whom the cards are given to, and the members,\nof the first `SNAPSHOT_USERS_MAX` the board names.",
             "items": {
               "$ref": "#/components/schemas/User"
             },
             "type": "array"
+          },
+          "usersComplete": {
+            "description": "Whether `users` answers for everyone the board names: false where it names more\nthan `SNAPSHOT_USERS_MAX` people, the rest of whom are asked for by name.",
+            "type": "boolean"
           },
           "views": {
             "description": "Its views, as `getBoardViews` lists them: the oldest first.",
@@ -1338,6 +1342,7 @@
           "members",
           "permissions",
           "users",
+          "usersComplete",
           "views"
         ],
         "type": "object"
@@ -4633,6 +4638,42 @@
         ],
         "type": "object"
       },
+      "FormConsentRecord": {
+        "description": "What a card a form made was sent agreeing to, as the board's admins read it with\nthe card: which words, by their digest and as they were, and when.",
+        "properties": {
+          "acceptedAt": {
+            "description": "When the card was stored with the consent, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "cardId": {
+            "description": "The card.",
+            "type": "string"
+          },
+          "consentDigest": {
+            "description": "The digest of the words agreed to (`consent_digest`), as the form told it and\nthe submission sent it back.",
+            "type": "string"
+          },
+          "consentText": {
+            "description": "The words agreed to, as the form had them when the card was stored.",
+            "type": "string"
+          },
+          "formId": {
+            "description": "The form it was sent through; none once the form is deleted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "acceptedAt",
+          "cardId",
+          "consentDigest",
+          "consentText"
+        ],
+        "type": "object"
+      },
       "FormField": {
         "additionalProperties": false,
         "description": "A property of the board that a form asks for.",
@@ -4680,6 +4721,13 @@
           "consentAccepted": {
             "description": "Whether the consent text was agreed to.",
             "type": "boolean"
+          },
+          "consentDigest": {
+            "description": "The `consentDigest` of the form as it was read: the words agreed to. Required\nwhere the form asks for consent; a consent to other words is refused (409,\n`consent_changed`).",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "note": {
             "description": "A note, the card's body: plain text, each line a paragraph.",
@@ -5163,7 +5211,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why it was refused, stable: the `reason` of the problem where it has one, else\nwhat the check found: `required` (missing or blank), `too_short`, `too_long`,\n`invalid_format` (not the form the member has), `invalid_characters`, `unknown`\n(the request has no such member), or `invalid` where no finer cause is told.",
+            "description": "Why it was refused, stable: the `reason` of the problem where it has one, else\nwhat the check found: `required` (missing or blank), `too_short`, `too_long`,\n`invalid_format` (not the form the member has), `invalid_characters`, `unknown`\n(the request has no such member), `unknown_option` (a choice the question no\nlonger offers: taken away or replaced since it was read), or `invalid` where no\nfiner cause is told.",
             "type": "string"
           }
         },
@@ -10539,6 +10587,11 @@
             "type": "/problems/copy-out-disabled"
           },
           {
+            "reason": "consent_changed",
+            "title": "Consent text changed",
+            "type": "/problems/consent-changed"
+          },
+          {
             "reason": "too_many_recipients",
             "title": "Too many recipients",
             "type": "/problems/too-many-recipients"
@@ -10751,6 +10804,13 @@
       "PublicBoardForm": {
         "description": "A form as whoever holds its address reads it: what it asks and says, and nothing of\nthe board, its organization or its people, nor what the form sets unasked.",
         "properties": {
+          "consentDigest": {
+            "description": "The digest of `consentText` (the SHA-256 of its UTF-8 bytes in lowercase\nhexadecimal), while consent is required: a submission sends it back as\n`consentDigest`, naming the words it agrees to.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "consentRequired": {
             "description": "Whether it is not sent without agreeing to `consentText`.",
             "type": "boolean"
@@ -17799,7 +17859,7 @@
     },
     "/api/v1/forms/{token}": {
       "get": {
-        "description": "What the form asks: its title, description and the labels of its title field and\nits button, whether it asks for consent and in which words, and its questions in\norder, each with the type of its answer, the options of a `select` or `multiSelect`,\nwhether it must be answered, and the earlier question whose answer shows it\n(`showWhen`). A question of a property the board no longer has, or that waits for a\nvalue no longer there, is left out. Nothing else of the board is told: not the\nboard, its workspace or organization, who made the form, the values it sets unasked,\nwhat it draws, or how many cards it took. No session is needed, and one that comes\nalong is not looked at. 404 unless the token opens a form that takes cards; 429 for\nan address that has had many such answers within a minute.",
+        "description": "What the form asks: its title, description and the labels of its title field and\nits button, whether it asks for consent and in which words (`consentText`) with\ntheir digest (`consentDigest`, the SHA-256 of the text's UTF-8 bytes in lowercase\nhexadecimal, told only where consent is asked for), and its questions in order, each with the type of its answer, the options of a `select` or `multiSelect`,\nwhether it must be answered, and the earlier question whose answer shows it\n(`showWhen`). A question of a property the board no longer has, or that waits for a\nvalue no longer there, is left out. Nothing else of the board is told: not the\nboard, its workspace or organization, who made the form, the values it sets unasked,\nwhat it draws, or how many cards it took. The token, the form, its board and the\npolicy of its organization are read in one snapshot: a new token or a change of the\nform or its board committed meanwhile is all of what is answered, or none of it. No\nsession is needed, and one that comes along is not looked at. 404 unless the token\nopens a form that takes cards; 429 for an address that has had many such answers\nwithin a minute.",
         "operationId": "getPublicForm",
         "parameters": [
           {
@@ -17845,7 +17905,7 @@
     },
     "/api/v1/forms/{token}/submit": {
       "post": {
-        "description": "Sends the form a card: its `title` (required), a `note` that becomes its body, the\nanswers to the form's questions by property (`values`), and `consentAccepted`,\nrequired true where the form asks for consent. A question that its `showWhen` hides\nneeds no answer, and what is sent for it is dropped; one that is shown and required\nmust be answered, and every answer must fit its property. What is refused is\nanswered 400 with every member at fault. The card is made by nobody, with the values\nthe form sets unasked over the answers, and the option its assignment draws; it is\ncounted as the form's in the same transaction, and whoever follows the board is told.\nThe answers are checked against the form, the board's properties and the\norganization's policy as they are when the card is stored. The answer is the form's\nthank-you message. No session is needed, and one that comes along is not looked at.\n404 unless the token opens a form that takes cards; 429 for an address that sent 30\ncards within ten minutes.",
+        "description": "Sends the form a card: its `title` (required), a `note` that becomes its body, the\nanswers to the form's questions by property (`values`), and `consentAccepted`,\nrequired true where the form asks for consent, with `consentDigest`, the digest of\nthe words agreed to as `getPublicForm` told it. Consent is taken only to the words\nthe form has as the card is stored: a digest of other words, or none where the form\nasks for consent (it asks where it did not when it was read), is answered 409 with\nthe reason `consent_changed`, and nothing is stored. A question that its `showWhen`\nhides needs no answer, and what is sent for it is dropped; one that is shown and\nrequired must be answered, and every answer must fit its property: a choice its\n`select` or `multiSelect` no longer offers (taken away or replaced since the form\nwas read) is refused under `/values/<propertyId>` with the reason `unknown_option`.\nWhat is refused is answered 400 with every member at fault. The card is made by nobody, with the values\nthe form sets unasked over the answers, and the option its assignment draws; it is\ncounted as the form's in the same transaction, with the words agreed to and when,\nwhich the board's admins read (`getCardFormConsent`), and whoever follows the board is\ntold. The answers are checked against the form, the board's properties and the\norganization's policy as they are when the card is stored: the policy is held\nagainst a change meanwhile, so that no card is taken once public links are off. The answer is the form's\nthank-you message. No session is needed, and one that comes along is not looked at.\n404 unless the token opens a form that takes cards; 429 for an address that sent 30\ncards within ten minutes.",
         "operationId": "submitPublicForm",
         "parameters": [
           {
@@ -25696,6 +25756,67 @@
         "x-fvoci-api-token": "read"
       }
     },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/cards/{cardId}/form-consent": {
+      "get": {
+        "description": "For the board's admins, as the routes of its forms are: the consent text of the\nform as it was when the card was sent through it (`consentText`), its digest\n(`consentDigest`, as the form told it and the submission sent it back), the form\n(`formId`, empty once the form is deleted) and when (`acceptedAt`). It is kept while\nthe card is in the trash, and read again once the card is restored; it goes when the\ncard does. 404 for a card the board does not have (one in its trash too), and for one\nthat was not sent through a form that asked for consent.",
+        "operationId": "getCardFormConsent",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the card.",
+            "in": "path",
+            "name": "cardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormConsentRecord"
+                }
+              }
+            },
+            "description": "What the card was sent agreeing to."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "What a card was sent agreeing to through an intake form",
+        "tags": [
+          "forms"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/boards/{boardId}/forms": {
       "get": {
         "description": "The forms of the board, the oldest first, with their tokens, how many cards each took\n(`submissionCount`) and how many of them each option of its assignment was drawn for\n(`assignmentCounts`). For the board's admins (403 for anybody else who sees it); a\nboard of the user's own space has none, and is not there (404).",
@@ -26147,7 +26268,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/snapshot": {
       "get": {
-        "description": "What a client reads of a board on opening it, in one answer read in one snapshot of\nthe database: the board (`board`) as `getContainer` answers it; its views (`views`)\nas `getBoardViews` lists them, oldest first; the first page of its cards (`cards`)\nas `getCards` answers it for `perPage` 1000 and nothing else asked, oldest first,\nwhere a full page says there may be more, which `getCards` reads from `page` 1 on;\nits members (`members`) as `getMembers` lists them to the user; what the user may do\nthere (`permissions`) as `getMyContainerPermissions` says; and the people these name\n(`users`) as `getWorkspaceUsersById` answers for them, oldest account first: who\nmade the board, who made and last changed each card of the page, whom those are\ngiven to in its properties of people, and its members. Whom the user does not see\nthere is left out, as one who does not exist.\n\nFor whoever may read the board and list its members, decided in the same snapshot,\nas `getBoardViews`, `getCards` and `getMembers` decide it: whoever works in the\nworkspace reads an open board without joining it; 404 for a board that is not there\nfor the user (none, one of another workspace, another kind of container, one they do\nnot see, or one they only manage), 403 for one they see without the permission. A\nsession's alone, as `getMembers` is: a personal API token is refused (403, reason\n`token_forbidden_endpoint`).",
+        "description": "What a client reads of a board on opening it, in one answer read in one snapshot of\nthe database: the board (`board`) as `getContainer` answers it; its views (`views`)\nas `getBoardViews` lists them, oldest first; the first page of its cards (`cards`)\nas `getCards` answers it for `perPage` 1000 and nothing else asked, oldest first,\nwhere a full page says there may be more, which `getCards` reads from `page` 1 on;\nits members (`members`) as `getMembers` lists them to the user; what the user may do\nthere (`permissions`) as `getMyContainerPermissions` says; and the people these name\n(`users`) as `getWorkspaceUsersById` answers for them: who made the board, who made\nand last changed each card of the page, whom those are given to in its properties of\npeople, then its members, each in the order of their identifiers. Whom the user does\nnot see there is left out, as one who does not exist. At most 500 people are told of:\npast them `usersComplete` is false, and the rest are asked for by name\n(`getWorkspaceUsersById`) where they are shown.\n\nFor whoever may read the board and list its members, decided in the same snapshot,\nas `getBoardViews`, `getCards` and `getMembers` decide it: whoever works in the\nworkspace reads an open board without joining it; 404 for a board that is not there\nfor the user (none, one of another workspace, another kind of container, one they do\nnot see, or one they only manage), 403 for one they see without the permission. A\nsession's alone, as `getMembers` is: a personal API token is refused (403, reason\n`token_forbidden_endpoint`).\n\nEvery answer carries a strong `ETag`, the digest of the snapshot's JSON and of the\nuser it was read for: a change of anything the snapshot tells the user (a card, a\nmember's name, a permission, whom the user sees) is another tag. A request whose\n`If-None-Match` names the tag of the snapshot as it reads now is answered 304 with no\nbody, once the snapshot is read and the user's access decided as above. The answer is\nthe user's alone and is checked again each time it is used (`Cache-Control: private,\nno-cache`, `Vary: Cookie, Authorization`).",
         "operationId": "getBoardSnapshot",
         "parameters": [
           {
@@ -26167,6 +26288,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The `ETag` of the snapshot the client keeps, as an answer of this operation told it to the same user: where the snapshot reads the same now, it is answered 304 with no body, and the client shows the one it keeps. A list of tags is compared with each, and `W/` before one is not looked at.",
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -26178,7 +26308,50 @@
                 }
               }
             },
-            "description": "The board, its views, cards and members, what the user may do there, and the people these name."
+            "description": "The board, its views, cards and members, what the user may do there, and the people these name.",
+            "headers": {
+              "Cache-Control": {
+                "description": "`private, no-cache`: the user's alone, checked again each time it is used.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The strong tag of the snapshot as it was read for the user.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "`Cookie, Authorization`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The snapshot reads as the one whose tag `If-None-Match` names. No body.",
+            "headers": {
+              "Cache-Control": {
+                "description": "`private, no-cache`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The strong tag of the snapshot, the one asked about.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Vary": {
+                "description": "`Cookie, Authorization`.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {
