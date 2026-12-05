@@ -65,6 +65,11 @@ pub struct Problem {
     #[serde(rename = "orgId", skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub org_id: Option<String>,
+    /// With the reason `plan_limit`, what of the organization's plan the request asks
+    /// for more of than it allows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub capability: Option<crate::Capability>,
 }
 
 /// One thing of a request that was refused, and where in the request it is: exactly

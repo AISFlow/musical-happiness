@@ -25,6 +25,7 @@ macro_rules! bind_params {
                 Param::OptJsonb(value) => query.bind(value),
                 Param::OptFloat(value) => query.bind(value),
                 Param::OptInt(value) => query.bind(value),
+                Param::OptBool(value) => query.bind(value),
                 Param::OptText(value) => query.bind(value),
                 Param::Bytes(value) => query.bind(value),
                 Param::Time(value) => query.bind(PgTime(value)),

@@ -13,6 +13,7 @@ use crate::blocks::insert_blocks;
 use crate::card_room;
 use crate::db::{Id, LockRank, Param, RowLock, Scope};
 use crate::directory::IN_USE;
+use crate::entitlements::{FormAlert, FormCount, OverPlan, alert_form_admins, count_form};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
@@ -33,6 +34,9 @@ pub struct FormCard<'a, R> {
     pub at: i64,
     /// The source of randomness the form's assignment draws from.
     pub rolls: R,
+    /// The most notifications a person has: the organization's administrators are told
+    /// once a month that its forms took the cap of its plan.
+    pub most_notifications: i64,
 }
 
 impl<R> std::fmt::Debug for FormCard<'_, R> {
@@ -83,8 +87,10 @@ impl Store {
     /// Returns [`StoreError::NotFound`] if the form takes no card under the token,
     /// [`StoreError::ConsentChanged`] if the submission consents to other words than
     /// the form asks to agree to, [`StoreError::Refused`] with every member of the
-    /// submission that is refused, and what [`Store::insert_blocks`] returns for the
-    /// card. Nothing is written for any of them.
+    /// submission that is refused, [`StoreError::OverPlan`] ([`OverPlan::FormQuota`])
+    /// once the organization's forms took the month's cap of its plan and a tenth more
+    /// ([`count_form`]), and what [`Store::insert_blocks`] returns for the card. Nothing
+    /// is written for any of them.
     pub async fn submit_board_form<R>(
         &self,
         submitted: FormCard<'_, R>,
@@ -100,6 +106,7 @@ impl Store {
             card_id,
             at,
             rolls,
+            most_notifications,
         } = submitted;
         self.transaction(async |scope| {
             hold_policy(scope, form_id).await?;
@@ -125,6 +132,11 @@ impl Store {
                 );
                 *counts.entry(option.to_owned()).or_default() += 1;
             }
+            let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+            let alert = match count_form(scope, &org_id, at).await? {
+                FormCount::Taken { alert } => alert,
+                FormCount::OverQuota => return Err(OverPlan::FormQuota.into()),
+            };
             let mut sql = scope.sql(
                 "UPDATE board_forms SET submission_count = submission_count + 1, \
                  assignment_counts = ",
@@ -137,6 +149,17 @@ impl Store {
             insert_blocks(scope, &mut blocks, "", NewBodyFiles::Recorded, telling).await?;
             if let Some(given) = &consent {
                 consents::record(scope, card_id, form_id, given, at).await?;
+            }
+            if alert {
+                let alert = FormAlert {
+                    org_id: &org_id,
+                    workspace_id: &board.workspace_id,
+                    board_id: container_id,
+                    card_id,
+                    at,
+                    most_notifications,
+                };
+                alert_form_admins(scope, &alert).await?;
             }
             let renumbered = card_room::take_renumbered(scope, [blocks[0].id.as_str()]).await?;
             let [card] = blocks;

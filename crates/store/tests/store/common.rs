@@ -163,8 +163,9 @@ pub(crate) async fn own_space_shape(system: &Store, user_id: &str) -> [Vec<Strin
 }
 
 /// The tables an account's own space has a row in when it is made, one in each.
-pub(crate) const OWN_SPACE_TABLES: [&str; 4] = [
+pub(crate) const OWN_SPACE_TABLES: [&str; 5] = [
     "organizations",
+    "org_entitlements",
     "workspaces",
     "organization_members",
     "workspace_members",

@@ -61,6 +61,7 @@ mod diaries;
 mod directory;
 mod email_change;
 mod email_revert;
+mod entitlements;
 mod error;
 mod favorites;
 mod file_refs;
@@ -167,6 +168,7 @@ pub use calendar_feed::{
 pub use category_containers::ContainerPlace;
 pub use clock::Clock;
 pub use comment_versions::DEFAULT_COMMENT_VERSIONS_KEPT;
+pub use connect::PoolStatus;
 pub use container_membership::Standing;
 pub use containers::{ContainerAccessFacts, Joined, MemberChange};
 pub use containers_and_blocks::{Creator, NewContainers, StreamBatch, StreamCreateError};
@@ -184,6 +186,7 @@ pub use email_change::{
     EMAIL_CHANGE_LIFETIME_MILLIS, EMAIL_CHANGE_LINK_LIFETIME_MILLIS, EmailChanged,
 };
 pub use email_revert::{EMAIL_REVERT_LIFETIME_MILLIS, EmailRevert, EmailReverted};
+pub use entitlements::{CountedUsage, OrgPlan, OverPlan, PlanGrant};
 pub use error::{StoreError, Taken};
 pub use favorites::{FavoriteAdded, StoredFavorite};
 pub use file_refs::NewBodyFiles;
@@ -384,17 +387,6 @@ pub(crate) const LOCK_TIMEOUT: Duration = Duration::from_secs(60);
 /// streams its blocks, is cut whole at the same 60 seconds by the server.
 const IDLE_IN_TRANSACTION_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// How the connection pool of a [`Store`] stands, as [`Store::pool_status`] reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PoolStatus {
-    /// The connections the pool holds, in use or idle.
-    pub connections: u32,
-    /// The connections the pool holds that are idle.
-    pub idle: u32,
-    /// The most connections the pool may hold.
-    pub max_connections: u32,
-}
-
 /// A handle to the database.
 ///
 /// Cloning is cheap and every clone uses the same connection pool. A handle reaches
@@ -429,6 +421,8 @@ struct Inner {
     body_versions_max_bytes: std::sync::atomic::AtomicU64,
     /// See [`Store::set_file_versions_kept`].
     file_versions_kept: std::sync::atomic::AtomicU32,
+    /// Whether the plans bound the organizations ([`Store::set_entitlement_mode`]).
+    entitlements_on: std::sync::atomic::AtomicBool,
     /// Who is told about the calls; see [`Store::observe`].
     observer: std::sync::OnceLock<Box<dyn Observer>>,
     visibility: visibility::Visibility,
@@ -558,24 +552,6 @@ impl Store {
     /// Whose rows this handle reaches.
     pub fn tenant(&self) -> Tenant {
         self.tenant
-    }
-
-    /// Returns how the connection pool stands: the connections it holds, those of them
-    /// that are idle, and how many it may hold.
-    pub fn pool_status(&self) -> PoolStatus {
-        let pool = &self.inner.pool;
-        let (size, idle, max) = (
-            pool.size(),
-            pool.num_idle(),
-            pool.options().get_max_connections(),
-        );
-        // Read one after the other, the two can pass each other: no more are idle than
-        // there are.
-        PoolStatus {
-            connections: size,
-            idle: u32::try_from(idle).unwrap_or(u32::MAX).min(size),
-            max_connections: max,
-        }
     }
 
     /// Returns the version string the database reports about itself.
@@ -739,6 +715,7 @@ impl Store {
         Scope::new(conn, self.tenant, self.versions_kept())
             .with_clock(&self.inner.clock)
             .noting_for_search(&self.inner.search_outbox)
+            .bounded_by_plans(&self.inner.entitlements_on)
             .noting(self.noting)
             .acting(self.agent.clone())
             .tracking_visibility(visibility)

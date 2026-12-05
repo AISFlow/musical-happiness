@@ -1,0 +1,90 @@
+//! The message that tells an administrator of an organization that its forms took the
+//! month's cap of its plan (`form_quota`): queued with the card that took it, once a
+//! month, and written as its turn comes while its recipient is still an administrator
+//! at the address it goes to.
+
+use fvoci_model::PeriodYm;
+use fvoci_store::ClaimedMail;
+use serde::Deserialize;
+
+use super::content::Content;
+use super::{Letter, Mailer, Written};
+use crate::app::App;
+use crate::app::language::Language;
+use crate::error::AppError;
+
+/// The payload the store queues the message with (`entitlements::alert`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FormQuotaMail {
+    /// The month whose cap the forms took.
+    period: PeriodYm,
+    /// The language of the recipient's settings, if any.
+    language: String,
+}
+
+impl App {
+    /// Writes the notice `mail`: withdrawn once its recipient is no longer an
+    /// administrator of the organization, or has another address.
+    pub(super) async fn write_form_quota(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
+        let Ok(fields) = Mailer::fields::<FormQuotaMail>(&mail.payload) else {
+            return Ok(Written::Unreadable);
+        };
+        let Some(user_id) = mail.user_id.as_deref() else {
+            return Ok(Written::Unreadable);
+        };
+        if !self
+            .store()
+            .administers_at(user_id, &mail.recipient)
+            .await?
+        {
+            return Ok(Written::Withdrawn);
+        }
+        let language = Language::first_of([Language::written_in(&fields.language)]);
+        let link = self.settings().server_url().at("/");
+        let content = Content::form_quota(&link, language, fields.period);
+        Ok(Written::Letter(
+            Letter {
+                to: mail.recipient.clone(),
+                content,
+            },
+            None,
+        ))
+    }
+}
+
+impl Content {
+    /// The notice that the forms of the recipient's organization took the cap of
+    /// `period`: they take a tenth more, then none until the next month, whose start is
+    /// told in UTC.
+    pub(super) fn form_quota(link: &str, language: Language, period: PeriodYm) -> Self {
+        let resets = period.resets_at().strftime("%Y-%m-%d %H:%M UTC");
+        let (subject, intro, ending) = match language {
+            Language::Korean => (
+                format!("양식 응답이 이번 달 한도에 이르렀습니다 ({period})"),
+                format!(
+                    "조직의 양식이 요금제의 {period} 응답 한도에 이르렀습니다. 한도의 10%까지는 \
+                     더 받고, 그 뒤의 응답은 새 달이 시작되는 {resets}까지 받지 않습니다."
+                ),
+                "조직 설정의 사용량에서 확인할 수 있습니다.",
+            ),
+            Language::English => (
+                format!("Your forms reached this month's limit ({period})"),
+                format!(
+                    "The forms of your organization reached its plan's limit of responses for \
+                     {period}. They take up to 10% more; after that, responses are refused \
+                     until the new month starts at {resets}."
+                ),
+                "You can see the usage in your organization's settings.",
+            ),
+        };
+        Self::letter(
+            subject.clone(),
+            Some(&subject),
+            &intro,
+            ending,
+            link,
+            language,
+        )
+    }
+}

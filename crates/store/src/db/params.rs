@@ -24,6 +24,8 @@ pub(crate) enum Param {
     OptFloat(Option<f64>),
     /// An integer that may be `NULL`.
     OptInt(Option<i64>),
+    /// A boolean that may be `NULL`.
+    OptBool(Option<bool>),
     /// Text that may be `NULL`.
     OptText(Option<String>),
     /// Bytes, bound to a `bytea` column.

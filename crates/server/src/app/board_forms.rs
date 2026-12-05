@@ -206,6 +206,7 @@ impl App {
                     card_id: &card_id,
                     at: now_millis(),
                     rolls: random_rolls(),
+                    most_notifications: super::notifications::LIMITS.most_of_a_person,
                 };
                 app.store_telling(ChangeNotification::Send)
                     .submit_board_form(submitted)

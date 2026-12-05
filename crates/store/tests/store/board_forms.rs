@@ -149,6 +149,7 @@ pub(crate) async fn send(
             card_id: &new_id(),
             at: 1_700_000_000_000,
             rolls: std::iter::repeat(roll),
+            most_notifications: 200,
         })
         .await
         .map(|taken| taken.card)

@@ -192,7 +192,7 @@ impl App {
             Err(error) => Err(error),
         };
         match queued {
-            Ok(()) => self.wake_mail(),
+            Ok(_) => self.wake_mail(),
             Err(error) => tracing::warn!(%error, "confirmation mail was not queued"),
         }
     }

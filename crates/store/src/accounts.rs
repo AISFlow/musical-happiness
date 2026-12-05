@@ -20,8 +20,7 @@ use crate::operator_compliance::{
     self, AgeConfirmation, NewAdminPrivilege, NewConsent, PrivilegeChange,
 };
 use crate::users;
-use crate::{Store, Tenant};
-use crate::{directory, handles, signups, workspaces};
+use crate::{Store, Tenant, directory, entitlements, handles, signups, workspaces};
 
 /// The organization somebody who signs up with the name of an organization starts in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -593,12 +592,13 @@ pub(crate) async fn take_address_from_signup(
 
 /// Makes the user a member of the scope's organization in `role`, unless they are one,
 /// whatever as; says whether they joined. Two at once for the same user both succeed,
-/// and one of them joins.
+/// and one of them joins; a new member only while the plan allows one more.
 pub(crate) async fn join_organization(
     scope: &mut Scope<'_>,
     user_id: &str,
     role: OrgRole,
 ) -> Result<bool, StoreError> {
+    entitlements::room_for_member(scope, user_id).await?;
     let now = scope.now_millis();
     let mut sql =
         scope.sql("INSERT INTO organization_members (org_id, user_id, role, created_at) VALUES (");

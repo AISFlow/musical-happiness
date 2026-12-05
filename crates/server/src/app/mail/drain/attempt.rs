@@ -218,6 +218,11 @@ impl App {
                     .await
             }
             MailKind::PrivacyNotice => self.write_privacy_notice(mail).await,
+            MailKind::FormQuota => {
+                self.in_mail_organization(mail)?
+                    .write_form_quota(mail)
+                    .await
+            }
         }
     }
 

@@ -43,6 +43,7 @@ mod date_value;
 mod deleted_item;
 mod diary;
 mod digest;
+mod entitlements;
 mod favorite;
 mod file_lease;
 mod file_version;
@@ -257,6 +258,12 @@ pub use diary::{
     is_empty_entry,
 };
 pub use digest::{lower_hex, sha256_hex};
+pub use entitlements::{
+    Capability, Ceilings, EntitlementGrant, EntitlementGrantRequest, EntitlementMode,
+    EntitlementOverrides, Entitlements, EntitlementsView, GRANT_REASON_LONGEST, InvalidGrant,
+    Limit, OperatorOrgEntitlements, OrgUsage, ParseCapabilityError, ParseEntitlementModeError,
+    ParsePeriodError, ParseTierError, PeriodYm, Tier, UsageMeters, form_grace,
+};
 pub use favorite::{Favorite, FavoriteKind, MAX_FAVORITES, UnknownFavoriteKind};
 pub use file_lease::{FileLease, FileLeaseRequest, HeldFileLease};
 pub use file_version::{
@@ -287,7 +294,7 @@ pub use invitation::{
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
 };
 pub use linked::{LinkedBlock, LinkedKind};
-pub use mail_outbox::{MailError, MailKind, MailLane, MailOutcome};
+pub use mail_outbox::{MailClass, MailError, MailKind, MailLane, MailOutcome};
 pub use mail_suppression::{
     MailEventSource, MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor,
     MailSuppressionLookup, MailSuppressionPage, MailSuppressionReason,

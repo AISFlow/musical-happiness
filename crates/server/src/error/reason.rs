@@ -102,6 +102,12 @@ reasons! {
     FileTooLarge => "file_too_large", "File too large";
     /// Storing the file would take the organization past `max_org_storage_bytes`.
     StorageFull => "storage_full", "Organization storage full";
+    /// The organization's plan allows no more of what the request asks for, which the
+    /// problem's `capability` names; the server's own limits are refused otherwise.
+    PlanLimit => "plan_limit", "Plan limit reached";
+    /// The form takes no more answers this month. Nothing of the plan of its
+    /// organization is told to whoever answers it.
+    FormQuota => "form_quota", "Form not taking answers";
     /// The archive is larger than the largest the server imports.
     ArchiveTooLarge => "archive_too_large", "Archive too large";
     /// An entry of the archive unpacks to more than an entry of its kind may.

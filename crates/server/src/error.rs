@@ -10,10 +10,7 @@
 //! status line and headers, is made in `error_response`: this module knows a status
 //! as a number and nothing else of HTTP.
 
-use fvoci_model::{
-    AuthParamError, BlockError, CategoryError, ContainerError, InvalidInput, Problem, Refusal,
-    Refusals, SubscriptionError, json_pointer,
-};
+use fvoci_model::{BlockError, ContainerError, InvalidInput, Problem, Refusals, json_pointer};
 use fvoci_store::StoreError;
 
 /// Where the server describes its kinds of problem: `/problems/<name>` is the `type`
@@ -213,6 +210,8 @@ struct More {
     retry_after: Option<u64>,
     /// The organization to sign in to, where that is what the error asks for.
     org_id: Option<String>,
+    /// What of its plan an organization may have no more of.
+    capability: Option<fvoci_model::Capability>,
 }
 
 impl std::fmt::Display for AppError {
@@ -709,6 +708,7 @@ impl AppError {
             retry_after: more.and_then(|more| more.retry_after),
             request_id: None,
             org_id: more.and_then(|more| more.org_id.clone()),
+            capability: more.and_then(|more| more.capability),
         }
     }
 }
@@ -866,6 +866,7 @@ impl From<StoreError> for AppError {
                 Self::bad_request("a time in the request is out of range")
             }
             StoreError::Conflict(_) => Self::conflict(error),
+            StoreError::OverPlan(over) => Self::from(over),
             StoreError::NotRestorable {
                 source: source @ BlockError::DayTaken { .. },
                 ..
@@ -915,27 +916,10 @@ impl From<Refusals> for AppError {
     }
 }
 
-impl From<AuthParamError> for AppError {
-    fn from(error: AuthParamError) -> Self {
-        Self::from(Refusals::from(Refusal::from(error)))
-    }
-}
-
-impl From<CategoryError> for AppError {
-    fn from(error: CategoryError) -> Self {
-        Self::from(error.into_refusals())
-    }
-}
-
-impl From<SubscriptionError> for AppError {
-    fn from(error: SubscriptionError) -> Self {
-        Self::from(error.into_refusals())
-    }
-}
-
 mod account_errors;
 mod model_errors;
 mod or_missing;
+mod plan_limit;
 mod reason;
 #[cfg(test)]
 mod tests;

@@ -774,7 +774,8 @@ async fn what_two_organizations_store_stays_apart_in_every_table() {
         }
         assert!(our_rows > 0, "{table}: the test stores a row of ours");
         // An organization, its provider of sign-ins, the one it moved away from, its
-        // pending settings and its settings of the AI assistant are one of each.
+        // pending settings, its settings of the AI assistant, its plan and the usage of
+        // the month are one of each.
         let one_of_each = [
             "organizations",
             "oidc_providers",
@@ -782,6 +783,8 @@ async fn what_two_organizations_store_stays_apart_in_every_table() {
             "oidc_pending_providers",
             "org_ai_settings",
             "org_geo_settings",
+            "org_entitlements",
+            "org_usage",
         ];
         if one_of_each.contains(&table.as_str()) {
             assert_eq!((our_rows, their_rows), (1, 1), "each reaches its own alone");

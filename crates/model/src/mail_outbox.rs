@@ -57,6 +57,26 @@ pub enum MailKind {
     DueReminder,
     /// The yearly notice of how an account's data was used (PIPA Article 20-2).
     PrivacyNotice,
+    /// The notice to an administrator of an organization that its forms took the
+    /// month's cap of its plan: once a month.
+    FormQuota,
+}
+
+/// Whether a message counts against its organization's mail of the month
+/// ([`MailKind::class`]). Either way the suppression list, the pace and the limits of
+/// an address hold it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MailClass {
+    /// What the law has sent or what keeps an account safe: a reset, a confirmation or
+    /// change of an address, a notice under PIPA (Articles 20 and 20-2 today; a breach
+    /// under Article 34, a policy or a subprocessor under Articles 30 and 26, the
+    /// confirmation of an export or a deletion under Articles 35 to 37 when they come),
+    /// and the notice of the cap itself. Never counted against an organization's cap,
+    /// nor held by it.
+    StatutoryOrSecurity,
+    /// What a workspace's work sends: invitations, due reminders, the mail of
+    /// automations. Counted against the cap; past it, the message ends `over_quota`.
+    WorkspaceOperational,
 }
 
 /// The lanes of the outbox, first first: what lets a person into their own account goes
@@ -102,6 +122,7 @@ words!(
     Invitation => "invitation",
     DueReminder => "due_reminder",
     PrivacyNotice => "privacy_notice",
+    FormQuota => "form_quota",
 );
 
 impl MailKind {
@@ -114,8 +135,24 @@ impl MailKind {
             | Self::EmailChange
             | Self::EmailChanged
             | Self::EmailReverted => MailLane::Recovery,
-            Self::Invitation | Self::DueReminder => MailLane::Invitations,
+            Self::Invitation | Self::DueReminder | Self::FormQuota => MailLane::Invitations,
             Self::PrivacyNotice => MailLane::Notices,
+        }
+    }
+
+    /// Whether a message of this kind counts against its organization's mail of the
+    /// month. Every kind is named: a new one is classed where it is added.
+    #[must_use]
+    pub const fn class(self) -> MailClass {
+        match self {
+            Self::PasswordReset
+            | Self::EmailVerification
+            | Self::EmailChange
+            | Self::EmailChanged
+            | Self::EmailReverted
+            | Self::PrivacyNotice
+            | Self::FormQuota => MailClass::StatutoryOrSecurity,
+            Self::Invitation | Self::DueReminder => MailClass::WorkspaceOperational,
         }
     }
 
@@ -141,6 +178,8 @@ pub enum MailOutcome {
     /// What it was written of no longer stands (its link ended, its account went, its
     /// sender may no longer send it): it was not sent.
     Withdrawn,
+    /// Its organization had sent its plan's mail of the month: it was not sent.
+    OverQuota,
 }
 
 words!(
@@ -151,6 +190,7 @@ words!(
     Suppressed => "suppressed",
     GivenUp => "given_up",
     Withdrawn => "withdrawn",
+    OverQuota => "over_quota",
 );
 
 /// Why the last attempt at a message did not send it: kept with the message, without a
@@ -208,5 +248,22 @@ mod tests {
         assert!(!MailKind::Invitation.goes_first());
         assert!(MailLane::Recovery.number() < MailLane::Invitations.number());
         assert!(MailLane::Invitations.number() < MailLane::Notices.number());
+    }
+
+    #[test]
+    fn only_a_workspaces_work_counts_against_the_cap() {
+        let counted: Vec<MailKind> = MailKind::ALL
+            .into_iter()
+            .filter(|kind| kind.class() == MailClass::WorkspaceOperational)
+            .collect();
+        assert_eq!(counted, [MailKind::Invitation, MailKind::DueReminder]);
+        assert_eq!(
+            MailKind::PasswordReset.class(),
+            MailClass::StatutoryOrSecurity
+        );
+        assert_eq!(
+            MailKind::PrivacyNotice.class(),
+            MailClass::StatutoryOrSecurity
+        );
     }
 }

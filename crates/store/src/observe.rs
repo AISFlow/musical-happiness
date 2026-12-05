@@ -120,6 +120,7 @@ impl Outcome {
             | StoreError::TimeOutOfRange(_)
             | StoreError::Conflict(_)
             | StoreError::NoLongerWorksIn(_)
+            | StoreError::OverPlan(_)
             | StoreError::NotRestorable { .. }
             | StoreError::Stale { .. }
             | StoreError::DocumentWritten { .. } => Self::Refused,

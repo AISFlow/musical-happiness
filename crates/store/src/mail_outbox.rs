@@ -17,7 +17,7 @@
 use fvoci_model::{MailError, MailKind, MailLane, MailOutcome};
 
 use crate::Store;
-use crate::db::{Id, OptId, Param, Row, RowLock, Scope, Sql, Time};
+use crate::db::{Id, OptId, OptTime, Param, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// The most rows one pass of [`Store::prune_mail_outbox`] deletes in a transaction.
@@ -163,14 +163,18 @@ pub struct PrunedMail {
     pub given_up: Vec<MailKind>,
 }
 
-/// Queues `mail` in the transaction of `scope`.
+/// Queues `mail` in the transaction of `scope`, and says whether it was held past its
+/// organization's mail of the month: then it ends `over_quota` as it is queued, unsent
+/// ([`crate::entitlements::over_mail_quota`]).
 pub(crate) async fn insert_mail(
     scope: &mut Scope<'_>,
     mail: &NewMail<'_>,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
+    let held = crate::entitlements::over_mail_quota(scope, mail).await?;
+    let ended = held.then_some(MailOutcome::OverQuota.as_str().to_owned());
     let mut sql = scope.sql(
         "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, org_id, payload, \
-         created_at, not_before) VALUES (",
+         created_at, not_before, outcome, outcome_at) VALUES (",
     );
     sql.bind(Id(mail.id))
         .push_bind(", ", mail.kind.as_str())
@@ -181,9 +185,11 @@ pub(crate) async fn insert_mail(
         .push_bind(", ", Param::Jsonb(mail.payload.as_str().to_owned()))
         .push_bind(", ", Time(mail.now))
         .push_bind(", ", Time(mail.now))
+        .push_bind(", ", Param::OptText(ended))
+        .push_bind(", ", OptTime(held.then_some(mail.now)))
         .push(")");
     scope.execute(sql).await?;
-    Ok(())
+    Ok(held)
 }
 
 /// The columns a [`ClaimedMail`] is read from, in [`claimed_from_row`]'s order.
@@ -233,20 +239,25 @@ fn push_due(sql: &mut Sql, now: i64) {
 
 impl Store {
     /// Queues every message of `mails`, all or none, in one transaction: for a cause
-    /// that is no transaction of the store (a request that mails, a resend).
+    /// that is no transaction of the store (a request that mails, a resend). Returns the
+    /// kinds of those held past their organization's mail of the month, which ended
+    /// `over_quota` unsent.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails; nothing is queued then.
-    pub async fn queue_mail(&self, mails: &[NewMail<'_>]) -> Result<(), StoreError> {
+    pub async fn queue_mail(&self, mails: &[NewMail<'_>]) -> Result<Vec<MailKind>, StoreError> {
+        let mut held = Vec::new();
         if mails.is_empty() {
-            return Ok(());
+            return Ok(held);
         }
         self.transaction(async |scope| {
             for mail in mails {
-                insert_mail(scope, mail).await?;
+                if insert_mail(scope, mail).await? {
+                    held.push(mail.kind);
+                }
             }
-            Ok(())
+            Ok(held)
         })
         .await
     }

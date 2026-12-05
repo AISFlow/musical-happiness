@@ -21,7 +21,9 @@ use sqlx::types::Uuid;
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
-use crate::db::{FromRow, Id, LockRank, OptId, PgTime, Row, RowLock, Scope, Time, checked_select};
+use crate::db::{
+    FromRow, Id, LockRank, OptId, Param, PgTime, Row, RowLock, Scope, Time, checked_select,
+};
 use crate::error::StoreError;
 use crate::oidc::{Identity, StoredProvider};
 
@@ -207,6 +209,7 @@ impl Store {
                     Ok(origin) => origin,
                     Err(refused) => return Ok(refused),
                 };
+                crate::entitlements::room_for_tokens(scope, token).await?;
                 let mut sql = scope.sql(
                     "INSERT INTO api_tokens (id, user_id, name, token_prefix, token_hash, \
                      scope, allow_personal_space, notify_self, origin_provider_id, \
@@ -225,18 +228,12 @@ impl Store {
                         ", ",
                         OptId(origin.as_ref().map_or("", |origin| &origin.provider_id)),
                     )
+                    .push_bind(", ", Param::OptInt(origin.as_ref().map(|origin| origin.revision)))
                     .push_bind(
                         ", ",
-                        crate::db::Param::OptInt(origin.as_ref().map(|origin| origin.revision)),
+                        Param::OptText(origin.as_ref().map(|origin| origin.issuer.clone())),
                     )
-                    .push_bind(
-                        ", ",
-                        crate::db::Param::OptText(origin.as_ref().map(|origin| origin.issuer.clone())),
-                    )
-                    .push_bind(
-                        ", ",
-                        crate::db::Param::OptText(origin.and_then(|origin| origin.subject)),
-                    )
+                    .push_bind(", ", Param::OptText(origin.and_then(|origin| origin.subject)))
                     .push_bind(", ", Time(token.created_at))
                     .push_bind(", ", Time(token.expires_at))
                     .push(")");
@@ -323,7 +320,7 @@ impl Store {
             sql.bind(Time(now))
                 .push_bind(
                     ", last_used_address = ",
-                    crate::db::Param::OptText(address.map(str::to_owned)),
+                    Param::OptText(address.map(str::to_owned)),
                 )
                 .push_bind(" WHERE id = ", Id(token_id))
                 .push_bind(" AND (last_used_at IS NULL OR last_used_at < ", Time(now))

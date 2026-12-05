@@ -2,7 +2,8 @@
 //! problems the API answers with.
 
 use fvoci_model::{
-    BlockError, CardError, ContainerError, RELATION_LIMIT, RelationError, RelationProblem,
+    AuthParamError, BlockError, CardError, CategoryError, ContainerError, RELATION_LIMIT, Refusal,
+    Refusals, RelationError, RelationProblem, SubscriptionError,
 };
 
 use super::{AppError, Reason, Subject};
@@ -150,5 +151,23 @@ impl AppError {
         let mut error = Self::bad_request(refused).with_field(member);
         error.subject = Some(Subject::Board);
         error
+    }
+}
+
+impl From<AuthParamError> for AppError {
+    fn from(error: AuthParamError) -> Self {
+        Self::from(Refusals::from(Refusal::from(error)))
+    }
+}
+
+impl From<CategoryError> for AppError {
+    fn from(error: CategoryError) -> Self {
+        Self::from(error.into_refusals())
+    }
+}
+
+impl From<SubscriptionError> for AppError {
+    fn from(error: SubscriptionError) -> Self {
+        Self::from(error.into_refusals())
     }
 }

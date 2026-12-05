@@ -38,7 +38,7 @@ const HOUR_MILLIS: i64 = 60 * 60 * 1000;
 /// and put back, a card given again, the comments of a busy card); a hundred new ones
 /// from one person to another within the hour, the rest joining only those; and ten
 /// thousand to a person.
-const LIMITS: NotificationLimits = NotificationLimits {
+pub(super) const LIMITS: NotificationLimits = NotificationLimits {
     same_within_millis: HOUR_MILLIS,
     most_made_by_one: 100,
     made_within_millis: HOUR_MILLIS,

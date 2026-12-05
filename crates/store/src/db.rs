@@ -78,6 +78,9 @@ pub(crate) struct Scope<'c> {
     /// Whether the store notes changes for the search server
     /// ([`crate::Store::keep_search_outbox`]); `None` for a scope that notes none.
     search_outbox: Option<&'c AtomicBool>,
+    /// Whether the plans bound the organizations ([`crate::Store::set_entitlement_mode`]);
+    /// `None` for a scope they do not.
+    plans: Option<&'c AtomicBool>,
     /// Whether the writes of blocks of this scope note whom to tell
     /// ([`crate::Store::telling_nobody`], [`crate::Store::quietly`]).
     noting: Noting,
@@ -135,6 +138,7 @@ impl<'c> Scope<'c> {
             revisions: None,
             versions_kept,
             search_outbox: None,
+            plans: None,
             noting: Noting::Named,
             agent: None,
             renumbered: std::collections::BTreeSet::new(),
