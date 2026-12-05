@@ -5,9 +5,10 @@
 //! A header written anywhere else names it another way (no `filename*`, a name that ends
 //! the header, a silent `attachment` with no name), so the production code
 //! ([`crate::production`]) names the header in that module alone: neither the constant
-//! `CONTENT_DISPOSITION`, by whatever path or under whatever name it is brought in, nor
-//! the text `content-disposition` in any case, in code or in a macro. Attributes are not
-//! read: the contract's description of a response names the header it carries.
+//! `CONTENT_DISPOSITION`, by whatever path or under whatever name it is brought in, nor a
+//! text that holds `content-disposition` in any case (a whole header line written by
+//! hand as much as its name), in code or in a macro. Attributes are not read: the
+//! contract's description of a response names the header it carries.
 
 use anyhow::Result;
 use proc_macro2::{TokenStream, TokenTree};
@@ -30,7 +31,7 @@ const HELPER: &[&str] = &["fvoci_server", "api", "disposition"];
 /// The name of the header's constant in `http::header`.
 const CONSTANT: &str = "CONTENT_DISPOSITION";
 
-/// The name of the header, which a text names it by in any case.
+/// The name of the header, which a text that holds it names it by, in any case.
 const HEADER: &str = "content-disposition";
 
 /// The guard's places in the workspace.
@@ -74,7 +75,7 @@ impl Reader {
     }
 
     fn text(&mut self, line: usize, text: &str) {
-        if text.eq_ignore_ascii_case(HEADER) {
+        if text.to_ascii_lowercase().contains(HEADER) {
             self.lines.push((
                 line,
                 "names the header content-disposition outside api::disposition",
@@ -158,6 +159,10 @@ mod tests {
             "fn a() { let _ = b\"content-disposition\"; }",
             "fn a() { let _ = vec![(\"content-disposition\", 1)]; }",
             "fn a() { let _ = vec![(header::CONTENT_DISPOSITION, 1)]; }",
+            "fn a() { let _ = \"content-disposition: form-data\"; }",
+            "fn a() { let _ = b\"Content-Disposition: attachment\\r\\n\"; }",
+            "fn a() { let _ = format!(\"Content-Disposition: attachment; filename={x}\"); }",
+            "fn a() { write!(out, \"\\r\\nCONTENT-DISPOSITION: inline\").ok(); }",
         ] {
             let places = found(&elsewhere, text);
             assert_eq!(places.len(), 1, "{text}: {places:?}");
@@ -185,8 +190,8 @@ mod tests {
         for text in [
             "#[utoipa::path(get, responses((status = 200, headers((\"Content-Disposition\" = String)))))]\nfn a() {}",
             "/// Sent with `Content-Disposition: attachment`.\nfn a() {}",
-            "fn a() { let _ = \"content-disposition: form-data\"; }",
             "fn a() { let _ = \"disposition\"; let content_disposition = 1; }",
+            "fn a() { let _ = \"content disposition\"; }",
             "use super::disposition::{Disposition, content_disposition};",
         ] {
             assert_eq!(found(&elsewhere, text), NONE, "{text}");
