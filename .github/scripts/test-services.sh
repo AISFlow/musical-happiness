@@ -16,13 +16,13 @@
 # official `postgres` of its major, on the same Debian (trixie), with pgvector's
 # extension `vector` available. A digest names the image and Docker reads no tag beside
 # it, so each start checks the image itself: that the pin is an index for linux/amd64
-# and linux/arm64 (asking the registry), then in the container the major, `vector`, the
-# Debian and glibc collation of the stock images, and the host's machine. It creates no
-# extension. Like xtask's, it keeps nothing durable: the databases live for one job.
-# Each has a name and a port of its own, so that no run of xtask takes it for its own.
-# The addresses of the PostgreSQL started last are the ones the job's later steps see.
-# The credentials are the tests' own, of a database that lives for one job on the
-# runner's loopback interface.
+# and linux/arm64 (asking the registry), then in the container the major, `vector` of
+# the tag's version, the Debian and glibc collation of the stock images, and the host's
+# machine. It creates no extension. Like xtask's, it keeps nothing durable: the
+# databases live for one job. Each has a name and a port of its own, so that no run of
+# xtask takes it for its own. The addresses of the PostgreSQL started last are the ones
+# the job's later steps see. The credentials are the tests' own, of a database that
+# lives for one job on the runner's loopback interface.
 set -euo pipefail
 
 POSTGRES=fvoci-test-postgres
@@ -59,7 +59,7 @@ wait_for() {
 postgres() {
   local major=$1 image=$2
   local name=${FVOCI_TEST_PG_CONTAINER:-$3} port=${FVOCI_TEST_PG_PORT:-$4}
-  local platforms version vector machine host codename collation
+  local platforms version vector wanted machine host codename collation
   if ! [[ $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
     echo "FVOCI_TEST_PG_PORT is no port: $port" >&2
     return 2
@@ -96,6 +96,13 @@ postgres() {
     "SELECT default_version FROM pg_available_extensions WHERE name = 'vector'")
   if [[ -z $vector ]]; then
     echo "$name: the image $image has no extension vector (pgvector)" >&2
+    return 1
+  fi
+  # The version of pgvector the tag names (`pgvector/pgvector:<version>-pg<major>-…`).
+  wanted=${image#pgvector/pgvector:}
+  wanted=${wanted%%-pg*}
+  if [[ $vector != "$wanted" ]]; then
+    echo "$name: the image $image has vector $vector, not $wanted" >&2
     return 1
   fi
   # The machine of the image that runs: the host's, not another's under emulation.
