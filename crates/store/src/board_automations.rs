@@ -27,11 +27,13 @@ use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 
 mod apply;
+mod decide;
 mod dry_run;
 pub(crate) mod due;
 mod engine;
 mod owner;
 pub(crate) mod rows;
+mod run;
 
 pub use due::DueFired;
 pub(crate) use engine::{

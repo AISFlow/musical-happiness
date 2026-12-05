@@ -3,17 +3,17 @@
 
 use fvoci_model::{
     AUTOMATION_ACTIONS_PER_WRITE, AutomationDryRun, AutomationDryRunRequest, AutomationEvent,
-    Block, BlockFields, BlockType, CARD_VALUES_FIELD, ContainerKind, DryRunRule, DryRunVerdict,
-    JsonMap, PlanRefusal, plan_automation,
+    AutomationRunReason, Block, BlockFields, BlockType, CARD_VALUES_FIELD, Container,
+    ContainerKind, DryRunRule, DryRunVerdict, JsonMap,
 };
 use serde_json::Value;
 
-use super::owner::{all_people_of, standing};
+use super::decide::{Ask, Decision, Owners, decide};
 use super::rows::{RULE_COLUMNS, automation_of};
 use crate::Store;
 use crate::blocks;
 use crate::containers;
-use crate::db::Id;
+use crate::db::{Id, Row, Scope};
 use crate::error::StoreError;
 
 impl Store {
@@ -57,70 +57,107 @@ impl Store {
             sql.push_bind("container_id = ", Id(board_id))
                 .push(" ORDER BY created_at, id");
             let rows = scope.fetch_all(sql).await?;
-            let (now, definitions) = (scope.now_millis(), &board.card_properties);
-            let mut current = after.clone();
-            let mut budget = AUTOMATION_ACTIONS_PER_WRITE;
-            let mut rules = Vec::with_capacity(rows.len());
-            for row in &rows {
-                let automation = automation_of(row)?;
-                let settings = &automation.settings;
-                let fired_by = AutomationEvent::Written {
+            let fired_by = request
+                .properties
+                .is_some()
+                .then_some(AutomationEvent::Written {
                     before: Some(&card),
                     from_form: false,
-                };
-                let mut effects = Vec::new();
-                let verdict = if !settings.enabled {
-                    DryRunVerdict::Disabled
-                } else if automation.paused.is_some() {
-                    DryRunVerdict::Paused
-                } else if request.properties.is_some()
-                    && !settings.trigger.fires_on(fired_by, &after, definitions)
-                {
-                    DryRunVerdict::NotTriggered
-                } else if !settings.conditions_hold(&after, definitions) {
-                    DryRunVerdict::ConditionsUnmet
-                } else if !match standing(scope, &automation.owner_id, &board).await? {
-                    Some(standing) => gate.is_some_and(|gate| gate(&standing)),
-                    None => false,
-                } {
-                    DryRunVerdict::Paused
-                } else {
-                    match plan_automation(settings, &current, &board, now) {
-                        Err(PlanRefusal::Stale) => DryRunVerdict::Paused,
-                        Err(PlanRefusal::CompletesRepeating) => DryRunVerdict::CompletesRepeating,
-                        Ok(_) if settings.actions.len() > budget => DryRunVerdict::ActionCap,
-                        // Whom it would give the card to left the workspace: it would pause.
-                        Ok(_)
-                            if !all_people_of(
-                                scope,
-                                &board.workspace_id,
-                                &settings.users_given_cards(),
-                            )
-                            .await? =>
-                        {
-                            DryRunVerdict::Paused
-                        }
-                        Ok(plan) => {
-                            budget -= settings.actions.len();
-                            current = with_values(&current, &plan.values);
-                            effects = plan.effects;
-                            DryRunVerdict::Fires
-                        }
-                    }
-                };
-                rules.push(DryRunRule {
-                    automation_id: automation.id,
-                    name: automation.settings.name,
-                    verdict,
-                    effects,
                 });
-            }
+            let asking = Asking {
+                board: &board,
+                after: &after,
+                fired_by,
+                now: scope.now_millis(),
+            };
+            let rules = asking.rules(scope, &rows, Owners::new(gate)).await?;
             Ok(AutomationDryRun {
                 card_id: card.id,
                 rules,
             })
         })
         .await
+    }
+}
+
+/// What a dry run asks every rule of a board of.
+struct Asking<'a> {
+    board: &'a Container,
+    /// The card as the write would leave it.
+    after: &'a Block,
+    fired_by: Option<AutomationEvent<'a>>,
+    now: i64,
+}
+
+impl Asking<'_> {
+    /// What each rule of `rows` would do, in their order, each on the card as those
+    /// before it would leave it.
+    async fn rules(
+        &self,
+        scope: &mut Scope<'_>,
+        rows: &[Row],
+        mut owners: Owners,
+    ) -> Result<Vec<DryRunRule>, StoreError> {
+        let mut current = self.after.clone();
+        let mut budget = AUTOMATION_ACTIONS_PER_WRITE;
+        let mut rules = Vec::with_capacity(rows.len());
+        for row in rows {
+            // A rule that cannot be read pauses where it would run.
+            let Ok(automation) = automation_of(row) else {
+                rules.push(DryRunRule {
+                    automation_id: row.id(0)?,
+                    name: row.text(2)?,
+                    verdict: DryRunVerdict::Paused,
+                    effects: Vec::new(),
+                });
+                continue;
+            };
+            let mut effects = Vec::new();
+            let verdict = if !automation.settings.enabled {
+                DryRunVerdict::Disabled
+            } else if automation.paused.is_some() {
+                DryRunVerdict::Paused
+            } else {
+                let ask = Ask {
+                    board: self.board,
+                    after: self.after,
+                    fired_by: self.fired_by,
+                    current: &current,
+                    budget,
+                    now: self.now,
+                };
+                match decide(scope, &mut owners, &automation, &ask).await? {
+                    Decision::NotTriggered => DryRunVerdict::NotTriggered,
+                    Decision::Unmet => DryRunVerdict::ConditionsUnmet,
+                    Decision::Pauses(_) => DryRunVerdict::Paused,
+                    Decision::Skips(reason) => verdict_of(reason),
+                    Decision::Fires(plan) => {
+                        budget -= automation.settings.actions.len();
+                        current = with_values(&current, &plan.values);
+                        effects = plan.effects;
+                        DryRunVerdict::Fires
+                    }
+                }
+            };
+            rules.push(DryRunRule {
+                automation_id: automation.id,
+                name: automation.settings.name,
+                verdict,
+                effects,
+            });
+        }
+        Ok(rules)
+    }
+}
+
+/// What a dry run says of a rule that would do nothing this once for `reason`.
+const fn verdict_of(reason: AutomationRunReason) -> DryRunVerdict {
+    match reason {
+        AutomationRunReason::ActionCap => DryRunVerdict::ActionCap,
+        AutomationRunReason::CompletesRepeating => DryRunVerdict::CompletesRepeating,
+        AutomationRunReason::OwnerLostAccess | AutomationRunReason::StaleSettings => {
+            DryRunVerdict::Paused
+        }
     }
 }
 

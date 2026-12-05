@@ -215,6 +215,16 @@ impl AutomationRunReason {
     }
 }
 
+impl From<AutomationPause> for AutomationRunReason {
+    /// What a run that paused the rule says of why.
+    fn from(pause: AutomationPause) -> Self {
+        match pause {
+            AutomationPause::OwnerLostAccess => Self::OwnerLostAccess,
+            AutomationPause::StaleSettings => Self::StaleSettings,
+        }
+    }
+}
+
 impl FromStr for AutomationRunReason {
     type Err = ParseAutomationWordError;
 
