@@ -173,7 +173,7 @@ impl App {
                 container_entries.push((index, dir.clone()));
             }
             let path = format!("{dir}/{filename}");
-            if !filename.is_empty() && !paths.claim(&path, "", &written_name(&zip, index)?)? {
+            if !filename.is_empty() && !paths.claim(&path, "", &written_name(&zip, index)?, 0)? {
                 return Err(AppError::bad_request(format_args!(
                     "duplicate archive entry: {path}"
                 )));

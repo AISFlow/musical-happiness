@@ -205,7 +205,7 @@ struct ScanState {
     budget: BundleBudget,
     archives: Vec<OpenedArchive>,
     entries: Vec<BundleEntry>,
-    seen_paths: EntryPaths,
+    paths: EntryPaths,
     workdir: Option<Doomed>,
 }
 
@@ -219,7 +219,7 @@ fn open_blocking(
         budget: BundleBudget::default(),
         archives: Vec::new(),
         entries: Vec::new(),
-        seen_paths: EntryPaths::default(),
+        paths: EntryPaths::default(),
         workdir: None,
     };
 
@@ -256,14 +256,16 @@ fn scan_zip(
         }
     }
     let mut retained_index: Option<usize> = None;
-
+    let part = state.budget.nested_counter; // The outer archive's 0; each nested its own.
     for entry_index in 0..opened.archive.len() {
         state.budget.entries = state.budget.entries.saturating_add(1);
         if state.budget.entries > limits.max_entries {
             return Err(too_many_bundle_entries(limits.max_entries));
         }
-        let name = validate_entry_metadata(&mut opened.archive, entry_index)?;
-        let checked = validate_bundle_path(&name.path, limits)?;
+        // The archive's own path is read before: from here, `path` is the entry's.
+        let EntryName { path, written } =
+            validate_entry_metadata(&mut opened.archive, entry_index)?;
+        let checked = validate_bundle_path(&path, limits)?;
         let normalized = match checked {
             PathCheck::Directory => continue,
             PathCheck::MetadataIgnored => {
@@ -303,7 +305,7 @@ fn scan_zip(
             &mut state.budget,
             &mut io::sink(),
         )?;
-        if !state.seen_paths.claim(&normalized, prefix, &name.written)? {
+        if !state.paths.claim(&normalized, prefix, &written, part)? {
             continue;
         }
         let archive_index = *retained_index.get_or_insert_with(|| {

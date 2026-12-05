@@ -64,27 +64,30 @@ pub(crate) fn entry_name(raw: &[u8], flags: u16) -> Result<EntryName, Unreadable
     })
 }
 
-/// The paths the entries of an archive are known by, and the name each was written with.
+/// The paths the entries of an archive are known by, and the name each was written with
+/// and the archive it is in (one of those nested in a bundle).
 #[derive(Debug, Default)]
-pub(crate) struct EntryPaths(HashMap<String, String>);
+pub(crate) struct EntryPaths(HashMap<String, (String, usize)>);
 
 impl EntryPaths {
-    /// Claims `path` for the entry written `written` (under `prefix`, the path of the
-    /// archive it is in within another, or empty), and returns whether it is new: an
-    /// entry written as one before is that entry again, which the parts of an export split
-    /// in several may each hold, and is read once.
+    /// Claims `path` for the entry written `written` in the archive `archive` (under
+    /// `prefix`, the path of that archive within another, or empty), and returns whether it
+    /// is new: an entry written as one of another archive was before is that entry again,
+    /// which the parts of an export split in several may each hold, and is read once.
     ///
     /// # Errors
     ///
     /// Returns a bad request with the reason `archive_entries_collide` where another entry
     /// has `path`: `café.md` written composed and decomposed, which an archive made on
-    /// Linux holds side by side. It names both, each character outside ASCII as its code
-    /// point, as the two read alike otherwise.
+    /// Linux holds side by side, or one name in CP949 and in UTF-8 in one archive. It names
+    /// both, each character outside ASCII as its code point, as the two read alike
+    /// otherwise.
     pub(crate) fn claim(
         &mut self,
         path: &str,
         prefix: &str,
         written: &str,
+        archive: usize,
     ) -> Result<bool, AppError> {
         let written = if prefix.is_empty() {
             written.to_owned()
@@ -93,14 +96,16 @@ impl EntryPaths {
         };
         match self.0.entry(path.to_owned()) {
             Entry::Vacant(vacant) => {
-                vacant.insert(written);
+                vacant.insert((written, archive));
                 Ok(true)
             }
-            Entry::Occupied(first) if *first.get() == written => Ok(false),
+            Entry::Occupied(first) if first.get().0 == written && first.get().1 != archive => {
+                Ok(false)
+            }
             Entry::Occupied(first) => Err(AppError::bad_request(format_args!(
                 "the entries \"{}\" and \"{}\" of the archive are one path, \"{}\", once \
-                 their names are composed (NFC)",
-                spelled(first.get()),
+                 their names are read and composed (NFC)",
+                spelled(&first.get().0),
                 spelled(&written),
                 spelled(path),
             ))

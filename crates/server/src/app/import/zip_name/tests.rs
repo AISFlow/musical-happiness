@@ -229,23 +229,35 @@ async fn two_entries_of_one_composed_path_refuse_the_bundle() {
 }
 
 /// The parts of an export split in several may each hold an entry of one name: it is read
-/// once. Two names that only composing makes one are two entries, and refuse the archive.
+/// once. One archive holds a name once; two that are one once read, in CP949 and UTF-8 or
+/// composed and decomposed, refuse it, as do two such names of two archives.
 #[test]
-fn an_entry_written_again_is_read_once_and_another_of_its_path_refuses() {
-    let decomposed: String = "caf\u{e9}.md".nfd().collect();
+fn an_entry_of_another_part_is_read_once_and_another_of_its_path_refuses() {
+    let composed = "caf\u{e9}.md";
+    let decomposed: String = composed.nfd().collect();
     let mut paths = EntryPaths::default();
     assert_eq!(
-        paths.claim("x/caf\u{e9}.md", "x", "caf\u{e9}.md").ok(),
+        paths.claim("x/caf\u{e9}.md", "x", composed, 0).ok(),
         Some(true)
     );
     assert_eq!(
-        paths.claim("x/caf\u{e9}.md", "x", "caf\u{e9}.md").ok(),
+        paths.claim("x/caf\u{e9}.md", "x", composed, 1).ok(),
         Some(false)
     );
-    let refused = paths
-        .claim("x/caf\u{e9}.md", "x", &decomposed)
-        .expect_err("another name of the path");
-    assert_eq!(refused.reason(), Some(Reason::ArchiveEntriesCollide));
+    for (written, archive) in [
+        (composed, 0),
+        (decomposed.as_str(), 0),
+        (decomposed.as_str(), 2),
+    ] {
+        let refused = paths
+            .claim("x/caf\u{e9}.md", "x", written, archive)
+            .expect_err("another entry of the path");
+        assert_eq!(
+            refused.reason(),
+            Some(Reason::ArchiveEntriesCollide),
+            "{written:?} of {archive}"
+        );
+    }
 }
 
 #[test]
