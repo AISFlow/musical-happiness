@@ -69,14 +69,14 @@
 //! PostgreSQL keeps the positions of a `tsvector` below 16,384 (and 256 of one lexeme),
 //! and refuses one of 1 MiB. Past the last position a term that only its parts next to
 //! each other match (`README.md`, `v9.8.7`) is found no more, though a lexeme alone
-//! still is. A word of more than one part takes a position for each part, one for the
-//! gap and one for each word joined, so the positions run out at about 13 KiB of
-//! version numbers, 20 KiB of identifiers in camelCase, 33 KiB of file paths, 48 KiB
-//! of unspaced Korean, and 80–90 KiB of Korean or English prose; the lexemes reach
-//! 1 MiB from about 370 KiB of the densest of these. What is stored keeps within that:
-//! the store cuts or divides a long text by these numbers before it analyzes it. A
-//! query asks for at most the first 1,024 characters of what was typed
-//! ([`Query::is_cut`]).
+//! still is. A word of more than one part, or a compound of which one part is kept,
+//! takes a position for each part, one for the gap and one for each word joined, so
+//! the positions run out at about 13 KiB of version numbers, 20 KiB of identifiers in
+//! camelCase, 33 KiB of file paths, 48 KiB of unspaced Korean, and 80–100 KiB of
+//! English or Korean prose; the lexemes reach 1 MiB from about 370 KiB of the densest
+//! of these. What is stored keeps within that: the store cuts or divides a long text by
+//! these numbers before it analyzes it. A query asks for at most the first 1,024
+//! characters of what was typed ([`Query::is_cut`]).
 //!
 //! # Licences
 //!
@@ -93,6 +93,7 @@ mod text;
 mod token;
 mod words;
 
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use lexeme::Lexeme;
@@ -129,19 +130,24 @@ pub fn load() {
 }
 
 /// The lexemes of `text` for the index: those of its best reading, and the nouns the
-/// next reading adds, which a search ranks lower ([`Analysis`]).
+/// next reading adds, which a search ranks lower ([`Analysis`]): each once, and none
+/// that the best reading has anywhere in the text.
 ///
 /// # Panics
 ///
 /// Never: see [`load`].
 pub fn analyze(text: &str) -> Analysis {
     let mut added = Vec::new();
+    let tokens = tokens(&text::normalize(text), Some(&mut added));
     let mut analysis = Analysis::default();
-    for token in tokens(&text::normalize(text), Some(&mut added)) {
+    for token in &tokens {
         token.write(&mut analysis.best);
     }
+    let mut seen: HashSet<&Lexeme> = tokens.iter().flat_map(Token::lexemes).collect();
     for lexeme in &added {
-        analysis.added.push_apart(lexeme);
+        if seen.insert(lexeme) {
+            analysis.added.push_apart(lexeme);
+        }
     }
     analysis
 }

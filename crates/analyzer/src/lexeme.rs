@@ -56,8 +56,9 @@ const GAP: &str = "-0";
 pub struct Analysis {
     /// The lexemes of the best reading: what a query of the same text asks for.
     pub best: Lexemes,
-    /// The nouns that the next reading adds, each after a `-0`, so that no phrase runs
-    /// into one of them from the lexeme before it, here or at the end of `best`.
+    /// The nouns that the next reading adds and `best` does not hold, each once and
+    /// after a `-0`, so that no phrase runs into one of them from the lexeme before it,
+    /// here or at the end of `best`.
     pub added: Lexemes,
 }
 

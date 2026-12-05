@@ -3,9 +3,9 @@
 
 use crate::lexeme::{Lexeme, Lexemes};
 
-/// A word: its parts in the order of the text, and itself whole when it has more than
+/// A word: its parts in the order of the text, and itself whole when that is not its
 /// one part (`getUserName`: `get`, `user`, `name`, and `getusername`; `보고서`: `보고`,
-/// `서`, and `보고서`).
+/// `서`, and `보고서`; `뒷거래`, of whose parts only `거래` is kept: `거래`, and `뒷거래`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Word {
     /// At least one.
@@ -15,14 +15,14 @@ pub(crate) struct Word {
 }
 
 impl Word {
-    /// The word of `parts`, with `whole` if there is more than one part; `None` without
+    /// The word of `parts`, with `whole` unless it is the one part itself; `None` without
     /// parts.
     pub(crate) fn new(parts: Vec<Lexeme>, whole: Option<Lexeme>) -> Option<Self> {
-        match parts.len() {
-            0 => None,
-            1 => Some(Self { parts, whole: None }),
-            _ => Some(Self { parts, whole }),
+        if parts.is_empty() {
+            return None;
         }
+        let whole = whole.filter(|whole| !matches!(parts.as_slice(), [part] if part == whole));
+        Some(Self { parts, whole })
     }
 
     /// The word of one lexeme.
@@ -76,7 +76,6 @@ impl Token {
         }
     }
 
-    /// The parts of every word, one after another.
     /// Every lexeme of the token: the parts of its words, and their wholes.
     pub(crate) fn lexemes(&self) -> impl Iterator<Item = &Lexeme> {
         self.words
@@ -84,6 +83,7 @@ impl Token {
             .flat_map(|word| word.parts.iter().chain(&word.whole))
     }
 
+    /// The parts of every word, one after another.
     fn parts(&self) -> impl Iterator<Item = &Lexeme> {
         self.words.iter().flat_map(|word| &word.parts)
     }
@@ -155,10 +155,20 @@ mod tests {
     }
 
     #[test]
-    fn a_word_of_one_part_has_no_whole() {
+    fn a_word_keeps_its_whole_unless_that_is_its_one_part() {
         assert_eq!(
             word(&["보고서"], Some("보고서")),
-            Word::single(lexemes(&["보고서"]).remove(0))
+            Word::single(lexemes(&["보고서"]).remove(0)),
+            "nothing twice"
+        );
+        let compound = Token::new(vec![word(&["거래"], Some("뒷거래"))]).expect("a word");
+        assert_eq!(written(&compound), "거래 -0 뒷거래");
+        assert_eq!(
+            compound.into_term(),
+            Term {
+                parts: lexemes(&["거래"]),
+                joined: Some(lexemes(&["뒷거래"])),
+            }
         );
         assert_eq!(Word::new(Vec::new(), Lexeme::new("whole")), None);
         assert_eq!(Token::new(Vec::new()), None);
