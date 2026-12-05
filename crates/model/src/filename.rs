@@ -2,7 +2,7 @@
 //! and the name every system takes for it ([`CleanFilename::windows_safe`]).
 //!
 //! One rule for every name of a file that comes in (a multipart `filename`, the `name` of
-//! an upload in parts, an archive's entry, a WebDAV segment) and every name fvoci gives a
+//! an upload in parts, an archive's entry) and every name fvoci gives a
 //! file it writes (an export's entries, a download's `Content-Disposition`): storage keeps
 //! the NFC name, and a file system or a header gets its Windows projection.
 
@@ -110,7 +110,7 @@ impl CleanFilename {
             return Err(UnfitFilename::Hidden);
         }
         let last = sent.rsplit(['/', '\\']).next().unwrap_or(sent);
-        Self::fitted(last.nfc().collect())
+        Self::fitted(&last.nfc().collect::<String>())
     }
 
     /// The name of a file fvoci writes from a title (a page, a card, a trip), which may
@@ -132,13 +132,13 @@ impl CleanFilename {
             .collect();
         // Composed after the invisible characters go, which may join the letters around
         // them (a jamo on each side of a U+200B).
-        Self::fitted(kept.nfc().collect()).ok()
+        Self::fitted(&kept.nfc().collect::<String>()).ok()
     }
 
     /// `name`, in NFC and of one segment, cut to [`MAX_FILENAME_BYTES`] and checked to be
     /// a name.
-    fn fitted(name: String) -> Result<Self, UnfitFilename> {
-        let name = cut(&name, MAX_FILENAME_BYTES);
+    fn fitted(name: &str) -> Result<Self, UnfitFilename> {
+        let name = cut(name, MAX_FILENAME_BYTES);
         if name.trim().is_empty() {
             return Err(UnfitFilename::Blank);
         }

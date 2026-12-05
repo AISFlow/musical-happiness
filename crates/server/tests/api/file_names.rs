@@ -91,9 +91,18 @@ async fn upload_in_parts(client: &Client, board_id: &str, name: &str, bytes: &[u
     done.value()["fileId"].as_str().expect("a file").to_owned()
 }
 
+/// How a file goes up.
+#[derive(Debug, Clone, Copy)]
+enum Sent {
+    /// In one `multipart/form-data` request.
+    InAForm,
+    /// In parts, as the web app sends a large file.
+    InParts,
+}
+
 /// A board, with a card that each of the files of [`NAMES`] is attached to, sent
-/// decomposed in a form or in parts; and the identifiers of the files.
-async fn board_of_names(ts: &TestServer, in_parts: bool) -> (String, Vec<String>) {
+/// decomposed as `way` says; and the identifiers of the files.
+async fn board_of_names(ts: &TestServer, way: Sent) -> (String, Vec<String>) {
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
@@ -110,10 +119,9 @@ async fn board_of_names(ts: &TestServer, in_parts: bool) -> (String, Vec<String>
     for named in &NAMES {
         let sent = decomposed(named.sent);
         let bytes = named.stored.as_bytes();
-        let file_id = if in_parts {
-            upload_in_parts(&ts.client, &board.id, &sent, bytes).await
-        } else {
-            uploaded_id(&upload(&ts.client, &board.id, &sent, bytes).await)
+        let file_id = match way {
+            Sent::InParts => upload_in_parts(&ts.client, &board.id, &sent, bytes).await,
+            Sent::InAForm => uploaded_id(&upload(&ts.client, &board.id, &sent, bytes).await),
         };
         ts.client
             .post(
@@ -156,7 +164,7 @@ async fn exported_names(ts: &TestServer, board_id: &str) -> Vec<(u16, Vec<u8>)> 
         .get(&format!("{TEST_WS}/containers/{board_id}/markdown/export"))
         .await;
     response.check_ok();
-    let raw = response.body.clone();
+    let raw = response.body;
     let mut zip = zip::ZipArchive::new(Cursor::new(&raw)).expect("a ZIP");
     let mut names = Vec::new();
     for index in 0..zip.len() {
@@ -174,29 +182,28 @@ async fn exported_names(ts: &TestServer, board_id: &str) -> Vec<(u16, Vec<u8>)> 
 #[tokio::test]
 async fn a_name_comes_back_as_every_system_takes_it() {
     let ts = Setup::native().start().await.init_basic().await;
-    for in_parts in [false, true] {
-        let way = if in_parts { "in parts" } else { "in a form" };
-        let (board_id, files) = board_of_names(&ts, in_parts).await;
+    for way in [Sent::InAForm, Sent::InParts] {
+        let (board_id, files) = board_of_names(&ts, way).await;
         for (named, file_id) in NAMES.iter().zip(&files) {
             let url = format!("{TEST_WS}/containers/{board_id}/files/{file_id}");
             let info = ts.client.get(&format!("{url}/info")).await;
             info.check_ok();
-            assert_eq!(info.value()["name"], named.stored, "{way}: stored NFC");
+            assert_eq!(info.value()["name"], named.stored, "{way:?}: stored NFC");
             let download = ts.client.get(&url).await;
             download.check_ok();
             assert_eq!(
                 download.header("content-disposition"),
                 named.header,
-                "{way}"
+                "{way:?}"
             );
-            assert_eq!(download.body, named.stored.as_bytes(), "{way}: its bytes");
+            assert_eq!(download.body, named.stored.as_bytes(), "{way:?}: its bytes");
         }
         let names = exported_names(&ts, &board_id).await;
         for (flags, bytes) in &names {
             let name = std::str::from_utf8(bytes).expect("UTF-8");
-            assert_eq!(name.nfc().collect::<String>(), name, "{way}: NFC");
+            assert_eq!(name.nfc().collect::<String>(), name, "{way:?}: NFC");
             let marked = flags & UTF8_NAME != 0;
-            assert_eq!(marked, !name.is_ascii(), "{way}: bit 11 of {name}");
+            assert_eq!(marked, !name.is_ascii(), "{way:?}: bit 11 of {name}");
         }
         for named in &NAMES {
             let wanted = format!("/files/{}", named.in_zip);
@@ -204,13 +211,13 @@ async fn a_name_comes_back_as_every_system_takes_it() {
                 bytes.ends_with(wanted.as_bytes())
                     && (named.in_zip.is_ascii() || flags & UTF8_NAME != 0)
             });
-            assert!(found, "{way}: {wanted} in {names:?}");
+            assert!(found, "{way:?}: {wanted} in {names:?}");
         }
         assert!(
             names
                 .iter()
                 .any(|(_, bytes)| bytes.ends_with("-회의.md".as_bytes())),
-            "{way}: the card"
+            "{way:?}: the card"
         );
     }
     ts.teardown().await;
@@ -221,8 +228,8 @@ async fn a_name_comes_back_as_every_system_takes_it() {
 #[tokio::test]
 async fn no_key_holds_anything_of_a_name() {
     let ts = Setup::native().start().await.init_basic().await;
-    for in_parts in [false, true] {
-        let (board_id, files) = board_of_names(&ts, in_parts).await;
+    for way in [Sent::InAForm, Sent::InParts] {
+        let (board_id, files) = board_of_names(&ts, way).await;
         let records = ts
             .app
             .store()

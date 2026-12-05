@@ -47,7 +47,7 @@ pub(crate) fn entry_name(raw: &[u8], flags: u16) -> Result<String, UnreadableNam
 }
 
 /// Whether the segments of an entry's path are what macOS's Archive Utility and Finder add
-/// beside the files: the `__MACOSX/` tree of resource forks, the AppleDouble `._<name>`
+/// beside the files: the `__MACOSX/` tree of resource forks, the `AppleDouble` `._<name>`
 /// beside a file, and `.DS_Store`.
 pub(crate) fn is_macos_metadata(parts: &[&str]) -> bool {
     parts.first().is_some_and(|&first| first == "__MACOSX")

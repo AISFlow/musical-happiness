@@ -348,7 +348,7 @@ fn file_names_of(board: &Value) -> FileNames {
             Ok(_) => {}
             // The entry's stored name stays out of the log: it is what the file is asked for by.
             Err(unfit) => {
-                tracing::debug!(%unfit, "a name of fileNames is no file's; its entry's is kept")
+                tracing::debug!(%unfit, "a name of fileNames is no file's; its entry's is kept");
             }
         }
     }
