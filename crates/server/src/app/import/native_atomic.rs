@@ -330,14 +330,14 @@ impl App {
                     "duplicate archive entry: {dir}/{filename}"
                 )));
             }
-            entries.push((index, dir, filename, container_id.clone()));
+            let upload_name = name_in(files, &dir, &filename)?;
+            entries.push((index, dir, filename, container_id.clone(), upload_name));
         }
         let mut written = StagedFiles::begin(self);
         let mut records = Vec::with_capacity(entries.len());
         let mut file_map: HashMap<String, HashMap<String, String>> = HashMap::new();
-        for (index, dir, filename, container_id) in entries {
-            let upload_name = name_in(files, &dir, &filename);
-            let place = FilePlace::new(org_id, &container_id, upload_name);
+        for (index, dir, filename, container_id, upload_name) in entries {
+            let place = FilePlace::new(org_id, &container_id, &upload_name);
             let stored = match stage_native_file(
                 &mut written,
                 zip,

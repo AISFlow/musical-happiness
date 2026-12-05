@@ -1,0 +1,137 @@
+use std::io::{Cursor, Write as _};
+
+use encoding_rs::EUC_KR;
+use fvoci_model::new_id;
+use zip::write::SimpleFileOptions;
+
+use super::*;
+use crate::app::import::bundle::SafeBundle;
+use crate::app::import::summary::BundleLimits;
+
+/// The CP949 bytes of `name`, as a Korean Windows writes them.
+fn cp949(name: &str) -> Vec<u8> {
+    let (bytes, _, unmappable) = EUC_KR.encode(name);
+    assert!(!unmappable, "{name} is in CP949");
+    bytes.into_owned()
+}
+
+#[test]
+fn a_name_is_utf8_where_it_says_so_or_is_so_and_else_cp949() {
+    let composed = "자료/회의록.txt";
+    let decomposed: String = composed.nfd().collect();
+    assert_eq!(
+        entry_name(decomposed.as_bytes(), UTF8_NAME),
+        Ok(composed.to_owned())
+    );
+    assert_eq!(
+        entry_name(decomposed.as_bytes(), 0),
+        Ok(composed.to_owned()),
+        "no bit"
+    );
+    let windows = cp949(composed);
+    assert!(
+        std::str::from_utf8(&windows).is_err(),
+        "the fixture is not UTF-8"
+    );
+    assert_eq!(entry_name(&windows, 0), Ok(composed.to_owned()));
+    assert_eq!(
+        entry_name(&windows, UTF8_NAME),
+        Err(UnreadableName::MarkedUtf8),
+        "the bit is believed"
+    );
+    // A byte no lead of CP949 takes, and a lead without its trail: never U+FFFD.
+    assert_eq!(entry_name(b"a\xFFb", 0), Err(UnreadableName::Unknown));
+    assert_eq!(entry_name(b"a\xB0", 0), Err(UnreadableName::Unknown));
+    assert_eq!(entry_name(b"notes.md", 0), Ok("notes.md".to_owned()));
+}
+
+#[test]
+fn what_macos_adds_beside_the_files_is_metadata() {
+    for parts in [
+        &["__MACOSX", "자료", "._회의록.txt"][..],
+        &["자료", "._회의록.txt"],
+        &["._x"],
+        &["자료", ".DS_Store"],
+    ] {
+        assert!(is_macos_metadata(parts), "{parts:?}");
+    }
+    for parts in [
+        &["자료", "회의록.txt"][..],
+        &[".hidden"],
+        &["_.txt"],
+        &["a._b"],
+    ] {
+        assert!(!is_macos_metadata(parts), "{parts:?}");
+    }
+}
+
+/// An archive the way Windows Explorer makes one on a Korean Windows: the names in CP949,
+/// bit 11 clear. Written with ASCII names of the same length, which the writer does not
+/// mark, and the names put in place in the local and the central headers after.
+fn explorer_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let mut names = Vec::new();
+    for (index, (name, bytes)) in entries.iter().enumerate() {
+        let windows = cp949(name);
+        let mut placeholder = format!("{index:02}");
+        placeholder.push_str(&"x".repeat(windows.len() - placeholder.len()));
+        writer
+            .start_file(placeholder.as_str(), options)
+            .expect("an entry");
+        writer.write_all(bytes).expect("its bytes");
+        names.push((placeholder.into_bytes(), windows));
+    }
+    let mut raw = writer.finish().expect("an archive").into_inner();
+    for (placeholder, windows) in names {
+        let mut replaced = 0;
+        while let Some(at) = raw
+            .windows(placeholder.len())
+            .position(|w| w == placeholder)
+        {
+            raw[at..at + windows.len()].copy_from_slice(&windows);
+            replaced += 1;
+        }
+        assert_eq!(replaced, 2, "in the local and the central header");
+    }
+    raw
+}
+
+#[tokio::test]
+async fn an_archive_of_a_korean_windows_reads_as_its_names() {
+    let dir = std::env::temp_dir().join(format!("fvoci-zip-name-{}", new_id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let path = dir.join("explorer.zip");
+    let raw = explorer_zip(&[
+        ("자료/회의록.md", b"# minutes"),
+        ("자료/._회의록.md", b"\0\x05\x16\x07"),
+        ("__MACOSX/자료/._회의록.md", b"\0\x05\x16\x07"),
+    ]);
+    std::fs::write(&path, &raw).expect("the archive");
+    {
+        let mut archive = zip::ZipArchive::new(Cursor::new(&raw)).expect("a ZIP");
+        let entry = archive.by_index_raw(0).expect("the first entry");
+        assert_eq!(entry.flags().as_u16() & UTF8_NAME, 0, "no bit 11");
+        assert_eq!(entry.name_raw(), cp949("자료/회의록.md").as_slice());
+        assert!(std::str::from_utf8(entry.name_raw()).is_err(), "not UTF-8");
+    }
+    let bundle = SafeBundle::open(&path, &dir, BundleLimits::default())
+        .await
+        .expect("the archive opens");
+    let paths: Vec<&str> = bundle
+        .entries()
+        .iter()
+        .map(|entry| entry.path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        ["자료/회의록.md"],
+        "the AppleDouble files are left out"
+    );
+    let text = bundle
+        .read_text(&bundle.entries()[0], 1024)
+        .await
+        .expect("its text");
+    assert_eq!(text, "# minutes");
+    let _ = std::fs::remove_dir_all(&dir);
+}

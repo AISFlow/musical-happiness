@@ -15,6 +15,7 @@ import type {
 import { containerOf, type Schemas } from './convert.ts';
 import type { RequestOptions } from './http.ts';
 import type { WorkspacePath } from './requests.ts';
+import { fileForm } from './upload-name.ts';
 
 /** A request under `workspaceId`, or under the workspace of the board `params.boardId` names. */
 type Ask = <T>(
@@ -26,8 +27,7 @@ type Ask = <T>(
 
 /** The form of a file and, where they say something, its options. */
 function formOf(file: File, options: SpreadsheetImportOptions | undefined): FormData {
-  const form = new FormData();
-  form.set('file', file, file.name);
+  const form = fileForm(file);
   const wire: Schemas['SpreadsheetImportOptions'] = {
     ...(options?.sheet ? { sheet: options.sheet } : {}),
     ...(options?.boardTitle?.trim() ? { boardTitle: options.boardTitle.trim() } : {}),
@@ -53,8 +53,7 @@ export class ServerSpreadsheetImports implements SpreadsheetImports {
     file: File,
     request: { readonly sheet?: string; readonly boardId?: string } = {},
   ): Promise<SpreadsheetPreview> {
-    const form = new FormData();
-    form.set('file', file, file.name);
+    const form = fileForm(file);
     if (request.sheet) form.set('sheet', request.sheet);
     if (request.boardId) form.set('boardId', request.boardId);
     return this.#ask<Schemas['SpreadsheetPreview']>(

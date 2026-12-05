@@ -46,6 +46,7 @@ mod digest;
 mod favorite;
 mod file_lease;
 mod file_version;
+mod filename;
 mod files;
 mod geo;
 mod graph;
@@ -261,6 +262,9 @@ pub use file_lease::{FileLease, FileLeaseRequest, HeldFileLease};
 pub use file_version::{
     FileVersion, FileVersionBase, FileVersionDiff, FileVersionDiffHunk, FileVersionDiffLine,
     FileVersionDiffLineKind, NewFileVersion,
+};
+pub use filename::{
+    CleanFilename, MAX_FILENAME_BYTES, MAX_SENT_FILENAME_BYTES, UnfitFilename, is_portable_path,
 };
 pub use files::{FileKey, FileRecord, ListedFile, is_storage_path};
 pub use geo::{

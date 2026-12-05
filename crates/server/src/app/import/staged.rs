@@ -12,17 +12,15 @@
 use std::collections::HashMap;
 
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, ContainersAndBlocks, ContainersAndBlocksError,
-    FileRecord, WorkspaceRole, renew_containers_and_blocks_ids,
+    Block, BlockType, CleanFilename, Container, ContainerKind, ContainersAndBlocks,
+    ContainersAndBlocksError, FileRecord, WorkspaceRole, renew_containers_and_blocks_ids,
 };
-use unicode_normalization::UnicodeNormalization as _;
 
 use super::bundle::{BundleEntry, SafeBundle};
 use super::files::StagedFiles;
 use super::summary::{BundleLimits, ImportCounts, ImportSummary};
 use super::{ImportOptions, clear_values_of_another_kind, drop_orphans, places};
 use crate::app::App;
-use crate::app::file_name::check_file_name;
 use crate::app::files::{FilePlace, file_record, stored_extension};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
@@ -33,7 +31,7 @@ use fvoci_store::{NewContainers, StoreError};
 pub(crate) struct StagedFile {
     /// Synthetic single-segment placeholder used as `fileId` in staged block bodies.
     pub(crate) placeholder: String,
-    /// Human-readable file name (verified with `check_file_name`).
+    /// The name of the file in the bundle, its last segment ([`upload_name_of`]).
     pub(crate) original_name: String,
     /// Source entry inside the validated [`SafeBundle`].
     pub(crate) entry: BundleEntry,
@@ -366,8 +364,8 @@ fn bind_staged_files(
                 )
                 .with_reason(Reason::ArchiveEntryTooLarge));
             }
-            let safe_name = sanitize_upload_name(&staged_file.original_name);
-            let place = FilePlace::new(org_id, &container.id, &safe_name);
+            let name = upload_name_of(&staged_file.original_name)?;
+            let place = FilePlace::new(org_id, &container.id, &name);
             let record = file_record(
                 &container.id,
                 place,
@@ -402,15 +400,20 @@ fn bind_staged_files(
     Ok(prepared_files)
 }
 
-/// Ensures a file name from a bundle satisfies [`check_file_name`], preserving its plain
-/// extension when falling back.
-fn sanitize_upload_name(name: &str) -> String {
-    let normalized: String = name.nfc().collect();
-    if check_file_name(&normalized).is_ok() {
-        return normalized;
-    }
-    let ext = stored_extension(&normalized);
-    format!("attachment{ext}")
+/// The name a file of a bundle is stored with: the name of its entry, read as an upload's
+/// name is ([`CleanFilename::parse`]); one that is none of a file (blank) is `attachment`
+/// with the entry's plain extension.
+///
+/// # Errors
+///
+/// Returns an internal error if neither is a name, which a plain extension never makes.
+fn upload_name_of(name: &str) -> Result<CleanFilename, AppError> {
+    CleanFilename::parse(name)
+        .or_else(|unfit| {
+            tracing::debug!(%unfit, "a file of a bundle is stored as `attachment`");
+            CleanFilename::parse(&format!("attachment{}", stored_extension(name)))
+        })
+        .map_err(|unfit| AppError::internal(format_args!("the name of a bundle's file {unfit}")))
 }
 
 fn count_imported(combined: &ContainersAndBlocks, files: usize) -> ImportCounts {

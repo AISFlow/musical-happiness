@@ -322,8 +322,8 @@ impl BundleLimits {
     pub const DEFAULT_MAX_PATH_DEPTH: usize = 32;
     /// Default maximum normalized path length in bytes.
     pub const DEFAULT_MAX_PATH_BYTES: usize = 1024;
-    /// Default maximum characters per path segment (`MAX_UPLOAD_NAME_CHARS`).
-    pub const DEFAULT_MAX_ENTRY_NAME_CHARS: usize = crate::app::MAX_UPLOAD_NAME_CHARS;
+    /// Default maximum characters per path segment: as many as NTFS takes.
+    pub const DEFAULT_MAX_ENTRY_NAME_CHARS: usize = 255;
     /// Default maximum nested ZIP depth (Notion exports wrap content in 1–2 nested ZIPs).
     pub const DEFAULT_MAX_NESTED_ZIP_DEPTH: usize = 2;
     /// Default maximum count of nested ZIP archives unpacked from one bundle.

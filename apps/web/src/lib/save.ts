@@ -1,11 +1,9 @@
 /**
  * Saving bytes the page has under a name: an attached file, an archive.
  *
- * The server offers every file as a download under its identifier, not
- * under the name it was uploaded with (`getFile` in `contracts/openapi.json`),
- * and that name wins over a link's `download` attribute. So the card store
- * reads the bytes, and they are saved from the page under the name the page
- * gives.
+ * The card store reads a file's bytes (`getFile` in `contracts/openapi.json`,
+ * which offers them under the name every system takes), and they are saved
+ * from the page under the name the page shows.
  */
 
 /** What a file name may not hold on any system the file may be saved on: control characters among them. */

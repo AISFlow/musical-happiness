@@ -268,7 +268,7 @@ async fn an_upload_name_that_names_no_file_is_refused() {
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
-    let too_long = "가".repeat(256);
+    let too_long = "가".repeat(1366);
     for name in [
         "dir/",
         "a/b/ ",
@@ -280,12 +280,13 @@ async fn an_upload_name_that_names_no_file_is_refused() {
         "dir/..",
         r"dir\.",
         too_long.as_str(),
+        "invoice\u{202E}fdp.exe",
     ] {
         let response = upload(&ts.client, &board.id, name, b"x").await;
         response.check_bad_request();
         assert_eq!(response.refused_at(), "parameter file", "{name:?}");
     }
-    // A name in a directory is its last segment, as before, and the longest is taken.
+    // A name in a directory is its last segment, and a long one is cut to 255 bytes.
     let longest = "가".repeat(255);
     for name in ["dir/a.txt", r"dir\a.txt", "...", longest.as_str()] {
         upload(&ts.client, &board.id, name, b"x")
@@ -296,8 +297,7 @@ async fn an_upload_name_that_names_no_file_is_refused() {
 }
 
 /// A download is offered under the name its file was uploaded with, also to who reads
-/// the board by its public link; the file id is the name for a reader that knows no
-/// `filename*`.
+/// the board by its public link; a reader that knows no `filename*` has it in ASCII.
 #[tokio::test]
 async fn a_download_is_offered_under_the_name_of_the_upload() {
     let ts = Setup::local_mode().start().await.init_basic().await;
@@ -305,10 +305,8 @@ async fn a_download_is_offered_under_the_name_of_the_upload() {
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
     let file_id = uploaded_id(&upload(&ts.client, &board.id, "docs/분기 보고서.pdf", b"pdf").await);
-    let expected = format!(
-        "attachment;filename=\"{file_id}\"; \
-         filename*=UTF-8''%EB%B6%84%EA%B8%B0%20%EB%B3%B4%EA%B3%A0%EC%84%9C.pdf"
-    );
+    let expected = "attachment; filename=\"_ _.pdf\"; \
+                    filename*=UTF-8''%EB%B6%84%EA%B8%B0%20%EB%B3%B4%EA%B3%A0%EC%84%9C.pdf";
     let own = ts
         .client
         .get(&format!(
@@ -441,11 +439,10 @@ async fn download_has_the_expected_headers() {
     );
     assert_eq!(response.header("accept-ranges"), "bytes", "accept ranges");
     assert_eq!(response.header("content-length"), "20", "content length");
-    // Saved under the name it was uploaded with; the file id is for a reader that knows
-    // no `filename*`.
+    // Saved under the name it was uploaded with, in both parameters.
     assert_eq!(
         response.header("content-disposition"),
-        format!("attachment;filename=\"{file_id}\"; filename*=UTF-8''pic.png"),
+        "attachment; filename=\"pic.png\"; filename*=UTF-8''pic.png",
         "the disposition names the file"
     );
     assert!(
@@ -1551,8 +1548,8 @@ async fn download_new_file_version_updates_last_modified_and_if_range() {
     ts.teardown().await;
 }
 
-/// macOS NFD Korean filenames normalize to NFC on single upload (including 100-syllable
-/// Korean names >255 NFD code points) and on attachment block creation.
+/// macOS NFD Korean filenames normalize to NFC on single upload (a 100-syllable name, 300
+/// bytes in NFC, cut before its extension to 255) and on attachment block creation.
 #[tokio::test]
 async fn macos_nfd_korean_uploads_normalize_to_nfc() {
     let ts = Setup::local_mode().start().await.init_basic().await;
@@ -1562,7 +1559,7 @@ async fn macos_nfd_korean_uploads_normalize_to_nfc() {
     let decomposed = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}.hwp";
     let composed = "회의록.hwp";
     let long_decomposed = format!("{}.hwp", "\u{1100}\u{1161}\u{11A8}".repeat(100));
-    let long_composed = format!("{}.hwp", "각".repeat(100));
+    let long_composed = format!("{}.hwp", "각".repeat(83));
 
     let file_id = uploaded_id(&upload(&ts.client, &board.id, decomposed, b"hwp bytes").await);
     let long_id = uploaded_id(&upload(&ts.client, &board.id, &long_decomposed, b"long").await);
@@ -1587,7 +1584,7 @@ async fn macos_nfd_korean_uploads_normalize_to_nfc() {
     assert_eq!(
         long_info["name"],
         json!(long_composed),
-        "100-char NFD passes and stores NFC"
+        "100-syllable NFD is stored NFC, cut between syllables"
     );
 
     let card: fvoci_model::Card = ts
@@ -1692,9 +1689,8 @@ async fn legacy_nfd_db_record_downloads_and_metadata_normalize_to_nfc() {
     )
     .await;
 
-    let expected_disp = format!(
-        "attachment;filename=\"{legacy_id}\"; filename*=UTF-8''%ED%9A%8C%EC%9D%98%EB%A1%9D.hwp"
-    );
+    let expected_disp =
+        "attachment; filename=\"_.hwp\"; filename*=UTF-8''%ED%9A%8C%EC%9D%98%EB%A1%9D.hwp";
     let read_token = ts.share(&board.id).await;
     let file_url = format!("{TEST_WS}/containers/{}/files/{legacy_id}", board.id);
     for (label, response) in [

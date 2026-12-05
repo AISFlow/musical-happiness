@@ -24,6 +24,7 @@ use super::contract::bodies::ImportPageForm;
 use super::contract::params::Page as PageNumber;
 use super::contract::params::{BodyFormat, MemberWorkspaceId, PageId, PerPage, WikiId};
 use super::contract::tag;
+use super::file_part::file_name_of;
 use super::files::NOT_MULTIPART;
 use super::limits;
 use super::query::{PagingQuery, QueryParams};
@@ -32,7 +33,7 @@ use super::{ApiResult, created, decode_object, decode_with_document, json_respon
 use super::{Delegated, Read, Write};
 use crate::app::{
     App, CREATE_PAGE_DENIED, DELETE_PAGE_DENIED, DUPLICATE_PAGE_DENIED, MOVE_PAGE_DENIED,
-    PAGE_TRASH_DENIED, PATCH_PAGE_DENIED, Reached, check_file_name,
+    PAGE_TRASH_DENIED, PATCH_PAGE_DENIED, Reached,
 };
 use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
@@ -568,7 +569,7 @@ struct ImportFormData {
 /// at the top of the wiki or below `parentId`. For editors of the wiki.
 ///
 /// The request is a `multipart/form-data` form whose part `file` carries the document and
-/// a file name (at most 255 characters without U+0000), with optional `parentId` and
+/// its name, read as `uploadFile` reads one, with optional `parentId` and
 /// `title` text parts. When `title` is omitted or blank, the page title is derived from the
 /// file name without its extension. Files larger than the extraction limit (32 MiB, or
 /// `maxFileBytes` where smaller) are refused with 413 (`file_too_large`).
@@ -663,17 +664,12 @@ async fn read_import_form(
                     )
                     .with_parameter(IMPORT_FILE_FIELD));
                 }
-                let Some(filename) = field.file_name().map(|name| name.nfc().collect::<String>())
-                else {
+                let Some(filename) = file_name_of(&field, IMPORT_FILE_FIELD)? else {
                     return Err(AppError::bad_request(NO_IMPORT_FILE_PART)
                         .with_parameter(IMPORT_FILE_FIELD));
                 };
-                if let Err(unfit) = check_file_name(&filename) {
-                    let refusal = format_args!("the file name of the part `file` {unfit}");
-                    return Err(AppError::bad_request(refusal).with_parameter(IMPORT_FILE_FIELD));
-                }
                 let bytes = read_file_field_bounded(field, max_file_bytes).await?;
-                file_part = Some((filename, bytes));
+                file_part = Some((filename.into_string(), bytes));
             }
             Some("title") => {
                 let raw = read_text_field_bounded(field, MAX_IMPORT_TITLE_BYTES, "title").await?;

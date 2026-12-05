@@ -14,12 +14,14 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use fvoci_model::is_invisible_or_control;
+
 use super::archive::{
     Archive, SharedFile, check_declared_eocd_entries, count_central_headers, zip_error,
 };
 use super::summary::BundleLimits;
+use super::zip_name::{entry_name, is_macos_metadata};
 use crate::app::doomed::Doomed;
-use crate::app::file_name::is_control_or_bidi;
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, Reason};
 
@@ -429,7 +431,7 @@ fn open_zip_bounded(path: &Path, max_entries: u64) -> Result<OpenedArchive, AppE
 }
 
 /// Checks entry header metadata (encryption, symlinks, special Unix file modes) and
-/// returns the raw entry name.
+/// returns the entry name, read as [`entry_name`] reads it.
 fn validate_entry_metadata(archive: &mut Archive, index: usize) -> Result<String, AppError> {
     let entry = archive
         .by_index_raw(index)
@@ -455,10 +457,9 @@ fn validate_entry_metadata(archive: &mut Archive, index: usize) -> Result<String
             ));
         }
     }
-    let name = entry
-        .name()
-        .map_err(|_| AppError::bad_request("invalid ZIP entry name"))?;
-    Ok(name.into_owned())
+    entry_name(entry.name_raw(), entry.flags().as_u16()).map_err(|unreadable| {
+        AppError::bad_request(format_args!("the name of an archive entry {unreadable}"))
+    })
 }
 
 /// Validates a raw ZIP entry path against traversal, absolute paths, drive prefixes,
@@ -480,7 +481,7 @@ pub(crate) fn validate_bundle_path(
             limits.max_path_bytes
         )));
     }
-    if raw.chars().any(is_control_or_bidi) {
+    if raw.chars().any(is_invisible_or_control) {
         return Err(AppError::bad_request(
             "archive entry path contains forbidden control, bidirectional, or NUL characters",
         ));
@@ -800,7 +801,7 @@ pub(crate) fn resolve_relative_bundle_path(base_dir: &str, raw_target: &str) -> 
         || decoded.starts_with('/')
         || decoded.contains('\\')
         || has_drive_prefix(&decoded)
-        || decoded.chars().any(is_control_or_bidi)
+        || decoded.chars().any(is_invisible_or_control)
     {
         return None;
     }
@@ -875,11 +876,6 @@ pub(crate) fn has_url_scheme(text: &str) -> bool {
     };
     first.is_ascii_alphabetic()
         && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'))
-}
-
-fn is_macos_metadata(parts: &[&str]) -> bool {
-    parts.first().is_some_and(|&first| first == "__MACOSX")
-        || parts.last().is_some_and(|&last| last == ".DS_Store")
 }
 
 fn is_zip_path(path: &str) -> bool {

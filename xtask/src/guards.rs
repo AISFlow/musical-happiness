@@ -76,12 +76,16 @@ pub(crate) const TEXT_GUARDS: [Entry; 3] = [
 ];
 
 /// The guards of the step "layers".
-pub(crate) const CODE_GUARDS: [Entry; 5] = [
+pub(crate) const CODE_GUARDS: [Entry; 6] = [
     (crate::env_reads::GUARD, crate::env_reads::places),
     (crate::migrations::GUARD, crate::migrations::places),
     (crate::json_values::GUARD, crate::json_values::places),
     (crate::escaping::GUARD, crate::escaping::places),
     (crate::swallowed::GUARD, crate::swallowed::places),
+    (
+        crate::content_disposition::GUARD,
+        crate::content_disposition::places,
+    ),
 ];
 
 /// Runs `guards` on one reading of the workspace. Every guard runs, also after one

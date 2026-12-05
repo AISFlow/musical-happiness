@@ -26,6 +26,7 @@ import {
 import type { Schemas } from './convert.ts';
 import { underWorkspace } from './requests.ts';
 import type { Http } from './http.ts';
+import { uploadName } from './upload-name.ts';
 
 /**
  * The refusal of a file or an archive over the server's limit, before anything is
@@ -131,10 +132,10 @@ export async function sendInParts<T>(
   }
 }
 
-/** The upload's request for a file, with its filename normalized to Unicode NFC. */
+/** The upload's request for a file, under its upload name (NFC). */
 function newUploadOf(file: File): Schemas['NewUpload'] {
   return {
-    name: file.name.normalize('NFC'),
+    name: uploadName(file),
     size: file.size,
     ...(file.type ? { contentType: file.type } : {}),
   };
@@ -166,7 +167,7 @@ export function uploadInParts(
       );
       return {
         fileId: done.fileId,
-        name: file.name.normalize('NFC'),
+        name: uploadName(file),
         size: file.size,
         contentType: file.type || 'application/octet-stream',
       };

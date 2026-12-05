@@ -14,6 +14,7 @@ import { containerOf, type Schemas } from './convert.ts';
 import { downloadWithProgress } from './download.ts';
 import type { Http, RequestOptions } from './http.ts';
 import { underWorkspace } from './requests.ts';
+import { fileForm } from './upload-name.ts';
 
 /** Fails to compile where the web's record and the contract's differ. */
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -78,8 +79,7 @@ export class ServerTrips implements Trips {
   }
 
   async importXlsx(workspaceId: string, file: File, title: string) {
-    const form = new FormData();
-    form.set('file', file, file.name);
+    const form = fileForm(file);
     if (title) form.set('title', title);
     const made = await this.#ask<Schemas['TripImportResult']>(
       '/trips/import-xlsx',

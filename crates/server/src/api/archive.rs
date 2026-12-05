@@ -3,10 +3,13 @@
 use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, Path, State};
-use axum::response::{IntoResponse, Response};
-use fvoci_model::{Container, ContainerKind, ContainerKinds, Session, UploadPurpose};
+use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
+use axum::http::{HeaderName, HeaderValue};
+use axum::response::IntoResponse;
+use fvoci_model::{
+    CleanFilename, Container, ContainerKind, ContainerKinds, Session, UploadPurpose,
+};
 use serde::Deserialize;
-use unicode_normalization::UnicodeNormalization as _;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -15,6 +18,7 @@ use super::body::decode_object;
 use super::contract::bodies::Binary;
 use super::contract::params::{ContainerId, MemberWorkspaceId, WorkspaceId};
 use super::contract::tag;
+use super::disposition::{Disposition, content_disposition};
 use super::workspace::{InContainer, InWorkspace};
 use super::{ApiResult, RequiredSession, json_response};
 use crate::app::{App, ExportedArchive, ImportFormat, ImportSummary, Slot, download, utc_day};
@@ -69,7 +73,7 @@ pub(super) async fn require_import_access(
 /// and the files the blocks show, those of the images and file blocks of bodies among
 /// them. A container's line also carries `fileNames`: the name of each of its files, by
 /// stored name, which an import gives the files it stores. A name an upload could not
-/// have (blank, `.` or `..` after its last `/` or `\`, with U+0000, over 255 characters, or of another extension than the
+/// have (blank, `.` or `..` after its last `/` or `\`, with a control or hidden character, or of another extension than the
 /// stored name) is passed over and its file keeps the name of its entry, and an archive
 /// without the member is read as before. A file a block shows that the board does not
 /// have, its record or its bytes gone, gets no entry: it is listed under `missingFiles`
@@ -99,7 +103,7 @@ pub(super) async fn require_import_access(
         content_type = "application/octet-stream",
         headers(
             ("Content-Length" = u64, description = "The size of the archive in bytes."),
-            ("Content-Disposition" = String, description = "`attachment; filename=archive-YYYY-MM-DD.fvoci`, for the day (UTC)."),
+            ("Content-Disposition" = String, description = "`attachment; filename=\"archive-YYYY-MM-DD.fvoci\"; filename*=UTF-8''archive-YYYY-MM-DD.fvoci`, for the day (UTC)."),
         ),
     )),
 )]
@@ -114,13 +118,13 @@ async fn handle_export_container(
         .app
         .export_archive(&container.workspace_id, std::slice::from_ref(&container.id))
         .await?;
-    Ok(archive_response(
+    archive_response(
         &ws.app,
         archive,
         slot,
         breaker_of(connection),
         Download::FVOCI,
-    ))
+    )
 }
 
 /// Export a board, a wiki, a course or a diary as Markdown
@@ -161,7 +165,7 @@ async fn handle_export_container(
         content_type = "application/zip",
         headers(
             ("Content-Length" = u64, description = "The size of the ZIP in bytes."),
-            ("Content-Disposition" = String, description = "`attachment; filename=markdown-YYYY-MM-DD.zip`, for the day (UTC)."),
+            ("Content-Disposition" = String, description = "`attachment; filename=\"markdown-YYYY-MM-DD.zip\"; filename*=UTF-8''markdown-YYYY-MM-DD.zip`, for the day (UTC)."),
         ),
     )),
 )]
@@ -176,13 +180,13 @@ async fn handle_export_container_markdown(
         .app
         .export_markdown(ws.markdown_reader(), &container)
         .await?;
-    Ok(archive_response(
+    archive_response(
         &ws.app,
         archive,
         slot,
         breaker_of(connection),
         Download::MARKDOWN,
-    ))
+    )
 }
 
 /// The container `container_id` for one who may export it: who reads it and is on it
@@ -258,7 +262,7 @@ impl Download {
         content_type = "application/octet-stream",
         headers(
             ("Content-Length" = u64, description = "The size of the archive in bytes."),
-            ("Content-Disposition" = String, description = "`attachment; filename=archive-YYYY-MM-DD.fvoci`, for the day (UTC)."),
+            ("Content-Disposition" = String, description = "`attachment; filename=\"archive-YYYY-MM-DD.fvoci\"; filename*=UTF-8''archive-YYYY-MM-DD.fvoci`, for the day (UTC)."),
         ),
     )),
 )]
@@ -281,13 +285,7 @@ async fn handle_export_workspace(
         .collect();
     let slot = app.start_export(user_id)?;
     let archive = app.export_archive(&ws.workspace_id, &ids).await?;
-    Ok(archive_response(
-        app,
-        archive,
-        slot,
-        breaker_of(connection),
-        Download::FVOCI,
-    ))
+    archive_response(app, archive, slot, breaker_of(connection), Download::FVOCI)
 }
 
 /// Import an archive
@@ -391,26 +389,26 @@ fn archive_response(
     slot: Slot,
     breaker: Option<Breaker>,
     offered: Download,
-) -> Response {
+) -> ApiResult {
     let stall = app.config().export_stall();
     let size = archive.size;
-    let filename: String = export_filename(crate::auth::now_millis(), offered)
-        .nfc()
-        .collect();
-    (
-        [
-            ("content-type", offered.content_type.to_owned()),
-            (
-                "content-disposition",
-                format!("attachment; filename={filename}"),
-            ),
-            ("content-transfer-encoding", "binary".to_owned()),
-            ("content-length", size.to_string()),
-        ],
-        Body::from_stream(download(archive, slot, stall, cutting(breaker))),
-    )
-        .into_response()
+    let name = export_filename(crate::auth::now_millis(), offered)?;
+    let (disposition, saved_as) = content_disposition(Disposition::Attachment, &name)?;
+    let headers = [
+        (CONTENT_TYPE, HeaderValue::from_static(offered.content_type)),
+        (disposition, saved_as),
+        (
+            CONTENT_TRANSFER_ENCODING,
+            HeaderValue::from_static("binary"),
+        ),
+        (CONTENT_LENGTH, HeaderValue::from(size)),
+    ];
+    let stream = download(archive, slot, stall, cutting(breaker));
+    Ok((headers, Body::from_stream(stream)).into_response())
 }
+
+/// The header of how the body is sent, which a download names `binary`.
+const CONTENT_TRANSFER_ENCODING: HeaderName = HeaderName::from_static("content-transfer-encoding");
 
 /// What the download calls to break its connection: cuts `breaker`, if there is one.
 fn cutting(breaker: Option<Breaker>) -> impl FnOnce() + Send + 'static {
@@ -428,13 +426,15 @@ fn breaker_of(connection: Option<Extension<ConnectInfo<Connection>>>) -> Option<
 
 /// The file name an export is offered under: `archive-YYYY-MM-DD.fvoci` (or
 /// `markdown-YYYY-MM-DD.zip`) for today (UTC).
-fn export_filename(now_millis: i64, offered: Download) -> String {
-    format!(
+fn export_filename(now_millis: i64, offered: Download) -> Result<CleanFilename, AppError> {
+    let name = format!(
         "{}-{}.{}",
         offered.name,
         utc_day(now_millis),
         offered.extension
-    )
+    );
+    CleanFilename::parse(&name)
+        .map_err(|unfit| AppError::internal(format_args!("the export's name {name:?} {unfit}")))
 }
 
 #[cfg(test)]
@@ -457,12 +457,16 @@ mod tests {
     fn export_filename_formats_the_date() {
         // 2026-11-10T05:15:39Z.
         assert_eq!(
-            export_filename(1_794_287_739_000, Download::FVOCI),
+            export_filename(1_794_287_739_000, Download::FVOCI)
+                .expect("a name")
+                .as_str(),
             "archive-2026-11-10.fvoci",
             "the archive file name for a known date"
         );
         assert_eq!(
-            export_filename(1_794_287_739_000, Download::MARKDOWN),
+            export_filename(1_794_287_739_000, Download::MARKDOWN)
+                .expect("a name")
+                .as_str(),
             "markdown-2026-11-10.zip"
         );
     }

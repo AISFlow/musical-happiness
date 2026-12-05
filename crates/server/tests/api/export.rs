@@ -283,7 +283,7 @@ async fn export_has_the_download_headers() {
     assert!(
         response
             .header("content-disposition")
-            .starts_with("attachment; filename=archive-"),
+            .starts_with("attachment; filename=\"archive-"),
         "disposition: {}",
         response.header("content-disposition")
     );

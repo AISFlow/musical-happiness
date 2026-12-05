@@ -13,15 +13,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use fvoci_model::{
-    ArchiveHeader, CardPropertyDefinition, ContainerKind, ContainerMember, ContainersAndBlocks,
-    PageLimits, WorkspaceRole,
+    ArchiveHeader, CardPropertyDefinition, CleanFilename, ContainerKind, ContainerMember,
+    ContainersAndBlocks, PageLimits, WorkspaceRole,
 };
 use serde_json::Value;
-use unicode_normalization::UnicodeNormalization as _;
 
 use super::App;
 use super::export::ARCHIVE_VERSION;
-use super::file_name::check_file_name;
 use super::files::stored_extension;
 use crate::error::{AppError, ErrorKind};
 use crate::permissions;
@@ -269,7 +267,7 @@ fn no_more_than_holdable(
 }
 
 /// The name of each file of a directory of an archive, by the name of its entry.
-type FileNames = HashMap<String, String>;
+type FileNames = HashMap<String, CleanFilename>;
 
 /// What the board lines of a directory of an archive say of its files.
 #[derive(Debug, Default)]
@@ -283,11 +281,21 @@ struct ArchiveFiles {
 
 /// The name a file of the archive is stored with: the one the board line of its
 /// directory gives it ([`file_names_of`]), or failing that the name of its entry.
-fn name_in<'a>(files: &'a HashMap<String, ArchiveFiles>, dir: &str, filename: &'a str) -> &'a str {
-    files
-        .get(dir)
-        .and_then(|said| said.names.get(filename))
-        .map_or(filename, String::as_str)
+///
+/// # Errors
+///
+/// Returns a bad request for an entry whose name is none of a file.
+fn name_in(
+    files: &HashMap<String, ArchiveFiles>,
+    dir: &str,
+    filename: &str,
+) -> Result<CleanFilename, AppError> {
+    if let Some(name) = files.get(dir).and_then(|said| said.names.get(filename)) {
+        return Ok(name.clone());
+    }
+    CleanFilename::parse(filename).map_err(|unfit| {
+        AppError::bad_request(format_args!("the archive entry {dir}/{filename:?} {unfit}"))
+    })
 }
 
 /// Removes the blocks that nothing in the archive leads to, and returns how many went:
@@ -321,21 +329,30 @@ pub(super) fn drop_orphans(containers_and_blocks: &mut ContainersAndBlocks) -> u
 }
 
 /// The names a board line gives the files of its directory (`fileNames`, by the names
-/// of their entries), as an upload's name may be ([`check_file_name`]), and with the
-/// extension of the entry's name.
+/// of their entries), read as an upload's name is ([`CleanFilename::parse`]), with the
+/// extension of the entry's name. A name that is none, or of another extension, is left
+/// out: its file is stored under the name of its entry ([`name_in`]).
 fn file_names_of(board: &Value) -> FileNames {
     let Some(names) = board.get("fileNames").and_then(Value::as_object) else {
         return FileNames::new();
     };
-    names
-        .iter()
-        .filter_map(|(entry, name)| {
-            let name: String = name.as_str()?.nfc().collect();
-            let fits = check_file_name(&name).is_ok()
-                && stored_extension(&name) == stored_extension(entry);
-            fits.then_some((entry.clone(), name))
-        })
-        .collect()
+    let mut kept = FileNames::new();
+    for (entry, name) in names {
+        let Some(name) = name.as_str() else {
+            continue;
+        };
+        match CleanFilename::parse(name) {
+            Ok(name) if stored_extension(name.as_str()) == stored_extension(entry) => {
+                kept.insert(entry.clone(), name);
+            }
+            Ok(_) => {}
+            // The entry's stored name stays out of the log: it is what the file is asked for by.
+            Err(unfit) => {
+                tracing::debug!(%unfit, "a name of fileNames is no file's; its entry's is kept")
+            }
+        }
+    }
+    kept
 }
 
 /// The stored names a board line says the export did not find (`missingFiles`): the
@@ -443,6 +460,7 @@ mod summary;
 mod tests;
 mod trello;
 mod trello_wire;
+mod zip_name;
 
 pub use spreadsheet::{
     IMPORT_PROPERTIES_DENIED, IMPORT_SPREADSHEET_DENIED, SpreadsheetUpload,

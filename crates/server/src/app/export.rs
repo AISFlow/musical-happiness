@@ -15,7 +15,7 @@ use std::io::{BufWriter, Write as _};
 use std::path::Path;
 
 use futures_util::StreamExt as _;
-use fvoci_model::{ArchiveHeader, Block, Container, ContainerKind};
+use fvoci_model::{ArchiveHeader, Block, Container, ContainerKind, is_portable_path};
 use serde::Serialize;
 use tokio::fs;
 use unicode_normalization::UnicodeNormalization as _;
@@ -338,10 +338,17 @@ impl ArchiveWriter {
         })
     }
 
-    /// Starts a new entry, compressed with DEFLATE, normalizing its path to Unicode NFC.
+    /// Starts a new entry, compressed with DEFLATE, at `name`, which must be of names every
+    /// system takes, in NFC ([`is_portable_path`]): an internal error otherwise. The writer
+    /// marks a name outside ASCII as UTF-8 (bit 11).
     pub(super) async fn start_entry(&mut self, name: &str) -> Result<(), AppError> {
+        if !is_portable_path(name) {
+            return Err(AppError::internal(format_args!(
+                "the archive entry {name:?} is no name every system takes"
+            )));
+        }
         self.flush().await?;
-        let name: String = name.nfc().collect();
+        let name = name.to_owned();
         self.blocking(move |zip| {
             let options =
                 SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);

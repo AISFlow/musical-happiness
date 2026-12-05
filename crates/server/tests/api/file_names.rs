@@ -1,0 +1,273 @@
+//! The name of a file, end to end, whichever system sent it: names macOS sends decomposed
+//! (NFD), with characters Windows takes in no name, and the name of a Windows device, go
+//! up in a form and in parts; each comes back down under one name every system takes, in
+//! both parameters of its `Content-Disposition`, and in an exported ZIP as NFC UTF-8 marked
+//! so (bit 11). The key a file is stored under holds nothing of its name.
+
+use std::io::Cursor;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use fvoci_model::{ContainerVisibility, FileKey};
+use reqwest::Method;
+use serde_json::json;
+use sha2::{Digest as _, Sha256};
+use unicode_normalization::UnicodeNormalization as _;
+
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::files::{upload, uploaded_id};
+
+/// A name as it is sent, the name it is stored under, the name every system takes, and
+/// the `Content-Disposition` of its download.
+struct Named {
+    sent: &'static str,
+    stored: &'static str,
+    in_zip: &'static str,
+    header: &'static str,
+}
+
+const NAMES: [Named; 3] = [
+    Named {
+        sent: "한글 보고서: 2026?.pdf",
+        stored: "한글 보고서: 2026?.pdf",
+        in_zip: "한글 보고서_ 2026_.pdf",
+        header: "attachment; filename=\"_ __ 2026_.pdf\"; \
+                 filename*=UTF-8''%ED%95%9C%EA%B8%80%20%EB%B3%B4%EA%B3%A0%EC%84%9C_%202026_.pdf",
+    },
+    Named {
+        sent: "이력서_최종(1).hwp",
+        stored: "이력서_최종(1).hwp",
+        in_zip: "이력서_최종(1).hwp",
+        header: "attachment; filename=\"___(1).hwp\"; \
+                 filename*=UTF-8''%EC%9D%B4%EB%A0%A5%EC%84%9C_%EC%B5%9C%EC%A2%85%281%29.hwp",
+    },
+    Named {
+        sent: "NUL.pdf",
+        stored: "NUL.pdf",
+        in_zip: "_NUL.pdf",
+        header: "attachment; filename=\"_NUL.pdf\"; filename*=UTF-8''_NUL.pdf",
+    },
+];
+
+/// The bit of an entry's general purpose flags that says its name is UTF-8.
+const UTF8_NAME: u16 = 1 << 11;
+
+/// `name` as macOS sends it: decomposed, and not what it composes to.
+fn decomposed(name: &str) -> String {
+    let nfd: String = name.nfd().collect();
+    if !name.is_ascii() {
+        assert_ne!(nfd, name, "the fixture {name} decomposes");
+    }
+    nfd
+}
+
+/// Uploads `bytes` under `name` in parts, as the web app does a large file.
+async fn upload_in_parts(client: &Client, board_id: &str, name: &str, bytes: &[u8]) -> String {
+    let opened = client
+        .post(
+            &format!("{TEST_WS}/containers/{board_id}/uploads"),
+            &json!({"name": name, "size": bytes.len()}),
+        )
+        .await;
+    opened.check_created();
+    let upload_id = opened.value()["uploadId"]
+        .as_str()
+        .expect("an upload")
+        .to_owned();
+    let digest = format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(bytes)));
+    let part = client
+        .request(
+            Method::PUT,
+            &format!("{TEST_WS}/uploads/{upload_id}/parts/1"),
+        )
+        .header("Content-Type", "application/octet-stream")
+        .header("Content-Digest", digest)
+        .body(bytes.to_vec());
+    Client::send(part).await.check_no_content();
+    let done = client
+        .post_empty(&format!("{TEST_WS}/uploads/{upload_id}/complete"))
+        .await;
+    done.check_created();
+    done.value()["fileId"].as_str().expect("a file").to_owned()
+}
+
+/// A board, with a card that each of the files of [`NAMES`] is attached to, sent
+/// decomposed in a form or in parts; and the identifiers of the files.
+async fn board_of_names(ts: &TestServer, in_parts: bool) -> (String, Vec<String>) {
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let card = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "회의"}),
+        )
+        .await;
+    card.check_created();
+    let card_id = card.value()["id"].as_str().expect("a card").to_owned();
+    let mut files = Vec::new();
+    for named in &NAMES {
+        let sent = decomposed(named.sent);
+        let bytes = named.stored.as_bytes();
+        let file_id = if in_parts {
+            upload_in_parts(&ts.client, &board.id, &sent, bytes).await
+        } else {
+            uploaded_id(&upload(&ts.client, &board.id, &sent, bytes).await)
+        };
+        ts.client
+            .post(
+                &format!("{TEST_WS}/boards/{}/cards/{card_id}/attachments", board.id),
+                &json!({"fileId": file_id}),
+            )
+            .await
+            .check_created();
+        files.push(file_id);
+    }
+    (board.id, files)
+}
+
+/// The flags and the name bytes of the local header at `at` of `raw`, and of the central
+/// header at `central`.
+fn raw_names(raw: &[u8], at: usize, central: usize) -> [(u16, &[u8]); 2] {
+    let u16_at = |at: usize| u16::from_le_bytes([raw[at], raw[at + 1]]);
+    assert_eq!(&raw[at..at + 4], b"PK\x03\x04", "a local header");
+    assert_eq!(
+        &raw[central..central + 4],
+        b"PK\x01\x02",
+        "a central header"
+    );
+    let local_length = usize::from(u16_at(at + 26));
+    let central_length = usize::from(u16_at(central + 28));
+    [
+        (u16_at(at + 6), &raw[at + 30..at + 30 + local_length]),
+        (
+            u16_at(central + 8),
+            &raw[central + 46..central + 46 + central_length],
+        ),
+    ]
+}
+
+/// Each name of the Markdown export of `board_id` as its headers hold it: the flags and
+/// the bytes of its local header, which must be those of its central one.
+async fn exported_names(ts: &TestServer, board_id: &str) -> Vec<(u16, Vec<u8>)> {
+    let response = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{board_id}/markdown/export"))
+        .await;
+    response.check_ok();
+    let raw = response.body.clone();
+    let mut zip = zip::ZipArchive::new(Cursor::new(&raw)).expect("a ZIP");
+    let mut names = Vec::new();
+    for index in 0..zip.len() {
+        let entry = zip.by_index_raw(index).expect("an entry");
+        let at = usize::try_from(entry.header_start()).expect("an offset");
+        let central = usize::try_from(entry.central_header_start()).expect("an offset");
+        let [local, in_central] = raw_names(&raw, at, central);
+        assert_eq!(local, in_central, "the local header is the central one");
+        assert_eq!(entry.name_raw(), local.1, "what the reader reads");
+        names.push((local.0, local.1.to_vec()));
+    }
+    names
+}
+
+#[tokio::test]
+async fn a_name_comes_back_as_every_system_takes_it() {
+    let ts = Setup::native().start().await.init_basic().await;
+    for in_parts in [false, true] {
+        let way = if in_parts { "in parts" } else { "in a form" };
+        let (board_id, files) = board_of_names(&ts, in_parts).await;
+        for (named, file_id) in NAMES.iter().zip(&files) {
+            let url = format!("{TEST_WS}/containers/{board_id}/files/{file_id}");
+            let info = ts.client.get(&format!("{url}/info")).await;
+            info.check_ok();
+            assert_eq!(info.value()["name"], named.stored, "{way}: stored NFC");
+            let download = ts.client.get(&url).await;
+            download.check_ok();
+            assert_eq!(
+                download.header("content-disposition"),
+                named.header,
+                "{way}"
+            );
+            assert_eq!(download.body, named.stored.as_bytes(), "{way}: its bytes");
+        }
+        let names = exported_names(&ts, &board_id).await;
+        for (flags, bytes) in &names {
+            let name = std::str::from_utf8(bytes).expect("UTF-8");
+            assert_eq!(name.nfc().collect::<String>(), name, "{way}: NFC");
+            let marked = flags & UTF8_NAME != 0;
+            assert_eq!(marked, !name.is_ascii(), "{way}: bit 11 of {name}");
+        }
+        for named in &NAMES {
+            let wanted = format!("/files/{}", named.in_zip);
+            let found = names.iter().any(|(flags, bytes)| {
+                bytes.ends_with(wanted.as_bytes())
+                    && (named.in_zip.is_ascii() || flags & UTF8_NAME != 0)
+            });
+            assert!(found, "{way}: {wanted} in {names:?}");
+        }
+        assert!(
+            names
+                .iter()
+                .any(|(_, bytes)| bytes.ends_with("/회의.md".as_bytes())),
+            "{way}: the card"
+        );
+    }
+    ts.teardown().await;
+}
+
+/// The key a file is stored under is the server's: its organization, its board and a
+/// secret, none of which has anything of the name it was uploaded with.
+#[tokio::test]
+async fn no_key_holds_anything_of_a_name() {
+    let ts = Setup::native().start().await.init_basic().await;
+    for in_parts in [false, true] {
+        let (board_id, files) = board_of_names(&ts, in_parts).await;
+        let records = ts
+            .app
+            .store()
+            .get_files_of_container(&board_id)
+            .await
+            .expect("the board's files");
+        assert_eq!(records.len(), NAMES.len());
+        for record in records {
+            assert!(
+                files.contains(&record.stored_name),
+                "{}",
+                record.stored_name
+            );
+            let key = FileKey::parse(&record.path).expect("a key of the server's making");
+            assert_eq!(key.container_id, board_id);
+            assert_eq!(
+                record.path,
+                format!("{}/{board_id}/{}", key.org_id, key.secret)
+            );
+            assert!(
+                record.stored_name.starts_with(key.secret) && key.secret.len() == 43,
+                "the secret and an extension: {}",
+                record.stored_name
+            );
+            assert!(
+                key.secret
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
+                "{}",
+                record.path
+            );
+            let name = &record.name;
+            let shown: Vec<char> = name
+                .chars()
+                .filter(|c| !c.is_ascii_alphanumeric())
+                .collect();
+            assert!(
+                !record
+                    .path
+                    .chars()
+                    .any(|c| shown.contains(&c) && c != '-' && c != '_'),
+                "nothing of {name} is in {}",
+                record.path
+            );
+        }
+    }
+    ts.teardown().await;
+}

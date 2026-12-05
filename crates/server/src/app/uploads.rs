@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use fvoci_model::{Upload, UploadPart};
+use fvoci_model::{CleanFilename, Upload, UploadPart};
 use tokio::fs;
 use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 
@@ -39,8 +39,8 @@ pub const MAX_OPEN_UPLOADS: i64 = 8;
 /// long has failed with the server.
 pub const CLOSED_UPLOAD_GRACE_MILLIS: i64 = 60 * 60 * 1000;
 
-/// The longest file name a session takes, in characters.
-pub const MAX_UPLOAD_NAME_CHARS: usize = 255;
+/// The longest content type a session takes, in characters.
+pub(super) const MAX_UPLOAD_CONTENT_TYPE_CHARS: usize = 255;
 
 /// How many parts of the configured size the uploads to the object store hold in memory
 /// at once, while each is read from its file and sent to the bucket. A part that would
@@ -67,6 +67,21 @@ pub struct CleanedUp {
     pub removed: usize,
     /// The sessions that could not wholly be thrown away.
     pub left: usize,
+}
+
+/// The name of the file of `upload`, which was read as the name of a file when the
+/// upload was opened.
+///
+/// # Errors
+///
+/// Returns an internal error for a stored name that is none of a file.
+pub(crate) fn upload_name(upload: &Upload) -> Result<CleanFilename, AppError> {
+    CleanFilename::parse(&upload.name).map_err(|unfit| {
+        AppError::internal(format_args!(
+            "the name {:?} of the upload {} {unfit}",
+            upload.name, upload.id
+        ))
+    })
 }
 
 /// The memory of [`PARTS_IN_MEMORY`] parts of `part_bytes`, in KiB.
