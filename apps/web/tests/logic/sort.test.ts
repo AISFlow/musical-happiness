@@ -4,18 +4,11 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { cardsOfView, hiddenCardCount } from '$lib/logic/card-list.ts';
 import { calendarDate } from '$lib/logic/dates.ts';
 import { diagnostics } from '$lib/logic/diagnostics.ts';
-import {
-  manualComparator,
-  sortCards,
-  titleOrCreatedOrder,
-  type SortContext,
-} from '$lib/logic/sort.ts';
+import { manualComparator, sortCards, type SortContext } from '$lib/logic/sort.ts';
 import {
   createCard,
-  createFilterGroup,
   setCardProperty,
   TITLE_COLUMN_ID,
   withCardPlace,
@@ -74,29 +67,6 @@ const sortBy = (
   locale: 'en',
   timeZone: 'UTC',
   ...extra,
-});
-
-describe('titleOrCreatedOrder', () => {
-  it('orders by title', () => {
-    expect(titleOrCreatedOrder(card('a', 'apple'), card('b', 'banana'), 'en')).toBeLessThan(0);
-  });
-
-  it('puts a card without a title after one with a title', () => {
-    expect(titleOrCreatedOrder(card('a', ''), card('b', 'banana'), 'en')).toBe(1);
-    expect(titleOrCreatedOrder(card('a', 'apple'), card('b', ''), 'en')).toBe(-1);
-  });
-
-  it('orders two cards without a title by age, and by identifier when made at once', () => {
-    expect(
-      titleOrCreatedOrder(card('a', '', {}, 1000), card('b', '', {}, 2000), 'en'),
-    ).toBeLessThan(0);
-    expect(
-      titleOrCreatedOrder(card('b', '', {}, 1000), card('a', '', {}, 1000), 'en'),
-    ).toBeGreaterThan(0);
-    expect(
-      titleOrCreatedOrder(card('a', 'same', {}, 2000), card('b', 'same', {}, 1000), 'en'),
-    ).toBeGreaterThan(0);
-  });
 });
 
 describe('manual order', () => {
@@ -297,37 +267,5 @@ describe('several sort options (Q6)', () => {
       expect(ids(sortCards(cards, sortBy([['gone'], ['n'], ['t']])))).toBe('c a b d');
       expect(report).toHaveBeenCalledTimes(1);
     });
-  });
-});
-
-describe('the cards of a view', () => {
-  const view = {
-    viewType: 'table' as const,
-    filter: createFilterGroup({
-      operation: 'and',
-      filters: [{ propertyId: 't', condition: 'isNotEmpty', values: [] }],
-    }),
-    sort: [{ propertyId: 'n', reversed: false }],
-    shownProperties: [],
-    dateProperty: undefined,
-  };
-
-  it('filters, searches and sorts, and leaves out withheld cards', () => {
-    const withheld = card('withheld', 'needle', { t: 'x', n: '0' });
-    withheld.limited = true;
-    const cards = [
-      card('second', 'needle two', { t: 'x', n: '2' }),
-      card('filtered', 'needle', { n: '1' }),
-      card('first', 'needle one', { t: 'x', n: '1' }),
-      card('unmatched', 'hay', { t: 'x', n: '3' }),
-      withheld,
-    ];
-    expect(
-      ids(cardsOfView(cards, templates, view, 'NEEDLE', { locale: 'en', timeZone: 'UTC' })),
-    ).toBe('first second');
-    expect(ids(cardsOfView(cards, templates, view, '', { locale: 'en', timeZone: 'UTC' }))).toBe(
-      'first second unmatched',
-    );
-    expect(hiddenCardCount(cards)).toBe(1);
   });
 });

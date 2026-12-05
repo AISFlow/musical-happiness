@@ -83,12 +83,6 @@ export function badgesOf(card: Card): Pick<CardSummary, 'hasBody' | 'tasksTotal'
   };
 }
 
-/** The value a card has for the property a board is grouped by, as the board store reads it. */
-export function columnValue(card: Card, groupBy: string): string {
-  const value = card.fields.properties[groupBy];
-  return typeof value === 'string' ? value : '';
-}
-
 /**
  * The properties of a card made in a column: what the filter of the view
  * asks for, so that the view shows the card, and the value of the column.

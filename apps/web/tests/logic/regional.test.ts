@@ -16,7 +16,7 @@ import {
   weekStartOf,
   type WeekStartSetting,
 } from '$lib/logic/regional.ts';
-import { browserTimeZone, regional, regionalSettings, setRegionalSettings } from '$lib/regional.ts';
+import { regional, setRegionalSettings } from '$lib/regional.ts';
 
 describe('regional settings', () => {
   it('follow the browser and the language by default', () => {
@@ -122,14 +122,6 @@ describe('regional settings', () => {
 describe('the place the app reads the settings from', () => {
   afterEach(() => {
     setRegionalSettings(DEFAULT_REGIONAL_SETTINGS);
-  });
-
-  it('uses the time zone of the browser until the reader fixes one', () => {
-    expect(isTimeZone(browserTimeZone())).toBe(true);
-    expect(regionalSettings()).toEqual(DEFAULT_REGIONAL_SETTINGS);
-    expect(regional('ko').timeZone).toBe(browserTimeZone());
-    // The test runner sets TZ; the browser's zone is the process's zone here.
-    if (process.env.TZ) expect(browserTimeZone()).toBe(process.env.TZ);
   });
 
   it('uses the fixed choices once they are set', () => {

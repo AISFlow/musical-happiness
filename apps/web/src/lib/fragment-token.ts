@@ -106,11 +106,6 @@ export function takeInviteToken(
   return readKept(INVITE_SCOPE, now);
 }
 
-/** Reads the kept invitation token without mutating history or storage. */
-export function readInviteToken(now: number = Date.now()): string {
-  return readKept(INVITE_SCOPE, now);
-}
-
 /** Clears any kept invitation token once joined or refused as unavailable. */
 export function forgetInviteToken(): void {
   forgetKept(INVITE_SCOPE);
