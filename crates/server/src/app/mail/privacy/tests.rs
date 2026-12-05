@@ -40,7 +40,7 @@ fn an_invitation_says_where_its_address_came_from_in_both_parts() {
             assert!(
                 content
                     .html
-                    .contains("&lt;b&gt;R&amp;D&lt;/b&gt; &quot;co&quot; &#39;op&#39;"),
+                    .contains("&lt;b&gt;R&amp;D&lt;/b&gt; &quot;co&quot; &apos;op&apos;"),
                 "{}",
                 content.html
             );

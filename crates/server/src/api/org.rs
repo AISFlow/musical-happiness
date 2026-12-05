@@ -80,6 +80,7 @@ impl FromRequestParts<App> for OrgAdmin {
             .enter_org_as_admin(&session, &org_id)
             .await?
             .ok_or_else(org_not_found)?;
+        crate::request_log::note_organization(&app);
         Ok(Self {
             app,
             session,

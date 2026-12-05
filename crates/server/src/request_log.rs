@@ -8,12 +8,15 @@ use std::time::Instant;
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{CONTENT_ENCODING, CONTENT_LENGTH};
-use axum::http::{HeaderMap, HeaderValue};
+use axum::http::{HeaderMap, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use futures_util::FutureExt as _;
+use percent_encoding::percent_decode_str;
+use tracing::Instrument as _;
 use uuid::Uuid;
 
+use crate::app::App;
 use crate::client_address::{self, ClientAddress};
 use crate::config::TrustedProxies;
 use crate::connection::Connection;
@@ -69,26 +72,40 @@ fn client_of(
     }
 }
 
+/// The paths of the probes a deployment sends every few seconds, under the base path:
+/// their request lines are `DEBUG` while they answer below 400.
+const PROBE_PATHS: [&str; 1] = ["/api/v1/ready"];
+
 /// Logs every request: method, path, status, duration, client address and the
-/// identifier it gave the request.
+/// identifier it gave the request, inside the span `request` that every log line of the
+/// request carries: its `request_id`, and its `org_id` once [`note_organization`] knows.
 ///
-/// The identifier is a random one of this server's making. It goes into the log line,
+/// The identifier is a random one of this server's making. It goes into the span,
 /// into the `x-request-id` response header and into the body of an error answer (its
 /// `requestId`, and its `instance` as a URN), so that what a user reports can be found
 /// in the log. The `type` of an error answer gets the path the server is served under
-/// before it, so that it is the address of the page about it. An identifier the client sends is not
-/// taken over: it would let a client write into the log.
+/// before it, so that it is the address of the page about it. An identifier the client
+/// sends is not taken over: it would let a client write into the log.
 ///
 /// The query string is left out because it can carry the read token of a shared board,
-/// and no header is logged, so neither are the session token and the cookies.
+/// and no header is logged, so neither are the session token and the cookies. A probe
+/// that is answered ([`PROBE_PATHS`]) is logged at `DEBUG`; one refused stays `INFO`
+/// and one that fails is a `WARN`, so that an outage the probe sees is seen.
 pub(crate) async fn log_request(
     State(served): State<Arc<Served>>,
     mut request: Request,
     next: Next,
 ) -> Response {
     let started = Instant::now();
-    let request_id = Uuid::now_v7().to_string();
+    let request_id = Uuid::now_v7();
+    let span = tracing::info_span!("request", %request_id, org_id = tracing::field::Empty);
     let method = request.method().clone();
+    let probe = method == Method::GET
+        && request
+            .uri()
+            .path()
+            .strip_prefix(served.base_path.as_str())
+            .is_some_and(|path| PROBE_PATHS.contains(&path));
     let path = logged_path(request.uri().path());
     let peer = Peer::of(&request);
     let (address, client) = client_of(&served.proxies, request.headers(), peer);
@@ -96,20 +113,32 @@ pub(crate) async fn log_request(
     // log shows.
     request.extensions_mut().insert(address);
 
-    let response = identify(next.run(request).await, &request_id, &served.base_path);
+    let response = next.run(request).instrument(span.clone()).await;
+    let response = identify(response, &request_id.to_string(), &served.base_path);
 
     // Whole microseconds, shown as milliseconds.
     let duration_ms = (started.elapsed().as_secs_f64() * 1_000_000.0).round() / 1000.0;
-    tracing::info!(
-        %method,
-        path,
-        status = response.status().as_u16(),
-        duration_ms,
-        client,
-        request_id,
-        "request"
-    );
+    let status = response.status().as_u16();
+    macro_rules! line {
+        ($level:ident) => {
+            tracing::$level!(%method, path, status, duration_ms, client, "request")
+        };
+    }
+    span.in_scope(|| match (probe, status) {
+        (true, ..400) => line!(debug),
+        (true, 500..) => line!(warn),
+        _ => line!(info),
+    });
     response
+}
+
+/// Names the organization `app` reaches on the span of the request being served
+/// ([`log_request`]), so that its lines from here on carry it: called where a request
+/// enters its organization.
+pub(crate) fn note_organization(app: &App) {
+    if let Some(org_id) = app.store().tenant().org_id() {
+        tracing::Span::current().record("org_id", tracing::field::display(org_id));
+    }
 }
 
 /// Puts the identifier of the request on its response: into the header, and into the
@@ -140,10 +169,12 @@ fn identify(mut response: Response, request_id: &str, base_path: &str) -> Respon
 }
 
 /// The parts of an address followed by a path-embedded secret token, under whatever base
-/// path the server is served at (`invite` for invitations, `calendar` for live `.ics`
-/// subscription feeds). What follows either segment is a credential and is left out of
-/// request logs.
-const SECRET_PATH_SEGMENTS: [&[u8]; 2] = [b"invite", b"calendar"];
+/// path the server is served at: `invite` for invitations, `calendar` for live `.ics`
+/// subscription feeds, `forms` for the public intake forms (`/forms/<token>`,
+/// `/api/v1/forms/<token>/submit`). What follows any of them is a credential and is
+/// left out of request logs; an organization's own form addresses
+/// (`…/boards/<id>/forms/<id>`) lose their form's identifier with it.
+const SECRET_PATH_SEGMENTS: [&[u8]; 3] = [b"invite", b"calendar", b"forms"];
 
 /// The path of a request as the log has it: addresses whose next segment carries a
 /// credential (`/invite/<token>`, `/api/v1/calendar/<token>.ics`) have what follows left
@@ -157,7 +188,7 @@ fn logged_path(path: &str) -> String {
     for part in path.split('/') {
         let end = start + part.len();
         if end < path.len() {
-            let decoded = unescaped(part);
+            let decoded: Vec<u8> = percent_decode_str(part).collect();
             if SECRET_PATH_SEGMENTS
                 .iter()
                 .any(|segment| decoded.eq_ignore_ascii_case(segment))
@@ -169,27 +200,6 @@ fn logged_path(path: &str) -> String {
         start = end + 1;
     }
     path.to_owned()
-}
-
-/// A part of a path with its percent escapes undone; what is no escape stays as it is.
-fn unescaped(part: &str) -> Vec<u8> {
-    let bytes = part.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while let Some(&byte) = bytes.get(at) {
-        let escaped = (byte == b'%')
-            .then(|| part.get(at + 1..at + 3))
-            .flatten()
-            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
-        if let Some(escaped) = escaped {
-            out.push(escaped);
-            at += 3;
-        } else {
-            out.push(byte);
-            at += 1;
-        }
-    }
-    out
 }
 
 /// Answers with the standard 500 when a handler panics, instead of dropping the
@@ -233,6 +243,28 @@ mod tests {
 
     async fn boom() -> &'static str {
         panic!("boom");
+    }
+
+    /// A handler whose store failed: the 500 that `AppError::log` writes an `ERROR` of.
+    async fn fails() -> AppError {
+        AppError::internal("the store is gone")
+    }
+
+    /// The readiness probe: 503 when the request says `x-unready`.
+    async fn ready(headers: HeaderMap) -> StatusCode {
+        if headers.contains_key("x-unready") {
+            StatusCode::SERVICE_UNAVAILABLE
+        } else {
+            StatusCode::OK
+        }
+    }
+
+    /// A handler that enters an organization and then logs.
+    async fn in_org() -> &'static str {
+        let org_id = "0193a1b2-0000-7000-8000-000000000001";
+        tracing::Span::current().record("org_id", tracing::field::display(org_id));
+        tracing::info!("handled in the organization");
+        "fine"
     }
 
     fn forwarded(value: &str) -> HeaderMap {
@@ -356,6 +388,7 @@ mod tests {
         let writer = captured.clone();
         let subscriber = tracing_subscriber::fmt()
             .with_ansi(false)
+            .with_max_level(tracing::Level::TRACE)
             .with_writer(move || writer.clone())
             .finish();
         let _guard = tracing::subscriber::set_default(subscriber);
@@ -363,6 +396,9 @@ mod tests {
         let router = Router::new()
             .route("/api/v1/boards/{board_id}", get(|| async { "fine" }))
             .route("/api/v1/boom", get(boom))
+            .route("/api/v1/fails", get(fails))
+            .route("/base/api/v1/ready", get(ready))
+            .route("/api/v1/in-org", get(in_org))
             .layer(middleware::from_fn(contain_panics))
             .layer(middleware::from_fn_with_state(
                 Arc::new(Served {
@@ -460,13 +496,140 @@ mod tests {
             "the instance is the request: {body}"
         );
         assert!(
-            log.contains(&format!("request_id=\"{request_id}\"")),
-            "the log line of the request carries the identifier of the answer: {log}"
+            log.contains(&format!("request{{request_id={request_id}")),
+            "the log lines of the request carry the identifier of the answer: {log}"
         );
         assert!(log.contains("http handler panic"), "{log}");
         assert!(log.contains("panic=\"boom\""), "{log}");
         assert!(log.contains("status=500"), "{log}");
         assert!(!log.contains("SECRET"), "the query is not logged: {log}");
+    }
+
+    #[test]
+    fn the_token_of_an_intake_form_is_not_in_a_logged_path() {
+        for (path, logged) in [
+            ("/forms/secret-token", "/forms/<token>"),
+            ("/base/forms/secret-token", "/base/forms/<token>"),
+            ("/api/v1/forms/secret-token", "/api/v1/forms/<token>"),
+            ("/api/v1/forms/secret-token/submit", "/api/v1/forms/<token>"),
+            (
+                "/api/v1/%66orms/secret-token/submit",
+                "/api/v1/%66orms/<token>",
+            ),
+            ("/api/v1/w/1/boards/2/forms", "/api/v1/w/1/boards/2/forms"),
+        ] {
+            assert_eq!(logged_path(path), logged, "{path}");
+        }
+    }
+
+    /// Every route of the contract whose path holds a secret token has the segment
+    /// before it in [`SECRET_PATH_SEGMENTS`], so that a route added later cannot write
+    /// its token into the log. A parameter is a token when its name is `token` or ends
+    /// in `Token`; one ending in `Id` (`{tokenId}`) names an API token by its
+    /// identifier, which is no credential, and is not.
+    #[test]
+    fn every_token_in_a_path_of_the_contract_follows_a_secret_segment() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../contracts/openapi.json"
+        )))
+        .expect("the contract is JSON");
+        let paths = contract["paths"]
+            .as_object()
+            .expect("the contract has paths");
+        let mut secret = Vec::new();
+        for path in paths.keys() {
+            let segments: Vec<&str> = path.split('/').collect();
+            for (at, segment) in segments.iter().enumerate() {
+                let names = segment
+                    .split('{')
+                    .skip(1)
+                    .filter_map(|rest| rest.split_once('}'));
+                if !names
+                    .map(|(name, _)| name)
+                    .any(|name| name == "token" || name.ends_with("Token"))
+                {
+                    continue;
+                }
+                secret.push(path.clone());
+                let before = at.checked_sub(1).and_then(|before| segments.get(before));
+                assert!(
+                    before.is_some_and(|before| SECRET_PATH_SEGMENTS
+                        .iter()
+                        .any(|kept| before.as_bytes().eq_ignore_ascii_case(kept))),
+                    "{path}: the segment before its token is not in SECRET_PATH_SEGMENTS"
+                );
+                let filled = path.replace(segment, "SECRET");
+                assert!(!logged_path(&filled).contains("SECRET"), "{filled}");
+            }
+        }
+        assert!(
+            secret.len() >= 3,
+            "the contract has its token routes: {secret:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_error_line_of_a_failed_request_carries_its_identifier() {
+        let request = Request::get("/api/v1/fails")
+            .body(Body::empty())
+            .expect("a valid request");
+
+        let (status, body, log) = logged(proxies(&[]), request).await;
+
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        let error: fvoci_model::Problem =
+            serde_json::from_str(&body).expect("the standard error body");
+        let request_id = error.request_id.expect("the identifier of the request");
+        let error_line = log
+            .lines()
+            .find(|line| line.contains("ERROR") && line.contains("API error"))
+            .unwrap_or_else(|| panic!("an ERROR line: {log}"));
+        assert!(
+            error_line.contains(&format!("request_id={request_id}")),
+            "the error carries the identifier the answer tells: {error_line}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_probe_is_logged_at_debug_unless_it_fails() {
+        for (unready, level, status) in [(false, "DEBUG", 200), (true, "WARN", 503)] {
+            let mut request = Request::get("/base/api/v1/ready");
+            if unready {
+                request = request.header("x-unready", "1");
+            }
+            let request = request.body(Body::empty()).expect("a valid request");
+            let (_, _, log) = logged(proxies(&[]), request).await;
+            let line = log
+                .lines()
+                .find(|line| line.contains("path=\"/base/api/v1/ready\""))
+                .unwrap_or_else(|| panic!("a request line: {log}"));
+            assert!(line.contains(level), "{status} is {level}: {line}");
+            assert!(line.contains(&format!("status={status}")), "{line}");
+        }
+        let request = Request::get("/api/v1/boards/b1")
+            .body(Body::empty())
+            .expect("a valid request");
+        let (_, _, log) = logged(proxies(&[]), request).await;
+        assert!(log.contains(" INFO "), "another route stays INFO: {log}");
+    }
+
+    #[tokio::test]
+    async fn the_lines_after_a_request_enters_its_organization_carry_it() {
+        let request = Request::get("/api/v1/in-org")
+            .body(Body::empty())
+            .expect("a valid request");
+
+        let (_, _, log) = logged(proxies(&[]), request).await;
+
+        let org = "org_id=0193a1b2-0000-7000-8000-000000000001";
+        for message in ["handled in the organization", "status=200"] {
+            let line = log
+                .lines()
+                .find(|line| line.contains(message))
+                .unwrap_or_else(|| panic!("{message}: {log}"));
+            assert!(line.contains(org) && line.contains("request_id="), "{line}");
+        }
     }
 
     #[test]

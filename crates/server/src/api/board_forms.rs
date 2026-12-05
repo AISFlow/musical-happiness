@@ -297,6 +297,7 @@ impl FromRequestParts<App> for InForm {
         let Some((app, form)) = at.app.enter_board_form(&at.token).await? else {
             return Err(at.opens_nothing());
         };
+        crate::request_log::note_organization(&app);
         Ok(Self {
             app,
             form,

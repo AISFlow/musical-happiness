@@ -1,5 +1,7 @@
 //! Plain-text and HTML messages containing only public links and human-facing text.
 
+use std::borrow::Cow;
+
 use fvoci_model::{ContainerKind, DueReminderKind, is_invisible_or_control};
 
 use super::SecretLink;
@@ -398,12 +400,10 @@ pub(super) fn one_line(name: &str, longest: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-pub(super) fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
+/// `text` as HTML text or a quoted attribute's value: `& < > " '` written as their
+/// references, `'` as `&apos;`, which the `<!doctype html>` of every message defines.
+pub(super) fn escape(text: &str) -> Cow<'_, str> {
+    quick_xml::escape::escape(text)
 }
 
 #[cfg(test)]
@@ -878,7 +878,7 @@ mod tests {
             assert!(
                 content
                     .html
-                    .contains("&lt;b&gt;R&amp;D&lt;/b&gt; &quot;co&quot; &#39;op&#39;"),
+                    .contains("&lt;b&gt;R&amp;D&lt;/b&gt; &quot;co&quot; &apos;op&apos;"),
                 "{}",
                 content.html
             );
