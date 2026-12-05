@@ -30,6 +30,7 @@ use crate::loose_objects::LooseState;
 use crate::uploads::{OpenUploads, UploadUsage};
 use crate::{body_versions, invitations, memberships_everywhere, users, users_by_id};
 
+mod board_automations;
 mod board_forms;
 mod every_organization;
 mod session_taken;

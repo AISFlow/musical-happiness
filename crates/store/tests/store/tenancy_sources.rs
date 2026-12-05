@@ -105,7 +105,9 @@ fn source(lines: &[&str]) -> String {
 /// The files that may ask for the system's reach, by which a handle reaches the rows of
 /// every organization: the store itself, the directory (and the two reads of it that a
 /// transaction of one organization makes of all, each named for what it asks:
-/// `directory/every_organization.rs`), the records of the server's
+/// `directory/every_organization.rs`; and those of a feature that finds its rows before
+/// it enters an organization: `directory/board_forms.rs`, `directory/board_automations.rs`),
+/// the records of the server's
 /// operator in each organization of a person, the deleting of a person's account (whose
 /// memberships are of several organizations), and the one function of the server that its housekeeping works through;
 /// the revisions of the cached checks, which name it to tell what its writes move;
@@ -120,7 +122,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 18] = [
+    const ALLOWED: [&str; 19] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -130,6 +132,7 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/account_deletion.rs",
         "store/src/account_erasure.rs",
         "store/src/directory.rs",
+        "store/src/directory/board_automations.rs",
         "store/src/directory/board_forms.rs",
         "store/src/directory/every_organization.rs",
         "store/src/directory/sign_in.rs",

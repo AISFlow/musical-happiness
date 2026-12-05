@@ -83,6 +83,12 @@ pub(crate) struct Scope<'c> {
     noting: Noting,
     /// The agent whose writes these are ([`crate::Store::by_agent`]).
     agent: Option<std::sync::Arc<crate::body_versions::AgentOfHandle>>,
+    /// What the writes of cards of this scope left to the board's automations, while
+    /// they run any ([`crate::board_automations`]); `None` while they run none: in a
+    /// scope of a store whose server set no gate, and while the automations write.
+    automating: Option<crate::board_automations::Automating>,
+    /// The rule whose writes these are, while one writes.
+    rule: Option<crate::board_automations::ActingRule>,
     /// The cards this scope gave places anew to make room for a card it added last
     /// ([`crate::card_room`]).
     renumbered: std::collections::BTreeSet<String>,
@@ -137,6 +143,8 @@ impl<'c> Scope<'c> {
             search_outbox: None,
             noting: Noting::Named,
             agent: None,
+            automating: None,
+            rule: None,
             renumbered: std::collections::BTreeSet::new(),
             #[cfg(debug_assertions)]
             locks: Vec::new(),

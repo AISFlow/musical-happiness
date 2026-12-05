@@ -148,6 +148,24 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION board_forms_of_shared_boards() FROM PUBLIC;
 
+-- An automation runs on the cards of a board that people work on together: never on a
+-- diary, a page tree or a template, nor in the space of one account.
+CREATE FUNCTION board_automations_of_shared_boards() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM containers AS c
+                   JOIN organizations AS o ON o.id = c.org_id
+                   WHERE c.id = NEW.container_id AND c.org_id = NEW.org_id
+                     AND c.kind = 'board' AND NOT c.is_template AND o.kind = 'shared') THEN
+        RAISE EXCEPTION 'an automation is of a board of a shared organization'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION board_automations_of_shared_boards() FROM PUBLIC;
+
 -- What a card was sent agreeing to is not rewritten: its line goes whole, with the card,
 -- and of the line only the form may go, once the form is gone (`form_id` emptied, as the
 -- form's key does when the form is deleted; never while the form is there).
@@ -783,6 +801,115 @@ CREATE POLICY org_wall ON board_forms USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- The rules of a board's automations: when something happens to a card (`trigger`), if
+-- the card is so (`conditions`), do this (`actions`), each one of a closed set the
+-- server checks (`fvoci_model::AutomationSettings`). A rule runs with the rights of its
+-- owner, whoever last saved it or turned it on, checked each time it runs: where they
+-- lost them, or their account is gone (`owner_id` emptied), it pauses (`paused_reason`)
+-- until an admin saves it again. A rule goes with its board, also into the trash, and
+-- does not come back with it.
+CREATE TABLE board_automations (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    container_id uuid NOT NULL,
+    name text NOT NULL,
+    enabled boolean NOT NULL DEFAULT true,
+    trigger jsonb NOT NULL,
+    conditions jsonb NOT NULL DEFAULT '[]',
+    actions jsonb NOT NULL,
+    time_zone text NOT NULL DEFAULT 'auto',
+    owner_id uuid,
+    paused_reason text,
+    created_by uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT board_automations_pkey PRIMARY KEY (id),
+    CONSTRAINT board_automations_org_id_id_key UNIQUE (org_id, id),
+    CONSTRAINT board_automations_name_check CHECK (char_length(name) BETWEEN 1 AND 100),
+    CONSTRAINT board_automations_trigger_check CHECK (jsonb_typeof(trigger) = 'object'),
+    CONSTRAINT board_automations_conditions_check CHECK (jsonb_typeof(conditions) = 'array'),
+    CONSTRAINT board_automations_actions_check CHECK (jsonb_typeof(actions) = 'array'),
+    CONSTRAINT board_automations_paused_reason_check
+        CHECK (paused_reason IN ('ownerLostAccess', 'staleSettings')),
+    CONSTRAINT board_automations_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT board_automations_owner_id_fkey
+        FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT board_automations_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX board_automations_container_id_idx
+    ON board_automations (container_id, created_at, id);
+CREATE INDEX board_automations_owner_id_idx ON board_automations (owner_id)
+    WHERE owner_id IS NOT NULL;
+CREATE INDEX board_automations_created_by_idx ON board_automations (created_by)
+    WHERE created_by IS NOT NULL;
+-- What the sweep of deadlines reads first: the boards that have a rule of `dueReached`
+-- that runs.
+CREATE INDEX board_automations_due_idx ON board_automations (container_id)
+    WHERE enabled AND paused_reason IS NULL AND trigger ->> 'type' = 'dueReached';
+CREATE TRIGGER board_automations_of_shared_boards
+    BEFORE INSERT OR UPDATE OF org_id, container_id ON board_automations
+    FOR EACH ROW EXECUTE FUNCTION board_automations_of_shared_boards();
+ALTER TABLE board_automations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE board_automations FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON board_automations USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The log of a rule's runs, the newest 100 a rule (`fvoci_model::AUTOMATION_RUNS_KEPT`),
+-- written in the transaction of the write that fired it: what it did to which card
+-- (`effects`), or why it did nothing. A line hangs on its card by no key: it outlives
+-- the card, and goes with its rule.
+CREATE TABLE board_automation_runs (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    automation_id uuid NOT NULL,
+    card_id uuid NOT NULL,
+    outcome text NOT NULL,
+    detail text NOT NULL DEFAULT '',
+    effects jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL,
+    CONSTRAINT board_automation_runs_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT board_automation_runs_outcome_check
+        CHECK (outcome IN ('applied', 'skipped', 'paused')),
+    CONSTRAINT board_automation_runs_effects_check CHECK (jsonb_typeof(effects) = 'array'),
+    CONSTRAINT board_automation_runs_automation_org_fkey
+        FOREIGN KEY (org_id, automation_id) REFERENCES board_automations (org_id, id)
+        ON DELETE CASCADE
+);
+CREATE INDEX board_automation_runs_automation_idx
+    ON board_automation_runs (automation_id, created_at DESC, id DESC);
+ALTER TABLE board_automation_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE board_automation_runs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON board_automation_runs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The deadlines a rule of `dueReached` fired on: a card fires it once a deadline
+-- (`due_key`, the day or the time it was due), whatever the sweep that finds it again.
+-- Kept 30 days, as `due_reminder_sent` is.
+CREATE TABLE board_automation_due_fired (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    automation_id uuid NOT NULL,
+    card_id uuid NOT NULL,
+    due_key text NOT NULL,
+    fired_at timestamptz NOT NULL,
+    CONSTRAINT board_automation_due_fired_pkey
+        PRIMARY KEY (org_id, automation_id, card_id, due_key),
+    CONSTRAINT board_automation_due_fired_automation_org_fkey
+        FOREIGN KEY (org_id, automation_id) REFERENCES board_automations (org_id, id)
+        ON DELETE CASCADE
+);
+CREATE INDEX board_automation_due_fired_automation_idx
+    ON board_automation_due_fired (automation_id);
+CREATE INDEX board_automation_due_fired_fired_at_idx ON board_automation_due_fired (fired_at);
+ALTER TABLE board_automation_due_fired ENABLE ROW LEVEL SECURITY;
+ALTER TABLE board_automation_due_fired FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON board_automation_due_fired USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
 -- What whoever sent a card through a form that asks for consent agreed to: the form's
 -- consent text as it was when the card was stored, its digest (the SHA-256 of the
 -- text's bytes in lowercase hexadecimal, which the form told and the submission sent
@@ -974,6 +1101,8 @@ CREATE TABLE card_events (
     card_id uuid NOT NULL,
     actor_id uuid,
     actor_token_name text,
+    automation_id uuid,
+    automation_name text,
     kind text NOT NULL,
     property_id text,
     before_value jsonb,
@@ -1522,10 +1651,11 @@ CREATE TABLE notification_outbox (
     due_at timestamptz NOT NULL,
     attempts bigint NOT NULL DEFAULT 0,
     actor_token_name text,
+    automation_name text,
     CONSTRAINT notification_outbox_pkey PRIMARY KEY (org_id, recipient_id, kind, source_id),
     CONSTRAINT notification_outbox_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'due_today', 'added_to_container'))
+        'due_today', 'added_to_container', 'automation'))
 ) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX notification_outbox_block_idx ON notification_outbox (block_id);
 CREATE INDEX notification_outbox_container_idx ON notification_outbox (container_id);
@@ -1557,10 +1687,11 @@ CREATE TABLE notifications (
     counted jsonb NOT NULL DEFAULT '[]',
     actor_token_name text,
     archived_at timestamptz,
+    automation_name text,
     CONSTRAINT notifications_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT notifications_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'due_today', 'added_to_container'))
+        'due_today', 'added_to_container', 'automation'))
 );
 CREATE INDEX notifications_block_idx ON notifications (block_id);
 CREATE INDEX notifications_container_idx ON notifications (container_id);

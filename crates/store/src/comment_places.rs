@@ -3,10 +3,13 @@
 //! Every block that is written is checked here by [`check`], and a comment is signed
 //! by the agent that wrote it ([`sign`]).
 
-use fvoci_model::{Block, BlockError, BlockType, COMMENT_AGENT_TOKEN_NAME};
+use fvoci_model::{
+    Block, BlockError, BlockType, COMMENT_AGENT_TOKEN_NAME, COMMENT_AUTOMATION_FIELD,
+};
 use serde_json::Value;
 
 use crate::ByAgent;
+use crate::board_automations::ActingRule;
 
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
@@ -100,28 +103,44 @@ pub(crate) fn restore_refusal(
 }
 
 /// Says in a comment that is written which agent wrote its text
-/// (`fields.agentTokenName`): the server's to say, never the writer's. Who writes a new
-/// comment, or the text of one, signs it: an agent by its token's name, a person by
-/// none. Any other write leaves the name as it was stored, whatever the writer sent.
-pub(crate) fn sign(block: &mut Block, existing: Option<&Block>, agent: Option<ByAgent<'_>>) {
+/// (`fields.agentTokenName`), or which rule of the board (`fields.automation`): the
+/// server's to say, never the writer's. Who writes a new comment, or the text of one,
+/// signs it: an agent by its token's name, a rule by its identifier and name, a person
+/// by neither. Any other write leaves both as they were stored, whatever the writer
+/// sent.
+pub(crate) fn sign(
+    block: &mut Block,
+    existing: Option<&Block>,
+    agent: Option<ByAgent<'_>>,
+    rule: Option<&ActingRule>,
+) {
     if block.block_type != BlockType::Comment {
         return;
     }
     let text_written = existing.is_none_or(|existing| {
         crate::body_digest(existing.body.as_ref()) != crate::body_digest(block.body.as_ref())
     });
-    let signed = match (existing, text_written) {
-        (Some(existing), false) => existing.fields.get(COMMENT_AGENT_TOKEN_NAME).cloned(),
-        _ => agent.map(|agent| Value::String(agent.token_name.to_owned())),
+    let (signed, by_rule) = match (existing, text_written) {
+        (Some(existing), false) => (
+            existing.fields.get(COMMENT_AGENT_TOKEN_NAME).cloned(),
+            existing.fields.get(COMMENT_AUTOMATION_FIELD).cloned(),
+        ),
+        _ => (
+            agent.map(|agent| Value::String(agent.token_name.to_owned())),
+            rule.map(|rule| serde_json::json!({ "id": rule.id, "name": rule.name })),
+        ),
     };
-    match signed {
-        Some(name) => {
-            block
-                .fields
-                .insert(COMMENT_AGENT_TOKEN_NAME.to_owned(), name);
-        }
-        None => {
-            block.fields.remove(COMMENT_AGENT_TOKEN_NAME);
+    for (field, value) in [
+        (COMMENT_AGENT_TOKEN_NAME, signed),
+        (COMMENT_AUTOMATION_FIELD, by_rule),
+    ] {
+        match value {
+            Some(value) => {
+                block.fields.insert(field.to_owned(), value);
+            }
+            None => {
+                block.fields.remove(field);
+            }
         }
     }
 }

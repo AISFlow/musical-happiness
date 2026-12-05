@@ -13,6 +13,7 @@ mod api_tokens;
 mod assembly;
 mod audience;
 mod auth;
+mod automations;
 mod background;
 mod blocks;
 mod board_forms;

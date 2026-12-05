@@ -1,0 +1,143 @@
+//! What a rule that runs writes: the values of its card, the comments it makes and the
+//! rows of the notification list for whom it tells, each as the rule's doing and no
+//! person's ([`ActingRule`] on the scope while it writes).
+
+use fvoci_model::{
+    AutomationPlan, Block, BlockPatch, BlockType, Body, COMMENT_AUTOMATION_FIELD, NotificationKind,
+    OrgKind, PropertyChanges, new_id,
+};
+use serde_json::{Value, json};
+
+use super::ActingRule;
+use crate::blocks;
+use crate::body_versions::BodyWrite;
+use crate::db::{Id, Param, Scope, Time};
+use crate::error::StoreError;
+use crate::notification_noting::Telling;
+
+/// Writes what `plan` does to `card` as `rule`'s doing, and returns the comments it
+/// made.
+///
+/// # Errors
+///
+/// Returns the store's error; the write it is part of fails with it.
+pub(super) async fn apply(
+    scope: &mut Scope<'_>,
+    rule: &ActingRule,
+    card: &Block,
+    plan: &AutomationPlan,
+) -> Result<Vec<String>, StoreError> {
+    scope.act_as_rule(Some(rule.clone()));
+    let result = write(scope, rule, card, plan).await;
+    scope.act_as_rule(None);
+    result
+}
+
+async fn write(
+    scope: &mut Scope<'_>,
+    rule: &ActingRule,
+    card: &Block,
+    plan: &AutomationPlan,
+) -> Result<Vec<String>, StoreError> {
+    if !plan.values.is_empty() {
+        let mut changes = PropertyChanges::default();
+        for (property_id, value) in &plan.values {
+            if value.is_null() {
+                changes.deleted.push(property_id.clone());
+            } else {
+                changes.updated.insert(property_id.clone(), value.clone());
+            }
+        }
+        let patch = BlockPatch {
+            property_changes: changes,
+            ..BlockPatch::default()
+        };
+        blocks::patch_block(
+            scope,
+            &card.id,
+            &patch,
+            "",
+            BodyWrite::Whole,
+            Telling::Written,
+        )
+        .await?;
+    }
+    let mut made = Vec::with_capacity(plan.comments.len());
+    for text in &plan.comments {
+        let mut comment = Block {
+            id: new_id(),
+            container_id: card.container_id.clone(),
+            parent_id: card.id.clone(),
+            block_type: BlockType::Comment,
+            body: Some(body_of(text)),
+            ..Block::default()
+        };
+        comment.fields.insert(
+            COMMENT_AUTOMATION_FIELD.to_owned(),
+            json!({ "id": rule.id, "name": rule.name }),
+        );
+        blocks::insert_block(scope, &mut comment, "").await?;
+        made.push(comment.id);
+    }
+    if !plan.notify.is_empty() {
+        notify(scope, rule, card, &plan.notify).await?;
+    }
+    Ok(made)
+}
+
+/// A comment's body that says `text`: a paragraph for each of its lines.
+fn body_of(text: &str) -> Body {
+    let paragraphs: Vec<Value> = text
+        .lines()
+        .map(|line| {
+            if line.is_empty() {
+                json!({ "type": "paragraph" })
+            } else {
+                json!({ "type": "paragraph", "content": [{ "type": "text", "text": line }] })
+            }
+        })
+        .collect();
+    Body::from_stored(json!({ "type": "doc", "content": paragraphs }))
+}
+
+/// Notes on the notification list that `users` may be told of what the rule did on
+/// `card`: as the list notes anything, for accounts that are not gone, on a board that
+/// is no template of an organization people work in together. The server tells them
+/// when it works the row off, if they read the card then. The card is where it
+/// happened: a row of it that waits is noted again, and a line made of it within the
+/// hour counts it already.
+async fn notify(
+    scope: &mut Scope<'_>,
+    rule: &ActingRule,
+    card: &Block,
+    users: &[String],
+) -> Result<(), StoreError> {
+    let now = scope.now_millis();
+    let mut sql = scope.sql(
+        "INSERT INTO notification_outbox (org_id, recipient_id, kind, source_id, block_id, \
+         container_id, actor_id, automation_name, seq, due_at) SELECT w.org_id, u.id, ",
+    );
+    sql.bind(NotificationKind::Automation.as_str())
+        .push_bind(", ", Id(&card.id))
+        .push_bind(", ", Id(&card.id))
+        .push_bind(", bo.id, NULL, ", Param::OptText(Some(rule.name.clone())))
+        .push_bind(", ", now)
+        .push_bind(", ", Time(now))
+        .push(" FROM containers AS bo JOIN workspaces AS w ON w.id = bo.workspace_id")
+        .push(&scope.same_organization(&[("w", "bo")]))
+        .push(" JOIN organizations AS o ON o.id = w.org_id JOIN users AS u ON u.id IN (")
+        .bind_list(users.iter().map(|user| Id(user)))
+        .push_bind(
+            ") WHERE u.erased_at IS NULL AND bo.id = ",
+            Id(&card.container_id),
+        )
+        .push_bind(" AND bo.is_template = ", false)
+        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+        .push(
+            " ORDER BY u.id ON CONFLICT (org_id, recipient_id, kind, source_id) \
+             DO UPDATE SET seq = notification_outbox.seq + 1, due_at = excluded.due_at, \
+             attempts = 0, automation_name = excluded.automation_name",
+        );
+    scope.execute(sql).await?;
+    Ok(())
+}

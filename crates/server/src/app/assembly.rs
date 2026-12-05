@@ -7,6 +7,7 @@ use anyhow::Context as _;
 use fvoci_store::{Store, Tenant};
 use tokio_util::task::TaskTracker;
 
+use super::automations;
 use super::reach::Reach;
 use super::{
     App, Audience, FormSubmissions, Inner, SharedReads, file_leases, file_versions, mail,
@@ -38,6 +39,9 @@ impl App {
         store.set_body_versions_kept(config.collab.collab_body_versions);
         store.set_body_versions_max_bytes(config.collab.body_versions_max_bytes);
         store.set_file_versions_kept(config.max_file_versions);
+        // The writes of cards run the rules of their boards, each with its owner's
+        // rights; a store opened before (in a test) keeps the gate it was given.
+        store.run_automations(automations::may_run);
         // The authenticator reads what is no organization's (sessions), and asks the
         // directory whose a shared board is: it is given no organization to reach.
         let unscoped_store = store.scoped(Tenant::Unset);

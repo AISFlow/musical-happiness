@@ -207,7 +207,8 @@ const NOTED_AGAIN: &str = " ORDER BY u.id ON CONFLICT (org_id, recipient_id, kin
      DO UPDATE SET seq = CASE WHEN notification_outbox.seq >= excluded.seq \
      THEN notification_outbox.seq + 1 ELSE excluded.seq END, \
      due_at = excluded.due_at, attempts = 0, actor_id = excluded.actor_id, \
-     actor_token_name = excluded.actor_token_name, block_id = excluded.block_id, \
+     actor_token_name = excluded.actor_token_name, \
+     automation_name = excluded.automation_name, block_id = excluded.block_id, \
      container_id = excluded.container_id";
 
 /// A write of a block that names people.
@@ -256,14 +257,18 @@ impl Noted<'_> {
         let now = scope.now_millis();
         let mut sql = scope.sql(
             "INSERT INTO notification_outbox (org_id, recipient_id, kind, source_id, \
-             block_id, container_id, actor_id, actor_token_name, seq, due_at) \
-             SELECT w.org_id, u.id, ",
+             block_id, container_id, actor_id, actor_token_name, automation_name, seq, \
+             due_at) SELECT w.org_id, u.id, ",
         );
         sql.bind(kind.as_str())
             .push_bind(", ", Id(&self.block.id))
             .push_bind(", ", Id(self.about))
             .push_bind(", bo.id, ", OptId(doer))
             .push_bind(", ", Param::OptText(token.map(str::to_owned)))
+            .push_bind(
+                ", ",
+                Param::OptText(scope.rule().map(|rule| rule.name.clone())),
+            )
             .push_bind(", ", now)
             .push_bind(", ", Time(now))
             .push(" FROM containers AS bo JOIN workspaces AS w ON w.id = bo.workspace_id")

@@ -371,7 +371,8 @@ impl UserSettings {
             crate::NotificationKind::DueSoon | crate::NotificationKind::DueToday => self.notify_due,
             crate::NotificationKind::ReviewDue
             | crate::NotificationKind::MeetingUpcoming
-            | crate::NotificationKind::AddedToContainer => true,
+            | crate::NotificationKind::AddedToContainer
+            | crate::NotificationKind::Automation => true,
         }
     }
 }

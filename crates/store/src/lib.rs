@@ -20,6 +20,7 @@ mod api_tokens;
 mod audit;
 mod block_derived;
 mod blocks;
+mod board_automations;
 mod board_forms;
 mod board_ops;
 mod board_snapshot;
@@ -149,6 +150,7 @@ pub use audit::{AuditEntry, AuditPlace};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
+pub use board_automations::{AutomationGate, DueFired, OwnerStanding};
 pub use board_forms::{FormCard, FormTaken};
 pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
@@ -437,6 +439,9 @@ struct Inner {
     other_spellings: tokio::sync::OnceCell<bool>,
     /// Monotonic clock shared across operations on this store.
     clock: clock::Clock,
+    /// Who may run a board's automations: set once by the server
+    /// ([`Store::run_automations`]); until then no write runs any.
+    automation_gate: std::sync::OnceLock<board_automations::AutomationGate>,
 }
 
 impl Store {
@@ -740,6 +745,7 @@ impl Store {
             .noting_for_search(&self.inner.search_outbox)
             .noting(self.noting)
             .acting(self.agent.clone())
+            .automating(self.inner.automation_gate.get().copied())
             .tracking_visibility(visibility)
             .tracking_revisions(auth)
     }
@@ -774,7 +780,16 @@ impl Store {
     ) -> Result<T, StoreError> {
         let mut conn = Watch::acquire(watch, &self.inner.pool).await?;
         let mut tx = conn.begin_with(self.tenant.begin_on_postgres()).await?;
-        let result = operation(&mut self.scope(&mut tx, visibility, auth)).await;
+        let mut scope = self.scope(&mut tx, visibility, auth);
+        let result = match operation(&mut scope).await {
+            // What a write left to its automations runs in its transaction, whatever
+            // the write: one that answers with what they changed settled them itself.
+            Ok(value) => board_automations::settle_left(&mut scope)
+                .await
+                .map(|()| value),
+            Err(error) => Err(error),
+        };
+        drop(scope);
         finish(result, tx, visibility, auth).await
     }
 }

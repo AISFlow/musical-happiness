@@ -1,0 +1,300 @@
+use serde_json::{Value, json};
+
+use super::*;
+use crate::{
+    Block, BlockType, CardPropertyDefinition, Container, DoneWhen, PropertyColor, PropertyOption,
+    PropertyType, RECURRENCE_FIELD,
+};
+
+const ANN: &str = "019a0000-0000-7000-8000-0000000000a1";
+const BEN: &str = "019a0000-0000-7000-8000-0000000000b2";
+/// 2026-12-05 23:30 UTC: 2026-12-06 in Seoul.
+const NOW: i64 = 1_796_513_400_000;
+
+fn select(id: &str, options: &[&str]) -> CardPropertyDefinition {
+    let mut definition = CardPropertyDefinition::new(id, id, PropertyType::Select);
+    definition.options = options
+        .iter()
+        .map(|option| PropertyOption::new(*option, *option, PropertyColor::Default))
+        .collect();
+    definition
+}
+
+fn board() -> Container {
+    let mut multi = select("tags", &["urgent", "later"]);
+    multi.property_type = PropertyType::MultiSelect;
+    Container {
+        id: "019a0000-0000-7000-8000-00000000b0a2".to_owned(),
+        card_properties: vec![
+            select("status", &["todo", "doing", "done"]),
+            multi,
+            CardPropertyDefinition::new("owner", "Owner", PropertyType::Person),
+            CardPropertyDefinition::new("people", "People", PropertyType::MultiPerson),
+            CardPropertyDefinition::new("due", "Due", PropertyType::Date),
+            CardPropertyDefinition::new("finished", "Finished", PropertyType::Date),
+            CardPropertyDefinition::new("points", "Points", PropertyType::Number),
+            CardPropertyDefinition::new("made", "Made", PropertyType::CreatedTime),
+        ],
+        ..Container::default()
+    }
+}
+
+fn card(values: &Value) -> Block {
+    let mut block = Block {
+        id: "019a0000-0000-7000-8000-00000000c0a1".to_owned(),
+        block_type: BlockType::Card,
+        ..Block::default()
+    };
+    block.fields.insert("properties".to_owned(), values.clone());
+    block
+}
+
+fn rule(value: Value) -> AutomationSettings {
+    serde_json::from_value(value).expect("a rule as the API sends it")
+}
+
+fn changed(before: &Block) -> AutomationEvent<'_> {
+    AutomationEvent::Written {
+        before: Some(before),
+        from_form: false,
+    }
+}
+
+#[test]
+fn a_rule_reads_from_and_writes_to_its_wire_form() {
+    let wire = json!({
+        "name": "Done sets finished",
+        "enabled": true,
+        "trigger": {"type": "propertyChanged", "propertyId": "status", "to": "done"},
+        "conditions": [{"type": "isTopLevel"}, {"type": "propertyEmpty", "propertyId": "finished"}],
+        "actions": [
+            {"type": "setProperty", "propertyId": "finished", "value": {"kind": "today", "days": 0}},
+            {"type": "notifyUsers", "userIds": [ANN], "assignees": true},
+        ],
+        "timeZone": "Asia/Seoul",
+    });
+    let settings = rule(wire.clone());
+    assert_eq!(serde_json::to_value(&settings).expect("JSON"), wire);
+    assert!(settings.check(&board()).is_ok(), "{settings:?}");
+    let script =
+        json!({"name": "x", "trigger": {"type": "script", "source": "rm -rf"}, "actions": []});
+    assert!(
+        serde_json::from_value::<AutomationSettings>(script).is_err(),
+        "no free-form part"
+    );
+}
+
+#[test]
+fn a_rule_is_refused_where_it_does_not_fit_its_board() {
+    let settings = rule(json!({
+        "name": " ",
+        "trigger": {"type": "propertyChanged", "propertyId": "status", "to": "gone"},
+        "conditions": [{"type": "propertyEquals", "propertyId": "made", "value": "x"}],
+        "actions": [
+            {"type": "setProperty", "propertyId": "status", "value": {"kind": "text", "text": "x"}},
+            {"type": "moveToColumn", "propertyId": "tags", "optionId": "urgent"},
+            {"type": "addAssignee", "propertyId": "owner", "userId": "ann"},
+            {"type": "notifyUsers"},
+        ],
+        "timeZone": "Mars/Olympus",
+    }));
+    let refused = settings.check(&board()).expect_err("nothing of it fits");
+    let at: Vec<&str> = refused
+        .iter()
+        .map(|refusal| refusal.pointer.as_str())
+        .collect();
+    assert_eq!(
+        at,
+        [
+            "/name",
+            "/timeZone",
+            "/trigger/to",
+            "/conditions/0/propertyId",
+            "/actions/0/propertyId",
+            "/actions/1/propertyId",
+            "/actions/2/userId",
+            "/actions/3",
+        ]
+    );
+    let due = rule(json!({"name": "d", "trigger": {"type": "dueReached"},
+        "actions": [{"type": "addComment", "text": "late"}]}));
+    let undated = Container {
+        card_properties: vec![select("status", &["todo"])],
+        ..Container::default()
+    };
+    assert!(due.check(&board()).is_ok(), "the board has a date");
+    assert!(due.check(&undated).is_err(), "a board of no date");
+}
+
+#[test]
+fn a_change_fires_its_rule_only_to_the_value_it_names() {
+    let definitions = board().card_properties;
+    let to_done = rule(
+        json!({"name": "r", "actions": [{"type": "addComment", "text": "x"}],
+        "trigger": {"type": "propertyChanged", "propertyId": "status", "to": "done"}}),
+    );
+    let todo = card(&json!({"status": "todo"}));
+    let done = card(&json!({"status": "done"}));
+    assert!(to_done.fires(changed(&todo), &done, &definitions));
+    assert!(
+        !to_done.fires(changed(&done), &done, &definitions),
+        "no change"
+    );
+    assert!(
+        !to_done.fires(changed(&done), &todo, &definitions),
+        "away from it"
+    );
+    let made = AutomationEvent::Written {
+        before: None,
+        from_form: false,
+    };
+    assert!(
+        !to_done.fires(made, &done, &definitions),
+        "a new card changed nothing"
+    );
+    let mut template = done;
+    template.mark_template();
+    assert!(
+        !to_done.fires(changed(&todo), &template, &definitions),
+        "a template"
+    );
+    let from_form = rule(
+        json!({"name": "f", "actions": [{"type": "addComment", "text": "x"}],
+        "trigger": {"type": "cardCreated", "from": "form"}}),
+    );
+    assert!(
+        !from_form.fires(made, &todo, &definitions),
+        "not through a form"
+    );
+    let through_form = AutomationEvent::Written {
+        before: None,
+        from_form: true,
+    };
+    assert!(from_form.fires(through_form, &todo, &definitions));
+}
+
+#[test]
+fn assignment_fires_on_who_is_new_or_gone_and_conditions_read_the_card() {
+    let definitions = board().card_properties;
+    let assigned = rule(
+        json!({"name": "a", "actions": [{"type": "addComment", "text": "x"}],
+        "trigger": {"type": "assigned"}}),
+    );
+    let unassigned = rule(
+        json!({"name": "u", "actions": [{"type": "addComment", "text": "x"}],
+        "trigger": {"type": "unassigned", "propertyId": "people"}}),
+    );
+    let alone = card(&json!({"people": [ANN]}));
+    let both = card(&json!({"people": [ANN, BEN]}));
+    assert!(
+        assigned.fires(changed(&alone), &both, &definitions),
+        "Ben is new"
+    );
+    assert!(!assigned.fires(changed(&both), &alone, &definitions));
+    assert!(
+        unassigned.fires(changed(&both), &alone, &definitions),
+        "Ben went"
+    );
+    let includes = AutomationCondition::AssigneeIncludes {
+        property_id: None,
+        user_id: BEN.to_owned(),
+    };
+    assert!(includes.holds(&both, &definitions));
+    assert!(!includes.holds(&alone, &definitions));
+    let mut child = alone.clone();
+    child.parent_id = "019a0000-0000-7000-8000-00000000c0a0".to_owned();
+    assert!(AutomationCondition::IsChild.holds(&child, &definitions));
+    assert!(AutomationCondition::IsTopLevel.holds(&alone, &definitions));
+    let empty = AutomationCondition::PropertyEmpty {
+        property_id: "points".to_owned(),
+    };
+    assert!(empty.holds(&card(&json!({"points": ""})), &definitions));
+    assert!(!empty.holds(&card(&json!({"points": "3"})), &definitions));
+}
+
+#[test]
+fn a_plan_sets_what_changes_on_the_card_as_its_actions_leave_it() {
+    let settings = rule(json!({
+        "name": "triage",
+        "trigger": {"type": "cardCreated"},
+        "actions": [
+            {"type": "moveToColumn", "propertyId": "status", "optionId": "doing"},
+            {"type": "setProperty", "propertyId": "tags", "value": {"kind": "option", "optionId": "urgent"}},
+            {"type": "addAssignee", "propertyId": "people", "userId": BEN},
+            {"type": "removeAssignee", "propertyId": "owner", "userId": ANN},
+            {"type": "setProperty", "propertyId": "finished", "value": {"kind": "today", "days": 2}},
+            {"type": "setProperty", "propertyId": "due", "value": {"kind": "now"}},
+            {"type": "addComment", "text": "triaged"},
+            {"type": "notifyUsers", "assignees": true},
+        ],
+        "timeZone": "Asia/Seoul",
+    }));
+    let before = card(&json!({"status": "todo", "tags": ["later"], "owner": ANN, "people": [ANN]}));
+    let planned = plan(&settings, &before, &board(), NOW).expect("it fits");
+    assert_eq!(
+        Value::Object(planned.values.clone()),
+        json!({
+            "status": "doing",
+            "tags": ["later", "urgent"],
+            "owner": null,
+            "people": [ANN, BEN],
+            "finished": {"from": "2026-12-08"},
+            "due": {"from": NOW},
+        }),
+        "today is Seoul's"
+    );
+    assert_eq!(planned.comments, ["triaged"]);
+    assert_eq!(
+        planned.notify,
+        [ANN, BEN],
+        "the assignees as the rule leaves them"
+    );
+    let unchanged =
+        plan(&settings, &card(&json!({"status": "doing"})), &board(), NOW).expect("it fits");
+    assert!(
+        !unchanged
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, AutomationEffect::Set { property_id, .. } if property_id == "status")),
+        "a value it has already is no change"
+    );
+}
+
+#[test]
+fn a_plan_refuses_a_stale_rule_and_completing_a_card_that_repeats() {
+    let settings = rule(json!({"name": "done", "trigger": {"type": "cardCreated"},
+        "actions": [{"type": "moveToColumn", "propertyId": "status", "optionId": "done"}]}));
+    let mut gone = board();
+    gone.card_properties[0].options.pop();
+    assert_eq!(
+        plan(&settings, &card(&json!({})), &gone, NOW),
+        Err(PlanRefusal::Stale),
+        "the option is gone"
+    );
+    let mut repeating_board = board();
+    repeating_board.done_when = Some(DoneWhen {
+        property_id: "status".to_owned(),
+        option_ids: vec!["done".to_owned()],
+    });
+    let mut repeating = card(&json!({"status": "todo"}));
+    repeating
+        .fields
+        .insert(RECURRENCE_FIELD.to_owned(), json!({"every": "week"}));
+    assert_eq!(
+        plan(&settings, &repeating, &repeating_board, NOW),
+        Err(PlanRefusal::CompletesRepeating)
+    );
+    assert!(plan(&settings, &card(&json!({})), &repeating_board, NOW).is_ok());
+}
+
+#[test]
+fn a_rule_names_its_users_once() {
+    let settings = rule(json!({"name": "n", "trigger": {"type": "commentAdded"},
+    "conditions": [{"type": "assigneeIncludes", "userId": ANN}],
+    "actions": [
+        {"type": "addAssignee", "propertyId": "owner", "userId": BEN},
+        {"type": "notifyUsers", "userIds": [ANN, BEN]},
+    ]}));
+    assert_eq!(settings.users_named(), [ANN, BEN]);
+    assert_eq!(settings.users_given_cards(), [BEN]);
+}

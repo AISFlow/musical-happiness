@@ -138,6 +138,7 @@ impl Store {
                 visibility: visibility::Visibility::settling_for(visibility::SETTLE),
                 revisions: crate::revisions::Revisions::settling_for(visibility::SETTLE),
                 other_spellings: tokio::sync::OnceCell::new(),
+                automation_gate: std::sync::OnceLock::new(),
                 clock: clock::Clock::new(),
             }),
         })

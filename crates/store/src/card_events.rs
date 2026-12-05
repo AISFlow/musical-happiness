@@ -21,7 +21,10 @@
 //! account leaves the lines it did without its identifier and its token's name
 //! ([`forget_actor`]).
 
-use fvoci_model::{Block, BlockType, CardChange, CardEvent, CardEventKind, card_changes, new_id};
+use fvoci_model::{
+    Block, BlockType, CardChange, CardEvent, CardEventAutomation, CardEventKind, card_changes,
+    new_id,
+};
 use serde_json::Value;
 
 use crate::Store;
@@ -40,14 +43,17 @@ pub(crate) const KEPT_PER_CARD: i64 = 500;
 
 /// The columns of a line as [`event_of`] reads them.
 const COLUMNS: &str = "id, kind, property_id, before_value, after_value, actor_id, \
-                       actor_token_name, created_at, updated_at";
+                       actor_token_name, created_at, updated_at, automation_id, \
+                       automation_name";
 
 /// Who did a write, as its lines say it: the person (none for a write of nobody's,
-/// which a copy by the server is) and the token an agent wrote through.
+/// which a copy by the server is), the token an agent wrote through, and the rule of
+/// the board that wrote it (with no person).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Actor {
     id: Option<String>,
     token_name: Option<String>,
+    rule: Option<(String, String)>,
 }
 
 impl Actor {
@@ -55,7 +61,20 @@ impl Actor {
         Self {
             id: (!user_id.is_empty()).then(|| user_id.to_owned()),
             token_name: scope.agent().map(|agent| agent.token_name.to_owned()),
+            rule: scope
+                .rule()
+                .map(|rule| (rule.id.clone(), rule.name.clone())),
         }
+    }
+
+    /// The identifier of the rule, or nothing.
+    fn rule_id(&self) -> &str {
+        self.rule.as_ref().map_or("", |(id, _)| id.as_str())
+    }
+
+    /// The name of the rule, or `None`.
+    fn rule_name(&self) -> Option<String> {
+        self.rule.as_ref().map(|(_, name)| name.clone())
     }
 }
 
@@ -73,7 +92,7 @@ pub(crate) async fn note_created(
     insert(scope, block, &actor, CardEventKind::Created, at).await
 }
 
-/// How many lines [`note_created_many`] writes in one statement: eleven values a line,
+/// How many lines [`note_created_many`] writes in one statement: thirteen values a line,
 /// well within what PostgreSQL binds in one.
 const CREATED_PER_STATEMENT: usize = 500;
 
@@ -161,8 +180,8 @@ async fn note_change(
     now: i64,
 ) -> Result<(), StoreError> {
     let mut sql = scope.sql(
-        "SELECT id, actor_id, actor_token_name, before_value, updated_at FROM card_events \
-         WHERE card_id = ",
+        "SELECT id, actor_id, actor_token_name, before_value, updated_at, automation_id \
+         FROM card_events WHERE card_id = ",
     );
     sql.bind(Id(&block.id))
         .push_bind(" AND kind = ", change.kind.as_str());
@@ -173,8 +192,9 @@ async fn note_change(
     sql.push(" ORDER BY updated_at DESC, id DESC LIMIT 1");
     if let Some(last) = scope.fetch_optional(sql).await? {
         let (id, actor_id, token_name) = (last.id(0)?, last.id(1)?, last.opt_text(2)?);
-        let same_actor =
-            actor.id.as_deref().unwrap_or_default() == actor_id && actor.token_name == token_name;
+        let same_actor = actor.id.as_deref().unwrap_or_default() == actor_id
+            && actor.token_name == token_name
+            && actor.rule_id() == last.id(5)?;
         if same_actor && now.saturating_sub(last.time(4)?) <= MERGE_WITHIN_MILLIS {
             let back = last.json(3, "before_value")? == change.after;
             let mut sql = if back {
@@ -195,16 +215,15 @@ async fn note_change(
             return Ok(());
         }
     }
-    let mut sql = scope.sql(
-        "INSERT INTO card_events (id, container_id, card_id, actor_id, actor_token_name, \
-         kind, property_id, before_value, after_value, created_at, updated_at) VALUES (",
-    );
+    let mut sql = scope.sql([INSERT_EVENTS, "VALUES ("]);
     sql.changing_no_access()
         .bind(Id(&new_id()))
         .push_bind(", ", Id(&block.container_id))
         .push_bind(", ", Id(&block.id))
         .push_bind(", ", OptId(actor.id.as_deref().unwrap_or_default()))
         .push_bind(", ", Param::OptText(actor.token_name.clone()))
+        .push_bind(", ", OptId(actor.rule_id()))
+        .push_bind(", ", Param::OptText(actor.rule_name()))
         .push_bind(", ", change.kind.as_str())
         .push_bind(", ", Param::OptText(change.property_id))
         .push_bind(", ", json_param(&change.before)?)
@@ -220,8 +239,8 @@ async fn note_change(
 /// line joins it. A card made has no line before it.
 /// The beginning of a statement that writes lines, up to their values.
 const INSERT_EVENTS: &str = "INSERT INTO card_events (id, container_id, card_id, actor_id, \
-                             actor_token_name, kind, property_id, before_value, after_value, \
-                             created_at, updated_at) ";
+                             actor_token_name, automation_id, automation_name, kind, \
+                             property_id, before_value, after_value, created_at, updated_at) ";
 
 async fn insert(
     scope: &mut Scope<'_>,
@@ -245,6 +264,8 @@ fn push_line(sql: &mut Sql, block: &Block, actor: &Actor, kind: CardEventKind, a
         .push_bind(", ", Id(&block.id))
         .push_bind(", ", OptId(actor.id.as_deref().unwrap_or_default()))
         .push_bind(", ", Param::OptText(actor.token_name.clone()))
+        .push_bind(", ", OptId(actor.rule_id()))
+        .push_bind(", ", Param::OptText(actor.rule_name()))
         .push_bind(", ", kind.as_str())
         .push(", NULL, NULL, NULL")
         .push_bind(", ", Time(at))
@@ -326,6 +347,10 @@ fn event_of(row: &Row) -> Result<CardEvent, StoreError> {
         after: row.json(4, "card_events.after_value")?,
         actor_id: nonempty(row.id(5)?),
         actor_token_name: row.opt_text(6)?,
+        automation: match (row.opt_id(9)?, row.opt_text(10)?) {
+            (Some(id), Some(name)) => Some(CardEventAutomation { id, name }),
+            _ => None,
+        },
         created_at: row.time(7)?,
         updated_at: row.time(8)?,
     })

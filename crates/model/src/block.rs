@@ -46,6 +46,12 @@ pub const CARD_FIELDS_MAX_CHARS: usize = 64_000;
 /// author's agent by that name.
 pub const COMMENT_AGENT_TOKEN_NAME: &str = "agentTokenName";
 
+/// The member of a comment's `fields` that names the board automation that wrote it,
+/// as `{"id": …, "name": …}`: the server sets it as the text is written, by a rule or by
+/// anybody else (who leaves none), whatever the writer sent, and the comment shows the
+/// rule as its author.
+pub const COMMENT_AUTOMATION_FIELD: &str = "automation";
+
 /// The type of a block.
 ///
 /// A block of a board is `card`, `view`, `comment` or `attachment`, a wiki has `page`

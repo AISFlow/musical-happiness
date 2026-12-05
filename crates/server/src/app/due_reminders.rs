@@ -223,6 +223,7 @@ impl App {
             }
             Err(error) => tracing::error!(%error, "unable to send due-date reminder notifications"),
         }
+        self.fire_due_automations_upkeep().await;
     }
 
     /// Evaluates one candidate card assignment in the assignee's IANA time zone, verifies

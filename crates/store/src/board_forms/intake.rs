@@ -10,6 +10,7 @@ use super::consents;
 use super::rows::{FORM_COLUMNS, form_of_row, hold_board};
 use crate::Store;
 use crate::blocks::insert_blocks;
+use crate::board_automations;
 use crate::card_room;
 use crate::db::{Id, LockRank, Param, RowLock, Scope};
 use crate::directory::IN_USE;
@@ -134,11 +135,13 @@ impl Store {
             scope.execute(sql).await?;
             let mut blocks = [Block::from(card)];
             let telling = Telling::of(scope);
+            board_automations::mark_from_form(scope);
             insert_blocks(scope, &mut blocks, "", NewBodyFiles::Recorded, telling).await?;
             if let Some(given) = &consent {
                 consents::record(scope, card_id, form_id, given, at).await?;
             }
-            let renumbered = card_room::take_renumbered(scope, [blocks[0].id.as_str()]).await?;
+            let mut renumbered = board_automations::settle_written(scope, &mut blocks).await?;
+            renumbered.extend(card_room::take_renumbered(scope, [blocks[0].id.as_str()]).await?);
             let [card] = blocks;
             Ok(FormTaken {
                 card,

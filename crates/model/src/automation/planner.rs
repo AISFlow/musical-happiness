@@ -1,0 +1,368 @@
+//! Whether a rule fires on what happened to a card, and what it would do to the card:
+//! planned without the database, the same for a run and for a dry run.
+
+use std::str::FromStr;
+
+use serde_json::Value;
+
+use super::{
+    AutomationAction, AutomationCondition, AutomationEffect, AutomationSettings, AutomationTrigger,
+    AutomationValue, CreatedFrom, values_of,
+};
+use crate::{
+    Block, CardPropertyDefinition, Container, JsonMap, PropertyType, RECURRENCE_FIELD, TimeZone,
+    add_days, assigned_users, day_at,
+};
+
+/// What happened to a card, that a rule may fire on.
+#[derive(Debug, Clone, Copy)]
+pub enum AutomationEvent<'a> {
+    /// The card was written: made (no `before`) or changed, by a person, an agent or,
+    /// with `from_form`, through an intake form.
+    Written {
+        /// The card as it was; `None` for a card made by the write.
+        before: Option<&'a Block>,
+        /// Whether the card came through an intake form.
+        from_form: bool,
+    },
+    /// Somebody commented on the card.
+    Commented,
+    /// The card's due date was reached.
+    DueReached,
+}
+
+/// Why a rule that fires does nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanRefusal {
+    /// Its settings no longer fit the board: it pauses.
+    Stale,
+    /// It would complete a card that repeats: its next card is made by a person's write.
+    CompletesRepeating,
+}
+
+/// What a rule does to a card: the values it sets (`null` takes one away), the comments
+/// it writes and the people it tells, with how each changes the card.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AutomationPlan {
+    /// The values to set, by property: those that change alone.
+    pub values: JsonMap,
+    /// The comments to write, in order.
+    pub comments: Vec<String>,
+    /// The people to tell, each once.
+    pub notify: Vec<String>,
+    /// What the card is told of, in the order of the rule's actions.
+    pub effects: Vec<AutomationEffect>,
+}
+
+impl AutomationPlan {
+    /// Whether the plan does nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty() && self.comments.is_empty() && self.notify.is_empty()
+    }
+}
+
+impl AutomationSettings {
+    /// Whether the rule fires on `event` of `card`, as the write left it: its trigger
+    /// happened and every condition holds. A template of the board's cards fires
+    /// nothing.
+    #[must_use]
+    pub fn fires(
+        &self,
+        event: AutomationEvent<'_>,
+        card: &Block,
+        definitions: &[CardPropertyDefinition],
+    ) -> bool {
+        !card.is_template()
+            && self.trigger.fires_on(event, card, definitions)
+            && self.conditions_hold(card, definitions)
+    }
+
+    /// Whether every condition of the rule holds of `card`.
+    #[must_use]
+    pub fn conditions_hold(&self, card: &Block, definitions: &[CardPropertyDefinition]) -> bool {
+        self.conditions
+            .iter()
+            .all(|condition| condition.holds(card, definitions))
+    }
+}
+
+impl AutomationTrigger {
+    /// Whether `event` of `card`, as the write left it, is what fires this trigger.
+    #[must_use]
+    pub fn fires_on(
+        &self,
+        event: AutomationEvent<'_>,
+        card: &Block,
+        definitions: &[CardPropertyDefinition],
+    ) -> bool {
+        match (self, event) {
+            (Self::CardCreated { from }, AutomationEvent::Written { before, from_form }) => {
+                before.is_none() && (*from == CreatedFrom::Anywhere || from_form)
+            }
+            (
+                Self::PropertyChanged { property_id, to },
+                AutomationEvent::Written { before, .. },
+            ) => before.is_some_and(|before| changed_to(before, card, property_id, to.as_deref())),
+            (Self::Assigned { property_id }, AutomationEvent::Written { before, .. }) => {
+                let had = before
+                    .map_or_default(|before| people(before, property_id.as_deref(), definitions));
+                people(card, property_id.as_deref(), definitions)
+                    .iter()
+                    .any(|user| !had.contains(user))
+            }
+            (Self::Unassigned { property_id }, AutomationEvent::Written { before, .. }) => {
+                let has = people(card, property_id.as_deref(), definitions);
+                before.is_some_and(|before| {
+                    people(before, property_id.as_deref(), definitions)
+                        .iter()
+                        .any(|user| !has.contains(user))
+                })
+            }
+            (Self::DueReached, AutomationEvent::DueReached)
+            | (Self::CommentAdded, AutomationEvent::Commented) => true,
+            _ => false,
+        }
+    }
+}
+
+impl AutomationCondition {
+    /// Whether the condition holds of `card`.
+    #[must_use]
+    pub fn holds(&self, card: &Block, definitions: &[CardPropertyDefinition]) -> bool {
+        let values = values_of(card);
+        match self {
+            Self::PropertyEquals { property_id, value } => is_value(values.get(property_id), value),
+            Self::PropertyEmpty { property_id } => is_empty(values.get(property_id)),
+            Self::PropertyNotEmpty { property_id } => !is_empty(values.get(property_id)),
+            Self::AssigneeIncludes {
+                property_id,
+                user_id,
+            } => people(card, property_id.as_deref(), definitions).contains(&user_id.as_str()),
+            Self::IsTopLevel => card.parent_id.is_empty(),
+            Self::IsChild => !card.parent_id.is_empty(),
+        }
+    }
+}
+
+/// Whether the value of `property_id` changed from `before` to `after`: to anything, or
+/// newly to `to`.
+fn changed_to(before: &Block, after: &Block, property_id: &str, to: Option<&str>) -> bool {
+    let (was, is) = (
+        values_of(before).get(property_id),
+        values_of(after).get(property_id),
+    );
+    if is_empty(was) && is_empty(is) || was == is {
+        return false;
+    }
+    to.is_none_or(|to| is_value(is, to) && !is_value(was, to))
+}
+
+/// Whether a value is none: absent, `null`, an empty text or an empty list.
+fn is_empty(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => true,
+        Some(Value::String(text)) => text.is_empty(),
+        Some(Value::Array(items)) => items.is_empty(),
+        Some(_) => false,
+    }
+}
+
+/// Whether a value is `wanted`: the text, or one of a list's; `"false"` is a `checkbox`
+/// that is not `"true"`.
+fn is_value(value: Option<&Value>, wanted: &str) -> bool {
+    match value {
+        Some(Value::String(text)) => text == wanted || (wanted == "false" && text != "true"),
+        Some(Value::Array(items)) => items.iter().any(|item| item.as_str() == Some(wanted)),
+        None | Some(Value::Null) => wanted == "false",
+        Some(_) => false,
+    }
+}
+
+/// The users a person property of `card` holds (`property_id`), or all its person
+/// properties do (`None`).
+fn people<'c>(
+    card: &'c Block,
+    property_id: Option<&str>,
+    definitions: &[CardPropertyDefinition],
+) -> Vec<&'c str> {
+    let values = values_of(card);
+    match property_id {
+        None => assigned_users(values, definitions),
+        Some(property_id) => users_of(values.get(property_id)),
+    }
+}
+
+/// The users a value of a person property names.
+fn users_of(value: Option<&Value>) -> Vec<&str> {
+    match value {
+        Some(Value::String(user)) if !user.is_empty() => vec![user.as_str()],
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|user| !user.is_empty())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Plans what `settings` do to `card`, of `board`, at `now` (milliseconds since the Unix
+/// epoch): each action on the card as the actions before it left it.
+///
+/// # Errors
+///
+/// Returns [`PlanRefusal::Stale`] where the settings no longer fit the board, and
+/// [`PlanRefusal::CompletesRepeating`] where they would set the board's rule of done
+/// on a card that repeats.
+pub fn plan(
+    settings: &AutomationSettings,
+    card: &Block,
+    board: &Container,
+    now: i64,
+) -> Result<AutomationPlan, PlanRefusal> {
+    settings.check(board).map_err(|_| PlanRefusal::Stale)?;
+    let definitions = &board.card_properties;
+    let zone = TimeZone::from_str(&settings.time_zone).unwrap_or_default();
+    let before = values_of(card);
+    let mut values = before.clone();
+    let mut plan = AutomationPlan::default();
+    for action in &settings.actions {
+        match action {
+            AutomationAction::AddComment { text } => plan.comments.push(text.clone()),
+            AutomationAction::NotifyUsers {
+                user_ids,
+                assignees,
+            } => {
+                let mut told: Vec<&str> = user_ids.iter().map(String::as_str).collect();
+                if *assignees {
+                    told.extend(assigned_users(&values, definitions));
+                }
+                for user in told {
+                    if !plan.notify.iter().any(|named| named == user) {
+                        plan.notify.push(user.to_owned());
+                    }
+                }
+            }
+            _ => set_value(action, &mut values, definitions, (now, &zone))?,
+        }
+    }
+    if let Some(done) = &board.done_when
+        && card.fields.contains_key(RECURRENCE_FIELD)
+        && values.get(&done.property_id) != before.get(&done.property_id)
+    {
+        return Err(PlanRefusal::CompletesRepeating);
+    }
+    let changed: Vec<(&String, &Value)> = values
+        .iter()
+        .filter(|(property_id, value)| before.get(*property_id) != Some(*value))
+        .collect();
+    for (property_id, value) in changed {
+        let was = before.get(property_id).cloned().unwrap_or(Value::Null);
+        plan.effects.push(AutomationEffect::Set {
+            property_id: property_id.clone(),
+            before: was,
+            after: value.clone(),
+        });
+        plan.values.insert(property_id.clone(), value.clone());
+    }
+    plan.effects.extend(
+        plan.comments
+            .iter()
+            .map(|text| AutomationEffect::Commented { text: text.clone() }),
+    );
+    if !plan.notify.is_empty() {
+        plan.effects.push(AutomationEffect::Notified {
+            user_ids: plan.notify.clone(),
+        });
+    }
+    Ok(plan)
+}
+
+/// Sets in `values` what an action that changes a value of the card sets, at the time
+/// and in the zone of `when`.
+fn set_value(
+    action: &AutomationAction,
+    values: &mut JsonMap,
+    definitions: &[CardPropertyDefinition],
+    (now, zone): (i64, &TimeZone),
+) -> Result<(), PlanRefusal> {
+    let kind_of = |property_id: &str| {
+        definitions
+            .iter()
+            .find(|definition| definition.id == property_id)
+            .map(|definition| definition.property_type)
+            .ok_or(PlanRefusal::Stale)
+    };
+    match action {
+        AutomationAction::SetProperty { property_id, value } => {
+            let new = match value {
+                AutomationValue::Text { text } => Value::from(text.as_str()),
+                AutomationValue::Option { option_id }
+                    if kind_of(property_id)? == PropertyType::MultiSelect =>
+                {
+                    with_item(values.get(property_id), option_id)
+                }
+                AutomationValue::Option { option_id } => Value::from(option_id.as_str()),
+                AutomationValue::Now => serde_json::json!({ "from": now }),
+                AutomationValue::Today { days } => {
+                    let today = day_at(now, zone).ok_or(PlanRefusal::Stale)?;
+                    let day = add_days(&today, i64::from(*days)).ok_or(PlanRefusal::Stale)?;
+                    serde_json::json!({ "from": day })
+                }
+            };
+            values.insert(property_id.clone(), new);
+        }
+        AutomationAction::ClearProperty { property_id } => {
+            values.insert(property_id.clone(), Value::Null);
+        }
+        AutomationAction::AddAssignee {
+            property_id,
+            user_id,
+        } => {
+            let new = if kind_of(property_id)? == PropertyType::MultiPerson {
+                with_item(values.get(property_id), user_id)
+            } else {
+                Value::from(user_id.as_str())
+            };
+            values.insert(property_id.clone(), new);
+        }
+        AutomationAction::RemoveAssignee {
+            property_id,
+            user_id,
+        } => {
+            let new = match values.get(property_id) {
+                Some(Value::String(user)) if user == user_id => Value::Null,
+                Some(Value::Array(items)) => Value::Array(
+                    items
+                        .iter()
+                        .filter(|item| item.as_str() != Some(user_id))
+                        .cloned()
+                        .collect(),
+                ),
+                _ => return Ok(()),
+            };
+            values.insert(property_id.clone(), new);
+        }
+        AutomationAction::MoveToColumn {
+            property_id,
+            option_id,
+        } => {
+            values.insert(property_id.clone(), Value::from(option_id.as_str()));
+        }
+        AutomationAction::AddComment { .. } | AutomationAction::NotifyUsers { .. } => {}
+    }
+    Ok(())
+}
+
+/// A list value with `item` among its items, added last where it was not.
+fn with_item(value: Option<&Value>, item: &str) -> Value {
+    let mut items: Vec<Value> = match value {
+        Some(Value::Array(items)) => items.clone(),
+        Some(Value::String(text)) if !text.is_empty() => vec![Value::from(text.as_str())],
+        _ => Vec::new(),
+    };
+    if !items.iter().any(|existing| existing.as_str() == Some(item)) {
+        items.push(Value::from(item));
+    }
+    Value::Array(items)
+}

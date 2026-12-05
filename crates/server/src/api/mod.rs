@@ -11,6 +11,7 @@ mod api_tokens;
 mod archive;
 mod attachments;
 mod auth;
+mod automations;
 mod board_forms;
 mod board_ops;
 mod board_snapshot;
@@ -222,6 +223,7 @@ fn routes() -> Routes {
         .merge(content_search::routes())
         .merge(public_links::routes())
         .merge(board_forms::routes())
+        .merge(automations::routes())
         .merge(reactions::routes())
         .merge(subscriptions::routes())
         .merge(templates::routes())

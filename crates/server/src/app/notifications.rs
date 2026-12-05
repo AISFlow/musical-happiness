@@ -536,6 +536,7 @@ fn subject(told: &StoredNotification, seen: Seen) -> NotificationSubject {
         title: place.title,
         comment_id,
         agent_token_name: told.actor_token_name.clone(),
+        automation_name: told.automation_name.clone(),
     }
 }
 
