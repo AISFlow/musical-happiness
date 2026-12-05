@@ -38,9 +38,11 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 
-afterEach(() => {
-  // Whatever a test left leaving stays from here.
+afterEach(async () => {
+  // Whatever a test left leaving stays from here, and a read it held goes to its
+  // stub before the stub goes: sent to no server, it would reject unawaited.
   window.dispatchEvent(new Event('pageshow'));
+  await vi.advanceTimersByTimeAsync(0);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -101,6 +103,21 @@ describe('a read while the page leaves', () => {
     await expect(read).rejects.toBe(reason);
     expect(sent).toEqual([]);
   });
+
+  it('let go into a failure, rejects to whoever asked, as one never held would', async () => {
+    let sent = 0;
+    vi.stubGlobal('fetch', () => {
+      sent += 1;
+      return Promise.reject(new TypeError('Failed to fetch'));
+    });
+    leave();
+    const read = new Http('').request(ENTRY, PLACE);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sent).toBe(0);
+    window.dispatchEvent(new Event('pageshow'));
+    await expect(read).rejects.toMatchObject({ status: 0 });
+    expect(sent).toBe(1);
+  });
 });
 
 /** A click on a link to `href`, its navigation held back as a browser's own would not be. */
@@ -130,18 +147,24 @@ describe('a link to another program', () => {
     // The click's task is over: a `beforeunload` now is a leaving.
     await vi.advanceTimersByTimeAsync(0);
     leave();
-    void new Http('').request(ENTRY, PLACE);
+    const held = new Http('').request(ENTRY, PLACE);
     await vi.advanceTimersByTimeAsync(100);
     expect(sent).toEqual(['GET']);
+    window.dispatchEvent(new Event('pageshow'));
+    await expect(held).resolves.toEqual({});
+    expect(sent).toEqual(['GET', 'GET']);
   });
 
   it('is told from a link to a page, which leaves', async () => {
     const sent = answering();
     clickLink('https://example.com/next');
     leave();
-    void new Http('').request(ENTRY, PLACE);
+    const held = new Http('').request(ENTRY, PLACE);
     await vi.advanceTimersByTimeAsync(100);
     expect(sent).toEqual([]);
+    window.dispatchEvent(new Event('pageshow'));
+    await expect(held).resolves.toEqual({});
+    expect(sent).toEqual(['GET']);
   });
 });
 
