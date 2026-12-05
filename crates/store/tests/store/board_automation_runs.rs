@@ -134,6 +134,28 @@ async fn a_rule_the_board_no_longer_fits_pauses() {
     scene.test.teardown().await;
 }
 
+/// A board that came to be a template (nothing of the server makes one so; the
+/// database could) runs none of its rules.
+#[tokio::test]
+async fn a_template_runs_no_rule() {
+    let scene = scene().await;
+    let rule = scene.make(moves_bugs()).await;
+    let (card, _) = scene.card("Crash", json!({"status": "todo"})).await;
+    let template = format!(
+        "UPDATE containers SET is_template = true WHERE id = '{}'",
+        scene.board_id
+    );
+    scene
+        .test
+        .execute_unchecked(&template)
+        .await
+        .expect("a template");
+    let (card, _) = scene.set(&card.id, json!({"kind": "bug"})).await;
+    assert_eq!(value(&card, "status"), Some(&json!("todo")), "nothing ran");
+    assert_eq!(scene.runs(&rule).await, [], "no run");
+    scene.test.teardown().await;
+}
+
 #[tokio::test]
 async fn a_rule_that_fails_takes_the_write_that_fired_it_with_it() {
     let scene = scene().await;

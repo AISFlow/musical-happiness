@@ -470,7 +470,11 @@ async fn read_board(scope: &mut Scope<'_>, board_id: &str) -> Result<Option<Boar
     if rows.is_empty() {
         return Ok(None);
     }
-    let Some(board) = containers::find_container(scope, board_id).await? else {
+    // A template runs no rule, whatever came to be stored of it.
+    let Some(board) = containers::find_container(scope, board_id)
+        .await?
+        .filter(|board| !board.is_template)
+    else {
         return Ok(None);
     };
     let mut rules = Vec::with_capacity(rows.len());
