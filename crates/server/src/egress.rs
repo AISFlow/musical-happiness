@@ -99,6 +99,9 @@ enum Lookup {
     /// A fixed answer for each call, for the tests.
     #[cfg(test)]
     Given(Answers),
+    /// No answer ever, for the tests of a resolver that does not answer.
+    #[cfg(test)]
+    Never,
 }
 
 impl std::fmt::Debug for Lookup {
@@ -107,6 +110,8 @@ impl std::fmt::Debug for Lookup {
             Self::System => f.write_str("System"),
             #[cfg(test)]
             Self::Given(_) => f.write_str("Given"),
+            #[cfg(test)]
+            Self::Never => f.write_str("Never"),
         }
     }
 }
@@ -141,6 +146,15 @@ impl CheckedResolver {
         }
     }
 
+    /// A resolver for `addresses` that never answers.
+    #[cfg(test)]
+    pub(crate) const fn never_answering(addresses: Addresses) -> Self {
+        Self {
+            addresses,
+            lookup: Lookup::Never,
+        }
+    }
+
     /// What `host` resolves to, each address allowed; [`RefusedAddress`] if one is
     /// not, or there are none.
     ///
@@ -158,6 +172,8 @@ impl CheckedResolver {
                 .into_iter()
                 .map(|address| SocketAddr::new(address, 0))
                 .collect(),
+            #[cfg(test)]
+            Lookup::Never => std::future::pending().await,
         };
         // A name with one address that may not be reached is refused whole: it is
         // not for the client to pick the harmless ones and be turned away to the

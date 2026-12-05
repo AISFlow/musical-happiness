@@ -11,9 +11,16 @@
 //! statements here join the organization's `kind` besides. A row names what happened by
 //! identifiers, and its doer only where they are a member of the organization.
 //!
-//! What is not told card by card: a board that goes to the trash whole, or is copied
-//! whole, and a card that is a template. A card changed again before its change was
-//! first tried is told of once (`webhook_deliveries_unsent_change_key`).
+//! What is not told card by card: a board that goes to the trash whole, a card that is
+//! a template, and what is made with its board ([`Posting::WithTheirBoard`]): a board
+//! copied whole, made from a template or brought in from an archive, and the cards a
+//! new board is made with. A board's worth of `card.created` would set off whatever a
+//! receiver does for a new card once a card; nor is anything posted for the board
+//! itself, which no event names. A card copied alone, and the next card of one that
+//! repeats, are made on a board that is there, and posted. The bodies a copy is given
+//! once its files are copied are the rest of the copy, no change. A card changed again
+//! before its change was first tried is told of once
+//! (`webhook_deliveries_unsent_change_key`).
 
 use fvoci_model::{Block, BlockType, OrgKind, OrgRole, WebhookEventType, new_id};
 
@@ -55,12 +62,26 @@ fn is_told_comment(block: &Block) -> bool {
     block.block_type == BlockType::Comment && !block.parent_id.is_empty()
 }
 
-/// Notes the cards and the comments of `blocks`, just made by `actor_id`.
+/// Whether the cards and the comments a write makes are posted, each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Posting {
+    /// Each, to the endpoints that hear of it.
+    Each,
+    /// None: they are made with their board, which no event names.
+    WithTheirBoard,
+}
+
+/// Notes the cards and the comments of `blocks`, just made by `actor_id`, as `posting`
+/// says.
 pub(crate) async fn note_made(
     scope: &mut Scope<'_>,
     blocks: &[Block],
     actor_id: &str,
+    posting: Posting,
 ) -> Result<(), StoreError> {
+    if posting == Posting::WithTheirBoard {
+        return Ok(());
+    }
     let events: Vec<BoardEvent<'_>> = blocks
         .iter()
         .filter_map(|block| {
@@ -116,20 +137,6 @@ pub(crate) async fn note_changed(
     }
     let event = BoardEvent::of_card(WebhookEventType::CardUpdated, after);
     note_board_events(scope, &[event], actor_id).await
-}
-
-/// Notes that the bodies of the cards of `blocks` were written from their documents:
-/// by whoever typed in them, whom the write does not name.
-pub(crate) async fn note_bodies_written(
-    scope: &mut Scope<'_>,
-    blocks: &[Block],
-) -> Result<(), StoreError> {
-    let events: Vec<BoardEvent<'_>> = blocks
-        .iter()
-        .filter(|block| is_told_card(block))
-        .map(|card| BoardEvent::of_card(WebhookEventType::CardUpdated, card))
-        .collect();
-    note_board_events(scope, &events, "").await
 }
 
 /// Notes the cards of `blocks` going to the trash by `actor_id`, while their board is
@@ -211,12 +218,17 @@ pub(crate) async fn note_member(
 }
 
 /// Forgets that the account `user_id`, being erased, did what the deliveries still
-/// kept name it as having done, as its lines of a card's activity forget it
-/// (`card_events::forget_actor`). A delivery naming it as the member who joined or
-/// left stays until the retention takes it: it is what a receiver ends the member's
-/// access by, and names nothing but the identifier its row of `users` keeps.
+/// kept name it as having done, and registered the endpoints it registered, as its
+/// lines of a card's activity forget it (`card_events::forget_actor`): a delivery owed
+/// is posted with `actorId` null, and an endpoint says no one registered it. A delivery
+/// naming it as the member who joined or left stays until the retention takes it: it
+/// is what a receiver ends the member's access by, and names nothing but the
+/// identifier its row of `users` keeps.
 pub(crate) async fn forget_actor(scope: &mut Scope<'_>, user_id: &str) -> Result<(), StoreError> {
     let mut sql = scope.sql("UPDATE webhook_deliveries SET actor_id = NULL WHERE actor_id = ");
+    sql.bind(Id(user_id));
+    scope.execute(sql).await?;
+    let mut sql = scope.sql("UPDATE webhook_endpoints SET created_by = NULL WHERE created_by = ");
     sql.bind(Id(user_id));
     scope.execute(sql).await?;
     Ok(())

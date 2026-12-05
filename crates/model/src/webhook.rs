@@ -51,7 +51,9 @@ pub enum WebhookEventType {
     /// A card was made on a board, or came back from the trash.
     #[serde(rename = "card.created")]
     CardCreated,
-    /// A card was changed: its title, its values, its body, its place.
+    /// A card was changed: its title, its values (the column of a view that groups by
+    /// one among them), its body, the card it is below. A card moved in the order of a
+    /// view alone is not changed, and not told of.
     #[serde(rename = "card.updated")]
     CardUpdated,
     /// A card went to the trash.
@@ -201,7 +203,7 @@ pub struct NewWebhookEndpoint {
     pub events: Vec<WebhookEventType>,
     /// The workspace whose boards it is to hear of; left out for the whole organization.
     /// An endpoint of a workspace is told of no member.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
     #[schema(nullable = false)]
     pub workspace_id: Option<String>,
 }
@@ -232,25 +234,25 @@ impl NewWebhookEndpoint {
     }
 }
 
-/// A change of an endpoint: the members left out stay as they are.
+/// A change of an endpoint: the members left out stay as they are; none is `null`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WebhookEndpointPatch {
     /// A new address.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
     #[schema(nullable = false, max_length = 2048)]
     pub url: Option<String>,
     /// A new description.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
     #[schema(nullable = false, max_length = 500)]
     pub description: Option<String>,
     /// What to tell it of from now on.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
     #[schema(nullable = false)]
     pub events: Option<Vec<WebhookEventType>>,
     /// `false` stops posting to it; `true` starts again, from now on, and forgets the
     /// failures that turned it off.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
     #[schema(nullable = false)]
     pub enabled: Option<bool>,
 }
@@ -323,7 +325,8 @@ mod event;
 
 pub use event::{
     WebhookCard, WebhookComment, WebhookDelivery, WebhookDeliveryError, WebhookDeliveryState,
-    WebhookEvent, WebhookFormSubmission, WebhookMember, WebhookPayload, WebhookTest,
+    WebhookDeliveryType, WebhookEvent, WebhookFormSubmission, WebhookMember, WebhookPayload,
+    WebhookTest,
 };
 
 #[cfg(test)]
@@ -362,6 +365,39 @@ mod tests {
         assert_eq!(value["actorId"], serde_json::Value::Null);
         let back: WebhookEvent = serde_json::from_value(value).expect("it reads back");
         assert_eq!(back, event);
+    }
+
+    #[test]
+    fn every_event_type_is_a_type_of_the_log_and_so_is_a_test() {
+        for kind in WebhookEventType::ALL {
+            let logged: WebhookDeliveryType =
+                serde_json::from_value(serde_json::json!(kind.as_str())).expect("a type");
+            assert_eq!(
+                serde_json::to_value(logged).ok(),
+                Some(serde_json::json!(kind.as_str()))
+            );
+        }
+        let test: WebhookDeliveryType =
+            serde_json::from_value(serde_json::json!("webhook.test")).expect("a test");
+        assert_eq!(test, WebhookDeliveryType::Test);
+    }
+
+    #[test]
+    fn a_member_left_out_is_left_as_it_is_and_none_is_null() {
+        let patch: WebhookEndpointPatch = serde_json::from_str("{}").expect("nothing");
+        assert_eq!(patch, WebhookEndpointPatch::default());
+        for member in ["url", "description", "events", "enabled"] {
+            let body = format!("{{\"{member}\": null}}");
+            assert!(
+                serde_json::from_str::<WebhookEndpointPatch>(&body).is_err(),
+                "{body}"
+            );
+        }
+        let body = r#"{"url": "https://hooks.example/x", "events": ["card.created"]}"#;
+        let new: NewWebhookEndpoint = serde_json::from_str(body).expect("an endpoint");
+        assert_eq!(new.workspace_id, None);
+        let body = r#"{"url": "https://hooks.example/x", "events": [], "workspaceId": null}"#;
+        assert!(serde_json::from_str::<NewWebhookEndpoint>(body).is_err());
     }
 
     #[test]

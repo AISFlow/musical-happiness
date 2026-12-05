@@ -8,6 +8,7 @@ use super::{
     insert_block_inner, notification_noting,
 };
 use crate::db::Time;
+use crate::webhook_outbox::Posting;
 
 /// Stores the change of `existing` to `block`. Where the change completes a card that
 /// repeats, its next card is stored on the board too, by another way than `rooms`, which
@@ -148,6 +149,28 @@ pub(crate) async fn insert_blocks(
     new_files: NewBodyFiles,
     telling: Telling,
 ) -> Result<(), StoreError> {
+    store_blocks(scope, blocks, user_id, (new_files, telling), Posting::Each).await
+}
+
+/// Stores `blocks` as [`insert_blocks`] does, made with their board (a copy's, a
+/// template's, an archive's): nobody is told, and no webhook is posted.
+pub(crate) async fn insert_blocks_with_their_board(
+    scope: &mut Scope<'_>,
+    blocks: &mut [Block],
+    user_id: &str,
+    new_files: NewBodyFiles,
+) -> Result<(), StoreError> {
+    let how = (new_files, Telling::Nobody);
+    store_blocks(scope, blocks, user_id, how, Posting::WithTheirBoard).await
+}
+
+async fn store_blocks(
+    scope: &mut Scope<'_>,
+    blocks: &mut [Block],
+    user_id: &str,
+    (new_files, telling): (NewBodyFiles, Telling),
+    posting: Posting,
+) -> Result<(), StoreError> {
     for block in blocks.iter() {
         block
             .validate()
@@ -179,6 +202,7 @@ pub(crate) async fn insert_blocks(
                     telling,
                 },
                 &mut rooms,
+                posting,
             )
             .await?,
         );
@@ -293,6 +317,7 @@ pub(crate) async fn patch_block_naming(
         how,
         Some((kind, existing)),
         &mut CardRooms::default(),
+        Posting::Each,
     )
     .await?;
     Ok((block, named))

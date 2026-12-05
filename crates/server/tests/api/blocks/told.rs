@@ -36,6 +36,18 @@ async fn batch_note(client: &Client, board_id: &str, cards: &[&Block], note: &st
         .check_ok();
 }
 
+/// `card` of `board_id` moved to the top of the order of a new view of it, in no column.
+async fn move_in_order(client: &Client, board_id: &str, card: &Block) {
+    let view_id = crate::card_moves::view_of(client, board_id).await;
+    client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/views/{view_id}/card-moves"),
+            &json!({"cardIds": [&card.id], "afterCardId": ""}),
+        )
+        .await
+        .check_ok();
+}
+
 /// `cards` of `board_id` taken to the trash (`batch-delete`) or brought back from it
 /// (`batch-restore`).
 async fn batch(client: &Client, board_id: &str, cards: &[&Block], what: &str) {
@@ -166,7 +178,8 @@ fn told(kind: &str, ids: &[&str]) -> Vec<(String, String)> {
 }
 
 /// Made, changed, copied, deleted and restored cards are posted to the organization's
-/// webhook, one alone or a batch, each by its identifiers.
+/// webhook, one alone or a batch, each by its identifiers. A card moved in the order of
+/// a view alone is not changed, and not posted.
 #[tokio::test]
 async fn card_changes_call_the_webhook() {
     use crate::webhook_sink::{WebhookSink, deliver, register, with_webhooks};
@@ -193,7 +206,7 @@ async fn card_changes_call_the_webhook() {
             .map(|heard| {
                 let body = heard.body();
                 assert_eq!(body["data"]["boardId"], json!(board.id), "{body}");
-                assert_eq!(body.get("title"), None, "{body}");
+                assert_eq!(body["data"].get("title"), None, "{body}");
                 let card = body["data"]["cardId"].as_str().unwrap_or_default();
                 (heard.kind(), card.to_owned())
             })
@@ -238,6 +251,9 @@ async fn card_changes_call_the_webhook() {
         told("card.updated", &[&first.id, &second.id]),
         "the cards of a batch"
     );
+
+    move_in_order(&th.client, &board.id, second).await;
+    assert_eq!(take_posted().await, [], "a card moved in its order alone");
 
     let copy: Value = th
         .client

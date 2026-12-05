@@ -241,6 +241,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("WebhookDisabledReason", Members::AsWritten),
     ("WebhookDelivery", Members::All),
     ("WebhookDeliveryState", Members::AsWritten),
+    ("WebhookDeliveryType", Members::AsWritten),
     ("WebhookDeliveryError", Members::AsWritten),
     ("WebhookEvent", Members::AsWritten),
     ("WebhookPayload", Members::AsWritten),

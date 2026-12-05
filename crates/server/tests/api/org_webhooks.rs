@@ -2,7 +2,8 @@
 //! endpoint and is told its secret once; what is posted to it is signed with that
 //! secret and names its event; an endpoint that keeps failing is tried again later,
 //! then turned off, and its administrators are told; a delivery may be asked for again;
-//! an address that is not public is refused.
+//! an address that is not public is refused, and so is a member that is `null`; a
+//! receiver that does not answer holds up no shutdown.
 
 use aws_lc_rs::hmac;
 use fvoci_model::Notification;
@@ -218,6 +219,11 @@ async fn a_delivery_is_signed_with_the_secret_and_names_its_event() {
     let heard = sink.heard();
     assert_eq!(sink.kinds(), ["webhook.test"]);
     assert_eq!(heard[0].body()["id"], tested["id"]);
+    assert_eq!(
+        heard[0].body()["createdAt"],
+        tested["createdAt"],
+        "as it is posted"
+    );
     assert!(signed_with(
         &heard[0],
         rotated["secret"].as_str().expect("a secret")
@@ -231,6 +237,7 @@ async fn a_delivery_is_signed_with_the_secret_and_names_its_event() {
     let first = deliveries(&th, &org, &endpoint, "?page=0&perPage=1").await;
     let second = deliveries(&th, &org, &endpoint, "?page=1&perPage=1").await;
     assert_eq!(first[0]["eventId"], tested["id"]);
+    assert_eq!(first[0]["createdAt"], tested["createdAt"], "as it is kept");
     assert_eq!(second[0]["type"], json!("card.created"));
     th.teardown().await;
 }
@@ -395,4 +402,84 @@ async fn without_the_servers_key_no_endpoint_is_registered() {
     refused.check_status(StatusCode::CONFLICT);
     assert_eq!(refused.error_reason(), "secret_key_required");
     th.teardown().await;
+}
+
+#[tokio::test]
+async fn a_member_that_is_null_is_refused() {
+    let (th, org) = webhooks_server().await;
+    let new = json!({"url": "http://127.0.0.1:9/in", "events": ["card.created"]});
+    let mut with_null = new.clone();
+    with_null["workspaceId"] = Value::Null;
+    th.client
+        .post(&format!("/org/{org}/webhooks"), &with_null)
+        .await
+        .check_status(StatusCode::BAD_REQUEST);
+    let made: Value = th
+        .client
+        .post(&format!("/org/{org}/webhooks"), &new)
+        .await
+        .created_json();
+    let endpoint = made["endpoint"]["id"].as_str().expect("an identifier");
+    for member in ["url", "description", "events", "enabled"] {
+        th.client
+            .patch(
+                &format!("/org/{org}/webhooks/{endpoint}"),
+                &json!({member: null}),
+            )
+            .await
+            .check_status(StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(
+        endpoint_of(&th, &org, endpoint).await["enabled"],
+        json!(true)
+    );
+    th.teardown().await;
+}
+
+/// A server told to stop leaves the posts under way at once: a receiver that takes a
+/// post and never answers holds up no shutdown for the post's minute.
+#[tokio::test]
+async fn a_receiver_that_does_not_answer_holds_up_no_shutdown() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let url = format!("http://{}/in", listener.local_addr().expect("an address"));
+    let (reached, mut posted) = tokio::sync::mpsc::channel(1);
+    let receiver = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((connection, _)) = listener.accept().await {
+            held.push(connection);
+            let _ = reached.try_send(());
+        }
+    });
+    let th = Setup::local_mode()
+        .configure(|config| {
+            with_webhooks(config);
+            config.webhooks.webhooks_by_hand = false;
+            config.webhooks.webhook_timeout_seconds = 60;
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org = org_of(&th).await;
+    register(&th.client, &org, &url, &["card.created"], None).await;
+    let board = th
+        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
+        .await;
+    th.client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "c"}),
+        )
+        .await
+        .check_created();
+    let reached = tokio::time::timeout(std::time::Duration::from_secs(30), posted.recv());
+    assert_eq!(reached.await, Ok(Some(())), "the post is under way");
+
+    let started = std::time::Instant::now();
+    th.teardown().await;
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(30), "{took:?}");
+    receiver.abort();
 }

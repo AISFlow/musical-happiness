@@ -1921,6 +1921,9 @@ CREATE POLICY org_wall ON webhook_endpoints USING (
 -- One row an endpoint and an event: the event's identifier is the same in every row of
 -- it, and in every attempt (`fvoci-event-id`). What happened is named by the columns of
 -- its type alone; `actor_id` only where the doer is a member of the organization.
+-- `claim` counts the claims of the row and the times it was asked for again: an attempt
+-- is settled only under the claim it was made under. `settled_at` is when it was
+-- delivered or failed for good, from which the retention counts.
 CREATE TABLE webhook_deliveries (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     endpoint_id uuid NOT NULL,
@@ -1937,18 +1940,23 @@ CREATE TABLE webhook_deliveries (
     created_at timestamptz NOT NULL,
     state text NOT NULL DEFAULT 'pending',
     attempts bigint NOT NULL DEFAULT 0,
+    claim bigint NOT NULL DEFAULT 0,
     due_at timestamptz NOT NULL,
     last_attempt_at timestamptz,
     last_status bigint,
     last_latency_ms bigint,
     last_error text,
     delivered_at timestamptz,
+    settled_at timestamptz,
     CONSTRAINT webhook_deliveries_pkey PRIMARY KEY (org_id, endpoint_id, event_id),
     CONSTRAINT webhook_deliveries_state_check
         CHECK (state IN ('pending', 'delivered', 'failed')),
     CONSTRAINT webhook_deliveries_delivered_check
         CHECK ((state = 'delivered') = (delivered_at IS NOT NULL)),
+    CONSTRAINT webhook_deliveries_settled_check
+        CHECK ((state = 'pending') = (settled_at IS NULL)),
     CONSTRAINT webhook_deliveries_attempts_check CHECK (attempts >= 0),
+    CONSTRAINT webhook_deliveries_claim_check CHECK (claim >= 0),
     CONSTRAINT webhook_deliveries_status_check
         CHECK (last_status IS NULL OR last_status BETWEEN 100 AND 599),
     CONSTRAINT webhook_deliveries_latency_check
@@ -1980,9 +1988,9 @@ CREATE INDEX webhook_deliveries_due_idx ON webhook_deliveries (due_at, org_id, e
 -- An endpoint's log, the newest first.
 CREATE INDEX webhook_deliveries_log_idx
     ON webhook_deliveries (org_id, endpoint_id, created_at DESC, event_id DESC);
--- What the retention takes away: rows that are settled, the oldest first.
-CREATE INDEX webhook_deliveries_settled_idx ON webhook_deliveries (created_at)
-    WHERE state <> 'pending';
+-- What the retention takes away: rows that are settled, the longest settled first.
+CREATE INDEX webhook_deliveries_settled_idx ON webhook_deliveries (settled_at)
+    WHERE settled_at IS NOT NULL;
 -- A card changed again before its change was first tried is told of once.
 CREATE UNIQUE INDEX webhook_deliveries_unsent_change_key
     ON webhook_deliveries (org_id, endpoint_id, card_id)

@@ -9,12 +9,21 @@
 //! random so that the deliveries of one outage do not all come back at once; past
 //! `webhook_max_attempts` it fails for good, and an administrator may ask for it again.
 //! A server that stops while it posts leaves the rows it claimed due again once their
-//! lease is past: they are posted again, under the same event identifier.
+//! lease is past: they are posted again, under the same event identifier. One that is
+//! told to stop, or loses the lock of the server, claims nothing more and leaves the
+//! posts under way at once, so that a receiver that does not answer holds up no
+//! shutdown; its rows come back the same way.
+//!
+//! A round claims no more rows than are posted at once, so that no row waits for
+//! another's post: what an administrator changes once a row is claimed (the endpoint
+//! turned off or deleted, its address or its secret) reaches every row but those whose
+//! post is under way, which go out as they were claimed.
 
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
 use fvoci_store::{Attempt, ClaimedDelivery, DeliveryLimits, Settled};
+use tokio_util::sync::CancellationToken;
 
 use super::App;
 use crate::auth::now_millis;
@@ -26,11 +35,11 @@ use crate::webhook::secret_context;
 /// How often the deliveries are worked off.
 const UPKEEP_INTERVAL: Duration = Duration::from_secs(2);
 
-/// How many deliveries one round claims.
-const ROUND: i64 = 32;
+/// How many deliveries one round claims: as many as are posted at once.
+const ROUND: i64 = 8;
 
 /// How many rounds one run works off at most, before the next run takes over.
-const ROUNDS_A_RUN: usize = 8;
+const ROUNDS_A_RUN: usize = 32;
 
 /// How many posts are under way at once.
 const POSTS_AT_ONCE: usize = 8;
@@ -66,8 +75,16 @@ fn jitter() -> u32 {
     u32::from_le_bytes(bytes)
 }
 
-/// Opens the secret, posts the event and settles the attempt.
-async fn deliver(app: &App, claimed: ClaimedDelivery) -> Result<Settled, AppError> {
+/// Opens the secret, posts the event and settles the attempt; leaves it, settling
+/// nothing, once `stop` is cancelled or the lock of the server is lost.
+async fn deliver(
+    app: &App,
+    claimed: ClaimedDelivery,
+    stop: &CancellationToken,
+) -> Result<Settled, AppError> {
+    if stop.is_cancelled() || !app.holds_server_lock() {
+        return Ok(Settled::Stale);
+    }
     let settings = &app.config().webhooks;
     let secret = app.config().secret_key.as_ref().and_then(|key| {
         key.open(
@@ -80,17 +97,19 @@ async fn deliver(app: &App, claimed: ClaimedDelivery) -> Result<Settled, AppErro
         Some(secret) => {
             let body = serde_json::to_vec(&claimed.event)
                 .map_err(|error| AppError::internal(format!("an event as JSON: {error}")))?;
-            let posted = app
-                .inner
-                .webhooks
-                .post(
-                    &claimed.url,
-                    &claimed.event.id,
-                    &secret,
-                    body,
-                    now_millis() / 1000,
-                )
-                .await;
+            let posting = app.inner.webhooks.post(
+                &claimed.url,
+                &claimed.event.id,
+                &secret,
+                body,
+                now_millis() / 1000,
+            );
+            let posted = tokio::select! {
+                biased;
+                () = stop.cancelled() => return Ok(Settled::Stale),
+                () = app.server_lock_lost() => return Ok(Settled::Stale),
+                posted = posting => posted,
+            };
             Attempt {
                 at: now_millis(),
                 latency_ms: posted.latency_ms,
@@ -125,8 +144,9 @@ async fn deliver(app: &App, claimed: ClaimedDelivery) -> Result<Settled, AppErro
     Ok(settled)
 }
 
-/// Works off what is due, a round at a time, and forgets what is past the retention.
-async fn work_off(app: &App) -> Result<JobOutcome, AppError> {
+/// Works off what is due, a round at a time, and forgets what is past the retention;
+/// claims nothing more once `stop` is cancelled or the lock of the server is lost.
+async fn work_off(app: &App, stop: &CancellationToken) -> Result<JobOutcome, AppError> {
     let settings = &app.config().webhooks;
     let retention = i64::try_from(settings.retention().as_millis()).unwrap_or(i64::MAX);
     app.store()
@@ -137,6 +157,9 @@ async fn work_off(app: &App) -> Result<JobOutcome, AppError> {
         .saturating_add(LEASE_MARGIN_MILLIS);
     let mut outcome = JobOutcome::Done;
     for _ in 0..ROUNDS_A_RUN {
+        if stop.is_cancelled() || !app.holds_server_lock() {
+            break;
+        }
         let now = now_millis();
         let claimed = app
             .store()
@@ -146,7 +169,7 @@ async fn work_off(app: &App) -> Result<JobOutcome, AppError> {
             break;
         }
         let failures = futures_util::stream::iter(claimed)
-            .map(|claimed| deliver(app, claimed))
+            .map(|claimed| deliver(app, claimed, stop))
             .buffer_unordered(POSTS_AT_ONCE)
             .filter_map(|settled| async move { settled.err() })
             .collect::<Vec<_>>()
@@ -168,11 +191,16 @@ async fn work_off(app: &App) -> Result<JobOutcome, AppError> {
 /// does not hold the lock of the server, if the deliveries could not be read or
 /// written, or if one could not be settled.
 pub async fn tend(app: &App) {
+    tend_until(app, &CancellationToken::new()).await;
+}
+
+/// As [`tend`], leaving the posts under way once `stop` is cancelled.
+async fn tend_until(app: &App, stop: &CancellationToken) {
     let _turn = app.inner.posting_webhooks.lock().await;
     #[expect(clippy::disallowed_methods, reason = "webhook delivery job")]
     let app = app.housekeeping();
     let outcome = if app.holds_server_lock() {
-        work_off(&app).await.unwrap_or_else(|error| {
+        work_off(&app, stop).await.unwrap_or_else(|error| {
             tracing::error!(%error, "the webhook deliveries could not be worked off");
             JobOutcome::Failed
         })
@@ -182,19 +210,20 @@ pub async fn tend(app: &App) {
     app.metrics().job_ran(Job::PostWebhooks, outcome);
 }
 
-/// Starts the task that posts the webhooks ([`tend`]); `None` where they are posted
-/// only when it is called.
-pub(crate) fn start_upkeep(app: &App) -> Option<RecurringTask> {
+/// Starts the task that posts the webhooks ([`tend`]), which leaves the posts under way
+/// once `stop` is cancelled (the server stops); `None` where they are posted only when
+/// it is called.
+pub(crate) fn start_upkeep(app: &App, stop: &CancellationToken) -> Option<RecurringTask> {
     if app.config().webhooks.webhooks_by_hand {
         return None;
     }
-    let app = app.clone();
+    let (app, stop) = (app.clone(), stop.clone());
     Some(RecurringTask::spawn_starting_now(
         "postWebhooks",
         UPKEEP_INTERVAL,
         move || {
-            let app = app.clone();
-            async move { tend(&app).await }
+            let (app, stop) = (app.clone(), stop.clone());
+            async move { tend_until(&app, &stop).await }
         },
     ))
 }
@@ -202,6 +231,11 @@ pub(crate) fn start_upkeep(app: &App) -> Option<RecurringTask> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_round_claims_no_more_than_are_posted_at_once() {
+        assert_eq!(usize::try_from(ROUND), Ok(POSTS_AT_ONCE));
+    }
 
     #[test]
     fn a_delivery_that_failed_waits_twice_as_long_each_time_up_to_six_hours() {

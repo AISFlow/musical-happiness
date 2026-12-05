@@ -1849,7 +1849,8 @@ export interface paths {
          *     allows private addresses takes `http` too). The answer has the signing secret, this
          *     once: it is stored sealed with the server's key (409 `secret_key_required` without
          *     one). An organization has at most 10 endpoints (409 `webhook_limit`); an account's
-         *     own space has none (409).
+         *     own space has none: it has no administrator here, and is answered 404, as every
+         *     route of the webhooks is.
          */
         post: operations["createWebhook"];
         delete?: never;
@@ -1878,8 +1879,11 @@ export interface paths {
         head?: never;
         /**
          * Change a webhook endpoint
-         * @description What is left out stays. `enabled` true turns it on again and forgets its failures;
-         *     false turns it off, and nothing is posted to it until it is on.
+         * @description What is left out stays; a member is never `null` (400). `enabled` true turns it on
+         *     again and forgets its failures; false turns it off, and nothing is posted to it until
+         *     it is on. A change reaches every delivery but one whose post is under way as it is
+         *     made, which goes out as it began: at the address before, and signed with the secret
+         *     it had.
          */
         patch: operations["patchWebhook"];
         trace?: never;
@@ -1941,7 +1945,8 @@ export interface paths {
         /**
          * Give a webhook endpoint a new secret
          * @description The answer has it, this once; the old one signs nothing more, deliveries that are
-         *     owed among them (409 `secret_key_required` without the server's key).
+         *     owed among them, but for one whose post is under way as it is rotated, which goes
+         *     out signed with the old one (409 `secret_key_required` without the server's key).
          */
         post: operations["rotateWebhookSecret"];
         delete?: never;
@@ -17548,7 +17553,7 @@ export interface components {
             /** @description How it stands. */
             state: components["schemas"]["WebhookDeliveryState"];
             /** @description What happened; `webhook.test` for a test. */
-            type: string;
+            type: components["schemas"]["WebhookDeliveryType"];
         };
         /**
          * @description Why an attempt failed, in the server's words: never the receiver's.
@@ -17560,6 +17565,12 @@ export interface components {
          * @enum {string}
          */
         WebhookDeliveryState: "pending" | "delivered" | "failed";
+        /**
+         * @description What a delivery of the log is of: an event of a type an endpoint hears of
+         *     (`WebhookEventType`), or a test.
+         * @enum {string}
+         */
+        WebhookDeliveryType: "card.created" | "card.updated" | "card.deleted" | "comment.added" | "form.submitted" | "member.joined" | "member.left" | "webhook.test";
         /**
          * @description Why an endpoint is told nothing for now.
          * @enum {string}
@@ -17606,7 +17617,7 @@ export interface components {
              */
             workspaceId: string | null;
         };
-        /** @description A change of an endpoint: the members left out stay as they are. */
+        /** @description A change of an endpoint: the members left out stay as they are; none is `null`. */
         WebhookEndpointPatch: {
             /** @description A new description. */
             description?: string;
@@ -17623,13 +17634,16 @@ export interface components {
         /**
          * @description What is posted to an endpoint: the body of every delivery, signed
          *     (`fvoci-signature`) and named (`fvoci-event-id`, the same as `id`) in its headers.
-         *     The same event is posted with the same body every time it is tried; a receiver that
-         *     has an event's `id` already has it.
+         *     The same event is posted with the same body every time it is tried, but that
+         *     `actorId` turns `null` once its account is erased; a receiver that has an event's
+         *     `id` already has it, whatever the bytes of the body.
          */
         WebhookEvent: components["schemas"]["WebhookPayload"] & {
             /**
              * @description Who did it, where they are a member of the organization; `null` for a guest, a
-             *     form's sender, the server, or an account that is gone.
+             *     form's sender, the server, or an account that is gone: an account erased before
+             *     its event is delivered is forgotten from it, and the attempts after are posted
+             *     with `null` where those before carried the identifier.
              */
             actorId?: string | null;
             /**
@@ -17677,7 +17691,10 @@ export interface components {
             /** @enum {string} */
             type: "card.created";
         } | {
-            /** @description A card was changed. Several changes of it before the first was posted are one. */
+            /**
+             * @description A card was changed (not moved in the order of a view alone). Several changes of it
+             *     before the first was posted are one.
+             */
             data: components["schemas"]["WebhookCard"];
             /** @enum {string} */
             type: "card.updated";

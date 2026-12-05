@@ -17120,8 +17120,8 @@
             "description": "How it stands."
           },
           "type": {
-            "description": "What happened; `webhook.test` for a test.",
-            "type": "string"
+            "$ref": "#/components/schemas/WebhookDeliveryType",
+            "description": "What happened; `webhook.test` for a test."
           }
         },
         "required": [
@@ -17157,6 +17157,20 @@
           "pending",
           "delivered",
           "failed"
+        ],
+        "type": "string"
+      },
+      "WebhookDeliveryType": {
+        "description": "What a delivery of the log is of: an event of a type an endpoint hears of\n(`WebhookEventType`), or a test.",
+        "enum": [
+          "card.created",
+          "card.updated",
+          "card.deleted",
+          "comment.added",
+          "form.submitted",
+          "member.joined",
+          "member.left",
+          "webhook.test"
         ],
         "type": "string"
       },
@@ -17258,7 +17272,7 @@
       },
       "WebhookEndpointPatch": {
         "additionalProperties": false,
-        "description": "A change of an endpoint: the members left out stay as they are.",
+        "description": "A change of an endpoint: the members left out stay as they are; none is `null`.",
         "properties": {
           "description": {
             "description": "A new description.",
@@ -17293,7 +17307,7 @@
           {
             "properties": {
               "actorId": {
-                "description": "Who did it, where they are a member of the organization; `null` for a guest, a\nform's sender, the server, or an account that is gone.",
+                "description": "Who did it, where they are a member of the organization; `null` for a guest, a\nform's sender, the server, or an account that is gone: an account erased before\nits event is delivered is forgotten from it, and the attempts after are posted\nwith `null` where those before carried the identifier.",
                 "type": [
                   "string",
                   "null"
@@ -17328,7 +17342,7 @@
             "type": "object"
           }
         ],
-        "description": "What is posted to an endpoint: the body of every delivery, signed\n(`fvoci-signature`) and named (`fvoci-event-id`, the same as `id`) in its headers.\nThe same event is posted with the same body every time it is tried; a receiver that\nhas an event's `id` already has it."
+        "description": "What is posted to an endpoint: the body of every delivery, signed\n(`fvoci-signature`) and named (`fvoci-event-id`, the same as `id`) in its headers.\nThe same event is posted with the same body every time it is tried, but that\n`actorId` turns `null` once its account is erased; a receiver that has an event's\n`id` already has it, whatever the bytes of the body."
       },
       "WebhookEventType": {
         "description": "What an endpoint may be told of: a closed list.",
@@ -17415,11 +17429,11 @@
             "type": "object"
           },
           {
-            "description": "A card was changed. Several changes of it before the first was posted are one.",
+            "description": "A card was changed (not moved in the order of a view alone). Several changes of it\nbefore the first was posted are one.",
             "properties": {
               "data": {
                 "$ref": "#/components/schemas/WebhookCard",
-                "description": "A card was changed. Several changes of it before the first was posted are one."
+                "description": "A card was changed (not moved in the order of a view alone). Several changes of it\nbefore the first was posted are one."
               },
               "type": {
                 "enum": [
@@ -21551,7 +21565,7 @@
         ]
       },
       "post": {
-        "description": "Posts the events of `events` to `url` from now on: of the whole organization, or of\nthe workspace `workspaceId` alone (which hears of no member). The address is\n`https` and at a public address (400 `webhook_url_refused` otherwise; a server that\nallows private addresses takes `http` too). The answer has the signing secret, this\nonce: it is stored sealed with the server's key (409 `secret_key_required` without\none). An organization has at most 10 endpoints (409 `webhook_limit`); an account's\nown space has none (409).",
+        "description": "Posts the events of `events` to `url` from now on: of the whole organization, or of\nthe workspace `workspaceId` alone (which hears of no member). The address is\n`https` and at a public address (400 `webhook_url_refused` otherwise; a server that\nallows private addresses takes `http` too). The answer has the signing secret, this\nonce: it is stored sealed with the server's key (409 `secret_key_required` without\none). An organization has at most 10 endpoints (409 `webhook_limit`); an account's\nown space has none: it has no administrator here, and is answered 404, as every\nroute of the webhooks is.",
         "operationId": "createWebhook",
         "parameters": [
           {
@@ -21696,7 +21710,7 @@
         ]
       },
       "patch": {
-        "description": "What is left out stays. `enabled` true turns it on again and forgets its failures;\nfalse turns it off, and nothing is posted to it until it is on.",
+        "description": "What is left out stays; a member is never `null` (400). `enabled` true turns it on\nagain and forgets its failures; false turns it off, and nothing is posted to it until\nit is on. A change reaches every delivery but one whose post is under way as it is\nmade, which goes out as it began: at the address before, and signed with the secret\nit had.",
         "operationId": "patchWebhook",
         "parameters": [
           {
@@ -21890,7 +21904,7 @@
     },
     "/api/v1/org/{orgId}/webhooks/{webhookId}/rotate-secret": {
       "post": {
-        "description": "The answer has it, this once; the old one signs nothing more, deliveries that are\nowed among them (409 `secret_key_required` without the server's key).",
+        "description": "The answer has it, this once; the old one signs nothing more, deliveries that are\nowed among them, but for one whose post is under way as it is rotated, which goes\nout signed with the old one (409 `secret_key_required` without the server's key).",
         "operationId": "rotateWebhookSecret",
         "parameters": [
           {

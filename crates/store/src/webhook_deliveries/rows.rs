@@ -63,7 +63,7 @@ impl FromRow for ClaimedDelivery {
         Ok(Self {
             endpoint_id: row.id(1)?,
             attempt: row.int(13)?,
-            claimed_at: row.time(14)?,
+            claim: row.int(14)?,
             url: row.text(15)?,
             secret_sealed: row.text(16)?,
             event: WebhookEvent {
@@ -103,6 +103,14 @@ impl FromRow for WebhookDelivery {
                 });
             }
         };
+        let event_type = row.text(1)?;
+        let event_type =
+            serde_json::from_value(serde_json::Value::String(event_type)).map_err(|error| {
+                StoreError::Corrupt {
+                    column: "event_type",
+                    reason: error.to_string(),
+                }
+            })?;
         let last_error = row
             .opt_text(9)?
             .map(|text| {
@@ -116,7 +124,7 @@ impl FromRow for WebhookDelivery {
             .transpose()?;
         Ok(Self {
             event_id: row.id(0)?,
-            event_type: row.text(1)?,
+            event_type,
             created_at: row.time(2)?,
             next_attempt_at: if state == WebhookDeliveryState::Pending {
                 Some(row.time(5)?)

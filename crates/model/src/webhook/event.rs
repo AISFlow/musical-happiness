@@ -17,6 +17,36 @@ pub enum WebhookDeliveryState {
     Failed,
 }
 
+/// What a delivery of the log is of: an event of a type an endpoint hears of
+/// (`WebhookEventType`), or a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub enum WebhookDeliveryType {
+    /// `card.created`.
+    #[serde(rename = "card.created")]
+    CardCreated,
+    /// `card.updated`.
+    #[serde(rename = "card.updated")]
+    CardUpdated,
+    /// `card.deleted`.
+    #[serde(rename = "card.deleted")]
+    CardDeleted,
+    /// `comment.added`.
+    #[serde(rename = "comment.added")]
+    CommentAdded,
+    /// `form.submitted`.
+    #[serde(rename = "form.submitted")]
+    FormSubmitted,
+    /// `member.joined`.
+    #[serde(rename = "member.joined")]
+    MemberJoined,
+    /// `member.left`.
+    #[serde(rename = "member.left")]
+    MemberLeft,
+    /// A test an administrator asked for.
+    #[serde(rename = "webhook.test")]
+    Test,
+}
+
 /// Why an attempt failed, in the server's words: never the receiver's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -43,7 +73,7 @@ pub struct WebhookDelivery {
     pub event_id: String,
     /// What happened; `webhook.test` for a test.
     #[serde(rename = "type")]
-    pub event_type: String,
+    pub event_type: WebhookDeliveryType,
     /// When it happened, in milliseconds since the epoch.
     pub created_at: i64,
     /// How it stands.
@@ -72,7 +102,8 @@ pub enum WebhookPayload {
     /// A card was made, or came back from the trash.
     #[serde(rename = "card.created")]
     CardCreated(WebhookCard),
-    /// A card was changed. Several changes of it before the first was posted are one.
+    /// A card was changed (not moved in the order of a view alone). Several changes of it
+    /// before the first was posted are one.
     #[serde(rename = "card.updated")]
     CardUpdated(WebhookCard),
     /// A card went to the trash.
@@ -146,8 +177,9 @@ pub struct WebhookTest {}
 
 /// What is posted to an endpoint: the body of every delivery, signed
 /// (`fvoci-signature`) and named (`fvoci-event-id`, the same as `id`) in its headers.
-/// The same event is posted with the same body every time it is tried; a receiver that
-/// has an event's `id` already has it.
+/// The same event is posted with the same body every time it is tried, but that
+/// `actorId` turns `null` once its account is erased; a receiver that has an event's
+/// `id` already has it, whatever the bytes of the body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WebhookEvent {
@@ -161,7 +193,9 @@ pub struct WebhookEvent {
     /// and for a test.
     pub workspace_id: Option<String>,
     /// Who did it, where they are a member of the organization; `null` for a guest, a
-    /// form's sender, the server, or an account that is gone.
+    /// form's sender, the server, or an account that is gone: an account erased before
+    /// its event is delivered is forgotten from it, and the attempts after are posted
+    /// with `null` where those before carried the identifier.
     pub actor_id: Option<String>,
     /// What happened, and to what.
     #[serde(flatten)]

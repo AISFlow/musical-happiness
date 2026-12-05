@@ -16,6 +16,7 @@ use crate::db::{OptTime, Time};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::{self, Telling};
+use crate::webhook_outbox::Posting;
 use crate::{card_events, card_numbers, card_recurrence, card_room, containers};
 
 /// How many cards one statement stores: twenty values a card, within what either
@@ -43,6 +44,35 @@ pub(crate) async fn insert_new_cards(
     user_id: &str,
     new_files: NewBodyFiles,
     telling: Telling,
+) -> Result<(), StoreError> {
+    let how = (new_files, telling);
+    store_new_cards(scope, board, cards, user_id, how, Posting::Each).await
+}
+
+/// Stores `cards` as [`insert_new_cards`] does, made with `board` itself: nobody is
+/// told, and no webhook is posted.
+///
+/// # Errors
+///
+/// As [`insert_new_cards`].
+pub(crate) async fn insert_new_cards_with_their_board(
+    scope: &mut Scope<'_>,
+    board: &Container,
+    cards: &mut [Block],
+    user_id: &str,
+    new_files: NewBodyFiles,
+) -> Result<(), StoreError> {
+    let how = (new_files, Telling::Nobody);
+    store_new_cards(scope, board, cards, user_id, how, Posting::WithTheirBoard).await
+}
+
+async fn store_new_cards(
+    scope: &mut Scope<'_>,
+    board: &Container,
+    cards: &mut [Block],
+    user_id: &str,
+    (new_files, telling): (NewBodyFiles, Telling),
+    posting: Posting,
 ) -> Result<(), StoreError> {
     if cards.is_empty() {
         return Ok(());
@@ -73,7 +103,7 @@ pub(crate) async fn insert_new_cards(
     }
     block_derived::refresh_new_cards(scope, board, cards, new_files).await?;
     card_events::note_created_many(scope, cards, user_id).await?;
-    crate::webhook_outbox::note_made(scope, cards, user_id).await?;
+    crate::webhook_outbox::note_made(scope, cards, user_id, posting).await?;
     notification_noting::note_new_cards(scope, board, cards, user_id, telling).await?;
     card_values::check_named_cards(scope, &named).await
 }

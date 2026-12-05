@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
+use fvoci_model::WebhookEvent;
 use fvoci_server::config::Configuration;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -34,14 +35,24 @@ pub(crate) struct Heard {
 }
 
 impl Heard {
-    /// Its body, read.
+    /// Its body, read as the event it is: a post that is no event fails the test.
+    pub(crate) fn event(&self) -> WebhookEvent {
+        serde_json::from_slice(&self.raw).expect("a post is an event")
+    }
+
+    /// Its body, read: an event, as [`Self::event`] checks.
     pub(crate) fn body(&self) -> Value {
+        self.event();
         serde_json::from_slice(&self.raw).expect("a post is JSON")
     }
 
     /// Its body's `type`.
     pub(crate) fn kind(&self) -> String {
-        self.body()["type"].as_str().unwrap_or_default().to_owned()
+        let body = self.body();
+        body["type"]
+            .as_str()
+            .expect("an event has a type")
+            .to_owned()
     }
 }
 
@@ -123,11 +134,12 @@ pub(crate) async fn register(
     events: &[&str],
     workspace_id: Option<&str>,
 ) -> (String, String) {
+    let mut new = json!({"url": url, "events": events});
+    if let Some(workspace_id) = workspace_id {
+        new["workspaceId"] = json!(workspace_id);
+    }
     let made: Value = client
-        .post(
-            &format!("/org/{org_id}/webhooks"),
-            &json!({"url": url, "events": events, "workspaceId": workspace_id}),
-        )
+        .post(&format!("/org/{org_id}/webhooks"), &new)
         .await
         .created_json();
     (
@@ -141,10 +153,11 @@ pub(crate) async fn register(
 
 /// Posts what the webhooks are owed, now, once the writes in the background are done.
 pub(crate) async fn deliver(server: &TestServer) {
-    server
+    let finished = server
         .app
         .finish_background(std::time::Duration::from_secs(5))
         .await;
+    assert!(finished, "the writes in the background are done");
     fvoci_server::app::tend_webhooks(&server.app).await;
 }
 

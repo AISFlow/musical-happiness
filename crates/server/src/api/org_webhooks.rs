@@ -55,7 +55,8 @@ async fn handle_list_webhooks(org: OrgAdmin) -> ApiResult {
 /// allows private addresses takes `http` too). The answer has the signing secret, this
 /// once: it is stored sealed with the server's key (409 `secret_key_required` without
 /// one). An organization has at most 10 endpoints (409 `webhook_limit`); an account's
-/// own space has none (409).
+/// own space has none: it has no administrator here, and is answered 404, as every
+/// route of the webhooks is.
 #[utoipa::path(
     post,
     path = "/org/{orgId}/webhooks",
@@ -92,8 +93,11 @@ async fn handle_get_webhook(
 
 /// Change a webhook endpoint
 ///
-/// What is left out stays. `enabled` true turns it on again and forgets its failures;
-/// false turns it off, and nothing is posted to it until it is on.
+/// What is left out stays; a member is never `null` (400). `enabled` true turns it on
+/// again and forgets its failures; false turns it off, and nothing is posted to it until
+/// it is on. A change reaches every delivery but one whose post is under way as it is
+/// made, which goes out as it began: at the address before, and signed with the secret
+/// it had.
 #[utoipa::path(
     patch,
     path = "/org/{orgId}/webhooks/{webhookId}",
@@ -140,7 +144,8 @@ async fn handle_delete_webhook(
 /// Give a webhook endpoint a new secret
 ///
 /// The answer has it, this once; the old one signs nothing more, deliveries that are
-/// owed among them (409 `secret_key_required` without the server's key).
+/// owed among them, but for one whose post is under way as it is rotated, which goes
+/// out signed with the old one (409 `secret_key_required` without the server's key).
 #[utoipa::path(
     post,
     path = "/org/{orgId}/webhooks/{webhookId}/rotate-secret",

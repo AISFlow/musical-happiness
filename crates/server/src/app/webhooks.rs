@@ -17,7 +17,6 @@ use fvoci_store::{EndpointChange, EndpointMade, NewEndpointRow, Redelivery};
 
 use super::App;
 use super::list_page::ListPage;
-use crate::auth::now_millis;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::webhook::{UrlRefusal, new_signing_secret, secret_context};
 
@@ -205,16 +204,16 @@ impl App {
             return Err(AppError::conflict("the webhook endpoint is turned off"));
         }
         let event_id = new_id();
-        if !self
+        let Some(created_at) = self
             .store()
             .note_webhook_test(endpoint_id, &event_id)
             .await?
-        {
+        else {
             return Err(AppError::conflict("the webhook endpoint is turned off"));
-        }
+        };
         Ok(WebhookEvent {
             id: event_id,
-            created_at: now_millis(),
+            created_at,
             organization_id: org_id.to_owned(),
             workspace_id: None,
             actor_id: None,

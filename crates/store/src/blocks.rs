@@ -29,6 +29,7 @@ use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::{self, Telling};
 use crate::page_places;
+use crate::webhook_outbox::Posting;
 
 /// The name of every block column, in the order rows are read and written.
 pub(crate) const BLOCK_COLUMNS: &str = "id, parent_id, created_by, modified_by, type, title, \
@@ -405,8 +406,6 @@ impl Store {
                 }
                 let block = get_block(scope, &block_id).await?;
                 block_derived::refresh(scope, &block, Before::Unknown, NewBodyFiles::Recorded)
-                    .await?;
-                crate::webhook_outbox::note_bodies_written(scope, std::slice::from_ref(&block))
                     .await?;
             }
             Ok(())
@@ -818,11 +817,22 @@ pub(crate) async fn insert_block_at(
     how: Written<'_>,
 ) -> Result<Vec<NamedCards>, StoreError> {
     let mut rooms = CardRooms::default();
-    insert_block_inner(scope, block, user_id, at, how, None, &mut rooms).await
+    insert_block_inner(
+        scope,
+        block,
+        user_id,
+        at,
+        how,
+        None,
+        &mut rooms,
+        Posting::Each,
+    )
+    .await
 }
 
 /// Stores a block as [`insert_block_at`] does, one of many blocks of one write: the room
-/// of a board for the cards they add is read once, in `rooms`.
+/// of a board for the cards they add is read once, in `rooms`. A new card or comment is
+/// posted to the webhooks as `posting` says.
 pub(crate) async fn insert_block_among(
     scope: &mut Scope<'_>,
     block: &mut Block,
@@ -830,10 +840,16 @@ pub(crate) async fn insert_block_among(
     at: Option<i64>,
     how: Written<'_>,
     rooms: &mut CardRooms,
+    posting: Posting,
 ) -> Result<Vec<NamedCards>, StoreError> {
-    insert_block_inner(scope, block, user_id, at, how, None, rooms).await
+    insert_block_inner(scope, block, user_id, at, how, None, rooms, posting).await
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what one write of a block is, beside the block: its writer, time, way, board, \
+              room and webhooks"
+)]
 async fn insert_block_inner(
     scope: &mut Scope<'_>,
     block: &mut Block,
@@ -842,6 +858,7 @@ async fn insert_block_inner(
     how: Written<'_>,
     preloaded: Option<(ContainerKind, Block)>,
     rooms: &mut CardRooms,
+    posting: Posting,
 ) -> Result<Vec<NamedCards>, StoreError> {
     let invalid = |block: &Block, source| StoreError::InvalidBlock {
         id: block.id.clone(),
@@ -906,7 +923,8 @@ async fn insert_block_inner(
         crate::card_recurrence::settle_new(scope, block, how.telling).await?;
         insert_block_row(scope, block, how.new_files).await?;
         crate::card_events::note_created(scope, block, user_id).await?;
-        crate::webhook_outbox::note_made(scope, std::slice::from_ref(block), user_id).await?;
+        let made = std::slice::from_ref(block);
+        crate::webhook_outbox::note_made(scope, made, user_id, posting).await?;
         notification_noting::note_named(scope, block, None, user_id, how.telling).await?;
     }
     Ok(named)
@@ -918,10 +936,11 @@ mod new_cards;
 mod previews;
 mod renumbering;
 mod write;
-pub(crate) use new_cards::insert_new_cards;
+pub(crate) use new_cards::{insert_new_cards, insert_new_cards_with_their_board};
 use write::{BodyColumns, push_body};
 pub(crate) use write::{
-    insert_block_row, insert_blocks, parents_first, patch_block, patch_block_naming,
+    insert_block_row, insert_blocks, insert_blocks_with_their_board, parents_first, patch_block,
+    patch_block_naming,
 };
 
 #[cfg(test)]

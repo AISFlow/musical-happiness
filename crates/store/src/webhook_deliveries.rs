@@ -2,11 +2,19 @@
 //! [`crate::webhook_outbox`]): claimed by the server that holds the lock, posted, and
 //! settled; read and asked again by the organization's administrators.
 //!
-//! A claim moves a row's `due_at` past the time its post may take and counts the
-//! attempt, in a transaction of its own that skips the rows another claim holds: a
-//! server that stops between the claim and the settling leaves the row due again once
-//! that time is past, and it is posted again under the same event identifier. An
-//! attempt is settled only if it is still the row's latest (`last_attempt_at`).
+//! A claim moves a row's `due_at` past the time its post may take, counts the attempt
+//! and takes the row's next `claim`, in a transaction of its own that skips the rows
+//! another claim holds: a server that stops between the claim and the settling leaves
+//! the row due again once that time is past, and it is posted again under the same
+//! event identifier. An attempt is settled only under the claim it was made under: a
+//! row claimed again, or asked for again by an administrator while it was posted, has
+//! moved on, and the late settling changes nothing.
+//!
+//! Settling holds the endpoint's row before the delivery's, in the order a deletion of
+//! the endpoint takes them (its row, then its deliveries with it), so that the two wait
+//! for each other rather than deadlock. A settled row is kept
+//! `webhook_retention_days` from when it was settled (`settled_at`); the rows of an
+//! endpoint that is off, which nothing settles, from when they were noted.
 //!
 //! An endpoint whose attempts fail [`DeliveryLimits::disable_after`] times in a row is
 //! turned off by the server, in the transaction that settles the last of them, and each
@@ -25,7 +33,7 @@ use rows::error_word;
 /// The columns of a claimed row, as [`ClaimedDelivery::from_row`] reads them.
 const CLAIMED_COLUMNS: &str = "d.org_id, d.endpoint_id, d.event_id, d.event_type, \
      d.workspace_id, d.board_id, d.card_id, d.comment_id, d.form_id, d.member_id, \
-     d.member_role, d.actor_id, d.created_at, d.attempts, d.last_attempt_at, e.url, \
+     d.member_role, d.actor_id, d.created_at, d.attempts, d.claim, e.url, \
      e.secret_sealed";
 
 /// The columns of a row of the log, as [`WebhookDelivery::from_row`] reads them.
@@ -48,8 +56,8 @@ pub struct ClaimedDelivery {
     pub secret_sealed: String,
     /// The attempt this is: 1 for the first.
     pub attempt: i64,
-    /// When it was claimed: the attempt settled is the row's latest only while this is.
-    pub claimed_at: i64,
+    /// The claim it was made under: the attempt is settled only while it is the row's.
+    pub claim: i64,
     /// What is posted.
     pub event: WebhookEvent,
 }
@@ -119,7 +127,8 @@ impl Store {
             sql.bind(Time(lease_until))
                 .push_bind(", last_attempt_at = ", Time(now))
                 .push(
-                    ", attempts = d.attempts + 1 FROM webhook_endpoints AS e \
+                    ", attempts = d.attempts + 1, claim = d.claim + 1 \
+                     FROM webhook_endpoints AS e \
                      WHERE e.org_id = d.org_id AND e.id = d.endpoint_id \
                      AND (d.org_id, d.endpoint_id, d.event_id) IN (\
                      SELECT org_id, endpoint_id, event_id FROM webhook_deliveries AS q \
@@ -154,62 +163,65 @@ impl Store {
         retry_at: i64,
         limits: DeliveryLimits,
     ) -> Result<Settled, StoreError> {
-        self.transaction(async |scope| {
-            let mut sql = scope.sql("UPDATE webhook_deliveries SET last_status = ");
-            sql.bind(Param::OptInt(attempt.status.map(i64::from)))
-                .push_bind(", last_latency_ms = ", attempt.latency_ms.max(0))
-                .push_bind(
-                    ", last_error = ",
-                    Param::OptText(attempt.error.map(|error| error_word(error).to_owned())),
-                );
-            if attempt.error.is_none() {
-                sql.push_bind(", state = 'delivered', delivered_at = ", Time(attempt.at));
-            } else {
-                sql.push_bind(", state = CASE WHEN attempts >= ", limits.max_attempts)
-                    .push_bind(
-                        " THEN 'failed' ELSE 'pending' END, due_at = ",
-                        Time(retry_at),
-                    );
-            }
-            sql.push_bind(" WHERE org_id = ", Id(&claimed.org_id))
-                .push_bind(" AND endpoint_id = ", Id(&claimed.endpoint_id))
-                .push_bind(" AND event_id = ", Id(&claimed.event.id))
-                .push_bind(" AND state = ", "pending")
-                .push_bind(" AND last_attempt_at = ", Time(claimed.claimed_at));
-            if scope.execute(sql).await? == 0 {
-                return Ok(Settled::Stale);
-            }
-            count_failures(scope, claimed, attempt, limits).await
-        })
-        .await
+        let settled = self
+            .transaction(async |scope| {
+                let Some((failures, enabled)) = count_failures(scope, claimed, attempt).await?
+                else {
+                    return Ok(Settled::Stale);
+                };
+                if !settle_row(scope, claimed, attempt, retry_at, limits).await? {
+                    // Claimed or asked for again since the endpoint was counted: the
+                    // count goes back with the transaction.
+                    return Err(StoreError::NoRows);
+                }
+                if attempt.error.is_none() || !enabled || failures < limits.disable_after {
+                    return Ok(Settled::Done);
+                }
+                turn_off(scope, claimed, attempt.at).await?;
+                Ok(Settled::EndpointDisabled)
+            })
+            .await;
+        match settled {
+            Err(StoreError::NoRows) => Ok(Settled::Stale),
+            settled => settled,
+        }
     }
 
-    /// Deletes up to a batch of the rows settled before `before`, and of the rows of
-    /// endpoints that are off that are as old: for the drain's retention. Returns how
-    /// many went.
+    /// Deletes up to a batch of the rows settled before `before`, and up to a batch of
+    /// the rows of endpoints that are off noted before it, which nothing settles: for
+    /// the drain's retention. Returns how many went.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if the statement fails.
+    /// Returns [`StoreError::Database`] if a statement fails.
     pub async fn purge_webhook_deliveries(&self, before: i64) -> Result<u64, StoreError> {
         self.with_write_conn(async |scope| {
             let mut sql = scope.sql(
                 "DELETE FROM webhook_deliveries WHERE (org_id, endpoint_id, event_id) IN \
-                 (SELECT d.org_id, d.endpoint_id, d.event_id FROM webhook_deliveries AS d \
-                 JOIN webhook_endpoints AS e ON e.org_id = d.org_id AND e.id = d.endpoint_id \
-                 WHERE (d.state <> 'pending' OR NOT e.enabled) AND d.created_at < ",
+                 (SELECT org_id, endpoint_id, event_id FROM webhook_deliveries \
+                 WHERE settled_at < ",
+            );
+            sql.bind(Time(before))
+                .push_bind(" ORDER BY settled_at LIMIT ", PURGE_BATCH)
+                .push(")");
+            let settled = scope.execute(sql).await?;
+            let mut sql = scope.sql(
+                "DELETE FROM webhook_deliveries WHERE (org_id, endpoint_id, event_id) IN \
+                 (SELECT d.org_id, d.endpoint_id, d.event_id FROM webhook_endpoints AS e \
+                 JOIN webhook_deliveries AS d ON d.org_id = e.org_id AND d.endpoint_id = e.id \
+                 WHERE NOT e.enabled AND d.state = 'pending' AND d.created_at < ",
             );
             sql.bind(Time(before))
                 .push_bind(" ORDER BY d.created_at LIMIT ", PURGE_BATCH)
                 .push(")");
-            scope.execute(sql).await
+            Ok(settled + scope.execute(sql).await?)
         })
         .await
     }
 
     /// Notes a test of the endpoint `endpoint_id` of the handle's organization, as the
-    /// event `event_id`, due now. Returns whether it was noted: not for an endpoint
-    /// that is off, or none.
+    /// event `event_id`, due now. Returns when it was noted, which its posts say;
+    /// `None` for an endpoint that is off, or none.
     ///
     /// # Errors
     ///
@@ -218,7 +230,7 @@ impl Store {
         &self,
         endpoint_id: &str,
         event_id: &str,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<i64>, StoreError> {
         self.with_write_conn(async |scope| {
             let now = scope.now_millis();
             let mut sql = scope.sql(
@@ -231,8 +243,11 @@ impl Store {
                 .push_bind(", ", Time(now))
                 .push_bind(" FROM webhook_endpoints WHERE org_id = ", scope.org()?)
                 .push_bind(" AND id = ", Id(endpoint_id))
-                .push(" AND enabled");
-            Ok(scope.execute(sql).await? > 0)
+                .push(" AND enabled RETURNING created_at");
+            match scope.fetch_optional(sql).await? {
+                Some(row) => Ok(Some(row.time(0)?)),
+                None => Ok(None),
+            }
         })
         .await
     }
@@ -280,7 +295,7 @@ impl Store {
             }
             let mut sql = scope.sql(
                 "UPDATE webhook_deliveries SET state = 'pending', attempts = 0, \
-                 delivered_at = NULL, due_at = ",
+                 claim = claim + 1, delivered_at = NULL, settled_at = NULL, due_at = ",
             );
             sql.bind(Time(scope.now_millis()))
                 .push_bind(" WHERE org_id = ", scope.org()?)
@@ -297,40 +312,90 @@ impl Store {
 }
 
 /// Counts the attempt among the endpoint's failures in a row, or forgets them for one
-/// that went through; turns the endpoint off once they are
-/// [`DeliveryLimits::disable_after`], and notes its administrators to be told.
+/// that went through, if the attempt is still its row's latest claim: the endpoint's
+/// row is held from here to the end of the transaction, before the delivery's. Returns
+/// the failures in a row and whether the endpoint is on; `None` for an attempt the row
+/// moved on from, or an endpoint gone.
 async fn count_failures(
     scope: &mut Scope<'_>,
     claimed: &ClaimedDelivery,
     attempt: Attempt,
-    limits: DeliveryLimits,
-) -> Result<Settled, StoreError> {
-    let mut sql = scope.sql("UPDATE webhook_endpoints SET failures = ");
+) -> Result<Option<(i64, bool)>, StoreError> {
+    let mut sql = scope.sql("UPDATE webhook_endpoints AS e SET failures = ");
     if attempt.error.is_none() {
         sql.push("0");
     } else {
-        sql.push("failures + 1");
+        sql.push("e.failures + 1");
+    }
+    sql.push_bind(" WHERE e.org_id = ", Id(&claimed.org_id))
+        .push_bind(" AND e.id = ", Id(&claimed.endpoint_id))
+        .push(
+            " AND EXISTS (SELECT 1 FROM webhook_deliveries AS d WHERE d.org_id = e.org_id \
+             AND d.endpoint_id = e.id AND d.state = 'pending' AND d.event_id = ",
+        )
+        .bind(Id(&claimed.event.id))
+        .push_bind(" AND d.claim = ", claimed.claim)
+        .push(") RETURNING e.failures, e.enabled");
+    match scope.fetch_optional(sql).await? {
+        Some(row) => Ok(Some((row.int(0)?, row.bool(1)?))),
+        None => Ok(None),
+    }
+}
+
+/// Settles the row of `claimed` as `attempt` went, if it is still under its claim:
+/// delivered, due again at `retry_at`, or failed for good past
+/// [`DeliveryLimits::max_attempts`]. Returns whether it was.
+async fn settle_row(
+    scope: &mut Scope<'_>,
+    claimed: &ClaimedDelivery,
+    attempt: Attempt,
+    retry_at: i64,
+    limits: DeliveryLimits,
+) -> Result<bool, StoreError> {
+    let mut sql = scope.sql("UPDATE webhook_deliveries SET last_status = ");
+    sql.bind(Param::OptInt(attempt.status.map(i64::from)))
+        .push_bind(", last_latency_ms = ", attempt.latency_ms.max(0))
+        .push_bind(
+            ", last_error = ",
+            Param::OptText(attempt.error.map(|error| error_word(error).to_owned())),
+        );
+    if attempt.error.is_none() {
+        sql.push_bind(", state = 'delivered', delivered_at = ", Time(attempt.at))
+            .push_bind(", settled_at = ", Time(attempt.at));
+    } else {
+        sql.push_bind(", state = CASE WHEN attempts >= ", limits.max_attempts)
+            .push_bind(
+                " THEN 'failed' ELSE 'pending' END, settled_at = CASE WHEN attempts >= ",
+                limits.max_attempts,
+            )
+            .push_bind(" THEN ", Time(attempt.at))
+            .push_bind(" END, due_at = ", Time(retry_at));
     }
     sql.push_bind(" WHERE org_id = ", Id(&claimed.org_id))
-        .push_bind(" AND id = ", Id(&claimed.endpoint_id))
-        .push(" RETURNING failures, enabled");
-    let Some(row) = scope.fetch_optional(sql).await? else {
-        return Ok(Settled::Stale);
-    };
-    if attempt.error.is_none() || !row.bool(1)? || row.int(0)? < limits.disable_after {
-        return Ok(Settled::Done);
-    }
+        .push_bind(" AND endpoint_id = ", Id(&claimed.endpoint_id))
+        .push_bind(" AND event_id = ", Id(&claimed.event.id))
+        .push_bind(" AND state = ", "pending")
+        .push_bind(" AND claim = ", claimed.claim);
+    Ok(scope.execute(sql).await? > 0)
+}
+
+/// Turns the endpoint of `claimed` off for its failures in a row, at `at`, and notes its
+/// administrators to be told.
+async fn turn_off(
+    scope: &mut Scope<'_>,
+    claimed: &ClaimedDelivery,
+    at: i64,
+) -> Result<(), StoreError> {
     let mut sql = scope.sql(
         "UPDATE webhook_endpoints SET enabled = false, disabled_reason = 'failing', \
          disabled_at = ",
     );
-    sql.bind(Time(attempt.at))
-        .push_bind(", updated_at = ", Time(attempt.at))
+    sql.bind(Time(at))
+        .push_bind(", updated_at = ", Time(at))
         .push_bind(" WHERE org_id = ", Id(&claimed.org_id))
         .push_bind(" AND id = ", Id(&claimed.endpoint_id));
     scope.execute(sql).await?;
-    note_disabled(scope, claimed, attempt.at).await?;
-    Ok(Settled::EndpointDisabled)
+    note_disabled(scope, claimed, at).await
 }
 
 /// Notes each administrator of the endpoint's organization to be told it was turned

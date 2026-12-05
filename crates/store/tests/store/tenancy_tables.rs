@@ -530,7 +530,8 @@ async fn webhook_tested(store: &Store, user_id: &str) {
         store
             .note_webhook_test(&id, &fvoci_model::new_id())
             .await
-            .expect("the test is noted"),
+            .expect("the test is noted")
+            .is_some(),
         "the endpoint is on"
     );
 }

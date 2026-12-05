@@ -442,8 +442,9 @@ pub use webhook::{
     WEBHOOK_DESCRIPTION_MAX_CHARS, WEBHOOK_ENDPOINTS_PER_ORG, WEBHOOK_EVENT_ID_HEADER,
     WEBHOOK_SECRET_PREFIX, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_URL_MAX_CHARS, WebhookCard,
     WebhookComment, WebhookDelivery, WebhookDeliveryError, WebhookDeliveryState,
-    WebhookDisabledReason, WebhookEndpoint, WebhookEndpointPatch, WebhookEvent, WebhookEventType,
-    WebhookFormSubmission, WebhookMember, WebhookPayload, WebhookTest,
+    WebhookDeliveryType, WebhookDisabledReason, WebhookEndpoint, WebhookEndpointPatch,
+    WebhookEvent, WebhookEventType, WebhookFormSubmission, WebhookMember, WebhookPayload,
+    WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;

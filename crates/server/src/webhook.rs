@@ -125,7 +125,9 @@ impl WebhookClient {
 
     /// Checks an address an administrator registers: [`Self::check_url`], and that
     /// its host does not resolve to an address that is not allowed. A host that does
-    /// not resolve yet is taken: every post resolves it again, and checks it then.
+    /// not resolve yet, or not within [`REGISTRATION_LOOKUP_TIMEOUT`], is taken: every
+    /// post resolves it again, and checks it then. The request waits no longer; the
+    /// system's lookup, which cannot be called off, ends on its own.
     ///
     /// # Errors
     ///
@@ -136,8 +138,9 @@ impl WebhookClient {
             return Ok(());
         }
         let host = parsed.host_str().unwrap_or_default();
-        match self.resolver.checked(host).await {
-            Err(error) if error.downcast_ref::<RefusedAddress>().is_some() => {
+        let lookup = self.resolver.checked(host);
+        match tokio::time::timeout(REGISTRATION_LOOKUP_TIMEOUT, lookup).await {
+            Ok(Err(error)) if error.downcast_ref::<RefusedAddress>().is_some() => {
                 Err(UrlRefusal::NotPublic)
             }
             Ok(_) | Err(_) => Ok(()),
@@ -228,6 +231,9 @@ pub fn signature(secret: &str, unix_seconds: i64, body: &[u8]) -> String {
     }
     format!("t={unix_seconds},v1={hex}")
 }
+
+/// How long the check of an address registered waits for its host to resolve.
+pub const REGISTRATION_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A new signing secret: `whsec_` and 32 random bytes in unpadded base64url.
 ///
@@ -422,5 +428,20 @@ mod tests {
             .post("https://169.254.169.254/latest", "e", "s", Vec::new(), 0)
             .await;
         assert_eq!(posted.error, Some(WebhookDeliveryError::RefusedAddress));
+    }
+
+    /// The check of an address registered waits no longer than its bound for a host
+    /// that does not resolve, and takes it.
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_does_not_resolve_in_time_is_taken() {
+        let resolver = CheckedResolver::never_answering(Addresses::PublicOnly);
+        let client =
+            WebhookClient::with_resolver(resolver, Addresses::PublicOnly, Duration::from_secs(9))
+                .expect("a client");
+        let started = tokio::time::Instant::now();
+        let check = client.check_registered("https://slow.example.com/in");
+        let checked = tokio::time::timeout(Duration::from_secs(60), check).await;
+        assert_eq!(checked, Ok(Ok(())), "not held for the lookup");
+        assert_eq!(started.elapsed(), REGISTRATION_LOOKUP_TIMEOUT);
     }
 }

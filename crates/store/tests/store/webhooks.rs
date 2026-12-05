@@ -1,16 +1,20 @@
 //! The webhooks of an organization: an event is noted in the transaction of its write
 //! and goes with it; a claim holds its row for a lease, and one never settled comes
 //! back under the same event; failures are retried, then failed for good; an endpoint
-//! that keeps failing is turned off and its administrators noted to be told; an
-//! account's own space has no endpoint; nothing crosses from one organization to
-//! another.
+//! that keeps failing is turned off and its administrators noted to be told; a
+//! board copied whole posts none of its cards, which a card copied alone does; a
+//! delivery asked for again while it is posted is posted again; a settled delivery is
+//! kept from when it settled; settling and deleting an endpoint wait for each other; an
+//! erased account registered no endpoint; an account's own space has no endpoint;
+//! nothing crosses from one organization to another.
 
 use fvoci_model::{
-    Block, BlockType, Container, ContainerVisibility, OrgRole, WebhookDeliveryError,
+    Block, BlockType, Container, ContainerVisibility, DuplicateAs, OrgRole, WebhookDeliveryError,
     WebhookEventType, WebhookPayload, new_id,
 };
 use fvoci_store::{
-    Attempt, ClaimedDelivery, DeliveryLimits, EndpointMade, NewEndpointRow, Settled, Store,
+    Attempt, ClaimedDelivery, CopyChanges, CopyTitles, DeliveryLimits, EndpointMade, Erasing,
+    NewEndpointRow, Redelivery, Settled, Store,
 };
 
 use crate::common::{self, TestStore};
@@ -96,6 +100,27 @@ fn failed(at: i64) -> Attempt {
         status: Some(500),
         error: Some(WebhookDeliveryError::Status),
     }
+}
+
+fn delivered(at: i64) -> Attempt {
+    Attempt {
+        at,
+        latency_ms: 5,
+        status: Some(204),
+        error: None,
+    }
+}
+
+/// An endpoint of all the events and a board of the test's organization, by its
+/// administrator, with a card on the board: the delivery of the card noted.
+async fn one_delivery(test: &TestStore) -> (String, String) {
+    let alice = admin(test, "alice").await;
+    let endpoint_id = endpoint(test, &alice, &[WebhookEventType::CardCreated]).await;
+    let board_id = board(test, &test.workspace_id, &alice).await;
+    test.insert_block(&mut card(&board_id, "c"), &alice)
+        .await
+        .expect("stored");
+    (alice, endpoint_id)
 }
 
 async fn claim(store: &Store, now: i64) -> Vec<ClaimedDelivery> {
@@ -335,4 +360,146 @@ async fn nothing_crosses_organizations_and_an_own_space_has_no_endpoint() {
         ))
         .await;
     assert!(refused.is_err(), "an own space has no endpoint");
+}
+
+#[tokio::test]
+async fn a_delivery_asked_for_again_while_it_is_posted_is_posted_again() {
+    let test = common::setup().await;
+    let (_, endpoint_id) = one_delivery(&test).await;
+    let now = T0 * 2;
+    let first = claim(&test, now).await;
+    assert_eq!(first.len(), 1);
+    // Asked for again while its post is under way, which then goes through: what that
+    // settles is the request before.
+    let asked = test
+        .redeliver_webhook(&endpoint_id, &first[0].event.id)
+        .await;
+    assert_eq!(asked.expect("asked"), Redelivery::Queued);
+    let system = test.system();
+    let late = system.settle_webhook_delivery(&first[0], delivered(now + 100), now, LIMITS);
+    assert_eq!(late.await.expect("asked"), Settled::Stale);
+    let again = claim(&test, now + 200).await;
+    assert_eq!(again.len(), 1, "due again at once");
+    assert_eq!(again[0].attempt, 1, "with every attempt again");
+    let settled = system.settle_webhook_delivery(&again[0], delivered(now + 300), now, LIMITS);
+    assert_eq!(settled.await.expect("settled"), Settled::Done);
+    assert!(claim(&test, now + 400).await.is_empty(), "delivered");
+}
+
+#[tokio::test]
+async fn a_settled_delivery_is_kept_from_when_it_settled() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let test = common::setup().await;
+    one_delivery(&test).await;
+    // Noted now and tried for a day before it went through.
+    let claimed = claim(&test, T0 * 2).await;
+    let at = T0 * 2 + DAY;
+    let system = test.system();
+    let settled = system.settle_webhook_delivery(&claimed[0], delivered(at), at, LIMITS);
+    assert_eq!(settled.await.expect("settled"), Settled::Done);
+    assert_eq!(
+        system.purge_webhook_deliveries(at).await.expect("purged"),
+        0
+    );
+    assert_eq!(rows(&test).await, 1, "kept to the end of its retention");
+    assert_eq!(
+        system
+            .purge_webhook_deliveries(at + 1)
+            .await
+            .expect("purged"),
+        1
+    );
+    assert_eq!(rows(&test).await, 0);
+}
+
+#[tokio::test]
+async fn settling_and_deleting_an_endpoint_wait_for_each_other() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let system = test.system();
+    for round in 0..4 {
+        let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+        let mut cards: Vec<Block> = (0..8)
+            .map(|n| card(&board_id, &format!("{round} {n}")))
+            .collect();
+        test.insert_blocks(&mut cards, &alice)
+            .await
+            .expect("stored");
+        let claimed = claim(&test, T0 * 2 + round).await;
+        assert_eq!(claimed.len(), 8);
+        let settling = async {
+            for one in &claimed {
+                let settled = system.settle_webhook_delivery(one, failed(T0 * 2), T0 * 3, LIMITS);
+                settled
+                    .await
+                    .expect("settled, or left for the endpoint gone");
+            }
+        };
+        let ((), deleted) =
+            tokio::join!(settling, test.delete_webhook_endpoint(&endpoint_id, &alice));
+        deleted.expect("deleted");
+        assert_eq!(rows(&test).await, 0, "its deliveries went with it");
+    }
+}
+
+#[tokio::test]
+async fn an_erased_account_registered_no_endpoint() {
+    let test = common::setup().await;
+    let carol = admin(&test, "carol").await;
+    let endpoint_id = endpoint(&test, &carol, &[WebhookEventType::CardCreated]).await;
+    // Another runs the organization, and the server, once she is gone.
+    let bob = admin(&test, "bob").await;
+    let instance = format!("UPDATE users SET is_admin = true WHERE id = '{bob}'");
+    test.execute_unchecked(&instance).await.expect("set");
+    crate::account_erasure::erase(&test, &carol, Erasing::AtOnce, T0).await;
+    let kept = test.webhook_endpoint(&endpoint_id).await.expect("read");
+    assert_eq!(kept.expect("the endpoint stays").created_by, None);
+}
+
+#[tokio::test]
+async fn a_board_copied_whole_posts_none_of_its_cards() {
+    const TITLES: CopyTitles = CopyTitles {
+        copy_of: |title| format!("{title} copy"),
+        new_template: "New board template",
+    };
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    endpoint(&test, &alice, &WebhookEventType::ALL).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut cards = [card(&board_id, "one"), card(&board_id, "two")];
+    test.insert_blocks(&mut cards, &alice)
+        .await
+        .expect("stored");
+    assert_eq!(rows(&test).await, 2, "the cards made");
+
+    let workspace = Some(test.workspace_id.as_str());
+    let copied = test.duplicate_container(
+        &board_id,
+        &alice,
+        workspace,
+        DuplicateAs::Copy,
+        &TITLES,
+        CopyChanges::default(),
+    );
+    let (copy, _) = copied.await.expect("the board is copied");
+    assert_eq!(rows(&test).await, 2, "no card of the copy");
+    // The bodies a copy is given once its files are copied are the rest of it.
+    let copied_card = copy
+        .blocks
+        .iter()
+        .find(|block| block.block_type == BlockType::Card);
+    let bodies = vec![(copied_card.expect("a card").id.clone(), None)];
+    let given = test.replace_bodies_as_written(&copy.containers[0].id, bodies);
+    given.await.expect("given");
+    assert_eq!(rows(&test).await, 2, "no change of the copy");
+
+    common::duplicate_card(&test, &board_id, &cards[0].id, &alice, DuplicateAs::Copy)
+        .await
+        .expect("the card is copied");
+    assert_eq!(
+        rows(&test).await,
+        3,
+        "a card copied alone, on a board that is there"
+    );
 }
