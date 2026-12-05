@@ -184,7 +184,6 @@ impl Server {
     /// Reads the certificate and the key for `serve_https` from these files instead of
     /// `./cert/cert.pem` and `./cert/key.pem`.
     #[must_use]
-    #[cfg(any(test, feature = "test-util"))]
     pub fn with_tls_files(mut self, tls_files: TlsFiles) -> Self {
         self.tls_files = tls_files;
         self
@@ -528,7 +527,6 @@ fn spawn_metrics_server(
 /// Does the server's housekeeping once, now: what its periodic tasks do, each with the
 /// reach it takes for itself, over every organization. The server does it by itself
 /// while it serves; this is for its tests.
-#[cfg(any(test, feature = "test-util"))]
 pub async fn keep_house(app: &App) {
     let _ = clean_up_sessions(app).await;
     app.end_lapsed_former_providers().await;

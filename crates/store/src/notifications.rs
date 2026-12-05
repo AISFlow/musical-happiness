@@ -8,9 +8,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fvoci_model::{BlockType, ContainerKind, NotificationKind, SearchKind};
+use fvoci_model::{BlockType, ContainerKind, NotificationFilter, NotificationKind, SearchKind};
 
 use crate::Store;
+use crate::blocks::Paging;
 use crate::db::{FromRow, Id, Row, Scope, Sql, Time};
 use crate::directory::{HAS_PASSWORD, Making, org_kind, taken};
 use crate::error::StoreError;
@@ -153,13 +154,12 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    #[cfg(any(test, feature = "test-util"))]
     pub async fn notifications_of_user(
         &self,
         reader: NotificationReader<'_>,
-        paging: crate::blocks::Paging,
+        paging: Paging,
     ) -> Result<Vec<StoredNotification>, StoreError> {
-        self.notifications_found(reader, fvoci_model::NotificationFilter::INBOX, paging)
+        self.notifications_found(reader, NotificationFilter::INBOX, paging)
             .await
     }
 
