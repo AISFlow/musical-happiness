@@ -907,8 +907,11 @@ CREATE TABLE board_automation_due_fired (
         FOREIGN KEY (org_id, automation_id) REFERENCES board_automations (org_id, id)
         ON DELETE CASCADE
 );
-CREATE INDEX board_automation_due_fired_automation_idx
-    ON board_automation_due_fired (automation_id);
+-- What the sweep asks of each card it may choose: whether a rule took its deadline. The
+-- key cannot serve it: the wall's condition holds an OR, and names no organization the
+-- planner can look up by.
+CREATE INDEX board_automation_due_fired_automation_card_idx
+    ON board_automation_due_fired (automation_id, card_id, due_key);
 CREATE INDEX board_automation_due_fired_fired_at_idx ON board_automation_due_fired (fired_at);
 ALTER TABLE board_automation_due_fired ENABLE ROW LEVEL SECURITY;
 ALTER TABLE board_automation_due_fired FORCE ROW LEVEL SECURITY;

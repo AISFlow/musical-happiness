@@ -2,9 +2,10 @@
 //! reminders of deadlines, every quarter of an hour.
 //!
 //! It reads the boards that have such a rule that runs (by a partial index of the
-//! rules), and on each at most 500 cards whose deadline is of the last three days, is
-//! reached in the zone of one of the rules, and is not done (by the board's index of
-//! deadlines), leaving out those every such rule took already. Each card is settled in
+//! rules), and on each at most 500 cards whose deadline is of the last three days and
+//! not done (by the board's index of deadlines), and which one of the rules has reached
+//! (in its zone, for a deadline of a day) and not taken yet: what no rule can take now
+//! does not take the room of what one can. Each card is settled in
 //! a transaction of its own, under the lock of its board that every write of its cards
 //! takes: a card postponed, cleared or done since it was chosen is left alone, as that
 //! write left it. A rule takes a deadline once it is reached in the rule's
@@ -18,7 +19,7 @@ use fvoci_model::{Automation, Block, TimeZone, day_at, utc_date};
 use super::engine;
 use crate::Store;
 use crate::containers;
-use crate::db::{Id, Scope, Time};
+use crate::db::{Id, Param, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// A day, in milliseconds.
@@ -169,65 +170,54 @@ const CARDS_PER_SWEEP: i64 = 500;
 /// (the planner uses the index only for a query that says what its predicate says).
 pub(crate) const DUE_REACHED: &str = "trigger ->> 'type' = 'dueReached'";
 
-/// The latest day it is at `now` in the zones of the rules of `dueReached` that run on
-/// the board `board_id`: no deadline of a later day is reached for any of them.
-async fn latest_day(
+/// A rule of `dueReached` that runs on a board, and the day it is at the sweep's time
+/// in its zone (`None` where none can be named: it takes deadlines of a time only).
+struct DueRule {
+    id: String,
+    today: Option<String>,
+}
+
+/// The rules of `dueReached` that run on the board `board_id`, each with the day it is
+/// at `now` in its zone, as [`claim`] reads it.
+///
+/// The day is named here, not in SQL: the zones are named as the server names them
+/// (`jiff`'s tables), which PostgreSQL's own (`AT TIME ZONE`) may lack or tell apart.
+async fn due_rules(
     scope: &mut Scope<'_>,
     board_id: &str,
     now: i64,
-) -> Result<Option<String>, StoreError> {
-    let mut sql = scope.sql("SELECT DISTINCT time_zone FROM board_automations WHERE ");
+) -> Result<Vec<DueRule>, StoreError> {
+    let mut sql = scope.sql("SELECT id, time_zone FROM board_automations WHERE ");
     sql.push_bind("container_id = ", Id(board_id))
         .push(" AND enabled AND paused_reason IS NULL AND ")
-        .push(DUE_REACHED);
-    let zones: Vec<String> = scope.all(sql).await?;
-    Ok(zones
+        .push(DUE_REACHED)
+        .push(" ORDER BY id");
+    scope
+        .fetch_all(sql)
+        .await?
         .iter()
-        .filter_map(|zone| day_at(now, &TimeZone::from_str(zone).unwrap_or_default()))
-        .max())
+        .map(|row| {
+            let zone = TimeZone::from_str(&row.text(1)?).unwrap_or_default();
+            Ok(DueRule {
+                id: row.id(0)?,
+                today: day_at(now, &zone),
+            })
+        })
+        .collect()
 }
 
 /// The cards of the board `board_id` whose deadline the sweep at `now` asks the rules
-/// of: not done, of the last three days, reached in the zone of one of its rules (its
-/// time came, or its day began), and not taken yet by every rule of `dueReached` that
-/// runs on the board; at most [`CARDS_PER_SWEEP`].
+/// of: not done, of the last three days, and reached and not taken yet for one of the
+/// rules of `dueReached` that run on the board (as [`claim`] says); at most
+/// [`CARDS_PER_SWEEP`], so that a sweep takes only what a rule can take now.
 async fn candidates(
     scope: &mut Scope<'_>,
     board_id: &str,
     now: i64,
 ) -> Result<Vec<Candidate>, StoreError> {
-    let (Some(from), Some(today)) = (utc_date(now.saturating_sub(3 * DAY_MILLIS)), utc_date(now))
-    else {
+    let Some(sql) = candidates_sql(scope, board_id, now).await? else {
         return Ok(Vec::new());
     };
-    let latest = latest_day(scope, board_id, now).await?.unwrap_or_default();
-    let to = latest.clone().max(today);
-    let mut sql = scope.sql(
-        "SELECT b.id, b.due_date, (extract(epoch FROM b.due_at) * 1000)::bigint, \
-         c.workspace_id FROM blocks AS b JOIN containers AS c ON c.id = b.container_id \
-         WHERE b.container_id = ",
-    );
-    sql.bind(Id(board_id))
-        .push_bind(
-            " AND b.due_date IS NOT NULL AND b.is_done = false AND b.due_date >= ",
-            from,
-        )
-        .push_bind(" AND b.due_date <= ", to)
-        .push_bind(" AND (b.due_at <= ", Time(now))
-        .push_bind(" OR (b.due_at IS NULL AND b.due_date <= ", latest)
-        .push(
-            ")) AND EXISTS (SELECT 1 FROM board_automations AS a \
-             WHERE a.container_id = b.container_id AND a.enabled \
-             AND a.paused_reason IS NULL AND a.",
-        )
-        .push(DUE_REACHED)
-        .push(
-            " AND NOT EXISTS (SELECT 1 FROM board_automation_due_fired AS f \
-             WHERE f.automation_id = a.id AND f.card_id = b.id AND f.due_key = \
-             COALESCE(((extract(epoch FROM b.due_at) * 1000)::bigint)::text, b.due_date))) \
-             ORDER BY b.due_date, b.id",
-        )
-        .push_bind(" LIMIT ", CARDS_PER_SWEEP);
     scope
         .fetch_all(sql)
         .await?
@@ -243,6 +233,67 @@ async fn candidates(
             })
         })
         .collect()
+}
+
+/// The query of [`candidates`]; `None` where the board has no such rule, or no day can
+/// be named at `now`.
+///
+/// The board's index of deadlines (`blocks_due_date_idx`) bounds the cards by the days
+/// of the last three to the latest any rule has reached; for each, a rule that has
+/// reached it (its time came, or its day began in the rule's zone) and has not taken it
+/// is looked up by the index of what the rules took
+/// (`board_automation_due_fired_automation_card_idx`), a card at a time. `OFFSET 0`
+/// keeps it so: without it PostgreSQL may hash what the rules took instead, read from
+/// the whole table, every organization's rows, which the wall filters only once read.
+pub(crate) async fn candidates_sql(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    now: i64,
+) -> Result<Option<Sql>, StoreError> {
+    let (Some(from), Some(today)) = (utc_date(now.saturating_sub(3 * DAY_MILLIS)), utc_date(now))
+    else {
+        return Ok(None);
+    };
+    let rules = due_rules(scope, board_id, now).await?;
+    if rules.is_empty() {
+        return Ok(None);
+    }
+    let latest = rules
+        .iter()
+        .filter_map(|rule| rule.today.clone())
+        .max()
+        .unwrap_or_default();
+    let to = latest.clone().max(today);
+    let mut sql = scope.sql(
+        "SELECT b.id, b.due_date, (extract(epoch FROM b.due_at) * 1000)::bigint, \
+         c.workspace_id FROM blocks AS b JOIN containers AS c ON c.id = b.container_id \
+         WHERE b.container_id = ",
+    );
+    sql.bind(Id(board_id))
+        .push_bind(
+            " AND b.due_date IS NOT NULL AND b.is_done = false AND b.due_date >= ",
+            from,
+        )
+        .push_bind(" AND b.due_date <= ", to)
+        .push_bind(" AND (b.due_at <= ", Time(now))
+        .push_bind(" OR (b.due_at IS NULL AND b.due_date <= ", latest)
+        .push(")) AND EXISTS (SELECT 1 FROM (VALUES ");
+    for (n, rule) in rules.iter().enumerate() {
+        sql.push(if n == 0 { "(" } else { ", (" })
+            .bind(Id(&rule.id))
+            .push("::uuid, ")
+            .bind(Param::OptText(rule.today.clone()))
+            .push("::text)");
+    }
+    sql.push(
+        ") AS r (id, today) WHERE (b.due_at IS NOT NULL OR b.due_date <= r.today) \
+         AND NOT EXISTS (SELECT 1 FROM board_automation_due_fired AS f \
+         WHERE f.automation_id = r.id AND f.card_id = b.id AND f.due_key = \
+         COALESCE(((extract(epoch FROM b.due_at) * 1000)::bigint)::text, b.due_date) \
+         OFFSET 0)) ORDER BY b.due_date, b.id",
+    )
+    .push_bind(" LIMIT ", CARDS_PER_SWEEP);
+    Ok(Some(sql))
 }
 
 /// A deadline of a card: its day, and its time where it has one.

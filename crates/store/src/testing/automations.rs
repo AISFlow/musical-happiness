@@ -96,4 +96,24 @@ impl Store {
         })
         .await
     }
+
+    /// The plan of the sweep's query of the cards of the board `board_id` at `now`, as
+    /// it ran (`EXPLAIN (ANALYZE, BUFFERS)`): the lines of its plan.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn plan_of_the_due_candidates(
+        &self,
+        board_id: &str,
+        now: i64,
+    ) -> Result<Vec<String>, StoreError> {
+        self.with_conn(async |scope| {
+            match board_automations::due::candidates_sql(scope, board_id, now).await? {
+                Some(sql) => scope.all(sql.explained()).await,
+                None => Ok(Vec::new()),
+            }
+        })
+        .await
+    }
 }
