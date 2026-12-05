@@ -1113,6 +1113,7 @@ dependencies = [
  "pulldown-cmark",
  "rcgen",
  "reqwest",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "sha2",

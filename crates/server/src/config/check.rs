@@ -61,6 +61,7 @@ impl Configuration {
         let largest = self.check_upload_limits()?;
         self.smtp.check()?;
         self.mail.check(&self.smtp)?;
+        self.mail_events.check(self.secret_key.as_ref())?;
         self.search.server()?;
         self.ai.service()?;
         self.geo.service()?;

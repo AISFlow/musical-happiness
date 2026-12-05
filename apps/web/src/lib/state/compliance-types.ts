@@ -272,6 +272,40 @@ export interface PrivacyDestructionPage {
   nextBefore?: string | null | undefined;
 }
 
+/** Why an address is on the suppression list of outgoing mail. */
+export type MailSuppressionReason =
+  'hard_bounce' | 'complaint' | 'manual' | 'soft_bounce_threshold';
+
+/** Who reported what put an address on the suppression list. */
+export type MailEventSource = 'ses' | 'oci' | 'cloudflare' | 'relay' | 'operator';
+
+/**
+ * An address outgoing mail is not sent to, named by its keyed digest
+ * (`hmac-sha256:<hex>`) and never by the address.
+ */
+export interface MailSuppression {
+  id: string;
+  addressRef: string;
+  reason: MailSuppressionReason;
+  source: MailEventSource;
+  firstSeenAt: number;
+  lastSeenAt: number;
+  suppressedAt: number;
+  eventCount: number;
+}
+
+export interface MailSuppressionPage {
+  entries: MailSuppression[];
+  nextBefore?: string | null | undefined;
+}
+
+/** What the list holds of one address: its suppression, and its bounces for a while. */
+export interface MailSuppressionLookup {
+  addressRef: string;
+  suppression?: MailSuppression | null | undefined;
+  softBounces: number;
+}
+
 export interface OperatorRegisterQuery {
   limit?: number | undefined;
   before?: string | undefined;
@@ -299,4 +333,8 @@ export interface OperatorAdminApi {
   inspectAudit(upToId: string, note: string): Promise<OperatorAuditInspectResult>;
   listPrivileges(query?: OperatorRegisterQuery): Promise<AdminPrivilegePage>;
   listDestructions(query?: OperatorRegisterQuery): Promise<PrivacyDestructionPage>;
+  listMailSuppressions(query?: OperatorRegisterQuery): Promise<MailSuppressionPage>;
+  lookupMailSuppression(address: string, reason: string): Promise<MailSuppressionLookup>;
+  suppressMailAddress(address: string, reason: string): Promise<MailSuppression>;
+  liftMailSuppression(suppressionId: string, reason: string): Promise<MailSuppression>;
 }

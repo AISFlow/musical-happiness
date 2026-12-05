@@ -213,6 +213,7 @@ pub(crate) const NO_LAYER: &[&str] = &[
     "md_5",
     "object_store",
     "reqwest",
+    "rustls_webpki",
     "serde",
     "serde_json",
     "sha2",

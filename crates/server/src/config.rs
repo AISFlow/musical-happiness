@@ -34,6 +34,7 @@ pub mod geo;
 mod keys;
 pub mod legal;
 pub mod mail;
+pub mod mail_events;
 mod oidc_trust;
 mod redacted;
 mod scrapes;
@@ -314,6 +315,10 @@ pub struct Configuration {
     /// The way mail leaves (`mail_transport`) and the keys of the providers' APIs.
     #[serde(flatten)]
     pub mail: mail::MailSettings,
+    /// What the server learns of its mail after it left (`mail_events_*`,
+    /// `mail_soft_bounce_*`).
+    #[serde(flatten)]
+    pub mail_events: mail_events::MailEventSettings,
     /// The keys `search_*` (the search server of the bodies).
     #[serde(flatten)]
     pub search: search::SearchSettings,
@@ -460,6 +465,7 @@ impl Configuration {
             .chain(collab::ENV_KEYS)
             .chain(smtp::ENV_KEYS)
             .chain(mail::ENV_KEYS)
+            .chain(mail_events::ENV_KEYS)
             .chain(search::ENV_KEYS)
             .chain(wiki::ENV_KEYS)
             .chain(legal::ENV_KEYS)
@@ -477,6 +483,7 @@ impl Configuration {
         scrapes::check_token_is_text(&keys)?;
         smtp::check_password_is_text(&keys)?;
         mail::check_secrets_are_text(&keys)?;
+        mail_events::check_secrets_are_text(&keys)?;
         search::check_secrets_are_text(&keys)?;
         ai::check_secrets_are_text(&keys)?;
         geo::check_secrets_are_text(&keys)?;
