@@ -39,11 +39,12 @@ function endsSummary(line: string): boolean {
   return !isEscaped(line, start) && tagNamedAt(line, start, 'summary', true)?.end === end;
 }
 
-/** Whether a line names a toggle's tags at all: those the reading of it splits around. */
-const namesToggle = (line: string): boolean =>
-  ['<details', '</details', '<summary', '</summary'].some((tag) =>
-    line.toLowerCase().includes(tag),
-  );
+/** Whether a line holds a toggle's tags at all: those the reading of it splits around. */
+function holdsToggleTag(line: string): boolean {
+  const lower = line.toLowerCase();
+  if (!lower.includes('details') && !lower.includes('summary')) return false;
+  return [...tagsIn(line)].some((tag) => tag.name === 'details' || tag.name === 'summary');
+}
 
 function trimBlankLines(text: string): string {
   let start = 0;
@@ -156,7 +157,7 @@ function unwrapOuterFence(text: string): string {
 }
 
 function splitInlineDetailsTags(line: string): string[] {
-  if (!namesToggle(line)) return [line];
+  if (!holdsToggleTag(line)) return [line];
   const segments = tokenizeLine(line);
   const lines: string[] = [];
   let current = '';
@@ -190,7 +191,7 @@ function splitInlineDetailsTags(line: string): string[] {
     for (const tag of tagsIn(seg.text)) {
       // A toggle's tags, and a summary's end: no other tag splits the line.
       const splits = tag.name === 'details' || (tag.name === 'summary' && tag.closing);
-      if (!splits || tag.start < cursor || isEscaped(seg.text, tag.start)) continue;
+      if (!splits || isEscaped(seg.text, tag.start)) continue;
       let before = seg.text.slice(cursor, tag.start);
       if (trimLeading) before = before.replace(/^[ \t]+/, '');
       current += before;

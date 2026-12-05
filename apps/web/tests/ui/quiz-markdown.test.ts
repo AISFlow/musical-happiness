@@ -284,3 +284,24 @@ describe('flat quizzes, as before', () => {
     expect(appended(quiz).map((node) => node.type)).toEqual(['paragraph', 'codeBlock']);
   });
 });
+
+describe('the tags of toggles in a quiz, as CommonMark reads a tag', () => {
+  it('leaves a line with no tag of a toggle as it is written', () => {
+    expect(normalizeQuizMarkdown('<detailsx>- \n<details>')).toBe('<detailsx>- \n\n<details>');
+  });
+
+  it('reads 100 KB of tags that never end, and of summaries never closed, in linear time', () => {
+    // Once, short, so that what is timed is the reading and not its first compiling.
+    normalizeQuizMarkdown('<details>\n<summary>Q</summary>\n\nA\n</details>\n');
+    for (const quiz of [
+      `<details>\n${'<a x="'.repeat(20_000)}`,
+      `<details>\n${'<a b '.repeat(20_000)}`,
+      `<details>\n${'<summary>'.repeat(11_200)}`,
+      `<details>\n${'<summary>'.repeat(11_200)}\`</summary>\``,
+    ]) {
+      const started = performance.now();
+      expect(normalizeQuizMarkdown(quiz).startsWith('<details>\n')).toBe(true);
+      expect(performance.now() - started, quiz.slice(10, 22)).toBeLessThan(100);
+    }
+  });
+});

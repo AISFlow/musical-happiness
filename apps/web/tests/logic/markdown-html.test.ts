@@ -13,22 +13,49 @@ describe('a tag written in Markdown', () => {
   it('ends at the > that no quoted value holds, its name in lower case', () => {
     const text = '<DETAILS title="a > b" open>x';
     expect(tagAt(text, 0)).toEqual({ name: 'details', closing: false, end: text.indexOf('x') });
-    // A quote in a bare word opens no value.
-    expect(tagAt("<details don't>", 0)?.end).toBe(15);
+    const attributes = `<details _a:b.c-1 = 'x "y"' d=e/f g\n=h>x`;
+    expect(tagAt(attributes, 0)?.end).toBe(attributes.indexOf('>x') + 1);
     expect(tagAt('</summary  >', 0)).toEqual({ name: 'summary', closing: true, end: 12 });
   });
 
-  it('is no tag without its >, after a name that is no name, or closed by />', () => {
+  it('ends at />, as HTML reads an open tag written so', () => {
+    expect(tagAt('<details/>x', 0)).toEqual({ name: 'details', closing: false, end: 10 });
+    expect(tagAt('<details open />x', 0)?.end).toBe(16);
+    expect(opensDetailsLine('<details/>')).toBe(true);
+    expect(tagAt('</details/>', 0)).toBeUndefined();
+  });
+
+  it('is no tag at the first character that cannot go on with one', () => {
     for (const text of [
       '<details',
       '<details title="a>',
       '< details>',
       '<1x>',
-      '<details/>',
       '<detailsx',
+      // A quote in a bare word, a bare value with a quote or a backtick, an attribute
+      // that starts as none does, one with no white space before it.
+      "<details don't>",
+      '<details a=b"c>',
+      '<details a=`b`>',
+      '<details !x>',
+      '<details a="b"c>',
+      '<details / >',
+      // A value whose quote is not closed: the < after it starts a tag of its own.
+      '<details x="<details>',
     ]) {
-      expect(tagAt(text, 0)?.name === 'details').toBe(false);
+      expect(tagAt(text, 0), text).toBeUndefined();
     }
+    expect(opensDetailsLine('<details x="<details>')).toBe(false);
+    expect([...tagsIn('<details x="<details>')].map(({ start }) => start)).toEqual([12]);
+  });
+
+  it('holds no tag in a quoted value: the next is looked for after it', () => {
+    const text = '<details title="Use <details> here"><summary a=\'</summary>\'>S</summary>';
+    expect([...tagsIn(text)].map(({ name, closing }) => [name, closing])).toEqual([
+      ['details', false],
+      ['summary', false],
+      ['summary', true],
+    ]);
   });
 
   it('finds every tag of a text, and the first close no backslash of its own escapes', () => {
@@ -46,5 +73,22 @@ describe('a tag written in Markdown', () => {
     expect(opensDetailsLine('    <details>')).toBe(false);
     expect(closesDetailsLine(' </details >')).toBe(true);
     expect(closesDetailsLine('</details> more')).toBe(false);
+  });
+
+  it('reads 100 KB of tags that never end in time linear in its length', () => {
+    // Each < starts a reading that goes on far and then fails: at a < in an unquoted place,
+    // a quote left open, quotes of both kinds over each other, a summary never closed.
+    for (const [text, count] of [
+      ['x <a b '.repeat(15_000), 0],
+      ['<a x="'.repeat(17_000), 0],
+      ['<a x=\' y="'.repeat(10_000), 0],
+      [`<a x="${"<b y=' ".repeat(14_300)}`, 0],
+      ['<summary>'.repeat(11_000), 11_000],
+    ] as const) {
+      const started = performance.now();
+      expect([...tagsIn(text)]).toHaveLength(count);
+      expect(closedAfter(text, 0, 'summary')).toBeUndefined();
+      expect(performance.now() - started, text.slice(0, 12)).toBeLessThan(100);
+    }
   });
 });

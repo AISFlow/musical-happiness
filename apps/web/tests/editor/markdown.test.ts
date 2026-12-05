@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { addNotes, markdownToBlocks, NOTE_KINDS } from '$lib/editor/markdown.ts';
+import { readMarkdown } from '$lib/editor/markdown-paste.ts';
 import { validateDoc, type DocNode } from '$lib/editor/schema.ts';
 
 const blocks = (markdown: string): DocNode[] => markdownToBlocks(markdown).content;
@@ -386,6 +387,34 @@ describe('toggles and callouts', () => {
       ),
       line(text('after')),
     ]);
+  });
+
+  it('reads no tag of a toggle in a quoted value of its own tag', () => {
+    expect(
+      blocks(
+        '<details title="Use <details> here">\n<summary>S</summary>\n\nbody\n\n</details>\n\nAfter paragraph\n\nLast paragraph\n',
+      ),
+    ).toEqual([
+      toggle([text('S')], line(text('body'))),
+      line(text('After paragraph')),
+      line(text('Last paragraph')),
+    ]);
+  });
+
+  it('reads a long toggle full of < in time linear in its length', () => {
+    // Once, short, so that what is timed is the reading and not its first compiling.
+    readMarkdown('<details>\n<summary>S</summary>\n\na <b c\n</details>\n');
+    const bounds = `<details>\n<summary>Bounds</summary>\n${'for 0<i and i<n x[i] is set\n'.repeat(3600)}</details>\n`;
+    const tags = `<details>\n<summary>Tags</summary>\n\n${'x <a b '.repeat(20_000)}\n\n</details>\n`;
+    // A summary never closed, again and again: each is looked for to the end only once.
+    const summaries = `<details>\n${'<summary>'.repeat(11_200)}\n\n</details>\n`;
+    for (const markdown of [bounds, tags, summaries]) {
+      expect(markdown.length).toBeGreaterThan(100_000);
+      const started = performance.now();
+      const { content } = readMarkdown(markdown);
+      expect(performance.now() - started).toBeLessThan(100);
+      expect(content.map((node) => node.type)).toEqual(['details']);
+    }
   });
 
   it('reads a toggle in 28 others as its lines, so that a body stays within its depth', () => {

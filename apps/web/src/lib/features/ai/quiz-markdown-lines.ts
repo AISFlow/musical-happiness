@@ -75,11 +75,19 @@ function findCodeSpanEnd(text: string, start: number): number {
   return -1;
 }
 
-function findSummaryEnd(text: string, start: number): number {
+/**
+ * Where a summary that opens at `start` ends, past its `</summary>`; -1 for none. A
+ * search goes the same way from each place it passes, so `fruitless` keeps the places
+ * one found no end from, and a later search stops at them: a line costs what it holds,
+ * however many of its summaries never end.
+ */
+function findSummaryEnd(text: string, start: number, fruitless: Set<number>): number {
   const open = tagNamedAt(text, start, 'summary');
   if (!open) return -1;
+  const passed: number[] = [];
   let pos = open.end;
-  while (pos < text.length) {
+  while (pos < text.length && !fruitless.has(pos)) {
+    passed.push(pos);
     if (text[pos] === '`' && !isEscaped(text, pos)) {
       const codeEnd = findCodeSpanEnd(text, pos);
       if (codeEnd !== -1) {
@@ -95,11 +103,13 @@ function findSummaryEnd(text: string, start: number): number {
     }
     pos += 1;
   }
+  for (const place of passed) fruitless.add(place);
   return -1;
 }
 
 export function tokenizeLine(line: string): LineSegment[] {
   const segments: LineSegment[] = [];
+  const fruitless = new Set<number>();
   let plainStart = 0;
   let i = 0;
 
@@ -121,7 +131,7 @@ export function tokenizeLine(line: string): LineSegment[] {
       continue;
     }
     if (line[i] === '<' && !isEscaped(line, i)) {
-      const summaryEnd = findSummaryEnd(line, i);
+      const summaryEnd = findSummaryEnd(line, i, fruitless);
       if (summaryEnd !== -1) {
         flushPlain(i);
         segments.push({ kind: 'summary', text: line.slice(i, summaryEnd) });

@@ -1,12 +1,14 @@
 /**
  * The HTML tags written in Markdown, read as CommonMark reads an open tag and
  * a closing one: a name of ASCII letters, digits and `-` that starts with a
- * letter, in any case, then, for an open tag, its attributes up to the `>`
- * that no quoted value holds. Toggles are written so (`<details>`,
- * `<summary>`); the Markdown around them is left to what reads it.
+ * letter, in any case; for an open tag, then its attributes, each a name and
+ * perhaps `=` and a value, bare or quoted, and `>` or `/>`. A character that
+ * cannot go on with a tag ends the reading of it there: that `<` starts no
+ * tag. Toggles are written so (`<details>`, `<summary>`); the Markdown around
+ * them is left to what reads it.
  */
 
-/** A tag: its name in lower case, whether it closes, and where it ends (past its `>`). */
+/** A tag: its name in lower case, whether it closes, and where it ends (past its `>` or `/>`). */
 export interface HtmlTag {
   readonly name: string;
   readonly closing: boolean;
@@ -15,26 +17,52 @@ export interface HtmlTag {
 
 const isLetter = (char = ''): boolean =>
   (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z');
-const isNameChar = (char = ''): boolean =>
-  isLetter(char) || (char >= '0' && char <= '9') || char === '-';
+const isDigit = (char = ''): boolean => char >= '0' && char <= '9';
+const isNameChar = (char = ''): boolean => isLetter(char) || isDigit(char) || char === '-';
 const isSpace = (char = ''): boolean => char !== '' && char.trim() === '';
+const startsAttribute = (char = ''): boolean => isLetter(char) || char === '_' || char === ':';
+const isAttributeChar = (char = ''): boolean =>
+  startsAttribute(char) || isDigit(char) || char === '.' || char === '-';
+/** A character of a bare value: none of white space, quotes, `=`, `<`, `>` and the backtick. */
+const isBareValueChar = (char = ''): boolean =>
+  char !== '' && !isSpace(char) && !'"\'=<>`'.includes(char);
 
-/** Where the attributes of an open tag that start at `at` end: at its `>`, or the end of `text`. */
-function attributesEnd(text: string, at: number): number {
-  let [quote, last] = ['', ''];
-  for (let end = at; end < text.length; end += 1) {
-    const char = text.charAt(end);
-    if (quote !== '') {
-      if (char === quote) [quote, last] = ['', char];
-    } else if (char === '>') {
-      return end;
-    } else if ((char === '"' || char === "'") && last === '=') {
-      quote = char;
-    } else if (!isSpace(char)) {
-      last = char;
+const skipSpace = (text: string, at: number): number => {
+  let end = at;
+  while (isSpace(text[end])) end += 1;
+  return end;
+};
+
+/**
+ * Where an open tag whose attributes start at `at` (just past its name) ends:
+ * past its `>` or `/>`; undefined at a character that cannot go on with it.
+ * Each step moves on, and a quoted value is found with one search, so reading
+ * a tag costs what it reads.
+ */
+function openTagEnd(text: string, at: number): number | undefined {
+  let end = at;
+  for (;;) {
+    const spaced = isSpace(text[end]);
+    end = skipSpace(text, end);
+    if (text[end] === '>') return end + 1;
+    if (text.startsWith('/>', end)) return end + 2;
+    // An attribute stands after white space, and starts as a name does.
+    if (!spaced || !startsAttribute(text[end])) return undefined;
+    end += 1;
+    while (isAttributeChar(text[end])) end += 1;
+    const equals = skipSpace(text, end);
+    if (text[equals] !== '=') continue;
+    end = skipSpace(text, equals + 1);
+    const quote = text.charAt(end);
+    if (quote === '"' || quote === "'") {
+      const closing = text.indexOf(quote, end + 1);
+      if (closing < 0) return undefined;
+      end = closing + 1;
+    } else {
+      if (!isBareValueChar(quote)) return undefined;
+      while (isBareValueChar(text[end])) end += 1;
     }
   }
-  return text.length;
 }
 
 /** The tag `text` has at `at` (its `<`); undefined for none. */
@@ -46,8 +74,11 @@ export function tagAt(text: string, at: number): HtmlTag | undefined {
   let end = start + 1;
   while (isNameChar(text[end])) end += 1;
   const name = text.slice(start, end).toLowerCase();
-  if (closing) while (isSpace(text[end])) end += 1;
-  else if (isSpace(text[end])) end = attributesEnd(text, end);
+  if (!closing) {
+    const past = openTagEnd(text, end);
+    return past === undefined ? undefined : { name, closing, end: past };
+  }
+  end = skipSpace(text, end);
   return text[end] === '>' ? { name, closing, end: end + 1 } : undefined;
 }
 
@@ -62,11 +93,21 @@ export function tagNamedAt(
   return tag?.name === name && tag.closing === closing ? tag : undefined;
 }
 
-/** The tags of `text`, each with where its `<` is. */
+/**
+ * The tags of `text`, each with where its `<` is. The next is looked for past
+ * a tag, never in its quoted values, and past a `<` that starts none. That
+ * keeps the whole reading linear: a reading that goes on past a later `<`
+ * holds it in a quoted value, where the one from that `<` is outside quotes;
+ * a quote only swaps two of the three places (outside, in `"`, in `'`), so
+ * readings that overlap are never in the same one, and at most three go on
+ * at any character.
+ */
 export function* tagsIn(text: string): Generator<HtmlTag & { start: number }> {
-  for (let start = text.indexOf('<'); start >= 0; start = text.indexOf('<', start + 1)) {
+  let start = text.indexOf('<');
+  while (start >= 0) {
     const tag = tagAt(text, start);
     if (tag) yield { ...tag, start };
+    start = text.indexOf('<', tag ? tag.end : start + 1);
   }
 }
 

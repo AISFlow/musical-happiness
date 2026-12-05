@@ -44,12 +44,16 @@ export function alertOf(quote: Tokens.Blockquote): { tone: CalloutTone; body: st
  * escapes and is its line's text, never a tag of a toggle.
  */
 function deepening(raw: string): number {
-  let [depth, from] = [0, 0];
+  let [depth, from, closes] = [0, 0, true];
   for (const tag of tagsIn(raw)) {
     if (tag.start < from) continue;
     if (tag.name === 'details') depth += tag.closing ? -1 : 1;
-    else if (tag.name === 'summary' && !tag.closing)
-      from = closedAfter(raw, tag.end, 'summary')?.end ?? 0;
+    else if (tag.name === 'summary' && !tag.closing && closes) {
+      // A summary with no end has its tags counted, and so has each after it: no search repeats.
+      const close = closedAfter(raw, tag.end, 'summary');
+      if (close) from = close.end;
+      else closes = false;
+    }
   }
   return depth;
 }
