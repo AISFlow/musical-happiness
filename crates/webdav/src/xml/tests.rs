@@ -4,9 +4,13 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use crate::xml::{BodyError, MAX_BODY_BYTES, MAX_HELD_BYTES, MAX_MULTISTATUS_BYTES, Status};
+use super::write::Xml;
+use crate::xml::{
+    BodyError, MAX_BODY_BYTES, MAX_HELD_BYTES, MAX_MULTISTATUS_BYTES, MAX_PROPERTY_BYTES, Status,
+};
 use crate::{
-    Href, MultiStatus, Prop, PropResult, PropertyName, PropertyUpdate, Propfind, mkcol_response,
+    Href, MultiStatus, MultiStatusTooLarge, Prop, PropResult, Property, PropertyName,
+    PropertyUpdate, Propfind, mkcol_response,
 };
 
 thread_local! {
@@ -271,5 +275,61 @@ fn an_answer_stops_at_its_bound() {
     );
     assert_eq!(error.status(), Status::InsufficientStorage);
     assert!(responses > 1);
-    assert!(most <= 4 * MAX_MULTISTATUS_BYTES, "{most} bytes");
+    assert!(most <= 2 * MAX_MULTISTATUS_BYTES, "{most} bytes");
+}
+
+#[test]
+fn one_response_stops_at_the_bound_as_it_is_written() {
+    let value = "v".repeat(MAX_PROPERTY_BYTES - "<x></x>".len());
+    let property = Property::from_xml(&format!("<x>{value}</x>")).expect("16 KiB");
+    assert_eq!(property.as_xml().len(), MAX_PROPERTY_BYTES);
+    let body = format!(
+        r#"<D:propfind xmlns:D="DAV:"><D:prop>{}</D:prop></D:propfind>"#,
+        "<x/>".repeat(10_000)
+    );
+    assert!(body.len() <= MAX_BODY_BYTES);
+    let names = asked(&body);
+    assert!(names.iter().all(|name| name == property.name()));
+    let found: Vec<PropResult<'_>> = (names.iter())
+        .map(|_| PropResult {
+            prop: Prop::Dead(&property),
+            status: Status::Ok,
+            error: None,
+        })
+        .collect();
+    let href = Href::resource(["f"]).expect("a name");
+    let (most, (written, length)) = most_during(|| {
+        let mut multistatus = MultiStatus::new();
+        let written = multistatus.properties(&href, &found);
+        (written, multistatus.finish().len())
+    });
+    println!(
+        "| {} bytes of PROPFIND, 10,000 x 16 KiB | {written:?} | {length} bytes | {} KiB most |",
+        body.len(),
+        most / 1024
+    );
+    assert_eq!(written, Err(MultiStatusTooLarge));
+    assert!(length <= MAX_MULTISTATUS_BYTES + "</D:multistatus>".len());
+    assert!(most <= 2 * MAX_MULTISTATUS_BYTES, "{most} bytes");
+}
+
+#[test]
+fn a_bound_refuses_the_write_that_would_cross_it_and_every_write_after() {
+    let declaration = r#"<?xml version="1.0" encoding="utf-8"?>"#;
+    let mut xml = Xml::document_within(declaration.len() + 60);
+    xml.text(&"a".repeat(50));
+    assert!(!xml.is_full());
+    xml.text(&"b".repeat(20));
+    assert!(xml.is_full());
+    xml.text("c");
+    let bytes = xml.into_bytes();
+    assert_eq!(
+        bytes,
+        format!("{declaration}{}", "a".repeat(50)).into_bytes()
+    );
+    assert!(
+        bytes.capacity() <= declaration.len() + 60,
+        "{}",
+        bytes.capacity()
+    );
 }

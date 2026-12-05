@@ -1,7 +1,9 @@
-//! `quick-xml`'s writer into memory, which every body of this crate is written with.
+//! `quick-xml`'s writer into memory, which every body of this crate is written with,
+//! held to a bound as it writes.
 
 use std::borrow::Cow;
 use std::fmt;
+use std::io::{Error, ErrorKind, Write};
 
 use quick_xml::Writer;
 use quick_xml::escape::{escape, partial_escape};
@@ -16,13 +18,16 @@ pub(crate) const D: &str = "D";
 
 /// XML being written into memory.
 pub(crate) struct Xml {
-    writer: Writer<Vec<u8>>,
+    writer: Writer<Bounded>,
 }
 
 impl fmt::Debug for Xml {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let sink = self.writer.get_ref();
         f.debug_struct("Xml")
-            .field("written", &self.writer.get_ref().len())
+            .field("written", &sink.bytes.len())
+            .field("bound", &sink.bound)
+            .field("full", &sink.full)
             .finish()
     }
 }
@@ -30,22 +35,51 @@ impl fmt::Debug for Xml {
 impl Xml {
     /// A document: the XML declaration, then what is written.
     pub(crate) fn document() -> Xml {
-        let mut xml = Xml::fragment();
+        Xml::document_within(usize::MAX)
+    }
+
+    /// A document that holds no more than `bound` bytes: what is written past it is
+    /// not, and [`is_full`](Self::is_full) says so.
+    pub(crate) fn document_within(bound: usize) -> Xml {
+        let mut xml = Xml::within(bound);
         xml.event(Event::Decl(BytesDecl::new("1.0", Some("utf-8"), None)));
         xml
     }
 
     /// XML without a declaration, as a stored property is kept.
     pub(crate) fn fragment() -> Xml {
+        Xml::within(usize::MAX)
+    }
+
+    fn within(bound: usize) -> Xml {
         Xml {
-            writer: Writer::new(Vec::new()),
+            writer: Writer::new(Bounded {
+                bytes: Vec::new(),
+                bound,
+                full: false,
+            }),
         }
     }
 
+    /// Whether a write was refused at the bound: what is written is cut short, and
+    /// nothing more is.
+    pub(crate) fn is_full(&self) -> bool {
+        self.writer.get_ref().full
+    }
+
+    /// Lifts the bound, for the end of a body that kept within it.
+    pub(crate) fn unbound(&mut self) {
+        self.writer.get_mut().bound = usize::MAX;
+    }
+
     fn event(&mut self, event: Event<'_>) {
-        self.writer
-            .write_event(event)
-            .expect("writing into a Vec does not fail");
+        match self.writer.write_event(event) {
+            Ok(()) => {}
+            Err(error) => assert!(
+                self.is_full(),
+                "memory refuses a write at its bound alone: {error}"
+            ),
+        }
     }
 
     /// A start tag with `attributes` in order, their values escaped here.
@@ -89,13 +123,41 @@ impl Xml {
         self.empty(&format!("{D}:{local}"), &[]);
     }
 
-    /// How many bytes are written.
-    pub(crate) fn len(&self) -> usize {
-        self.writer.get_ref().len()
+    pub(crate) fn into_bytes(self) -> Vec<u8> {
+        self.writer.into_inner().bytes
+    }
+}
+
+/// Memory `quick-xml`'s writer writes into, holding no more than `bound` bytes. The
+/// write that would cross the bound is refused, and every write after it: a body
+/// stops growing where it reaches its bound, not after the part being written, and
+/// its buffer is never grown past the bound either. A body sent a part at a time
+/// gives each part its bound the same way.
+struct Bounded {
+    bytes: Vec<u8>,
+    bound: usize,
+    /// A write was refused.
+    full: bool,
+}
+
+impl Write for Bounded {
+    fn write(&mut self, bytes: &[u8]) -> Result<usize, Error> {
+        let held = self.bytes.len().saturating_add(bytes.len());
+        if self.full || held > self.bound {
+            self.full = true;
+            return Err(Error::from(ErrorKind::StorageFull));
+        }
+        if held > self.bytes.capacity() {
+            let doubled = self.bytes.capacity().saturating_mul(2).max(held);
+            self.bytes
+                .reserve_exact(doubled.min(self.bound) - self.bytes.len());
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
     }
 
-    pub(crate) fn into_bytes(self) -> Vec<u8> {
-        self.writer.into_inner()
+    fn flush(&mut self) -> Result<(), Error> {
+        Ok(())
     }
 }
 

@@ -224,7 +224,7 @@ impl Default for MultiStatus {
 impl MultiStatus {
     /// A body with no response yet.
     pub fn new() -> MultiStatus {
-        let mut xml = Xml::document();
+        let mut xml = Xml::document_within(MAX_MULTISTATUS_BYTES);
         xml.start(&format!("{D}:multistatus"), &[(&format!("xmlns:{D}"), DAV)]);
         MultiStatus { xml }
     }
@@ -277,19 +277,21 @@ impl MultiStatus {
         self.within_bound()
     }
 
-    /// Checked after each `response`: one goes past the bound by no more than itself,
-    /// which is as long as what the store holds of one resource and the names the
-    /// request asked for, each written once.
+    /// The body is written into memory that refuses what would take it past
+    /// [`MAX_MULTISTATUS_BYTES`], as it is written: a `response` that would cross the
+    /// bound stops there, not once it is done.
     fn within_bound(&self) -> Result<(), MultiStatusTooLarge> {
-        if self.xml.len() > MAX_MULTISTATUS_BYTES {
+        if self.xml.is_full() {
             Err(MultiStatusTooLarge)
         } else {
             Ok(())
         }
     }
 
-    /// The body, closed.
+    /// The body, closed: its end tag may take it a few bytes past the bound. After
+    /// [`MultiStatusTooLarge`] the body is cut short and not to be sent.
     pub fn finish(mut self) -> Vec<u8> {
+        self.xml.unbound();
         self.xml.end(&format!("{D}:multistatus"));
         self.xml.into_bytes()
     }
@@ -354,6 +356,9 @@ fn write_propstats(xml: &mut Xml, results: &[PropResult<'_>], names: &Prefixes<'
         } else {
             xml.start(&prop, &[]);
             for each in props {
+                if xml.is_full() {
+                    return;
+                }
                 each.write(xml, names);
             }
             xml.end(&prop);

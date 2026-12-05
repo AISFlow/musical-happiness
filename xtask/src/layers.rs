@@ -169,12 +169,16 @@ pub(crate) const LAYERS: &[Layer] = &[
         owns: &["fvoci_webdav"],
         may_use: &["model"],
         handles: &[],
-        // Bytes in, bytes out: no file, socket, process, thread or runtime of std.
+        // Bytes in, bytes out: no file, socket, process, thread or runtime of std. The
+        // writer's `io::Write` is a sink in memory, which `quick-xml` writes into.
         unlayered: Some(&[
             "std::borrow::Cow",
             "std::collections::BTreeMap",
             "std::collections::BTreeSet",
             "std::fmt",
+            "std::io::Error",
+            "std::io::ErrorKind",
+            "std::io::Write",
             "std::iter::once",
             "std::mem::replace",
             "std::str::FromStr",

@@ -40,8 +40,8 @@ pub(crate) const MAX_HELD_BYTES: usize = 8 * MAX_BODY_BYTES;
 /// The most bytes of one `207 Multi-Status` body: 256 request bodies' worth, 32 MiB.
 /// A request is bounded and so is its answer, however many resources and names it
 /// asks about; past this a [`MultiStatus`] gives [`MultiStatusTooLarge`], 507. The
-/// buffer it is written in doubles as it grows, so writing up to it takes as much as
-/// three times this for a moment.
+/// bound holds as the body is written: the write that would cross it is refused, and
+/// the buffer is never grown past it.
 pub const MAX_MULTISTATUS_BYTES: usize = 256 * MAX_BODY_BYTES;
 
 /// The most bytes of one dead property as the store keeps it: [`Property::as_xml`],
