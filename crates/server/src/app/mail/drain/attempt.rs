@@ -20,34 +20,50 @@ use crate::error::AppError;
 
 impl App {
     /// Sends the claimed `mail` once its turn comes, and writes what became of it. A
-    /// stop before its turn lets the message go, its attempt not counted.
+    /// stop before its turn lets the message go, its attempt not counted. A recovery
+    /// message whose quarter of an hour is over, as one left by a server that stopped,
+    /// is given up as it is claimed: it does not ask for a turn, which a wait of nothing
+    /// for a turn that is free would still give it.
     pub(super) async fn send_mail(&self, mail: ClaimedMail, held: Held, stop: CancellationToken) {
-        let mailer = &self.inner.mail;
-        let late = recovery_late(&mail, Duration::ZERO);
+        let ended = match recovery_late(&mail, Duration::ZERO) {
+            Some(left) if left.is_zero() => Ended::Finished(MailOutcome::GivenUp, None),
+            late => self.attempt_in_turn(&mail, late, &stop).await,
+        };
+        self.end_attempt(&mail, ended).await;
+        drop(held);
+    }
+
+    /// Waits for the turn of `mail`, at most `late` for a recovery message, and attempts
+    /// it then; or ends at `stop`, or once a recovery message's time is over.
+    async fn attempt_in_turn(
+        &self,
+        mail: &ClaimedMail,
+        late: Option<Duration>,
+        stop: &CancellationToken,
+    ) -> Ended {
+        let pace = &self.inner.mail.pace;
         let turn = async {
             if let Some(left) = late {
-                tokio::time::timeout(left, mailer.pace.turn(mail.kind))
+                tokio::time::timeout(left, pace.turn(mail.kind))
                     .await
                     .is_ok()
             } else {
-                mailer.pace.turn(mail.kind).await;
+                pace.turn(mail.kind).await;
                 true
             }
         };
-        let ended = tokio::select! {
+        tokio::select! {
             () = stop.cancelled() => Ended::Later {
                 after: Duration::ZERO,
                 error: None,
                 attempt: Attempt::GivenBack,
             },
             came = turn => if came {
-                self.attempt_mail(&mail).await
+                self.attempt_mail(mail).await
             } else {
                 Ended::Finished(MailOutcome::GivenUp, Some(MailError::WayClosed))
             },
-        };
-        self.end_attempt(&mail, ended).await;
-        drop(held);
+        }
     }
 
     /// One attempt at `mail`, whose turn came: writes it, asks the suppression list, and

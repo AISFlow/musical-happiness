@@ -211,3 +211,45 @@ async fn the_outbox_keeps_no_secret_in_the_clear() {
     th.teardown().await;
     smtp.stop().await;
 }
+/// A recovery message older than its quarter of an hour, claimed as a server starts, is
+/// given up without being sent: its link would come late.
+#[tokio::test]
+async fn a_recovery_message_past_its_quarter_of_an_hour_is_given_up_unsent() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let user = th
+        .app
+        .store()
+        .get_user_by_username("user1")
+        .await
+        .expect("user1");
+    let queued = fvoci_server::auth::now_millis() - 20 * 60_000;
+    th.app
+        .store()
+        .execute_unchecked(&format!(
+            "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, payload, created_at, \
+             not_before) VALUES ('{}', 'password_reset', 0, '{}', '{}', \
+             '{{\"language\":\"en\"}}', {queued}, {queued})",
+            new_id(),
+            user.email,
+            user.id,
+            queued = time_sql(queued),
+        ))
+        .await
+        .expect("left by a server that stopped");
+
+    let th = th.killed_and_started_again(async |_| {}).await;
+    assert_eq!(
+        settled(&th, 1).await,
+        ["password_reset user1@sample.com given_up - 1"]
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(smtp.attempts(), 0, "nothing was sent");
+    th.teardown().await;
+    smtp.stop().await;
+}
