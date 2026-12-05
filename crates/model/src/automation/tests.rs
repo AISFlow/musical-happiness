@@ -285,6 +285,102 @@ fn a_plan_refuses_a_stale_rule_and_completing_a_card_that_repeats() {
         Err(PlanRefusal::CompletesRepeating)
     );
     assert!(plan(&settings, &card(&json!({})), &repeating_board, NOW).is_ok());
+    // Another value of the property, or a card already done, completes nothing.
+    let to_doing = rule(json!({"name": "doing", "trigger": {"type": "cardCreated"},
+        "actions": [{"type": "moveToColumn", "propertyId": "status", "optionId": "doing"}]}));
+    let planned = plan(&to_doing, &repeating, &repeating_board, NOW).expect("not done");
+    assert_eq!(planned.values.get("status"), Some(&json!("doing")));
+    let mut done = card(&json!({"status": "done"}));
+    done.fields
+        .insert(RECURRENCE_FIELD.to_owned(), json!({"every": "week"}));
+    assert!(
+        plan(&to_doing, &done, &repeating_board, NOW).is_ok(),
+        "done before"
+    );
+    assert!(
+        plan(&settings, &done, &repeating_board, NOW).is_ok(),
+        "done already"
+    );
+}
+
+#[test]
+fn false_is_an_unchecked_checkbox_and_only_itself_of_a_text() {
+    let mut definitions = board().card_properties;
+    definitions.push(CardPropertyDefinition::new(
+        "ok",
+        "OK",
+        PropertyType::Checkbox,
+    ));
+    definitions.push(CardPropertyDefinition::new(
+        "note",
+        "Note",
+        PropertyType::Text,
+    ));
+    let equals = |property: &str| AutomationCondition::PropertyEquals {
+        property_id: property.to_owned(),
+        value: "false".to_owned(),
+    };
+    for unchecked in [json!({}), json!({"ok": "false"}), json!({"ok": ""})] {
+        assert!(
+            equals("ok").holds(&card(&unchecked), &definitions),
+            "{unchecked}"
+        );
+    }
+    assert!(!equals("ok").holds(&card(&json!({"ok": "true"})), &definitions));
+    for other in [json!({}), json!({"note": "maybe"}), json!({"note": ""})] {
+        assert!(
+            !equals("note").holds(&card(&other), &definitions),
+            "{other}"
+        );
+    }
+    assert!(equals("note").holds(&card(&json!({"note": "false"})), &definitions));
+    let to_false = |property: &str| {
+        rule(
+            json!({"name": "f", "actions": [{"type": "addComment", "text": "x"}],
+            "trigger": {"type": "propertyChanged", "propertyId": property, "to": "false"}}),
+        )
+    };
+    let (was, is) = (
+        card(&json!({"note": "true"})),
+        card(&json!({"note": "maybe"})),
+    );
+    assert!(
+        !to_false("note").fires(changed(&was), &is, &definitions),
+        "a text"
+    );
+    let is = card(&json!({"note": "false"}));
+    assert!(to_false("note").fires(changed(&was), &is, &definitions));
+    let (was, is) = (card(&json!({"ok": "true"})), card(&json!({})));
+    assert!(
+        to_false("ok").fires(changed(&was), &is, &definitions),
+        "unchecked"
+    );
+}
+
+#[test]
+fn a_day_further_than_its_cap_either_way_is_refused_never_overflows() {
+    for days in [
+        i32::MIN,
+        i32::MAX,
+        -AUTOMATION_DAYS_MAX - 1,
+        AUTOMATION_DAYS_MAX + 1,
+    ] {
+        let settings = rule(json!({"name": "d", "trigger": {"type": "cardCreated"},
+            "actions": [{"type": "setProperty", "propertyId": "due",
+                "value": {"kind": "today", "days": days}}]}));
+        let refused = settings.check(&board()).expect_err("too far");
+        let at: Vec<&str> = refused
+            .iter()
+            .map(|refusal| refusal.pointer.as_str())
+            .collect();
+        assert_eq!(at, ["/actions/0/value/days"], "{days}");
+    }
+    for days in [-AUTOMATION_DAYS_MAX, 0, AUTOMATION_DAYS_MAX] {
+        let settings = rule(json!({"name": "d", "trigger": {"type": "cardCreated"},
+            "actions": [{"type": "setProperty", "propertyId": "due",
+                "value": {"kind": "today", "days": days}}]}));
+        assert!(settings.check(&board()).is_ok(), "{days}");
+    }
 }
 
 #[test]

@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     Block, CardPropertyDefinition, Container, JsonMap, PropertyType, RECURRENCE_FIELD, TimeZone,
-    add_days, assigned_users, day_at,
+    add_days, assigned_users, day_at, is_card_done,
 };
 
 /// What happened to a card, that a rule may fire on.
@@ -103,7 +103,10 @@ impl AutomationTrigger {
             (
                 Self::PropertyChanged { property_id, to },
                 AutomationEvent::Written { before, .. },
-            ) => before.is_some_and(|before| changed_to(before, card, property_id, to.as_deref())),
+            ) => before.is_some_and(|before| {
+                let kind = property_type(definitions, property_id);
+                changed_to((before, card), property_id, to.as_deref(), kind)
+            }),
             (Self::Assigned { property_id }, AutomationEvent::Written { before, .. }) => {
                 let had = before
                     .map_or_default(|before| people(before, property_id.as_deref(), definitions));
@@ -132,7 +135,11 @@ impl AutomationCondition {
     pub fn holds(&self, card: &Block, definitions: &[CardPropertyDefinition]) -> bool {
         let values = values_of(card);
         match self {
-            Self::PropertyEquals { property_id, value } => is_value(values.get(property_id), value),
+            Self::PropertyEquals { property_id, value } => is_value(
+                values.get(property_id),
+                value,
+                property_type(definitions, property_id),
+            ),
             Self::PropertyEmpty { property_id } => is_empty(values.get(property_id)),
             Self::PropertyNotEmpty { property_id } => !is_empty(values.get(property_id)),
             Self::AssigneeIncludes {
@@ -145,9 +152,14 @@ impl AutomationCondition {
     }
 }
 
-/// Whether the value of `property_id` changed from `before` to `after`: to anything, or
-/// newly to `to`.
-fn changed_to(before: &Block, after: &Block, property_id: &str, to: Option<&str>) -> bool {
+/// Whether the value of `property_id`, of the type `kind`, changed from `before` to
+/// `after`: to anything, or newly to `to`.
+fn changed_to(
+    (before, after): (&Block, &Block),
+    property_id: &str,
+    to: Option<&str>,
+    kind: Option<PropertyType>,
+) -> bool {
     let (was, is) = (
         values_of(before).get(property_id),
         values_of(after).get(property_id),
@@ -155,7 +167,18 @@ fn changed_to(before: &Block, after: &Block, property_id: &str, to: Option<&str>
     if is_empty(was) && is_empty(is) || was == is {
         return false;
     }
-    to.is_none_or(|to| is_value(is, to) && !is_value(was, to))
+    to.is_none_or(|to| is_value(is, to, kind) && !is_value(was, to, kind))
+}
+
+/// The type of the property `property_id` of the board, if it has one.
+fn property_type(
+    definitions: &[CardPropertyDefinition],
+    property_id: &str,
+) -> Option<PropertyType> {
+    definitions
+        .iter()
+        .find(|definition| definition.id == property_id)
+        .map(|definition| definition.property_type)
 }
 
 /// Whether a value is none: absent, `null`, an empty text or an empty list.
@@ -168,13 +191,15 @@ fn is_empty(value: Option<&Value>) -> bool {
     }
 }
 
-/// Whether a value is `wanted`: the text, or one of a list's; `"false"` is a `checkbox`
-/// that is not `"true"`.
-fn is_value(value: Option<&Value>, wanted: &str) -> bool {
+/// Whether a value of a property of the type `kind` is `wanted`: the text, or one of a
+/// list's. Of a `checkbox`, `"false"` is any value but `"true"`, none among them; of any
+/// other property, a text is only itself.
+fn is_value(value: Option<&Value>, wanted: &str, kind: Option<PropertyType>) -> bool {
+    let unchecked = kind == Some(PropertyType::Checkbox) && wanted == "false";
     match value {
-        Some(Value::String(text)) => text == wanted || (wanted == "false" && text != "true"),
+        Some(Value::String(text)) => text == wanted || (unchecked && text != "true"),
         Some(Value::Array(items)) => items.iter().any(|item| item.as_str() == Some(wanted)),
-        None | Some(Value::Null) => wanted == "false",
+        None | Some(Value::Null) => unchecked,
         Some(_) => false,
     }
 }
@@ -212,8 +237,9 @@ fn users_of(value: Option<&Value>) -> Vec<&str> {
 /// # Errors
 ///
 /// Returns [`PlanRefusal::Stale`] where the settings no longer fit the board, and
-/// [`PlanRefusal::CompletesRepeating`] where they would set the board's rule of done
-/// on a card that repeats.
+/// [`PlanRefusal::CompletesRepeating`] where they would make a card that repeats, and
+/// is not done, done by the board's rule of done: another value of that property, or
+/// a card already done, is no completion.
 pub fn plan(
     settings: &AutomationSettings,
     card: &Block,
@@ -246,10 +272,8 @@ pub fn plan(
             _ => set_value(action, &mut values, definitions, (now, &zone))?,
         }
     }
-    if let Some(done) = &board.done_when
-        && card.fields.contains_key(RECURRENCE_FIELD)
-        && values.get(&done.property_id) != before.get(&done.property_id)
-    {
+    let done = |values: &JsonMap| is_card_done(values, definitions, board.done_when.as_ref());
+    if card.fields.contains_key(RECURRENCE_FIELD) && !done(before) && done(&values) {
         return Err(PlanRefusal::CompletesRepeating);
     }
     let changed: Vec<(&String, &Value)> = values

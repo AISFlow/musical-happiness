@@ -304,7 +304,7 @@ impl<'b> Check<'b> {
             }
             AutomationValue::Now => {}
             AutomationValue::Today { days } => {
-                if days.abs() > AUTOMATION_DAYS_MAX {
+                if !(-AUTOMATION_DAYS_MAX..=AUTOMATION_DAYS_MAX).contains(days) {
                     self.refuse(
                         &format!("{value_at}/days"),
                         RefusalReason::Invalid,
