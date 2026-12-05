@@ -25,6 +25,23 @@ async fn scans_of_rules(scope: &mut Scope<'_>) -> Result<(i64, i64), StoreError>
 }
 
 impl Store {
+    /// Sweeps the deadlines reached at `now` as [`Store::fire_due_automations`] does,
+    /// running `between` once the cards are chosen and before any is settled: what a
+    /// write does to a card in that time.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn fire_due_automations_after(
+        &self,
+        now: i64,
+        between: impl AsyncFnOnce(),
+    ) -> Result<Vec<board_automations::DueFired>, StoreError> {
+        let chosen = self.choose_due(now).await?;
+        between().await;
+        self.settle_chosen(chosen).await
+    }
+
     /// Sets `values` among the values of the card `card_id` as a person's write does,
     /// settling the rules of its board, and answers how many times that read the table
     /// of rules, by a sequential scan and by an index, as PostgreSQL counted them in the

@@ -282,6 +282,67 @@ async fn a_deadline_fires_a_rule_once_whether_the_card_is_as_it_asks_or_not() {
     scene.test.teardown().await;
 }
 
+/// A card postponed, cleared or done after the sweep chose it and before it settles the
+/// card is as that write left it: the deadline it was chosen for fires nothing, and is
+/// not taken; a card left alone fires.
+#[tokio::test]
+async fn a_deadline_changed_after_the_sweep_chose_its_card_fires_nothing() {
+    let scene = scene().await;
+    let rule = scene
+        .make(json!({
+            "name": "Overdue",
+            "trigger": {"type": "dueReached"},
+            "actions": [{"type": "addComment", "text": "Overdue."}],
+        }))
+        .await;
+    let now = now();
+    let day = |days: i64| utc_date(now + days * 24 * 60 * 60 * 1000).expect("a day");
+    let mut cards = Vec::new();
+    for title in ["Postponed", "Cleared", "Done", "Kept"] {
+        let (card, _) = scene
+            .card(title, json!({"status": "todo", "due": {"from": day(-1)}}))
+            .await;
+        cards.push(card.id);
+    }
+    let [postponed, cleared, done, kept] = cards.as_slice() else {
+        unreachable!("four cards");
+    };
+    let fired = scene
+        .test
+        .fire_due_automations_after(now, async || {
+            scene.set(postponed, json!({"due": {"from": day(7)}})).await;
+            scene.set(cleared, json!({"due": null})).await;
+            let done = format!("UPDATE blocks SET is_done = true WHERE id = '{done}'");
+            scene.test.execute_unchecked(&done).await.expect("done");
+        })
+        .await
+        .expect("swept");
+    let [one] = fired.as_slice() else {
+        panic!("only the card left alone changed: {fired:?}");
+    };
+    assert!(one.blocks.iter().any(|block| block.parent_id == *kept));
+    for card in [postponed, cleared, done] {
+        assert!(scene.comments_on(card).await.is_empty(), "{card}");
+    }
+    assert_eq!(scene.comments_on(kept).await.len(), 1);
+    let taken = scene
+        .test
+        .count_rows("board_automation_due_fired")
+        .await
+        .expect("counted");
+    assert_eq!(taken, 1, "only the deadline that fired is taken");
+    assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Applied]);
+    // The server forgets what was taken across the wall of every organization: taken
+    // at the time of the transaction that took it, past the sweep's.
+    let forgot = scene
+        .test
+        .system()
+        .forget_due_automations_fired(now + 60 * 60 * 1000)
+        .await;
+    assert_eq!(forgot.expect("forgotten"), 1);
+    scene.test.teardown().await;
+}
+
 #[tokio::test]
 async fn a_write_runs_at_most_twenty_five_actions_of_its_rules() {
     let scene = scene().await;

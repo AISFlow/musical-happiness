@@ -7,6 +7,7 @@
 )]
 
 mod automations;
+mod automations_due;
 mod batch_last_comments;
 mod block_insert;
 mod common;

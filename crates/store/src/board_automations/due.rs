@@ -5,7 +5,9 @@
 //! rules), and on each at most 500 cards whose deadline is of the last three days, is
 //! reached in the zone of one of the rules, and is not done (by the board's index of
 //! deadlines), leaving out those every such rule took already. Each card is settled in
-//! a transaction of its own: a rule takes a deadline once it is reached in the rule's
+//! a transaction of its own, under the lock of its board that every write of its cards
+//! takes: a card postponed, cleared or done since it was chosen is left alone, as that
+//! write left it. A rule takes a deadline once it is reached in the rule's
 //! zone, once (`board_automation_due_fired`), whether the card is then as its
 //! conditions ask or not, so that a card is not asked of again.
 
@@ -15,6 +17,7 @@ use fvoci_model::{Automation, Block, TimeZone, day_at, utc_date};
 
 use super::engine;
 use crate::Store;
+use crate::containers;
 use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 
@@ -25,10 +28,19 @@ const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 /// blocks as they are stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DueFired {
+    /// The organization of the card's board, whose handle tells of the change.
+    pub org_id: String,
     /// The workspace of the card's board.
     pub workspace_id: String,
     /// The card, and the comments the rules made on it.
     pub blocks: Vec<Block>,
+}
+
+/// The cards of a board the sweep asks the rules of, as they were chosen.
+pub(crate) struct Chosen {
+    org_id: String,
+    board_id: String,
+    candidates: Vec<Candidate>,
 }
 
 /// A card the sweep asks the rules of.
@@ -47,16 +59,46 @@ impl Store {
     ///
     /// Returns [`StoreError::Database`] if the boards or their cards cannot be read.
     pub async fn fire_due_automations(&self, now: i64) -> Result<Vec<DueFired>, StoreError> {
-        let boards = self.boards_with_due_automations().await?;
-        let mut fired = Vec::new();
-        for (org_id, board_id) in boards {
+        let chosen = self.choose_due(now).await?;
+        self.settle_chosen(chosen).await
+    }
+
+    /// The cards of every board with a rule of `dueReached` that runs whose deadline
+    /// the sweep at `now` asks the rules of.
+    pub(crate) async fn choose_due(&self, now: i64) -> Result<Vec<Chosen>, StoreError> {
+        let mut chosen = Vec::new();
+        for (org_id, board_id) in self.boards_with_due_automations().await? {
             let store = self.for_org(&org_id)?;
             let candidates = store
                 .with_conn(async |scope| candidates(scope, &board_id, now).await)
                 .await?;
+            chosen.push(Chosen {
+                org_id,
+                board_id,
+                candidates,
+            });
+        }
+        Ok(chosen)
+    }
+
+    /// Settles the rules on each card chosen, and returns what they changed. A card the
+    /// rules fail on is logged and left for the next sweep.
+    pub(crate) async fn settle_chosen(
+        &self,
+        chosen: Vec<Chosen>,
+    ) -> Result<Vec<DueFired>, StoreError> {
+        let mut fired = Vec::new();
+        for Chosen {
+            org_id,
+            board_id,
+            candidates,
+        } in chosen
+        {
+            let store = self.for_org(&org_id)?;
             for candidate in candidates {
                 match store.settle_due(&board_id, &candidate).await {
                     Ok(blocks) if !blocks.is_empty() => fired.push(DueFired {
+                        org_id: org_id.clone(),
                         workspace_id: candidate.workspace_id.clone(),
                         blocks,
                     }),
@@ -79,10 +121,42 @@ impl Store {
         candidate: &Candidate,
     ) -> Result<Vec<Block>, StoreError> {
         self.transaction(async |scope| {
+            // Held as every write of the board's cards holds it, from before the card is
+            // read again: what was written since it was chosen is what is read.
+            if !containers::lock_container(scope, board_id).await?
+                || still_due(scope, board_id, &candidate.card_id)
+                    .await?
+                    .as_ref()
+                    != Some(&candidate.due)
+            {
+                return Ok(Vec::new());
+            }
             engine::note_due(scope, board_id, &candidate.card_id, candidate.due.clone());
             engine::settle_written(scope, &mut []).await
         })
         .await
+    }
+}
+
+/// The deadline of the card `card_id` of the board `board_id` as it is stored now:
+/// `None` for a card that is done, has no deadline, or is not there.
+async fn still_due(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    card_id: &str,
+) -> Result<Option<Due>, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT due_date, (extract(epoch FROM due_at) * 1000)::bigint FROM blocks WHERE id = ",
+    );
+    sql.bind(Id(card_id))
+        .push_bind(" AND container_id = ", Id(board_id))
+        .push(" AND due_date IS NOT NULL AND is_done = false");
+    match scope.fetch_optional(sql).await? {
+        Some(row) => Ok(Some(Due {
+            day: row.text(0)?,
+            at: row.opt_int(1)?,
+        })),
+        None => Ok(None),
     }
 }
 

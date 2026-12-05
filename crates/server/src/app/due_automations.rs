@@ -1,7 +1,8 @@
 //! The sweep of deadlines for the automations of boards: a job of the server, run with
 //! its reminders of deadlines, that fires the rules of `dueReached` in every
-//! organization and tells of what they changed. Nothing that answers a request works
-//! through it.
+//! organization and tells of what they changed, through the handle of the organization
+//! of each board: its workspace's listeners and webhooks are read behind its wall.
+//! Nothing that answers a request works through it.
 
 use fvoci_store::DueFired;
 
@@ -35,11 +36,19 @@ impl App {
         let fired = app.store().fire_due_automations(now).await?;
         let count = fired.len();
         for DueFired {
+            org_id,
             workspace_id,
             blocks,
         } in fired
         {
-            self.tell(Changes::in_workspace(&workspace_id).changed(blocks));
+            match self.in_organization(&org_id) {
+                Ok(within) => within.tell(Changes::in_workspace(&workspace_id).changed(blocks)),
+                Err(error) => tracing::error!(
+                    %error,
+                    org_id,
+                    "the organization of cards the automations of a deadline changed"
+                ),
+            }
         }
         Ok(count)
     }
