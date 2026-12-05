@@ -3,10 +3,11 @@
  * of "…" ("when Status changes to Done, then comment and set the note"), moves
  * a card into Done by its menu, and what the rule did shows on the admin's own
  * page and, live, in the card another member has open: the comment signed by
- * the rule, the note it set; its log says it applied. On a phone the sheet and
- * the builder fit the width, with 16px fields and a finger's targets.
+ * the rule, the note it set; its log says it applied. On a phone every screen
+ * of the sheet (the list, a log, a dry run, the builder) fits the width, with
+ * 16px fields and targets of 44px.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import {
   boardPath,
@@ -126,7 +127,33 @@ test('a rule made in the sheet runs on a card moved on the board, and the other 
   expect(errors.flat()).toEqual([]);
 });
 
-test('on a phone the sheet and the builder fit, with 16px fields and a finger’s targets', async ({
+/**
+ * What a screen of the sheet holds that a finger presses or types into: how far it runs
+ * past the width, the sizes of the text of its fields, and how many targets are less
+ * than 44px either way (a switch and a checkbox by their labels).
+ */
+async function measure(sheet: Locator) {
+  return sheet.evaluate((root) => {
+    const shown = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.width > 1 && box.height > 1;
+    };
+    const fields = [...root.querySelectorAll('input:not([type=checkbox]), select, textarea')];
+    const targets = [
+      ...root.querySelectorAll('button:not([role=switch]), select, input:not([type=checkbox])'),
+      ...root.querySelectorAll('label:has(input[type=checkbox]), label:has([role=switch])'),
+    ].filter(shown);
+    return {
+      overflow: root.scrollWidth - root.clientWidth,
+      fonts: [...new Set(fields.filter(shown).map((field) => getComputedStyle(field).fontSize))],
+      short: targets
+        .map((target) => target.getBoundingClientRect())
+        .filter((box) => Math.min(box.width, box.height) < 44).length,
+    };
+  });
+}
+
+test('on a phone every screen of the sheet fits, with 16px fields and a finger’s targets', async ({
   browser,
   baseURL,
 }) => {
@@ -135,6 +162,20 @@ test('on a phone the sheet and the builder fit, with 16px fields and a finger’
   await register(base, owner);
   const api = await signedIn(base, owner);
   const board = await makeBoard(api, { title: 'Pocket', cards: [{ title: 'Call back' }] });
+  const rules = `/api/v1/w/${board.workspaceId}/boards/${board.boardId}/automations`;
+  const made = await api.post(rules, {
+    data: {
+      name: 'Greet every new card on this board',
+      trigger: { type: 'cardCreated' },
+      actions: [{ type: 'addComment', text: 'Welcome.' }],
+    },
+  });
+  expect(made.ok(), await made.text()).toBe(true);
+  // A card the rule runs on, so that its log has a line.
+  const card = await api.post(`/api/v1/w/${board.workspaceId}/boards/${board.boardId}/cards`, {
+    data: { title: 'Late call' },
+  });
+  const cardId = ((await card.json()) as Schemas['Card']).id;
   const context = await browser.newContext({
     locale: 'en-US',
     baseURL: base,
@@ -147,23 +188,27 @@ test('on a phone the sheet and the builder fit, with 16px fields and a finger’
   await page.goto(boardPath(board, board.viewId));
   await signInOnPage(page, owner);
   const sheet = await openAutomations(page);
+  const fits = { overflow: 0, fonts: ['16px'], short: 0 };
+
+  await expect(sheet.getByTestId('automation-rule')).toBeVisible();
+  expect(await measure(sheet), 'the list').toEqual({ ...fits, fonts: [] });
+
+  await sheet.getByTestId('automation-runs-open').click();
+  await expect(sheet.getByTestId('automation-runs').locator('li')).toHaveCount(1);
+  expect(await measure(sheet), 'the log').toEqual({ ...fits, fonts: [] });
+  await sheet.getByTestId('automation-back').click();
+
+  await sheet.getByTestId('automation-try').click();
+  await sheet.getByTestId('automation-dry-run-card').selectOption(cardId);
+  await sheet.getByTestId('automation-dry-run-go').click();
+  await expect(sheet.locator('[data-verdict]')).toHaveCount(1);
+  expect(await measure(sheet), 'the dry run').toEqual(fits);
+  await sheet.getByTestId('automation-back').click();
+
   await sheet.getByTestId('automation-new').click();
   await sheet.getByTestId('automation-add-condition').selectOption('propertyEquals');
   await sheet.getByTestId('automation-add-action').selectOption('notifyUsers');
-
-  const measured = await sheet.evaluate((root) => {
-    const fields = [...root.querySelectorAll('input:not([type=checkbox]), select, textarea')];
-    const targets = [...root.querySelectorAll('button, select, input:not([type=checkbox])')];
-    const boxes = [...root.querySelectorAll('label:has(input[type=checkbox])')];
-    return {
-      overflow: root.scrollWidth - root.clientWidth,
-      fonts: [...new Set(fields.map((field) => getComputedStyle(field).fontSize))],
-      short: [...targets, ...boxes]
-        .map((target) => target.getBoundingClientRect())
-        .filter((box) => box.height > 0 && box.height < 44).length,
-    };
-  });
-  expect(measured).toEqual({ overflow: 0, fonts: ['16px'], short: 0 });
+  expect(await measure(sheet), 'the builder').toEqual(fits);
   await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 390);
   await api.dispose();
   await context.close();

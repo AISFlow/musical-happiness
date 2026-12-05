@@ -154,7 +154,7 @@
   <li class="grid gap-2 rounded-lg border p-3" data-testid="automation-rule" data-rule-id={rule.id}>
     <div class="flex min-w-0 items-center justify-between gap-2">
       <span class="min-w-0 truncate font-medium">{rule.name}</span>
-      <label class="flex min-h-touch shrink-0 items-center">
+      <label class="flex min-h-touch shrink-0 items-center justify-center roomy:min-w-touch">
         <span class="sr-only">{m.automation_run_switch({ name: rule.name })}</span>
         <!-- Shows what the server holds: a refused change leaves it as it was. -->
         <Switch

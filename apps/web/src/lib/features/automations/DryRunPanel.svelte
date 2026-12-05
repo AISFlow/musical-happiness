@@ -64,7 +64,12 @@
     }}
   />
   <div class="flex justify-end">
-    <SubmitButton working={trying} disabled={cardId === ''} testId="automation-dry-run-go">
+    <SubmitButton
+      working={trying}
+      disabled={cardId === ''}
+      testId="automation-dry-run-go"
+      class="roomy:min-w-touch"
+    >
       {m.automation_dry_run_go()}
     </SubmitButton>
   </div>
