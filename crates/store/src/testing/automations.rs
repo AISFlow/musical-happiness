@@ -91,7 +91,7 @@ impl Store {
         self.transaction(async |scope| {
             let off = scope.sql_unchecked("SET LOCAL enable_seqscan = off");
             scope.execute(off).await?;
-            let sql = rows::rules_running_sql(scope, "EXPLAIN ", board_id);
+            let sql = rows::rules_running_sql(scope, board_id).explained();
             scope.all(sql).await
         })
         .await

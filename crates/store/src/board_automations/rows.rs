@@ -112,18 +112,13 @@ pub(super) async fn rules_running(
     scope: &mut Scope<'_>,
     board_id: &str,
 ) -> Result<Vec<Row>, StoreError> {
-    let sql = rules_running_sql(scope, "", board_id);
+    let sql = rules_running_sql(scope, board_id);
     scope.fetch_all(sql).await
 }
 
-/// The query of [`rules_running`], after `prefix` (`EXPLAIN ` for the test of its plan).
-pub(crate) fn rules_running_sql(scope: &Scope<'_>, prefix: &'static str, board_id: &str) -> Sql {
-    let mut sql = scope.sql([
-        prefix,
-        "SELECT ",
-        RULE_COLUMNS,
-        " FROM board_automations WHERE ",
-    ]);
+/// The query of [`rules_running`].
+pub(crate) fn rules_running_sql(scope: &Scope<'_>, board_id: &str) -> Sql {
+    let mut sql = scope.sql(["SELECT ", RULE_COLUMNS, " FROM board_automations WHERE "]);
     sql.push_bind("container_id = ", Id(board_id))
         .push(" AND enabled AND paused_reason IS NULL ORDER BY created_at, id");
     sql
