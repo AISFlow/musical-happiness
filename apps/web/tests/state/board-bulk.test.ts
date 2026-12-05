@@ -265,6 +265,20 @@ describe('setting one value on many cards', () => {
     expect(sent.mock.calls.at(-1)?.[3]).toEqual({ quiet: true });
   });
 
+  it('clears a value on all, and gives the cards that had none no value again', async () => {
+    const { board, backend, workspace, c1, c3 } = await opened();
+    await setCardsProperty(board, [c1, c3], OWNER, undefined);
+    expect(board.card(c1)?.fields.properties).not.toHaveProperty(OWNER);
+    expect(board.card(c3)?.fields.properties).not.toHaveProperty(OWNER);
+    await setCardsProperty(board, [c1, c3], OWNER, backend.userId);
+    expect(board.card(c3)?.fields.properties[OWNER]).toBe(backend.userId);
+    await workspace.undoLast();
+    expect(board.card(c1)?.fields.properties).not.toHaveProperty(OWNER);
+    expect(board.card(c3)?.fields.properties).not.toHaveProperty(OWNER);
+    const stored = await backend.cards(board.boardId);
+    expect(stored.find((card) => card.id === c3)?.fields.properties).not.toHaveProperty(OWNER);
+  });
+
   it('undoes without the cards that were deleted meanwhile', async () => {
     const { board, api, other, workspace, c1, c2 } = await opened();
     await setCardsProperty(board, [c1, c2], STATUS, 'done');

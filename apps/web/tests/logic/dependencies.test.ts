@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { addDays, type CalendarDate } from '$lib/logic/dates.ts';
 import {
+  cardsClosingLoop,
   cascadeAutoShift,
   cutIds,
   edgesOnLoops,
@@ -100,6 +101,57 @@ describe('edges', () => {
     const ids = new Set(['a', 'b']);
     expect(cutIds(card('b', ['gone', 'a', 'lost']), AFTER, ids)).toEqual(['gone', 'lost']);
     expect(cutIds(card('a'), AFTER, ids)).toEqual([]);
+  });
+});
+
+describe('closing a loop', () => {
+  /** Whether an edge from `from` to `to` would close a loop, as a relation's picker asks it. */
+  const closesLoop = (edges: readonly RelationEdge[], from: string, to: string): boolean =>
+    cardsClosingLoop(edges, to).has(from);
+
+  it('is refused for the edge that turns two cards around, regardless of kind or lag', () => {
+    const edges = [edge('a', 'b', 'ss', -3)];
+    expect(closesLoop(edges, 'b', 'a')).toBe(true);
+    expect(closesLoop(edges, 'a', 'b')).toBe(false);
+    const mixedRing = [
+      edge('a', 'b', 'fs', 0),
+      edge('b', 'c', 'ss', 2),
+      edge('c', 'd', 'ff', -1),
+      edge('d', 'a', 'sf', 4),
+    ];
+    expect(edgesOnLoops(mixedRing)).toEqual(mixedRing);
+  });
+
+  it('is refused for a card naming itself', () => {
+    expect(closesLoop([], 'a', 'a')).toBe(true);
+  });
+
+  it('is found at the end of a long chain', () => {
+    const edges = chain(20_000);
+    expect(closesLoop(edges, 'n19999', 'n0')).toBe(true);
+    expect(closesLoop(edges, 'n0', 'n19999')).toBe(false);
+  });
+
+  it('is found through one of several branches, and a second way forward is no loop', () => {
+    // a → b → d, a → c → d, d → e
+    const edges = [edge('a', 'b'), edge('a', 'c'), edge('b', 'd'), edge('c', 'd'), edge('d', 'e')];
+    expect(closesLoop(edges, 'e', 'c')).toBe(true);
+    expect(closesLoop(edges, 'e', 'a')).toBe(true);
+    expect(closesLoop(edges, 'b', 'c')).toBe(false);
+    expect(closesLoop(edges, 'a', 'e')).toBe(false);
+    expect([...cardsClosingLoop(edges, 'b')].sort()).toEqual(['b', 'd', 'e']);
+  });
+
+  it('agrees with walking every path, on generated graphs', () => {
+    const graph = fc.array(fc.tuple(fc.nat(7), fc.nat(7)), { maxLength: 20 });
+    fc.assert(
+      fc.property(graph, fc.nat(7), fc.nat(7), (pairs, from, to) => {
+        const edges = pairs.map(([a, b]) => edge(String(a), String(b)));
+        expect(closesLoop(edges, String(from), String(to))).toBe(
+          from === to || reaches(edges, String(to), String(from)),
+        );
+      }),
+    );
   });
 });
 
