@@ -32,9 +32,14 @@ describe('a board asked for before its store is here', () => {
       await workspace.load();
       return workspace;
     };
-    const [still, shown, closed, entered, left, overtaken] = await Promise.all(
-      Array.from({ length: 6 }, loaded),
-    );
+    const [still, shown, closed, entered, left, overtaken] = await Promise.all([
+      loaded(),
+      loaded(),
+      loaded(),
+      loaded(),
+      loaded(),
+      loaded(),
+    ]);
     const trip: ActiveTrip = {
       kind: 'trip',
       tripId: 't',

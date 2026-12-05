@@ -4,7 +4,7 @@ import { addNotes, markdownToBlocks, NOTE_KINDS } from '$lib/editor/markdown.ts'
 import { readMarkdown } from '$lib/editor/markdown-paste.ts';
 import { validateDoc, type DocNode } from '$lib/editor/schema.ts';
 
-import { cpuMilliseconds } from '../support/cpu-time.ts';
+import { growthOverLinear } from '../support/growth.ts';
 
 const blocks = (markdown: string): DocNode[] => markdownToBlocks(markdown).content;
 const notes = (markdown: string): Record<string, number> => markdownToBlocks(markdown).notes;
@@ -404,14 +404,27 @@ describe('toggles and callouts', () => {
   });
 
   it('reads a long toggle full of < in time linear in its length', () => {
-    const bounds = `<details>\n<summary>Bounds</summary>\n${'for 0<i and i<n x[i] is set\n'.repeat(3600)}</details>\n`;
-    const tags = `<details>\n<summary>Tags</summary>\n\n${'x <a b '.repeat(20_000)}\n\n</details>\n`;
-    // A summary never closed, again and again: each is looked for to the end only once.
-    const summaries = `<details>\n${'<summary>'.repeat(11_200)}\n\n</details>\n`;
-    for (const markdown of [bounds, tags, summaries]) {
+    const inputs: [string, (count: number) => string, number][] = [
+      [
+        'bounds',
+        (count) =>
+          `<details>\n<summary>Bounds</summary>\n${'for 0<i and i<n x[i] is set\n'.repeat(count)}</details>\n`,
+        3600,
+      ],
+      [
+        'tags',
+        (count) =>
+          `<details>\n<summary>Tags</summary>\n\n${'x <a b '.repeat(count)}\n\n</details>\n`,
+        20_000,
+      ],
+      // A summary never closed, again and again: each is looked for to the end only once.
+      ['summaries', (count) => `<details>\n${'<summary>'.repeat(count)}\n\n</details>\n`, 11_200],
+    ];
+    for (const [name, make, count] of inputs) {
+      const markdown = make(count);
       expect(markdown.length).toBeGreaterThan(100_000);
       expect(readMarkdown(markdown).content.map((node) => node.type)).toEqual(['details']);
-      expect(cpuMilliseconds(() => readMarkdown(markdown))).toBeLessThan(100);
+      expect(growthOverLinear(make, count, readMarkdown), name).toBeLessThan(4);
     }
   });
 

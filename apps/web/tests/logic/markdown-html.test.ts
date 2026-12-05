@@ -9,7 +9,7 @@ import {
   tagsIn,
 } from '$lib/logic/markdown-html.ts';
 
-import { cpuMilliseconds } from '../support/cpu-time.ts';
+import { growthOverLinear } from '../support/growth.ts';
 
 describe('a tag written in Markdown', () => {
   it('ends at the > that no quoted value holds, its name in lower case', () => {
@@ -80,20 +80,21 @@ describe('a tag written in Markdown', () => {
   it('reads 100 KB of tags that never end in time linear in its length', () => {
     // Each < starts a reading that goes on far and then fails: at a < in an unquoted place,
     // a quote left open, quotes of both kinds over each other, a summary never closed.
-    for (const [text, count] of [
-      ['x <a b '.repeat(15_000), 0],
-      ['<a x="'.repeat(17_000), 0],
-      ['<a x=\' y="'.repeat(10_000), 0],
-      [`<a x="${"<b y=' ".repeat(14_300)}`, 0],
-      ['<summary>'.repeat(11_000), 11_000],
+    const read = (text: string): void => {
+      Array.from(tagsIn(text));
+      closedAfter(text, 0, 'summary');
+    };
+    for (const [make, count, tags] of [
+      [(n: number) => 'x <a b '.repeat(n), 15_000, 0],
+      [(n: number) => '<a x="'.repeat(n), 17_000, 0],
+      [(n: number) => '<a x=\' y="'.repeat(n), 10_000, 0],
+      [(n: number) => `<a x="${"<b y=' ".repeat(n)}`, 14_300, 0],
+      [(n: number) => '<summary>'.repeat(n), 11_000, 11_000],
     ] as const) {
-      expect([...tagsIn(text)]).toHaveLength(count);
+      const text = make(count);
+      expect([...tagsIn(text)]).toHaveLength(tags);
       expect(closedAfter(text, 0, 'summary')).toBeUndefined();
-      const read = (): void => {
-        Array.from(tagsIn(text));
-        closedAfter(text, 0, 'summary');
-      };
-      expect(cpuMilliseconds(read), text.slice(0, 12)).toBeLessThan(100);
+      expect(growthOverLinear(make, count, read), text.slice(0, 12)).toBeLessThan(4);
     }
   });
 });

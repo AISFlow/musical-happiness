@@ -14,7 +14,7 @@ import { bodyExtensions } from '$lib/editor/extensions.ts';
 import { toStoredDoc, type DocNode } from '$lib/editor/schema.ts';
 import { normalizeQuizMarkdown } from '$lib/features/ai/quiz-markdown.ts';
 
-import { cpuMilliseconds } from '../support/cpu-time.ts';
+import { growthOverLinear } from '../support/growth.ts';
 
 const editors: Editor[] = [];
 
@@ -293,17 +293,17 @@ describe('the tags of toggles in a quiz, as CommonMark reads a tag', () => {
   });
 
   it('reads 100 KB of tags that never end, and of summaries never closed, in linear time', () => {
-    for (const quiz of [
-      `<details>\n${'<a x="'.repeat(20_000)}`,
-      `<details>\n${'<a b '.repeat(20_000)}`,
-      `<details>\n${'<summary>'.repeat(11_200)}`,
-      `<details>\n${'<summary>'.repeat(11_200)}\`</summary>\``,
-    ]) {
+    for (const [make, count] of [
+      [(n: number) => `<details>\n${'<a x="'.repeat(n)}`, 20_000],
+      [(n: number) => `<details>\n${'<a b '.repeat(n)}`, 20_000],
+      [(n: number) => `<details>\n${'<summary>'.repeat(n)}`, 11_200],
+      [(n: number) => `<details>\n${'<summary>'.repeat(n)}\`</summary>\``, 11_200],
+    ] as const) {
+      const quiz = make(count);
       expect(normalizeQuizMarkdown(quiz).startsWith('<details>\n')).toBe(true);
-      expect(
-        cpuMilliseconds(() => normalizeQuizMarkdown(quiz)),
-        quiz.slice(10, 22),
-      ).toBeLessThan(100);
+      expect(growthOverLinear(make, count, normalizeQuizMarkdown), quiz.slice(10, 22)).toBeLessThan(
+        4,
+      );
     }
   });
 });
