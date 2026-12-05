@@ -150,13 +150,47 @@ fn a_parameter_or_a_let_hides_what_a_glob_brings_from_where_it_is_bound() {
         assert_eq!(places(&app, hidden), NONE, "{hidden}");
     }
     // Before its `let`, in its own initializer, past the closure that took it, and in a
-    // function of the block, which sees no local around it, the name is the glob's.
+    // function of the block written before the `let`, the name is the glob's. (An item
+    // cannot use a local around it at all: rustc refuses one that tries, E0434.)
     for read in [
         "use std::env::*;\nfn f() {\n    var(\"X\");\n    let var = 1;\n}\n",
         "use std::env::*;\nfn f() {\n    let var = var(\"X\");\n}\n",
         "use std::env::*;\nfn f() {\n    let g = |var: u8| var;\n    var(\"X\");\n}\n",
-        "use std::env::*;\nfn f(var: u8) {\n    fn g() { var(\"X\"); }\n}\n",
-        "use std::env::*;\nfn f() {\n    let var = 1;\n    fn g() { var(\"X\"); }\n}\n",
+        "use std::env::*;\nfn f() {\n    fn g() { var(\"X\"); }\n    let var = 1;\n}\n",
+    ] {
+        let found = places(&app, read);
+        assert_eq!(found.len(), 1, "{read}: {found:?}");
+        assert!(
+            found[0].contains("var (std::env::var)"),
+            "{read}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn what_an_if_let_a_while_let_a_for_or_an_arm_binds_hides_a_glob_where_it_is_seen() {
+    let app = ["fvoci_server", "app", "probe"];
+    for hidden in [
+        "use std::env::*;\nfn f(o: Option<fn(&str)>) {\n    if let Some(var) = o { var(\"X\"); }\n}\n",
+        "use std::env::*;\nfn f(mut o: Option<fn(&str)>) {\n    while let Some(var) = o.take() { var(\"X\"); }\n}\n",
+        "use std::env::*;\nfn f(xs: Vec<fn(&str)>) {\n    for var in xs { var(\"X\"); }\n}\n",
+        "use std::env::*;\nfn f(x: fn(&str)) {\n    match x { var => var(\"X\") }\n}\n",
+        "use std::env::*;\nfn f(x: fn(&str)) {\n    match x { var if true => var(\"X\"), _ => {} }\n}\n",
+        "use std::env::*;\nfn f(o: Option<Option<fn(&str)>>) {\n    if let Some(a) = o && let Some(var) = a { var(\"X\"); }\n}\n",
+    ] {
+        assert_eq!(places(&app, hidden), NONE, "{hidden}");
+    }
+    // In its scrutinee or what the loop goes over, in the `else`, in another arm and after
+    // it, the name is the glob's.
+    for read in [
+        "use std::env::*;\nfn f() {\n    if let Some(var) = var(\"X\").ok() { let _ = var; }\n}\n",
+        "use std::env::*;\nfn f(o: Option<u8>) {\n    if let Some(var) = o { let _ = var; } else { var(\"X\"); }\n}\n",
+        "use std::env::*;\nfn f(o: Option<u8>) {\n    if let Some(var) = o { let _ = var; }\n    var(\"X\");\n}\n",
+        "use std::env::*;\nfn f(mut o: Option<u8>) {\n    while let Some(var) = o.take() { let _ = var; }\n    var(\"X\");\n}\n",
+        "use std::env::*;\nfn f() {\n    for var in var(\"X\") { let _ = var; }\n}\n",
+        "use std::env::*;\nfn f(xs: Vec<u8>) {\n    for var in xs { let _ = var; }\n    var(\"X\");\n}\n",
+        "use std::env::*;\nfn f(o: Option<u8>) {\n    match o { Some(var) => { let _ = var; } None => { var(\"X\"); } }\n}\n",
+        "use std::env::*;\nfn f() {\n    match var(\"X\") { var => { let _ = var; } }\n}\n",
     ] {
         let found = places(&app, read);
         assert_eq!(found.len(), 1, "{read}: {found:?}");

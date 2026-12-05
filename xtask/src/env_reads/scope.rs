@@ -11,11 +11,12 @@ pub(super) enum Kind {
     /// A module: it sees no other scope's names.
     #[default]
     Module,
-    /// A block, or the parameters of a closure: it sees the scopes around it, their
-    /// locals too.
+    /// A block, the parameters of a closure, or what an `if let`, a `while let`, a `for`
+    /// loop or a match arm binds: it sees the scopes around it, their locals too.
     Block,
     /// The parameters of a function: it sees the items, `use` names and globs of the
-    /// scopes around it, but not their locals, which an item cannot use.
+    /// scopes around it, but not their locals. An item cannot use a local around it
+    /// (rustc refuses one that tries, E0434), so a name there is never such a local.
     Function,
 }
 
@@ -58,9 +59,11 @@ impl Scope {
         scope
     }
 
-    /// The scope of the parameters of a function (`Kind::Function`) or a closure
-    /// (`Kind::Block`), whose names are its locals.
-    pub(super) fn parameters<'a>(kind: Kind, patterns: impl Iterator<Item = &'a syn::Pat>) -> Self {
+    /// The scope of what patterns bind, whose names are its locals: the parameters of a
+    /// function (`Kind::Function`) or a closure, a `for` loop's pattern or a match arm's
+    /// (`Kind::Block`). An `if let` or a `while let` starts with none, and takes its
+    /// bindings as its condition is read.
+    pub(super) fn bound<'a>(kind: Kind, patterns: impl Iterator<Item = &'a syn::Pat>) -> Self {
         let mut scope = Self {
             kind,
             ..Self::default()

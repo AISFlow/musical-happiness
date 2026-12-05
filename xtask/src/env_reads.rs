@@ -316,8 +316,7 @@ impl Reader {
             syn::FnArg::Typed(typed) => Some(&*typed.pat),
             syn::FnArg::Receiver(_) => None,
         });
-        self.scopes
-            .push(Scope::parameters(Kind::Function, patterns));
+        self.scopes.push(Scope::bound(Kind::Function, patterns));
         visit(self);
         self.scopes.pop();
     }
@@ -391,8 +390,60 @@ impl<'ast> Visit<'ast> for Reader {
 
     fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
         self.scopes
-            .push(Scope::parameters(Kind::Block, closure.inputs.iter()));
+            .push(Scope::bound(Kind::Block, closure.inputs.iter()));
         visit::visit_expr_closure(self, closure);
+        self.scopes.pop();
+    }
+
+    fn visit_expr_if(&mut self, branch: &'ast syn::ExprIf) {
+        // What its condition's `let`s bind is seen in the rest of the condition and in
+        // the block, not in the `else`.
+        self.scopes
+            .push(Scope::bound(Kind::Block, std::iter::empty()));
+        for attribute in &branch.attrs {
+            self.visit_attribute(attribute);
+        }
+        self.visit_expr(&branch.cond);
+        self.visit_block(&branch.then_branch);
+        self.scopes.pop();
+        if let Some((_, otherwise)) = &branch.else_branch {
+            self.visit_expr(otherwise);
+        }
+    }
+
+    fn visit_expr_while(&mut self, looped: &'ast syn::ExprWhile) {
+        self.scopes
+            .push(Scope::bound(Kind::Block, std::iter::empty()));
+        visit::visit_expr_while(self, looped);
+        self.scopes.pop();
+    }
+
+    fn visit_expr_let(&mut self, bound: &'ast syn::ExprLet) {
+        visit::visit_expr_let(self, bound);
+        // Bound past its scrutinee, in the scope of the `if`, `while` or arm around it.
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.bind(&bound.pat);
+        }
+    }
+
+    fn visit_expr_for_loop(&mut self, looped: &'ast syn::ExprForLoop) {
+        for attribute in &looped.attrs {
+            self.visit_attribute(attribute);
+        }
+        // What it goes over is read outside it; its pattern binds for its body alone.
+        self.visit_expr(&looped.expr);
+        self.scopes
+            .push(Scope::bound(Kind::Block, std::iter::once(&*looped.pat)));
+        self.visit_pat(&looped.pat);
+        self.visit_block(&looped.body);
+        self.scopes.pop();
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        // Its pattern binds for its guard and its body.
+        self.scopes
+            .push(Scope::bound(Kind::Block, std::iter::once(&arm.pat)));
+        visit::visit_arm(self, arm);
         self.scopes.pop();
     }
 
