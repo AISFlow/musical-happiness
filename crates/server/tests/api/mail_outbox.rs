@@ -445,3 +445,39 @@ async fn a_reset_waiting_to_be_tried_again_is_withdrawn_once_the_password_is_set
     th.teardown().await;
     smtp.stop().await;
 }
+
+/// A resend of a confirmation to an address no registration waits for takes the turn of
+/// the pace its link would have taken, as a reset does: the next message to anybody
+/// waits as long, and tells nothing of the address.
+#[tokio::test]
+async fn a_resend_for_no_registration_takes_its_turn_of_the_pace() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let mut settings = smtp.settings();
+    settings.mail_per_second = 1;
+    let th = Setup::native()
+        .smtp(settings)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    // Past any turn taken before: the next is free.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let asked = tokio::time::Instant::now();
+    th.anonymous()
+        .post(
+            "/email-verification/request",
+            &json!({"email": "nobody@example.test", "language": "en"}),
+        )
+        .await
+        .check_no_content();
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+    reset(&th, "user1@sample.com").await;
+    smtp.received(1).await;
+    assert!(
+        asked.elapsed() >= Duration::from_millis(950),
+        "the reset waited for the resend's turn: {:?}",
+        asked.elapsed()
+    );
+    th.teardown().await;
+    smtp.stop().await;
+}

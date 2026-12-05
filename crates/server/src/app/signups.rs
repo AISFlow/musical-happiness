@@ -124,7 +124,8 @@ impl App {
 
     /// Admits a request for a new confirmation link identically whether or not a
     /// registration has the address, and returns unstarted work: the HTTP
-    /// adapter releases it only after handing off its response. The registration's
+    /// adapter releases it only after handing off its response. An address no
+    /// registration has is counted, and takes the turn of the pace, as its link would. The registration's
     /// address is sent no more than an account's recovery messages
     /// (`mail_reset_per_account_hour`, the first link counted), and further requests are
     /// answered the same and lock nothing. Requests are limited by where they come from
@@ -161,7 +162,14 @@ impl App {
         Ok(async move {
             match app.find_signup(SignupLookup::Email(&email)).await {
                 Ok(Some(signup)) => app.mail_signup_link(&signup, requested).await,
-                Ok(None) => {}
+                // As a link would be: counted at the address, and given the turn of the
+                // pace, so that neither how many are mailed nor how long the next
+                // message to anybody waits tells that no registration waits for it.
+                Ok(None) => {
+                    if app.inner.mail.count_verification(&email) {
+                        app.inner.mail.pass(MailKind::EmailVerification).await;
+                    }
+                }
                 Err(error) => tracing::warn!(%error, "a confirmation link was not resent"),
             }
         })
