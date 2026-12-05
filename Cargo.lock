@@ -1160,6 +1160,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fvoci-webdav"
+version = "0.1.0"
+dependencies = [
+ "fvoci-model",
+ "jiff",
+ "percent-encoding",
+ "quick-xml",
+ "thiserror",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
