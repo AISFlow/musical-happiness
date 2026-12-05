@@ -1,0 +1,114 @@
+/**
+ * A read asked for while the page is on its way to another waits until it stays
+ * after all, and is never sent if it goes (`leaving.ts`): WebKit refuses it and
+ * tells it as an error. A change, or one sent as the page goes, goes at once.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { Http } from '$lib/api/http.ts';
+
+const ENTRY = '/api/v1/w/{workspaceId}/entry';
+const PLACE = { workspaceId: 'w1' };
+
+/** Answers every request `200 {}`, and keeps the method of each, as it was sent. */
+function answering(): string[] {
+  const sent: string[] = [];
+  vi.stubGlobal('fetch', (_url: string, init: RequestInit) => {
+    sent.push(init.method ?? 'GET');
+    return Promise.resolve(Response.json({}));
+  });
+  return sent;
+}
+
+/** The page starts to leave; `holdBack`: a handler of its own asks the reader first. */
+function leave(holdBack = false): void {
+  if (holdBack) {
+    window.addEventListener(
+      'beforeunload',
+      (event) => {
+        event.preventDefault();
+      },
+      { once: true },
+    );
+  }
+  window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  // Whatever a test left leaving stays from here.
+  window.dispatchEvent(new Event('pageshow'));
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('a read while the page leaves', () => {
+  it('is not sent until the page is shown again', async () => {
+    const sent = answering();
+    leave();
+    const read = new Http('').request(ENTRY, PLACE);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sent).toEqual([]);
+    window.dispatchEvent(new Event('pageshow'));
+    await expect(read).resolves.toEqual({});
+    expect(sent).toEqual(['GET']);
+  });
+
+  it('is sent once the reader acts on the page, or after a while', async () => {
+    const sent = answering();
+    leave();
+    const pressed = new Http('').bytes(ENTRY, PLACE);
+    window.dispatchEvent(new Event('pointerdown'));
+    await pressed;
+    expect(sent).toEqual(['GET']);
+    leave();
+    const waited = new Http('').request(ENTRY, PLACE);
+    await vi.advanceTimersByTimeAsync(1_499);
+    expect(sent).toEqual(['GET']);
+    await vi.advanceTimersByTimeAsync(1);
+    await waited;
+    expect(sent).toEqual(['GET', 'GET']);
+  });
+
+  it('waits as well when it is a POST that only asks (`reads`)', async () => {
+    const sent = answering();
+    leave();
+    const read = new Http('').request(ENTRY, PLACE, { method: 'POST', json: ['u1'], reads: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sent).toEqual([]);
+    window.dispatchEvent(new Event('pageshow'));
+    await read;
+    expect(sent).toEqual(['POST']);
+  });
+
+  it('is sent at once when a handler of the page asks the reader first', async () => {
+    const sent = answering();
+    leave(true);
+    await new Http('').request(ENTRY, PLACE);
+    expect(sent).toEqual(['GET']);
+  });
+
+  it('given up while it waits, rejects with the reason at once', async () => {
+    const sent = answering();
+    leave();
+    const giveUp = new AbortController();
+    const read = new Http('').request(ENTRY, PLACE, { signal: giveUp.signal });
+    const reason = new Error('given up');
+    giveUp.abort(reason);
+    await expect(read).rejects.toBe(reason);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('a change while the page leaves', () => {
+  it('goes at once, as does a read sent as the page goes', async () => {
+    const sent = answering();
+    leave();
+    await new Http('').request(ENTRY, PLACE, { method: 'PATCH', json: {} });
+    await new Http('').request(ENTRY, PLACE, { keepalive: true });
+    expect(sent).toEqual(['PATCH', 'GET']);
+  });
+});
