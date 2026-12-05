@@ -178,3 +178,26 @@ pub(crate) fn int_param(text: &str, name: &str, default: i64) -> Result<i64, App
             .with_parameter(name)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_query_is_decoded_as_a_form_is() {
+        let map = parse_query_map(Some("a+b=c%20d&a+b=again&=no-key&%+a=1&%E2%9C%93=%zz"));
+        let pairs: Vec<(&str, &str)> = map
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str().expect("text")))
+            .collect();
+        // `%+a` is no escape: its `%` stays and its `+` is a space (`u8::from_str_radix`
+        // once read `+a` as 10, a line break).
+        assert_eq!(
+            pairs,
+            [("% a", "1"), ("a b", "c d"), ("✓", "%zz")],
+            "the first value of a key, and no empty key"
+        );
+        assert!(parse_query_map(Some("")).is_empty());
+        assert!(parse_query_map(None).is_empty());
+    }
+}
