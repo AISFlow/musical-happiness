@@ -187,12 +187,16 @@ fn unpack_commit(root: &Path, directory: &Path) -> Result<()> {
 /// Puts `mark` at the front of the server's version in `file`.
 fn put_mark(file: &Path, mark: &str) -> Result<()> {
     let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    fs::write(file, marked(&text, mark)?).with_context(|| format!("writing {}", file.display()))
+}
+
+/// `text`, the source of [`MARKED_FILE`], with `mark` at the front of its one version.
+fn marked(text: &str, mark: &str) -> Result<String> {
     ensure!(
         text.matches(VERSION).count() == 1,
         "{MARKED_FILE} has not one `{VERSION}`, which the probe marks"
     );
-    let marked = text.replacen(VERSION, &format!("concat!(\"{mark}-\", {VERSION})"), 1);
-    fs::write(file, marked).with_context(|| format!("writing {}", file.display()))
+    Ok(text.replacen(VERSION, &format!("concat!(\"{mark}-\", {VERSION})"), 1))
 }
 
 /// Gives `path` and every file and directory under it the time `time`; links are left
@@ -216,14 +220,21 @@ fn date_tree(path: &Path, time: SystemTime) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MARKED_FILE, VERSION};
+    use super::{MARKED_FILE, marked};
 
-    /// The probe marks the one version that ping reports; a move of it to another file
-    /// is seen here, by `cargo xtask check`, and not only by the trial.
+    /// What the probe builds carries its mark in the version `ping` reports (the field
+    /// `version` of `ServerMetadata`), the one the probe then looks for in the
+    /// executable: a move of that version is seen here, by `cargo xtask check`, and not
+    /// only by the trial.
     #[test]
-    fn the_marked_file_holds_the_version_once() {
+    fn the_probe_marks_the_version_ping_reports() {
         let file = crate::workspace_root().join(MARKED_FILE);
-        let text = std::fs::read_to_string(&file).expect("the marked file is readable");
-        assert_eq!(text.matches(VERSION).count(), 1, "{MARKED_FILE}");
+        let text = std::fs::read_to_string(&file).expect("the marked file is in the checkout");
+        let marked = marked(&text, "probe").expect("the probe marks the file");
+        let ping = "version: concat!(\"probe-\", env!(\"CARGO_PKG_VERSION\")).to_owned(),";
+        assert!(
+            marked.lines().any(|line| line.trim() == ping),
+            "{MARKED_FILE}: no line `{ping}` once marked"
+        );
     }
 }
