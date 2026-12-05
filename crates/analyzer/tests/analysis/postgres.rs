@@ -213,16 +213,15 @@ fn longest(length: usize) -> [String; 5] {
 #[tokio::test(flavor = "current_thread")]
 async fn the_longest_query_postgres_is_given_is_one_it_evaluates() {
     let mut connection = connect().await;
-    let past = longest(MAX_QUERY_CHARS + 1)
-        .into_iter()
-        .map(|text| (text, true));
-    let huge = longest(1_400_000).into_iter().map(|text| (text, true));
-    let at = longest(MAX_QUERY_CHARS)
-        .into_iter()
-        .map(|text| (text, false));
-    for (typed, cut) in at.chain(past).chain(huge) {
+    let lengths = [MAX_QUERY_CHARS, MAX_QUERY_CHARS + 1, 1_400_000];
+    for typed in lengths.into_iter().flat_map(longest) {
         let length = typed.chars().count();
         let query = analyze_query(&typed).expect("words to search for");
+        // Spaces past the bound are no more than was typed within it.
+        let cut = typed
+            .chars()
+            .skip(MAX_QUERY_CHARS)
+            .any(|c| !c.is_whitespace());
         assert_eq!(query.is_cut(), cut, "{length} characters");
         let text = typed.chars().take(MAX_QUERY_CHARS).collect::<String>();
         let tsquery = query.tsquery();
@@ -262,6 +261,34 @@ async fn a_text_found_by_its_best_reading_ranks_above_one_found_by_what_the_next
     assert!(
         ranks[1] > 0.0 && ranks[0] > ranks[1],
         "협력 ranks 협력 업체 above 협력사, which the next reading finds: {ranks:?}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn what_the_next_reading_adds_stands_apart_from_the_best_in_postgres() {
+    let mut connection = connect().await;
+    let analysis = analyze("협력사 미팅 일정");
+    assert_eq!(
+        analysis.added.as_str(),
+        "-0 협력",
+        "what the next reading adds"
+    );
+    let (last, first): (i32, i32) = sqlx::query_as(
+        "SELECT (SELECT max(p) FROM unnest(to_tsvector('simple', $1)) AS b, \
+                 unnest(b.positions) AS p)::int, \
+                (SELECT min(p) FROM unnest(setweight(to_tsvector('simple', $1), 'A') \
+                 || setweight(to_tsvector('simple', $2), 'D')) AS v, unnest(v.positions) AS p \
+                 WHERE v.lexeme = '협력')::int",
+    )
+    .bind(analysis.best.as_str())
+    .bind(analysis.added.as_str())
+    .fetch_one(&mut connection)
+    .await
+    .unwrap_or_else(|error| panic!("the positions: {error}"));
+    assert_eq!(
+        first,
+        last + 2,
+        "the added noun is one position past the end of the best reading"
     );
 }
 

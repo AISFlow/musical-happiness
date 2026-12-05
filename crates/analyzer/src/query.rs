@@ -42,13 +42,21 @@ pub(crate) enum Typed {
 const MAX_QUERY_CHARS: usize = 1_024;
 
 /// `text` within [`MAX_QUERY_CHARS`], and whether that is all of it: if not, the
-/// words before the last space within the bound, or, without one, the characters up to
-/// the bound. A search box still searches the first part of what is pasted into it.
+/// words within the bound (those before the last space in it, unless a space follows
+/// it), or, without a space, the characters up to the bound. What follows the bound
+/// may be spaces only, which is all of it. A search box still searches the first part
+/// of what is pasted into it.
 pub(crate) fn within_bound(text: &str) -> (&str, Typed) {
     let Some((end, _)) = text.char_indices().nth(MAX_QUERY_CHARS) else {
         return (text, Typed::Whole);
     };
-    let head = &text[..end];
+    let (head, rest) = text.split_at(end);
+    if rest.trim().is_empty() {
+        return (head, Typed::Whole);
+    }
+    if rest.starts_with(char::is_whitespace) {
+        return (head, Typed::Cut);
+    }
     let words = head
         .rfind(char::is_whitespace)
         .map(|space| &head[..space])
@@ -214,6 +222,18 @@ mod tests {
             within_bound(&words),
             ("보고서".repeat(300).as_str(), Typed::Cut),
             "before the last space"
+        );
+        let ended = format!("{at} 나");
+        assert_eq!(
+            within_bound(&ended),
+            (at.as_str(), Typed::Cut),
+            "a word that ends at the bound is kept"
+        );
+        let trailing = format!("{at}   ");
+        assert_eq!(
+            within_bound(&trailing),
+            (at.as_str(), Typed::Whole),
+            "spaces after the bound are nothing cut"
         );
         let spaced = format!(" {}", "가".repeat(MAX_QUERY_CHARS));
         assert_eq!(

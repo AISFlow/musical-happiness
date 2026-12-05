@@ -9,6 +9,8 @@ use std::process::Command;
 
 use anyhow::{Context as _, Result, bail};
 
+use crate::steps;
+
 /// What only the dictionary's notice says (`crates/analyzer/dictionary/NOTICE.txt`).
 const DICTIONARY: &str = "mecab-ko-dic-2.1.1-20180720";
 
@@ -53,12 +55,14 @@ pub(crate) fn run(root: &Path, cargo: &OsStr) -> Result<()> {
         let text =
             std::fs::read_to_string(root.join(file)).with_context(|| format!("reading {file}"))?;
         if !holders.is_empty() && !text.contains(DICTIONARY) {
-            bail!(
-                "{} links fvoci-analyzer: {file} lacks its dictionary's notice ({DICTIONARY})",
+            steps::say(&format!(
+                "    {} links fvoci-analyzer: {file} lacks its dictionary's notice ({DICTIONARY})",
                 holders.join(", ")
-            );
+            ));
+            bail!("{file} lacks the notice of a dictionary a binary holds");
         }
     }
+    steps::say("    the dictionary's notice goes where the analyzer is linked");
     Ok(())
 }
 
