@@ -9921,7 +9921,7 @@ export interface components {
          *     names.
          * @enum {string}
          */
-        AutomationRunReason: "ownerLostAccess" | "staleSettings" | "actionCap" | "completesRepeating";
+        AutomationRunReason: "ownerLostAccess" | "staleSettings" | "actionCap" | "completesRepeating" | "cardRefused";
         /** @description What a board's admins set of a rule. */
         AutomationSettings: {
             /** @description What it does, in order; at least one. */
@@ -11847,7 +11847,7 @@ export interface components {
          * @description Whether a rule would run, in a dry run.
          * @enum {string}
          */
-        DryRunVerdict: "fires" | "disabled" | "paused" | "notTriggered" | "conditionsUnmet" | "actionCap" | "completesRepeating";
+        DryRunVerdict: "fires" | "disabled" | "paused" | "notTriggered" | "conditionsUnmet" | "actionCap" | "completesRepeating" | "cardRefused";
         /** @description Where a confirmed registration's account was let in. */
         EmailVerified: {
             /** @description For a guest's link: the board or the wiki it was let onto. */

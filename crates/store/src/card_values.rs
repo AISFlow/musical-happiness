@@ -54,31 +54,59 @@ pub(crate) async fn check_written(
     if block.block_type == BlockType::View {
         check_written_view(scope, block, existing).await?;
     }
-    let Some(values) = block.card_values() else {
-        return Ok(Vec::new());
-    };
-    let before = existing.and_then(Block::card_values);
-    let written: JsonMap = values
-        .iter()
-        .filter(|(id, value)| before.and_then(|before| before.get(*id)) != Some(*value))
-        .map(|(id, value)| (id.clone(), value.clone()))
-        .collect();
+    let written = written_values(block, existing);
     if written.is_empty() {
         return Ok(Vec::new());
     }
     let Some(board) = containers::find_container(scope, &block.container_id).await? else {
         return Ok(Vec::new());
     };
-    let invalid = |id: &str, source: BlockError| StoreError::InvalidBlock {
-        id: id.to_owned(),
-        source,
-    };
-    validate_card_property_kinds(&written, &board.card_properties)
-        .map_err(|error| invalid(&block.id, error.into()))?;
+    check_kinds(&block.id, &written, &board.card_properties)?;
     if block.block_type != BlockType::Card {
         return Ok(Vec::new());
     }
+    let before = existing.and_then(Block::card_values);
     collect_written_relations(block, &written, before, &board.card_properties)
+}
+
+/// Checks the values a write of `block` over `existing` changes against
+/// `definitions`, the properties of its board, as [`check_written`] checks them, without
+/// reading anything: the rules of a board ask it of a card before they write it.
+///
+/// # Errors
+///
+/// Returns [`StoreError::InvalidBlock`] for a value of a kind its property does not
+/// take.
+pub(crate) fn check_values(
+    block: &Block,
+    existing: Option<&Block>,
+    definitions: &[CardPropertyDefinition],
+) -> Result<(), StoreError> {
+    check_kinds(&block.id, &written_values(block, existing), definitions)
+}
+
+/// The values of `block` that those of `existing` do not hold as they are.
+fn written_values(block: &Block, existing: Option<&Block>) -> JsonMap {
+    let before = existing.and_then(Block::card_values);
+    block.card_values().map_or_default(|values| {
+        values
+            .iter()
+            .filter(|(id, value)| before.and_then(|before| before.get(*id)) != Some(*value))
+            .map(|(id, value)| (id.clone(), value.clone()))
+            .collect()
+    })
+}
+
+/// Checks the kinds of `written`, values of the block `block_id`, against `definitions`.
+fn check_kinds(
+    block_id: &str,
+    written: &JsonMap,
+    definitions: &[CardPropertyDefinition],
+) -> Result<(), StoreError> {
+    validate_card_property_kinds(written, definitions).map_err(|error| StoreError::InvalidBlock {
+        id: block_id.to_owned(),
+        source: BlockError::from(error),
+    })
 }
 
 /// Checks the property values of `card`, a new card that is no view, against

@@ -192,15 +192,19 @@ pub enum AutomationRunReason {
     ActionCap,
     /// It would complete a card that repeats, which only a person does: it was skipped.
     CompletesRepeating,
+    /// The card would not take what it writes (the card would be too large, as a write of
+    /// it checks): it was skipped, and the write that fired it stands.
+    CardRefused,
 }
 
 impl AutomationRunReason {
     /// Every reason, in the order of their declaration.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::OwnerLostAccess,
         Self::StaleSettings,
         Self::ActionCap,
         Self::CompletesRepeating,
+        Self::CardRefused,
     ];
 
     /// The word of the reason, as the API and the database write it.
@@ -211,6 +215,7 @@ impl AutomationRunReason {
             Self::StaleSettings => "staleSettings",
             Self::ActionCap => "actionCap",
             Self::CompletesRepeating => "completesRepeating",
+            Self::CardRefused => "cardRefused",
         }
     }
 }
@@ -286,6 +291,8 @@ pub enum DryRunVerdict {
     ActionCap,
     /// It would complete a card that repeats, which only a person does.
     CompletesRepeating,
+    /// The card would not take what it writes.
+    CardRefused,
 }
 
 /// What a dry run says of one rule.

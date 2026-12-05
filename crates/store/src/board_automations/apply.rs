@@ -3,8 +3,8 @@
 //! person's ([`ActingRule`] on the scope while it writes).
 
 use fvoci_model::{
-    AutomationPlan, Block, BlockPatch, BlockType, Body, NotificationKind, OrgKind, PropertyChanges,
-    new_id,
+    AutomationPlan, Block, BlockPatch, BlockType, Body, JsonMap, NotificationKind, OrgKind,
+    PropertyChanges, new_id,
 };
 use serde_json::{Value, json};
 
@@ -40,22 +40,10 @@ async fn write(
     plan: &AutomationPlan,
 ) -> Result<Vec<String>, StoreError> {
     if !plan.values.is_empty() {
-        let mut changes = PropertyChanges::default();
-        for (property_id, value) in &plan.values {
-            if value.is_null() {
-                changes.deleted.push(property_id.clone());
-            } else {
-                changes.updated.insert(property_id.clone(), value.clone());
-            }
-        }
-        let patch = BlockPatch {
-            property_changes: changes,
-            ..BlockPatch::default()
-        };
         blocks::patch_block(
             scope,
             &card.id,
-            &patch,
+            &values_patch(&plan.values),
             "",
             BodyWrite::Whole,
             Telling::Written,
@@ -80,6 +68,22 @@ async fn write(
         notify(scope, rule, card, &plan.notify).await?;
     }
     Ok(made)
+}
+
+/// The patch that sets `values` among those of a card, `null` taking one away.
+pub(super) fn values_patch(values: &JsonMap) -> BlockPatch {
+    let mut changes = PropertyChanges::default();
+    for (property_id, value) in values {
+        if value.is_null() {
+            changes.deleted.push(property_id.clone());
+        } else {
+            changes.updated.insert(property_id.clone(), value.clone());
+        }
+    }
+    BlockPatch {
+        property_changes: changes,
+        ..BlockPatch::default()
+    }
 }
 
 /// A comment's body that says `text`: a paragraph for each of its lines.

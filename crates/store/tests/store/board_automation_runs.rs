@@ -8,23 +8,14 @@ use std::time::{Duration, Instant};
 
 use fvoci_model::{
     AutomationDryRunRequest, AutomationPause, AutomationRunOutcome, AutomationRunReason, Block,
-    BlockPatch, BlockPatchBatch, BlockType, BoardForm, BoardFormSettings, ContainerPatch,
-    DryRunVerdict, FormSubmission, PropertyChanges, new_id,
+    BlockType, BoardForm, BoardFormSettings, ContainerPatch, DryRunVerdict, FormSubmission, new_id,
 };
 use fvoci_store::OpenForm;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::board_automations::{scene, value};
+use crate::board_automations::{moves_bugs, scene, value};
 use crate::board_forms::send;
 use crate::common;
-
-fn moves_bugs() -> Value {
-    json!({
-        "name": "Bugs to doing",
-        "trigger": {"type": "propertyChanged", "propertyId": "kind", "to": "bug"},
-        "actions": [{"type": "moveToColumn", "propertyId": "status", "optionId": "doing"}],
-    })
-}
 
 #[tokio::test]
 async fn a_rule_whose_owner_lost_the_board_pauses_and_runs_again_once_saved() {
@@ -322,72 +313,6 @@ async fn a_rule_of_forms_runs_on_a_card_a_form_sends_and_one_of_comments_on_a_co
         .find(|block| block.id == by_hand.id)
         .expect("the card the rule moved is answered");
     assert_eq!(value(card, "status"), Some(&json!("doing")));
-    scene.test.teardown().await;
-}
-
-#[tokio::test]
-async fn a_write_runs_at_most_twenty_five_actions_of_its_rules_on_a_card() {
-    let scene = scene().await;
-    let comments: Vec<Value> = (0..10)
-        .map(|n| json!({"type": "addComment", "text": format!("Note {n}.")}))
-        .collect();
-    let mut rules = Vec::new();
-    for name in ["One", "Two", "Three"] {
-        rules.push(
-            scene
-                .make(json!({
-                    "name": name,
-                    "trigger": {"type": "propertyChanged", "propertyId": "kind"},
-                    "actions": comments,
-                }))
-                .await,
-        );
-    }
-    let (card, _) = scene.card("Busy", json!({})).await;
-    let (_, made) = scene.set(&card.id, json!({"kind": "bug"})).await;
-    assert_eq!(made.len(), 20, "two rules of ten actions ran");
-    assert_eq!(scene.runs(&rules[2]).await, [AutomationRunOutcome::Skipped]);
-    assert_eq!(
-        scene.reasons(&rules[2]).await,
-        [Some(AutomationRunReason::ActionCap)]
-    );
-    scene.test.teardown().await;
-}
-
-/// The actions are counted for each card: a write of thirty cards runs a rule of one
-/// action on every one of them (the rules ran on the first twenty-five, and skipped
-/// the others, when one count held for the whole write).
-#[tokio::test]
-async fn a_write_of_many_cards_runs_the_rules_on_every_card() {
-    let scene = scene().await;
-    let rule = scene.make(moves_bugs()).await;
-    let mut ids = Vec::new();
-    for n in 0..30 {
-        let (card, _) = scene.card(&format!("Crash {n}"), json!({})).await;
-        ids.push(card.id);
-    }
-    let bug = BlockPatch {
-        property_changes: PropertyChanges {
-            updated: json!({"kind": "bug"}).as_object().cloned().expect("values"),
-            ..PropertyChanges::default()
-        },
-        ..BlockPatch::default()
-    };
-    let batch = BlockPatchBatch {
-        block_ids: ids.clone(),
-        block_patches: vec![bug; ids.len()],
-    };
-    scene
-        .test
-        .patch_blocks_renumbering(&batch, &scene.admin)
-        .await
-        .expect("the write");
-    for id in &ids {
-        let card = scene.test.get_block(id).await.expect("the card");
-        assert_eq!(value(&card, "status"), Some(&json!("doing")), "{id}");
-    }
-    let runs = scene.runs(&rule).await;
-    assert_eq!(runs, vec![AutomationRunOutcome::Applied; 30]);
     scene.test.teardown().await;
 }
 

@@ -1555,7 +1555,8 @@
           "ownerLostAccess",
           "staleSettings",
           "actionCap",
-          "completesRepeating"
+          "completesRepeating",
+          "cardRefused"
         ],
         "type": "string"
       },
@@ -5341,7 +5342,8 @@
           "notTriggered",
           "conditionsUnmet",
           "actionCap",
-          "completesRepeating"
+          "completesRepeating",
+          "cardRefused"
         ],
         "type": "string"
       },

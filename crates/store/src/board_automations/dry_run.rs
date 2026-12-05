@@ -135,9 +135,9 @@ impl Asking<'_> {
                     Decision::Unmet => DryRunVerdict::ConditionsUnmet,
                     Decision::Pauses(_) => DryRunVerdict::Paused,
                     Decision::Skips(reason) => verdict_of(reason),
-                    Decision::Fires(plan) => {
+                    Decision::Fires { plan, card } => {
                         budget -= automation.settings.actions.len();
-                        current = with_values(&current, &plan.values);
+                        current = *card;
                         effects = plan.effects;
                         DryRunVerdict::Fires
                     }
@@ -159,6 +159,7 @@ const fn verdict_of(reason: AutomationRunReason) -> DryRunVerdict {
     match reason {
         AutomationRunReason::ActionCap => DryRunVerdict::ActionCap,
         AutomationRunReason::CompletesRepeating => DryRunVerdict::CompletesRepeating,
+        AutomationRunReason::CardRefused => DryRunVerdict::CardRefused,
         AutomationRunReason::OwnerLostAccess | AutomationRunReason::StaleSettings => {
             DryRunVerdict::Paused
         }

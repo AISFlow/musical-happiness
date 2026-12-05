@@ -13,7 +13,10 @@ use fvoci_model::{
     Container, PlanRefusal, plan_automation,
 };
 
+use super::apply;
 use super::owner::{AutomationGate, all_people_of, standing};
+use crate::blocks;
+use crate::card_values;
 use crate::db::Scope;
 use crate::error::StoreError;
 
@@ -24,8 +27,11 @@ pub(super) enum Decision {
     NotTriggered,
     /// A condition of it does not hold.
     Unmet,
-    /// It runs, and writes what the plan says.
-    Fires(AutomationPlan),
+    /// It runs, and writes what the plan says, which leaves the card as `card` is.
+    Fires {
+        plan: AutomationPlan,
+        card: Box<Block>,
+    },
     /// It does nothing this once, for the reason.
     Skips(AutomationRunReason),
     /// It stops running until an admin saves it or turns it on again, for the reason.
@@ -126,5 +132,28 @@ pub(super) async fn decide(
     if !all_people_of(scope, &ask.board.workspace_id, &given).await? {
         return Ok(Decision::Pauses(AutomationPause::StaleSettings));
     }
-    Ok(Decision::Fires(plan))
+    // A card that would not take what it writes, as a write of it checks: the rule is
+    // skipped, and the write that fired it stands.
+    match left_by(ask.current, &plan, ask.board) {
+        Ok(card) => Ok(Decision::Fires {
+            plan,
+            card: Box::new(card),
+        }),
+        Err(StoreError::InvalidBlock { .. }) => {
+            Ok(Decision::Skips(AutomationRunReason::CardRefused))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// `card` as `plan` leaves it, checked as the write of it checks what it holds: as a
+/// whole ([`blocks::patched`]) and the values it changes against the properties of
+/// `board` ([`card_values::check_values`]).
+fn left_by(card: &Block, plan: &AutomationPlan, board: &Container) -> Result<Block, StoreError> {
+    if plan.values.is_empty() {
+        return Ok(card.clone());
+    }
+    let left = blocks::patched(card, &apply::values_patch(&plan.values))?;
+    card_values::check_values(&left, Some(card), &board.card_properties)?;
+    Ok(left)
 }

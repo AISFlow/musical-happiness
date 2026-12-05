@@ -59,6 +59,15 @@ pub(crate) async fn scene() -> Scene {
     }
 }
 
+/// A rule that moves a card to `doing` once its kind is set to `bug`.
+pub(crate) fn moves_bugs() -> Value {
+    json!({
+        "name": "Bugs to doing",
+        "trigger": {"type": "propertyChanged", "propertyId": "kind", "to": "bug"},
+        "actions": [{"type": "moveToColumn", "propertyId": "status", "optionId": "doing"}],
+    })
+}
+
 /// The time of the clock, in milliseconds since the Unix epoch.
 pub(crate) fn now() -> i64 {
     i64::try_from(

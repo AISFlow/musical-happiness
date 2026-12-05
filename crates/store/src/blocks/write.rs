@@ -222,6 +222,26 @@ pub(crate) fn parents_first(blocks: &[Block]) -> Vec<usize> {
     }
 }
 
+/// `existing` as `patch` leaves it, checked as a whole as the write of it checks it
+/// ([`Block::validate`]): what a patch of a block makes of it, before anything is
+/// read. The rules of a board ask it of a card before they write it.
+///
+/// # Errors
+///
+/// Returns [`StoreError::InvalidBlock`] if the block it leaves fails validation.
+pub(crate) fn patched(existing: &Block, patch: &BlockPatch) -> Result<Block, StoreError> {
+    let mut block = existing.clone();
+    block.drop_malformed_fields();
+    patch.apply(&mut block);
+    block
+        .validate()
+        .map_err(|source| StoreError::InvalidBlock {
+            id: block.id.clone(),
+            source,
+        })?;
+    Ok(block)
+}
+
 /// Applies a patch to a block and returns the updated block; the versions of a card's
 /// body are kept as `body_write` says, and the people the patched block newly names told
 /// as `telling` says.
@@ -261,15 +281,7 @@ pub(crate) async fn patch_block_naming(
     };
     let existing = get_block(scope, block_id).await?;
     let (min_read_at, stored_updated_at) = crate::diaries::read_at_window(&existing);
-    let mut block = existing.clone();
-    block.drop_malformed_fields();
-    patch.apply(&mut block);
-    block
-        .validate()
-        .map_err(|source| StoreError::InvalidBlock {
-            id: block.id.clone(),
-            source,
-        })?;
+    let mut block = patched(&existing, patch)?;
     if let Some(read_at) = patch.read_at
         && !(min_read_at..=stored_updated_at).contains(&read_at)
     {

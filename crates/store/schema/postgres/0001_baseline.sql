@@ -874,7 +874,8 @@ CREATE TABLE board_automation_runs (
     CONSTRAINT board_automation_runs_outcome_check
         CHECK (outcome IN ('applied', 'skipped', 'paused')),
     CONSTRAINT board_automation_runs_reason_check
-        CHECK (reason IN ('ownerLostAccess', 'staleSettings', 'actionCap', 'completesRepeating')),
+        CHECK (reason IN ('ownerLostAccess', 'staleSettings', 'actionCap', 'completesRepeating',
+        'cardRefused')),
     -- A run that did nothing says why; one that applied has nothing to say.
     CONSTRAINT board_automation_runs_reason_outcome_check
         CHECK ((outcome = 'applied') = (reason IS NULL)),

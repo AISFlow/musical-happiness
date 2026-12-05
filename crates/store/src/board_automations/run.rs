@@ -196,7 +196,7 @@ impl Run {
                 rows::log_run(scope, &new_id(), &skipped).await?;
                 Ok(Acted::Nothing)
             }
-            Decision::Fires(plan) => {
+            Decision::Fires { plan, .. } => {
                 let left = self.budget(&card.id) - automation.settings.actions.len();
                 self.budgets.insert(card.id.clone(), left);
                 let run_id = new_id();
