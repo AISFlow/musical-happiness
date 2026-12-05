@@ -59,6 +59,17 @@ pub(crate) async fn scene() -> Scene {
     }
 }
 
+/// The time of the clock, in milliseconds since the Unix epoch.
+pub(crate) fn now() -> i64 {
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_millis(),
+    )
+    .expect("a time")
+}
+
 /// Settings as a request sends them.
 pub(crate) fn rule(settings: Value) -> AutomationSettings {
     serde_json::from_value(settings).expect("settings")
@@ -123,6 +134,16 @@ impl Scene {
             .into_iter()
             .map(|run| run.outcome)
             .collect()
+    }
+
+    /// The identifiers of the comments on the card `card_id`.
+    pub(crate) async fn comments_on(&self, card_id: &str) -> Vec<String> {
+        self.test
+            .texts_unchecked(&format!(
+                "SELECT id::text FROM blocks WHERE parent_id = '{card_id}' AND type = 'comment'"
+            ))
+            .await
+            .expect("the comments")
     }
 
     /// Why each run of `rule` did nothing, the newest first: none where it applied.
