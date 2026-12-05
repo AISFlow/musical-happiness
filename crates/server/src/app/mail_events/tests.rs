@@ -105,3 +105,49 @@ fn the_recorded_messages_say_what_ses_said() {
     );
     assert!(url.is_some());
 }
+
+/// Messages AWS signed, as aws-sdk-java-v2 records them for its own tests
+/// (`services-custom/sns-message-manager/src/test/resources/software/amazon/awssdk/
+/// messagemanager/sns/internal/`, Copyright Amazon.com, Inc. or its affiliates, under
+/// the Apache License 2.0: <https://www.apache.org/licenses/LICENSE-2.0>), copied
+/// unchanged into `testdata/aws/` with the certificate SNS signed them with
+/// (`SigningCertURL`). AWS's certificate is read and its messages verify: a parser of
+/// certificates that refused it would refuse every message of SES here first.
+mod signed_by_aws {
+    use super::*;
+
+    const CERTIFICATE: &str =
+        include_str!("testdata/aws/SimpleNotificationService-7506a1e35b36ef5a444dd1a8e7cc3ed8.pem");
+    const V1_WITH_SUBJECT: &str = include_str!("testdata/aws/test-notification-with-subject.json");
+    const V1_SUBSCRIPTION: &str = include_str!("testdata/aws/test-subscription-confirmation.json");
+    const V2: &str = include_str!("testdata/aws/test-notification-signature-v2.json");
+
+    #[test]
+    fn messages_aws_signed_verify_with_its_certificate() {
+        let certificate = CertificateDer::from_pem_slice(CERTIFICATE.as_bytes()).expect("a PEM");
+        let key = subject_public_key_info(&certificate).expect("AWS's certificate is read");
+        let topic = SnsTopic::parse("arn:aws:sns:us-west-2:131990247566:dongie-standard-topic")
+            .expect("a topic");
+        for (text, version, kind) in [
+            (V1_WITH_SUBJECT, "1", Kind::Notification),
+            (V1_SUBSCRIPTION, "1", Kind::SubscriptionConfirmation),
+            (V2, "2", Kind::Notification),
+        ] {
+            let mut envelope = envelope(text);
+            assert_eq!(envelope.signature_version, version);
+            assert_eq!(envelope.kind(), Some(kind));
+            assert!(envelope.is_signed_by(&key), "{}", envelope.message_id);
+            assert!(
+                sns::certificate_url(&envelope.signing_cert_url, &topic).is_some(),
+                "{}",
+                envelope.signing_cert_url
+            );
+            envelope.message.push(' ');
+            assert!(
+                !envelope.is_signed_by(&key),
+                "{} changed",
+                envelope.message_id
+            );
+        }
+    }
+}
