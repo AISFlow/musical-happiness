@@ -103,6 +103,48 @@ describe('a read while the page leaves', () => {
   });
 });
 
+/** A click on a link to `href`, its navigation held back as a browser's own would not be. */
+function clickLink(href: string): void {
+  const link = document.createElement('a');
+  link.href = href;
+  link.textContent = 'link';
+  document.body.append(link);
+  document.addEventListener(
+    'click',
+    (event) => {
+      event.preventDefault();
+    },
+    { once: true },
+  );
+  link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  link.remove();
+}
+
+describe('a link to another program', () => {
+  it('is no leaving in the task of its click, and a later one is', async () => {
+    const sent = answering();
+    clickLink('mailto:someone@example.com');
+    leave();
+    await new Http('').request(ENTRY, PLACE);
+    expect(sent).toEqual(['GET']);
+    // The click's task is over: a `beforeunload` now is a leaving.
+    await vi.advanceTimersByTimeAsync(0);
+    leave();
+    void new Http('').request(ENTRY, PLACE);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent).toEqual(['GET']);
+  });
+
+  it('is told from a link to a page, which leaves', async () => {
+    const sent = answering();
+    clickLink('https://example.com/next');
+    leave();
+    void new Http('').request(ENTRY, PLACE);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent).toEqual([]);
+  });
+});
+
 describe('a change while the page leaves', () => {
   it('goes at once, as does a read sent as the page goes', async () => {
     const sent = answering();

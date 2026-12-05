@@ -13,8 +13,15 @@
  * download, or with nothing): it is taken to stay when it is shown again
  * (`pageshow`, from the back-forward cache), when the reader acts on it (a
  * press, a key, the focus, the tab shown), or `GRACE_MS` after `beforeunload`.
+ * A link to another program (`mailto:`, `tel:`), which Chromium gives a
+ * `beforeunload` though the page stays, is no leaving: its click is seen first.
  * `chunk-reload.svelte.ts` reckons the same for itself in the boot, which this
  * module stays out of.
+ *
+ * The hold is bounded, so a navigation slower than `GRACE_MS` lets the reads go
+ * before the next page comes: WebKit then refuses them with the error above,
+ * harmless to a page that goes. A longer bound would hold the reads of a page
+ * that stays as much longer.
  */
 
 /** How long a page is taken to be leaving after its `beforeunload`, at most. */
@@ -22,6 +29,8 @@ const GRACE_MS = 1_500;
 
 /** The `beforeunload` of the leaving under way; none while the page stays. */
 let leaving: Event | undefined;
+/** In the task of a click on a link that no page answers: its `beforeunload` is no leaving. */
+let handedOff = false;
 let grace: ReturnType<typeof setTimeout> | undefined;
 /** The reads waiting for the page to stay. */
 const waiting = new Set<() => void>();
@@ -35,8 +44,26 @@ function stay(): void {
   for (const release of released) release();
 }
 
+/** The schemes a link leaves the page for; any other goes to another program. */
+const NAVIGATED = new Set(['http:', 'https:', 'blob:', 'data:', 'file:', 'about:']);
+
 if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'click',
+    (event) => {
+      const link =
+        event.target instanceof Element ? event.target.closest('a[href], area[href]') : null;
+      if (!(link instanceof HTMLAnchorElement || link instanceof HTMLAreaElement)) return;
+      if (NAVIGATED.has(link.protocol)) return;
+      handedOff = true;
+      setTimeout(() => {
+        handedOff = false;
+      });
+    },
+    true,
+  );
   window.addEventListener('beforeunload', (event) => {
+    if (handedOff) return;
     leaving = event;
     clearTimeout(grace);
     grace = setTimeout(stay, GRACE_MS);
