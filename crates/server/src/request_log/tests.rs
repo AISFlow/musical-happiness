@@ -405,44 +405,28 @@ fn every_token_in_a_path_of_the_contract_follows_a_secret_segment() {
     );
 }
 
+/// The ERROR line of a failed request carries the identifier its answer tells, in a log
+/// of every line and in one of warnings only; so does the WARN of a failing probe.
 #[tokio::test]
 async fn the_error_line_of_a_failed_request_carries_its_identifier() {
-    let request = Request::get("/api/v1/fails")
-        .body(Body::empty())
-        .expect("a valid request");
-
-    let (status, body, log) = logged(proxies(&[]), request).await;
-
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
-    let error: fvoci_model::Problem = serde_json::from_str(&body).expect("the standard error body");
-    let request_id = error.request_id.expect("the identifier of the request");
-    let error_line = log
-        .lines()
-        .find(|line| line.contains("ERROR") && line.contains("API error"))
-        .unwrap_or_else(|| panic!("an ERROR line: {log}"));
-    assert!(
-        error_line.contains(&format!("request_id={request_id}")),
-        "the error carries the identifier the answer tells: {error_line}"
-    );
-}
-
-#[tokio::test]
-async fn a_log_of_warnings_only_still_names_the_request_of_each_line() {
-    let request = Request::get("/api/v1/fails")
-        .body(Body::empty())
-        .expect("a valid request");
-    let (_, body, log) = logged_at(proxies(&[]), request, tracing::Level::WARN).await;
-    let error: fvoci_model::Problem = serde_json::from_str(&body).expect("the standard error body");
-    let request_id = error.request_id.expect("the identifier of the request");
-    let error_line = log
-        .lines()
-        .find(|line| line.contains("API error"))
-        .unwrap_or_else(|| panic!("an ERROR line: {log}"));
-    assert!(
-        error_line.contains(&format!("request_id={request_id}")),
-        "{error_line}"
-    );
-
+    for level in [tracing::Level::TRACE, tracing::Level::WARN] {
+        let request = Request::get("/api/v1/fails")
+            .body(Body::empty())
+            .expect("a valid request");
+        let (status, body, log) = logged_at(proxies(&[]), request, level).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        let error: fvoci_model::Problem =
+            serde_json::from_str(&body).expect("the standard error body");
+        let request_id = error.request_id.expect("the identifier of the request");
+        let error_line = log
+            .lines()
+            .find(|line| line.contains("ERROR") && line.contains("API error"))
+            .unwrap_or_else(|| panic!("an ERROR line under {level}: {log}"));
+        assert!(
+            error_line.contains(&format!("request_id={request_id}")),
+            "the error carries the identifier the answer tells: {error_line}"
+        );
+    }
     let request = Request::get("/base/api/v1/ready")
         .header("x-unready", "1")
         .body(Body::empty())
