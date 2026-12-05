@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
 
-use super::zip_name::{EntryName, entry_name as decoded_name};
+use super::zip_name::{EntryName, EntryPath, entry_name as decoded_name};
 use super::{MAX_ENTRIES, MAX_JSONL_BYTES, MAX_VERSION_BYTES};
 use crate::error::{AppError, Reason};
 
@@ -296,10 +296,12 @@ pub(super) fn entry_name(zip: &Archive, index: usize) -> Result<(String, String)
     Ok(split_entry_name(&read_name(zip, index)?.path))
 }
 
-/// The name an archive entry was written with, read as [`entry_name`] reads it and not
-/// composed: what a refusal names it by.
-pub(super) fn written_name(zip: &Archive, index: usize) -> Result<String, AppError> {
-    Ok(read_name(zip, index)?.written)
+/// The path of an archive entry, `{dir}/{filename}` of [`entry_name`], with the name it was
+/// written with: what a refusal names it by.
+pub(super) fn entry_path(zip: &Archive, index: usize) -> Result<EntryPath, AppError> {
+    let name = read_name(zip, index)?;
+    let (dir, filename) = split_entry_name(&name.path);
+    Ok(EntryPath::default().join(format!("{dir}/{filename}"), &name))
 }
 
 fn read_name(zip: &Archive, index: usize) -> Result<EntryName, AppError> {

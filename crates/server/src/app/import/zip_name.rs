@@ -7,8 +7,8 @@
 //! writes the names of a Korean Windows in CP949 and sets no bit. So a name is UTF-8 where
 //! the bit says so, else UTF-8 where it is that, else CP949, and then composed (NFC): what
 //! macOS writes decomposed (NFD) reads as what Windows and the web send. Two entries whose
-//! names are one path once composed refuse the archive ([`EntryPaths`]): the import would
-//! keep one of them.
+//! paths are one once composed, the folders of archives nested in another's included,
+//! refuse the archive ([`EntryPaths`]): the import would keep one of them.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -64,50 +64,84 @@ pub(crate) fn entry_name(raw: &[u8], flags: u16) -> Result<EntryName, Unreadable
     })
 }
 
-/// The paths the entries of an archive are known by, and the name each was written with
-/// and the archive it is in (one of those nested in a bundle).
+/// The path of an entry within an archive and the archives nested in it: as the import
+/// knows it, composed (NFC), and as the archives wrote it, each name read but not composed;
+/// and the archive it is in, the outer one 0. Only [`EntryPath::join`] makes one, from a
+/// name as read, so that two paths written apart are told apart however deep they are
+/// nested ([`EntryPaths::claim`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct EntryPath {
+    path: String,
+    written: String,
+    archive: usize,
+}
+
+impl EntryPath {
+    /// The entry of `name` in the folder at `self` (the outer archive's root where it is
+    /// the default), known by `path`: what the caller made of `name`'s path under `self`'s.
+    pub(crate) fn join(&self, path: String, name: &EntryName) -> Self {
+        let written = if self.written.is_empty() {
+            name.written.clone()
+        } else {
+            format!("{}/{}", self.written, name.written)
+        };
+        Self {
+            path,
+            written,
+            archive: self.archive,
+        }
+    }
+
+    /// The root of the archive `archive` that the entry at `self` is: the folder it is in,
+    /// as known and as written.
+    pub(crate) fn nested(&self, archive: usize) -> Self {
+        let up = |text: &str| text.rsplit_once('/').map_or("", |(up, _)| up).to_owned();
+        Self {
+            path: up(&self.path),
+            written: up(&self.written),
+            archive,
+        }
+    }
+
+    /// The path as the import knows it.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+/// The paths the entries of an archive are known by, each with the entry that claimed it.
 #[derive(Debug, Default)]
-pub(crate) struct EntryPaths(HashMap<String, (String, usize)>);
+pub(crate) struct EntryPaths(HashMap<String, EntryPath>);
 
 impl EntryPaths {
-    /// Claims `path` for the entry written `written` in the archive `archive` (under
-    /// `prefix`, the path of that archive within another, or empty), and returns whether it
-    /// is new: an entry written as one of another archive was before is that entry again,
-    /// which the parts of an export split in several may each hold, and is read once.
+    /// Claims the path of `entry`, and returns whether it is new: an entry written as one of
+    /// another archive was before is that entry again, which the parts of an export split in
+    /// several may each hold, and is read once.
     ///
     /// # Errors
     ///
     /// Returns a bad request with the reason `archive_entries_collide` where another entry
-    /// has `path`: `café.md` written composed and decomposed, which an archive made on
-    /// Linux holds side by side, or one name in CP949 and in UTF-8 in one archive. It names
-    /// both, each character outside ASCII as its code point, as the two read alike
-    /// otherwise.
-    pub(crate) fn claim(
-        &mut self,
-        path: &str,
-        prefix: &str,
-        written: &str,
-        archive: usize,
-    ) -> Result<bool, AppError> {
-        let written = if prefix.is_empty() {
-            written.to_owned()
-        } else {
-            format!("{prefix}/{written}")
-        };
-        match self.0.entry(path.to_owned()) {
+    /// has its path: `café.md` written composed and decomposed, side by side as an archive
+    /// made on Linux holds them or in two folders of such names, or one name in CP949 and in
+    /// UTF-8 in one archive. It names both, each character outside ASCII as its code point,
+    /// as the two read alike otherwise.
+    pub(crate) fn claim(&mut self, entry: &EntryPath) -> Result<bool, AppError> {
+        match self.0.entry(entry.path.clone()) {
             Entry::Vacant(vacant) => {
-                vacant.insert((written, archive));
+                vacant.insert(entry.clone());
                 Ok(true)
             }
-            Entry::Occupied(first) if first.get().0 == written && first.get().1 != archive => {
+            Entry::Occupied(first)
+                if first.get().written == entry.written && first.get().archive != entry.archive =>
+            {
                 Ok(false)
             }
             Entry::Occupied(first) => Err(AppError::bad_request(format_args!(
                 "the entries \"{}\" and \"{}\" of the archive are one path, \"{}\", once \
                  their names are read and composed (NFC)",
-                spelled(&first.get().0),
-                spelled(&written),
-                spelled(path),
+                spelled(&first.get().written),
+                spelled(&entry.written),
+                spelled(&entry.path),
             ))
             .with_reason(Reason::ArchiveEntriesCollide)),
         }

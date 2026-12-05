@@ -228,29 +228,34 @@ async fn two_entries_of_one_composed_path_refuse_the_bundle() {
     }
 }
 
+/// The entry written `written` in the archive `archive`, at the root of it.
+fn entry(written: &str, archive: usize) -> EntryPath {
+    let name = EntryName {
+        path: written.nfc().collect(),
+        written: written.to_owned(),
+    };
+    EntryPath::default()
+        .nested(archive)
+        .join(name.path.clone(), &name)
+}
+
 /// The parts of an export split in several may each hold an entry of one name: it is read
 /// once. One archive holds a name once; two that are one once read, in CP949 and UTF-8 or
 /// composed and decomposed, refuse it, as do two such names of two archives.
 #[test]
 fn an_entry_of_another_part_is_read_once_and_another_of_its_path_refuses() {
-    let composed = "caf\u{e9}.md";
+    let composed = "x/caf\u{e9}.md";
     let decomposed: String = composed.nfd().collect();
     let mut paths = EntryPaths::default();
-    assert_eq!(
-        paths.claim("x/caf\u{e9}.md", "x", composed, 0).ok(),
-        Some(true)
-    );
-    assert_eq!(
-        paths.claim("x/caf\u{e9}.md", "x", composed, 1).ok(),
-        Some(false)
-    );
+    assert_eq!(paths.claim(&entry(composed, 0)).ok(), Some(true));
+    assert_eq!(paths.claim(&entry(composed, 1)).ok(), Some(false));
     for (written, archive) in [
         (composed, 0),
         (decomposed.as_str(), 0),
         (decomposed.as_str(), 2),
     ] {
         let refused = paths
-            .claim("x/caf\u{e9}.md", "x", written, archive)
+            .claim(&entry(written, archive))
             .expect_err("another entry of the path");
         assert_eq!(
             refused.reason(),
@@ -258,6 +263,86 @@ fn an_entry_of_another_part_is_read_once_and_another_of_its_path_refuses() {
             "{written:?} of {archive}"
         );
     }
+}
+
+/// The bytes of an archive of `entries`, each a name and its bytes, stored.
+fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in entries {
+        writer.start_file(*name, options).expect("an entry");
+        writer.write_all(bytes).expect("its bytes");
+    }
+    writer.finish().expect("an archive").into_inner()
+}
+
+/// The paths of the entries of the bundle `outer`, sorted, or why it is refused.
+async fn bundle_paths(outer: Vec<u8>) -> Result<Vec<String>, AppError> {
+    let dir = std::env::temp_dir().join(format!("fvoci-zip-nested-{}", new_id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let path = dir.join("outer.zip");
+    std::fs::write(&path, outer).expect("the archive");
+    let opened = SafeBundle::open(&path, &dir, BundleLimits::default())
+        .await
+        .map(|bundle| {
+            let mut paths: Vec<String> = bundle.entries().iter().map(|e| e.path.clone()).collect();
+            paths.sort_unstable();
+            paths
+        });
+    let _ = std::fs::remove_dir_all(&dir);
+    opened
+}
+
+/// Two archives nested in folders of names that are one once composed, `café/` written
+/// composed and decomposed, each with a `page.md` of its own: the two pages are one path,
+/// and refuse the bundle, each named by the folder it was written in.
+#[tokio::test]
+async fn pages_of_archives_nested_in_folders_of_one_composed_name_refuse_the_bundle() {
+    let composed = "caf\u{e9}";
+    let decomposed: String = composed.nfd().collect();
+    let (one, two) = (
+        zip_of(&[("page.md", &b"# one"[..])]),
+        zip_of(&[("page.md", &b"# two"[..])]),
+    );
+    let (first, second) = (
+        format!("{composed}/part.zip"),
+        format!("{decomposed}/part.zip"),
+    );
+    let outer = zip_of(&[
+        (first.as_str(), one.as_slice()),
+        (second.as_str(), two.as_slice()),
+    ]);
+    let refused = bundle_paths(outer)
+        .await
+        .expect_err("two pages of one path");
+    assert_eq!(
+        refused.reason(),
+        Some(Reason::ArchiveEntriesCollide),
+        "{refused}"
+    );
+    let detail = refused.to_string();
+    for folder in [composed, decomposed.as_str()] {
+        assert!(
+            detail.contains(&spelled(&format!("{folder}/page.md"))),
+            "{detail}"
+        );
+    }
+}
+
+/// The parts of an export split in several, nested in the one downloaded, may each hold an
+/// entry of one name, written alike: it is read once, beside what each holds of its own.
+#[tokio::test]
+async fn an_entry_every_part_of_a_split_export_holds_is_read_once() {
+    let part = |own: &str| zip_of(&[("Export/index.md", &b"# index"[..]), (own, &b"# own"[..])]);
+    let (one, two) = (part("Export/a.md"), part("Export/b.md"));
+    let outer = zip_of(&[
+        ("Export-Part-1.zip", one.as_slice()),
+        ("Export-Part-2.zip", two.as_slice()),
+    ]);
+    assert_eq!(
+        bundle_paths(outer).await.expect("the export opens"),
+        ["Export/a.md", "Export/b.md", "Export/index.md"]
+    );
 }
 
 #[test]

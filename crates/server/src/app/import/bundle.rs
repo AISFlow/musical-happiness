@@ -20,7 +20,7 @@ use super::archive::{
     Archive, SharedFile, check_declared_eocd_entries, count_central_headers, zip_error,
 };
 use super::summary::BundleLimits;
-use super::zip_name::{EntryName, EntryPaths, entry_name, is_macos_metadata};
+use super::zip_name::{EntryName, EntryPath, EntryPaths, entry_name, is_macos_metadata};
 use crate::app::doomed::Doomed;
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, Reason};
@@ -223,7 +223,8 @@ fn open_blocking(
         workdir: None,
     };
 
-    let _ = scan_zip(path, "", 0, temp_root, &limits, &mut state)?;
+    let root = EntryPath::default();
+    let _ = scan_zip(path, &root, 0, temp_root, &limits, &mut state)?;
 
     Ok(SafeBundle {
         archives: state.archives,
@@ -241,7 +242,7 @@ fn open_blocking(
 /// descriptors.
 fn scan_zip(
     path: &Path,
-    prefix: &str,
+    prefix: &EntryPath,
     depth: usize,
     temp_root: &Path,
     limits: &BundleLimits,
@@ -256,16 +257,13 @@ fn scan_zip(
         }
     }
     let mut retained_index: Option<usize> = None;
-    let part = state.budget.nested_counter; // The outer archive's 0; each nested its own.
     for entry_index in 0..opened.archive.len() {
         state.budget.entries = state.budget.entries.saturating_add(1);
         if state.budget.entries > limits.max_entries {
             return Err(too_many_bundle_entries(limits.max_entries));
         }
-        // The archive's own path is read before: from here, `path` is the entry's.
-        let EntryName { path, written } =
-            validate_entry_metadata(&mut opened.archive, entry_index)?;
-        let checked = validate_bundle_path(&path, limits)?;
+        let name = validate_entry_metadata(&mut opened.archive, entry_index)?;
+        let checked = validate_bundle_path(&name.path, limits)?;
         let normalized = match checked {
             PathCheck::Directory => continue,
             PathCheck::MetadataIgnored => {
@@ -280,10 +278,12 @@ fn scan_zip(
                 )?;
                 continue;
             }
-            PathCheck::File(file) => join_bundle_prefix(prefix, &file, limits)?,
+            PathCheck::File(file) => {
+                prefix.join(join_bundle_prefix(prefix.path(), &file, limits)?, &name)
+            }
         };
 
-        if is_zip_path(&normalized) {
+        if is_zip_path(normalized.path()) {
             scan_nested_zip(
                 &mut opened,
                 entry_index,
@@ -296,7 +296,7 @@ fn scan_zip(
             continue;
         }
 
-        let entry_limit = entry_byte_limit(&normalized, limits);
+        let entry_limit = entry_byte_limit(normalized.path(), limits);
         let unpacked_bytes = stream_decompress(
             &mut opened,
             entry_index,
@@ -305,7 +305,7 @@ fn scan_zip(
             &mut state.budget,
             &mut io::sink(),
         )?;
-        if !state.paths.claim(&normalized, prefix, &written, part)? {
+        if !state.paths.claim(&normalized)? {
             continue;
         }
         let archive_index = *retained_index.get_or_insert_with(|| {
@@ -314,7 +314,7 @@ fn scan_zip(
             idx
         });
         state.entries.push(BundleEntry {
-            path: normalized,
+            path: normalized.path().to_owned(),
             archive_index,
             entry_index,
             unpacked_bytes,
@@ -327,7 +327,7 @@ fn scan_zip(
 fn scan_nested_zip(
     opened: &mut OpenedArchive,
     entry_index: usize,
-    normalized: &str,
+    normalized: &EntryPath,
     depth: usize,
     temp_root: &Path,
     limits: &BundleLimits,
@@ -387,10 +387,9 @@ fn scan_nested_zip(
         .budget
         .nested_zip_bytes
         .saturating_add(unpacked_zip_bytes);
-    let nested_prefix = normalized.rsplit_once('/').map_or("", |(parent, _)| parent);
     let retained = scan_zip(
         &safe_file,
-        nested_prefix,
+        &normalized.nested(state.budget.nested_counter),
         depth + 1,
         temp_root,
         limits,

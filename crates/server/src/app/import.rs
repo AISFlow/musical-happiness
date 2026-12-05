@@ -24,8 +24,8 @@ use super::files::stored_extension;
 use crate::error::{AppError, ErrorKind};
 use crate::permissions;
 use archive::{
-    Archive, check_entry, entry_limit, entry_name, open_archive, read_entry, too_many_entries,
-    written_name,
+    Archive, check_entry, entry_limit, entry_name, entry_path, open_archive, read_entry,
+    too_many_entries,
 };
 use native_stream::{build_write_plan, recheck_planned_fields, scan_native_board};
 use zip_name::EntryPaths;
@@ -172,10 +172,9 @@ impl App {
             if filename == "container.jsonl" {
                 container_entries.push((index, dir.clone()));
             }
-            let path = format!("{dir}/{filename}");
-            if !filename.is_empty() && !paths.claim(&path, "", &written_name(&zip, index)?, 0)? {
+            if !filename.is_empty() && !paths.claim(&entry_path(&zip, index)?)? {
                 return Err(AppError::bad_request(format_args!(
-                    "duplicate archive entry: {path}"
+                    "duplicate archive entry: {dir}/{filename}"
                 )));
             }
         }
