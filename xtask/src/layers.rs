@@ -65,9 +65,9 @@ impl Layer {
 ///   its frames on a pipe, and of the rest only what its entry lists: no file, socket,
 ///   database, process or runtime. The logic starts it and speaks its frames.
 /// * **analyzer** is text as the lexemes of full-text search, with the Korean
-///   dictionary compiled in, and only it names `lindera` and `icu_properties`. It reads the dictionary from
-///   memory once and then names no file, socket, process, thread or clock, so the
-///   store may call it inside a write; the store and the logic name it once they do.
+///   dictionary compiled in, and only it names `lindera` and `icu_properties`. It
+///   reads the dictionary once, then names no file, socket, process, thread or clock;
+///   the store and the logic name it once they do, outside a write's transaction.
 ///
 /// A module of the server that is not listed under another layer is HTTP: the one that
 /// may do least with the data.

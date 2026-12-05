@@ -2,21 +2,23 @@
 //! other script by its letters and digits, the same for what is stored and what is
 //! asked for.
 //!
-//! [`analyze`] makes the lexemes of a text, for `to_tsvector('simple', $1)`.
-//! [`analyze_query`] makes the [`Query`] of what was typed, whose [`Query::tsquery`] is
-//! bound as `$1::tsquery`. The `simple` configuration only lowercases, and every
+//! [`analyze`] makes the lexemes of a text for the index, an [`Analysis`] of two parts
+//! that are given to `to_tsvector('simple', …)` and weighted apart. [`analyze_query`]
+//! makes the [`Query`] of what was typed, whose [`Query::tsquery`] is bound as
+//! `$1::tsquery`. The `simple` configuration only lowercases, and every
 //! lexeme is lowercase letters and digits already, which PostgreSQL's parser reads as
 //! one word: what the index holds is what this crate wrote, and the query asks for it
 //! in the same terms. A letter is one by the Unicode tables of the toolchain; a letter
-//! newer than the database's tables (one of Unicode 17 on a glibc of Unicode 16) is no
+//! newer than the database's tables (one of Unicode 18 on a glibc of Unicode 16) is no
 //! letter to its parser, which splits the lexeme there, and a query for it finds
 //! nothing.
 //!
 //! # What a text becomes
 //!
-//! - Unicode's composed form (NFC), with full-width ASCII as ASCII and the decimal
-//!   digits of every script as ASCII digits: a decomposed `한글` is `한글`, `٢٠٢٦` is
-//!   `2026`.
+//! - Unicode's composed form (NFC), with the full-width and half-width forms and the
+//!   ideographic space taken first as what they stand for, and the decimal digits of
+//!   every script as ASCII digits: a decomposed `한글` is `한글`, `ＡＢＣ` is `ABC`,
+//!   `ｶﾞ` is `ガ`, `٢٠٢٦` is `2026`.
 //! - Hangul: its morphemes (see the `korean` module). Particles and endings go; a
 //!   conjugated form gives its stem, a compound noun its parts and itself.
 //!   `보고서를 작성했습니다` asks for `보고 서 보고서 작성`. The index holds besides,
@@ -44,25 +46,37 @@
 //! version as the index it searches: lexemes of two versions are not compared. The
 //! version is raised with every change that changes what any text analyzes to: the
 //! rules of this crate, the dictionary, the version of lindera, and the Unicode tables
-//! of the toolchain, of `unicode-normalization` and of `icu_properties` (which letters
-//! there are and their lowercase, which characters are ideographs, of which script,
-//! and which are decimal digits). When it is raised, the stored vectors are made again.
+//! of three sources: the toolchain's (`char`: which letters there are, their case and
+//! their lowercase), `unicode-normalization`'s (composition, and the forms taken as
+//! what they stand for) and the data of `icu_properties` (which characters are
+//! ideographs, of which script, and which are decimal digits). A test holds the
+//! version of Unicode each reports to the one the analysis was made with, so that a
+//! toolchain or a crate that brings other tables fails until the version is decided.
+//! When it is raised, the stored vectors are made again.
 //!
 //! # Cost
 //!
 //! The dictionary is compiled into the crate, compressed (about 20 MB). It is read
 //! once, on the first analysis or at [`load`], into about 85 MB of memory (a quarter
 //! of a second); after that the analysis reads no file, socket or clock and waits for
-//! nothing, and its time and memory grow in proportion to the text.
+//! nothing, and its time and memory grow in proportion to the text. It is work for a
+//! processor, as slow as 0.1 MiB a second for the worst Korean on a busy machine: the
+//! store analyzes a text before it opens the transaction that writes it, on a thread
+//! for blocking work (`spawn_blocking`).
 //!
 //! # Long texts
 //!
 //! PostgreSQL keeps the positions of a `tsvector` below 16,384 (and 256 of one lexeme),
-//! and refuses one of 1 MiB. Past about 16,000 lexemes (some 130 KB of Korean prose) a
-//! term that only its parts next to each other match (`README.md`, `v9.8.7`) is found
-//! no more, though a lexeme alone still is. What is stored keeps within that: the
-//! store cuts or divides a long text before it analyzes it. A query asks for at most
-//! the first 1,024 characters of what was typed ([`Query::is_cut`]).
+//! and refuses one of 1 MiB. Past the last position a term that only its parts next to
+//! each other match (`README.md`, `v9.8.7`) is found no more, though a lexeme alone
+//! still is. A word of more than one part takes a position for each part, one for the
+//! gap and one for each word joined, so the positions run out at about 13 KiB of
+//! version numbers, 20 KiB of identifiers in camelCase, 33 KiB of file paths, 48 KiB
+//! of unspaced Korean, and 80–90 KiB of Korean or English prose; the lexemes reach
+//! 1 MiB from about 370 KiB of the densest of these. What is stored keeps within that:
+//! the store cuts or divides a long text by these numbers before it analyzes it. A
+//! query asks for at most the first 1,024 characters of what was typed
+//! ([`Query::is_cut`]).
 //!
 //! # Licences
 //!
@@ -90,6 +104,19 @@ use token::Token;
 /// The version of the analysis: see the crate's documentation. Stored beside every
 /// `tsvector` made from [`analyze`] (an `integer` column).
 pub const ANALYZER_VERSION: i32 = 1;
+
+/// The version of Unicode whose tables [`ANALYZER_VERSION`] was made with, as each
+/// source of them reports it (the crate's documentation, "Versions"): the toolchain
+/// (`char::UNICODE_VERSION`), `unicode-normalization` (its `UNICODE_VERSION`) and the
+/// data of `icu_properties` (`icu_properties_data::unicode_tag!`). A test holds them:
+/// when one changes, decide the version (raise it, or show that no text analyzes to
+/// anything else), then set the new one here.
+#[cfg(test)]
+const UNICODE_VERSIONS: [(&str, &str); 3] = [
+    ("the toolchain", "18.0.0"),
+    ("unicode-normalization", "18.0.0"),
+    ("icu_properties", "18.0.0"),
+];
 
 /// Reads the dictionary now rather than on the first analysis, which would wait for it
 /// (a few hundred milliseconds). A server calls it as it starts.
@@ -183,6 +210,24 @@ mod tests {
                 && notice.contains("Apache License\n                           Version 2.0"),
             "the data is mecab-ko-dic's, under the Apache License 2.0"
         );
+    }
+
+    #[test]
+    fn the_unicode_tables_are_those_the_version_was_made_with() {
+        let version = |(major, minor, update): (u8, u8, u8)| format!("{major}.{minor}.{update}");
+        let reported = [
+            version(char::UNICODE_VERSION),
+            version(unicode_normalization::UNICODE_VERSION),
+            icu_properties_data::unicode_tag!().to_owned(),
+        ];
+        for ((source, made_with), reported) in UNICODE_VERSIONS.iter().zip(&reported) {
+            assert_eq!(
+                reported, made_with,
+                "{source} brings the tables of another Unicode than ANALYZER_VERSION \
+                 {ANALYZER_VERSION} was made with: decide the version (the crate's \
+                 documentation, \"Versions\"), then set UNICODE_VERSIONS"
+            );
+        }
     }
 
     #[test]

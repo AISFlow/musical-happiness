@@ -1121,6 +1121,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "icu_properties",
+ "icu_properties_data",
  "lindera",
  "sha2",
  "sqlx",
