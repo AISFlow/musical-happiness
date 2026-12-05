@@ -28,7 +28,7 @@ use crate::steps::{self, capture, say};
 
 /// The file that is changed, and the version that ping reports in it, which gets the
 /// mark in front.
-const MARKED_FILE: &str = "crates/server/src/app/mod.rs";
+const MARKED_FILE: &str = "crates/server/src/app/about.rs";
 const VERSION: &str = "env!(\"CARGO_PKG_VERSION\")";
 
 /// The files of the image's build that come from the checkout rather than the commit,
@@ -212,4 +212,18 @@ fn date_tree(path: &Path, time: SystemTime) -> Result<()> {
     fs::File::open(path)
         .and_then(|file| file.set_times(fs::FileTimes::new().set_accessed(time).set_modified(time)))
         .with_context(|| format!("dating {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MARKED_FILE, VERSION};
+
+    /// The probe marks the one version that ping reports; a move of it to another file
+    /// is seen here, by `cargo xtask check`, and not only by the trial.
+    #[test]
+    fn the_marked_file_holds_the_version_once() {
+        let file = crate::workspace_root().join(MARKED_FILE);
+        let text = std::fs::read_to_string(&file).expect("the marked file is readable");
+        assert_eq!(text.matches(VERSION).count(), 1, "{MARKED_FILE}");
+    }
 }
