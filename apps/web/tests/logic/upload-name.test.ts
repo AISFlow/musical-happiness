@@ -3,6 +3,11 @@
  * What holds of every entry point, whichever there are: a form is made by `fileForm` alone,
  * a request sends no form but its (`FileForm`, which the type checker holds to), and an
  * upload in parts is opened under `uploadName`.
+ *
+ * The name of a file is then held against the vectors the server passes too
+ * (`contracts/filename-vectors.json`): the name kept of a name sent or why it is none, its
+ * projection every system takes, and the name of a file written from a title. The memory
+ * backend keeps names by these rules, and the page saves under them (`save.ts`).
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -11,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RequestOptions } from '../../src/lib/api/http.ts';
 import { fileForm, uploadName } from '../../src/lib/api/upload-name.ts';
+import { cleanFilename, fileName, fromTitle, windowsSafe } from '../../src/lib/save.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const HELPER = 'src/lib/api/upload-name.ts';
@@ -62,5 +68,47 @@ describe('the name of an upload', () => {
     // @ts-expect-error -- a form made otherwise is no request's: its file's name is its own
     const made: RequestOptions = { method: 'POST', form: new FormData() };
     expect(made.form).toBeInstanceOf(FormData);
+  });
+});
+
+const CONTRACTS = path.resolve(ROOT, '../../contracts');
+
+interface Case {
+  sent: string;
+  name: string | null;
+  unfit: string | null;
+  projected: string | null;
+  titled: string | null;
+}
+
+const { cases } = JSON.parse(
+  readFileSync(path.join(CONTRACTS, 'filename-vectors.json'), 'utf8'),
+) as { cases: Case[] };
+
+describe('the name of a file', () => {
+  it('is read, projected and written from a title as the vectors say', () => {
+    expect(cases.length).toBeGreaterThan(1000);
+    for (const { sent, name, unfit, projected, titled } of cases) {
+      const read = cleanFilename(sent);
+      expect(read, JSON.stringify(sent)).toEqual(name === null ? { unfit } : { name });
+      if (name !== null) expect(windowsSafe(name), JSON.stringify(sent)).toBe(projected);
+      expect(fromTitle(sent) ?? null, JSON.stringify(sent)).toBe(titled);
+    }
+  });
+
+  it('is saved from a title as every system takes it', () => {
+    for (const [title, saved] of [
+      ['NUL', '_NUL.csv'],
+      ['report.', 'report..csv'],
+      ['a:b?', 'a_b_.csv'],
+      ['invoice\u202efdp', 'invoicefdp.csv'],
+      ['\u3000', 'view.csv'],
+      ['', 'view.csv'],
+    ]) {
+      expect(fileName(title ?? '', '.csv', 'view'), JSON.stringify(title)).toBe(saved);
+    }
+    const long = fileName('가'.repeat(100), '.csv', 'view');
+    expect(long.endsWith('.csv')).toBe(true);
+    expect(new TextEncoder().encode(long).length).toBeLessThanOrEqual(255);
   });
 });
