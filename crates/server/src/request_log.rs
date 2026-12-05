@@ -98,7 +98,10 @@ pub(crate) async fn log_request(
 ) -> Response {
     let started = Instant::now();
     let request_id = Uuid::now_v7();
-    let span = tracing::info_span!("request", %request_id, org_id = tracing::field::Empty);
+    // At `ERROR`, the level no filter that writes anything leaves out: a span only
+    // carries its fields to the lines inside it, and a log of warnings alone still says
+    // which request each of its lines is of.
+    let span = tracing::error_span!("request", %request_id, org_id = tracing::field::Empty);
     let method = request.method().clone();
     let probe = method == Method::GET
         && request

@@ -160,11 +160,20 @@ impl Captured {
 /// Sends one request through both layers and returns the status, the body and
 /// what was logged.
 async fn logged(proxies: TrustedProxies, request: Request) -> (StatusCode, String, String) {
+    logged_at(proxies, request, tracing::Level::TRACE).await
+}
+
+/// As [`logged`], with a log that writes lines up to `level` only.
+async fn logged_at(
+    proxies: TrustedProxies,
+    request: Request,
+    level: tracing::Level,
+) -> (StatusCode, String, String) {
     let captured = Captured::default();
     let writer = captured.clone();
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(false)
-        .with_max_level(tracing::Level::TRACE)
+        .with_max_level(level)
         .with_writer(move || writer.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
@@ -414,6 +423,38 @@ async fn the_error_line_of_a_failed_request_carries_its_identifier() {
     assert!(
         error_line.contains(&format!("request_id={request_id}")),
         "the error carries the identifier the answer tells: {error_line}"
+    );
+}
+
+#[tokio::test]
+async fn a_log_of_warnings_only_still_names_the_request_of_each_line() {
+    let request = Request::get("/api/v1/fails")
+        .body(Body::empty())
+        .expect("a valid request");
+    let (_, body, log) = logged_at(proxies(&[]), request, tracing::Level::WARN).await;
+    let error: fvoci_model::Problem = serde_json::from_str(&body).expect("the standard error body");
+    let request_id = error.request_id.expect("the identifier of the request");
+    let error_line = log
+        .lines()
+        .find(|line| line.contains("API error"))
+        .unwrap_or_else(|| panic!("an ERROR line: {log}"));
+    assert!(
+        error_line.contains(&format!("request_id={request_id}")),
+        "{error_line}"
+    );
+
+    let request = Request::get("/base/api/v1/ready")
+        .header("x-unready", "1")
+        .body(Body::empty())
+        .expect("a valid request");
+    let (_, _, log) = logged_at(proxies(&[]), request, tracing::Level::WARN).await;
+    let line = log
+        .lines()
+        .find(|line| line.contains("status=503"))
+        .unwrap_or_else(|| panic!("the WARN of a failing probe: {log}"));
+    assert!(
+        line.contains(" WARN ") && line.contains("request_id="),
+        "{line}"
     );
 }
 
