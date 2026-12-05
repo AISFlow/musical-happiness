@@ -292,10 +292,12 @@ fn pinned_by_digest(image: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
-/// Every PostgreSQL fvoci runs is pgvector's image of its major, on the Debian of the
-/// official one (trixie, whose glibc orders text as the stock image's does), pinned by
-/// digest; and `docker/compose.yaml` runs the one the tests run, for the server and
-/// for the role script.
+/// Every PostgreSQL pin names pgvector's image of its major on trixie (whose glibc
+/// orders text as the stock image's does) by its tag, pinned by digest, and
+/// `docker/compose.yaml` runs the one the tests run, for the server and the role script.
+/// This reads the text only: Docker reads no tag beside a digest, so what the digest
+/// names (an index for amd64 and arm64, its Debian and collation) is checked where it is
+/// pulled, by `.github/scripts/test-services.sh` in CI.
 #[test]
 fn every_postgres_image_is_pgvectors_of_its_major_and_compose_runs_the_tests_one() {
     let root = crate::workspace_root();

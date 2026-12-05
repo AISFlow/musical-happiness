@@ -193,7 +193,7 @@ jobs:
         uses: $/.github/actions/rust
         with:
           cache: workspace-tests
-      # Each start says which server runs, and fails unless it is of that major and has `vector`.
+      # Each start checks the image (index, major, `vector`, Debian, collation, machine).
       - id: postgres17
         name: Start PostgreSQL 17
         run: .github/scripts/test-services.sh postgres-17
