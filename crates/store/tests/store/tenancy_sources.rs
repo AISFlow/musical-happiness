@@ -590,19 +590,23 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 /// application's own `scoped`, the erasing of an account (each organization the store
 /// says it has something in), the asking to delete one and the first password of one (the account's own space), and the documents of bodies edited together, which the
 /// server writes to their cards as the organization of each when it starts and stops;
-/// and the notifications, which ask as the organization a stored row is of whether its
+/// the sweep of deadlines for the rules of boards, which tells of what they changed as
+/// the organization of each board; and the notifications, which ask as the organization a stored row is of whether its
 /// person reads what it is about (the row is the server's own, read by its person or
 /// off the list of whom to tell). All of them are the logic's; no handler names one. A handler that named an organization by what a request
 /// says, past the extractor, would open the wall from the inside.
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 10] = [
+    const ALLOWED: [&str; 11] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
         // The start, which names no organization (`Tenant::Unset`).
         "app/assembly.rs",
+        // The organization of a board whose rules a deadline fired, as the store's
+        // sweep of every organization answered it, to tell of what they changed.
+        "app/due_automations.rs",
         // The organization of a card whose assignee is reminded of its due date, as
         // the sweep of the housekeeping's reach read it.
         "app/due_reminders.rs",
