@@ -153,16 +153,12 @@ impl App {
         self.save_upload(&mut reader, upload).await
     }
 
-    /// Imports the archive of an upload into its workspace, as its user, and throws the
-    /// upload away: checks that every part is there, joins them into one file on the
-    /// local disk, and imports from that. The caller has checked again that the user may
-    /// import into the workspace. Returns what the import left out.
+    /// [`App::import_upload_with_format`] as `fvoci`, returning what the import left
+    /// out.
     ///
     /// # Errors
     ///
-    /// Returns a bad request for an upload of a file, or one that misses parts (left as
-    /// it is); a conflict if it is being completed or thrown away already; and the
-    /// errors of the import, with the upload thrown away.
+    /// As [`App::import_upload_with_format`].
     #[cfg(any(test, feature = "test-util"))]
     pub async fn import_upload(&self, upload: &Upload) -> Result<super::super::Imported, AppError> {
         let summary = self
@@ -173,12 +169,17 @@ impl App {
         })
     }
 
-    /// Imports an upload in parts as `format` (`fvoci`, `trello`, or `notion`) into its
-    /// workspace as its user, throwing the upload away once all parts are present.
+    /// Imports the archive of an upload as `format` (`fvoci`, `trello`, or `notion`)
+    /// into its workspace, as its user, and throws the upload away: checks that every
+    /// part is there, joins them into one file on the local disk, and imports from that.
+    /// The caller has checked again that the user may import into the workspace.
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`App::import_upload`] and [`App::import_external_archive`].
+    /// Returns a bad request for an upload of a file, or one that misses parts (left as
+    /// it is); a conflict if it is being completed or thrown away already; and the
+    /// errors of the import (as [`App::import_external_archive`]), with the upload
+    /// thrown away.
     pub async fn import_upload_with_format(
         &self,
         upload: &Upload,

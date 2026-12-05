@@ -575,7 +575,7 @@ impl App {
             return Err(AppError::invitation_required());
         }
         store
-            .confirm_signup_alone_with_audit(signup, proof, now, operator_audit)
+            .confirm_signup_alone(signup, proof, now, operator_audit)
             .await
             .map_err(account_error)
     }

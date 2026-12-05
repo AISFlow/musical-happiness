@@ -16,7 +16,6 @@ use percent_encoding::percent_decode_str;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
-use crate::app::App;
 use crate::client_address::{self, ClientAddress};
 use crate::config::TrustedProxies;
 use crate::connection::Connection;
@@ -78,7 +77,8 @@ const PROBE_PATHS: [&str; 1] = ["/api/v1/ready"];
 
 /// Logs every request: method, path, status, duration, client address and the
 /// identifier it gave the request, inside the span `request` that every log line of the
-/// request carries: its `request_id`, and its `org_id` once [`note_organization`] knows.
+/// request carries: its `request_id`, and its `org_id` once
+/// [`App::note_organization`](crate::app::App::note_organization) knows.
 ///
 /// The identifier is a random one of this server's making. It goes into the span,
 /// into the `x-request-id` response header and into the body of an error answer (its
@@ -130,15 +130,6 @@ pub(crate) async fn log_request(
         _ => line!(info),
     });
     response
-}
-
-/// Names the organization `app` reaches on the span of the request being served
-/// ([`log_request`]), so that its lines from here on carry it: called where a request
-/// enters its organization.
-pub(crate) fn note_organization(app: &App) {
-    if let Some(org_id) = app.store().tenant().org_id() {
-        tracing::Span::current().record("org_id", tracing::field::display(org_id));
-    }
 }
 
 /// Puts the identifier of the request on its response: into the header, and into the

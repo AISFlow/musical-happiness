@@ -93,6 +93,15 @@ impl Reach {
 }
 
 impl App {
+    /// Names the organization this handle reaches on the span of the request being
+    /// served (`request_log::log_request`), so that its lines from here on carry it:
+    /// called where a request enters its organization.
+    pub(crate) fn note_organization(&self) {
+        if let Some(org_id) = self.store.tenant().org_id() {
+            tracing::Span::current().record("org_id", tracing::field::display(org_id));
+        }
+    }
+
     /// The same server, reaching the rows of `tenant`: of the organization a request
     /// names, of the system organization that holds the built-in templates, or of all
     /// ([`Tenant::System`], for the work the server does on nobody's behalf).
