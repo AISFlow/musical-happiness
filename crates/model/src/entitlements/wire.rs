@@ -21,12 +21,8 @@ pub struct EntitlementOverrides {
     pub form_submissions_per_month: Option<u64>,
     /// Messages of its workspaces' mail in a calendar month (UTC).
     pub workspace_mail_per_month: Option<u64>,
-    /// Whether its forms may leave out the badge of the service.
-    pub can_hide_form_badge: Option<bool>,
     /// Whether it may take only sessions made through its provider.
     pub can_require_sso: Option<bool>,
-    /// Whether it may export its audit log.
-    pub can_export_audit_log: Option<bool>,
     /// Personal API tokens one member has that reach its workspaces.
     pub max_api_tokens_per_member: Option<u64>,
     /// Webhooks of the organization.
@@ -50,11 +46,7 @@ impl EntitlementOverrides {
                 self.workspace_mail_per_month,
                 tier.workspace_mail_per_month,
             ),
-            can_hide_form_badge: self.can_hide_form_badge.unwrap_or(tier.can_hide_form_badge),
             can_require_sso: self.can_require_sso.unwrap_or(tier.can_require_sso),
-            can_export_audit_log: self
-                .can_export_audit_log
-                .unwrap_or(tier.can_export_audit_log),
             max_api_tokens_per_member: number(
                 self.max_api_tokens_per_member,
                 tier.max_api_tokens_per_member,
@@ -79,12 +71,8 @@ pub struct EntitlementsView {
     pub form_submissions_per_month: Option<u64>,
     /// Messages of its workspaces' mail in a calendar month (UTC).
     pub workspace_mail_per_month: Option<u64>,
-    /// Whether its forms may leave out the badge of the service.
-    pub can_hide_form_badge: bool,
     /// Whether it may take only sessions made through its provider.
     pub can_require_sso: bool,
-    /// Whether it may export its audit log.
-    pub can_export_audit_log: bool,
     /// Personal API tokens one member has that reach its workspaces.
     pub max_api_tokens_per_member: Option<u64>,
     /// Webhooks of the organization.
@@ -99,9 +87,7 @@ impl From<Entitlements> for EntitlementsView {
             max_file_bytes: resolved.max_file_bytes.get(),
             form_submissions_per_month: resolved.form_submissions_per_month.get(),
             workspace_mail_per_month: resolved.workspace_mail_per_month.get(),
-            can_hide_form_badge: resolved.can_hide_form_badge,
             can_require_sso: resolved.can_require_sso,
-            can_export_audit_log: resolved.can_export_audit_log,
             max_api_tokens_per_member: resolved.max_api_tokens_per_member.get(),
             max_org_webhooks: resolved.max_org_webhooks.get(),
         }
@@ -250,9 +236,7 @@ impl EntitlementOverrides {
             Capability::WorkspaceMailPerMonth => self.workspace_mail_per_month,
             Capability::MaxApiTokensPerMember => self.max_api_tokens_per_member,
             Capability::MaxOrgWebhooks => self.max_org_webhooks,
-            Capability::CanHideFormBadge
-            | Capability::CanRequireSso
-            | Capability::CanExportAuditLog => None,
+            Capability::CanRequireSso => None,
         }
     }
 }

@@ -7,13 +7,15 @@ use fvoci_model::{Capability, EntitlementMode, Limit};
 
 use super::OverPlan;
 use super::ledger::counted;
-use super::plans::{PlanRead, read_plan};
+use super::plans::{OrgPlan, PlanRead, read_plan};
 use crate::api_tokens::TokenToIssue;
 use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 
 /// Lets `user_id` become a member of the scope's organization only while its plan
-/// allows one more: a member already, who is let in again, is not counted anew.
+/// allows one more: a member already, who is let in again, is not counted anew. The plan
+/// is held only where it bounds the members: an account's own space, which joins its
+/// organization in the transaction of the account, holds nothing.
 ///
 /// # Errors
 ///
@@ -28,24 +30,21 @@ pub(crate) async fn room_for_member(
         return Ok(());
     }
     let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
-    let mut sql = scope.sql("SELECT 1 FROM organization_members WHERE org_id = ");
-    sql.bind(Id(&org_id))
-        .push_bind(" AND user_id = ", Id(user_id));
-    if scope.exists(sql).await? {
+    let bound = |plan: OrgPlan| plan.resolve(mode).max_members;
+    if bound(read_plan(scope, &org_id, PlanRead::Read).await?) == Limit::Unlimited {
         return Ok(());
     }
-    let most = read_plan(scope, &org_id, PlanRead::Held)
+    let most = bound(read_plan(scope, &org_id, PlanRead::Held).await?);
+    let mut sql = scope.sql("SELECT COUNT(*), COALESCE(bool_or(user_id = ");
+    sql.bind(Id(user_id)).push_bind(
+        "), false) FROM organization_members WHERE org_id = ",
+        Id(&org_id),
+    );
+    let row = scope
+        .fetch_optional(sql)
         .await?
-        .resolve(mode)
-        .max_members;
-    if matches!(most, Limit::Unlimited) {
-        return Ok(());
-    }
-    let mut sql = scope.sql("SELECT COUNT(*) FROM organization_members WHERE org_id = ");
-    sql.bind(Id(&org_id));
-    let members: i64 = scope.first(sql).await?.unwrap_or(0);
-    let one_more = counted(members)?.saturating_add(1);
-    if most.admits(one_more) {
+        .ok_or_else(|| StoreError::not_found("organization members"))?;
+    if row.bool(1)? || most.admits(counted(row.int(0)?)?.saturating_add(1)) {
         Ok(())
     } else {
         Err(OverPlan::Limit(Capability::MaxMembers).into())

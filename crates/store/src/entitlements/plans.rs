@@ -18,11 +18,11 @@ const PLAN_COLUMNS: &str = "e.org_id, o.kind, o.name, e.tier, e.alpha_early_adop
      e.granted_by, e.granted_at, e.reason, \
      (o.kind = 'shared' AND NOT o.is_system AND o.deleted_at IS NULL), \
      t.max_members, t.max_storage_bytes, t.max_file_bytes, t.form_submissions_per_month, \
-     t.workspace_mail_per_month, t.can_hide_form_badge, t.can_require_sso, \
-     t.can_export_audit_log, t.max_api_tokens_per_member, t.max_org_webhooks, \
+     t.workspace_mail_per_month, t.can_require_sso, t.max_api_tokens_per_member, \
+     t.max_org_webhooks, \
      e.max_members, e.max_storage_bytes, e.max_file_bytes, e.form_submissions_per_month, \
-     e.workspace_mail_per_month, e.can_hide_form_badge, e.can_require_sso, \
-     e.can_export_audit_log, e.max_api_tokens_per_member, e.max_org_webhooks";
+     e.workspace_mail_per_month, e.can_require_sso, e.max_api_tokens_per_member, \
+     e.max_org_webhooks";
 
 /// The tables of [`PLAN_COLUMNS`], up to the organization's identifier.
 const PLAN_FROM: &str = " FROM org_entitlements AS e \
@@ -169,15 +169,7 @@ async fn write_grant(
             ", workspace_mail_per_month = ",
             count(overrides.workspace_mail_per_month)?,
         )
-        .push_bind(
-            ", can_hide_form_badge = ",
-            flag(overrides.can_hide_form_badge),
-        )
         .push_bind(", can_require_sso = ", flag(overrides.can_require_sso))
-        .push_bind(
-            ", can_export_audit_log = ",
-            flag(overrides.can_export_audit_log),
-        )
         .push_bind(
             ", max_api_tokens_per_member = ",
             count(overrides.max_api_tokens_per_member)?,
@@ -277,7 +269,7 @@ fn plan_from_row(row: &Row) -> Result<OrgPlan, StoreError> {
         reason: row.text(7)?,
         grantable: row.bool(8)?,
         tier_values: tier_values(row, TIER_VALUES_AT)?,
-        overrides: overrides(row, TIER_VALUES_AT + 10)?,
+        overrides: overrides(row, TIER_VALUES_AT + 8)?,
     })
 }
 
@@ -301,11 +293,9 @@ fn tier_values(row: &Row, at: usize) -> Result<Entitlements, StoreError> {
         max_file_bytes: limit(2)?,
         form_submissions_per_month: limit(3)?,
         workspace_mail_per_month: limit(4)?,
-        can_hide_form_badge: row.bool(at + 5)?,
-        can_require_sso: row.bool(at + 6)?,
-        can_export_audit_log: row.bool(at + 7)?,
-        max_api_tokens_per_member: limit(8)?,
-        max_org_webhooks: limit(9)?,
+        can_require_sso: row.bool(at + 5)?,
+        max_api_tokens_per_member: limit(6)?,
+        max_org_webhooks: limit(7)?,
     })
 }
 
@@ -317,10 +307,8 @@ fn overrides(row: &Row, at: usize) -> Result<EntitlementOverrides, StoreError> {
         max_file_bytes: number(row, at + 2)?,
         form_submissions_per_month: number(row, at + 3)?,
         workspace_mail_per_month: number(row, at + 4)?,
-        can_hide_form_badge: row.opt_bool(at + 5)?,
-        can_require_sso: row.opt_bool(at + 6)?,
-        can_export_audit_log: row.opt_bool(at + 7)?,
-        max_api_tokens_per_member: number(row, at + 8)?,
-        max_org_webhooks: number(row, at + 9)?,
+        can_require_sso: row.opt_bool(at + 5)?,
+        max_api_tokens_per_member: number(row, at + 6)?,
+        max_org_webhooks: number(row, at + 7)?,
     })
 }

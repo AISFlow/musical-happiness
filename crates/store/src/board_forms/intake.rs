@@ -61,6 +61,9 @@ pub struct FormTaken {
     pub workspace_id: String,
     /// What the form shows once it was sent, as it was when the card was taken.
     pub thank_you_message: String,
+    /// Whether the card took the month's cap of the organization's plan, and its
+    /// administrators were told: a notification each, and a message queued.
+    pub alerted: bool,
 }
 
 impl Store {
@@ -89,7 +92,7 @@ impl Store {
     /// the form asks to agree to, [`StoreError::Refused`] with every member of the
     /// submission that is refused, [`StoreError::OverPlan`] ([`OverPlan::FormQuota`])
     /// once the organization's forms took the month's cap of its plan and a tenth more
-    /// ([`count_form`]), and what [`Store::insert_blocks`] returns for the card. Nothing
+    /// (`entitlements::count_form`), and what [`Store::insert_blocks`] returns for the card. Nothing
     /// is written for any of them.
     pub async fn submit_board_form<R>(
         &self,
@@ -168,6 +171,7 @@ impl Store {
                 renumbered,
                 workspace_id: board.workspace_id,
                 thank_you_message: form.settings.thank_you_message,
+                alerted: alert,
             })
         })
         .await

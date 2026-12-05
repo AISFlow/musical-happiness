@@ -108,12 +108,8 @@ pub enum Capability {
     /// Messages of its workspaces' mail in a calendar month (UTC): invitations, due
     /// reminders.
     WorkspaceMailPerMonth,
-    /// Its forms may leave out the badge of the service.
-    CanHideFormBadge,
     /// It may take only sessions made through its provider (`sso_required`).
     CanRequireSso,
-    /// It may export its audit log.
-    CanExportAuditLog,
     /// Personal API tokens one member has that reach its workspaces.
     MaxApiTokensPerMember,
     /// Webhooks of the organization.
@@ -133,9 +129,7 @@ words!(
     MaxFileBytes => "max_file_bytes",
     FormSubmissionsPerMonth => "form_submissions_per_month",
     WorkspaceMailPerMonth => "workspace_mail_per_month",
-    CanHideFormBadge => "can_hide_form_badge",
     CanRequireSso => "can_require_sso",
-    CanExportAuditLog => "can_export_audit_log",
     MaxApiTokensPerMember => "max_api_tokens_per_member",
     MaxOrgWebhooks => "max_org_webhooks",
 );
@@ -222,12 +216,8 @@ pub struct Entitlements {
     pub form_submissions_per_month: Limit,
     /// [`Capability::WorkspaceMailPerMonth`].
     pub workspace_mail_per_month: Limit,
-    /// [`Capability::CanHideFormBadge`].
-    pub can_hide_form_badge: bool,
     /// [`Capability::CanRequireSso`].
     pub can_require_sso: bool,
-    /// [`Capability::CanExportAuditLog`].
-    pub can_export_audit_log: bool,
     /// [`Capability::MaxApiTokensPerMember`].
     pub max_api_tokens_per_member: Limit,
     /// [`Capability::MaxOrgWebhooks`].
@@ -242,9 +232,7 @@ impl Entitlements {
         max_file_bytes: Limit::Unlimited,
         form_submissions_per_month: Limit::Unlimited,
         workspace_mail_per_month: Limit::Unlimited,
-        can_hide_form_badge: true,
         can_require_sso: true,
-        can_export_audit_log: true,
         max_api_tokens_per_member: Limit::Unlimited,
         max_org_webhooks: Limit::Unlimited,
     };
@@ -280,9 +268,7 @@ impl Entitlements {
     #[must_use]
     pub const fn allows(&self, capability: Capability) -> bool {
         match capability {
-            Capability::CanHideFormBadge => self.can_hide_form_badge,
             Capability::CanRequireSso => self.can_require_sso,
-            Capability::CanExportAuditLog => self.can_export_audit_log,
             other => !matches!(self.limit(other), Limit::AtMost(0)),
         }
     }
@@ -299,9 +285,7 @@ impl Entitlements {
             Capability::WorkspaceMailPerMonth => self.workspace_mail_per_month,
             Capability::MaxApiTokensPerMember => self.max_api_tokens_per_member,
             Capability::MaxOrgWebhooks => self.max_org_webhooks,
-            Capability::CanHideFormBadge
-            | Capability::CanRequireSso
-            | Capability::CanExportAuditLog => Limit::Unlimited,
+            Capability::CanRequireSso => Limit::Unlimited,
         }
     }
 

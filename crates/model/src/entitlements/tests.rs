@@ -8,9 +8,7 @@ fn tier_of(count: u64) -> Entitlements {
         max_file_bytes: Limit::AtMost(count),
         form_submissions_per_month: Limit::AtMost(count),
         workspace_mail_per_month: Limit::AtMost(count),
-        can_hide_form_badge: false,
         can_require_sso: false,
-        can_export_audit_log: false,
         max_api_tokens_per_member: Limit::AtMost(count),
         max_org_webhooks: Limit::AtMost(count),
     }
@@ -81,7 +79,6 @@ fn an_override_takes_the_place_of_its_tiers_value_up_or_down() {
     assert_eq!(resolved.max_file_bytes, Limit::AtMost(10), "lowered");
     assert_eq!(resolved.max_storage_bytes, Limit::AtMost(1_000), "kept");
     assert!(resolved.can_require_sso, "granted");
-    assert!(!resolved.can_export_audit_log, "kept");
 }
 
 #[test]
@@ -138,8 +135,8 @@ fn a_number_of_zero_lets_nothing() {
     tier.max_org_webhooks = Limit::Unlimited;
     assert!(!tier.allows(Capability::MaxApiTokensPerMember));
     assert!(tier.allows(Capability::MaxOrgWebhooks));
-    assert!(!tier.allows(Capability::CanHideFormBadge));
-    assert_eq!(tier.limit(Capability::CanHideFormBadge), Limit::Unlimited);
+    assert!(!tier.allows(Capability::CanRequireSso));
+    assert_eq!(tier.limit(Capability::CanRequireSso), Limit::Unlimited);
 }
 
 #[test]

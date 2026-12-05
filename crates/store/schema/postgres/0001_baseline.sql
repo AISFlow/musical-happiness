@@ -2855,9 +2855,7 @@ CREATE TABLE entitlement_tiers (
     max_file_bytes bigint,
     form_submissions_per_month bigint,
     workspace_mail_per_month bigint,
-    can_hide_form_badge boolean NOT NULL,
     can_require_sso boolean NOT NULL,
-    can_export_audit_log boolean NOT NULL,
     max_api_tokens_per_member bigint,
     max_org_webhooks bigint,
     CONSTRAINT entitlement_tiers_pkey PRIMARY KEY (tier),
@@ -2870,18 +2868,16 @@ CREATE TABLE entitlement_tiers (
 );
 INSERT INTO entitlement_tiers (tier, max_members, max_storage_bytes, max_file_bytes,
                                form_submissions_per_month, workspace_mail_per_month,
-                               can_hide_form_badge, can_require_sso, can_export_audit_log,
-                               max_api_tokens_per_member, max_org_webhooks)
+                               can_require_sso, max_api_tokens_per_member, max_org_webhooks)
     VALUES
         -- 2 GiB, 100 MiB
-        ('free', 7, 2147483648, 104857600, 100, 200, false, false, false, 1, 1),
+        ('free', 7, 2147483648, 104857600, 100, 200, false, 1, 1),
         -- 20 GiB, 500 MiB
-        ('edu', 50, 21474836480, 524288000, 2000, 2000, false, false, false, 2, 2),
+        ('edu', 50, 21474836480, 524288000, 2000, 2000, false, 2, 2),
         -- 100 GiB, 1 GiB
-        ('team', 50, 107374182400, 1073741824, 10000, 15000, true, false, false, NULL, NULL),
+        ('team', 50, 107374182400, 1073741824, 10000, 15000, false, NULL, NULL),
         -- 500 GiB, 5 GiB: defaults, which an organization's override raises
-        ('enterprise', 1000, 536870912000, 5368709120, 100000, 100000, true, true, true,
-         NULL, NULL);
+        ('enterprise', 1000, 536870912000, 5368709120, 100000, 100000, true, NULL, NULL);
 
 -- The plan of each organization: its tier, who set it (an operator, `granted_by`), when
 -- and why, and for each capability an override that takes the tier's value's place,
@@ -2902,9 +2898,7 @@ CREATE TABLE org_entitlements (
     max_file_bytes bigint,
     form_submissions_per_month bigint,
     workspace_mail_per_month bigint,
-    can_hide_form_badge boolean,
     can_require_sso boolean,
-    can_export_audit_log boolean,
     max_api_tokens_per_member bigint,
     max_org_webhooks bigint,
     CONSTRAINT org_entitlements_pkey PRIMARY KEY (org_id),
