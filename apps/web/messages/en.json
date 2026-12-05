@@ -3830,5 +3830,7 @@
   "boardform_cancel": "Cancel",
   "boardform_no_properties": "This board has no properties a form can ask for. Add a text, select, date or similar property first.",
   "boardform_consent_text_needed": "Write what respondents agree to.",
-  "boardform_refused_at": "The change was not saved. Check: {places}"
+  "boardform_refused_at": "The change was not saved. Check: {places}",
+  "automation_badge": "Automation",
+  "notifications_automation": "Automation “{name}” · {title}"
 }

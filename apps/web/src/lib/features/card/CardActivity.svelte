@@ -111,8 +111,11 @@
   });
   const templates = $derived(board.board?.cardProperties ?? []);
 
+  /** Who did a line: a person, or the board automation by its name then. */
   const nameOf = (line: CardActivityLine): string =>
-    (line.actorId && workspace.userName(line.actorId)) || m['centerPanel.unknown-user']();
+    line.automation?.name ||
+    (line.actorId && workspace.userName(line.actorId)) ||
+    m['centerPanel.unknown-user']();
 </script>
 
 <section
@@ -149,6 +152,14 @@
           <li class="flex min-w-0 flex-col gap-0.5 text-sm" data-kind={line.kind}>
             <p class="flex min-w-0 items-center gap-x-2 text-muted-foreground">
               <span class="min-w-0 truncate font-medium text-foreground">{nameOf(line)}</span>
+              {#if line.automation}
+                <span
+                  class="min-w-0 truncate rounded-sm bg-muted px-1 text-xs font-medium"
+                  data-slot="automation-badge"
+                >
+                  {m.automation_badge()}
+                </span>
+              {/if}
               {#if line.actorTokenName}
                 <span
                   class="min-w-0 truncate rounded-sm bg-muted px-1 text-xs font-medium"

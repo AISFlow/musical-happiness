@@ -345,3 +345,110 @@ async fn an_agent_lists_the_rules_and_turns_one_off_for_an_admin() {
     assert_eq!(problem["status"], 403, "{problem}");
     f.ts.teardown().await;
 }
+
+/// A rule of `trigger` that sets `property` to `option`.
+fn setting(trigger: &Value, property: &str, option: &str) -> Value {
+    json!({
+        "name": format!("{property} to {option}"),
+        "trigger": trigger,
+        "actions": [{"type": "setProperty", "propertyId": property,
+                     "value": {"kind": "option", "optionId": option}}],
+    })
+}
+
+/// Whether `told` holds the card `card_id` with `property` at `option`.
+fn told_with(told: &[Value], card_id: &str, property: &str, option: &str) -> bool {
+    told.iter().any(|message| {
+        message["type"] == json!("blockChanged")
+            && message["block"]["id"] == json!(card_id)
+            && message["block"]["fields"]["properties"][property] == json!(option)
+    })
+}
+
+#[tokio::test]
+async fn every_write_of_a_person_answers_and_tells_what_the_rules_did() {
+    let f = fixture().await;
+    for rule in [
+        setting(&json!({"type": "cardCreated"}), "kind", "idea"),
+        setting(
+            &json!({"type": "propertyChanged", "propertyId": "status", "to": "done"}),
+            "kind",
+            "bug",
+        ),
+        setting(&json!({"type": "commentAdded"}), "status", "doing"),
+    ] {
+        f.ts.client.post(&f.rules(), &rule).await.check_created();
+    }
+    let me = f.ts.client.me().await;
+    let mut socket =
+        WorkspaceSocket::subscribe(&f.ts, &f.ts.client, TEST_WORKSPACE_ID, &me.id).await;
+    socket.drain().await;
+
+    let made = f
+        .card(&f.ts.client, "Made", json!({"status": "todo"}))
+        .await;
+    let made_id = made["id"].as_str().expect("an id");
+    assert_eq!(made["properties"]["kind"], json!("idea"), "{made}");
+    assert!(told_with(&socket.drain().await, made_id, "kind", "idea"));
+
+    let patched: Vec<Value> =
+        f.ts.client
+            .post(
+                &format!("{TEST_WS}/boards/{}/cards/batch-patch", f.board.id),
+                &json!({"cardIds": [made_id], "updatedProperties": {"status": "done"}}),
+            )
+            .await
+            .ok_json();
+    assert_eq!(
+        patched[0]["properties"]["kind"],
+        json!("bug"),
+        "{patched:?}"
+    );
+    assert!(told_with(&socket.drain().await, made_id, "kind", "bug"));
+
+    f.ts.client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards/{made_id}/comments", f.board.id),
+            &json!({"body": {"type": "doc", "content": [{"type": "paragraph",
+                "content": [{"type": "text", "text": "Looking"}]}]}}),
+        )
+        .await
+        .check_created();
+    assert!(
+        told_with(&socket.drain().await, made_id, "status", "doing"),
+        "a comment tells the card the rule moved"
+    );
+
+    let moving = f
+        .card(&f.ts.client, "Moving", json!({"status": "todo"}))
+        .await;
+    let moving_id = moving["id"].as_str().expect("an id");
+    let view: Value =
+        f.ts.client
+            .post(
+                &format!("{TEST_WS}/boards/{}/views", f.board.id),
+                &json!({"title": "Kanban", "viewType": "board", "fields": {"viewType": "board"}}),
+            )
+            .await
+            .created_json();
+    socket.drain().await;
+    let moved: Value =
+        f.ts.client
+            .post(
+                &format!(
+                    "{TEST_WS}/boards/{}/views/{}/card-moves",
+                    f.board.id,
+                    view["view"]["id"].as_str().expect("a view")
+                ),
+                &json!({"cardIds": [moving_id], "groupPropertyId": "status", "groupValue": "done"}),
+            )
+            .await
+            .ok_json();
+    assert_eq!(
+        moved["cards"][0]["properties"]["kind"],
+        json!("bug"),
+        "{moved}"
+    );
+    assert!(told_with(&socket.drain().await, moving_id, "kind", "bug"));
+    f.ts.teardown().await;
+}

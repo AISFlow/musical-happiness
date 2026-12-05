@@ -35,13 +35,7 @@ impl App {
     pub fn new(settings: Settings, store: Store, files: FileBackend) -> anyhow::Result<Self> {
         let config = settings.config();
         let metrics = store_metrics::set_up(config, &store)?;
-        store.set_comment_versions_kept(config.max_comment_versions);
-        store.set_body_versions_kept(config.collab.collab_body_versions);
-        store.set_body_versions_max_bytes(config.collab.body_versions_max_bytes);
-        store.set_file_versions_kept(config.max_file_versions);
-        // The writes of cards run the rules of their boards, each with its owner's
-        // rights; a store opened before (in a test) keeps the gate it was given.
-        store.run_automations(automations::may_run);
+        Self::set_up_store(config, &store);
         // The authenticator reads what is no organization's (sessions), and asks the
         // directory whose a shared board is: it is given no organization to reach.
         let unscoped_store = store.scoped(Tenant::Unset);
@@ -133,6 +127,17 @@ impl App {
                 schedule_now_millis: std::sync::Mutex::default(),
             }),
         })
+    }
+
+    /// Tells the store what the configuration keeps of the versions of comments, bodies and
+    /// files, and lets the writes of cards run the rules of their boards, each with its
+    /// owner's rights (a store opened before, in a test, keeps the gate it was given).
+    fn set_up_store(config: &Configuration, store: &Store) {
+        store.set_comment_versions_kept(config.max_comment_versions);
+        store.set_body_versions_kept(config.collab.collab_body_versions);
+        store.set_body_versions_max_bytes(config.collab.body_versions_max_bytes);
+        store.set_file_versions_kept(config.max_file_versions);
+        store.run_automations(automations::may_run);
     }
 
     fn outbound_clients(config: &Configuration) -> anyhow::Result<(Webhook, Fetcher)> {

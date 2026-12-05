@@ -228,6 +228,7 @@ fn filed_path(category: &str, board: &str, rest: &str) -> String {
 /// on the board or of the owner ([`content_cases`], [`view_and_attachment_cases`]).
 fn cases() -> Vec<Case> {
     let mut cases = board_cases();
+    cases.extend(automation_cases());
     cases.extend(content_cases());
     cases.extend(view_and_attachment_cases());
     cases
@@ -328,8 +329,13 @@ fn board_cases() -> Vec<Case> {
             |h, i| format!("{TEST_WS}/containers/{}/public-link", h.board[i]),
             |_, _| json!({"enabled": false}),
         ),
-        // Its automations: the rules, one of them (a card stands for a rule nobody
-        // sees), and a dry run.
+    ]
+}
+
+/// The routes of the board's automations: the rules, one of them (a card stands for a
+/// rule nobody sees), and a dry run.
+fn automation_cases() -> Vec<Case> {
+    vec![
         case(
             Method::GET,
             |h, i| format!("{TEST_WS}/boards/{}/automations", h.board[i]),

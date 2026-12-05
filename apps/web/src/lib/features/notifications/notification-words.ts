@@ -1,6 +1,7 @@
 /**
  * What a notification says: who did it (the latest of them, and how many
- * others), what, how many times, and to what. A notification whose subject
+ * others), or the board automation that told the reader, what, how many
+ * times, and to what. A notification whose subject
  * the reader no longer reads says only that there was something.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
@@ -53,6 +54,8 @@ export function notificationText(
       return m.notifications_due_today({ title });
     case 'added_to_container':
       return m.notifications_added_to_container({ who, title });
+    case 'automation':
+      return m.notifications_automation({ name: subject.automationName ?? '', title });
   }
 }
 

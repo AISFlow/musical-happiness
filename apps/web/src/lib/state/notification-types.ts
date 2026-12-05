@@ -15,9 +15,17 @@ import type { ContainerKind } from '../logic/wire.ts';
 import type { SearchKind } from './content-search.ts';
 import type { Paging } from './trash-reads.ts';
 
-/** What a notification tells of, including personal due-review, due-day, course meeting, and container-add notifications. */
+/**
+ * What a notification tells of, including personal due-review, due-day, course meeting,
+ * container-add notifications, and what a board's automation told the reader of.
+ */
 export type NotificationKind =
-  NotifySettingKind | 'due_today' | 'review_due' | 'meeting_upcoming' | 'added_to_container';
+  | NotifySettingKind
+  | 'due_today'
+  | 'review_due'
+  | 'meeting_upcoming'
+  | 'added_to_container'
+  | 'automation';
 
 /** What a notification is about, for a reader who reads it now. */
 export interface NotificationSubject {
@@ -44,6 +52,8 @@ export interface NotificationSubject {
    * `undefined` where they did it themselves.
    */
   agentTokenName?: string | undefined;
+  /** The board automation that told the reader, as it was called then (`automation`). */
+  automationName?: string | undefined;
 }
 
 /** One thing the reader was told. */
