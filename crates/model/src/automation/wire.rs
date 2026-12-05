@@ -195,16 +195,20 @@ pub enum AutomationRunReason {
     /// The card would not take what it writes (the card would be too large, as a write of
     /// it checks): it was skipped, and the write that fired it stands.
     CardRefused,
+    /// What the rules wrote on the card when its deadline was reached was refused (by a
+    /// check of the database): the deadline is taken, and not tried again.
+    WriteFailed,
 }
 
 impl AutomationRunReason {
     /// Every reason, in the order of their declaration.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::OwnerLostAccess,
         Self::StaleSettings,
         Self::ActionCap,
         Self::CompletesRepeating,
         Self::CardRefused,
+        Self::WriteFailed,
     ];
 
     /// The word of the reason, as the API and the database write it.
@@ -216,6 +220,7 @@ impl AutomationRunReason {
             Self::ActionCap => "actionCap",
             Self::CompletesRepeating => "completesRepeating",
             Self::CardRefused => "cardRefused",
+            Self::WriteFailed => "writeFailed",
         }
     }
 }

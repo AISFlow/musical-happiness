@@ -150,7 +150,15 @@ impl Run {
                     fired_by,
                     &after,
                     &board.board.card_properties,
-                ) || !due::claim(scope, self.now, &automation, &after.id, due).await?)
+                ) || !due::claim(
+                    scope,
+                    self.now,
+                    &automation.id,
+                    &zone_of(&automation),
+                    &after.id,
+                    due,
+                )
+                .await?)
             {
                 continue;
             }
@@ -207,6 +215,7 @@ impl Run {
                 Ok(Acted::Paused)
             }
             Decision::Skips(reason) => {
+                let reason = AutomationRunReason::from(reason);
                 let skipped = line(AutomationRunOutcome::Skipped, Some(reason), Vec::new());
                 self.lines.push(skipped);
                 Ok(Acted::Nothing)
@@ -272,6 +281,11 @@ impl Values {
             self.values.insert(property_id, value);
         }
     }
+}
+
+/// The zone of `automation`, in which its days begin.
+fn zone_of(automation: &Automation) -> fvoci_model::TimeZone {
+    automation.settings.time_zone.parse().unwrap_or_default()
 }
 
 /// The card `card_id` of `board` as it is stored now, if it is a live card of it.

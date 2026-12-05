@@ -33,9 +33,30 @@ pub(super) enum Decision {
         card: Box<Block>,
     },
     /// It does nothing this once, for the reason.
-    Skips(AutomationRunReason),
+    Skips(Skip),
     /// It stops running until an admin saves it or turns it on again, for the reason.
     Pauses(AutomationPause),
+}
+
+/// Why a rule does nothing this once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Skip {
+    /// The actions the card has left are too few.
+    ActionCap,
+    /// It would complete a card that repeats.
+    CompletesRepeating,
+    /// The card would not take what it writes.
+    CardRefused,
+}
+
+impl From<Skip> for AutomationRunReason {
+    fn from(skip: Skip) -> Self {
+        match skip {
+            Skip::ActionCap => Self::ActionCap,
+            Skip::CompletesRepeating => Self::CompletesRepeating,
+            Skip::CardRefused => Self::CardRefused,
+        }
+    }
 }
 
 /// What a rule is asked of.
@@ -121,11 +142,11 @@ pub(super) async fn decide(
         Ok(plan) => plan,
         Err(PlanRefusal::Stale) => return Ok(Decision::Pauses(AutomationPause::StaleSettings)),
         Err(PlanRefusal::CompletesRepeating) => {
-            return Ok(Decision::Skips(AutomationRunReason::CompletesRepeating));
+            return Ok(Decision::Skips(Skip::CompletesRepeating));
         }
     };
     if settings.actions.len() > ask.budget {
-        return Ok(Decision::Skips(AutomationRunReason::ActionCap));
+        return Ok(Decision::Skips(Skip::ActionCap));
     }
     // Whom it gives the card to left the workspace: its settings no longer fit.
     let given = settings.users_given_cards();
@@ -139,9 +160,7 @@ pub(super) async fn decide(
             plan,
             card: Box::new(card),
         }),
-        Err(StoreError::InvalidBlock { .. }) => {
-            Ok(Decision::Skips(AutomationRunReason::CardRefused))
-        }
+        Err(StoreError::InvalidBlock { .. }) => Ok(Decision::Skips(Skip::CardRefused)),
         Err(error) => Err(error),
     }
 }

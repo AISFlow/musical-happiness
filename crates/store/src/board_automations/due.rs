@@ -14,9 +14,12 @@
 
 use std::str::FromStr as _;
 
-use fvoci_model::{Automation, Block, TimeZone, day_at, utc_date};
+use fvoci_model::{
+    AutomationRunOutcome, AutomationRunReason, Block, TimeZone, day_at, new_id, utc_date,
+};
 
 use super::engine;
+use super::rows::{self, RunLine};
 use crate::Store;
 use crate::containers;
 use crate::db::{Id, Param, Scope, Sql, Time};
@@ -82,8 +85,10 @@ impl Store {
         Ok(chosen)
     }
 
-    /// Settles the rules on each card chosen, and returns what they changed. A card the
-    /// rules fail on is logged and left for the next sweep.
+    /// Settles the rules on each card chosen, and returns what they changed. A card whose
+    /// rules were refused what they wrote is taken for them, with a line of `writeFailed`
+    /// in their logs ([`refused`]); a card they failed on otherwise is left for the next
+    /// sweep.
     pub(crate) async fn settle_chosen(
         &self,
         chosen: Vec<Chosen>,
@@ -104,10 +109,24 @@ impl Store {
                         blocks,
                     }),
                     Ok(_) => {}
+                    Err(error) if refused(&error) => {
+                        tracing::warn!(
+                            %error,
+                            card_id = %candidate.card_id,
+                            "the automations of a deadline were refused; it is taken"
+                        );
+                        if let Err(error) = store.refuse_due(&board_id, &candidate).await {
+                            tracing::warn!(
+                                %error,
+                                card_id = %candidate.card_id,
+                                "a refused deadline could not be taken"
+                            );
+                        }
+                    }
                     Err(error) => tracing::warn!(
                         %error,
                         card_id = %candidate.card_id,
-                        "the automations of a deadline failed"
+                        "the automations of a deadline failed; the next sweep tries again"
                     ),
                 }
             }
@@ -136,6 +155,71 @@ impl Store {
             engine::settle_written(scope, &mut []).await
         })
         .await
+    }
+
+    /// Takes the deadline of a card whose rules were refused what they wrote for each
+    /// rule of `dueReached` of the board that reached it, with a line of `writeFailed`
+    /// in its log: in a transaction of its own, under the board's lock as
+    /// [`Store::settle_due`].
+    async fn refuse_due(&self, board_id: &str, candidate: &Candidate) -> Result<(), StoreError> {
+        self.transaction(async |scope| {
+            if !containers::lock_container(scope, board_id).await?
+                || still_due(scope, board_id, &candidate.card_id)
+                    .await?
+                    .as_ref()
+                    != Some(&candidate.due)
+            {
+                return Ok(());
+            }
+            let now = scope.now_millis();
+            let mut lines = Vec::new();
+            for (rule_id, zone) in due_rules(scope, board_id).await? {
+                if claim(
+                    scope,
+                    now,
+                    &rule_id,
+                    &zone,
+                    &candidate.card_id,
+                    &candidate.due,
+                )
+                .await?
+                {
+                    lines.push(RunLine {
+                        id: new_id(),
+                        automation_id: rule_id,
+                        card_id: candidate.card_id.clone(),
+                        outcome: AutomationRunOutcome::Skipped,
+                        reason: Some(AutomationRunReason::WriteFailed),
+                        effects: Vec::new(),
+                    });
+                }
+            }
+            rows::log_runs(scope, &lines).await
+        })
+        .await
+    }
+}
+
+/// Whether what the rules wrote on a card was refused, so that every sweep would fail
+/// on it again: by a check of the store, or of the database (a value it cannot take, a
+/// constraint, a trigger's exception: the classes 22, 23 and P0 of SQLSTATE), not by a
+/// conflict with another transaction (a key taken at the same time, a deadlock) or a
+/// connection lost, which the next sweep may not meet.
+fn refused(error: &StoreError) -> bool {
+    match error {
+        StoreError::Database(sqlx::Error::Database(error)) => error.code().is_some_and(|code| {
+            code != "23505"
+                && ["22", "23", "P0"]
+                    .iter()
+                    .any(|class| code.starts_with(class))
+        }),
+        StoreError::InvalidBlock { .. }
+        | StoreError::Block(_)
+        | StoreError::InvalidBody { .. }
+        | StoreError::Refused(_)
+        | StoreError::TimeOutOfRange(_)
+        | StoreError::InvalidId(_) => true,
+        _ => false,
     }
 }
 
@@ -177,16 +261,11 @@ struct DueRule {
     today: Option<String>,
 }
 
-/// The rules of `dueReached` that run on the board `board_id`, each with the day it is
-/// at `now` in its zone, as [`claim`] reads it.
-///
-/// The day is named here, not in SQL: the zones are named as the server names them
-/// (`jiff`'s tables), which PostgreSQL's own (`AT TIME ZONE`) may lack or tell apart.
+/// The rules of `dueReached` that run on the board `board_id`, each with its zone.
 async fn due_rules(
     scope: &mut Scope<'_>,
     board_id: &str,
-    now: i64,
-) -> Result<Vec<DueRule>, StoreError> {
+) -> Result<Vec<(String, TimeZone)>, StoreError> {
     let mut sql = scope.sql("SELECT id, time_zone FROM board_automations WHERE ");
     sql.push_bind("container_id = ", Id(board_id))
         .push(" AND enabled AND paused_reason IS NULL AND ")
@@ -198,10 +277,7 @@ async fn due_rules(
         .iter()
         .map(|row| {
             let zone = TimeZone::from_str(&row.text(1)?).unwrap_or_default();
-            Ok(DueRule {
-                id: row.id(0)?,
-                today: day_at(now, &zone),
-            })
+            Ok((row.id(0)?, zone))
         })
         .collect()
 }
@@ -254,7 +330,17 @@ pub(crate) async fn candidates_sql(
     else {
         return Ok(None);
     };
-    let rules = due_rules(scope, board_id, now).await?;
+    // The day of each rule is named here, as `claim` names it, not in SQL: the zones are
+    // the server's (`jiff`'s tables), which PostgreSQL's own (`AT TIME ZONE`) may lack or
+    // tell apart.
+    let rules: Vec<DueRule> = due_rules(scope, board_id)
+        .await?
+        .into_iter()
+        .map(|(id, zone)| DueRule {
+            today: day_at(now, &zone),
+            id,
+        })
+        .collect();
     if rules.is_empty() {
         return Ok(None);
     }
@@ -320,17 +406,17 @@ impl Due {
     }
 }
 
-/// Whether the rule takes the deadline `due` of the card: it was reached in the
-/// rule's zone, and the rule had not fired on it.
+/// Whether the rule `rule_id`, of the zone `zone`, takes the deadline `due` of the
+/// card: it was reached in the zone, and the rule had not fired on it.
 pub(super) async fn claim(
     scope: &mut Scope<'_>,
     now: i64,
-    automation: &Automation,
+    rule_id: &str,
+    zone: &TimeZone,
     card_id: &str,
     due: &Due,
 ) -> Result<bool, StoreError> {
-    let zone = TimeZone::from_str(&automation.settings.time_zone).unwrap_or_default();
-    if !due.reached(&zone, now) {
+    if !due.reached(zone, now) {
         return Ok(false);
     }
     let mut sql = scope.sql(
@@ -338,7 +424,7 @@ pub(super) async fn claim(
          VALUES (",
     );
     sql.changing_no_access()
-        .bind(Id(&automation.id))
+        .bind(Id(rule_id))
         .push_bind(", ", Id(card_id))
         .push_bind(", ", due.key())
         .push_bind(", ", Time(now))

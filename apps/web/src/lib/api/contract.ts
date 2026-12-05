@@ -9921,7 +9921,7 @@ export interface components {
          *     names.
          * @enum {string}
          */
-        AutomationRunReason: "ownerLostAccess" | "staleSettings" | "actionCap" | "completesRepeating" | "cardRefused";
+        AutomationRunReason: "ownerLostAccess" | "staleSettings" | "actionCap" | "completesRepeating" | "cardRefused" | "writeFailed";
         /** @description What a board's admins set of a rule. */
         AutomationSettings: {
             /** @description What it does, in order; at least one. */

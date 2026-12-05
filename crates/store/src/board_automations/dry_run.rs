@@ -2,13 +2,13 @@
 //! would do, read in one snapshot that writes nothing.
 
 use fvoci_model::{
-    AUTOMATION_ACTIONS_PER_CARD, AutomationDryRun, AutomationDryRunRequest, AutomationEvent,
-    AutomationRunReason, Block, BlockFields, BlockType, CARD_VALUES_FIELD, Container,
-    ContainerKind, DryRunRule, DryRunVerdict, JsonMap,
+    AUTOMATION_ACTIONS_PER_CARD, AutomationDryRun, AutomationDryRunRequest, AutomationEvent, Block,
+    BlockFields, BlockType, CARD_VALUES_FIELD, Container, ContainerKind, DryRunRule, DryRunVerdict,
+    JsonMap,
 };
 use serde_json::Value;
 
-use super::decide::{Ask, Decision, Owners, decide};
+use super::decide::{Ask, Decision, Owners, Skip, decide};
 use super::rows::{RULE_COLUMNS, automation_of};
 use crate::Store;
 use crate::blocks;
@@ -154,15 +154,12 @@ impl Asking<'_> {
     }
 }
 
-/// What a dry run says of a rule that would do nothing this once for `reason`.
-const fn verdict_of(reason: AutomationRunReason) -> DryRunVerdict {
-    match reason {
-        AutomationRunReason::ActionCap => DryRunVerdict::ActionCap,
-        AutomationRunReason::CompletesRepeating => DryRunVerdict::CompletesRepeating,
-        AutomationRunReason::CardRefused => DryRunVerdict::CardRefused,
-        AutomationRunReason::OwnerLostAccess | AutomationRunReason::StaleSettings => {
-            DryRunVerdict::Paused
-        }
+/// What a dry run says of a rule that would do nothing this once, for `skip`.
+const fn verdict_of(skip: Skip) -> DryRunVerdict {
+    match skip {
+        Skip::ActionCap => DryRunVerdict::ActionCap,
+        Skip::CompletesRepeating => DryRunVerdict::CompletesRepeating,
+        Skip::CardRefused => DryRunVerdict::CardRefused,
     }
 }
 

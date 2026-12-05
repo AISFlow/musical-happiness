@@ -22,6 +22,7 @@ mod block_reads_and_patches;
 mod blocks;
 mod blocks_and_deletion;
 mod board_automation_due;
+mod board_automation_due_failures;
 mod board_automation_limits;
 mod board_automation_runs;
 mod board_automation_writes;

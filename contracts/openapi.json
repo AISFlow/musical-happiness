@@ -1556,7 +1556,8 @@
           "staleSettings",
           "actionCap",
           "completesRepeating",
-          "cardRefused"
+          "cardRefused",
+          "writeFailed"
         ],
         "type": "string"
       },
