@@ -37,8 +37,10 @@ fn propfind_lock_and_mkcol_bodies_read_back_the_same() {
     ];
     for body in propfinds {
         let read = Propfind::parse(body).expect("reads");
-        let again = Propfind::parse(&written::propfind(&read)).expect("reads back");
+        let written = written::propfind(&read);
+        let again = Propfind::parse(&written).expect("reads back");
         assert_eq!(again, read);
+        assert_eq!(written::propfind(&again), written, "written the same twice");
     }
     let locks = [
         "<D:lockinfo xmlns:D='DAV:'><D:lockscope><D:shared/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>",
@@ -48,8 +50,12 @@ fn propfind_lock_and_mkcol_bodies_read_back_the_same() {
         let LockRequest::New(info) = LockRequest::parse(body.as_bytes()).expect("reads") else {
             panic!("a new lock: {body}");
         };
-        let again = LockRequest::parse(&written::lockinfo(&info)).expect("reads back");
-        assert_eq!(again, LockRequest::New(info));
+        let written = written::lockinfo(&info);
+        let LockRequest::New(again) = LockRequest::parse(&written).expect("reads back") else {
+            panic!("a new lock again: {body}");
+        };
+        assert_eq!(again, info);
+        assert_eq!(written::lockinfo(&again), written, "written the same twice");
     }
     let mkcols = [
         SPECIAL_RESOURCE,
@@ -57,8 +63,10 @@ fn propfind_lock_and_mkcol_bodies_read_back_the_same() {
     ];
     for body in mkcols {
         let read = Mkcol::parse(body.as_bytes()).expect("reads");
-        let again = Mkcol::parse(&written::mkcol(&read)).expect("reads back");
+        let written = written::mkcol(&read);
+        let again = Mkcol::parse(&written).expect("reads back");
         assert_eq!(again, read);
+        assert_eq!(written::mkcol(&again), written, "written the same twice");
     }
 }
 

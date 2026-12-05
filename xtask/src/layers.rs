@@ -61,8 +61,9 @@ impl Layer {
 ///   the logic and the worker ask it, and only it names `yrs`: bytes from outside are
 ///   read there, after its scan, and nowhere else.
 /// * **webdav** is WebDAV as its RFCs write it: methods, headers and the XML of the
-///   bodies, without input or output, storage or names. Only it names `quick_xml`'s
-///   reader and writer; what may ask it is the decision of the routes that serve it.
+///   bodies, without input or output, storage or names. Of what is in no layer it names
+///   only what its entry lists; which layers may ask it is for the routes that serve
+///   it to decide.
 /// * **worker** is the process the server starts to hold those documents, so that
 ///   the Y library never runs in the server's own process. It names the documents and
 ///   its frames on a pipe, and of the rest only what its entry lists: no file, socket,
@@ -168,7 +169,7 @@ pub(crate) const LAYERS: &[Layer] = &[
         owns: &["fvoci_webdav"],
         may_use: &["model"],
         handles: &[],
-        // Bytes in, bytes out: no file, socket, process, thread, clock or runtime.
+        // Bytes in, bytes out: no file, socket, process, thread or runtime of std.
         unlayered: Some(&[
             "std::borrow::Cow",
             "std::collections::BTreeMap",

@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::method::Method;
-use crate::xml::{Precondition, Status};
+use crate::xml::{Precondition, ResourceKind, Status};
 
 /// A header this crate reads, as its errors name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +40,7 @@ pub enum HeaderError {
     /// The header does not follow its grammar.
     #[error("the {0} header is malformed")]
     Malformed(Header),
-    /// A depth the method does not take (`COPY` with `Depth: 1`).
+    /// A depth the method does not take (`COPY` of a collection with `Depth: 1`).
     #[error("{method} takes no Depth: {depth}")]
     DepthNotAllowed {
         /// The method of the request.
@@ -48,8 +48,8 @@ pub enum HeaderError {
         /// The depth it asked for.
         depth: Depth,
     },
-    /// `PROPFIND` asked for every level below it (or named no depth, which means that):
-    /// RFC 4918 §9.1 lets a server refuse it, and this one does.
+    /// `PROPFIND` asked for every level below a collection (or named no depth, which
+    /// means that): RFC 4918 §9.1 lets a server refuse it, and this one does.
     #[error("PROPFIND answers Depth 0 and 1 only")]
     InfinitePropfind,
     /// An `If` header with more conditions than [`IfHeader`](crate::IfHeader) reads.
@@ -91,32 +91,54 @@ pub enum Depth {
 }
 
 impl Depth {
-    /// The depth `method` acts at, from its `Depth` header (`None` when there is none).
+    /// The depth `method` acts at on `target`, from its `Depth` header (`None` when
+    /// there is none).
     ///
-    /// The rule is the method's (RFC 4918 §9): a missing header means `infinity` for
-    /// all five that take one. `PROPFIND` takes 0 and 1 and refuses `infinity`
-    /// (§9.1, [`HeaderError::InfinitePropfind`]); `COPY` and `LOCK` take 0 and
-    /// `infinity` (§9.8.3, §9.10.3); `MOVE` and `DELETE` act on a whole collection and
-    /// take `infinity` alone (§9.9.2, §9.6.1). The other methods define no depth and act
-    /// on the resource alone: they get [`Depth::Zero`], whatever the header says. A
-    /// `LOCK` that refreshes a lock ignores the header (§9.10.2) and does not ask.
+    /// The rules are the method's (RFC 4918 §9), and four of them are about
+    /// collections. On a collection a missing header means `infinity`: `PROPFIND` takes
+    /// 0 and 1 and refuses `infinity` (§9.1, [`HeaderError::InfinitePropfind`]), `COPY`
+    /// takes 0 and `infinity` (§9.8.3), `MOVE` and `DELETE` take `infinity` alone
+    /// (§9.9.2, §9.6.1). On a resource that is not a collection, or an unmapped URL,
+    /// those four act on the resource alone: [`Depth::Zero`], once the header reads.
+    /// `LOCK` takes 0 and `infinity` on either, a missing header meaning `infinity`
+    /// (§9.10.3); a `LOCK` that refreshes a lock ignores the header (§9.10.2) and does
+    /// not ask. The other methods define no depth and get [`Depth::Zero`], whatever the
+    /// header says.
     ///
     /// # Errors
     ///
     /// [`HeaderError::Malformed`] for a value other than `0`, `1` or `infinity`,
     /// [`HeaderError::InfinitePropfind`] and [`HeaderError::DepthNotAllowed`] as above.
-    pub fn for_method(method: Method, value: Option<&[u8]>) -> Result<Depth, HeaderError> {
-        let allowed: &[Depth] = match method {
-            Method::Propfind => &[Depth::Zero, Depth::One],
-            Method::Copy | Method::Lock => &[Depth::Zero, Depth::Infinity],
-            Method::Move | Method::Delete => &[Depth::Infinity],
-            Method::Options
-            | Method::Proppatch
-            | Method::Mkcol
-            | Method::Get
-            | Method::Head
-            | Method::Put
-            | Method::Unlock => return Ok(Depth::Zero),
+    pub fn for_method(
+        method: Method,
+        target: ResourceKind,
+        value: Option<&[u8]>,
+    ) -> Result<Depth, HeaderError> {
+        let allowed: &[Depth] = match (method, target) {
+            (Method::Lock, _) | (Method::Copy, ResourceKind::Collection) => {
+                &[Depth::Zero, Depth::Infinity]
+            }
+            (Method::Propfind, ResourceKind::Collection) => &[Depth::Zero, Depth::One],
+            (Method::Move | Method::Delete, ResourceKind::Collection) => &[Depth::Infinity],
+            (
+                Method::Propfind | Method::Copy | Method::Move | Method::Delete,
+                ResourceKind::Resource,
+            ) => {
+                if let Some(value) = value {
+                    Depth::parse(value)?;
+                }
+                return Ok(Depth::Zero);
+            }
+            (
+                Method::Options
+                | Method::Proppatch
+                | Method::Mkcol
+                | Method::Get
+                | Method::Head
+                | Method::Put
+                | Method::Unlock,
+                _,
+            ) => return Ok(Depth::Zero),
         };
         let depth = match value {
             None => Depth::Infinity,

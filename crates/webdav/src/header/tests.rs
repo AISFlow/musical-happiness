@@ -2,20 +2,21 @@ use std::time::Duration;
 
 use super::*;
 
+/// The depth of `method` on a collection, where the rules are.
 fn depth(method: Method, value: &str) -> Result<Depth, HeaderError> {
-    Depth::for_method(method, Some(value.as_bytes()))
+    Depth::for_method(method, ResourceKind::Collection, Some(value.as_bytes()))
 }
 
 #[test]
 fn a_missing_depth_is_infinity_which_propfind_refuses_with_its_precondition() {
     for method in [Method::Copy, Method::Move, Method::Delete, Method::Lock] {
         assert_eq!(
-            Depth::for_method(method, None),
+            Depth::for_method(method, ResourceKind::Collection, None),
             Ok(Depth::Infinity),
             "{method}"
         );
     }
-    let refused = Depth::for_method(Method::Propfind, None);
+    let refused = Depth::for_method(Method::Propfind, ResourceKind::Collection, None);
     assert_eq!(refused, Err(HeaderError::InfinitePropfind));
     let error = refused.expect_err("refused above");
     assert_eq!(error.status(), Status::Forbidden);
@@ -55,6 +56,29 @@ fn each_method_takes_the_depths_of_its_section() {
             ),
         }
     }
+}
+
+#[test]
+fn below_a_resource_that_is_no_collection_there_is_nothing() {
+    let file = |method, value: Option<&str>| {
+        Depth::for_method(method, ResourceKind::Resource, value.map(str::as_bytes))
+    };
+    for method in [Method::Propfind, Method::Copy, Method::Move, Method::Delete] {
+        for value in [None, Some("0"), Some("1"), Some("infinity")] {
+            assert_eq!(file(method, value), Ok(Depth::Zero), "{method} {value:?}");
+        }
+        assert_eq!(
+            file(method, Some("2")),
+            Err(HeaderError::Malformed(Header::Depth)),
+            "{method}"
+        );
+    }
+    assert_eq!(file(Method::Lock, None), Ok(Depth::Infinity));
+    assert_eq!(file(Method::Lock, Some("0")), Ok(Depth::Zero));
+    assert!(matches!(
+        file(Method::Lock, Some("1")),
+        Err(HeaderError::DepthNotAllowed { .. })
+    ));
 }
 
 #[test]

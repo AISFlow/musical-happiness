@@ -6,18 +6,23 @@
 //!
 //! | Item | Where the server calls it |
 //! |---|---|
-//! | [`Method`] | the `/dav/…` route parses the request method and dispatches; [`Method::ALL`] is `Allow` of `OPTIONS` and of a 405 |
-//! | [`Depth::for_method`] | `PROPFIND`, `COPY`, `MOVE`, `DELETE` and `LOCK` |
+//! | [`Method`], [`UnknownMethod`] | the `/dav/…` route parses the request method and dispatches; for a method it does not serve, and for `OPTIONS`, [`Method::ALL`] is `Allow` |
+//! | [`Depth::for_method`] | `PROPFIND`, `COPY`, `MOVE`, `DELETE` and `LOCK`, once the target is found and its [`ResourceKind`] known |
 //! | [`Overwrite::from_header`] | `COPY` and `MOVE` |
 //! | [`Timeout`] | `LOCK`, new and refreshed |
+//! | [`HeaderError`], [`Header`] | every header refused: [`HeaderError::status`] and [`HeaderError::precondition`] are the answer, [`Header`] names the header in it |
 //! | [`LockToken`], [`StateToken`] | `LOCK` makes a token, `UNLOCK` reads `Lock-Token`, the store keeps [`LockToken::id`] |
-//! | [`EntityTag`] | `ETag` of `GET`, `HEAD` and `PUT`, and `DAV:getetag` |
-//! | [`IfHeader`] | every method that changes something: the lock tokens it submits and whether it holds |
-//! | [`Href`] | every `<D:href>` the server writes, and `Location` |
+//! | [`EntityTag`], [`EntityTagError`] | `ETag` of `GET`, `HEAD` and `PUT`, and `DAV:getetag`, made by [`EntityTag::strong`] from what the store keeps |
+//! | [`IfHeader`], [`ResourceTag`], [`ResourceState`] | every method that changes something: the lock tokens it submits, then whether it holds, given the state of the request URI and of each tag the route resolves |
+//! | [`Href`], [`HrefError`] | every `<D:href>` the server writes, and `Location`; an error is a name the store should not hold |
 //! | [`Propfind`], [`PropertyUpdate`], [`LockRequest`], [`Mkcol`] | the bodies of `PROPFIND`, `PROPPATCH`, `LOCK` and extended `MKCOL` |
+//! | [`PropertyChange`], [`LockInfo`], [`LockScope`], [`MkcolType`] | what those bodies hold, which the route applies |
+//! | [`BodyError`] | every body refused: [`BodyError::status`] and [`BodyError::precondition`] are the answer |
+//! | [`PropertyName`] | the key the store keeps a dead property under ([`PropertyName::namespace`], [`PropertyName::local_name`]), and which names are live ([`PropertyName::live`]) |
 //! | [`Property`] | a dead property, as `PROPPATCH` sets it, the store keeps it ([`Property::as_xml`], [`Property::from_xml`]) and `PROPFIND` gives it back; also the owner of a lock |
 //! | [`MultiStatus`], [`PropResult`], [`Prop`] | the `207` of `PROPFIND`, `PROPPATCH`, `DELETE`, `COPY`, `MOVE` and `LOCK` |
-//! | [`LiveProperty`], [`LiveName`], [`ActiveLock`], [`HttpTime`] | the properties the server computes, RFC 4331's quota among them |
+//! | [`LiveProperty`], [`LiveName`], [`ActiveLock`], [`ResourceKind`] | the properties the server computes, RFC 4331's quota among them |
+//! | [`HttpTime`], [`TimeError`] | `DAV:creationdate`, `DAV:getlastmodified` and `Last-Modified`, from the store's times |
 //! | [`mkcol_response`], [`lock_response`] | the bodies of extended `MKCOL` and of `LOCK` |
 //! | [`Precondition`], [`Status`] | `<D:error>` bodies, and the status of each error of this crate |
 //! | [`MAX_BODY_BYTES`] | the most a route reads of a request body before it answers 413 |
