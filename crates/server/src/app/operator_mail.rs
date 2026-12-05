@@ -7,14 +7,14 @@
 //! address on the list and lifting it commit their record in the same transaction.
 
 use fvoci_model::{
-    MailSuppression, MailSuppressionAddressRequest, MailSuppressionLookup, MailSuppressionPage,
-    OperatorAuditOutcome, OperatorReasonRequest,
+    MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor, MailSuppressionLookup,
+    MailSuppressionPage, OperatorAuditOutcome, OperatorReasonRequest,
 };
 use serde_json::json;
 
 use super::App;
+use super::OperatorContext;
 use super::operator_compliance::{AuditTarget, audit_outcome, web_audit_entry};
-use super::{OperatorContext, OperatorRegisterQuery};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 
@@ -34,13 +34,14 @@ impl App {
     pub async fn operator_list_mail_suppressions(
         &self,
         ctx: &OperatorContext<'_>,
-        query: OperatorRegisterQuery<'_>,
+        limit: u32,
+        before: Option<&MailSuppressionCursor>,
     ) -> Result<MailSuppressionPage, AppError> {
         const REASON: &str = "list the suppression list of outgoing mail";
-        let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
         let listed = self
             .store()
-            .list_mail_suppressions(limit, query.before)
+            .list_mail_suppressions(limit, before)
             .await
             .map_err(AppError::from);
         let (outcome, detail) = match &listed {
@@ -164,7 +165,8 @@ impl App {
             .checked_reason(ctx, LIFT, target, &request.reason)
             .await?;
         let now = now_millis();
-        let lifted = if fvoci_model::is_id(suppression_id) {
+        let is_id = fvoci_model::is_id(suppression_id);
+        let lifted = if is_id {
             self.store()
                 .lift_mail_suppression(suppression_id, |suppression| {
                     let detail = json!({
@@ -185,7 +187,13 @@ impl App {
             Ok(None) => AppError::not_found("mail suppression"),
             Err(error) => error,
         };
-        let detail = json!({ "status": error.status(), "suppressionId": suppression_id });
+        // What is no identifier may be anything typed into the path, an address too: the
+        // record says only that the lift failed.
+        let detail = if is_id {
+            json!({ "status": error.status(), "suppressionId": suppression_id })
+        } else {
+            json!({ "status": error.status() })
+        };
         self.write_web_audit(ctx, LIFT, target, &reason, audit_outcome(&error), detail)
             .await?;
         Err(error)

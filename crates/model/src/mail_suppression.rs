@@ -131,8 +131,10 @@ pub struct MailSuppression {
     pub last_seen_at: i64,
     /// When the address was put on the list, in milliseconds since the Unix epoch.
     pub suppressed_at: i64,
-    /// How many events of the address were received while it is on the list,
-    /// including the one that put it there.
+    /// How many events of the address were received: the bounces for a while counted
+    /// in its window before it was put on the list (a provider's suppression takes them
+    /// along; the operator's starts at one), the event that put it there, and every
+    /// event received while it is on the list.
     pub event_count: i64,
 }
 
@@ -142,9 +144,63 @@ pub struct MailSuppression {
 pub struct MailSuppressionPage {
     /// Suppressions in descending `(suppressedAt, id)` order.
     pub entries: Vec<MailSuppression>,
-    /// Cursor identifier to pass as `before` for the next page, if more entries remain.
+    /// Cursor to pass as `before`, as it is, for the next page, if more entries remain.
+    /// It names a place in the list's order, not an entry, so it still reads on after
+    /// the last entry of this page is lifted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_before: Option<String>,
+}
+
+/// Where a page of the suppression list ended: the time its last suppression was made
+/// and that suppression's identifier, written `<milliseconds>.<identifier>` (the page's
+/// `nextBefore`). It names a place in the list's order, not a suppression, so the next
+/// page reads on after that suppression is lifted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailSuppressionCursor {
+    suppressed_at: i64,
+    id: String,
+}
+
+impl MailSuppressionCursor {
+    /// The cursor of a page whose last entry is `suppression`.
+    #[must_use]
+    pub fn after(suppression: &MailSuppression) -> Self {
+        Self {
+            suppressed_at: suppression.suppressed_at,
+            id: suppression.id.clone(),
+        }
+    }
+
+    /// The cursor `raw` writes, or `None` if it writes none.
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let (at, id) = raw.split_once('.')?;
+        let Ok(suppressed_at) = at.parse::<i64>() else {
+            return None;
+        };
+        crate::is_id(id).then(|| Self {
+            suppressed_at,
+            id: id.to_owned(),
+        })
+    }
+
+    /// When the page's last suppression was made, in milliseconds since the Unix epoch.
+    #[must_use]
+    pub const fn suppressed_at(&self) -> i64 {
+        self.suppressed_at
+    }
+
+    /// The identifier of the page's last suppression.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl fmt::Display for MailSuppressionCursor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.suppressed_at, self.id)
+    }
 }
 
 /// Request naming an address, with the operator's reason: looking it up, or putting

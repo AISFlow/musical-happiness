@@ -10,20 +10,21 @@ use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
 use axum::http::HeaderMap;
 use fvoci_model::{
-    MailSuppression, MailSuppressionAddressRequest, MailSuppressionLookup, MailSuppressionPage,
-    OperatorReasonRequest,
+    MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor, MailSuppressionLookup,
+    MailSuppressionPage, OperatorReasonRequest,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::auth::user_agent;
-use super::contract::params::{MailSuppressionId, OperatorRegisterBefore, OperatorRegisterLimit};
+use super::contract::params::{MailSuppressionBefore, MailSuppressionId, OperatorRegisterLimit};
 use super::contract::tag;
 use super::operator::{RegisterListQuery, client_ip_text, parse_before, parse_limit};
 use super::query::QueryParams;
 use super::{ApiResult, RequiredSession, decode_object, json_response};
-use crate::app::{App, OperatorContext, OperatorRegisterQuery};
+use crate::app::{App, OperatorContext};
 use crate::client_address::ClientAddress;
+use crate::error::AppError;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -50,7 +51,7 @@ fn context<'a>(user_id: &'a str, ip: &'a str, ua: &'a str) -> OperatorContext<'a
 /// `list_mail_suppressions` in `operator_audit_log` before answering.
 #[utoipa::path(
     get, path = "/operator/mail-suppressions", operation_id = "operatorListMailSuppressions",
-    tag = tag::OPERATOR, params(OperatorRegisterLimit, OperatorRegisterBefore),
+    tag = tag::OPERATOR, params(OperatorRegisterLimit, MailSuppressionBefore),
     responses((status = 200, description = "One page of the suppression list.", body = MailSuppressionPage)),
 )]
 async fn list(
@@ -62,11 +63,18 @@ async fn list(
 ) -> ApiResult {
     app.require_operator_step_up(&session).await?;
     let limit = parse_limit(&query.limit)?;
-    let before = parse_before(&query.before);
+    let before = parse_before(&query.before)
+        .map(|raw| {
+            MailSuppressionCursor::parse(raw).ok_or_else(|| {
+                AppError::bad_request("before must be a nextBefore of the list")
+                    .with_parameter("before")
+            })
+        })
+        .transpose()?;
     let (ip, ua) = (client_ip_text(client), user_agent(&headers));
     let ctx = context(&session.user_id, &ip, &ua);
     let page = app
-        .operator_list_mail_suppressions(&ctx, OperatorRegisterQuery { limit, before })
+        .operator_list_mail_suppressions(&ctx, limit, before.as_ref())
         .await?;
     Ok(json_response(&page))
 }

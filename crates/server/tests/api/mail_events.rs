@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use crate::common::{ApiResponse, Setup, TestServer};
 use crate::fake_smtp::FakeSmtp;
 use crate::fake_sns::{
-    FakeSns, MISSING_CERTIFICATE_PATH, TOPIC, UNAVAILABLE_CERTIFICATE_PATH, bounce, complaint,
-    relay_signature,
+    BrokenSesJson, FakeSns, MISSING_CERTIFICATE_PATH, TOPIC, UNAVAILABLE_CERTIFICATE_PATH, bounce,
+    complaint, delivery, relay_signature,
 };
 use crate::metrics::{sample, scrape_until};
 use crate::oidc::secret_key;
@@ -197,11 +197,8 @@ async fn bounces_for_a_while_suppress_at_the_threshold_and_complaints_at_once() 
             ),
         ]
     );
-    let delivery = sns.notification(
-        "d-1",
-        &json!({"notificationType": "Delivery", "delivery": {}}),
-    );
-    post_sns(&ts, &delivery.to_string())
+    let delivered = sns.notification("d-1", &delivery());
+    post_sns(&ts, &delivered.to_string())
         .await
         .check_no_content();
     assert_eq!(listed(&ts).await.len(), 2, "a delivery says nothing");
@@ -213,19 +210,18 @@ async fn whatever_is_not_signed_right_is_refused_alike() {
     let ts = server(&sns, None).await;
     let good = sns.notification("m-1", &bounce("Permanent", "a@example.test", "f-1"));
     let mut wrong_topic = good.clone();
-    wrong_topic["TopicArn"] = json!("arn:aws:sns:us-east-1:123456789012:other");
+    "arn:aws:sns:us-east-1:123456789012:other".clone_into(&mut wrong_topic.topic_arn);
     let wrong_topic = sns.sign(wrong_topic);
     let mut changed = good.clone();
-    changed["Message"] = json!(bounce("Permanent", "b@example.test", "f-1").to_string());
+    changed.message = bounce("Permanent", "b@example.test", "f-1").text();
     let mut stale = good.clone();
-    stale["Timestamp"] = json!("2020-01-01T00:00:00.000Z");
+    "2020-01-01T00:00:00.000Z".clone_into(&mut stale.timestamp);
     let stale = sns.sign(stale);
     let mut elsewhere = good.clone();
-    elsewhere["SigningCertURL"] = json!(
-        "https://evil.example/SimpleNotificationService-0123456789abcdef0123456789abcdef.pem"
-    );
+    "https://evil.example/SimpleNotificationService-0123456789abcdef0123456789abcdef.pem"
+        .clone_into(&mut elsewhere.signing_cert_url);
     let mut version = good.clone();
-    version["SignatureVersion"] = json!("1");
+    "1".clone_into(&mut version.signature_version);
     let mut refusals = Vec::new();
     for body in [
         wrong_topic.to_string(),
@@ -293,11 +289,11 @@ async fn a_certificate_sns_has_not_is_refused_and_one_it_cannot_give_now_is_trie
     let ts = server(&sns, None).await;
     let good = sns.notification("m-1", &bounce("Permanent", "a@example.test", "f-1"));
     let mut elsewhere = good.clone();
-    elsewhere["TopicArn"] = json!("arn:aws:sns:us-east-1:123456789012:other");
+    "arn:aws:sns:us-east-1:123456789012:other".clone_into(&mut elsewhere.topic_arn);
     let uniform = refusal(&post_sns(&ts, &sns.sign(elsewhere).to_string()).await);
     let at = |path: &str| {
         let mut message = good.clone();
-        message["SigningCertURL"] = json!(format!("https://sns.us-east-1.amazonaws.com{path}"));
+        message.signing_cert_url = format!("https://sns.us-east-1.amazonaws.com{path}");
         message.to_string()
     };
     for _ in 0..2 {
@@ -413,16 +409,9 @@ async fn a_subscription_of_a_configured_topic_is_confirmed_and_no_other() {
     let ts = server(&sns, None).await;
     let subscription = |topic: &str, host: &str| {
         let token = "2336412f37fb687f5d51e6e2425f004a";
-        sns.sign(json!({
-            "Type": "SubscriptionConfirmation",
-            "MessageId": "sub-1",
-            "Token": token,
-            "TopicArn": topic,
-            "Message": "You have chosen to subscribe.",
-            "SubscribeURL": format!("https://{host}/?Action=ConfirmSubscription&TopicArn={topic}&Token={token}"),
-            "Timestamp": jiff::Timestamp::now().to_string(),
-        }))
-        .to_string()
+        let url =
+            format!("https://{host}/?Action=ConfirmSubscription&TopicArn={topic}&Token={token}");
+        sns.confirmation(topic, token, url).to_string()
     };
     let other = "arn:aws:sns:us-east-1:123456789012:other";
     let host = "sns.us-east-1.amazonaws.com";
@@ -445,32 +434,45 @@ async fn a_subscription_of_a_configured_topic_is_confirmed_and_no_other() {
     );
 }
 
+/// A body that names `topic` and no more: no message SNS sends, unsigned.
+fn naming_only(topic: &str) -> String {
+    format!(r#"{{"Type":"Notification","TopicArn":"{topic}"}}"#)
+}
+
 /// An address is stopped for its minute by refusals of what claims a configured
-/// topic, and never by messages of other topics: SNS sends every AWS account's topics
-/// from the same addresses, and another account's must not close them to ours.
+/// topic, whatever else it lacks, and never by messages of other topics: SNS sends
+/// every AWS account's topics from the same addresses, and another account's must not
+/// close them to ours.
 #[tokio::test]
 async fn an_address_that_keeps_being_refused_is_stopped_for_its_minute() {
     let sns = FakeSns::start().await;
     let ts = server(&sns, None).await;
+    let another = "arn:aws:sns:us-east-1:210987654321:another-accounts-topic";
     let mut foreign = sns.notification("m-0", &bounce("Permanent", "a@example.test", "f-0"));
-    foreign["TopicArn"] = json!("arn:aws:sns:us-east-1:210987654321:another-accounts-topic");
+    another.clone_into(&mut foreign.topic_arn);
     for _ in 0..30 {
-        assert_eq!(
-            post_sns(&ts, &foreign.to_string()).await.status,
-            StatusCode::FORBIDDEN
-        );
-        assert_eq!(post_sns(&ts, "{}").await.status, StatusCode::FORBIDDEN);
+        for body in [foreign.to_string(), naming_only(another), "{}".to_owned()] {
+            assert_eq!(
+                post_sns(&ts, &body).await.status,
+                StatusCode::FORBIDDEN,
+                "{body}"
+            );
+        }
     }
     let good = sns.notification("m-1", &bounce("Permanent", "a@example.test", "f-1"));
     post_sns(&ts, &good.to_string()).await.check_no_content();
 
-    let mut forged = sns.notification("m-2", &bounce("Permanent", "b@example.test", "f-2"));
-    forged["Message"] = json!("{}");
-    for _ in 0..20 {
-        assert_eq!(
-            post_sns(&ts, &forged.to_string()).await.status,
-            StatusCode::FORBIDDEN
-        );
+    let forged = sns
+        .notification("m-2", &bounce("Permanent", "b@example.test", "f-2"))
+        .carrying(BrokenSesJson("{}"));
+    for _ in 0..10 {
+        for body in [forged.to_string(), naming_only(TOPIC)] {
+            assert_eq!(
+                post_sns(&ts, &body).await.status,
+                StatusCode::FORBIDDEN,
+                "{body}"
+            );
+        }
     }
     let limited = post_sns(&ts, &forged.to_string()).await;
     assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
@@ -480,6 +482,54 @@ async fn an_address_that_keeps_being_refused_is_stopped_for_its_minute() {
         post_sns(&ts, &next.to_string()).await.status,
         StatusCode::TOO_MANY_REQUESTS
     );
+}
+
+/// A notification signed right that says nothing SES says of a bounce or a complaint is
+/// refused, as what is not signed right is (403, counted `refused` and against its
+/// address); one of a kind SES sends that tells the list nothing (a delivery) is taken
+/// and ignored.
+#[tokio::test]
+async fn a_signed_notification_ses_would_not_send_is_refused_and_counted() {
+    let sns = FakeSns::start().await;
+    let ts = server(&sns, None).await;
+    let delivered = sns.notification("d-1", &delivery());
+    post_sns(&ts, &delivered.to_string())
+        .await
+        .check_no_content();
+    let malformed = sns.sign(
+        sns.notification("m-1", &delivery())
+            .carrying(BrokenSesJson(r#"{"notificationType":"Bounce"}"#)),
+    );
+    let uniform = refusal(&post_sns(&ts, &naming_only(TOPIC)).await);
+    for _ in 1..20 {
+        let answer = post_sns(&ts, &malformed.to_string()).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN);
+        assert_eq!(refusal(&answer), uniform);
+    }
+    assert_eq!(
+        post_sns(&ts, &malformed.to_string()).await.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "each was counted against the address"
+    );
+    let metrics = scrape_until(&ts, |body| {
+        sample(
+            body,
+            "fvoci_mail_events_total",
+            &[("endpoint", "sns"), ("result", "refused")],
+        ) == Some(20.0)
+    })
+    .await;
+    assert_eq!(
+        sample(
+            &metrics,
+            "fvoci_mail_events_total",
+            &[("endpoint", "sns"), ("result", "ignored")],
+        ),
+        Some(1.0),
+        "the delivery"
+    );
+    let none = listed(&ts).await;
+    assert!(none.is_empty(), "{none:?}");
 }
 
 #[tokio::test]

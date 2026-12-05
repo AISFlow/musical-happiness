@@ -5841,7 +5841,7 @@
             "type": "string"
           },
           "eventCount": {
-            "description": "How many events of the address were received while it is on the list,\nincluding the one that put it there.",
+            "description": "How many events of the address were received: the bounces for a while counted\nin its window before it was put on the list (a provider's suppression takes them\nalong; the operator's starts at one), the event that put it there, and every\nevent received while it is on the list.",
             "format": "int64",
             "type": "integer"
           },
@@ -5945,7 +5945,7 @@
             "type": "array"
           },
           "nextBefore": {
-            "description": "Cursor identifier to pass as `before` for the next page, if more entries remain.",
+            "description": "Cursor to pass as `before`, as it is, for the next page, if more entries remain.\nIt names a place in the list's order, not an entry, so it still reads on after\nthe last entry of this page is lifted.",
             "type": [
               "string",
               "null"
@@ -18816,7 +18816,7 @@
             }
           },
           {
-            "description": "Exclusive cursor entry identifier from `nextBefore` of the previous page.",
+            "description": "Exclusive cursor from `nextBefore` of the previous page, as it was answered. It names a place in the list, not a suppression, so it still reads on after that suppression is lifted. Anything else is 400.",
             "in": "query",
             "name": "before",
             "required": false,

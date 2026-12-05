@@ -12208,8 +12208,10 @@ export interface components {
             addressRef: string;
             /**
              * Format: int64
-             * @description How many events of the address were received while it is on the list,
-             *     including the one that put it there.
+             * @description How many events of the address were received: the bounces for a while counted
+             *     in its window before it was put on the list (a provider's suppression takes them
+             *     along; the operator's starts at one), the event that put it there, and every
+             *     event received while it is on the list.
              */
             eventCount: number;
             /**
@@ -12262,7 +12264,11 @@ export interface components {
         MailSuppressionPage: {
             /** @description Suppressions in descending `(suppressedAt, id)` order. */
             entries: components["schemas"]["MailSuppression"][];
-            /** @description Cursor identifier to pass as `before` for the next page, if more entries remain. */
+            /**
+             * @description Cursor to pass as `before`, as it is, for the next page, if more entries remain.
+             *     It names a place in the list's order, not an entry, so it still reads on after
+             *     the last entry of this page is lifted.
+             */
             nextBefore?: string | null;
         };
         /**
@@ -18516,7 +18522,7 @@ export interface operations {
             query?: {
                 /** @description Maximum register entries per page (1-200, default 50). */
                 limit?: number;
-                /** @description Exclusive cursor entry identifier from `nextBefore` of the previous page. */
+                /** @description Exclusive cursor from `nextBefore` of the previous page, as it was answered. It names a place in the list, not a suppression, so it still reads on after that suppression is lifted. Anything else is 400. */
                 before?: string;
             };
             header?: never;

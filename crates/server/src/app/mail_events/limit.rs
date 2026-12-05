@@ -52,12 +52,21 @@ pub(super) struct Limit {
     counts: Mutex<Counts>,
 }
 
+/// A request [`Limit::admit`] let in: its address and the window it was counted in,
+/// which its refusal is counted against.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Admitted(Option<(AddressKey, Instant)>);
+
 impl Limit {
     /// Counts a request of `address`, or says how long it waits if the address is past
     /// a limit.
-    pub(super) fn admit(&self, address: Option<IpAddr>, now: Instant) -> Result<(), Duration> {
+    pub(super) fn admit(
+        &self,
+        address: Option<IpAddr>,
+        now: Instant,
+    ) -> Result<Admitted, Duration> {
         let Some(key) = address.map(AddressKey::from) else {
-            return Ok(());
+            return Ok(Admitted(None));
         };
         let mut counts = self.counts.lock().expect("the counts of mail events");
         let Counts { by_address, order } = &mut *counts;
@@ -73,7 +82,7 @@ impl Limit {
                 return Err(ends - now);
             }
             count.requests = count.requests.saturating_add(1);
-            return Ok(());
+            return Ok(Admitted(Some((key, count.since))));
         }
         if by_address.len() >= MAX_ADDRESSES
             && let Some(oldest) = order.pop_front()
@@ -89,16 +98,20 @@ impl Limit {
             },
         );
         order.push_back(key);
-        Ok(())
+        Ok(Admitted(Some((key, now))))
     }
 
-    /// Counts a request of `address` that was refused.
-    pub(super) fn refused(&self, address: Option<IpAddr>) {
-        let Some(key) = address.map(AddressKey::from) else {
+    /// Counts the refusal of a request that was `admitted`, in the window it was
+    /// admitted in: a refusal that comes once that window has ended (a fetch that took
+    /// long) closes no later one.
+    pub(super) fn refused(&self, admitted: Admitted) {
+        let Admitted(Some((key, since))) = admitted else {
             return;
         };
         let mut counts = self.counts.lock().expect("the counts of mail events");
-        if let Some(count) = counts.by_address.get_mut(&key) {
+        if let Some(count) = counts.by_address.get_mut(&key)
+            && count.since == since
+        {
             count.refused = count.refused.saturating_add(1);
         }
     }
@@ -118,8 +131,8 @@ mod tests {
         let limit = Limit::default();
         let start = Instant::now();
         for _ in 0..MAX_REFUSED {
-            limit.admit(ADDRESS, start).expect("within the limit");
-            limit.refused(ADDRESS);
+            let admitted = limit.admit(ADDRESS, start).expect("within the limit");
+            limit.refused(admitted);
         }
         let wait = limit.admit(ADDRESS, start).expect_err("past the refusals");
         assert_eq!(wait, WINDOW);
@@ -128,6 +141,22 @@ mod tests {
             .expect("another address is its own");
         limit.admit(None, start).expect("no address, no limit");
         limit.admit(ADDRESS, start + WINDOW).expect("a new minute");
+    }
+
+    #[test]
+    fn a_refusal_counts_against_the_window_that_admitted_its_request() {
+        let limit = Limit::default();
+        let start = Instant::now();
+        let late: Vec<Admitted> = (0..MAX_REFUSED)
+            .map(|_| limit.admit(ADDRESS, start).expect("within the limit"))
+            .collect();
+        limit.admit(ADDRESS, start + WINDOW).expect("a new minute");
+        for admitted in late {
+            limit.refused(admitted);
+        }
+        limit
+            .admit(ADDRESS, start + WINDOW)
+            .expect("the refusals of the last minute close no other");
     }
 
     #[test]

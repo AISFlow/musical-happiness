@@ -282,8 +282,8 @@ pub use invitation::{
 };
 pub use linked::{LinkedBlock, LinkedKind};
 pub use mail_suppression::{
-    MailEventSource, MailSuppression, MailSuppressionAddressRequest, MailSuppressionLookup,
-    MailSuppressionPage, MailSuppressionReason,
+    MailEventSource, MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor,
+    MailSuppressionLookup, MailSuppressionPage, MailSuppressionReason,
 };
 pub use name::{Named, required_name};
 pub use notification::{

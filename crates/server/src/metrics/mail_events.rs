@@ -1,7 +1,8 @@
 //! The metrics of what the server learns of its mail after it left: the messages not
-//! sent because their recipient is on the suppression list, by why it is there, and the
-//! requests of the providers' events, by endpoint and by what became of them. No label
-//! names an address or an event.
+//! sent because their recipient is on the suppression list, by why it is there, the
+//! messages sent because the list could not say, and the requests of the providers'
+//! events, by endpoint and by what became of them. No label names an address or an
+//! event.
 
 use prometheus::{IntCounter, IntCounterVec, Opts, Registry};
 
@@ -129,11 +130,41 @@ impl SuppressedFor {
     }
 }
 
+/// Why the suppression list could not say whether a recipient may be mailed, so that
+/// the message was sent: the values of the `cause` label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListUnread {
+    /// The store failed.
+    Error,
+    /// The store did not answer in time, a connection included.
+    Timeout,
+}
+
+impl ListUnread {
+    const ALL: [Self; 2] = [Self::Error, Self::Timeout];
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Timeout => "timeout",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Error => 0,
+            Self::Timeout => 1,
+        }
+    }
+}
+
 /// The metrics of the suppression list and of the providers' events.
 #[derive(Debug)]
 pub(super) struct MailEventMetrics {
     /// By [`SuppressedFor::index`].
     suppressed: [IntCounter; 4],
+    /// By [`ListUnread::index`].
+    unread: [IntCounter; 2],
     /// By [`MailEventEndpoint::index`], then by [`MailEventResult::index`].
     events: [[IntCounter; 6]; 2],
 }
@@ -158,6 +189,22 @@ impl MailEventMetrics {
             counter.reset();
             counter
         });
+        let unread = IntCounterVec::new(
+            Opts::new(
+                "mail_suppression_unread_total",
+                "How many messages were sent without the suppression list saying whether \
+                 their recipient is on it, by cause: error (the store failed), timeout \
+                 (it did not answer in time, a connection included).",
+            )
+            .namespace(PREFIX),
+            &["cause"],
+        )?;
+        registry.register(Box::new(unread.clone()))?;
+        let unread = ListUnread::ALL.map(|cause| {
+            let counter = unread.with_label_values(&[cause.as_str()]);
+            counter.reset();
+            counter
+        });
         let events = IntCounterVec::new(
             Opts::new(
                 "mail_events_total",
@@ -179,7 +226,11 @@ impl MailEventMetrics {
                 counter
             })
         });
-        Ok(Self { suppressed, events })
+        Ok(Self {
+            suppressed,
+            unread,
+            events,
+        })
     }
 }
 
@@ -188,6 +239,13 @@ impl Metrics {
     pub(crate) fn mail_suppressed(&self, reason: SuppressedFor) {
         if let Some(kept) = &self.kept {
             kept.mail.events.suppressed[reason.index()].inc();
+        }
+    }
+
+    /// Counts a message sent because the suppression list could not say, for `cause`.
+    pub(crate) fn mail_suppression_unread(&self, cause: ListUnread) {
+        if let Some(kept) = &self.kept {
+            kept.mail.events.unread[cause.index()].inc();
         }
     }
 
@@ -213,6 +271,9 @@ mod tests {
         }
         for (place, reason) in SuppressedFor::ALL.into_iter().enumerate() {
             assert_eq!(reason.index(), place, "{reason:?}");
+        }
+        for (place, cause) in ListUnread::ALL.into_iter().enumerate() {
+            assert_eq!(cause.index(), place, "{cause:?}");
         }
         let metrics = Metrics::kept().expect("the metrics register");
         metrics.mail_suppressed(SuppressedFor::Complaint);

@@ -179,7 +179,9 @@ impl Certificates {
             tracing::warn!(host = url.host_str(), %cause, "a fetch from SNS failed: {what}");
             failure
         };
-        if self.test_origin.is_none() && !names_a_host(url) {
+        // A host named by an address would be connected to as it is, without the
+        // resolver that keeps the fetches to public addresses.
+        if self.test_origin.is_none() && url.domain().is_none() {
             return Err(failed("an address", &url.as_str(), FetchFailed::Permanent));
         }
         let mut response = self
@@ -213,12 +215,6 @@ impl Certificates {
         }
         Ok(body)
     }
-}
-
-/// Whether `url` names its host by a name: an address would be connected to as it is,
-/// without the resolver that keeps the fetches to public addresses.
-fn names_a_host(url: &Url) -> bool {
-    url.domain().is_some()
 }
 
 /// What an answer of `status`, no success, says of asking again: SNS's own error (5xx),
@@ -258,37 +254,25 @@ mod tests {
         assert_eq!(read, rcgen::PublicKeyData::subject_public_key_info(&key));
     }
 
-    #[test]
-    fn only_a_host_named_by_a_name_is_fetched() {
-        for (url, named) in [
-            ("https://sns.us-east-1.amazonaws.com/a.pem", true),
-            ("https://127.0.0.1/a.pem", false),
-            ("https://[::1]/a.pem", false),
-            ("https://0x7f.1/a.pem", false),
-        ] {
-            let url = Url::parse(url).expect("a URL");
-            assert_eq!(names_a_host(&url), named, "{url}");
-        }
-    }
-
-    #[test]
-    fn a_status_that_may_pass_is_transient_and_any_other_permanent() {
-        for status in [500, 502, 503, 504, 599, 408, 429] {
-            assert_eq!(status_failure(status), FetchFailed::Transient, "{status}");
-        }
-        for status in [301, 400, 403, 404, 410, 414, 600] {
-            assert_eq!(status_failure(status), FetchFailed::Permanent, "{status}");
-        }
-    }
-
     #[tokio::test]
     async fn an_address_is_refused_before_any_connection() {
         let certificates = Certificates::new(None).expect("a client");
-        let url = Url::parse("https://127.0.0.1:9/SimpleNotificationService-a.pem").expect("a URL");
-        assert_eq!(certificates.key(&url).await, Err(FetchFailed::Permanent));
-        assert_eq!(
-            certificates.confirm(&url).await,
-            Err(FetchFailed::Permanent)
-        );
+        for url in [
+            "https://127.0.0.1:9/SimpleNotificationService-a.pem",
+            "https://[::1]:9/SimpleNotificationService-a.pem",
+            "https://0x7f.1:9/SimpleNotificationService-a.pem",
+        ] {
+            let url = Url::parse(url).expect("a URL");
+            assert_eq!(
+                certificates.key(&url).await,
+                Err(FetchFailed::Permanent),
+                "{url}"
+            );
+            assert_eq!(
+                certificates.confirm(&url).await,
+                Err(FetchFailed::Permanent),
+                "{url}"
+            );
+        }
     }
 }

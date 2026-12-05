@@ -187,6 +187,7 @@ parameter!(OperatorOrgId: Path "orgId", String, True, "The identifier of a live 
 parameter!(MailSuppressionId: Path "suppressionId", String, True, "The identifier of a suppression on the list of addresses outgoing mail is not sent to.");
 parameter!(OperatorRegisterLimit: Query "limit", u32, False, "Maximum register entries per page (1-200, default 50).");
 parameter!(OperatorRegisterBefore: Query "before", String, False, "Exclusive cursor entry identifier from `nextBefore` of the previous page.");
+parameter!(MailSuppressionBefore: Query "before", String, False, "Exclusive cursor from `nextBefore` of the previous page, as it was answered. It names a place in the list, not a suppression, so it still reads on after that suppression is lifted. Anything else is 400.");
 parameter!(OperatorUninspectedOnly: Query "uninspectedOnly", bool, False, "`true` lists only `operator_audit_log` entries awaiting monthly inspection (`inspectedAt` is absent).");
 parameter!(TripStaticMapDay: Query "day", String, False, "Optional calendar date (`YYYY-MM-DD`) to restrict rendered markers and polylines to a single day.");
 parameter!(TripStaticMapWidth: Query "width", u16, False, "Image width in pixels (64-640, default 640).");

@@ -72,6 +72,34 @@ export async function addressRefOf(address: string): Promise<string> {
   return `hmac-sha256:${await hexDigest(`fvoci:mail:${address.trim().toLowerCase()}`)}`;
 }
 
+/** How many entries a page of `query` holds at most. */
+function limitOf(query: OperatorRegisterQuery): number {
+  return Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
+}
+
+/** `items` the latest first by `timeOf`, and then by id. */
+function latestFirst<T extends { id: string }>(
+  items: readonly T[],
+  timeOf: (item: T) => number,
+): T[] {
+  return [...items].sort(
+    (a, b) => timeOf(b) - timeOf(a) || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0),
+  );
+}
+
+/** The first `limit` of `rest`, and the cursor `cursorOf` writes of the last if more remain. */
+function pageOf<T>(
+  rest: readonly T[],
+  limit: number,
+  cursorOf: (item: T) => string,
+): { entries: T[]; nextBefore?: string } {
+  const page = rest.slice(0, limit).map(copy);
+  const last = page[page.length - 1];
+  return rest.length > limit && last
+    ? { entries: page, nextBefore: cursorOf(last) }
+    : { entries: page };
+}
+
 /**
  * One page of `items`, the latest first by `timeOf` and then by id, after the item
  * `query.before` names, as the server pages its registers.
@@ -81,10 +109,7 @@ export function pageByCursor<T extends { id: string }>(
   query: OperatorRegisterQuery,
   timeOf: (item: T) => number,
 ): { entries: T[]; nextBefore?: string } {
-  const limit = Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
-  const sorted = [...items].sort(
-    (a, b) => timeOf(b) - timeOf(a) || (b.id > a.id ? 1 : b.id < a.id ? -1 : 0),
-  );
+  const sorted = latestFirst(items, timeOf);
   let filtered = sorted;
   if (query.before) {
     const cursor = sorted.find((entry) => entry.id === query.before);
@@ -95,10 +120,37 @@ export function pageByCursor<T extends { id: string }>(
         (timeOf(entry) === timeOf(cursor) && entry.id < cursor.id),
     );
   }
-  const hasMore = filtered.length > limit;
-  const page = filtered.slice(0, limit).map(copy);
-  const last = page[page.length - 1];
-  return hasMore && last ? { entries: page, nextBefore: last.id } : { entries: page };
+  return pageOf(filtered, limitOf(query), (entry) => entry.id);
+}
+
+const PLACE = /^(-?\d+)\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+/**
+ * One page of `items` in the order of `pageByCursor`, after the place `query.before`
+ * names: `<time>.<id>`, as the server writes the cursor of the suppression list. A place
+ * outlives the item it was taken from, so the next page reads on after that item goes.
+ * Answers 400 for a `before` that is no such place.
+ */
+export function pageByPlace<T extends { id: string }>(
+  items: readonly T[],
+  query: OperatorRegisterQuery,
+  timeOf: (item: T) => number,
+): { entries: T[]; nextBefore?: string } {
+  let rest = latestFirst(items, timeOf);
+  if (query.before) {
+    const place = PLACE.exec(query.before);
+    const at = Number(place?.[1]);
+    const id = place?.[2] ?? '';
+    if (!Number.isSafeInteger(at) || id === '') {
+      const detail = 'before must be a nextBefore of the list';
+      throw new BackendError(400, {
+        detail,
+        errors: [{ parameter: 'before', detail, reason: 'invalid' }],
+      });
+    }
+    rest = rest.filter((entry) => timeOf(entry) < at || (timeOf(entry) === at && entry.id < id));
+  }
+  return pageOf(rest, limitOf(query), (entry) => `${String(timeOf(entry))}.${entry.id}`);
 }
 
 /** One page of a register, the latest entry first. */

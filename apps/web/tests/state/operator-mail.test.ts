@@ -11,6 +11,7 @@ import {
   BackendError,
   type MailSuppression,
   type MailSuppressionLookup,
+  type MailSuppressionPage,
   type OperatorAdminApi,
 } from '$lib/state/index.ts';
 import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
@@ -34,6 +35,18 @@ async function setup(confirmed = true) {
   const store = new OperatorAdminStore(api);
   await store.load();
   return { world, readerId, api, store };
+}
+
+/** The memory backend, with the methods `overrides` has answered by those instead. */
+function stubbed(api: OperatorAdminApi, overrides: Partial<OperatorAdminApi>): OperatorAdminApi {
+  return new Proxy(api, {
+    get(target, key) {
+      const override: unknown = Reflect.get(overrides, key);
+      if (typeof override === 'function') return override;
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+    },
+  });
 }
 
 /** The audited actions on addresses: the reads of the list are recorded apart. */
@@ -104,11 +117,17 @@ describe('the suppression list of outgoing mail', () => {
     }
     const first = await api.listMailSuppressions({ limit: 2 });
     expect(first.entries).toHaveLength(2);
-    expect(first.nextBefore).toBe(first.entries[1]?.id);
+    const last = first.entries[1];
+    expect(first.nextBefore).toBe(`${String(last?.suppressedAt)}.${String(last?.id)}`);
+    // The cursor names a place: the next page reads on after its entry is lifted.
+    await api.liftMailSuppression(last?.id ?? '', 'the person asked');
     const rest = await api.listMailSuppressions({ limit: 2, before: first.nextBefore ?? '' });
     const ids = [...first.entries, ...rest.entries].map((entry) => entry.id).sort();
     expect(ids).toEqual(made.map((entry) => entry.id).sort());
     expect(rest.nextBefore).toBeUndefined();
+    await expect(
+      api.listMailSuppressions({ limit: 2, before: last?.id ?? '' }),
+    ).rejects.toMatchObject({ status: 400 });
   });
 
   it('asks for the password again when the step-up has run out', async () => {
@@ -143,6 +162,74 @@ describe('the suppression list of outgoing mail', () => {
     await early;
     expect(store.mail.lookup?.addressRef).toBe(late?.addressRef);
     expect(store.mail.lookup?.addressRef).not.toBe('hmac-sha256:early');
+  });
+
+  it('drops the answer shown, and one under way, once the form names another address', async () => {
+    const { api } = await setup();
+    const slow = deferred<MailSuppressionLookup>();
+    const slowSuppression = deferred<MailSuppression>();
+    const store = new OperatorAdminStore(
+      stubbed(api, {
+        lookupMailSuppression: () => slow.promise,
+        suppressMailAddress: () => slowSuppression.promise,
+      }),
+    );
+    await store.load();
+    const looking = store.mail.lookUp('a@example.test', 'check');
+    store.mail.forgetLookup();
+    slow.resolve({ addressRef: 'hmac-sha256:a', suppression: null, softBounces: 0 });
+    await looking;
+    expect(store.mail.lookup).toBeUndefined();
+
+    const made = await api.suppressMailAddress('b@example.test', 'made beside');
+    const suppressing = store.mail.suppress('b@example.test', 'check');
+    store.mail.forgetLookup();
+    slowSuppression.resolve(made);
+    await suppressing;
+    expect(store.mail.lookup).toBeUndefined();
+
+    const shown = deferred<MailSuppressionLookup>();
+    const answered = new OperatorAdminStore(
+      stubbed(api, { lookupMailSuppression: () => shown.promise }),
+    );
+    await answered.load();
+    const found = answered.mail.lookUp('c@example.test', 'check');
+    shown.resolve({ addressRef: 'hmac-sha256:c', suppression: null, softBounces: 0 });
+    await found;
+    expect(answered.mail.lookup?.addressRef).toBe('hmac-sha256:c');
+    answered.mail.forgetLookup();
+    expect(answered.mail.lookup).toBeUndefined();
+  });
+
+  it('refreshes the overview after a read of the list, which is recorded', async () => {
+    const { store } = await setup();
+    const before = store.overview?.uninspectedAuditCount ?? 0;
+    expect(await store.mail.load()).toBe(true);
+    expect(store.overview?.uninspectedAuditCount).toBe(before + 1);
+  });
+
+  it('reads the list again when a suppression lands while its first read is under way', async () => {
+    const { api } = await setup();
+    const first = deferred<MailSuppressionPage>();
+    let reads = 0;
+    const store = new OperatorAdminStore(
+      stubbed(api, {
+        listMailSuppressions: (query) => {
+          reads += 1;
+          return reads === 1 ? first.promise : api.listMailSuppressions(query);
+        },
+      }),
+    );
+    await store.load();
+    const reading = store.mail.load();
+    const suppressed = await store.mail.suppress('new@example.test', 'check');
+    // The first read began before the suppression, and answers after it.
+    first.resolve({ entries: [] });
+    expect(await reading).toBe(false);
+    expect(reads).toBe(2);
+    expect(store.mail.entries.map((entry) => entry.id)).toEqual([suppressed?.id]);
+    expect(store.mail.loaded).toBe(true);
+    expect(store.mail.loading).toBe(false);
   });
 
   it('keeps a failed read of the list for the tab to show, without rejecting', async () => {

@@ -19,6 +19,14 @@ use crate::config::mail_events::SnsTopic;
 /// The most bytes of a signature's base64: a key of 8192 bits signs 1024 bytes.
 const MAX_SIGNATURE_CHARS: usize = 2048;
 
+/// The topic a message names, read before anything else of it: a message of no
+/// configured topic is not counted against its address, whatever else it holds.
+#[derive(Debug, Deserialize)]
+pub(super) struct Addressed {
+    #[serde(rename = "TopicArn")]
+    pub(super) topic_arn: String,
+}
+
 /// A message SNS posts to an HTTPS subscription. Members SNS adds that its signature
 /// does not cover (`UnsubscribeURL`) are not read.
 #[derive(Debug, Deserialize)]

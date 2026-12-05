@@ -127,9 +127,10 @@ async fn the_operator_looks_up_suppresses_and_lifts_with_a_reason_and_a_record()
     assert_eq!(lifted.id, suppression.id);
     let gone = operator.post(&lift, &json!({"reason": "twice"})).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    // An address typed where the identifier goes is not recorded either.
     let none = operator
         .post(
-            "/operator/mail-suppressions/not-an-id/lift",
+            "/operator/mail-suppressions/user2@sample.com/lift",
             &json!({"reason": "x"}),
         )
         .await;
@@ -198,6 +199,69 @@ async fn check_the_record(operator: &Client) {
     );
     assert_eq!(entries[2].2["added"], json!(true), "the first adds");
     assert_eq!(entries[3].2["added"], json!(false), "the second finds it");
+    assert_eq!(
+        entries[7].2["suppressionId"], entries[6].2["suppressionId"],
+        "a lift of an identifier no more on the list names it"
+    );
+    assert_eq!(
+        entries[8].2,
+        json!({"status": 404}),
+        "a lift of what is no identifier names nothing"
+    );
+}
+
+/// The list's cursor reads on after the suppression it was taken from is lifted, and
+/// anything but a cursor the list answered is refused.
+#[tokio::test]
+async fn the_next_page_reads_on_after_the_last_entry_is_lifted() {
+    let ts = Setup::native()
+        .configure(with_key)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let operator = confirmed(&ts, &ts.client).await;
+    let mut made = Vec::new();
+    for address in ["a@sample.com", "b@sample.com", "c@sample.com"] {
+        let request = json!({"address": address, "reason": "bulk check"});
+        let made_one: MailSuppression = operator
+            .post("/operator/mail-suppressions", &request)
+            .await
+            .ok_json();
+        made.push(made_one.id);
+    }
+    let first: MailSuppressionPage = operator
+        .get("/operator/mail-suppressions?limit=1")
+        .await
+        .ok_json();
+    let before = first.next_before.expect("more to come");
+    let last_read = &first.entries[0].id;
+    operator
+        .post(
+            &format!("/operator/mail-suppressions/{last_read}/lift"),
+            &json!({"reason": "the person asked"}),
+        )
+        .await
+        .check_ok();
+    let rest: MailSuppressionPage = operator
+        .get(&format!(
+            "/operator/mail-suppressions?limit=5&before={before}"
+        ))
+        .await
+        .ok_json();
+    let mut read: Vec<String> = rest.entries.into_iter().map(|entry| entry.id).collect();
+    read.push(last_read.clone());
+    read.sort();
+    made.sort();
+    assert_eq!(read, made, "every other suppression is on the next page");
+
+    for refused in [last_read.as_str(), "1800000000000", "x.y"] {
+        let answer = operator
+            .get(&format!("/operator/mail-suppressions?before={refused}"))
+            .await;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{refused}");
+        assert_eq!(answer.refused_at(), "parameter before", "{refused}");
+    }
 }
 
 #[tokio::test]

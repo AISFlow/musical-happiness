@@ -13,7 +13,10 @@ const PAGE_SIZE = 50;
 export interface OperatorMailHooks {
   /** True when `error` asked for step-up, sign-in or the admin role and was handled. */
   intercept(error: unknown): boolean;
-  /** Called after each audited action: the overview's counts may have moved. */
+  /**
+   * Called after each audited action, a read of the list included: the overview's
+   * counts may have moved.
+   */
   changed(): Promise<void>;
 }
 
@@ -26,7 +29,10 @@ export class OperatorMailStore {
   loading = $state(false);
   error = $state.raw<unknown>(undefined);
   loaded = false;
-  /** The answer of the latest lookup or suppression, for the address the form names. */
+  /**
+   * The answer of the latest lookup or suppression, for the address the form names:
+   * `forgetLookup` drops it, and one under way, once the form names another.
+   */
   lookup = $state.raw<MailSuppressionLookup | undefined>(undefined);
 
   #listGen = 0;
@@ -40,7 +46,8 @@ export class OperatorMailStore {
   /**
    * Reads the list's first page (`reset`, the default) or its next one, and says whether
    * it did. A failure the owning store does not handle is kept in `error`, which the tab
-   * shows; a read overtaken by a later one changes nothing.
+   * shows; a read overtaken by a later one changes nothing. The server records each
+   * read, so a read refreshes the overview.
    */
   async load(options: { reset?: boolean } = {}): Promise<boolean> {
     const gen = ++this.#listGen;
@@ -54,7 +61,6 @@ export class OperatorMailStore {
       this.entries = reset ? page.entries : [...this.entries, ...page.entries];
       this.nextBefore = page.nextBefore ?? undefined;
       this.loaded = true;
-      return true;
     } catch (error) {
       if (gen === this.#listGen) {
         if (reset) this.loaded = false;
@@ -64,6 +70,17 @@ export class OperatorMailStore {
     } finally {
       if (gen === this.#listGen) this.loading = false;
     }
+    await this.#hooks.changed();
+    return true;
+  }
+
+  /**
+   * Drops the answer shown, and any lookup or suppression under way: the form names
+   * another address now, and those answers are of the one before.
+   */
+  forgetLookup(): void {
+    this.#lookupGen++;
+    this.lookup = undefined;
   }
 
   /** Looks `address` up; an earlier lookup that answers later is dropped. */
@@ -116,8 +133,13 @@ export class OperatorMailStore {
     return lifted;
   }
 
+  /**
+   * Reads the list's first page again after a change, also while a first read is under
+   * way: that read may have begun before the change, and the new one overtakes it. A
+   * read refreshes the overview; without one, or if it fails, this does.
+   */
   async #afterChange(): Promise<void> {
+    if ((this.loaded || this.loading) && (await this.load({ reset: true }))) return;
     await this.#hooks.changed();
-    if (this.loaded) await this.load({ reset: true });
   }
 }

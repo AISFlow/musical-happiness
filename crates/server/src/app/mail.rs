@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
+use fvoci_model::MailSuppressionReason;
 use fvoci_store::Store;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
@@ -25,7 +26,7 @@ use tokio::time::Instant;
 use crate::auth::limiter::RetryAfter;
 use crate::config::mail::{MailSettings, Way, is_loopback_url};
 use crate::config::smtp::SmtpSettings;
-use crate::metrics::{MailFailure, MailKind, Metrics, ResetMailDrop};
+use crate::metrics::{ListUnread, MailFailure, MailKind, Metrics, ResetMailDrop};
 
 pub(super) use content::{Content, DueReminderMail, Invited, Place};
 use outbound::{Mailbox, Outbound, Outcome, Outgoing};
@@ -663,7 +664,7 @@ impl Mailer {
             return Some(Outcome::Refused { code: None });
         };
         if let Some(list) = &self.suppression
-            && let Some(reason) = list.reason_of(message.to.as_str()).await
+            && let Some(reason) = self.listed(list.as_ref(), message.to.as_str()).await
         {
             tracing::info!(
                 kind = kind.as_str(),
@@ -683,6 +684,36 @@ impl Mailer {
                     code: None,
                 }),
         )
+    }
+
+    /// Why `address` is on the suppression `list`, or `None` to send to it. A list that
+    /// fails, or does not answer within [`suppression::LOOKUP_TIMEOUT`] (a connection of
+    /// the store included), says `None` too, logged and counted: one message more to an
+    /// address that bounced harms less than holding every message back while the
+    /// database is away, and the place to send this one holds is held meanwhile.
+    async fn listed(
+        &self,
+        list: &dyn suppression::SuppressionList,
+        address: &str,
+    ) -> Option<MailSuppressionReason> {
+        let cause = match tokio::time::timeout(suppression::LOOKUP_TIMEOUT, list.reason_of(address))
+            .await
+        {
+            Ok(Ok(reason)) => return reason,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the suppression list could not be read: the message is sent");
+                ListUnread::Error
+            }
+            Err(elapsed) => {
+                tracing::warn!(
+                    %elapsed,
+                    "the suppression list did not answer in time: the message is sent"
+                );
+                ListUnread::Timeout
+            }
+        };
+        self.metrics.mail_suppression_unread(cause);
+        None
     }
 
     /// Waits for the turn of a message of `kind`. A recovery message that the way has

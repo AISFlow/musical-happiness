@@ -5,7 +5,8 @@
 //! forgotten after its time.
 
 use fvoci_model::{
-    MailEventSource, MailSuppressionReason, OperatorAuditChannel, OperatorAuditOutcome,
+    MailEventSource, MailSuppressionCursor, MailSuppressionReason, OperatorAuditChannel,
+    OperatorAuditOutcome,
 };
 use fvoci_store::{
     MAIL_SUPPRESSIONS_MAX_PAGE, MailEventKind, MailEventTaken, NewMailEvent, NewOperatorAudit,
@@ -290,11 +291,18 @@ async fn the_operator_suppresses_and_lifts_with_an_audit_entry_each() {
     test.teardown().await;
 }
 
-/// The list is read a page at a time, the most recently suppressed first; a cursor that
-/// is no more on the list reads nothing.
+/// The cursor a page of the list ended with.
+fn cursor(next_before: Option<&str>) -> MailSuppressionCursor {
+    MailSuppressionCursor::parse(next_before.expect("more to come")).expect("a cursor it wrote")
+}
+
+/// The list is read a page at a time, the most recently suppressed first; the cursor
+/// names a place in that order, so the next page reads on after the suppression it was
+/// taken from is lifted. An identifier alone is no cursor.
 #[tokio::test]
-async fn the_list_pages_newest_first() {
+async fn the_list_pages_newest_first_past_a_lifted_suppression() {
     let test = common::setup().await;
+    let actor = common::user(&test, "operator").await;
     for n in 0..5_u8 {
         let digests = [digest(20 + n)];
         let id = format!("h-{n}");
@@ -304,27 +312,132 @@ async fn the_list_pages_newest_first() {
     let first = test.list_mail_suppressions(2, None).await.expect("a page");
     let ats: Vec<i64> = first.entries.iter().map(|row| row.suppressed_at).collect();
     assert_eq!(ats, [T0 + 4 * DAY, T0 + 3 * DAY]);
-    let before = first.next_before.expect("more to come");
+    let before = cursor(first.next_before.as_deref());
+    test.lift_mail_suppression(&first.entries[1].id, |row| {
+        audit("mail_suppression_lift", json!({"id": row.id}), &actor)
+    })
+    .await
+    .expect("lifted")
+    .expect("it was there");
     let second = test
         .list_mail_suppressions(2, Some(&before))
         .await
         .expect("a page");
     let ats: Vec<i64> = second.entries.iter().map(|row| row.suppressed_at).collect();
-    assert_eq!(ats, [T0 + 2 * DAY, T0 + DAY]);
+    assert_eq!(ats, [T0 + 2 * DAY, T0 + DAY], "read on past the lifted one");
     let last = test
         .list_mail_suppressions(
             MAIL_SUPPRESSIONS_MAX_PAGE + 1,
-            second.next_before.as_deref(),
+            Some(&cursor(second.next_before.as_deref())),
         )
         .await
         .expect("a page");
     assert_eq!(last.entries.len(), 1);
-    assert!(last.next_before.is_none());
-    let gone = test
-        .list_mail_suppressions(2, Some(&fvoci_model::new_id()))
+    assert_eq!(last.next_before, None, "the end of the list");
+    assert_eq!(
+        MailSuppressionCursor::parse(&fvoci_model::new_id()),
+        None,
+        "an identifier alone"
+    );
+    test.teardown().await;
+}
+
+/// A lookup reads the suppression and the count of bounces for a while as of one
+/// moment: the bounce that reaches the threshold ends the count and puts the address
+/// on the list in one transaction, and a lookup that reads across its commit sees
+/// both changes or neither.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lookup_reads_the_list_and_the_count_as_of_one_moment() {
+    let test = common::setup().await;
+    let one = [digest(70)];
+    take(&test, &event("s-70", MailEventKind::SoftBounce, &one, T0)).await;
+    take(
+        &test,
+        &event("s-71", MailEventKind::SoftBounce, &one, T0 + 1),
+    )
+    .await;
+    // What the bounce that reaches the threshold writes, held uncommitted with the
+    // table of counts locked: the lookup has read the list when it stops at the count.
+    let reached = format!(
+        "LOCK TABLE mail_soft_bounces IN ACCESS EXCLUSIVE MODE; \
+         DELETE FROM mail_soft_bounces WHERE address_digest = '{digest}'; \
+         INSERT INTO mail_suppressions (id, address_digest, reason, source, first_seen_at, \
+         last_seen_at, suppressed_at, event_count) VALUES ('{id}', '{digest}', \
+         'soft_bounce_threshold', 'ses', '2027-01-15T08:00:00Z', '2027-01-15T08:00:01Z', \
+         '2027-01-15T08:00:01Z', 3)",
+        digest = one[0],
+        id = fvoci_model::new_id(),
+    );
+    let mut gate = Gate::holding(&test, &reached).await;
+    let store = test.store.clone();
+    let lookup =
+        tokio::spawn(async move { store.mail_suppression_lookup(&digest(70), T0 - DAY).await });
+    gate.stopped(&lookup).await;
+    gate.commit().await;
+    let (row, counted) = ended(lookup).await.expect("looked up");
+    assert_eq!(
+        (row.map(|row| row.reason), counted),
+        (None, 2),
+        "as of before the bounce that reached the threshold"
+    );
+    let (row, counted) = test
+        .mail_suppression_lookup(&digest(70), T0 - DAY)
         .await
-        .expect("a page");
-    assert!(gone.entries.is_empty() && gone.next_before.is_none());
+        .expect("looked up");
+    assert_eq!(
+        (row.map(|row| row.reason), counted),
+        (Some(MailSuppressionReason::SoftBounceThreshold), 0),
+        "as of after it"
+    );
+    test.teardown().await;
+}
+
+/// A lift takes its address's turn, as the operator putting the address on the list
+/// does: while the operator puts it there again, a lift of its suppression waits, and
+/// then lifts the suppression the operator found there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lift_waits_for_the_operator_suppressing_its_address() {
+    let test = common::setup().await;
+    let actor = common::user(&test, "operator").await;
+    let one = [digest(60)];
+    take(&test, &event("h-60", MailEventKind::HardBounce, &one, T0)).await;
+    let (on_list, _) = test
+        .mail_suppression_lookup(&one[0], T0 - DAY)
+        .await
+        .expect("looked up");
+    let on_list = on_list.expect("on the list");
+    let mut gate = Gate::before(&test, "INSERT", "mail_suppressions", "true").await;
+    let lift_store = gate.second_store(&test).await;
+    let store = test.store.clone();
+    let suppressor = actor.clone();
+    let suppress = tokio::spawn(async move {
+        let audit = |row: &fvoci_model::MailSuppression, added| {
+            audit(
+                "mail_suppression_add",
+                json!({"id": row.id, "added": added}),
+                &suppressor,
+            )
+        };
+        store
+            .suppress_mail_by_hand(&digest(60), T0 + 1, audit)
+            .await
+    });
+    let suppressing = gate.stopped(&suppress).await;
+    let id = on_list.id.clone();
+    let lift = tokio::spawn(async move {
+        let audit = |row: &fvoci_model::MailSuppression| {
+            audit("mail_suppression_lift", json!({"id": row.id}), &actor)
+        };
+        lift_store.lift_mail_suppression(&id, audit).await
+    });
+    gate.waits_for(suppressing, &lift).await;
+    gate.open().await;
+    let (found, added) = ended(suppress).await.expect("suppressed");
+    assert!(!added, "the operator found the suppression there");
+    assert_eq!(found.id, on_list.id);
+    let lifted = ended(lift).await.expect("lifted");
+    assert_eq!(lifted.map(|row| row.id), Some(on_list.id), "then lifted it");
+    assert_eq!(reason_of(&test, &one[0]).await, None);
     test.teardown().await;
 }
 

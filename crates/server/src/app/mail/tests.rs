@@ -853,7 +853,59 @@ impl suppression::SuppressionList for Suppressing {
         let reason = address
             .ends_with("@suppressed.test")
             .then_some(fvoci_model::MailSuppressionReason::HardBounce);
-        Box::pin(async move { reason })
+        Box::pin(async move { Ok(reason) })
+    }
+}
+
+/// A suppression list that cannot say: its store fails, or never answers.
+enum Unreadable {
+    Failing,
+    Hanging,
+}
+
+impl suppression::SuppressionList for Unreadable {
+    fn reason_of<'a>(&'a self, _address: &'a str) -> suppression::Lookup<'a> {
+        match self {
+            Self::Failing => Box::pin(async { Err(fvoci_store::StoreError::NoRows) }),
+            Self::Hanging => Box::pin(std::future::pending()),
+        }
+    }
+}
+
+/// The count of `fvoci_mail_suppression_unread_total` of `cause`.
+fn unread(metrics: &Metrics, cause: &str) -> u64 {
+    let text = String::from_utf8(metrics.render().expect("kept").expect("rendered")).expect("text");
+    let label = format!("fvoci_mail_suppression_unread_total{{cause=\"{cause}\"}} ");
+    text.lines()
+        .find_map(|line| line.strip_prefix(&label))
+        .and_then(|value| value.parse().ok())
+        .expect("a counter of each cause")
+}
+
+/// A list that fails, or does not answer within its time, lets the message go: the
+/// place to send it holds is not held for longer, and the cause is counted.
+#[tokio::test(start_paused = true)]
+async fn a_list_that_cannot_say_lets_the_message_go_and_is_counted() {
+    for (list, cause) in [
+        (Unreadable::Failing, "error"),
+        (Unreadable::Hanging, "timeout"),
+    ] {
+        let metrics = Metrics::kept().expect("metrics");
+        let fake = Fake::new(&[Outcome::Sent]);
+        let mut mailer = mailer_of(&fake, metrics.clone());
+        mailer.suppression = Some(Arc::new(list));
+        let started = Instant::now();
+        send(&mailer, reset(&mailer, "a"), "a@example.test")
+            .await
+            .expect("sent");
+        let recipients: Vec<String> = fake.attempts().into_iter().map(|(_, to)| to).collect();
+        assert_eq!(recipients, ["a@example.test"], "{cause}");
+        assert_eq!(unread(&metrics, cause), 1, "{cause}");
+        assert!(
+            started.elapsed() <= suppression::LOOKUP_TIMEOUT + Duration::from_secs(1),
+            "{cause}: waited {:?}",
+            started.elapsed()
+        );
     }
 }
 

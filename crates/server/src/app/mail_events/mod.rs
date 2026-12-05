@@ -117,6 +117,11 @@ enum Outcome {
     NotOurs,
     Limited(Duration),
     Failed,
+    /// Not taken for now, as [`Self::Failed`] is, because SNS did not give the
+    /// certificate; and counted against its address as a refusal: while SNS does not
+    /// answer, a message that names a URL of its host is fetched once per refusal the
+    /// address has left.
+    Unfetched,
 }
 
 impl Outcome {
@@ -127,8 +132,13 @@ impl Outcome {
             Self::Ignored => MailEventResult::Ignored,
             Self::Refused | Self::NotOurs => MailEventResult::Refused,
             Self::Limited(_) => MailEventResult::Limited,
-            Self::Failed => MailEventResult::Failed,
+            Self::Failed | Self::Unfetched => MailEventResult::Failed,
         }
+    }
+
+    /// Whether the outcome is counted against its address as a refusal.
+    const fn is_counted_refusal(self) -> bool {
+        matches!(self, Self::Refused | Self::Unfetched)
     }
 }
 
@@ -164,7 +174,7 @@ impl App {
         client: Option<IpAddr>,
     ) -> Result<(), AppError> {
         let outcome = self.sns_outcome(body, message_type, client).await;
-        self.answer(MailEventEndpoint::Sns, outcome, client)
+        self.answer(MailEventEndpoint::Sns, outcome)
     }
 
     /// Takes an event a relay signed with `mail_events_secret`.
@@ -182,7 +192,7 @@ impl App {
         let outcome = self
             .signed_outcome(timestamp, signature, body, client)
             .await;
-        self.answer(MailEventEndpoint::Signed, outcome, client)
+        self.answer(MailEventEndpoint::Signed, outcome)
     }
 
     /// Forgets the identifiers of the events taken more than [`EVENTS_KEPT_MILLIS`]
@@ -209,25 +219,27 @@ impl App {
         }
     }
 
-    fn answer(
-        &self,
-        endpoint: MailEventEndpoint,
-        outcome: Outcome,
-        client: Option<IpAddr>,
-    ) -> Result<(), AppError> {
+    fn answer(&self, endpoint: MailEventEndpoint, outcome: Outcome) -> Result<(), AppError> {
         self.metrics().mail_event(endpoint, outcome.result());
         match outcome {
             Outcome::Taken | Outcome::Duplicate | Outcome::Ignored => Ok(()),
-            Outcome::Refused => {
-                self.inner.mail_events.limit.refused(client);
+            Outcome::Refused | Outcome::NotOurs => {
                 Err(AppError::forbidden("the event is not accepted"))
             }
-            Outcome::NotOurs => Err(AppError::forbidden("the event is not accepted")),
             Outcome::Limited(wait) => Err(AppError::rate_limited(wait)),
-            Outcome::Failed => Err(AppError::service_unavailable(
+            Outcome::Failed | Outcome::Unfetched => Err(AppError::service_unavailable(
                 "the event could not be taken; try again",
             )),
         }
+    }
+
+    /// Counts `outcome`, of a request `admitted` let in, against the window that let it
+    /// in if it is a refusal.
+    fn counted(&self, admitted: limit::Admitted, outcome: Outcome) -> Outcome {
+        if outcome.is_counted_refusal() {
+            self.inner.mail_events.limit.refused(admitted);
+        }
+        outcome
     }
 
     async fn sns_outcome(
@@ -239,16 +251,33 @@ impl App {
         let events = &self.inner.mail_events;
         // What names no configured topic is refused before its address is counted: it
         // costs no more than its reading, and SNS sends every account's topics from
-        // the same addresses.
+        // the same addresses. Only the topic is read first, so that a message of a
+        // configured topic that is no message of SNS is counted.
+        let Ok(addressed) = serde_json::from_slice::<sns::Addressed>(body) else {
+            return Outcome::NotOurs;
+        };
+        let Some(topic) = events.topics.iter().find(|t| t.arn == addressed.topic_arn) else {
+            return Outcome::NotOurs;
+        };
+        let admitted = match events.limit.admit(client, Instant::now()) {
+            Ok(admitted) => admitted,
+            Err(wait) => return Outcome::Limited(wait),
+        };
+        let outcome = self.sns_message(body, message_type, topic).await;
+        self.counted(admitted, outcome)
+    }
+
+    /// Takes a message SNS posted for `topic`, once its address is counted.
+    async fn sns_message(
+        &self,
+        body: &[u8],
+        message_type: Option<&str>,
+        topic: &SnsTopic,
+    ) -> Outcome {
+        let events = &self.inner.mail_events;
         let Ok(envelope) = serde_json::from_slice::<sns::Envelope>(body) else {
-            return Outcome::NotOurs;
+            return Outcome::Refused;
         };
-        let Some(topic) = events.topics.iter().find(|t| t.arn == envelope.topic_arn) else {
-            return Outcome::NotOurs;
-        };
-        if let Err(wait) = events.limit.admit(client, Instant::now()) {
-            return Outcome::Limited(wait);
-        }
         let now = now_millis();
         let sent_at = jiff_millis(&envelope.timestamp)
             .filter(|at| (now - SNS_MAX_AGE_MILLIS..=now + SNS_MAX_AHEAD_MILLIS).contains(at));
@@ -266,13 +295,7 @@ impl App {
         let key = match events.certificates.key(&url).await {
             Ok(key) => key,
             Err(FetchFailed::Permanent) => return Outcome::Refused,
-            Err(FetchFailed::Transient) => {
-                // Counted as a refusal too: while SNS does not answer, a message that
-                // names a URL of its host is fetched once per refusal the address has
-                // left.
-                events.limit.refused(client);
-                return Outcome::Failed;
-            }
+            Err(FetchFailed::Transient) => return Outcome::Unfetched,
         };
         if !envelope.is_signed_by(&key) {
             return Outcome::Refused;
@@ -316,7 +339,7 @@ impl App {
                     topic = %envelope.topic_arn,
                     "a signed notification says nothing SES says of a bounce or a complaint"
                 );
-                return Outcome::Ignored;
+                return Outcome::Refused;
             }
         };
         // The same bounce has one feedback identifier in every topic that carries it.
@@ -360,24 +383,27 @@ impl App {
         if !secret.verifies(timestamp, signature, body, now.div_euclid(1000)) {
             return Outcome::NotOurs;
         }
-        if let Err(wait) = events.limit.admit(client, Instant::now()) {
-            return Outcome::Limited(wait);
-        }
-        let event = match signed::read(body) {
-            Ok(event) => event,
+        let admitted = match events.limit.admit(client, Instant::now()) {
+            Ok(admitted) => admitted,
+            Err(wait) => return Outcome::Limited(wait),
+        };
+        let outcome = match signed::read(body) {
+            Ok(event) => {
+                let taking = Taking {
+                    source: event.source,
+                    id: &event.id,
+                    kind: event.kind,
+                    recipients: &event.recipients,
+                    occurred_at: now,
+                };
+                self.take_mail_event(digests, &taking).await
+            }
             Err(error) => {
                 tracing::warn!(%error, "the relay signed an event that is not taken");
-                return Outcome::Refused;
+                Outcome::Refused
             }
         };
-        let taking = Taking {
-            source: event.source,
-            id: &event.id,
-            kind: event.kind,
-            recipients: &event.recipients,
-            occurred_at: now,
-        };
-        self.take_mail_event(digests, &taking).await
+        self.counted(admitted, outcome)
     }
 
     async fn take_mail_event(&self, digests: &AddressDigests, taking: &Taking<'_>) -> Outcome {

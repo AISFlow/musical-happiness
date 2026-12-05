@@ -9,6 +9,11 @@ import { afterEach, describe, expect, it } from 'vitest';
 import OperatorAdminPage from '$lib/features/operator-admin/OperatorAdminPage.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
 import { releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
+import {
+  BackendError,
+  type MailSuppressionLookup,
+  type OperatorAdminApi,
+} from '$lib/state/index.ts';
 import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
 import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
 import { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
@@ -22,12 +27,13 @@ afterEach(async () => {
   void setLocale('en', { reload: false });
 });
 
-async function openTab() {
+/** Opens the tab on the memory backend, or on what `wrap` makes of it. */
+async function openTab(wrap: (api: OperatorAdminApi) => OperatorAdminApi = (api) => api) {
   const { world, readerId } = seedWorld(await loadTemplates());
   world.passwords.set(readerId, 'operator-pass-1234');
   world.passwordConfirmedAt.set(readerId, world.now());
   ensureSeedComplianceLogs(world, readerId);
-  const store = new OperatorAdminStore(new MemoryOperatorAdmin(world, readerId));
+  const store = new OperatorAdminStore(wrap(new MemoryOperatorAdmin(world, readerId)));
   await store.load();
   render(OperatorAdminPage, {
     props: {
@@ -67,6 +73,10 @@ describe('MailSuppressionsTab', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('operator-mail-row')).toHaveLength(1);
     });
+    // The list is read again before the overview: the form works until both are.
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-mail-suppress')).toBeEnabled();
+    });
     const result = screen.getByTestId('operator-mail-lookup-result');
     expect(result).toHaveTextContent('On the suppression list since');
     const row = screen.getByTestId('operator-mail-row');
@@ -94,6 +104,58 @@ describe('MailSuppressionsTab', () => {
       .filter((entry) => entry.action.includes('mail') && entry.action !== 'list_mail_suppressions')
       .map((entry) => entry.action);
     expect(actions).toEqual(['suppress_mail_address', 'lift_mail_suppression']);
+  });
+
+  it('hides the answer of a lookup once the address is edited', async () => {
+    await openTab();
+    await fireEvent.input(screen.getByTestId('operator-mail-address'), {
+      target: { value: 'a@example.test' },
+    });
+    await fireEvent.input(screen.getByTestId('operator-mail-reason'), {
+      target: { value: 'check' },
+    });
+    await fireEvent.click(screen.getByTestId('operator-mail-lookup'));
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-mail-lookup-result')).toHaveTextContent(
+        'Not on the suppression list.',
+      );
+    });
+    await fireEvent.input(screen.getByTestId('operator-mail-address'), {
+      target: { value: 'b@example.test' },
+    });
+    expect(screen.queryByTestId('operator-mail-lookup-result')).toBeNull();
+  });
+
+  it('shows no refusal of the address the form named before an edit', async () => {
+    let refuse!: (error: unknown) => void;
+    const refused = new Promise<MailSuppressionLookup>((_, reject) => {
+      refuse = reject;
+    });
+    await openTab(
+      (api) =>
+        new Proxy(api, {
+          get(target, key) {
+            if (key === 'lookupMailSuppression') return () => refused;
+            const value: unknown = Reflect.get(target, key, target);
+            return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+          },
+        }),
+    );
+    await fireEvent.input(screen.getByTestId('operator-mail-address'), {
+      target: { value: 'a@example' },
+    });
+    await fireEvent.input(screen.getByTestId('operator-mail-reason'), {
+      target: { value: 'check' },
+    });
+    await fireEvent.click(screen.getByTestId('operator-mail-lookup'));
+    await fireEvent.input(screen.getByTestId('operator-mail-address'), {
+      target: { value: 'a@example.test' },
+    });
+    refuse(new BackendError(400, { detail: 'address must be an email address' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-mail-lookup')).toBeEnabled();
+    });
+    expect(screen.queryByTestId('operator-mail-problem')).toBeNull();
   });
 
   it('says what is wrong with an address the server refuses', async () => {

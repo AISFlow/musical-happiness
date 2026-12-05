@@ -276,10 +276,13 @@ async fn count_soft(
 }
 
 /// Waits for the turn of the address of `digest`, and holds it until the transaction
-/// ends. Every change of whether an address is on the list, or of its count of bounces
-/// for a while, takes the turn first: reading whether the address is there and changing
-/// its count is then one step to every other change of it, whether its row is there
-/// yet or not. Two transactions of several addresses take them in one order (sorted).
+/// ends. Three writers take it first: an event of the address ([`Store::take_mail_event`],
+/// per recipient, in sorted order), the operator putting it on the list
+/// ([`Store::suppress_mail_by_hand`]) and lifting its suppression
+/// ([`Store::lift_mail_suppression`]). Reading whether the address is there and changing
+/// it, or its count of bounces for a while, is then one step to the others, whether its
+/// row is there yet or not. [`Store::prune_mail_events`], which deletes ended windows
+/// by age without reading them first, takes no turn.
 pub(crate) async fn hold_address(scope: &mut Scope<'_>, digest: &str) -> Result<(), StoreError> {
     let mut sql =
         scope.sql("SELECT pg_advisory_xact_lock(hashtext('mail_suppressions'), hashtext(");

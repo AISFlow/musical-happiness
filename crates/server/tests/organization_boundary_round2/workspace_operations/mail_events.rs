@@ -6,7 +6,7 @@
 use reqwest::Method;
 use serde_json::json;
 
-use super::super::fake_sns::{FakeSns, relay_signature};
+use super::super::fake_sns::{FakeSns, delivery, relay_signature};
 use super::service::send_operator_case;
 use super::{Case, Client, TestServer};
 use fvoci_server::config::mail_events::MailEventSettings;
@@ -24,10 +24,7 @@ pub(super) fn settings(sns: &FakeSns) -> MailEventSettings {
 
 pub(super) async fn exercise(case: &mut Case, server: &TestServer, sns: &FakeSns) {
     // A delivery of SES says nothing to the list, and changes no address of the tests.
-    let delivery = sns.notification(
-        &format!("{}-delivery", case.label),
-        &json!({"notificationType": "Delivery", "delivery": {}}),
-    );
+    let delivery = sns.notification(&format!("{}-delivery", case.label), &delivery());
     let request = server
         .anonymous()
         .raw_request(Method::POST, "/api/v1/mail-events/sns")

@@ -10,10 +10,11 @@
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
 
 use aws_lc_rs::hmac;
 use fvoci_model::MailSuppressionReason;
-use fvoci_store::Store;
+use fvoci_store::{Store, StoreError};
 
 use crate::auth::sealed::SecretKey;
 use crate::metrics::SuppressedFor;
@@ -51,15 +52,21 @@ impl AddressDigests {
     }
 }
 
+/// How long the queue waits for the list, a connection of the store included, while it
+/// holds a place to send: past it the message is sent, as when the list fails.
+pub(super) const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The future a lookup of the list returns.
 pub(super) type Lookup<'a> =
-    Pin<Box<dyn Future<Output = Option<MailSuppressionReason>> + Send + 'a>>;
+    Pin<Box<dyn Future<Output = Result<Option<MailSuppressionReason>, StoreError>> + Send + 'a>>;
 
 /// Where the queue asks whether an address may be mailed.
 pub(super) trait SuppressionList: Send + Sync + 'static {
-    /// Why `address` is on the list, or `None` if it may be mailed. A list that cannot
-    /// be read says `None`: one message more to an address that bounced harms less than
-    /// holding every message back while the database is away.
+    /// Why `address` is on the list, or `None` if it may be mailed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error if the list cannot be read.
     fn reason_of<'a>(&'a self, address: &'a str) -> Lookup<'a>;
 }
 
@@ -77,18 +84,7 @@ impl StoredList {
 
 impl SuppressionList for StoredList {
     fn reason_of<'a>(&'a self, address: &'a str) -> Lookup<'a> {
-        Box::pin(async move {
-            match self.store.mail_suppressed(&self.digests.of(address)).await {
-                Ok(reason) => reason,
-                Err(error) => {
-                    tracing::warn!(
-                        %error,
-                        "the suppression list could not be read: the message is sent"
-                    );
-                    None
-                }
-            }
-        })
+        Box::pin(async move { self.store.mail_suppressed(&self.digests.of(address)).await })
     }
 }
 

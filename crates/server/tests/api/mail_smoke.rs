@@ -111,9 +111,15 @@ async fn mail_smoke_one_invitation_leaves_through_the_way_of_the_environment() {
 #[ignore = "sends real mail and needs a public HTTPS tunnel: FVOCI_MAIL_SMOKE_*"]
 async fn mail_smoke_ses_events_put_the_simulators_bounce_and_complaint_on_the_list() {
     let smoke = |name: &str| std::env::var(format!("{PREFIX}{name}")).ok();
-    let Some(port) = smoke("SES_EVENTS_PORT").and_then(|port| port.parse::<u16>().ok()) else {
+    let Some(raw) = smoke("SES_EVENTS_PORT") else {
         eprintln!("{PREFIX}SES_EVENTS_PORT is not set: nothing is sent");
         return;
+    };
+    // Set, the port is meant: a typo fails the test rather than passing it unsent.
+    let port = match raw.parse::<u16>() {
+        Ok(port) if port != 0 => port,
+        Ok(_) => panic!("{PREFIX}SES_EVENTS_PORT is 0: a port of 1-65535 is needed"),
+        Err(error) => panic!("{PREFIX}SES_EVENTS_PORT={raw:?} is no port of 1-65535: {error}"),
     };
     let read = Configuration::parse("{}", |name| {
         name.strip_prefix("FVOCI_")

@@ -3,7 +3,10 @@
 //! and a suppression lifted. Each change records its `operator_audit_log` entry in its
 //! own transaction.
 
-use fvoci_model::{MailEventSource, MailSuppression, MailSuppressionPage, MailSuppressionReason};
+use fvoci_model::{
+    MailEventSource, MailSuppression, MailSuppressionCursor, MailSuppressionPage,
+    MailSuppressionReason,
+};
 
 use super::{
     SUPPRESSION_COLUMNS, Suppression, hold_address, insert_new_suppression, suppression_from_row,
@@ -17,7 +20,9 @@ pub const MAX_PAGE: usize = 200;
 
 impl Store {
     /// The suppression of the address of `digest`, if it is on the list, and the
-    /// bounces for a while counted of it in a window that began after `window_from`.
+    /// bounces for a while counted of it in a window that began after `window_from`,
+    /// both as of one moment: the count that reaches the threshold goes in the
+    /// transaction that puts the address on the list, and this sees both or neither.
     ///
     /// # Errors
     ///
@@ -27,7 +32,8 @@ impl Store {
         digest: &str,
         window_from: i64,
     ) -> Result<(Option<MailSuppression>, i64), StoreError> {
-        self.with_conn(async |scope| {
+        self.read_snapshot(async |snapshot| {
+            let scope = snapshot.scope();
             let mut sql = scope.sql("SELECT ");
             sql.push(SUPPRESSION_COLUMNS)
                 .push(" FROM mail_suppressions WHERE address_digest = ")
@@ -47,16 +53,18 @@ impl Store {
     }
 
     /// One page of the suppression list, the most recently suppressed first:
-    /// descending `(suppressed_at, id)`, after the suppression `before` if one is
-    /// given (none, if that is no more on the list). `limit` is clamped to 1-200.
+    /// descending `(suppressed_at, id)`, after `before` if it is given; the page's
+    /// `next_before` is the [`MailSuppressionCursor`] of its last entry. `limit` is
+    /// clamped to 1-200.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if a query fails.
+    /// Returns [`StoreError::Database`] if a query fails, or
+    /// [`StoreError::TimeOutOfRange`] if `before` names a time no database holds.
     pub async fn list_mail_suppressions(
         &self,
         limit: usize,
-        before: Option<&str>,
+        before: Option<&MailSuppressionCursor>,
     ) -> Result<MailSuppressionPage, StoreError> {
         let limit = limit.clamp(1, MAX_PAGE);
         let fetch = i64::try_from(limit + 1).unwrap_or(1);
@@ -65,19 +73,9 @@ impl Store {
             sql.push(SUPPRESSION_COLUMNS)
                 .push(" FROM mail_suppressions WHERE 1 = 1");
             if let Some(before) = before {
-                let mut at = scope.sql("SELECT suppressed_at FROM mail_suppressions WHERE id = ");
-                at.bind(Id(before));
-                let Some(row) = scope.fetch_optional(at).await? else {
-                    return Ok(MailSuppressionPage {
-                        entries: Vec::new(),
-                        next_before: None,
-                    });
-                };
-                let at = row.time(0)?;
-                sql.push_bind(" AND (suppressed_at < ", Time(at))
-                    .push_bind(" OR (suppressed_at = ", Time(at))
-                    .push_bind(" AND id < ", Id(before))
-                    .push("))");
+                sql.push_bind(" AND (suppressed_at, id) < (", Time(before.suppressed_at()))
+                    .push_bind(", ", Id(before.id()))
+                    .push(")");
             }
             sql.push_bind(" ORDER BY suppressed_at DESC, id DESC LIMIT ", fetch);
             let mut entries = scope
@@ -88,7 +86,9 @@ impl Store {
                 .collect::<Result<Vec<_>, _>>()?;
             let next_before = (entries.len() > limit).then(|| {
                 entries.truncate(limit);
-                entries.last().map(|last| last.id.clone())
+                entries
+                    .last()
+                    .map(|last| MailSuppressionCursor::after(last).to_string())
             });
             Ok(MailSuppressionPage {
                 entries,
@@ -151,6 +151,10 @@ impl Store {
     /// Lifts the suppression `id`: its address may be mailed again. Records the
     /// operator's `audit` entry, made of the suppression lifted, in the same
     /// transaction; `None`, with nothing recorded, if there is no such suppression.
+    /// The address's turn is taken first, as every other change of it takes it: a lift
+    /// and the operator putting the address on the list again, or an event of it, come
+    /// one after the other, and the suppression is looked for again once the turn is
+    /// held.
     ///
     /// # Errors
     ///
@@ -161,8 +165,15 @@ impl Store {
         audit: impl FnOnce(&MailSuppression) -> NewOperatorAudit<'a>,
     ) -> Result<Option<MailSuppression>, StoreError> {
         self.transaction(async |scope| {
+            let mut address = scope.sql("SELECT address_digest FROM mail_suppressions WHERE id = ");
+            address.bind(Id(id));
+            let Some(digest) = scope.first::<String>(address).await? else {
+                return Ok(None);
+            };
+            hold_address(scope, &digest).await?;
             let mut lift = scope.sql("DELETE FROM mail_suppressions WHERE id = ");
             lift.bind(Id(id))
+                .push_bind(" AND address_digest = ", digest.as_str())
                 .push(" RETURNING ")
                 .push(SUPPRESSION_COLUMNS);
             let Some(row) = scope.fetch_optional(lift).await? else {

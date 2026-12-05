@@ -35,6 +35,8 @@
   let reason = $state('');
   let working = $state(false);
   let problem = $state('');
+  /** How often the address was edited: not shown, so not reactive. */
+  let edits = 0;
 
   const REASON_LABELS: Record<MailSuppressionReason, () => string> = {
     hard_bounce: m.operator_mail_reason_hard_bounce,
@@ -75,13 +77,22 @@
     }
     working = true;
     problem = '';
+    const editsBefore = edits;
     try {
       await action(input);
     } catch (error) {
-      problem = operatorErrorMessage(error);
+      // A refusal of the address the form named before an edit is of none it names now.
+      if (!needsAddress || edits === editsBefore) problem = operatorErrorMessage(error);
     } finally {
       working = false;
     }
+  }
+
+  /** Takes the address typed: an answer shown, or under way, is of the one before. */
+  function editAddress(value: string): void {
+    address = value;
+    edits += 1;
+    mail.forgetLookup();
   }
 
   function lookUp(event: SubmitEvent): void {
@@ -108,7 +119,7 @@
           id="{uid}-address"
           type="email"
           autocomplete="off"
-          bind:value={address}
+          bind:value={() => address, editAddress}
           placeholder={m.operator_mail_address_placeholder()}
           data-testid="operator-mail-address"
           class="roomy:h-touch roomy:text-base"

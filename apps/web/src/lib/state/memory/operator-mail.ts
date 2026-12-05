@@ -11,7 +11,7 @@ import type {
   OperatorRegisterQuery,
 } from '../backend.ts';
 
-import { addressRefOf, pageByCursor } from './operator-shared.ts';
+import { addressRefOf, pageByPlace } from './operator-shared.ts';
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
 import type { World } from './world.ts';
@@ -40,9 +40,12 @@ async function checkedRef(raw: string): Promise<string> {
   return addressRefOf(address);
 }
 
-/** One page of the list, the most recently suppressed first. */
+/**
+ * One page of the list, the most recently suppressed first; its cursor names a place in
+ * that order, which a lift of the page's last entry leaves where it was.
+ */
 export function suppressionPage(world: World, query: OperatorRegisterQuery): MailSuppressionPage {
-  return pageByCursor(listOf(world), query, (entry) => entry.suppressedAt);
+  return pageByPlace(listOf(world), query, (entry) => entry.suppressedAt);
 }
 
 /** What the list holds of `address`. Memory counts no bounces. */
