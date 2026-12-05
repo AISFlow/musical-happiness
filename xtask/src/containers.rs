@@ -62,10 +62,10 @@ const POSTGRES_WITHOUT_DURABILITY: [&str; 3] = [
 /// shared memory segment").
 const POSTGRES_SHM_BYTES: u64 = 1024 * 1024 * 1024;
 
-/// The PostgreSQL image, pinned to a multi-architecture manifest index (`linux/amd64`,
-/// `linux/arm64/v8`). Change together with `.github/scripts/test-services.sh`.
-const POSTGRES_IMAGE: &str =
-    "postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328";
+/// The PostgreSQL image: `postgres:18` with pgvector's `vector` available, pinned to a
+/// multi-architecture manifest index (`linux/amd64`, `linux/arm64`). Its tests hold
+/// `.github/scripts/test-services.sh` and `docker/compose.yaml` to it.
+pub(crate) const POSTGRES_IMAGE: &str = "pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa";
 
 /// The S3-compatible store image, pinned to a multi-architecture manifest index
 /// (`linux/amd64`, `linux/arm64`). Change together with `.github/scripts/test-services.sh`.

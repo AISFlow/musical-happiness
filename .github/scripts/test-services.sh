@@ -12,18 +12,21 @@
 # PostgreSQL container and port, as they do for xtask. `postgres-17` and `postgres-19`
 # make the same PostgreSQL from the image of that major, where xtask makes 18 only: the
 # other majors the server supports (docs/configuration.md), for the store's tests on
-# them (ci.yml's `rust-postgres-versions`). Like xtask's, it keeps nothing durable: the
-# databases live for one job. Each has a name and a port of its own, so
-# that no run of xtask takes it for its own. The addresses of the PostgreSQL started
-# last are the ones the job's later steps see. The credentials are the tests' own, of a
-# database that lives for one job on the runner's loopback interface.
+# them (ci.yml's `rust-postgres-versions`). Each image is `pgvector/pgvector`'s: the
+# official `postgres` of its major, on the same Debian (trixie), with pgvector's
+# extension `vector` available. Each start checks the major and that `vector` is there,
+# and creates no extension. Like xtask's, it keeps nothing durable: the databases live
+# for one job. Each has a name and a port of its own, so that no run of xtask takes it
+# for its own. The addresses of the PostgreSQL started last are the ones the job's
+# later steps see. The credentials are the tests' own, of a database that lives for one
+# job on the runner's loopback interface.
 set -euo pipefail
 
 POSTGRES=fvoci-test-postgres
 POSTGRES_PORT=15434
-POSTGRES_IMAGE='postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328'
-POSTGRES_17_IMAGE='postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9'
-POSTGRES_19_IMAGE='postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e'
+POSTGRES_IMAGE='pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa'
+POSTGRES_17_IMAGE='pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7'
+POSTGRES_19_IMAGE='pgvector/pgvector:0.8.7-pg19-trixie@sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08'
 S3=fvoci-test-s3
 S3_PORT=18333
 S3_BUCKET=fvoci-test
@@ -46,7 +49,7 @@ wait_for() {
 # environment names another.
 postgres() {
   local major=$1 image=$2
-  local name=${FVOCI_TEST_PG_CONTAINER:-$3} port=${FVOCI_TEST_PG_PORT:-$4} version
+  local name=${FVOCI_TEST_PG_CONTAINER:-$3} port=${FVOCI_TEST_PG_PORT:-$4} version vector
   if ! [[ $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
     echo "FVOCI_TEST_PG_PORT is no port: $port" >&2
     return 2
@@ -66,7 +69,15 @@ postgres() {
     echo "$name runs PostgreSQL $version, not $major" >&2
     return 1
   fi
-  echo "$name: PostgreSQL $version on port $port"
+  # pgvector's `vector`, which the schema is to create: asked after, never created here.
+  vector=$(docker exec "$name" psql --username postgres --dbname fvoci \
+    --tuples-only --no-align --command \
+    "SELECT default_version FROM pg_available_extensions WHERE name = 'vector'")
+  if [[ -z $vector ]]; then
+    echo "$name: the image $image has no extension vector (pgvector)" >&2
+    return 1
+  fi
+  echo "$name: PostgreSQL $version with vector $vector available, on port $port"
   # The role the tests connect as, as the server does: no superuser, held by row-level
   # security, and the owner of nothing. The superuser makes the tests' databases and
   # owns their tables.

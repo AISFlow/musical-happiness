@@ -437,7 +437,7 @@ impl<'a> Fake<'a> {
                 "type=tmpfs,destination=/var/lib/postgresql",
                 "--entrypoint",
                 "perl",
-                "postgres:18",
+                crate::containers::POSTGRES_IMAGE,
                 "-e",
                 FAKE,
                 &port,

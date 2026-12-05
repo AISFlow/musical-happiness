@@ -46,11 +46,11 @@ All database state starts from one baseline migration, `crates/store/schema/post
 
 ### 3.1 Clean-Room Local Bootstrap & Full Verification
 
-Prerequisites: Rust `1.100+`, Docker (for `postgres:18` and S3 test containers), Node `26`, `pnpm@12.23.0`, Playwright browsers (`chromium`, `webkit`), `cargo-deny`, and `sqlx-cli` `0.9.1` (only for step 5: `cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls`).
+Prerequisites: Rust `1.100+`, Docker (for the PostgreSQL 18 image with pgvector's `vector` available, `pgvector/pgvector:0.8.7-pg18-trixie`, and S3 test containers), Node `26`, `pnpm@12.23.0`, Playwright browsers (`chromium`, `webkit`), `cargo-deny`, and `sqlx-cli` `0.9.1` (only for step 5: `cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls`).
 
 ```bash
 # 1. Verify clean-room PG18 0001_baseline.sql bootstrap from an empty database
-docker run -d --name fvoci-pg-clean -e POSTGRES_PASSWORD=fvoci-test -e POSTGRES_DB=fvoci -p 127.0.0.1:15434:5432 postgres:18
+docker run -d --name fvoci-pg-clean -e POSTGRES_PASSWORD=fvoci-test -e POSTGRES_DB=fvoci -p 127.0.0.1:15434:5432 pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
 until docker exec fvoci-pg-clean pg_isready -U postgres -d fvoci; do sleep 1; done
 docker exec -i fvoci-pg-clean psql -U postgres -d fvoci -v ON_ERROR_STOP=1 < crates/store/schema/postgres/0001_baseline.sql
 docker rm -f fvoci-pg-clean
