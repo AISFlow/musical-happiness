@@ -222,6 +222,15 @@ fn lane_of(number: i64) -> Result<MailLane, StoreError> {
 }
 
 /// Appends to `sql` that the row `o` is due at `now` and leased by nobody.
+/// Writes `outcome` at `at` into an `UPDATE mail_outbox SET `, and lets go of the
+/// lease, which no message with an outcome holds (`mail_outbox_lease_check`): what
+/// every statement that ends a message writes.
+pub(crate) fn push_outcome(sql: &mut Sql, outcome: MailOutcome, at: i64) {
+    sql.push_bind("outcome = ", outcome.as_str())
+        .push_bind(", outcome_at = ", Time(at))
+        .push(", leased_until = NULL");
+}
+
 fn push_due(sql: &mut Sql, now: i64) {
     sql.push_bind(" o.outcome IS NULL AND o.not_before <= ", Time(now))
         .push_bind(
@@ -343,10 +352,8 @@ impl Store {
         at: i64,
     ) -> Result<bool, StoreError> {
         self.transaction(async |scope| {
-            let mut sql = scope.sql("UPDATE mail_outbox SET outcome = ");
-            sql.bind(outcome.as_str())
-                .push_bind(", outcome_at = ", Time(at))
-                .push(", leased_until = NULL");
+            let mut sql = scope.sql("UPDATE mail_outbox SET ");
+            push_outcome(&mut sql, outcome, at);
             if let Some(error) = error {
                 sql.push_bind(", last_error = ", error.as_str());
             }
@@ -429,8 +436,8 @@ impl Store {
 
     /// Removes the messages whose outcome was written before `before`, addresses and
     /// all, and gives up, at `now`, those queued before it that still have none and no
-    /// lease that runs: the retention of `mail_outbox_retention_days`. A thousand rows
-    /// a transaction.
+    /// lease that runs (one that ran out goes with it): the retention of
+    /// `mail_outbox_retention_days`. A thousand rows a transaction.
     ///
     /// # Errors
     ///
@@ -458,10 +465,9 @@ impl Store {
         }
         let given_up = self
             .with_write_conn(async |scope| {
-                let mut sql = scope.sql("UPDATE mail_outbox SET outcome = ");
-                sql.bind(MailOutcome::GivenUp.as_str())
-                    .push_bind(", outcome_at = ", Time(now))
-                    .push_bind(" WHERE outcome IS NULL AND created_at < ", Time(before))
+                let mut sql = scope.sql("UPDATE mail_outbox SET ");
+                push_outcome(&mut sql, MailOutcome::GivenUp, now);
+                sql.push_bind(" WHERE outcome IS NULL AND created_at < ", Time(before))
                     .push_bind(" AND (leased_until IS NULL OR leased_until <= ", Time(now))
                     .push(") RETURNING kind");
                 scope.fetch_all(sql).await

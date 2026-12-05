@@ -383,3 +383,30 @@ async fn a_change_of_address_is_asked_with_its_link_or_not_at_all() {
     assert_eq!(outbox(&test).await, ["new@example.test waits 0"]);
     test.teardown().await;
 }
+/// A message left leased by a server whose last writes failed, its lease run out, is
+/// given up by the retention as one without a lease is: its lease goes with it.
+#[tokio::test]
+async fn the_retention_gives_up_a_stale_message_whose_lease_ran_out() {
+    let test = common::setup().await;
+    let left = queue(
+        &test,
+        MailKind::PasswordReset,
+        "left@example.test",
+        None,
+        NOW,
+    )
+    .await;
+    test.execute_unchecked(&format!(
+        "UPDATE mail_outbox SET leased_until = created_at + interval '1 hour' \
+         WHERE id = '{left}'"
+    ))
+    .await
+    .expect("left leased");
+    let pruned = test
+        .prune_mail_outbox(NOW + 2 * HOUR, NOW + 3 * HOUR)
+        .await
+        .expect("pruned");
+    assert_eq!(pruned.given_up, [MailKind::PasswordReset]);
+    assert_eq!(outbox(&test).await, ["left@example.test given_up 0"]);
+    test.teardown().await;
+}
