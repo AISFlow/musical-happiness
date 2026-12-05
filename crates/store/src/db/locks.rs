@@ -348,6 +348,9 @@ pub(crate) enum LockRank {
     Session,
     /// An API token, under its account and its session.
     ApiToken,
+    /// The turn of an address of the suppression list ([`Scope::take_address_turn`]),
+    /// taken for each recipient of an event in the order of their digests.
+    MailAddress,
 }
 
 /// Compile-time witness that [`crate::users::lock_instance`] holds the instance row in
