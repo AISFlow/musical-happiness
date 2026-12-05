@@ -46,10 +46,6 @@ fn the_webhook_client_is_built_through_the_guard_alone() {
     );
     assert_eq!(
         files_calling("guarded_client_with"),
-        BTreeSet::from([
-            "egress.rs".to_owned(),
-            "egress/tests.rs".to_owned(),
-            "webhook.rs".to_owned(),
-        ]),
+        BTreeSet::from(["egress.rs".to_owned(), "webhook.rs".to_owned(),]),
     );
 }
