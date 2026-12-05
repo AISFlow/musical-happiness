@@ -25,6 +25,7 @@ import type { FileVersions } from '../state/file-versions.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
+import type { BoardAutomations } from '../state/board-automation-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
 
 import { AccountRequests } from './account-requests.ts';
@@ -136,6 +137,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #boardForms: Promise<BoardForms> | undefined;
+  /** The automations of boards, fetched as their own chunk the first time (`board-automations.ts`). */
+  readonly boardAutomations = (): Promise<BoardAutomations> =>
+    (this.#boardAutomations ??= import('./board-automations.ts').then(
+      ({ ServerBoardAutomations }) => new ServerBoardAutomations(this.#http),
+      (error: unknown) => {
+        this.#boardAutomations = undefined;
+        throw error;
+      },
+    ));
+  #boardAutomations: Promise<BoardAutomations> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

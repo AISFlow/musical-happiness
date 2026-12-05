@@ -1,7 +1,7 @@
 /**
  * Lazy-loaded CSV and iCalendar menu actions for `ViewHeader.svelte`, the
- * lines that open the spreadsheet import, the R&R studio and the board's
- * insights beside them, and the whole of "…" put together (`viewMenuActions`):
+ * lines that open the spreadsheet import, the R&R studio, the board's
+ * insights and its automations beside them, and the whole of "…" put together (`viewMenuActions`):
  * snapshots `board`, `view`, and `cards()` synchronously when clicked so
  * switching views or filters while the export module downloads never exports
  * another view's cards, and reports chunk load failures to the workspace.
@@ -11,6 +11,7 @@ import ChartPieIcon from '@lucide/svelte/icons/chart-pie';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FileSpreadsheetIcon from '@lucide/svelte/icons/file-spreadsheet';
 import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
+import ZapIcon from '@lucide/svelte/icons/zap';
 
 import { loadModule } from '$lib/chunk-reload.svelte.ts';
 import type { MenuAction } from '$lib/components/menu/actions.ts';
@@ -132,6 +133,15 @@ export function insightsActions(separated: boolean, open: (() => void) | undefin
   return [{ id: 'insights', label: m.insights_open(), icon: ChartPieIcon, separated, run: open }];
 }
 
+/** The line that opens the board's automations, for its admins; none where `open` is not given. */
+export function automationsActions(
+  separated: boolean,
+  open: (() => void) | undefined,
+): MenuAction[] {
+  if (!open) return [];
+  return [{ id: 'automations', label: m.automation_open(), icon: ZapIcon, separated, run: open }];
+}
+
 /** What "…" offers beside the tools it holds. */
 export interface ViewMenuOptions {
   exportCards: (() => readonly Card[]) | undefined;
@@ -140,12 +150,14 @@ export interface ViewMenuOptions {
   onOpenRnrStudio: (() => void) | undefined;
   /** Opens the insights from "…"; undefined where the row has a button for them. */
   onOpenInsights: (() => void) | undefined;
+  /** Opens the board's automations; given only to its admins. */
+  onOpenAutomations?: (() => void) | undefined;
 }
 
 /**
  * The lines of "…": the tools it holds (`tools`, an editor's), the imports,
- * the file of the view, then the board's insights, each kind parted from
- * the one before it.
+ * the file of the view, then the board's insights and its automations, each
+ * kind parted from the one before it.
  */
 export function viewMenuActions(
   board: BoardStore,
@@ -167,5 +179,10 @@ export function viewMenuActions(
   const separated = tools.length > 0 && importing.length === 0;
   const exports = viewExportActions(board, view, options.exportCards, options.cardHref, separated);
   const before = [...tools, ...importing, ...exports];
-  return [...before, ...insightsActions(before.length > 0, options.onOpenInsights)];
+  const insights = insightsActions(before.length > 0, options.onOpenInsights);
+  const automations = automationsActions(
+    before.length > 0 && insights.length === 0,
+    options.onOpenAutomations,
+  );
+  return [...before, ...insights, ...automations];
 }

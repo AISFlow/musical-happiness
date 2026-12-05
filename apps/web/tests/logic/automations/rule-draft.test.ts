@@ -1,0 +1,148 @@
+/**
+ * A rule as the builder edits it: each kind of part starts on a property of the
+ * board that fits it, a rule is sent only once every part that needs words or a
+ * choice has one, and its summary names the board's properties, options and
+ * people, and what a run did, by their names.
+ */
+import { describe, expect, it } from 'vitest';
+
+import {
+  ACTION_TYPES,
+  actionOf,
+  CONDITION_TYPES,
+  conditionOf,
+  effectText,
+  kindOf,
+  namesOf,
+  newRule,
+  ruleReady,
+  ruleSummary,
+  TRIGGER_TYPES,
+  triggerOf,
+} from '$lib/features/automations/rule-draft.ts';
+import type { PropertyTemplate } from '$lib/logic/wire.ts';
+import type { AutomationSettings } from '$lib/state/board-automation-types.ts';
+
+const select = (id: string, options: string[]): PropertyTemplate => ({
+  id,
+  name: id.toUpperCase(),
+  type: 'select',
+  options: options.map((option) => ({ id: option, label: `${option} label`, color: 'blue' })),
+});
+
+const PROPERTIES: PropertyTemplate[] = [
+  { id: 'made', name: 'Made', type: 'createdTime', options: [] },
+  { id: 'due', name: 'Due', type: 'date', options: [] },
+  select('status', ['todo', 'done']),
+  { id: 'owner', name: 'Owner', type: 'person', options: [] },
+  { id: 'note', name: 'Note', type: 'text', options: [] },
+];
+
+const names = namesOf(PROPERTIES, (id) => (id === 'user-1' ? 'Hana' : 'Unknown'));
+
+describe('a part of a rule as its kind is chosen', () => {
+  it('starts on the first property that fits, never one the server keeps', () => {
+    expect(triggerOf('propertyChanged', PROPERTIES)).toEqual({
+      type: 'propertyChanged',
+      propertyId: 'due',
+    });
+    expect(conditionOf('propertyEquals', PROPERTIES, 'user-1')).toEqual({
+      type: 'propertyEquals',
+      propertyId: 'status',
+      value: 'todo',
+    });
+    expect(actionOf('moveToColumn', PROPERTIES, 'user-1')).toEqual({
+      type: 'moveToColumn',
+      propertyId: 'status',
+      optionId: 'todo',
+    });
+    expect(actionOf('setProperty', PROPERTIES, 'user-1')).toEqual({
+      type: 'setProperty',
+      propertyId: 'due',
+      value: { kind: 'today', days: 0 },
+    });
+    expect(actionOf('addAssignee', PROPERTIES, 'user-1')).toEqual({
+      type: 'addAssignee',
+      propertyId: 'owner',
+      userId: 'user-1',
+    });
+  });
+
+  it('is a part of every kind the builder offers', () => {
+    for (const type of TRIGGER_TYPES) expect(triggerOf(type, PROPERTIES).type).toBe(type);
+    for (const type of CONDITION_TYPES) {
+      expect(conditionOf(type, PROPERTIES, 'user-1').type).toBe(type);
+    }
+    for (const type of ACTION_TYPES) expect(actionOf(type, PROPERTIES, 'user-1').type).toBe(type);
+    expect(kindOf(ACTION_TYPES, 'addComment')).toBe('addComment');
+    expect(kindOf(ACTION_TYPES, 'dropTable')).toBeUndefined();
+  });
+});
+
+describe('a rule that may be sent', () => {
+  const rule = (change: Partial<AutomationSettings>): AutomationSettings => ({
+    ...newRule('Asia/Seoul'),
+    name: 'Triage',
+    ...change,
+  });
+
+  it('has a name and an action, each with what it needs', () => {
+    expect(newRule('Asia/Seoul').timeZone).toBe('Asia/Seoul');
+    expect(ruleReady(rule({ actions: [{ type: 'addComment', text: 'Seen.' }] }))).toBe(true);
+    expect(ruleReady(rule({ name: '  ', actions: [{ type: 'addComment', text: 'x' }] }))).toBe(
+      false,
+    );
+    expect(ruleReady(rule({ actions: [] }))).toBe(false);
+    expect(ruleReady(rule({ actions: [{ type: 'addComment', text: ' ' }] }))).toBe(false);
+    expect(ruleReady(rule({ actions: [{ type: 'notifyUsers', userIds: [] }] }))).toBe(false);
+    expect(ruleReady(rule({ actions: [{ type: 'notifyUsers', assignees: true }] }))).toBe(true);
+    expect(
+      ruleReady(rule({ actions: [{ type: 'moveToColumn', propertyId: 'status', optionId: '' }] })),
+    ).toBe(false);
+    expect(
+      ruleReady(
+        rule({
+          trigger: { type: 'propertyChanged', propertyId: '' },
+          actions: [{ type: 'addComment', text: 'x' }],
+        }),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('the summary of a rule', () => {
+  it('names what it names', () => {
+    const summary = ruleSummary(
+      {
+        ...newRule('UTC'),
+        name: 'Done',
+        trigger: { type: 'propertyChanged', propertyId: 'status', to: 'done' },
+        conditions: [{ type: 'assigneeIncludes', userId: 'user-1' }, { type: 'isTopLevel' }],
+        actions: [
+          { type: 'moveToColumn', propertyId: 'status', optionId: 'todo' },
+          { type: 'addComment', text: 'Reopened' },
+        ],
+      },
+      names,
+    );
+    expect(summary.when).toContain('STATUS');
+    expect(summary.when).toContain('done label');
+    expect(summary.if).toContain('Hana');
+    expect(summary.if.split(' · ')).toHaveLength(2);
+    expect(summary.then).toContain('todo label');
+    expect(summary.then).toContain('“Reopened”');
+  });
+
+  it('says what a run did by name', () => {
+    const said = effectText(
+      { type: 'set', propertyId: 'owner', before: null, after: 'user-1' },
+      names,
+    );
+    expect(said).toContain('Owner');
+    expect(said).toContain('Hana');
+    expect(
+      effectText({ type: 'set', propertyId: 'status', before: 'todo', after: 'done' }, names),
+    ).toContain('todo label');
+    expect(effectText({ type: 'notified', userIds: ['a', 'b'] }, names)).toContain('2');
+  });
+});

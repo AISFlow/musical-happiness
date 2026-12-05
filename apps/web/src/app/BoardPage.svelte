@@ -5,8 +5,9 @@
 
   The parts are features of their own and meet here (src/lib/README.md):
   `view-header`, the views (`kanban`, `table`, `gallery`, `calendar`, `gantt`, `canvas`),
-  `card`, `board-import` and `board-insights`. All six board views, the card dialog, the
-  spreadsheet import and the insights are loaded on demand via `LazyChunk`.
+  `card`, `board-import`, `board-insights` and `automations`. All six board views, the card
+  dialog, the spreadsheet import, the insights and the automations are loaded on demand via
+  `LazyChunk`.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -24,6 +25,9 @@
   );
   const insightsChunk = new LazyChunk(
     () => import('$lib/features/board-insights/BoardInsightsDialog.svelte'),
+  );
+  const automationsChunk = new LazyChunk(
+    () => import('$lib/features/automations/AutomationsSheet.svelte'),
   );
 </script>
 
@@ -44,6 +48,7 @@
   import { whileHere } from '$lib/state/here.ts';
   import { newCardMaker } from '$lib/state/new-card.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
+  import { isOwnSpace } from '$lib/state/workspace-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import LazyView from './LazyView.svelte';
@@ -137,6 +142,19 @@
    * asked for on one board, they never open on the next.
    */
   let insightsOpen = $derived(routeBoardId ? false : false);
+  /** The board's automations, from "…" of the view: closed, and let go, on another board. */
+  let automationsOpen = $derived(routeBoardId ? false : false);
+  /**
+   * Whether "…" opens the automations: for the board's admins, on a board of a shared
+   * organization that is no template, where the backend has them and not by a public link.
+   */
+  const automationsOffered = $derived(
+    !isSharedRoute(router.route) &&
+      workspace.backend.boardAutomations !== undefined &&
+      board?.canShare === true &&
+      !isOwnSpace(workspace.info) &&
+      board.board?.isTemplate !== true,
+  );
 
   /** Joins the open board shown, then puts the focus on the board, where the button was. */
   async function join(): Promise<void> {
@@ -303,6 +321,12 @@
         insightsChunk.ensure();
         insightsOpen = true;
       }}
+      onOpenAutomations={automationsOffered
+        ? () => {
+            automationsChunk.ensure();
+            automationsOpen = true;
+          }
+        : undefined}
     />
     <div class="min-h-0 flex-1">
       {#if view.fields.viewType === 'board'}
@@ -391,6 +415,11 @@
         viewCards={cards}
         onOpenCard={openCard}
       />
+    {/snippet}
+  </LazyDialog>
+  <LazyDialog chunk={automationsChunk} bind:open={automationsOpen}>
+    {#snippet children(AutomationsSheet)}
+      <AutomationsSheet bind:open={automationsOpen} {workspace} board={shownBoard} />
     {/snippet}
   </LazyDialog>
   <LazyDialog chunk={importChunk} bind:open={importOpen}>

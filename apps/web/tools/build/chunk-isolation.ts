@@ -252,8 +252,8 @@ export function parseModulePreloads(indexHtml: string): string[] {
  * of the boot or a pre-auth entry (`PREAUTH_ENTRIES`) or of
  * `WorkspaceShellHost`; the pages that open one (`BoardPage`, `WikiPage`,
  * `FileViewer`) hold only the modules that open it (`opens`, a host and its
- * opener), never the feature itself. The board's insights have no opener of
- * their own: `BoardPage` imports their dialog on demand.
+ * opener), never the feature itself. The board's insights and its automations
+ * have no opener of their own: `BoardPage` imports their dialog on demand.
  */
 export const LAZY_FEATURES: readonly { directory: string; opens: readonly string[] }[] = [
   {
@@ -261,6 +261,7 @@ export const LAZY_FEATURES: readonly { directory: string; opens: readonly string
     opens: ['FilingCompareHost.svelte', 'opener.svelte.ts'],
   },
   { directory: 'src/lib/features/board-insights/', opens: [] },
+  { directory: 'src/lib/features/automations/', opens: [] },
 ];
 
 /** The chunk stems whose closures hold no module of a lazy feature. */
