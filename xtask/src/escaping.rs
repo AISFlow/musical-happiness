@@ -10,7 +10,8 @@
 //!   replaces a markup character ([`is_markup`]) with an escape (`&…;`, `\<`, `%3C`),
 //!   or reads or writes an entity;
 //! * in the web app, a regular expression that matches a tag: one that opens with `<`
-//!   and something after it (`/<body[^>]*>/`, not `/</g`).
+//!   and what may begin a tag after it ([`opens_tag`]: `/<body[^>]*>/`, not `/</g` or
+//!   `/<=/`).
 
 use anyhow::Result;
 use syn::spanned::Spanned as _;
@@ -222,11 +223,71 @@ fn web_findings(
             .filter(|close| *close > 0)
             .map_or("", |close| &literal[1..close]);
         let tag = body.strip_prefix('^').unwrap_or(body).strip_prefix('<');
-        if tag.is_some_and(|rest| !rest.is_empty()) {
+        if tag.is_some_and(opens_tag) {
             found.push((start, "a regular expression reads markup"));
         }
     }
     found
+}
+
+/// The escapes of a regular expression that may match what begins a tag: a letter
+/// (`\w`, `\S`, `\D`, `\p{L}`, `\u0061`, `\x61`), or `/`, `!`, `?` (`\W`, `\/`).
+const TAG_ESCAPES: [char; 11] = ['w', 'W', 'S', 'D', 'p', 'P', 'u', 'x', '/', '!', '?'];
+
+/// Whether what a regular expression matches after a `<` may begin a tag, as HTML and XML
+/// read one: a letter, or `/`, `!`, `?` (`<a`, `</a`, `<!--`, `<?xml`); an escape of
+/// [`TAG_ESCAPES`], any character (`.`), a group, or a class that holds one of those. White
+/// space a pattern lets come first is passed over, as a reader of tags by hand lets it
+/// (`/<\s*script/`). A `<` before anything else is text (`/<=/`, `/<</`, `/<\d/`, `/< /`,
+/// `/<[=>]/`).
+fn opens_tag(after: &str) -> bool {
+    let mut chars = past_spaces(after).chars();
+    match chars.next() {
+        Some('\\') => chars
+            .next()
+            .is_some_and(|escaped| TAG_ESCAPES.contains(&escaped)),
+        Some('[') => class_opens_tag(chars.as_str()),
+        Some(first) => first.is_ascii_alphabetic() || matches!(first, '/' | '!' | '?' | '.' | '('),
+        None => false,
+    }
+}
+
+/// What a regular expression matches after the white space it begins with, each space
+/// (` `, `\s`) with its quantifier (`*`, `+`, `?`, `{1,2}`).
+fn past_spaces(mut rest: &str) -> &str {
+    while let Some(after) = rest.strip_prefix(' ').or_else(|| rest.strip_prefix("\\s")) {
+        rest = after.trim_start_matches(['*', '+', '?']);
+        if rest.starts_with('{') {
+            rest = rest.find('}').map_or("", |end| &rest[end + 1..]);
+        }
+    }
+    rest
+}
+
+/// Whether a class of a regular expression, read from after its `[`, may match what begins
+/// a tag: one that leaves characters out (`[^>]`), holds a letter, `/`, `!`, `?` or an
+/// escape of [`TAG_ESCAPES`], or is not closed, whose members are not known.
+fn class_opens_tag(class: &str) -> bool {
+    if class.starts_with('^') {
+        return true;
+    }
+    let mut chars = class.chars();
+    while let Some(member) = chars.next() {
+        match member {
+            ']' => return false,
+            '\\' => {
+                if chars
+                    .next()
+                    .is_some_and(|escaped| TAG_ESCAPES.contains(&escaped))
+                {
+                    return true;
+                }
+            }
+            _ if member.is_ascii_alphabetic() || matches!(member, '/' | '!' | '?') => return true,
+            _ => {}
+        }
+    }
+    true
 }
 
 /// The byte of the `.` of the next `.replace(`-like call from `from`.

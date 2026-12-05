@@ -101,6 +101,46 @@ fn a_web_regex_over_tags_is_refused() {
         found,
         ["apps/web/src/a.ts:1: a regular expression reads markup"]
     );
+    // Whatever may begin a tag after the `<`: a letter, `/`, `!`, `?`, or what may match one.
+    for regex in [
+        "/<[^>]+>/g",
+        "/<\\/?\\w+/",
+        "/<(script|style)/i",
+        "/^<!--/",
+        "/<\\/body>/",
+        "/<[a-z][^>]*>/",
+        "/<.*?>/",
+        "/<?xml/",
+        "/<\\p{L}/u",
+        "/<[\\w-]+/",
+        "/<[=/]/",
+        "/<[=/",
+        // White space first, as a reader of tags by hand lets come.
+        "/<\\s*script/i",
+        "/< *\\/?\\w/",
+        "/<\\s{0,2}!--/",
+    ] {
+        assert_eq!(web(&format!("const r = {regex};\n")).len(), 1, "{regex}");
+    }
+}
+
+#[test]
+fn a_web_regex_of_a_lone_less_than_passes() {
+    // A `<` before what no tag begins with is text: an operator, a digit, a space, another `<`.
+    for regex in [
+        "/</g",
+        "/<=/",
+        "/^<=?$/",
+        "/<</",
+        "/<\\d+/",
+        "/< /",
+        "/<\\s*$/",
+        "/<-/",
+        "/<[=>]/",
+        "/<[\\d\\s]/",
+    ] {
+        assert_eq!(web(&format!("const r = {regex};\n")), NONE, "{regex}");
+    }
 }
 
 #[test]
