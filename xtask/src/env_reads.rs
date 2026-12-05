@@ -115,12 +115,9 @@ struct Scope {
 }
 
 impl Scope {
-    /// The scope of `items`, a module's (`sees_outer` false) or a block's.
-    fn of<'a>(items: impl Iterator<Item = &'a syn::Item>, sees_outer: bool) -> Self {
-        let mut scope = Self {
-            sees_outer,
-            ..Self::default()
-        };
+    /// The scope of `items` as a module's, which does not see the scope around it.
+    fn of<'a>(items: impl Iterator<Item = &'a syn::Item>) -> Self {
+        let mut scope = Self::default();
         for item in items {
             if let syn::Item::Use(used) = item {
                 scope.gather(&mut Vec::new(), &used.tree);
@@ -335,14 +332,14 @@ impl Reader {
 
 impl<'ast> Visit<'ast> for Reader {
     fn visit_file(&mut self, file: &'ast syn::File) {
-        self.scopes.push(Scope::of(file.items.iter(), false));
+        self.scopes.push(Scope::of(file.items.iter()));
         visit::visit_file(self, file);
         self.scopes.pop();
     }
 
     fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
         let items = module.content.iter().flat_map(|(_, items)| items);
-        self.scopes.push(Scope::of(items, false));
+        self.scopes.push(Scope::of(items));
         visit::visit_item_mod(self, module);
         self.scopes.pop();
     }
@@ -352,7 +349,10 @@ impl<'ast> Visit<'ast> for Reader {
             syn::Stmt::Item(item) => Some(item),
             _ => None,
         });
-        self.scopes.push(Scope::of(items, true));
+        self.scopes.push(Scope {
+            sees_outer: true,
+            ..Scope::of(items)
+        });
         visit::visit_block(self, block);
         self.scopes.pop();
     }
