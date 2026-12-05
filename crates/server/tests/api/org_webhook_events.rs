@@ -1,12 +1,13 @@
 //! The events of an organization that are not of a card's write: somebody joining it
 //! and leaving it, and a card sent through a board's public form. Each is posted to an
 //! endpoint of the whole organization by identifiers alone, and an endpoint of one
-//! workspace hears of no member.
+//! workspace hears of no member, nor of another workspace's cards.
 
+use fvoci_model::{ContainerVisibility, OrgRole, WebhookEvent, WebhookPayload};
 use serde_json::{Value, json};
 
 use crate::board_forms::{agreed, select, settings};
-use crate::common::{ROOT_WORKSPACE_ID, Setup, TestServer};
+use crate::common::{ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::oidc::org_of;
 use crate::webhook_sink::{EVERY_EVENT, Heard, WebhookSink, deliver, register, with_webhooks};
 
@@ -55,13 +56,21 @@ async fn a_public_form(ts: &TestServer) -> (String, String) {
     )
 }
 
-/// What `sink` heard of `kind`, by body.
-fn of_kind(heard: &[Heard], kind: &str) -> Vec<Value> {
+/// What `sink` heard of `kind`, as events.
+fn of_kind(heard: &[Heard], kind: &str) -> Vec<WebhookEvent> {
     heard
         .iter()
         .filter(|one| one.kind() == kind)
-        .map(Heard::body)
+        .map(Heard::event)
         .collect()
+}
+
+/// How many of `heard` are of the workspace `workspace_id`.
+fn of_workspace(heard: &[Heard], workspace_id: &str) -> usize {
+    heard
+        .iter()
+        .filter(|one| one.event().workspace_id.as_deref() == Some(workspace_id))
+        .count()
 }
 
 #[tokio::test]
@@ -107,32 +116,59 @@ async fn who_joins_and_leaves_and_what_a_form_sends_are_posted_by_identifier() {
         )
         .await
         .check_ok();
+    // A card of another workspace, which the root workspace's endpoint does not hear of.
+    let elsewhere = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    ts.client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", elsewhere.id),
+            &json!({"title": "elsewhere"}),
+        )
+        .await
+        .check_created();
     deliver(&ts).await;
 
     let heard = everything.heard();
     let joined = of_kind(&heard, "member.joined");
     assert_eq!(joined.len(), 1, "{heard:?}");
-    assert_eq!(joined[0]["organizationId"], json!(org));
-    assert_eq!(joined[0]["data"]["userId"], json!(newcomer_id));
-    assert_eq!(joined[0]["data"]["role"], json!("member"));
-    assert_eq!(joined[0]["workspaceId"], Value::Null, "{}", joined[0]);
+    assert_eq!(joined[0].organization_id, org);
+    assert_eq!(joined[0].workspace_id, None, "{:?}", joined[0]);
+    let WebhookPayload::MemberJoined(member) = &joined[0].payload else {
+        panic!("{:?}", joined[0]);
+    };
+    assert_eq!(
+        (member.user_id.as_str(), member.role),
+        (newcomer_id.as_str(), Some(OrgRole::Member))
+    );
     let left = of_kind(&heard, "member.left");
     assert_eq!(left.len(), 1, "{heard:?}");
-    assert_eq!(left[0]["data"]["userId"], json!(newcomer_id));
+    let WebhookPayload::MemberLeft(member) = &left[0].payload else {
+        panic!("{:?}", left[0]);
+    };
+    assert_eq!(member.user_id, newcomer_id);
     let sent = of_kind(&heard, "form.submitted");
     assert_eq!(sent.len(), 1, "{heard:?}");
-    assert_eq!(sent[0]["data"]["boardId"], json!(board_id));
-    assert!(sent[0]["data"]["cardId"].as_str().is_some(), "{}", sent[0]);
-    assert!(sent[0]["data"]["formId"].as_str().is_some(), "{}", sent[0]);
-    assert_eq!(sent[0]["actorId"], Value::Null, "sent by nobody it names");
+    let WebhookPayload::FormSubmitted(form) = &sent[0].payload else {
+        panic!("{:?}", sent[0]);
+    };
+    assert_eq!(form.board_id, board_id);
+    assert!(
+        !form.card_id.is_empty() && !form.form_id.is_empty(),
+        "{form:?}"
+    );
+    assert_eq!(sent[0].actor_id, None, "sent by nobody it names");
+    assert_eq!(of_workspace(&heard, TEST_WORKSPACE_ID), 1, "{heard:?}");
     for one in &heard {
         let text = String::from_utf8_lossy(&one.raw);
         assert!(!text.contains(ANSWER), "identifiers alone: {text}");
         assert!(!text.contains("newcomer@example.com"), "{text}");
     }
 
-    // The workspace's endpoint hears of the form's card, and of no member.
+    // The workspace's endpoint hears of the form's card, and of no member, nor of the
+    // other workspace's card.
     let in_workspace: Vec<String> = of_a_workspace.heard().iter().map(Heard::kind).collect();
+    assert_eq!(of_workspace(&of_a_workspace.heard(), TEST_WORKSPACE_ID), 0);
     assert!(
         in_workspace.contains(&"form.submitted".to_owned()),
         "{in_workspace:?}"

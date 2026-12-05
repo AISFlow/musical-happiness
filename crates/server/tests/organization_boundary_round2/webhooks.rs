@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::media::Scene;
 use axum::Router;
 use futures_util::{SinkExt as _, StreamExt as _};
-use fvoci_model::{Block, BlockType, OrgRole, new_id};
+use fvoci_model::{Block, BlockType, OrgRole, WebhookEvent, WebhookPayload, new_id};
 use fvoci_server::app::ChangeNotification;
 use fvoci_server::auth::sealed::SecretKey;
 use fvoci_server::config::Configuration;
@@ -29,15 +29,28 @@ fn with_webhooks(config: &mut Configuration) {
     config.webhooks.webhook_allow_private_addresses = true;
 }
 
-/// A receiver on a loopback port: where it listens, and the bodies it heard.
-async fn receiver() -> (String, Arc<Mutex<Vec<Value>>>) {
-    let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+/// One post a receiver heard: the event it is, and its body as it was sent.
+#[derive(Debug, Clone)]
+struct Heard {
+    event: WebhookEvent,
+    raw: String,
+}
+
+/// A receiver on a loopback port: where it listens, and what it heard. A post that is
+/// no event fails the test.
+async fn receiver() -> (String, Arc<Mutex<Vec<Heard>>>) {
+    let heard: Arc<Mutex<Vec<Heard>>> = Arc::default();
     let router = Router::new().route(
         "/hook",
         axum::routing::post({
             let heard = Arc::clone(&heard);
-            move |axum::Json(body): axum::Json<Value>| async move {
-                heard.lock().expect("the receiver").push(body);
+            move |body: axum::body::Bytes| async move {
+                let raw = String::from_utf8(body.to_vec()).expect("text");
+                let event = serde_json::from_str(&raw).expect("a post is an event");
+                heard
+                    .lock()
+                    .expect("the receiver")
+                    .push(Heard { event, raw });
                 axum::http::StatusCode::NO_CONTENT
             }
         }),
@@ -100,7 +113,8 @@ async fn an_endpoint_hears_of_its_own_organizations_boards_alone() {
             .await
             .expect("an authorized scoped change");
     }
-    scene.ts.app.finish_background(Duration::from_secs(5)).await;
+    let finished = scene.ts.app.finish_background(Duration::from_secs(5)).await;
+    assert!(finished, "the writes in the background are done");
     fvoci_server::app::tend_webhooks(&scene.ts.app).await;
     for ((bodies, org), board) in heard
         .iter()
@@ -110,17 +124,25 @@ async fn an_endpoint_hears_of_its_own_organizations_boards_alone() {
         let bodies = bodies.lock().expect("the receiver").clone();
         let boards: BTreeSet<&str> = bodies
             .iter()
-            .filter_map(|body| body["data"]["boardId"].as_str())
+            .map(|heard| match &heard.event.payload {
+                WebhookPayload::CardCreated(card) => card.board_id.as_str(),
+                other => panic!("only card.created: {other:?}"),
+            })
             .collect();
         assert_eq!(boards, BTreeSet::from([board.id.as_str()]), "{bodies:?}");
         assert!(
             bodies
                 .iter()
-                .all(|body| body["organizationId"] == org.as_str()),
+                .all(|heard| heard.event.organization_id == org.as_str()),
             "{bodies:?}"
         );
-        let text = serde_json::to_string(&bodies).expect("JSON");
-        assert!(!text.contains(TITLE), "identifiers alone: {text}");
+        for heard in &bodies {
+            assert!(
+                !heard.raw.contains(TITLE),
+                "identifiers alone: {}",
+                heard.raw
+            );
+        }
     }
     scene.ts.teardown().await;
 }
