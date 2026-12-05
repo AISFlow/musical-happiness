@@ -39,31 +39,6 @@ use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
 use crate::storage::StorageError;
 
-/// Content types that must not be served as themselves, because a browser would run
-/// them; they are served as plain text instead.
-const UNSAFE_CONTENT_TYPES: [&str; 6] = [
-    "application/javascript",
-    "application/ecmascript",
-    "text/javascript",
-    "text/ecmascript",
-    "application/x-javascript",
-    "text/html",
-];
-
-/// Content types a browser can show inline; anything else is offered as a download.
-const MEDIA_CONTENT_TYPES: [&str; 10] = [
-    "image/jpeg",
-    "image/png",
-    "image/bmp",
-    "image/gif",
-    "image/tiff",
-    "video/avi",
-    "video/mpeg",
-    "video/mp4",
-    "audio/mpeg",
-    "audio/wav",
-];
-
 /// The refusal of an upload whose body is no multipart form.
 pub(super) const NOT_MULTIPART: &str = "the body must be a multipart/form-data form";
 
@@ -198,7 +173,7 @@ pub(super) async fn serve_stored(
     let Ok(size) = u64::try_from(db_size) else {
         return Err(AppError::not_found(FILE));
     };
-    serve_content(app, &saved_as(record)?, path, size, created_at, "", asked).await
+    serve_content(app, &saved_as(record)?, path, size, created_at, asked).await
 }
 
 /// The name a download of `record` is saved under: the name the file was uploaded with,
@@ -206,7 +181,12 @@ pub(super) async fn serve_stored(
 fn saved_as(record: &FileRecord) -> Result<CleanFilename, AppError> {
     CleanFilename::parse(&record.name)
         .or_else(|unfit| {
-            tracing::debug!(%unfit, "a file is offered under its stored name");
+            // A record is written with a name of a file: one that is none is the server's.
+            tracing::warn!(
+                %unfit,
+                file_id = %record.id,
+                "a file is offered under its stored name"
+            );
             CleanFilename::parse(&record.stored_name)
         })
         .map_err(|unfit| {
@@ -493,14 +473,12 @@ async fn serve_content(
     path: &str,
     size: u64,
     created_at: i64,
-    mime_type: &str,
     asked: FileRequest<'_>,
 ) -> ApiResult {
     let request_headers = asked.headers;
     let modtime = millis_to_system_time(created_at);
     let etag = strong_etag(path);
-    let content_type = content_type_for(mime_type);
-    let mut headers = base_headers(name, &content_type, modtime, &etag)?;
+    let mut headers = base_headers(name, modtime, &etag)?;
 
     // Preconditions, in the order RFC 9110 §13.2.2 evaluates them.
     if let Some(since) = http_date(request_headers, &IF_UNMODIFIED_SINCE)
@@ -601,26 +579,23 @@ fn range_error(message: &str) -> AppError {
 }
 
 /// The headers every download carries before range and conditional handling: the file
-/// is offered under `name`, and shown inline where it is media.
+/// is offered as bytes to save (`application/octet-stream`) under `name`.
 fn base_headers(
     name: &CleanFilename,
-    content_type: &str,
     modtime: SystemTime,
     etag: &str,
 ) -> Result<HeaderMap, AppError> {
-    let disposition = if is_media(content_type) {
-        Disposition::Inline
-    } else {
-        Disposition::Attachment
-    };
-    let (disposition, saved_as) = content_disposition(disposition, name)?;
+    let (disposition, saved_as) = content_disposition(Disposition::Attachment, name)?;
     let mut headers = HeaderMap::new();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
     headers.insert(
         "x-content-type-options",
         HeaderValue::from_static("nosniff"),
     );
-    headers.insert(CONTENT_TYPE, header_value(content_type)?);
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
     headers.insert(disposition, saved_as);
     headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
     // A file can be asked for with a plain link or an image tag, so a browser may open
@@ -636,28 +611,6 @@ fn base_headers(
         header_value(&httpdate::fmt_http_date(modtime))?,
     );
     Ok(headers)
-}
-
-/// The content type to serve: octet-stream when unknown, plain text for an unsafe type,
-/// otherwise the type itself.
-fn content_type_for(mime_type: &str) -> String {
-    if mime_type.is_empty() {
-        return "application/octet-stream".to_owned();
-    }
-    if UNSAFE_CONTENT_TYPES
-        .iter()
-        .any(|unsafe_type| mime_type.starts_with(unsafe_type))
-    {
-        return "text/plain".to_owned();
-    }
-    mime_type.to_owned()
-}
-
-/// Whether a content type is one a browser shows inline.
-fn is_media(content_type: &str) -> bool {
-    MEDIA_CONTENT_TYPES
-        .iter()
-        .any(|media| content_type.starts_with(media))
 }
 
 /// The result of parsing a `Range` header against a file of a given size.

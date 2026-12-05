@@ -79,21 +79,44 @@ fn a_download_is_saved_under_the_name_it_was_uploaded_with() {
     );
 }
 
+/// What a test writes the log to.
+#[derive(Clone, Default)]
+struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("the log").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A record is written with a name of a file, so one saved under its stored name is a
+/// fault of the server: it is told where a server's faults are watched for, as a
+/// warning that names the file.
 #[test]
-fn content_type_rules() {
-    assert_eq!(
-        content_type_for(""),
-        "application/octet-stream",
-        "unknown is octet-stream"
-    );
-    assert_eq!(
-        content_type_for("text/html; charset=utf-8"),
-        "text/plain",
-        "an unsafe type is plain text"
-    );
-    assert_eq!(
-        content_type_for("image/png"),
-        "image/png",
-        "a safe type is kept"
+fn a_download_saved_under_its_stored_name_is_warned_of() {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || writer.clone())
+        .finish();
+    let record = FileRecord {
+        id: "0197a5a0-0000-7000-8000-00000000000f".to_owned(),
+        stored_name: "7a.hwp".to_owned(),
+        name: "a\u{202E}b".to_owned(),
+        ..FileRecord::default()
+    };
+    let saved = tracing::subscriber::with_default(subscriber, || saved_as(&record));
+    assert_eq!(saved.expect("a name").into_string(), "7a.hwp");
+    let log = String::from_utf8(captured.0.lock().expect("the log").clone()).expect("text");
+    assert!(
+        log.contains("WARN") && log.contains(&record.id) && log.contains("stored name"),
+        "{log}"
     );
 }
