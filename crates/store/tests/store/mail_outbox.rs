@@ -496,3 +496,54 @@ async fn the_retention_gives_up_a_stale_message_whose_lease_ran_out() {
     assert_eq!(outbox(&test).await, ["left@example.test given_up 0"]);
     test.teardown().await;
 }
+
+/// A reset's link is made for its message only while the message waits: the password
+/// set withdraws it, in the same transaction, and no link is made for it after.
+#[tokio::test]
+async fn a_reset_link_is_made_for_its_message_only_while_it_waits() {
+    let test = common::setup().await;
+    let mut ada = User {
+        id: new_id(),
+        username: "ada".to_owned(),
+        email: "ada@example.test".to_owned(),
+        password_hash: "hash".to_owned(),
+        ..User::default()
+    };
+    test.create_user(&mut ada).await.expect("an account");
+    let payload = MailPayload::new("{}".to_owned());
+    let id = new_id();
+    test.queue_mail(&[NewMail {
+        id: &id,
+        kind: MailKind::PasswordReset,
+        recipient: &ada.email,
+        user_id: Some(&ada.id),
+        org_id: None,
+        payload: &payload,
+        now: NOW,
+    }])
+    .await
+    .expect("queued");
+    assert!(
+        test.create_mailed_password_reset(&ada.id, &ada.email, "first", NOW, &id)
+            .await
+            .expect("ran")
+    );
+    test.consume_password_reset("first", "another hash", NOW + 1)
+        .await
+        .expect("ran")
+        .expect("the password is set");
+    assert_eq!(outbox(&test).await, ["ada@example.test withdrawn 0"]);
+    assert!(
+        !test
+            .create_mailed_password_reset(&ada.id, &ada.email, "second", NOW + 2, &id)
+            .await
+            .expect("ran"),
+        "its message was withdrawn"
+    );
+    let links = test
+        .texts_unchecked("SELECT count(*)::text FROM password_resets")
+        .await
+        .expect("read");
+    assert_eq!(links, ["0"], "no link was made for it");
+    test.teardown().await;
+}

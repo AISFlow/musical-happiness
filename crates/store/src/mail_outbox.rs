@@ -196,6 +196,34 @@ pub(crate) async fn insert_mail(
     Ok(())
 }
 
+/// Whether the message `id` is queued without an outcome, as the transaction of
+/// `scope` reads it now.
+pub(crate) async fn is_open(scope: &mut Scope<'_>, id: &str) -> Result<bool, StoreError> {
+    let mut sql = scope.sql("SELECT 1 FROM mail_outbox WHERE id = ");
+    sql.bind(Id(id)).push(" AND outcome IS NULL");
+    scope.exists(sql).await
+}
+
+/// Withdraws the messages of `user_id` that make a link anew at each attempt under what
+/// the account is (a reset, the link of a change of address), in the transaction that
+/// ends those links: those that wait, and one being sent, whose sending then finds
+/// it no longer its own ([`Store::still_claimed`]) or makes no link
+/// ([`Store::create_mailed_password_reset`]).
+pub(crate) async fn withdraw_links_of_user(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+) -> Result<(), StoreError> {
+    let now = scope.now_millis();
+    let mut sql = scope.sql("UPDATE mail_outbox SET ");
+    push_outcome(&mut sql, MailOutcome::Withdrawn, now);
+    sql.push_bind(" WHERE user_id = ", Id(user_id))
+        .push_bind(" AND kind IN (", MailKind::PasswordReset.as_str())
+        .push_bind(", ", MailKind::EmailChange.as_str())
+        .push(") AND outcome IS NULL");
+    scope.execute(sql).await?;
+    Ok(())
+}
+
 /// The columns a [`ClaimedMail`] is read from, in [`claimed_from_row`]'s order.
 const CLAIMED_COLUMNS: &str = "m.id, m.kind, m.recipient, m.user_id, m.org_id, \
      m.notice_year::bigint, m.payload::text, m.created_at, m.attempts::bigint, \

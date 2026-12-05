@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use fvoci_model::{Invitation, new_id};
 use fvoci_server::Server;
+use fvoci_store::Store;
 use fvoci_store::testing::time_sql;
 use serde_json::json;
 use tokio::net::TcpListener;
@@ -19,8 +20,12 @@ use crate::oidc::secret_key;
 
 /// The outbox as `kind recipient outcome last_error attempts`, oldest first.
 async fn outbox(th: &TestServer) -> Vec<String> {
-    th.app
-        .store()
+    outbox_of(th.app.store()).await
+}
+
+/// The outbox of the database of `store`, as [`outbox`] reads it.
+async fn outbox_of(store: &Store) -> Vec<String> {
+    store
         .texts_unchecked(
             "SELECT concat_ws(' ', kind, recipient, coalesce(outcome, 'waits'), \
              coalesce(last_error, '-'), attempts) FROM mail_outbox ORDER BY created_at, id",
@@ -31,9 +36,15 @@ async fn outbox(th: &TestServer) -> Vec<String> {
 
 /// The outbox once it has `count` messages, each with its outcome.
 pub(crate) async fn settled(th: &TestServer, count: usize) -> Vec<String> {
+    settled_of(th.app.store(), count).await
+}
+
+/// The outbox of the database of `store` once it has `count` messages, each with its
+/// outcome.
+async fn settled_of(store: &Store, count: usize) -> Vec<String> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
-        let rows = outbox(th).await;
+        let rows = outbox_of(store).await;
         if rows.len() == count && rows.iter().all(|row| !row.contains(" waits ")) {
             return rows;
         }
@@ -328,6 +339,8 @@ async fn a_server_that_lost_its_lock_sends_nothing_and_the_next_sends_each_once(
     let next = Server::new((*th.config).clone(), "")
         .await
         .expect("the lock was let go");
+    // Read through the next server: the first closes its pool once it sees the loss.
+    let store = next.app().store().clone();
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("a local port is free");
@@ -335,7 +348,7 @@ async fn a_server_that_lost_its_lock_sends_nothing_and_the_next_sends_each_once(
     let serving = tokio::spawn(next.serve(listener, async move {
         let _ = stopped.await;
     }));
-    let rows = settled(&th, 4).await;
+    let rows = settled_of(&store, 4).await;
     tokio::time::sleep(Duration::from_millis(1_000)).await;
     let mut sent: Vec<String> = smtp
         .messages()
@@ -360,5 +373,74 @@ async fn a_server_that_lost_its_lock_sends_nothing_and_the_next_sends_each_once(
         .expect("the server task does not panic")
         .expect("the next server stops");
     let _ = th.stop().await;
+    smtp.stop().await;
+}
+/// A reset asked for twice, the second waiting to be tried again: the first's link sets
+/// the password, and the second is withdrawn with it. No link is made for it after.
+#[tokio::test]
+async fn a_reset_waiting_to_be_tried_again_is_withdrawn_once_the_password_is_set() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    reset(&th, "user1@sample.com").await;
+    let first = smtp.received(1).await;
+    let link = secrets(&first[0]).pop().expect("the first's link");
+    let user = th
+        .app
+        .store()
+        .get_user_by_username("user1")
+        .await
+        .expect("user1");
+    let now = fvoci_server::auth::now_millis();
+    th.app
+        .store()
+        .execute_unchecked(&format!(
+            "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, payload, created_at, \
+             not_before, attempts, last_error) VALUES ('{}', 'password_reset', 0, '{}', '{}', \
+             '{{\"language\":\"en\"}}', {now}, {later}, 1, 'deferred')",
+            new_id(),
+            user.email,
+            user.id,
+            now = time_sql(now),
+            later = time_sql(now + 3_600_000),
+        ))
+        .await
+        .expect("the second, waiting as a deferred attempt leaves it");
+    th.anonymous()
+        .post(
+            "/password-reset/complete",
+            &json!({"token": link, "password": "Reset-pass-1!"}),
+        )
+        .await
+        .check_no_content();
+    // Its retry comes.
+    th.app
+        .store()
+        .execute_unchecked("UPDATE mail_outbox SET not_before = created_at WHERE outcome IS NULL")
+        .await
+        .expect("due");
+
+    let th = th.killed_and_started_again(async |_| {}).await;
+    assert_eq!(
+        settled(&th, 2).await,
+        [
+            "password_reset user1@sample.com sent - 1",
+            "password_reset user1@sample.com withdrawn deferred 1",
+        ]
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(smtp.attempts(), 1, "the second was not sent");
+    let links = th
+        .app
+        .store()
+        .texts_unchecked("SELECT count(*)::text FROM password_resets")
+        .await
+        .expect("read");
+    assert_eq!(links, ["0"], "no link was made for it");
+    th.teardown().await;
     smtp.stop().await;
 }
