@@ -24,8 +24,8 @@ const MANIFEST: &str = "package.json";
 const OUTPUT_FLAGS: [&str; 2] = ["-o", "--output"];
 
 /// The keywords after which a `/` starts a regular expression, not a division. `of` is
-/// not one: it is also a variable's name (`of / 2`), more often than a `for (x of /re/)`;
-/// `await` and `yield` are reserved in the modules of `src`.
+/// not one, for it is also a variable's name (`of / 2`): only the `of` of a `for … of`
+/// header is ([`is_for_of`]). `await` and `yield` are reserved in the modules of `src`.
 const REGEX_AFTER: [&str; 13] = [
     "return",
     "typeof",
@@ -360,9 +360,19 @@ fn starts_expression(last: u8) -> bool {
         || matches!(last, b')' | b']' | b'}' | b'_' | b'$' | b'\'' | b'"' | b'`'))
 }
 
-/// Whether the word before the `/` at `at` is one of [`REGEX_AFTER`], and not a
-/// property (`x.in`): after `return` or `typeof` a `/` opens a regular expression.
+/// Whether the word before the `/` at `at` is one of [`REGEX_AFTER`] or the `of` of a
+/// `for … of`, and not a property (`x.in`): after `return` or `typeof` a `/` opens a
+/// regular expression.
 fn follows_keyword(bytes: &[u8], at: usize) -> bool {
+    let (start, word) = word_before(bytes, at);
+    (start == 0 || bytes[start - 1] != b'.')
+        && (REGEX_AFTER.iter().any(|keyword| keyword.as_bytes() == word)
+            || word == b"of" && is_for_of(bytes, start))
+}
+
+/// The word that ends before `at`, but white space, and where it starts; empty if none
+/// does.
+fn word_before(bytes: &[u8], at: usize) -> (usize, &[u8]) {
     let is_name = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$');
     let end = bytes[..at]
         .iter()
@@ -372,9 +382,37 @@ fn follows_keyword(bytes: &[u8], at: usize) -> bool {
         .iter()
         .rposition(|byte| !is_name(byte))
         .map_or(0, |before| before + 1);
-    let word = &bytes[start..end];
-    (start == 0 || bytes[start - 1] != b'.')
-        && REGEX_AFTER.iter().any(|keyword| keyword.as_bytes() == word)
+    (start, &bytes[start..end])
+}
+
+/// Whether the `of` at `start` is that of a `for … of` header (`for (const x of /re/…)`,
+/// `for await ([a, b] of …)`): it follows the name or the pattern bound, inside the
+/// parenthesis that `for` opens, with no `;` before it there. An `of` that a variable is
+/// called follows an operator or opens a statement (`for (i = of / 2; …)`, `of / 2`).
+fn is_for_of(bytes: &[u8], start: usize) -> bool {
+    let bound = bytes[..start]
+        .iter()
+        .rposition(|byte| !byte.is_ascii_whitespace())
+        .map(|last| bytes[last]);
+    if !bound.is_some_and(|byte| byte.is_ascii_alphanumeric() || b"_$]}".contains(&byte)) {
+        return false;
+    }
+    let mut depth = 0_usize;
+    for at in (0..start).rev() {
+        match bytes[at] {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' if depth > 0 => depth -= 1,
+            b'(' => {
+                let (before, word) = word_before(bytes, at);
+                return word == b"for"
+                    || word == b"await" && word_before(bytes, before).1 == b"for";
+            }
+            b'[' | b'{' => return false,
+            b';' if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Where a regular expression that starts at `at` ends: after its flags.
@@ -475,6 +513,31 @@ mod tests {
             .map(|comment| (comment.line, comment.text.as_str()))
             .collect();
         assert_eq!(comments, [(5, " Now halves"), (6, " after")]);
+    }
+
+    #[test]
+    fn the_of_of_a_for_of_starts_a_regular_expression_and_a_variable_of_divides() {
+        let code = "for (const x of /`/.exec(input) ?? []) {\n  try { run(); } catch {}\n}\n\
+                    for await ([a, b] of /'/g.exec(s) ?? []) {}\n\
+                    for (let i = of / 2; i < of / 3; i++) {}\nconst half = of / 2; // Now halves\n";
+        let lexed = lex(code);
+        assert_eq!(lexed.regexes.len(), 2, "{lexed:?}");
+        assert!(
+            lexed.masked.contains("catch {}"),
+            "code after the regex: {}",
+            lexed.masked
+        );
+        assert!(
+            lexed.masked.contains("i = of / 2; i < of / 3"),
+            "{}",
+            lexed.masked
+        );
+        let comments: Vec<(usize, &str)> = lexed
+            .comments
+            .iter()
+            .map(|comment| (comment.line, comment.text.as_str()))
+            .collect();
+        assert_eq!(comments, [(6, " Now halves")]);
     }
 
     #[test]
