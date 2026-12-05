@@ -72,11 +72,12 @@ impl Layer {
 ///   dictionary compiled in, and only it names `lindera` and `icu_properties`. It
 ///   reads the dictionary once, then names no file, socket, process, thread or clock;
 ///   the store and the logic name it once they do, outside a write's transaction.
-/// * **`pdf_text`** is the text of a PDF page by page, and only it names `pdf_oxide`.
-///   It reads a PDF only in a child process it starts and holds to limits, and names
-///   of the rest only what its entry lists: the process, its pipes and the clock, no
-///   file, socket or database. The server's `main` runs the child; the logic is to
-///   ask it for text.
+/// * **`pdf_text`** is the text of a PDF page by page. It reads a PDF only in a child
+///   process it starts and holds to limits, and names of the rest only what its entry
+///   lists: the process, its pipes and the clock, no file, socket or database. The
+///   server's `main` runs the child; the logic is to ask it for text.
+/// * **`pdf_reader`** is `pdf_oxide`, which reads PDFs. Only `pdf_text` may name it,
+///   so that no other code reads a PDF in its own process.
 ///
 /// A module of the server that is not listed under another layer is HTTP: the one that
 /// may do least with the data.
@@ -204,8 +205,8 @@ pub(crate) const LAYERS: &[Layer] = &[
     },
     Layer {
         name: "pdf_text",
-        owns: &["fvoci_pdf_text", "pdf_oxide"],
-        may_use: &[],
+        owns: &["fvoci_pdf_text"],
+        may_use: &["pdf_reader"],
         handles: &[],
         // The parent starts the child and speaks to it through pipes under a clock; the
         // child reads its standard input, writes its standard output and sets its own
@@ -230,12 +231,20 @@ pub(crate) const LAYERS: &[Layer] = &[
             "libc",
             "thiserror",
             "tokio::io",
-            "tokio::join",
             "tokio::process",
+            "tokio::try_join",
             "tokio::time::timeout",
             "tracing",
             "unicode_normalization",
         ]),
+    },
+    Layer {
+        name: "pdf_reader",
+        owns: &["pdf_oxide"],
+        may_use: &[],
+        handles: &[],
+        // No code of the workspace is in it: the crate is named, not read.
+        unlayered: Some(&[]),
     },
     Layer {
         name: "metrics",

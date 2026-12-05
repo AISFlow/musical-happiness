@@ -95,8 +95,12 @@ pub async fn extract(
     let request = Request::new(limits, bytes).encode();
     let bound = wire::reply_bound(limits);
     let exchange = async {
-        let (sent, received) = tokio::join!(send(stdin, &request, pdf), receive(stdout, bound));
-        let answer = received?;
+        // A broken answer ends the exchange at once, whatever the input is waiting on;
+        // how the input went is judged with the answer.
+        let (sent, answer) = tokio::try_join!(
+            async { Ok::<_, Broken>(send(stdin, &request, pdf).await) },
+            receive(stdout, bound),
+        )?;
         Ok((sent, answer, child.wait().await))
     };
     let ended = match tokio::time::timeout(limits.wall_time, exchange).await {

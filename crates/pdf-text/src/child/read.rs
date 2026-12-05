@@ -69,6 +69,12 @@ fn pages(
         else {
             return Ok(Some(Truncation::Pages));
         };
+        // A page past a spent budget could only cost time, or end the child and the
+        // pages already read with it: the reader read every page once on the first
+        // (running headers and footers), and reads a page again to give its text.
+        if text_left == 0 {
+            return Ok(Some(Truncation::TotalText));
+        }
         let Ok(raw) = document.extract_text(index) else {
             wire::write_unreadable(output, number)?;
             continue;

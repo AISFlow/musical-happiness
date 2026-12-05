@@ -107,6 +107,33 @@ async fn a_child_that_writes_too_much_is_cut_off_and_killed() {
 }
 
 #[tokio::test]
+async fn a_child_that_writes_too_much_and_reads_nothing_is_cut_off_at_once() {
+    // The PDF is larger than a pipe holds, so writing it waits on a child that never
+    // reads. The child writes past the bound and lives on: its answer, too long, ends
+    // the wait, not the wall clock.
+    let limits = Limits {
+        total_text_bytes: NonZeroU64::new(64 << 10).expect("64 KiB"),
+        wall_time: Duration::from_secs(20),
+        ..Limits::default()
+    };
+    let pdf = vec![b'%'; 8 << 20];
+    let started = Instant::now();
+    let script = "head -c 1000000 /dev/zero; exec sleep 30";
+    let error = fvoci_pdf_text::extract(&shell(script), &limits, &pdf)
+        .await
+        .expect_err("too much");
+    assert!(
+        matches!(error, ExtractError::Protocol(ProtocolError::TooLong { .. })),
+        "{error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
 async fn a_child_that_cannot_be_started_is_unavailable() {
     let command = ChildCommand::of_executable(PathBuf::from("/nonexistent/fvoci-server"));
     let pdf = document(&[line(72, 700, "a page").into_bytes()]).build();

@@ -1048,6 +1048,12 @@ fn planted_workspace(name: &str) -> std::path::PathBuf {
 #[test]
 fn a_planted_violation_is_found_in_a_workspace() {
     let root = planted_workspace("layers-workspace");
+    // `main` (HTTP) may start the PDF reader's child, but not read a PDF itself.
+    write(
+        &root,
+        "crates/server/src/main.rs",
+        "use fvoci_pdf_text::run_if_child;\nuse pdf_oxide::PdfDocument;\n",
+    );
     let found: Vec<String> = Sources::read(&root)
         .expect("the sources read")
         .violations()
@@ -1059,6 +1065,7 @@ fn a_planted_violation_is_found_in_a_workspace() {
         [
             "crates/server/src/api/mod.rs:3 .store().purge",
             "crates/server/src/app.rs:2 axum::response::Response",
+            "crates/server/src/main.rs:2 pdf_oxide::PdfDocument",
         ]
     );
     let _ = std::fs::remove_dir_all(&root);

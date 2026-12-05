@@ -79,6 +79,36 @@ async fn pages_without_text_are_no_text_layer() {
 }
 
 #[tokio::test]
+async fn a_spent_budget_of_text_stops_before_the_next_page() {
+    // The first page spends the budget to its last byte. The page after it, a figure,
+    // has no text to cut, so only the check before reading it says the text stopped.
+    let figure = b"0.5 g 72 72 468 648 re f\n".to_vec();
+    let pdf = document(&[line(72, 700, "first page").into_bytes(), figure]).build();
+    let spent = Limits {
+        total_text_bytes: NonZeroU64::new(10).expect("10"),
+        ..Limits::default()
+    };
+    let extraction = extract_within(&spent, &pdf).await.expect("the first page");
+    assert_eq!(texts(&extraction), [(1, "first page")]);
+    assert_eq!(extraction.truncated(), Some(Truncation::TotalText));
+}
+
+#[tokio::test]
+async fn a_limit_that_stops_before_any_text_says_so() {
+    // The first page is a figure; a limit of one page stops before the text on the
+    // second. That is a truncation, not a document without text.
+    let figure = b"0.5 g 72 72 468 648 re f\n".to_vec();
+    let pdf = document(&[figure, line(72, 700, "after the figure").into_bytes()]).build();
+    let one_page = Limits {
+        pages: NonZeroU32::new(1).expect("1"),
+        ..Limits::default()
+    };
+    let extraction = extract_within(&one_page, &pdf).await.expect("a truncation");
+    assert_eq!(texts(&extraction), [(1, "")]);
+    assert_eq!(extraction.truncated(), Some(Truncation::Pages));
+}
+
+#[tokio::test]
 async fn the_limits_of_pages_and_of_text_cut_what_comes_back() {
     let pdf = three_pages();
     let two_pages = Limits {

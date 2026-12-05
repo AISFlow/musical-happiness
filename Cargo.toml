@@ -244,8 +244,12 @@ codegen-units = 1
 strip = "symbols"
 
 # The PDF reader runs in the child of the tests as it runs for the server; unoptimized
-# it takes several times as long, and the tests hold it to a time limit.
+# it takes several times as long, and the tests hold it to a time limit. So does the
+# inflater it decodes streams with (flate2's zlib-rs backend).
 [profile.dev.package.pdf_oxide]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
 opt-level = 3
 
 # Password hashing is deliberately slow; unoptimized it makes every test that signs a

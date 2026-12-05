@@ -106,8 +106,9 @@ impl fmt::Display for Truncation {
     }
 }
 
-/// The text of a PDF, page by page. Some page has text: a document without any is
-/// [`crate::ExtractError::NoTextLayer`].
+/// The text of a PDF, page by page. Some page has text, or the reading stopped short
+/// of the whole document (a limit, or a page that could not be read): a document read
+/// to its end with no text on any page is [`crate::ExtractError::NoTextLayer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Extraction {
     pages: Vec<PageText>,
@@ -116,21 +117,21 @@ pub struct Extraction {
 }
 
 impl Extraction {
-    /// The extraction of `pages`, which are numbered 1, 2, 3 and on; `None` if no page
-    /// has text.
+    /// The extraction of `pages`, which are numbered 1, 2, 3 and on; `None` if every
+    /// page was read, to the end of the document, and none has text. Where the reading
+    /// stopped short, an empty extraction keeps why.
     pub(crate) fn new(
         pages: Vec<PageText>,
         unreadable: Vec<PageNumber>,
         truncated: Option<Truncation>,
     ) -> Option<Self> {
-        pages
-            .iter()
-            .any(|page| !page.text.is_empty())
-            .then_some(Self {
-                pages,
-                unreadable,
-                truncated,
-            })
+        let read_whole = truncated.is_none() && unreadable.is_empty();
+        let has_text = pages.iter().any(|page| !page.text.is_empty());
+        (has_text || !read_whole).then_some(Self {
+            pages,
+            unreadable,
+            truncated,
+        })
     }
 
     /// Every page read, in order, numbered from 1 without a gap.

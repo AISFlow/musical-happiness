@@ -20,9 +20,11 @@ pub struct Limits {
     /// two and a half times; the parent holds the bytes once and the child twice (the
     /// reader copies them).
     pub input_bytes: NonZeroU64,
-    /// The most pages read; the rest are left ([`crate::Truncation::Pages`]). Default
-    /// 2,000: the textbook of 1,185 pages fits, and at the 200 pages a second it was
-    /// read at, 2,000 pages take about 10 s.
+    /// The most pages whose text is read; the rest are left
+    /// ([`crate::Truncation::Pages`]). Default 2,000: the textbook of 1,185 pages fits,
+    /// and at the 200 pages a second it was read at, 2,000 pages take about 10 s. It
+    /// does not bound the reader's first pass, which reads every page of the document
+    /// once to find running headers and footers: the CPU time and the wall clock do.
     pub pages: NonZeroU32,
     /// The most text of one page, in bytes of UTF-8 in NFC; the rest of that page is
     /// left ([`crate::Truncation::PageText`]). Default 256 KiB: a dense page of a paper

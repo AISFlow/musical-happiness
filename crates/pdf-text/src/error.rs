@@ -31,7 +31,9 @@ pub enum ExtractError {
     /// The child ended before it answered.
     #[error("the reader ended before it answered: {0}")]
     Killed(Death),
-    /// Every page is without text: a scan, or pages of figures alone. There is no OCR.
+    /// Every page was read, to the end of the document, and none has text: a scan, or
+    /// pages of figures alone. There is no OCR. A reading that a limit or an unreadable
+    /// page stopped short is an [`crate::Extraction`] that says so, even if empty.
     #[error("the PDF has no text layer")]
     NoTextLayer,
     /// No child could be started, or it could not hold itself to its limits: a fault of

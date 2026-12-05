@@ -81,47 +81,59 @@ fn a_refusal_reads_back_with_its_detail_cut_to_a_character() {
     );
 }
 
+/// An answer of the frames `write` writes, ended as an answer of pages is: each case
+/// below breaks one rule and no other, so that its end is not what fails it.
+fn ended(write: impl FnOnce(&mut Vec<u8>) -> io::Result<()>) -> Vec<u8> {
+    written(|out| {
+        write(out)?;
+        write_end(out, None)
+    })
+}
+
 #[test]
 fn what_is_not_an_answer_is_garbled() {
     let cases: [(&str, Vec<u8>); 8] = [
-        ("no magic", b"garbage".to_vec()),
-        ("no end", written(|out| write_page(out, page(1), "a"))),
-        ("a gap", written(|out| write_page(out, page(2), "a"))),
+        ("it does not begin as an answer", b"garbage".to_vec()),
         (
-            "past the pages",
-            written(|out| (1..=4).try_for_each(|n| write_page(out, page(n), ""))),
+            "it ends without an end",
+            written(|out| write_page(out, page(1), "a")),
         ),
         (
-            "past a page's text",
-            written(|out| write_page(out, page(1), "123456789")),
+            "a page is out of order",
+            ended(|out| write_page(out, page(2), "a")),
         ),
         (
-            "past the document's text",
-            written(|out| {
+            "it has more pages than the limit",
+            ended(|out| (1..=4).try_for_each(|n| write_page(out, page(n), ""))),
+        ),
+        (
+            "a page's text is over the limit of a page",
+            ended(|out| write_page(out, page(1), "123456789")),
+        ),
+        (
+            "its text is over the limit of the document",
+            ended(|out| {
                 write_page(out, page(1), "12345678")?;
                 write_page(out, page(2), "12345")
             }),
         ),
         (
-            "not NFC",
-            written(|out| write_page(out, page(1), "e\u{0301}")),
+            "a page is not in NFC",
+            ended(|out| write_page(out, page(1), "e\u{0301}")),
         ),
         (
-            "after the end",
+            "something follows its end",
             written(|out| {
                 write_end(out, None)?;
                 out.write_all(b"P")
             }),
         ),
     ];
-    for (case, bytes) in cases {
-        assert!(
-            matches!(
-                decode_reply(&bytes, &limits()),
-                Err(ProtocolError::Garbled(_))
-            ),
-            "{case}: {:?}",
-            decode_reply(&bytes, &limits())
+    for (reason, bytes) in cases {
+        assert_eq!(
+            decode_reply(&bytes, &limits()),
+            Err(ProtocolError::Garbled(reason)),
+            "{reason}"
         );
     }
 }

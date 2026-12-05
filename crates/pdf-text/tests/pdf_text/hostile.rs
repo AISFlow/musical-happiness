@@ -1,10 +1,10 @@
 //! Hostile PDFs: each comes back as text or as a typed error, within the wall time,
 //! and the test (the parent) goes on.
 
-use std::num::NonZeroU64;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::time::{Duration, Instant};
 
-use fvoci_pdf_text::{Death, ExtractError, Extraction, Limits};
+use fvoci_pdf_text::{Death, ExtractError, Extraction, Limits, Truncation};
 
 use crate::fixtures::{Pdf, deflate_bomb, document, fonts, line, page_dictionary, stream};
 use crate::{extract_within, texts};
@@ -37,6 +37,24 @@ fn bomb_page() -> Vec<u8> {
     pdf.build()
 }
 
+/// A document whose first page says `text` and whose next `bombs` pages are each a
+/// 2 GiB deflate bomb of spaces, which the reader inflates to its bound of 256 MiB.
+/// Each costs the child some 0.2 s of CPU in the reader's first pass over every page,
+/// and 0.8 s more if it is read for its text (measured on the child of the tests, in
+/// the dev and the release profile alike: the reader and its inflater are optimized in
+/// both).
+fn bombs_after(text: &str, bombs: u32) -> Vec<u8> {
+    let mut pages = vec![line(72, 700, text).into_bytes()];
+    pages.extend((0..bombs).map(|_| Vec::new()));
+    let mut pdf = document(&pages);
+    let bomb = deflate_bomb(b' ', 2048);
+    for page in 1..=bombs {
+        // The content of page n is object 9 + 2n (`document`).
+        pdf.put(11 + 2 * page, stream("/Filter /FlateDecode", &bomb));
+    }
+    pdf.build()
+}
+
 #[tokio::test]
 async fn a_deflate_bomb_in_a_content_stream() {
     // The reader stops inflating a stream at 256 MiB; the page holds only spaces.
@@ -46,13 +64,13 @@ async fn a_deflate_bomb_in_a_content_stream() {
 }
 
 #[tokio::test]
-async fn a_deflate_bomb_under_a_short_cpu_time_ends_the_child() {
-    // Reading the 256 MiB of spaces the reader inflates takes seconds of CPU.
+async fn deflate_bombs_under_a_short_cpu_time_end_the_child() {
+    // Four bomb pages, read, take some 4 s of CPU: four times the limit.
     let short = Limits {
-        cpu_seconds: std::num::NonZeroU32::new(1).expect("1 s"),
+        cpu_seconds: NonZeroU32::new(1).expect("1 s"),
         ..limits()
     };
-    let error = survive(&short, &bomb_page())
+    let error = survive(&short, &bombs_after("before the bombs", 4))
         .await
         .expect_err("out of CPU time");
     assert!(
@@ -62,6 +80,26 @@ async fn a_deflate_bomb_under_a_short_cpu_time_ends_the_child() {
     assert_eq!(error.code(), "killed");
 }
 
+#[tokio::test]
+async fn a_spent_budget_of_text_reads_no_further_page() {
+    // The first page spends the text of the document to its last byte. The reader's
+    // first pass over the two bomb pages after it costs some 0.4 s of CPU; reading
+    // them for their text would cost 1.6 s more, past the limit, and the first page
+    // would go with it. (Without the clock, `reading.rs` holds the same rule.)
+    let spent = Limits {
+        total_text_bytes: NonZeroU64::new(10).expect("10"),
+        cpu_seconds: NonZeroU32::new(1).expect("1 s"),
+        ..limits()
+    };
+    let extraction = survive(&spent, &bombs_after("first page", 2))
+        .await
+        .expect("the first page");
+    assert_eq!(texts(&extraction), [(1, "first page")]);
+    assert_eq!(extraction.truncated(), Some(Truncation::TotalText));
+}
+
+// macOS does not enforce the limit of the address space; the child does not set it.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_deflate_bomb_under_a_small_address_space_aborts_the_child() {
     let small = Limits {
@@ -185,10 +223,13 @@ async fn a_truncated_file() {
         texts(&extraction),
         [(1, "page 1 of three"), (2, "page 2 of three"), (3, "")]
     );
-    let error = survive(&limits(), &whole[..whole.len() / 2])
+    // Half of it holds the page tree and no page's content: three pages, unreadable.
+    let extraction = survive(&limits(), &whole[..whole.len() / 2])
         .await
-        .expect_err("half");
-    assert!(matches!(error, ExtractError::NoTextLayer), "{error:?}");
+        .expect("half");
+    let unreadable: Vec<u32> = extraction.unreadable().iter().map(|n| n.get()).collect();
+    assert_eq!(unreadable, [1, 2, 3]);
+    assert_eq!(texts(&extraction), [(1, ""), (2, ""), (3, "")]);
     for keep in [40, 9] {
         let error = survive(&limits(), &whole[..keep])
             .await

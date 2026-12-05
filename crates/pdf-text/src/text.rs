@@ -52,38 +52,56 @@ impl Gap {
 /// * spaces of every width are one space, and none is kept at the ends of a line;
 ///   three or more line ends are one blank line;
 /// * the result is in NFC, and is cut before the character that would take it past
-///   `limit`.
+///   `limit`, with no space or line end at the cut.
+///
+/// What is left out goes before the text is normalized, so that nothing left out can
+/// stand between a letter and its marks; the limit holds on the normalized text, which
+/// may be longer than what it came from.
 pub(crate) fn clean(raw: &str, limit: usize) -> Cleaned {
     let mut text = String::with_capacity(raw.len().min(limit));
-    let mut gap = Gap::None;
-    let characters = raw.chars().flat_map(expand_ligature).nfc();
-    for character in characters {
-        match kind(character) {
-            Kind::Dropped => {}
-            Kind::Space => {
-                if gap == Gap::None && !text.is_empty() {
-                    gap = Gap::Space;
-                }
-            }
-            Kind::Newline => {
-                gap = match gap {
-                    _ if text.is_empty() => Gap::None,
-                    Gap::None | Gap::Space => Gap::Line,
-                    Gap::Line | Gap::Paragraph => Gap::Paragraph,
-                };
-            }
-            Kind::Text(character) => {
-                let separator = gap.text();
-                if text.len() + separator.len() + character.len_utf8() > limit {
-                    return Cleaned { text, cut: true };
-                }
-                text.push_str(separator);
-                text.push(character);
-                gap = Gap::None;
-            }
+    for character in kept(raw).nfc() {
+        if text.len() + character.len_utf8() > limit {
+            // A separator comes only before text: none ends a page that is cut.
+            text.truncate(text.trim_end_matches([' ', '\n']).len());
+            return Cleaned { text, cut: true };
         }
+        text.push(character);
     }
     Cleaned { text, cut: false }
+}
+
+/// The characters of `raw` that are kept, with a space, a line end or a blank line
+/// between them where `raw` has any, and none before the first.
+fn kept(raw: &str) -> impl Iterator<Item = char> + '_ {
+    let mut gap = Gap::None;
+    let mut started = false;
+    raw.chars()
+        .flat_map(expand_ligature)
+        .flat_map(move |character| {
+            let mut kept = None;
+            match kind(character) {
+                Kind::Dropped => {}
+                Kind::Space => {
+                    if gap == Gap::None && started {
+                        gap = Gap::Space;
+                    }
+                }
+                Kind::Newline => {
+                    gap = match gap {
+                        _ if !started => Gap::None,
+                        Gap::None | Gap::Space => Gap::Line,
+                        Gap::Line | Gap::Paragraph => Gap::Paragraph,
+                    };
+                }
+                Kind::Text(character) => kept = Some(character),
+            }
+            let separator = if kept.is_some() { gap.text() } else { "" };
+            if kept.is_some() {
+                gap = Gap::None;
+                started = true;
+            }
+            separator.chars().chain(kept)
+        })
 }
 
 /// The letters of a Latin ligature, or the character itself.
@@ -185,11 +203,47 @@ mod tests {
             assert_eq!(cut, limit < raw.len(), "{limit}");
             assert!(raw.starts_with(&text), "{limit}: {text:?}");
         }
-        let marks = "a\u{0328}\u{0301}e\u{0301}\u{0327} q\u{0307}\u{0323}";
+        let marks = "a\u{0328}\u{FFFD}\u{0301}e\u{00AD}\u{0301}\u{0327} q\u{0307}\u{0323}";
         for limit in 0..=marks.len() + 4 {
             let text = clean(marks, limit).text;
             assert!(is_nfc(&text), "{limit}: {text:?}");
         }
+        // A cut inside a letter and its marks keeps the letter as it was composed.
+        assert_eq!(
+            clean("a\u{0328}\u{0301}b", 3),
+            Cleaned {
+                text: "\u{0105}".to_owned(),
+                cut: true
+            }
+        );
+    }
+
+    #[test]
+    fn what_is_left_out_leaves_a_letter_and_its_marks_composed() {
+        // A glyph the reader could not map, or a soft hyphen, between a letter and its
+        // accent: left out first, the two compose.
+        assert_eq!(cleaned("e\u{FFFD}\u{0301}"), "\u{00E9}");
+        assert_eq!(cleaned("e\u{00AD}\u{0301}"), "\u{00E9}");
+        assert_eq!(cleaned("\u{1112}\u{FEFF}\u{1161}\u{11AB}"), "한");
+    }
+
+    #[test]
+    fn the_limit_holds_on_the_normalized_text() {
+        // DEVANAGARI QA is three bytes, and in NFC two characters of six.
+        assert_eq!(
+            clean("\u{0958}", 3),
+            Cleaned {
+                text: "\u{0915}".to_owned(),
+                cut: true
+            }
+        );
+        assert_eq!(
+            clean("\u{0958}", 6),
+            Cleaned {
+                text: "\u{0915}\u{093C}".to_owned(),
+                cut: false
+            }
+        );
     }
 
     #[test]
