@@ -6,7 +6,7 @@ use super::live::LockScope;
 use super::name::PropertyName;
 use super::read::{Reader, Start};
 use super::value::{Node, Property};
-use super::{BodyError, MAX_PROPERTY_BYTES};
+use super::{BodyError, MAX_PROPERTY_BYTES, Unexpected};
 
 /// What a `PROPFIND` asks for (§9.1, §14.20).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,7 +52,7 @@ impl Propfind {
                 }
             } else if child.name.is_dav("include") {
                 if include.replace(names(&mut reader)?).is_some() {
-                    return Err(BodyError::Invalid("a propfind with two includes"));
+                    return Err(BodyError::Invalid(Unexpected::TwoIncludes));
                 }
                 continue;
             } else {
@@ -60,7 +60,7 @@ impl Propfind {
                 continue;
             };
             if asked.replace(read).is_some() {
-                return Err(BodyError::Invalid("a propfind that asks twice"));
+                return Err(BodyError::Invalid(Unexpected::AskedTwice));
             }
         }
         reader.finish()?;
@@ -69,10 +69,8 @@ impl Propfind {
                 include: include.unwrap_or_default(),
             }),
             (Some(asked), None) => Ok(asked),
-            (Some(_), Some(_)) => Err(BodyError::Invalid("include without allprop")),
-            (None, _) => Err(BodyError::Invalid(
-                "a propfind without prop, propname or allprop",
-            )),
+            (Some(_), Some(_)) => Err(BodyError::Invalid(Unexpected::IncludeWithoutAllprop)),
+            (None, _) => Err(BodyError::Invalid(Unexpected::NothingAsked)),
         }
     }
 }
@@ -149,11 +147,14 @@ impl Mkcol {
     ///
     /// # Errors
     ///
-    /// A [`BodyError`]: [`BodyError::Invalid`] for a root other than `DAV:mkcol`, one
-    /// without a `set`, or one with a `remove`.
+    /// A [`BodyError`]: [`BodyError::NotMkcol`] (415) for a root other than
+    /// `DAV:mkcol`; [`BodyError::Invalid`] for one without a `set` or with a `remove`.
     pub fn parse(body: &[u8]) -> Result<Mkcol, BodyError> {
         let mut reader = Reader::new(body)?;
-        expect_root(&mut reader, "mkcol")?;
+        match expect_root(&mut reader, "mkcol") {
+            Err(BodyError::Invalid(Unexpected::Root)) => return Err(BodyError::NotMkcol),
+            other => other?,
+        }
         let changes = instructions(&mut reader, Instructions::SetOnly)?;
         let plain = changes.iter().all(|change| match change {
             PropertyChange::Set(property) if property.name().is_dav("resourcetype") => {
@@ -248,28 +249,28 @@ impl LockRequest {
         while let Some(child) = reader.child()? {
             if child.name.is_dav("lockscope") {
                 if scope.replace(lock_scope(&mut reader)?).is_some() {
-                    return Err(BodyError::Invalid("a lockinfo with two lockscopes"));
+                    return Err(BodyError::Invalid(Unexpected::TwoLockScopes));
                 }
             } else if child.name.is_dav("locktype") {
                 if !is_write(&mut reader)? {
-                    return Err(BodyError::Invalid("a lock type other than write"));
+                    return Err(BodyError::Invalid(Unexpected::NotWrite));
                 }
                 if std::mem::replace(&mut write, true) {
-                    return Err(BodyError::Invalid("a lockinfo with two locktypes"));
+                    return Err(BodyError::Invalid(Unexpected::TwoLockTypes));
                 }
             } else if child.name.is_dav("owner") {
                 let read = stored(&mut reader, child)?.map_err(BodyError::PropertyTooLarge)?;
                 if owner.replace(read).is_some() {
-                    return Err(BodyError::Invalid("a lockinfo with two owners"));
+                    return Err(BodyError::Invalid(Unexpected::TwoOwners));
                 }
             } else {
                 reader.skip()?;
             }
         }
         reader.finish()?;
-        let scope = scope.ok_or(BodyError::Invalid("a lockinfo without a lockscope"))?;
+        let scope = scope.ok_or(BodyError::Invalid(Unexpected::NoLockScope))?;
         if !write {
-            return Err(BodyError::Invalid("a lockinfo without a locktype"));
+            return Err(BodyError::Invalid(Unexpected::NoLockType));
         }
         Ok(LockRequest::New(LockInfo { scope, owner }))
     }
@@ -288,12 +289,10 @@ fn lock_scope(reader: &mut Reader<'_>) -> Result<LockScope, BodyError> {
         };
         reader.skip()?;
         if scope.replace(read).is_some() {
-            return Err(BodyError::Invalid("a lockscope with two scopes"));
+            return Err(BodyError::Invalid(Unexpected::TwoScopes));
         }
     }
-    scope.ok_or(BodyError::Invalid(
-        "a lockscope that is neither exclusive nor shared",
-    ))
+    scope.ok_or(BodyError::Invalid(Unexpected::NoScope))
 }
 
 /// Whether a `DAV:locktype` holds `<D:write/>` once. Any other element, of WebDAV's
@@ -315,7 +314,7 @@ fn expect_root(reader: &mut Reader<'_>, local: &'static str) -> Result<(), BodyE
     if root.name.is_dav(local) {
         Ok(())
     } else {
-        Err(BodyError::Invalid("a root element other than the method's"))
+        Err(BodyError::Invalid(Unexpected::Root))
     }
 }
 
@@ -378,7 +377,7 @@ fn instructions(
             continue;
         }
         if !set && allowed == Instructions::SetOnly {
-            return Err(BodyError::Invalid("a remove where only set is taken"));
+            return Err(BodyError::Invalid(Unexpected::RemoveInMkcol));
         }
         seen = true;
         let mut props = 0;
@@ -389,7 +388,7 @@ fn instructions(
             }
             props += 1;
             if props > 1 {
-                return Err(BodyError::Invalid("a set or remove with two props"));
+                return Err(BodyError::Invalid(Unexpected::TwoProps));
             }
             while let Some(start) = reader.child()? {
                 changes.push(if set {
@@ -401,14 +400,14 @@ fn instructions(
             }
         }
         if props == 0 {
-            return Err(BodyError::Invalid("a set or remove without a prop"));
+            return Err(BodyError::Invalid(Unexpected::NoProp));
         }
     }
     reader.finish()?;
     if seen {
         Ok(changes)
     } else {
-        Err(BodyError::Invalid("a body without set or remove"))
+        Err(BodyError::Invalid(Unexpected::NoInstruction))
     }
 }
 

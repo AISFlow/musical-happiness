@@ -94,97 +94,82 @@ fn a_body_past_the_most_bytes_is_refused_before_it_is_read() {
 #[test]
 fn what_quick_xml_lets_through_is_refused_here() {
     let cases = [
-        ("<a>", "an element that is not closed"),
-        ("<foo>", "an element that is not closed"),
-        ("<a/><b/>", "a second root element"),
-        ("text<a/>", "text outside the root element"),
-        ("<a/>text", "text outside the root element"),
-        ("<x:a/>", "a prefix that is not declared"),
+        ("<a>", Malformed::Unclosed),
+        ("<foo>", Malformed::Unclosed),
+        ("<a/><b/>", Malformed::SecondRoot),
+        ("text<a/>", Malformed::TextOutsideRoot),
+        ("<a/>text", Malformed::TextOutsideRoot),
+        ("<x:a/>", Malformed::UndeclaredPrefix),
         (
             r#"<D:propfind xmlns:D="DAV:"><D:prop><bar:foo xmlns:bar=""/></D:prop></D:propfind>"#,
-            "a prefix declared to no namespace",
+            Malformed::PrefixToNoNamespace,
         ),
-        ("<a xmlns:p=''/>", "a prefix declared to no namespace"),
-        (
-            "<a xmlns:xml='urn:x'/>",
-            "a namespace declared against its rules",
-        ),
-        (
-            "<a xmlns:xmlns='urn:x'/>",
-            "a namespace declared against its rules",
-        ),
+        ("<a xmlns:p=''/>", Malformed::PrefixToNoNamespace),
+        ("<a xmlns:xml='urn:x'/>", Malformed::ReservedNamespace),
+        ("<a xmlns:xmlns='urn:x'/>", Malformed::ReservedNamespace),
         (
             "<a xmlns:p='http://www.w3.org/XML/1998/namespace'/>",
-            "a namespace declared against its rules",
+            Malformed::ReservedNamespace,
         ),
         (
             "<a xmlns='http://www.w3.org/2000/xmlns/'/>",
-            "a namespace declared against its rules",
+            Malformed::ReservedNamespace,
         ),
-        ("<xmlns:a/>", "a prefix that is not declared"),
-        ("<a xmlns:p:q='urn:x'/>", "a name that is not a name of XML"),
-        ("<:a xmlns='urn:d'/>", "a name that is not a name of XML"),
-        (
-            "<a xmlns='urn:d' :b='1'/>",
-            "a name that is not a name of XML",
-        ),
-        ("<a xmlns:='urn:d'/>", "a name that is not a name of XML"),
+        ("<xmlns:a/>", Malformed::UndeclaredPrefix),
+        ("<a xmlns:p:q='urn:x'/>", Malformed::Name),
+        ("<:a xmlns='urn:d'/>", Malformed::Name),
+        ("<a xmlns='urn:d' :b='1'/>", Malformed::Name),
+        ("<a xmlns:='urn:d'/>", Malformed::Name),
         (
             r#"<D:propfind xmlns:D="DAV:" xmlns="urn:x"><D:prop><:a/></D:prop></D:propfind>"#,
-            "a name that is not a name of XML",
+            Malformed::Name,
         ),
-        ("&#32;<a/>", "text outside the root element"),
-        ("<a/>&#32;", "text outside the root element"),
-        ("&amp;<a/>", "text outside the root element"),
-        ("<![CDATA[ ]]><a/>", "text outside the root element"),
-        ("<a/><![CDATA[]]>", "text outside the root element"),
-        ("<a><!-- \u{1} --></a>", "a character XML does not allow"),
-        ("<?pi \u{fffe}?><a/>", "a character XML does not allow"),
+        ("&#32;<a/>", Malformed::TextOutsideRoot),
+        ("<a/>&#32;", Malformed::TextOutsideRoot),
+        ("&amp;<a/>", Malformed::TextOutsideRoot),
+        ("<![CDATA[ ]]><a/>", Malformed::TextOutsideRoot),
+        ("<a/><![CDATA[]]>", Malformed::TextOutsideRoot),
+        ("<a><!-- \u{1} --></a>", Malformed::Character),
+        ("<?pi \u{fffe}?><a/>", Malformed::Character),
         (
             "<?xml version='1.0' standalone='wat'?><a/>",
-            "an XML declaration against its grammar",
+            Malformed::Declaration,
         ),
-        (
-            "<?xml version='1.0' x='y'?><a/>",
-            "an XML declaration against its grammar",
-        ),
+        ("<?xml version='1.0' x='y'?><a/>", Malformed::Declaration),
         (
             "<?xml encoding='UTF-8' version='1.0'?><a/>",
-            "an XML declaration against its grammar",
+            Malformed::Declaration,
         ),
         (
             "<?xml version='1.0' standalone='yes' encoding='UTF-8'?><a/>",
-            "an XML declaration against its grammar",
+            Malformed::Declaration,
         ),
-        ("<?xml?><a/>", "an XML declaration against its grammar"),
-        ("<a>&nope;</a>", "an entity that is not declared"),
-        ("<a>&#1;</a>", "a character XML does not allow"),
-        ("<a>\u{1}</a>", "a character XML does not allow"),
-        ("<a b='&#xFFFE;'/>", "a character XML does not allow"),
+        ("<?xml?><a/>", Malformed::Declaration),
+        ("<a>&nope;</a>", Malformed::UndeclaredEntity),
+        ("<a>&#1;</a>", Malformed::Character),
+        ("<a>\u{1}</a>", Malformed::Character),
+        ("<a b='&#xFFFE;'/>", Malformed::Character),
         (
             r#"<a xmlns:x="urn:u" xmlns:y="urn:u" x:b="1" y:b="2"/>"#,
-            "an attribute given twice",
+            Malformed::AttributeTwice,
         ),
-        ("<a b='1' b='2'/>", "an attribute given twice"),
+        ("<a b='1' b='2'/>", Malformed::AttributeTwice),
         (
             "<a xmlns:x='urn:u' xmlns:x='urn:v'/>",
-            "an attribute given twice",
+            Malformed::AttributeTwice,
         ),
         (
             "<a xmlns='urn:u' xmlns='urn:u'/>",
-            "an attribute given twice",
+            Malformed::AttributeTwice,
         ),
-        (
-            " <?xml version=\"1.0\"?><a/>",
-            "an XML declaration after the start",
-        ),
-        ("", "no root element"),
-        ("<!-- only -->", "no root element"),
+        (" <?xml version=\"1.0\"?><a/>", Malformed::LateDeclaration),
+        ("", Malformed::NoRoot),
+        ("<!-- only -->", Malformed::NoRoot),
     ];
     for (body, why) in cases {
         let refused = walk(body);
         assert!(
-            matches!(refused, Err(BodyError::NotWellFormed(reason)) if reason == why),
+            matches!(refused, Err(BodyError::NotWellFormed(cause)) if cause == why),
             "{body:?}: {refused:?}"
         );
     }
@@ -331,7 +316,7 @@ fn thousands_of_attributes_are_read_once_each() {
     assert!(
         matches!(
             refused,
-            Err(BodyError::NotWellFormed("an attribute given twice"))
+            Err(BodyError::NotWellFormed(Malformed::AttributeTwice))
         ),
         "{refused:?}"
     );

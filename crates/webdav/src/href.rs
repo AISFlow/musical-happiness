@@ -24,7 +24,7 @@ pub enum HrefError {
     #[error("a path segment is empty or a dot segment")]
     DotOrEmptySegment,
     /// A resource with no segment: the root is a collection.
-    #[error("a resource that is not a collection has a name")]
+    #[error("a resource that is not a collection has no name")]
     UnnamedResource,
 }
 

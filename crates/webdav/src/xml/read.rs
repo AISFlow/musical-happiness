@@ -15,7 +15,7 @@ use quick_xml::{Reader as XmlReader, XmlVersion};
 use super::name::{self, PropertyName};
 use super::scope::Scope;
 use super::value::{Attribute, Element, Node};
-use super::{BodyError, MAX_BODY_BYTES, MAX_DEPTH, MAX_HELD_BYTES};
+use super::{BodyError, MAX_BODY_BYTES, MAX_DEPTH, MAX_HELD_BYTES, Malformed, Unexpected};
 
 /// A request body being read.
 pub(crate) struct Reader<'a> {
@@ -111,15 +111,13 @@ impl<'a> Reader<'a> {
             match self.inner.read_event()? {
                 Event::Decl(declaration) if !begun => check_declaration(&declaration)?,
                 Event::Decl(_) => {
-                    return Err(BodyError::NotWellFormed(
-                        "an XML declaration after the start",
-                    ));
+                    return Err(BodyError::NotWellFormed(Malformed::LateDeclaration));
                 }
                 Event::DocType(_) => return Err(BodyError::DocumentType),
                 Event::Comment(passed) => passed_over(&passed)?,
                 Event::PI(passed) => passed_over(&passed)?,
                 Event::CData(_) | Event::GeneralRef(_) if self.depth == 0 => {
-                    return Err(BodyError::NotWellFormed("text outside the root element"));
+                    return Err(BodyError::NotWellFormed(Malformed::TextOutsideRoot));
                 }
                 Event::Start(start) => return self.open(&start),
                 Event::Empty(start) => {
@@ -145,16 +143,16 @@ impl<'a> Reader<'a> {
                     let name = reference.decode().map_err(quick_xml::Error::from)?;
                     let text = character
                         .or_else(|| resolve_predefined_entity(&name).map(str::to_owned))
-                        .ok_or(BodyError::NotWellFormed("an entity that is not declared"))?;
+                        .ok_or(BodyError::NotWellFormed(Malformed::UndeclaredEntity))?;
                     if let Some(item) = self.text(&text)? {
                         return Ok(item);
                     }
                 }
                 Event::Eof if self.depth > 0 => {
-                    return Err(BodyError::NotWellFormed("an element that is not closed"));
+                    return Err(BodyError::NotWellFormed(Malformed::Unclosed));
                 }
                 Event::Eof if !self.rooted => {
-                    return Err(BodyError::NotWellFormed("no root element"));
+                    return Err(BodyError::NotWellFormed(Malformed::NoRoot));
                 }
                 Event::Eof => return Ok(Item::Eof),
             }
@@ -167,7 +165,7 @@ impl<'a> Reader<'a> {
         self.after = After::Nothing;
         if self.depth == 0 {
             if self.rooted {
-                return Err(BodyError::NotWellFormed("a second root element"));
+                return Err(BodyError::NotWellFormed(Malformed::SecondRoot));
             }
             self.rooted = true;
         }
@@ -212,7 +210,7 @@ impl<'a> Reader<'a> {
             let namespace = self.scope.attribute(prefix.map(Prefix::into_inner))?;
             let name = PropertyName::read(namespace, local_name(start, local.into_inner())?);
             if !expanded.insert(name.clone()) {
-                return Err(BodyError::NotWellFormed("an attribute given twice"));
+                return Err(BodyError::NotWellFormed(Malformed::AttributeTwice));
             }
             read.push(Attribute { name, value });
         }
@@ -229,7 +227,7 @@ impl<'a> Reader<'a> {
     /// Character data where it stands: whitespace alone outside the root, passed over.
     fn text(&mut self, text: &str) -> Result<Option<Item>, BodyError> {
         if !text.chars().all(name::is_xml_character) {
-            return Err(BodyError::NotWellFormed("a character XML does not allow"));
+            return Err(BodyError::NotWellFormed(Malformed::Character));
         }
         if self.depth > 0 {
             if text.is_empty() {
@@ -248,7 +246,7 @@ impl<'a> Reader<'a> {
         if text.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n')) {
             Ok(None)
         } else {
-            Err(BodyError::NotWellFormed("text outside the root element"))
+            Err(BodyError::NotWellFormed(Malformed::TextOutsideRoot))
         }
     }
 
@@ -257,7 +255,7 @@ impl<'a> Reader<'a> {
         match self.next()? {
             Item::Start(start) => Ok(start),
             Item::End | Item::Text(_) | Item::Eof => {
-                Err(BodyError::NotWellFormed("no root element"))
+                Err(BodyError::NotWellFormed(Malformed::NoRoot))
             }
         }
     }
@@ -270,7 +268,7 @@ impl<'a> Reader<'a> {
                 Item::Start(start) => return Ok(Some(start)),
                 Item::End => return Ok(None),
                 Item::Text(_) => {}
-                Item::Eof => return Err(BodyError::NotWellFormed("an element that is not closed")),
+                Item::Eof => return Err(BodyError::NotWellFormed(Malformed::Unclosed)),
             }
         }
     }
@@ -283,7 +281,7 @@ impl<'a> Reader<'a> {
                 Item::Start(_) => open += 1,
                 Item::End => open -= 1,
                 Item::Text(_) => {}
-                Item::Eof => return Err(BodyError::NotWellFormed("an element that is not closed")),
+                Item::Eof => return Err(BodyError::NotWellFormed(Malformed::Unclosed)),
             }
         }
         Ok(())
@@ -307,7 +305,7 @@ impl<'a> Reader<'a> {
                         children,
                     });
                 }
-                Item::Eof => return Err(BodyError::NotWellFormed("an element that is not closed")),
+                Item::Eof => return Err(BodyError::NotWellFormed(Malformed::Unclosed)),
             }
         }
     }
@@ -318,7 +316,7 @@ impl<'a> Reader<'a> {
         match self.next()? {
             Item::Eof => Ok(()),
             Item::Start(_) | Item::End | Item::Text(_) => {
-                Err(BodyError::NotWellFormed("a second root element"))
+                Err(BodyError::NotWellFormed(Malformed::SecondRoot))
             }
         }
     }
@@ -333,7 +331,7 @@ fn local_name(start: &BytesStart<'_>, bytes: &[u8]) -> Result<Arc<str>, BodyErro
     if name::is_local_name(&local) {
         Ok(Arc::from(local))
     } else {
-        Err(BodyError::NotWellFormed("a name that is not a name of XML"))
+        Err(BodyError::NotWellFormed(Malformed::Name))
     }
 }
 
@@ -357,12 +355,12 @@ impl<'s> Written<'s> {
             let attribute = attribute.map_err(quick_xml::Error::from)?;
             let key = attribute.key;
             if !keys.insert(key.into_inner()) {
-                return Err(BodyError::NotWellFormed("an attribute given twice"));
+                return Err(BodyError::NotWellFormed(Malformed::AttributeTwice));
             }
             let value =
                 attribute.decoded_and_normalized_value(XmlVersion::Implicit1_0, start.decoder())?;
             if !value.chars().all(name::is_xml_character) {
-                return Err(BodyError::NotWellFormed("a character XML does not allow"));
+                return Err(BodyError::NotWellFormed(Malformed::Character));
             }
             match key.as_namespace_binding() {
                 Some(PrefixDeclaration::Default) => {
@@ -401,7 +399,7 @@ impl<'s> Written<'s> {
 /// and one of another version than 1.0 or another encoding than UTF-8: the body is
 /// read as UTF-8 alone.
 fn check_declaration(declaration: &BytesDecl<'_>) -> Result<(), BodyError> {
-    const AGAINST: BodyError = BodyError::NotWellFormed("an XML declaration against its grammar");
+    const AGAINST: BodyError = BodyError::NotWellFormed(Malformed::Declaration);
     let content = std::str::from_utf8(declaration)
         .map_err(|error| quick_xml::Error::from(EncodingError::from(error)))?;
     let content = BytesStart::from_content(content, "xml".len());
@@ -416,10 +414,10 @@ fn check_declaration(declaration: &BytesDecl<'_>) -> Result<(), BodyError> {
         let value = field.value.as_ref();
         match key {
             b"version" if value == b"1.0" => versioned = true,
-            b"version" => return Err(BodyError::Invalid("an XML version other than 1.0")),
+            b"version" => return Err(BodyError::Invalid(Unexpected::XmlVersion)),
             b"encoding" if !versioned => return Err(AGAINST),
             b"encoding" if !value.eq_ignore_ascii_case(b"utf-8") => {
-                return Err(BodyError::Invalid("an encoding other than UTF-8"));
+                return Err(BodyError::Invalid(Unexpected::Encoding));
             }
             b"standalone" if !versioned || (value != b"yes" && value != b"no") => {
                 return Err(AGAINST);
@@ -438,7 +436,7 @@ fn passed_over(bytes: &[u8]) -> Result<(), BodyError> {
     if text.chars().all(name::is_xml_character) {
         Ok(())
     } else {
-        Err(BodyError::NotWellFormed("a character XML does not allow"))
+        Err(BodyError::NotWellFormed(Malformed::Character))
     }
 }
 

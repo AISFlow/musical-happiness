@@ -26,6 +26,8 @@ pub enum Status {
     PreconditionFailed,
     /// 413
     PayloadTooLarge,
+    /// 415
+    UnsupportedMediaType,
     /// 423
     Locked,
     /// 424
@@ -45,6 +47,7 @@ impl Status {
             Status::Conflict => 409,
             Status::PreconditionFailed => 412,
             Status::PayloadTooLarge => 413,
+            Status::UnsupportedMediaType => 415,
             Status::Locked => 423,
             Status::FailedDependency => 424,
             Status::InsufficientStorage => 507,
@@ -60,6 +63,7 @@ impl Status {
             Status::Conflict => "Conflict",
             Status::PreconditionFailed => "Precondition Failed",
             Status::PayloadTooLarge => "Content Too Large",
+            Status::UnsupportedMediaType => "Unsupported Media Type",
             Status::Locked => "Locked",
             Status::FailedDependency => "Failed Dependency",
             Status::InsufficientStorage => "Insufficient Storage",

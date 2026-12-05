@@ -1,4 +1,5 @@
 use super::*;
+use crate::xml::Status;
 use crate::xml::name::DAV;
 use crate::xml::value::{Element, write_element};
 use crate::xml::write::{D, Xml};
@@ -94,7 +95,7 @@ fn a_propfind_that_asks_for_none_or_two_is_invalid() {
     ];
     for body in litmus {
         let refused = Propfind::parse(body).expect_err("refused");
-        assert_eq!(refused.status(), crate::Status::BadRequest, "{refused:?}");
+        assert_eq!(refused.status(), Status::BadRequest, "{refused:?}");
     }
 }
 
@@ -171,23 +172,17 @@ fn a_propertyupdate_without_an_instruction_is_invalid() {
     assert_eq!(empty_set.expect("reads").changes().len(), 0);
     let two = "<D:prop><a xmlns='urn:x'>1</a></D:prop><D:prop><b xmlns='urn:x'>2</b></D:prop>";
     for (inside, why) in [
-        ("<D:set/>".to_owned(), "a set or remove without a prop"),
+        ("<D:set/>".to_owned(), Unexpected::NoProp),
         (
             "<D:remove><x:prop xmlns:x='urn:x'/></D:remove>".to_owned(),
-            "a set or remove without a prop",
+            Unexpected::NoProp,
         ),
-        (
-            format!("<D:set>{two}</D:set>"),
-            "a set or remove with two props",
-        ),
-        (
-            format!("<D:remove>{two}</D:remove>"),
-            "a set or remove with two props",
-        ),
+        (format!("<D:set>{two}</D:set>"), Unexpected::TwoProps),
+        (format!("<D:remove>{two}</D:remove>"), Unexpected::TwoProps),
     ] {
         let read = PropertyUpdate::parse(&body("propertyupdate", &inside));
         assert!(
-            matches!(read, Err(BodyError::Invalid(reason)) if reason == why),
+            matches!(read, Err(BodyError::Invalid(cause)) if cause == why),
             "{inside:?}: {read:?}"
         );
     }
@@ -301,18 +296,45 @@ fn mkcol_takes_sets_alone() {
     let remove = "<D:remove><D:prop><D:displayname/></D:prop></D:remove>";
     assert!(matches!(
         Mkcol::parse(&body("mkcol", remove)),
-        Err(BodyError::Invalid(_))
+        Err(BodyError::Invalid(Unexpected::RemoveInMkcol))
     ));
     assert!(matches!(
         Mkcol::parse(&body("mkcol", "")),
-        Err(BodyError::Invalid(_))
+        Err(BodyError::Invalid(Unexpected::NoInstruction))
     ));
     assert!(matches!(
         Mkcol::parse(&body("mkcol", "<D:set/>")),
-        Err(BodyError::Invalid("a set or remove without a prop"))
+        Err(BodyError::Invalid(Unexpected::NoProp))
     ));
-    let other_root = Mkcol::parse(&body("propertyupdate", "<D:set><D:prop/></D:set>"));
-    assert!(matches!(other_root, Err(BodyError::Invalid(_))));
+}
+
+#[test]
+fn a_body_of_another_root_is_400_but_415_for_mkcol() {
+    let set = "<D:set><D:prop/></D:set>";
+    for refused in [
+        Mkcol::parse(&body("propertyupdate", set)),
+        Mkcol::parse(b"<foo/>"),
+        Mkcol::parse(b"<mkcol xmlns='urn:not-dav'><set/></mkcol>"),
+    ] {
+        let refused = refused.expect_err("not a DAV:mkcol");
+        assert!(matches!(refused, BodyError::NotMkcol), "{refused:?}");
+        assert_eq!(refused.status(), Status::UnsupportedMediaType);
+        assert_eq!(refused.status().code(), 415);
+    }
+    let not_xml = Mkcol::parse(b"<mkcol").expect_err("not XML");
+    assert_eq!(not_xml.status(), Status::BadRequest);
+    for refused in [
+        Propfind::parse(&body("mkcol", "<D:allprop/>")).map(drop),
+        PropertyUpdate::parse(&body("mkcol", set)).map(drop),
+        LockRequest::parse(b"<foo/>").map(drop),
+    ] {
+        let refused = refused.expect_err("another root");
+        assert!(
+            matches!(refused, BodyError::Invalid(Unexpected::Root)),
+            "{refused:?}"
+        );
+        assert_eq!(refused.status(), Status::BadRequest);
+    }
 }
 
 /// Writes each request body back as a client would, for the round trips: the

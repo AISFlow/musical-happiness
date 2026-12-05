@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use quick_xml::encoding::EncodingError;
 
-use super::BodyError;
 use super::name::{self, NO_NAMESPACE, XML, XML_NAMESPACE, XMLNS};
+use super::{BodyError, Malformed};
 
 /// The namespace declarations of one element: the prefix each binds (`None` for the
 /// default namespace) and its value, references resolved.
@@ -106,12 +106,12 @@ impl Scope {
     /// under the empty prefix and which `:name` is not.
     fn prefixed(&self, prefix: &[u8]) -> Result<Arc<str>, BodyError> {
         match prefix {
-            b"" => return Err(BodyError::NotWellFormed("a name that is not a name of XML")),
+            b"" => return Err(BodyError::NotWellFormed(Malformed::Name)),
             b"xml" => return Ok(Arc::clone(&XML_NAMESPACE)),
             _ => {}
         }
         self.bound_to(prefix)
-            .ok_or(BodyError::NotWellFormed("a prefix that is not declared"))
+            .ok_or(BodyError::NotWellFormed(Malformed::UndeclaredPrefix))
     }
 
     fn bound_to(&self, prefix: &[u8]) -> Option<Arc<str>> {
@@ -122,7 +122,7 @@ impl Scope {
 /// The namespace a declaration binds its prefix to, as Namespaces in XML §3 allows it:
 /// `None` for `xmlns:xml` bound to its own namespace, which changes nothing.
 fn binding(prefix: Option<&[u8]>, value: &str) -> Result<Option<Arc<str>>, BodyError> {
-    const RESERVED: BodyError = BodyError::NotWellFormed("a namespace declared against its rules");
+    const RESERVED: BodyError = BodyError::NotWellFormed(Malformed::ReservedNamespace);
     match prefix {
         None if value == XML || value == XMLNS => Err(RESERVED),
         None if value.is_empty() => Ok(Some(Arc::clone(&NO_NAMESPACE))),
@@ -133,12 +133,10 @@ fn binding(prefix: Option<&[u8]>, value: &str) -> Result<Option<Arc<str>>, BodyE
             let prefix = std::str::from_utf8(prefix)
                 .map_err(|error| quick_xml::Error::from(EncodingError::from(error)))?;
             if !name::is_local_name(prefix) {
-                return Err(BodyError::NotWellFormed("a name that is not a name of XML"));
+                return Err(BodyError::NotWellFormed(Malformed::Name));
             }
             if value.is_empty() {
-                return Err(BodyError::NotWellFormed(
-                    "a prefix declared to no namespace",
-                ));
+                return Err(BodyError::NotWellFormed(Malformed::PrefixToNoNamespace));
             }
             if value == XML || value == XMLNS {
                 return Err(RESERVED);

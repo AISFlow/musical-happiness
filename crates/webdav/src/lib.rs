@@ -17,7 +17,7 @@
 //! | [`Href`], [`HrefError`] | every `<D:href>` the server writes, and `Location`; an error is a name the store should not hold |
 //! | [`Propfind`], [`PropertyUpdate`], [`LockRequest`], [`Mkcol`] | the bodies of `PROPFIND`, `PROPPATCH`, `LOCK` and extended `MKCOL` |
 //! | [`PropertyChange`], [`LockInfo`], [`LockScope`], [`MkcolType`] | what those bodies hold, which the route applies |
-//! | [`BodyError`] | every body refused: [`BodyError::status`] and [`BodyError::precondition`] are the answer |
+//! | [`BodyError`], [`Malformed`], [`Unexpected`] | every body refused: [`BodyError::status`] and [`BodyError::precondition`] are the answer, 415 for a `MKCOL` body that is not a `DAV:mkcol`; [`Malformed`] and [`Unexpected`] name each cause |
 //! | [`PropertyName`] | the key the store keeps a dead property under ([`PropertyName::namespace`], [`PropertyName::local_name`]), and which names are live ([`PropertyName::live`]) |
 //! | [`Property`] | a dead property, as `PROPPATCH` sets it, the store keeps it ([`Property::as_xml`], [`Property::from_xml`]) and `PROPFIND` gives it back; also the owner of a lock |
 //! | [`MultiStatus`], [`PropResult`], [`Prop`] | the `207` of `PROPFIND`, `PROPPATCH`, `DELETE`, `COPY`, `MOVE` and `LOCK` |
@@ -47,7 +47,8 @@ pub use method::{Method, UnknownMethod};
 pub use token::{EntityTag, EntityTagError, LockToken, StateToken};
 pub use xml::{
     ActiveLock, BodyError, HttpTime, LiveName, LiveProperty, LockInfo, LockRequest, LockScope,
-    MAX_BODY_BYTES, MAX_MULTISTATUS_BYTES, MAX_PROPERTY_BYTES, Mkcol, MkcolType, MultiStatus,
-    MultiStatusTooLarge, Precondition, Prop, PropResult, Property, PropertyChange, PropertyName,
-    PropertyUpdate, Propfind, ResourceKind, Status, TimeError, lock_response, mkcol_response,
+    MAX_BODY_BYTES, MAX_MULTISTATUS_BYTES, MAX_PROPERTY_BYTES, Malformed, Mkcol, MkcolType,
+    MultiStatus, MultiStatusTooLarge, Precondition, Prop, PropResult, Property, PropertyChange,
+    PropertyName, PropertyUpdate, Propfind, ResourceKind, Status, TimeError, Unexpected,
+    lock_response, mkcol_response,
 };
