@@ -5,8 +5,6 @@
 
 #[path = "api/common.rs"]
 mod common;
-#[path = "api/fake_provider.rs"]
-mod fake_provider;
 
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -18,7 +16,6 @@ use serde_json::{Value, json};
 use tracing::subscriber::DefaultGuard;
 
 use common::{Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS};
-use fake_provider::{FakeProvider, Provider};
 
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
@@ -153,59 +150,31 @@ async fn reading_a_form_by_its_address_is_logged_with_its_organization_and_not_i
     assert!(!log.contains(&token), "the token of the form is in no line");
 }
 
-/// Mailing a link is left to the background after the answer; the provider's 404
-/// closes the way of sending, at `ERROR`, in that work, whose line names the request.
+/// What a request leaves to the background after its answer goes on in the request's
+/// span (`App::spawn_background`): its lines name the request, as the request's own do
+/// (`request_log`). Mail is no such work: the drain of the outbox sends it, for whichever
+/// request queued it, or none.
 #[tokio::test]
-async fn an_error_of_the_work_a_request_leaves_behind_names_the_request() {
+async fn the_work_a_request_leaves_behind_logs_in_its_span() {
     let captured = Captured::default();
     let _logging = captured.on_this_thread();
-    let fake = FakeProvider::start().await;
-    let ts = Setup::native()
-        .mail(fake.settings(Provider::Cloudflare))
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let links = format!("/w/{ROOT_WORKSPACE_ID}/invitations");
-    let link: Invitation = ts
-        .client
-        .post(&links, &json!({"role": "member"}))
-        .await
-        .created_json();
-    fake.answer_next(&[404]).await;
-    let token = link.token.expect("the link has its token once");
-    let mailed = ts
-        .client
-        .post(
-            &format!("{links}/mail"),
-            &json!({"token": token, "recipients": ["someone@example.test"]}),
-        )
-        .await;
-    mailed.check_no_content();
-    let request_id = mailed
-        .headers
-        .get("x-request-id")
-        .and_then(|value| value.to_str().ok())
-        .expect("the answer names its request")
-        .to_owned();
-    // The message held after the way closes waits for the minute's attempt, so the work
-    // is not waited for: its line is.
-    let closing = |log: &str| {
-        log.lines()
-            .find(|line| line.contains("ERROR") && line.contains("the way of sending is closed"))
-            .map(str::to_owned)
-    };
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while closing(&captured.text()).is_none() && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let ts = Setup::native().start().await;
+    let request = tracing::error_span!("request", request_id = %"the-request");
+    request.in_scope(|| {
+        ts.app.spawn_background(async {
+            tracing::warn!("left behind by its request");
+        });
+    });
+    assert!(
+        ts.app.finish_background(Duration::from_secs(10)).await,
+        "the work ends"
+    );
     ts.teardown().await;
-    fake.stop();
 
     let log = captured.text();
-    let closed = closing(&log).unwrap_or_else(|| panic!("the way closes: {log}"));
-    assert!(
-        closed.contains(&format!("request_id={request_id}")),
-        "{closed}"
-    );
+    let left = log
+        .lines()
+        .find(|line| line.contains("left behind by its request"))
+        .unwrap_or_else(|| panic!("the work logs: {log}"));
+    assert!(left.contains("request_id=the-request"), "{left}");
 }

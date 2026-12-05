@@ -574,6 +574,8 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // No key says who may be in a space: its owner alone, and no link leads
     // into one.
     ("invitations", "invitations_of_a_space"),
+    // No key says a message's outcome is written once.
+    ("mail_outbox", "mail_outbox_outcome_is_kept"),
     // No key: statutory 2-year immutability + one-time inspection of operator audit rows.
     ("operator_audit_log", "operator_audit_log_is_kept"),
     ("organization_members", "organization_members_of_a_space"),
