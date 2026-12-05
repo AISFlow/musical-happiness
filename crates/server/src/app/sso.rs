@@ -328,24 +328,14 @@ impl App {
     /// Releases the organization `org_id` from taking no password, for who runs the
     /// server: the way back in when nobody gets in through the provider. Its provider
     /// stays as it is otherwise. Releasing one that takes a password already changes
-    /// nothing.
+    /// nothing. `operator_audit`, if any, goes into `operator_audit_log` in the same
+    /// transaction as the release.
     ///
     /// # Errors
     ///
     /// Returns 404 for an organization that is not there, not in use, or the
     /// system's, and the store's error.
-    #[cfg(any(test, feature = "test-util"))]
-    pub async fn release_sso_as_operator(&self, org_id: &str) -> Result<(), AppError> {
-        self.release_sso_as_operator_with_audit(org_id, None).await
-    }
-
-    /// As [`App::release_sso_as_operator`], optionally committing `operator_audit` into
-    /// `operator_audit_log` in the same transaction as the SSO release.
-    ///
-    /// # Errors
-    ///
-    /// As [`App::release_sso_as_operator`].
-    pub(crate) async fn release_sso_as_operator_with_audit(
+    pub async fn release_sso_as_operator(
         &self,
         org_id: &str,
         operator_audit: Option<&fvoci_store::NewOperatorAudit<'_>>,

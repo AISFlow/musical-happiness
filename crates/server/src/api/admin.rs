@@ -217,7 +217,7 @@ async fn handle_release_sso(State(app): State<App>, Path(org_id): Path<String>) 
     let target_org = fvoci_model::is_id(&org_id).then_some(org_id.as_str());
     let audit = App::unix_operator_audit_entry("release_sso", None, target_org, 204);
     let result = app
-        .release_sso_as_operator_with_audit(&org_id, Some(&audit))
+        .release_sso_as_operator(&org_id, Some(&audit))
         .await
         .map(|()| no_content());
     let recorded = AuditRecorded::for_atomic(&result);

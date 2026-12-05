@@ -153,22 +153,6 @@ impl App {
         self.save_upload(&mut reader, upload).await
     }
 
-    /// [`App::import_upload_with_format`] as `fvoci`, returning what the import left
-    /// out.
-    ///
-    /// # Errors
-    ///
-    /// As [`App::import_upload_with_format`].
-    #[cfg(any(test, feature = "test-util"))]
-    pub async fn import_upload(&self, upload: &Upload) -> Result<super::super::Imported, AppError> {
-        let summary = self
-            .import_upload_with_format(upload, super::super::ImportFormat::Fvoci)
-            .await?;
-        Ok(super::super::Imported {
-            members_left_out: summary.members_left_out,
-        })
-    }
-
     /// Imports the archive of an upload as `format` (`fvoci`, `trello`, or `notion`)
     /// into its workspace, as its user, and throws the upload away: checks that every
     /// part is there, joins them into one file on the local disk, and imports from that.
