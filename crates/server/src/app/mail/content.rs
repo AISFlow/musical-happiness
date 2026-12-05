@@ -859,9 +859,11 @@ mod tests {
     #[test]
     fn the_names_in_an_invitation_are_escaped_for_markup_in_the_html_and_not_in_the_text() {
         const MARKUP: &str = "<b>R&D</b> \"co\" 'op'";
+        // An apostrophe is `&#39;`, which HTML 4 readers know, and never `&apos;`.
+        const IRISH: &str = "O'Brien &apos; Co";
         let invited = Invited {
             inviter: MARKUP,
-            organization: MARKUP,
+            organization: IRISH,
             place: Some(Place {
                 kind: ContainerKind::Wiki,
                 title: MARKUP,
@@ -875,46 +877,20 @@ mod tests {
                 &invited,
             );
             assert!(!content.html.contains("<b>"), "{}", content.html);
-            assert!(
-                content
-                    .html
-                    .contains("&lt;b&gt;R&amp;D&lt;/b&gt; &quot;co&quot; &#39;op&#39;"),
-                "{}",
-                content.html
-            );
+            for escaped in [
+                "&lt;b&gt;R&amp;D&lt;/b&gt; &quot;co&quot; &#39;op&#39;",
+                "O&#39;Brien &amp;apos; Co",
+            ] {
+                assert!(
+                    content.html.contains(escaped),
+                    "{escaped}: {}",
+                    content.html
+                );
+            }
+            assert!(!content.html.contains("&apos;"), "{}", content.html);
             assert!(content.plain.contains(MARKUP), "{}", content.plain);
+            assert!(content.plain.contains(IRISH), "{}", content.plain);
         }
-    }
-
-    #[test]
-    fn an_apostrophe_in_a_name_is_written_as_a_number_html_4_readers_know() {
-        let invited = Invited {
-            inviter: "Siobhán O'Brien",
-            organization: "Tom &apos; Jerry",
-            place: None,
-        };
-        let content = Content::invitation(
-            "https://example.test/invite/t",
-            Language::English,
-            WorkspaceRole::Guest,
-            &invited,
-        );
-        assert!(
-            content.html.contains("Siobhán O&#39;Brien"),
-            "{}",
-            content.html
-        );
-        assert!(
-            content.html.contains("Tom &amp;apos; Jerry"),
-            "{}",
-            content.html
-        );
-        assert!(!content.html.contains("&apos;"), "{}", content.html);
-        assert!(
-            content.plain.contains("Siobhán O'Brien"),
-            "{}",
-            content.plain
-        );
     }
 
     #[test]
