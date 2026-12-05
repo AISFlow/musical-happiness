@@ -119,6 +119,33 @@ fn a_web_regex_over_tags_is_refused() {
         "/<\\s*script/i",
         "/< *\\/?\\w/",
         "/<\\s{0,2}!--/",
+        "/<\\s+\\/?div/",
+        // What the check cannot read as text refuses: a range over letters or `/` and `?`,
+        // a quantifier of the `<`, an escape of no digit, space or sign, a group, another
+        // branch, a first character a quantifier may leave out.
+        "/<[ -~]+>/",
+        "/<[#-@]/",
+        "/<+div/",
+        "/<*script/i",
+        "/<{1}script/",
+        "/<\\bscript/i",
+        "/<\\t*script/",
+        "/<\\n?script/",
+        "/<\\k<n>/",
+        "/<$|<a/",
+        "/a|<b/",
+        "/<\\x73cript/",
+        "/<\\u{73}cript/u",
+        "/<(?:a|b)/",
+        "/<[\\S]/",
+        "/<[^=]/",
+        "/<=?a/",
+        "/<\\d*x/",
+        "/<-{0,2}a/",
+        "/<_x/",
+        "/\\<div/",
+        "/<:x/",
+        "/<\u{e9}/",
     ] {
         assert_eq!(web(&format!("const r = {regex};\n")).len(), 1, "{regex}");
     }
@@ -126,7 +153,8 @@ fn a_web_regex_over_tags_is_refused() {
 
 #[test]
 fn a_web_regex_of_a_lone_less_than_passes() {
-    // A `<` before what no tag begins with is text: an operator, a digit, a space, another `<`.
+    // A `<` before what no tag begins with is text: a sign, a digit, a space, another `<`, a
+    // class of them, the end; once at least, whatever comes after.
     for regex in [
         "/</g",
         "/<=/",
@@ -138,6 +166,17 @@ fn a_web_regex_of_a_lone_less_than_passes() {
         "/<-/",
         "/<[=>]/",
         "/<[\\d\\s]/",
+        "/<\\s*=/",
+        "/<\\|/",
+        "/<[0-9]/",
+        "/<\\$/",
+        "/<\\./",
+        "/<[-+]/",
+        "/<\\s*\\d/",
+        "/<|>/",
+        "/<={1,2}a/",
+        "/<[]a/",
+        "/\\<=/",
     ] {
         assert_eq!(web(&format!("const r = {regex};\n")), NONE, "{regex}");
     }

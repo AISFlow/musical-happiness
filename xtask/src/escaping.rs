@@ -9,9 +9,9 @@
 //! * a chain of two or more `replace`, `replacen` or `replaceAll` calls where one
 //!   replaces a markup character ([`is_markup`]) with an escape (`&…;`, `\<`, `%3C`),
 //!   or reads or writes an entity;
-//! * in the web app, a regular expression that matches a tag: one that opens with `<`
-//!   and what may begin a tag after it ([`opens_tag`]: `/<body[^>]*>/`, not `/</g` or
-//!   `/<=/`).
+//! * in the web app, a regular expression that may match a tag: one with a branch that
+//!   opens with `<` and is not known to go on as text ([`after_is_text`]: `/<body[^>]*>/`
+//!   and `/<+div/` are refused, `/</g` and `/<=/` pass). What it cannot read refuses.
 
 use anyhow::Result;
 use syn::spanned::Spanned as _;
@@ -222,72 +222,164 @@ fn web_findings(
             .rfind('/')
             .filter(|close| *close > 0)
             .map_or("", |close| &literal[1..close]);
-        let tag = body.strip_prefix('^').unwrap_or(body).strip_prefix('<');
-        if tag.is_some_and(opens_tag) {
+        let tag = branches(body).into_iter().any(|branch| {
+            let branch = branch.strip_prefix('^').unwrap_or(branch);
+            // `\<` is the same `<`.
+            branch
+                .strip_prefix('<')
+                .or_else(|| branch.strip_prefix("\\<"))
+                .is_some_and(|after| !after_is_text(after))
+        });
+        if tag {
             found.push((start, "a regular expression reads markup"));
         }
     }
     found
 }
 
-/// The escapes of a regular expression that may match what begins a tag: a letter
-/// (`\w`, `\S`, `\D`, `\p{L}`, `\u0061`, `\x61`), or `/`, `!`, `?` (`\W`, `\/`).
-const TAG_ESCAPES: [char; 11] = ['w', 'W', 'S', 'D', 'p', 'P', 'u', 'x', '/', '!', '?'];
+/// The branches of a regular expression: its body split at each `|` outside a class, a
+/// group and an escape (`<$|<a` is `<$` and `<a`).
+fn branches(body: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let (mut from, mut depth, mut class, mut escaped) = (0, 0_usize, false, false);
+    for (at, c) in body.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '[' => class = true,
+            ']' => class = false,
+            '(' if !class => depth += 1,
+            ')' if !class => depth = depth.saturating_sub(1),
+            '|' if !class && depth == 0 => {
+                found.push(&body[from..at]);
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    found.push(&body[from..]);
+    found
+}
 
-/// Whether what a regular expression matches after a `<` may begin a tag, as HTML and XML
-/// read one: a letter, or `/`, `!`, `?` (`<a`, `</a`, `<!--`, `<?xml`); an escape of
-/// [`TAG_ESCAPES`], any character (`.`), a group, or a class that holds one of those. White
-/// space a pattern lets come first is passed over, as a reader of tags by hand lets it
-/// (`/<\s*script/`). A `<` before anything else is text (`/<=/`, `/<</`, `/<\d/`, `/< /`,
-/// `/<[=>]/`).
-fn opens_tag(after: &str) -> bool {
-    let mut chars = past_spaces(after).chars();
-    match chars.next() {
-        Some('\\') => chars
-            .next()
-            .is_some_and(|escaped| TAG_ESCAPES.contains(&escaped)),
-        Some('[') => class_opens_tag(chars.as_str()),
-        Some(first) => first.is_ascii_alphabetic() || matches!(first, '/' | '!' | '?' | '.' | '('),
-        None => false,
+/// The characters that may begin a tag, a comment, a declaration or a processing
+/// instruction after a `<` besides a letter: `</a`, `<!--`, `<?xml`, and the `_` and `:`
+/// an XML name may begin with.
+const TAG_SIGNS: [char; 5] = ['/', '!', '?', '_', ':'];
+
+/// The characters of a regular expression that stand for more than themselves outside a
+/// class (`$` ends the text, `|` its branch).
+const REGEX_SIGNS: [char; 14] = [
+    '.', '(', ')', '[', ']', '{', '}', '*', '+', '?', '^', '$', '|', '\\',
+];
+
+/// Whether a character is text that no tag begins with: a digit, a space, or a sign other
+/// than [`TAG_SIGNS`] (`=`, `<`, `-`, `&`).
+fn is_text(c: char) -> bool {
+    c.is_ascii_digit() || c == ' ' || (c.is_ascii_punctuation() && !TAG_SIGNS.contains(&c))
+}
+
+/// Whether what a branch of a regular expression matches after a `<` is known to be text,
+/// not the start of a tag: nothing more (the branch or the pattern ends, or `$`), or a
+/// first character that [`is_text`]: a sign or a digit (`=`, `<`, `-`, `\d`, `\.`), or a
+/// class of them (`[=>]`, `[0-9]`). White space first (` `, `\s`, with its quantifier) is
+/// passed over, and so is a first character a quantifier may leave out (`=?`, `\d*`). Any
+/// other start, read or not, may open a tag and is not text: a letter or a sign of
+/// [`TAG_SIGNS`], any character (`.`), a group, a quantifier of the `<` itself (`<+div`), an
+/// escape that is not a digit, a space or a sign (`\b`, `\t`, `\k<n>`), a class that leaves
+/// characters out, or whose members or ranges hold one that is not text (`[ -~]`).
+fn after_is_text(after: &str) -> bool {
+    let mut rest = after;
+    loop {
+        rest = past_spaces(rest);
+        let mut chars = rest.chars();
+        let after_first = match chars.next() {
+            None | Some('$') => return true,
+            Some('\\') => match chars.next() {
+                Some(escaped) if escaped == 'd' || (escaped != 's' && is_text(escaped)) => {
+                    chars.as_str()
+                }
+                _ => return false,
+            },
+            Some('[') => match class_of_text(chars.as_str()) {
+                Some(after_class) => after_class,
+                None => return false,
+            },
+            Some(first) if is_text(first) && !REGEX_SIGNS.contains(&first) => chars.as_str(),
+            Some(_) => return false,
+        };
+        match quantifier(after_first) {
+            // Matched at least once: the `<` is followed by text, whatever comes next.
+            None | Some((false, _)) => return true,
+            Some((true, after_quantifier)) => rest = after_quantifier,
+        }
     }
 }
 
 /// What a regular expression matches after the white space it begins with, each space
-/// (` `, `\s`) with its quantifier (`*`, `+`, `?`, `{1,2}`).
+/// (` `, `\s`) with its quantifier.
 fn past_spaces(mut rest: &str) -> &str {
     while let Some(after) = rest.strip_prefix(' ').or_else(|| rest.strip_prefix("\\s")) {
-        rest = after.trim_start_matches(['*', '+', '?']);
-        if rest.starts_with('{') {
-            rest = rest.find('}').map_or("", |end| &rest[end + 1..]);
-        }
+        rest = quantifier(after).map_or(after, |(_, after_quantifier)| after_quantifier);
     }
     rest
 }
 
-/// Whether a class of a regular expression, read from after its `[`, may match what begins
-/// a tag: one that leaves characters out (`[^>]`), holds a letter, `/`, `!`, `?` or an
-/// escape of [`TAG_ESCAPES`], or is not closed, whose members are not known.
-fn class_opens_tag(class: &str) -> bool {
+/// The quantifier a regular expression begins with, if any: whether it may match none
+/// (`?`, `*`, `{0,2}`), and what follows it, its `?` of laziness included.
+fn quantifier(rest: &str) -> Option<(bool, &str)> {
+    let (none, after) = match rest.chars().next()? {
+        '?' | '*' => (true, &rest[1..]),
+        '+' => (false, &rest[1..]),
+        '{' => {
+            let close = rest.find('}')?;
+            let counts = &rest[1..close];
+            let least = counts.split(',').next()?;
+            if least.is_empty() || !least.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (least.bytes().all(|b| b == b'0'), &rest[close + 1..])
+        }
+        _ => return None,
+    };
+    Some((none, after.strip_prefix('?').unwrap_or(after)))
+}
+
+/// What follows a class of a regular expression, read from after its `[`, when every
+/// member is text ([`is_text`]): a character, an escape of a digit, a space or a sign
+/// (`\d`, `\s`, `\-`), or a range whose every character is text (`[0-9]`, not `[#-@]`).
+/// None for a class that leaves characters out (`[^>]`), holds anything else, or is not
+/// closed.
+fn class_of_text(class: &str) -> Option<&str> {
     if class.starts_with('^') {
-        return true;
+        return None;
     }
-    let mut chars = class.chars();
-    while let Some(member) = chars.next() {
-        match member {
-            ']' => return false,
+    let mut chars = class.char_indices();
+    while let Some((at, member)) = chars.next() {
+        let low = match member {
+            ']' => return Some(&class[at + 1..]),
             '\\' => {
-                if chars
-                    .next()
-                    .is_some_and(|escaped| TAG_ESCAPES.contains(&escaped))
-                {
-                    return true;
+                let (_, escaped) = chars.next()?;
+                if escaped == 'd' || escaped == 's' || is_text(escaped) {
+                    escaped
+                } else {
+                    return None;
                 }
             }
-            _ if member.is_ascii_alphabetic() || matches!(member, '/' | '!' | '?') => return true,
-            _ => {}
+            _ if is_text(member) => member,
+            _ => return None,
+        };
+        // A range: its end is the character after the `-`, unless the `-` closes the class.
+        let mut ahead = chars.clone();
+        if let (Some((_, '-')), Some((_, high))) = (ahead.next(), ahead.next())
+            && high != ']'
+        {
+            if high == '\\' || !(low..=high).all(is_text) {
+                return None;
+            }
+            chars = ahead;
         }
     }
-    true
+    None
 }
 
 /// The byte of the `.` of the next `.replace(`-like call from `from`.
