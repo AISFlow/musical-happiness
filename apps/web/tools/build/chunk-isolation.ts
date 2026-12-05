@@ -251,9 +251,10 @@ export function parseModulePreloads(indexHtml: string): string[] {
  * insights), kept out by folder: no module of one is in the static closure
  * of the boot or a pre-auth entry (`PREAUTH_ENTRIES`) or of
  * `WorkspaceShellHost`; the pages that open one (`BoardPage`, `WikiPage`,
- * `FileViewer`) hold only the modules that open it (`opens`, a host and its
- * opener), never the feature itself. The board's insights have no opener of
- * their own: `BoardPage` imports their dialog on demand.
+ * `FileViewer`, `OrgHost`) hold only the modules that open it (`opens`, a host
+ * and its opener), never the feature itself. The board's insights have no opener
+ * of their own: `BoardPage` imports their dialog on demand, as the
+ * organization's screen (`OrgHost`) does its webhooks.
  */
 export const LAZY_FEATURES: readonly { directory: string; opens: readonly string[] }[] = [
   {
@@ -268,7 +269,7 @@ export const LAZY_FEATURES: readonly { directory: string; opens: readonly string
 /** The chunk stems whose closures hold no module of a lazy feature. */
 const WITHOUT_LAZY_FEATURES = [...PREAUTH_ENTRIES, 'WorkspaceShellHost'] as const;
 /** The chunk stems whose closures hold only what opens a lazy feature. */
-const OPENING_LAZY_FEATURES = ['BoardPage', 'WikiPage', 'FileViewer'] as const;
+const OPENING_LAZY_FEATURES = ['BoardPage', 'WikiPage', 'FileViewer', 'OrgHost'] as const;
 
 /** Where a lazy feature's modules are in a closure they must stay out of (`LAZY_FEATURES`). */
 export function lazyFeatureLeaks(chunks: readonly ChunkGraphNode[]): string[] {

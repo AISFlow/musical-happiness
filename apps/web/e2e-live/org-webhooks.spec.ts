@@ -87,6 +87,7 @@ test('an administrator registers a webhook and its receiver is posted signed eve
   await section.getByTestId('org-webhook-submit').click();
   const shown = section.getByTestId('org-webhook-secret-value');
   await expect(shown).toHaveValue(/^whsec_[A-Za-z0-9_-]{43}$/);
+  await expect(shown).toBeFocused();
   const secret = await shown.inputValue();
   await picture(page, 'webhooks-secret');
   await section.getByRole('button', { name: 'I stored it' }).click();

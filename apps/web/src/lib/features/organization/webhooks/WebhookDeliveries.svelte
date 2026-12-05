@@ -5,7 +5,9 @@
   failed). Any delivery may be asked for again: it is posted under the same
   event, which a receiver that took it already knows.
 
-  A page read late, after the reader turned to another, is not shown.
+  A page read late, after the reader turned to another, is not shown. A page
+  past the first that holds nothing says the log ends there; "Older" is off on
+  a page that is not full.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
@@ -72,7 +74,12 @@
   }
 
   function outcome(delivery: WebhookDelivery): string {
-    const parts: string[] = [m.org_webhooks_delivery_attempts({ count: delivery.attempts })];
+    const count = delivery.attempts;
+    const parts: string[] = [
+      count === 1
+        ? m.org_webhooks_delivery_attempts_one()
+        : m.org_webhooks_delivery_attempts({ count }),
+    ];
     if (delivery.lastStatus !== null) parts.push(`HTTP ${delivery.lastStatus}`);
     if (delivery.lastLatencyMs !== null) {
       parts.push(m.org_webhooks_delivery_latency({ ms: delivery.lastLatencyMs }));
@@ -100,37 +107,43 @@
   {:else if deliveries.length === 0 && page === 0}
     <p class="text-sm text-muted-foreground">{m.org_webhooks_deliveries_none()}</p>
   {:else}
-    <ul class="flex flex-col gap-1">
-      {#each deliveries as delivery (delivery.eventId)}
-        <li
-          class="flex flex-wrap items-center gap-2 rounded-md border px-2 py-1 text-sm"
-          data-testid="org-webhook-delivery"
-          data-state={delivery.state}
-        >
-          <span class="grid min-w-0 flex-1">
-            <span class="truncate">
-              {eventLabel(delivery.type)} · {stateLabel(delivery.state)}
-            </span>
-            <span class="truncate text-xs text-muted-foreground">
-              {times.format(delivery.createdAt)} · {outcome(delivery)}
-            </span>
-            <span class="truncate text-xs text-muted-foreground" translate="no">
-              {delivery.eventId}
-            </span>
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            class="roomy:min-h-touch"
-            disabled={busy}
-            onclick={() => void again(delivery)}
-            data-testid="org-webhook-redeliver"
+    {#if deliveries.length === 0}
+      <p class="text-sm text-muted-foreground" data-testid="org-webhook-deliveries-end">
+        {m.org_webhooks_deliveries_end()}
+      </p>
+    {:else}
+      <ul class="flex flex-col gap-1">
+        {#each deliveries as delivery (delivery.eventId)}
+          <li
+            class="flex flex-wrap items-center gap-2 rounded-md border px-2 py-1 text-sm"
+            data-testid="org-webhook-delivery"
+            data-state={delivery.state}
           >
-            {m.org_webhooks_redeliver()}
-          </Button>
-        </li>
-      {/each}
-    </ul>
+            <span class="grid min-w-0 flex-1">
+              <span class="truncate">
+                {eventLabel(delivery.type)} · {stateLabel(delivery.state)}
+              </span>
+              <span class="truncate text-xs text-muted-foreground">
+                {times.format(delivery.createdAt)} · {outcome(delivery)}
+              </span>
+              <span class="truncate text-xs text-muted-foreground" translate="no">
+                {delivery.eventId}
+              </span>
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              class="roomy:min-h-touch"
+              disabled={busy}
+              onclick={() => void again(delivery)}
+              data-testid="org-webhook-redeliver"
+            >
+              {m.org_webhooks_redeliver()}
+            </Button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
     <div class="flex gap-2">
       <Button
         size="sm"

@@ -8,9 +8,12 @@
   it again, so while one is shown no other is made: neither a new endpoint
   nor a new secret, which would take its place. An endpoint that kept failing
   was turned off by the server, and says so.
+
+  The focus goes to a new secret's field as it is shown, and back to what
+  opened a form as the form closes.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -50,11 +53,17 @@
   let logOf = $state<string | undefined>(undefined);
   /** A secret just made, and whose it is: shown until it is said to be stored. */
   let secret = $state.raw<{ url: string; secret: string } | undefined>(undefined);
+  /** The field of the secret shown, where the focus goes back to while it is. */
+  let secretField = $state<HTMLInputElement | null>(null);
   let rotating = $state.raw<WebhookEndpoint | undefined>(undefined);
   let rotateOpen = $state(false);
   let deleting = $state.raw<WebhookEndpoint | undefined>(undefined);
   let deleteOpen = $state(false);
   let heading: HTMLElement | null = null;
+  /** The button that adds an endpoint, and each endpoint's Edit: what opened a form. */
+  let addButton: HTMLElement | null = null;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- elements to focus, not drawn
+  const editButtons = new Map<string, HTMLElement>();
   /** The reading of the list asked last: an answer to an earlier one is older, and dropped. */
   let reading = 0;
 
@@ -109,16 +118,42 @@
     });
   }
 
-  function change(endpoint: WebhookEndpoint, value: NewWebhookEndpoint): void {
+  /** Puts the focus on `target` once it is drawn, or on the heading if it cannot take it. */
+  async function focusBack(target: () => HTMLElement | null | undefined): Promise<void> {
+    await tick();
+    const element = target();
+    if (element && !element.hasAttribute('disabled')) element.focus();
+    else heading?.focus();
+  }
+
+  /** Closes the form without a change, the focus back on what opened it. */
+  function cancel(): void {
+    const was = editing;
+    editing = undefined;
+    void focusBack(() => (was === 'new' ? addButton : editButtons.get(was ?? '')));
+  }
+
+  /** Registers `node` as the Edit button of `endpointId` while it is drawn. */
+  function editButtonOf(endpointId: string) {
+    return (node: HTMLElement) => {
+      editButtons.set(endpointId, node);
+      return () => {
+        if (editButtons.get(endpointId) === node) editButtons.delete(endpointId);
+      };
+    };
+  }
+
+  async function change(endpoint: WebhookEndpoint, value: NewWebhookEndpoint): Promise<void> {
     const patch: WebhookEndpointPatch = {
       url: value.url,
       description: value.description,
       events: value.events,
     };
-    void run(async () => {
+    const changed = await run(async () => {
       await api.change(orgId, endpoint.id, patch);
       editing = undefined;
     });
+    if (changed) await focusBack(() => editButtons.get(endpoint.id));
   }
 
   function rotate(endpoint: WebhookEndpoint): void {
@@ -130,14 +165,15 @@
   }
 
   function stateOf(endpoint: WebhookEndpoint): string {
+    const count = endpoint.failures;
     if (endpoint.enabled) {
-      return endpoint.failures > 0
-        ? m.org_webhooks_failures({ count: endpoint.failures })
-        : m.org_webhooks_state_on();
+      if (count === 0) return m.org_webhooks_state_on();
+      return count === 1 ? m.org_webhooks_failures_one() : m.org_webhooks_failures({ count });
     }
-    return endpoint.disabledReason === 'failing'
-      ? m.org_webhooks_state_failing({ count: endpoint.failures })
-      : m.org_webhooks_state_off();
+    if (endpoint.disabledReason !== 'failing') return m.org_webhooks_state_off();
+    return count === 1
+      ? m.org_webhooks_state_failing_one()
+      : m.org_webhooks_state_failing({ count });
   }
 </script>
 
@@ -165,6 +201,7 @@
     <WebhookSecret
       url={secret.url}
       secret={secret.secret}
+      bind:field={secretField}
       ondone={() => {
         secret = undefined;
         heading?.focus();
@@ -201,11 +238,9 @@
               {workspaces}
               {busy}
               onsubmit={(value: NewWebhookEndpoint) => {
-                change(endpoint, value);
+                void change(endpoint, value);
               }}
-              oncancel={() => {
-                editing = undefined;
-              }}
+              oncancel={cancel}
             />
           {:else}
             <span class="grid min-w-0">
@@ -259,6 +294,8 @@
                 onclick={() => {
                   editing = endpoint.id;
                 }}
+                {@attach editButtonOf(endpoint.id)}
+                data-testid="org-webhook-edit"
               >
                 {m.org_webhooks_edit()}
               </Button>
@@ -312,14 +349,7 @@
       {/each}
     </ul>
     {#if editing === 'new'}
-      <WebhookForm
-        {workspaces}
-        busy={busy || secretShown}
-        onsubmit={create}
-        oncancel={() => {
-          editing = undefined;
-        }}
-      />
+      <WebhookForm {workspaces} busy={busy || secretShown} onsubmit={create} oncancel={cancel} />
     {:else}
       <Button
         variant="outline"
@@ -327,6 +357,12 @@
         disabled={busy || secretShown}
         onclick={() => {
           editing = 'new';
+        }}
+        {@attach (node: HTMLElement) => {
+          addButton = node;
+          return () => {
+            if (addButton === node) addButton = null;
+          };
         }}
         data-testid="org-webhook-add"
       >
@@ -342,7 +378,7 @@
   description={m.org_webhooks_rotate_info()}
   confirmLabel={m.org_webhooks_rotate()}
   destructive
-  focusAfter={() => heading}
+  focusAfter={() => secretField ?? heading}
   onConfirm={() => {
     if (rotating) rotate(rotating);
   }}

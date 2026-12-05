@@ -2,6 +2,8 @@
   The signing secret of a webhook endpoint, the once it is made: to be copied
   to the receiver now, as nothing shows it again. It stays until the
   administrator says it is stored. A copy the browser refused is told under it.
+  It takes the focus as it is shown, on its field, which reads out its name and
+  that it is shown this once.
 -->
 <script lang="ts">
   import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
@@ -14,9 +16,11 @@
     url: string;
     secret: string;
     ondone: () => void;
+    /** Its field, for whoever puts the focus back on it. */
+    field?: HTMLInputElement | null;
   }
 
-  let { url, secret, ondone }: Props = $props();
+  let { url, secret, ondone, field = $bindable(null) }: Props = $props();
 
   const uid = $props.id();
   /** The last copy was refused by the browser: said until the next goes through. */
@@ -31,13 +35,18 @@
   <p class="truncate text-xs text-muted-foreground" translate="no">{url}</p>
   <Input
     id="{uid}-secret"
+    bind:ref={field}
     readonly
     value={secret}
     spellcheck={false}
+    aria-describedby="{uid}-once"
     class="font-mono text-base md:text-sm"
     data-testid="org-webhook-secret-value"
+    {@attach (node: HTMLElement) => {
+      node.focus();
+    }}
   />
-  <p class="text-xs text-muted-foreground">{m.org_webhooks_secret_once()}</p>
+  <p id="{uid}-once" class="text-xs text-muted-foreground">{m.org_webhooks_secret_once()}</p>
   <div class="flex flex-wrap gap-2">
     <CopyButton
       size="sm"

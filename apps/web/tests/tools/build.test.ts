@@ -698,6 +698,26 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     }
   });
 
+  it('keeps the webhooks of an organization out of the boot, pre-auth and shell closures, and out of the organization screen that opens them', () => {
+    const feature = 'src/lib/features/organization/webhooks/';
+    const stems = ['index', 'App', 'WorkspaceShellHost', 'OrgHost'];
+    const chunkOf = (stem: string): string =>
+      `static/${stem}-000000000000000${String(stems.indexOf(stem))}.js`;
+    const graph = (extra: Record<string, readonly string[]>): ChunkGraphNode[] =>
+      stems.map((stem) => ({
+        fileName: chunkOf(stem),
+        imports: [],
+        moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`, ...(extra[stem] ?? [])],
+      }));
+    expect(lazyFeatureLeaks(graph({}))).toEqual([]);
+    for (const stem of stems) {
+      const module = `/repo/apps/web/${feature}OrgWebhooks.svelte`;
+      expect(lazyFeatureLeaks(graph({ [stem]: [module] }))).toEqual([
+        `"${stem}" static closure leaks lazy feature module "${feature}OrgWebhooks.svelte" via "${chunkOf(stem)}"`,
+      ]);
+    }
+  });
+
   it('fails closeBundle via this.error when dist/index.html cannot be read instead of silently skipping preload verification', async () => {
     const cache = path.join(WEB_ROOT, 'node_modules/.cache');
     mkdirSync(cache, { recursive: true });

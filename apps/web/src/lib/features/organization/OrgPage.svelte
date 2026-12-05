@@ -89,8 +89,13 @@
   };
 
   let stepDownOpen = $state(false);
-  /** Whether the webhooks are open: they are fetched the first time they are. */
-  let webhooksOpen = $state(false);
+  /**
+   * The screen of an organization whose webhooks were opened, by a press: they are
+   * fetched the first time they are. Each switch of organization makes a new
+   * screen, which has them closed and takes no focus to them, coming back too.
+   */
+  let webhooksOpenFor = $state.raw<OrgAdmin | undefined>(undefined);
+  const webhooksOpen = $derived(webhooksOpenFor === admin);
   const workspacesInUse = $derived(
     admin.workspaces
       .filter((one) => one.deletedAt === undefined)
@@ -314,7 +319,7 @@
             webhooksChunk.prefetch();
           }}
           onclick={() => {
-            webhooksOpen = true;
+            webhooksOpenFor = admin;
             webhooksChunk.ensure();
           }}
           data-testid="org-webhooks-open"

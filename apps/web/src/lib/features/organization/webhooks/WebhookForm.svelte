@@ -5,6 +5,8 @@
   workspace hears of no member, whose events are the organization's.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import {
     isOfAWorkspace,
@@ -33,7 +35,7 @@
 
   const uid = $props.id();
   // The form starts from the endpoint it changes, and is the reader's from then on.
-  const start = (() => endpoint)();
+  const start = untrack(() => endpoint);
   let url = $state(start?.url ?? '');
   let description = $state(start?.description ?? '');
   let events = $state<WebhookEventType[]>(start ? [...start.events] : ['card.created']);

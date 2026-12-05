@@ -3,16 +3,18 @@
  * the organization screen: nothing is posted. A test is logged as delivered at
  * once, as a receiver that answers 204 would have it; an address that is not
  * `https` is refused as the server refuses it.
+ *
+ * It imports no value of `../org-webhooks.ts`, only its types: a value would
+ * be a module the lazy section shares with this one, and the backend that
+ * every entry before sign-in loads would carry its name.
  */
-import {
-  DELIVERIES_PER_PAGE,
-  isOfAWorkspace,
-  type IssuedWebhookEndpoint,
-  type NewWebhookEndpoint,
-  type OrgWebhooks,
-  type WebhookDelivery,
-  type WebhookEndpoint,
-  type WebhookEndpointPatch,
+import type {
+  IssuedWebhookEndpoint,
+  NewWebhookEndpoint,
+  OrgWebhooks,
+  WebhookDelivery,
+  WebhookEndpoint,
+  WebhookEndpointPatch,
 } from '../org-webhooks.ts';
 import { BackendError } from '../problems.ts';
 
@@ -20,6 +22,9 @@ import type { World } from './world.ts';
 
 /** As many as the server lets an organization have. */
 const MOST_ENDPOINTS = 10;
+
+/** As many deliveries as a page of the log has: `DELIVERIES_PER_PAGE`, which a test holds it to. */
+export const MEMORY_DELIVERIES_PER_PAGE = 20;
 
 function refused(status: 400 | 409, reason: string, detail: string): BackendError {
   return new BackendError(status, { detail, reason });
@@ -77,7 +82,8 @@ export class MemoryOrgWebhooks implements OrgWebhooks {
   create(_orgId: string, made: NewWebhookEndpoint): Promise<IssuedWebhookEndpoint> {
     return settle(() => {
       checkUrl(made.url);
-      if (made.events.length === 0 || (made.workspaceId && !made.events.every(isOfAWorkspace))) {
+      const ofMembers = made.events.some((type) => type.startsWith('member.'));
+      if (made.events.length === 0 || (made.workspaceId && ofMembers)) {
         throw refused(400, 'invalid_value', 'the events are not those of the endpoint');
       }
       if (this.#endpoints.length >= MOST_ENDPOINTS) {
@@ -174,8 +180,8 @@ export class MemoryOrgWebhooks implements OrgWebhooks {
   deliveries(_orgId: string, endpointId: string, page: number): Promise<WebhookDelivery[]> {
     return settle(() => {
       this.#one(endpointId);
-      const start = page * DELIVERIES_PER_PAGE;
-      return (this.#log.get(endpointId) ?? []).slice(start, start + DELIVERIES_PER_PAGE);
+      const start = page * MEMORY_DELIVERIES_PER_PAGE;
+      return (this.#log.get(endpointId) ?? []).slice(start, start + MEMORY_DELIVERIES_PER_PAGE);
     });
   }
 
