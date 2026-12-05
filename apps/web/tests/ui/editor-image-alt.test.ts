@@ -14,11 +14,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BodyEditor from '$lib/editor/BodyEditor.svelte';
 import BodyView from '$lib/editor/BodyView.svelte';
 import { setFileSource, type FileSource } from '$lib/editor/files.ts';
+import { MAX_IMAGE_ALT, setImageAltAt } from '$lib/editor/image-alt.ts';
 import { toStoredDoc, type DocNode } from '$lib/editor/schema.ts';
 import type { BodyDoc, BodyDocHears } from '$lib/state/backend.ts';
 
 import { setup } from '../state/support.ts';
-import { doc, image } from '../support/body-docs.ts';
+import { doc, image, paragraph, text } from '../support/body-docs.ts';
 
 vi.mock('$lib/editor/diagram.ts', () => ({
   drawDiagram: () => Promise.resolve({ ok: false, reason: 'failed' }),
@@ -307,5 +308,27 @@ describe('editing an image alt description in the body editor', () => {
       expect(altInput()).toBeNull();
       expect(stored(mine)).toEqual(doc(image('img-a', 'Twin 2')));
     });
+  });
+
+  it('truncates astral characters without leaving lone surrogates and resets describing when selection leaves the image', async () => {
+    const editor = await selectFirstImage(doc(image('pic'), paragraph(text('Paragraph'))));
+    // `'🎨'` is a surrogate pair across indices 999..1000 when preceded by 999 BMP chars.
+    setImageAltAt(editor, 0, 'pic', `${'a'.repeat(MAX_IMAGE_ALT - 1)}🎨`);
+    const saved = editor.state.doc.nodeAt(0)?.attrs.alt as string;
+    expect(saved).toBe('a'.repeat(MAX_IMAGE_ALT - 1));
+
+    const altBtn = tool('alt');
+    if (!altBtn) throw new Error('missing alt button');
+    await fireEvent.click(altBtn);
+    expect(altInput()).not.toBeNull();
+
+    // Moving selection away from the image closes the alt field so re-selecting shows toolbar buttons.
+    editor.commands.setTextSelection(2);
+    await tick();
+    expect(altInput()).toBeNull();
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)));
+    await tick();
+    expect(altInput()).toBeNull();
+    expect(tool('alt')).not.toBeNull();
   });
 });

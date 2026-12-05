@@ -16,7 +16,14 @@ import {
   parseCalendarDate,
   startOfDay,
 } from '$lib/logic/dates.ts';
-import { humanFileSize, humanizeDuration, relativeTime, roundTo } from '$lib/logic/format.ts';
+import {
+  displayDate,
+  displayDateTime,
+  humanFileSize,
+  humanizeDuration,
+  relativeTime,
+  roundTo,
+} from '$lib/logic/format.ts';
 import { foldCase } from '$lib/logic/text.ts';
 import { fillPath, normalizeBasePath } from '$lib/logic/urls.ts';
 import { readDisplayName, userDisplayName } from '$lib/logic/users.ts';
@@ -130,6 +137,12 @@ describe('durations and sizes', () => {
     expect(humanizeDuration(45.6 * DAY, 'en')).toBe('1 month');
     expect(humanizeDuration(400 * DAY, 'en')).toBe('1 year');
     expect(humanizeDuration(800 * DAY, 'en')).toBe('2 years');
+  });
+
+  it('shows nothing for a date that is not one', () => {
+    const reader = { locale: 'en', timeZone: 'UTC' };
+    expect(displayDate(Number.NaN, reader)).toBe('');
+    expect(displayDateTime(Number.NaN, reader)).toBe('');
   });
 
   it('names a length of time', () => {

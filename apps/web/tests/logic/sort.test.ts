@@ -4,11 +4,13 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { filteredCardsOfView, narrowCardsBySearch } from '$lib/logic/card-list.ts';
 import { calendarDate } from '$lib/logic/dates.ts';
 import { diagnostics } from '$lib/logic/diagnostics.ts';
 import { manualComparator, sortCards, type SortContext } from '$lib/logic/sort.ts';
 import {
   createCard,
+  createFilterGroup,
   setCardProperty,
   TITLE_COLUMN_ID,
   withCardPlace,
@@ -267,5 +269,34 @@ describe('several sort options (Q6)', () => {
       expect(ids(sortCards(cards, sortBy([['gone'], ['n'], ['t']])))).toBe('c a b d');
       expect(report).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('the cards of a view', () => {
+  const view = {
+    viewType: 'table' as const,
+    filter: createFilterGroup({
+      operation: 'and',
+      filters: [{ propertyId: 't', condition: 'isNotEmpty', values: [] }],
+    }),
+    sort: [{ propertyId: 'n', reversed: false }],
+    shownProperties: [],
+    dateProperty: undefined,
+  };
+  const context = { locale: 'en', timeZone: 'UTC' };
+
+  it('filters, searches and sorts, and leaves out withheld cards', () => {
+    const withheld = card('withheld', 'needle', { t: 'x', n: '0' });
+    withheld.limited = true;
+    const cards = [
+      card('second', 'needle two', { t: 'x', n: '2' }),
+      card('filtered', 'needle', { n: '1' }),
+      card('first', 'needle one', { t: 'x', n: '1' }),
+      card('unmatched', 'hay', { t: 'x', n: '3' }),
+      withheld,
+    ];
+    const filtered = filteredCardsOfView(cards, templates, view, context);
+    expect(ids(narrowCardsBySearch(filtered, templates, 'NEEDLE'))).toBe('first second');
+    expect(ids(narrowCardsBySearch(filtered, templates, ''))).toBe('first second unmatched');
   });
 });
