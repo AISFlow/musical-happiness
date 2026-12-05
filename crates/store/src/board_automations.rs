@@ -28,7 +28,7 @@ use crate::error::StoreError;
 
 mod apply;
 mod dry_run;
-mod due;
+pub(crate) mod due;
 mod engine;
 mod owner;
 pub(crate) mod rows;

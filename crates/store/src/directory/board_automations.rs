@@ -3,6 +3,7 @@
 
 use super::IN_USE;
 use crate::Store;
+use crate::board_automations::due::DUE_REACHED;
 use crate::error::StoreError;
 
 impl Store {
@@ -22,14 +23,14 @@ impl Store {
     ) -> Result<Vec<(String, String)>, StoreError> {
         self.system()
             .with_conn(async |scope| {
-                let mut sql = scope.sql(
+                let mut sql = scope.sql([
                     "SELECT DISTINCT a.org_id, a.container_id FROM board_automations AS a \
                      JOIN containers AS c ON c.id = a.container_id \
                      JOIN workspaces AS t ON t.id = c.workspace_id \
                      JOIN organizations AS o ON o.id = t.org_id \
-                     WHERE a.enabled AND a.paused_reason IS NULL \
-                     AND a.trigger ->> 'type' = 'dueReached'",
-                );
+                     WHERE a.enabled AND a.paused_reason IS NULL AND a.",
+                    DUE_REACHED,
+                ]);
                 sql.push(IN_USE).push(" ORDER BY a.org_id, a.container_id");
                 scope
                     .fetch_all(sql)

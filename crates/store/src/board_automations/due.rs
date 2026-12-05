@@ -164,6 +164,11 @@ async fn still_due(
 /// the others wait for the next sweep.
 const CARDS_PER_SWEEP: i64 = 500;
 
+/// The test of a rule of `dueReached` in SQL: the word is the trigger's as serde writes
+/// it, and the partial index `board_automations_due_idx` says the test word for word
+/// (the planner uses the index only for a query that says what its predicate says).
+pub(crate) const DUE_REACHED: &str = "trigger ->> 'type' = 'dueReached'";
+
 /// The latest day it is at `now` in the zones of the rules of `dueReached` that run on
 /// the board `board_id`: no deadline of a later day is reached for any of them.
 async fn latest_day(
@@ -173,7 +178,8 @@ async fn latest_day(
 ) -> Result<Option<String>, StoreError> {
     let mut sql = scope.sql("SELECT DISTINCT time_zone FROM board_automations WHERE ");
     sql.push_bind("container_id = ", Id(board_id))
-        .push(" AND enabled AND paused_reason IS NULL AND trigger ->> 'type' = 'dueReached'");
+        .push(" AND enabled AND paused_reason IS NULL AND ")
+        .push(DUE_REACHED);
     let zones: Vec<String> = scope.all(sql).await?;
     Ok(zones
         .iter()
@@ -212,8 +218,11 @@ async fn candidates(
         .push(
             ")) AND EXISTS (SELECT 1 FROM board_automations AS a \
              WHERE a.container_id = b.container_id AND a.enabled \
-             AND a.paused_reason IS NULL AND a.trigger ->> 'type' = 'dueReached' \
-             AND NOT EXISTS (SELECT 1 FROM board_automation_due_fired AS f \
+             AND a.paused_reason IS NULL AND a.",
+        )
+        .push(DUE_REACHED)
+        .push(
+            " AND NOT EXISTS (SELECT 1 FROM board_automation_due_fired AS f \
              WHERE f.automation_id = a.id AND f.card_id = b.id AND f.due_key = \
              COALESCE(((extract(epoch FROM b.due_at) * 1000)::bigint)::text, b.due_date))) \
              ORDER BY b.due_date, b.id",
@@ -284,4 +293,21 @@ pub(super) async fn claim(
         .push_bind(", ", Time(now))
         .push(") ON CONFLICT DO NOTHING");
     Ok(scope.execute(sql).await? == 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use fvoci_model::AutomationTrigger;
+
+    use super::DUE_REACHED;
+
+    #[test]
+    fn the_test_of_due_reached_is_the_word_serde_writes_and_the_index_says() {
+        let trigger = serde_json::to_value(AutomationTrigger::DueReached).expect("a trigger");
+        let word = trigger["type"].as_str().expect("a type");
+        assert_eq!(DUE_REACHED, format!("trigger ->> 'type' = '{word}'"));
+        let baseline = include_str!("../../schema/postgres/0001_baseline.sql");
+        let index = format!("WHERE enabled AND paused_reason IS NULL AND {DUE_REACHED};");
+        assert!(baseline.contains(&index), "the index says {index}");
+    }
 }
