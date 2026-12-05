@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read as _, Write as _};
 
-use fvoci_model::{Block, BlockType, Container, JsonMap, is_portable_path, new_id};
+use fvoci_model::{Block, BlockType, Container, FileRecord, JsonMap, is_portable_path, new_id};
 use fvoci_server::app::{ChangeNotification, ImportFormat};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -98,11 +98,15 @@ async fn board_of_odd_names(ts: &TestServer) -> (Container, BTreeMap<String, &'s
         assert!(is_portable_path(&made), "{sent:?}: {made:?}");
         let secret = made.split('.').next().expect("a secret").to_owned();
         let odd = odd.replace("{secret}", &secret);
-        ts.execute_as_owner(&format!(
-            "UPDATE files SET name = '{odd}' WHERE container_id = '{}' AND name = '{made}'",
-            board.id
-        ))
-        .await;
+        // A second record of the same object, under the odd name, within the wall.
+        let store = ts.app.store();
+        let record = store.get_file_record(&board.id, &made).await.expect("a record");
+        let record = FileRecord {
+            id: new_id(),
+            stored_name: odd.clone(),
+            ..record
+        };
+        store.save_file_record(&record).await.expect("the odd name");
         entries.insert(entry.replace("{secret}", &secret), sent);
         stored.push(odd);
     }
