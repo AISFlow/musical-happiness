@@ -899,10 +899,22 @@ mod tests {
             WorkspaceRole::Guest,
             &invited,
         );
-        assert!(content.html.contains("Siobhán O&#39;Brien"), "{}", content.html);
-        assert!(content.html.contains("Tom &amp;apos; Jerry"), "{}", content.html);
+        assert!(
+            content.html.contains("Siobhán O&#39;Brien"),
+            "{}",
+            content.html
+        );
+        assert!(
+            content.html.contains("Tom &amp;apos; Jerry"),
+            "{}",
+            content.html
+        );
         assert!(!content.html.contains("&apos;"), "{}", content.html);
-        assert!(content.plain.contains("Siobhán O'Brien"), "{}", content.plain);
+        assert!(
+            content.plain.contains("Siobhán O'Brien"),
+            "{}",
+            content.plain
+        );
     }
 
     #[test]

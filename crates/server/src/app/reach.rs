@@ -98,7 +98,7 @@ impl App {
     /// called where a request enters its organization.
     pub(crate) fn note_organization(&self) {
         if let Some(org_id) = self.store.tenant().org_id() {
-            tracing::Span::current().record("org_id", tracing::field::display(org_id));
+            note_org_id(&org_id);
         }
     }
 
@@ -226,4 +226,10 @@ impl App {
         self.reach.kinds.holds(container.kind)
             && (container.is_builtin || self.reaches_workspace(&container.workspace_id))
     }
+}
+
+/// Names `org_id` on the span of the request being served, as
+/// [`App::note_organization`] does, for a read that learns it without entering it.
+pub(super) fn note_org_id(org_id: &str) {
+    tracing::Span::current().record("org_id", tracing::field::display(org_id));
 }

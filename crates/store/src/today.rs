@@ -487,7 +487,6 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the statement fails.
-    #[cfg(any(test, feature = "test-util"))]
     pub async fn claim_due_reminder(
         &self,
         org_id: &str,

@@ -36,6 +36,29 @@ fn consenting(kind: &str) -> FormSubmission {
 }
 
 #[tokio::test]
+async fn the_address_of_a_form_is_read_with_the_organization_it_sends_cards_to() {
+    let test = common::setup().await;
+    let admin = common::user(&test, "admin").await;
+    let board_id = board(&test, &admin).await;
+    test.create_board_form(&form(&board_id, &admin, &token('o')))
+        .await
+        .expect("the form is made");
+    let opened = test
+        .open_board_form(&token('o'))
+        .await
+        .expect("read")
+        .expect("the address opens the form");
+    let (org_id, _) = test
+        .public_board_form(&token('o'))
+        .await
+        .expect("read")
+        .expect("the address reads the form");
+    assert_eq!(org_id, opened.org_id, "the organization a card is sent to");
+    let none = test.public_board_form(&token('x')).await.expect("read");
+    assert!(none.is_none(), "another token reads nothing");
+}
+
+#[tokio::test]
 async fn a_submission_is_checked_against_the_form_and_policy_as_they_are_when_it_is_stored() {
     let test = common::setup().await;
     let admin = common::user(&test, "admin").await;
