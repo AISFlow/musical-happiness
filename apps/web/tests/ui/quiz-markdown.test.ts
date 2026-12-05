@@ -293,6 +293,7 @@ describe('the tags of toggles in a quiz, as CommonMark reads a tag', () => {
   });
 
   it('reads 100 KB of tags that never end, and of summaries never closed, in linear time', () => {
+    // Every input is read 5 times long and 80 times short: seconds on a slow or busy machine.
     for (const [make, count] of [
       [(n: number) => `<details>\n${'<a x="'.repeat(n)}`, 20_000],
       [(n: number) => `<details>\n${'<a b '.repeat(n)}`, 20_000],
@@ -305,5 +306,5 @@ describe('the tags of toggles in a quiz, as CommonMark reads a tag', () => {
         4,
       );
     }
-  });
+  }, 30_000);
 });

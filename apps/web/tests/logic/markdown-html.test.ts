@@ -78,6 +78,7 @@ describe('a tag written in Markdown', () => {
   });
 
   it('reads 100 KB of tags that never end in time linear in its length', () => {
+    // Every input is read 5 times long and 80 times short: seconds on a slow or busy machine.
     // Each < starts a reading that goes on far and then fails: at a < in an unquoted place,
     // a quote left open, quotes of both kinds over each other, a summary never closed.
     const read = (text: string): void => {
@@ -96,5 +97,5 @@ describe('a tag written in Markdown', () => {
       expect(closedAfter(text, 0, 'summary')).toBeUndefined();
       expect(growthOverLinear(make, count, read), text.slice(0, 12)).toBeLessThan(4);
     }
-  });
+  }, 30_000);
 });

@@ -404,6 +404,7 @@ describe('toggles and callouts', () => {
   });
 
   it('reads a long toggle full of < in time linear in its length', () => {
+    // Every input is read 5 times long and 80 times short: seconds on a slow or busy machine.
     const inputs: [string, (count: number) => string, number][] = [
       [
         'bounds',
@@ -426,7 +427,7 @@ describe('toggles and callouts', () => {
       expect(readMarkdown(markdown).content.map((node) => node.type)).toEqual(['details']);
       expect(growthOverLinear(make, count, readMarkdown), name).toBeLessThan(4);
     }
-  });
+  }, 30_000);
 
   it('reads a toggle in 28 others as its lines, so that a body stays within its depth', () => {
     const nested = (count: number, inner: string): string =>
