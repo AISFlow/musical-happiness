@@ -129,8 +129,38 @@ fn init_logging() {
     if std::env::var("FVOCI_LOG_FORMAT").is_ok_and(|format| format == "json") {
         builder.json().init();
     } else {
-        // Colours for a person at a terminal; none in a file or a collector's pipe.
-        builder.with_ansi(std::io::stdout().is_terminal()).init();
+        match LogOutput::of_stdout().forced_colours() {
+            Some(colours) => builder.with_ansi(colours).init(),
+            None => builder.init(),
+        }
+    }
+}
+
+/// Where the text logs go, as far as their colours go.
+#[derive(Debug, Clone, Copy)]
+enum LogOutput {
+    /// A person's terminal.
+    Terminal,
+    /// A file or a collector's pipe.
+    Elsewhere,
+}
+
+impl LogOutput {
+    fn of_stdout() -> Self {
+        if std::io::stdout().is_terminal() {
+            Self::Terminal
+        } else {
+            Self::Elsewhere
+        }
+    }
+
+    /// The colours to set on the logger, if any: none at a terminal, where its own choice
+    /// stands (colours, unless `NO_COLOR` is set to something), and off elsewhere.
+    const fn forced_colours(self) -> Option<bool> {
+        match self {
+            Self::Terminal => None,
+            Self::Elsewhere => Some(false),
+        }
     }
 }
 
@@ -255,6 +285,12 @@ mod tests {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     use super::*;
+
+    #[test]
+    fn colours_are_never_forced_on_so_that_no_color_holds_at_a_terminal() {
+        assert_eq!(LogOutput::Terminal.forced_colours(), None);
+        assert_eq!(LogOutput::Elsewhere.forced_colours(), Some(false));
+    }
 
     /// A server on this machine that answers every request with `status`.
     async fn answering(status: &'static str) -> u16 {
