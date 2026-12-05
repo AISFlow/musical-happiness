@@ -11,9 +11,17 @@ export function uploadName(file: File): string {
   return file.name.normalize('NFC');
 }
 
+declare const madeByFileForm: unique symbol;
+
+/**
+ * A form `fileForm` made: the one form a request sends (`RequestOptions.form`), so
+ * that no file goes under a name of its own.
+ */
+export type FileForm = FormData & { readonly [madeByFileForm]: true };
+
 /** A `multipart/form-data` form whose part `file` carries `file` under its upload name. */
-export function fileForm(file: File): FormData {
+export function fileForm(file: File): FileForm {
   const form = new FormData();
   form.set('file', file, uploadName(file));
-  return form;
+  return form as FileForm;
 }

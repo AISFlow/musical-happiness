@@ -20,6 +20,7 @@ import {
 } from '../state/backend.ts';
 
 import type { paths } from './contract.ts';
+import type { FileForm } from './upload-name.ts';
 
 /** The paths of the contract, as they are written there. */
 export type ApiPath = keyof paths;
@@ -109,8 +110,8 @@ export interface RequestOptions {
   json?: unknown;
   /** Sent as they are (`application/octet-stream`), in place of `json`. */
   bytes?: Blob;
-  /** Sent as `multipart/form-data`, in place of `json` or `bytes`. */
-  form?: FormData;
+  /** Sent as `multipart/form-data`, in place of `json` or `bytes`: a file's (`fileForm`). */
+  form?: FileForm;
   /** More headers. */
   headers?: Record<string, string>;
   /** Gives the request up; it then rejects with the signal's reason. */

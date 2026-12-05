@@ -1,13 +1,15 @@
 /**
  * Every upload sends its file's name one way (`src/lib/api/upload-name.ts`): composed (NFC).
- * The entry points are found in the source, not listed by hand: every `FormData` and every
- * request that opens an upload in parts.
+ * What holds of every entry point, whichever there are: a form is made by `fileForm` alone,
+ * a request sends no form but its (`FileForm`, which the type checker holds to), and an
+ * upload in parts is opened under `uploadName`.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
+import type { RequestOptions } from '../../src/lib/api/http.ts';
 import { fileForm, uploadName } from '../../src/lib/api/upload-name.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -24,14 +26,9 @@ function sources(): Map<string, string> {
   return found;
 }
 
-/** The files of `all` with a match of `pattern`, each with how many. */
-function callers(all: Map<string, string>, pattern: RegExp): Record<string, number> {
-  const counted: Record<string, number> = {};
-  for (const [file, text] of all) {
-    const count = [...text.matchAll(pattern)].length;
-    if (count > 0) counted[file] = count;
-  }
-  return counted;
+/** The files of `all` that hold `text`. */
+function holding(all: Map<string, string>, text: string): string[] {
+  return [...all].filter(([, source]) => source.includes(text)).map(([file]) => file);
 }
 
 const decomposed = '한글 보고서: 2026?.pdf'.normalize('NFD');
@@ -48,31 +45,22 @@ describe('the name of an upload', () => {
 
   it('is given by the helper at every entry point', () => {
     const all = sources();
-    expect(callers(all, /new FormData\b/g), 'a form is made by fileForm alone').toEqual({
-      [HELPER]: 1,
-    });
-    const { [HELPER]: defined, ...forms } = callers(all, /\bfileForm\(/g);
-    expect(defined, 'fileForm is defined once').toBe(1);
-    expect(forms, 'the forms that carry a file').toEqual({
-      'src/lib/api/spreadsheet-import.ts': 2,
-      'src/lib/api/trips.ts': 1,
-      'src/lib/api/wikis.ts': 1,
-    });
-    const sent = callers(all, /method: '[A-Z]+', form\b/g);
-    expect(sent, 'the requests that send a form').toEqual({
-      'src/lib/api/spreadsheet-import.ts': 3,
-      'src/lib/api/trips.ts': 1,
-      'src/lib/api/wikis.ts': 1,
-    });
-    const opening = callers(all, /\/uploads'\)/g);
-    expect(opening, 'the requests that open an upload in parts').toEqual({
-      'src/lib/api/upload.ts': 2,
-    });
-    for (const file of Object.keys(opening)) {
-      expect(all.get(file), `${file} names its uploads through uploadName`).toMatch(
-        /name: uploadName\(file\)/,
+    expect(holding(all, 'new FormData'), 'a form is made by fileForm alone').toEqual([HELPER]);
+    const opening = holding(all, "/uploads')");
+    expect(opening.length, 'an upload in parts is opened somewhere').toBeGreaterThan(0);
+    for (const file of opening) {
+      expect(all.get(file), `${file} names its uploads through uploadName`).toContain(
+        'name: uploadName(file)',
       );
       expect(all.get(file), `${file} sends no name of its own`).not.toMatch(/file\.name\b/);
     }
+  });
+
+  it('is the only form a request sends', () => {
+    const sent: RequestOptions = { method: 'POST', form: fileForm(new File(['x'], 'a.txt')) };
+    expect(sent.form?.get('file')).toBeInstanceOf(File);
+    // @ts-expect-error -- a form made otherwise is no request's: its file's name is its own
+    const made: RequestOptions = { method: 'POST', form: new FormData() };
+    expect(made.form).toBeInstanceOf(FormData);
   });
 });
