@@ -16,7 +16,7 @@ use crate::web_sources::{self, WebSource};
 
 pub(crate) const GUARD: Guard = Guard {
     name: "errors caught and dropped",
-    switch: Switch::Off,
+    switch: Switch::On,
     fix: "handle the error (show it, retry, or return a value the caller tells apart from \
           success) or let it propagate; a comment is no handling",
 };
