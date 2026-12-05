@@ -188,6 +188,7 @@ impl App {
         self.store()
             .personal_data_package(user_id, now_millis())
             .await
+            .map(|package| self.with_privacy_policy(package))
             .map_err(|error| {
                 if error.is_not_found() {
                     AppError::not_found("user")

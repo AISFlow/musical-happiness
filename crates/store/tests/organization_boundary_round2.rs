@@ -590,6 +590,9 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     ("uploads", "uploads_target_of_its_organization"),
     // No key: statutory immutability of consent records until account erasure.
     ("user_consent_log", "user_consent_log_is_kept"),
+    // No key: statutory 3-year proof of the yearly notice (PIPA Article 20-2), kept
+    // apart from the account once it is erased.
+    ("user_privacy_notice_log", "user_privacy_notice_log_is_kept"),
     ("workspace_members", "workspace_members_of_a_space"),
 ];
 

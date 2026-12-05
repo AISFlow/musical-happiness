@@ -174,6 +174,8 @@ mod people;
 mod people_authors;
 mod person_names;
 mod presence;
+mod privacy_notice_outcomes;
+mod privacy_notices;
 mod properties;
 mod public_link_readers;
 mod public_links;

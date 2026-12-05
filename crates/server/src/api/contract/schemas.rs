@@ -421,6 +421,13 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("PersonalDataOrganization", Members::All),
     ("PersonalDataWorkspace", Members::All),
     ("PersonalDataPackage", Members::All),
+    ("CollectionNotice", Members::All),
+    ("CollectionSource", Members::AsWritten),
+    ("DirectCollection", Members::All),
+    ("OidcCollection", Members::All),
+    ("InvitationCollection", Members::All),
+    ("SuspensionRight", Members::All),
+    ("SuspensionLaw", Members::AsWritten),
     ("OperatorPolicies", Members::AllBut(&["policyUpdatedAt"])),
     ("OperatorPoliciesRequest", Members::Only(&["reason"])),
     (

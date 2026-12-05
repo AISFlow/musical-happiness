@@ -5,6 +5,7 @@ mod content;
 mod mime;
 mod outbound;
 mod pace;
+mod privacy;
 mod provider;
 mod quota;
 mod secret_link;
@@ -13,7 +14,7 @@ mod smtp;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -27,6 +28,7 @@ use crate::metrics::{MailFailure, MailKind, Metrics, ResetMailDrop};
 
 pub(super) use content::{Content, DueReminderMail, Invited, Place};
 use outbound::{Mailbox, Outbound, Outcome, Outgoing};
+pub(super) use privacy::{AnnualNotice, PrivacyContact, Provision};
 pub(super) use secret_link::{SecretLink, SecretPage};
 pub(super) use share::Organizations;
 
@@ -98,6 +100,8 @@ pub(super) struct Mailer {
     invitation_queue: Arc<Semaphore>,
     /// The places of `invitation_queue` (`mail_invitation_queue`).
     invitation_places: usize,
+    /// Held while the yearly notices count their room in `invitation_queue` and take it.
+    notice_taking: Arc<Mutex<()>>,
     /// Invitation messages per workspace and hour, up to `invitation_mail_per_hour`.
     workspace_quota: Arc<quota::HourlyQuota>,
     workspace_per_hour: u32,
@@ -201,6 +205,7 @@ impl Mailer {
             reset_places,
             invitation_queue: Arc::new(Semaphore::new(invitation_places)),
             invitation_places,
+            notice_taking: Arc::default(),
             workspace_quota: Arc::default(),
             workspace_per_hour: settings.invitation_mail_per_hour,
             org_quota: Arc::default(),
@@ -248,6 +253,38 @@ impl Mailer {
                 place,
                 org: None,
             })
+    }
+
+    /// Takes places in the invitation queue for up to `most` yearly notices (PIPA
+    /// Article 20-2): as many as it has beyond half of its places, so that the notices,
+    /// which go after recovery mail as invitations do, never leave invitations and due
+    /// reminders without room. None while outgoing mail is off. Sweeps that take at
+    /// once take in turn, each counting what the others took.
+    pub(super) fn queue_privacy_notices(&self, most: usize) -> Vec<Queued> {
+        if !self.is_enabled() {
+            return Vec::new();
+        }
+        let _taking = self.notice_taking.lock().expect("lock poisoned");
+        let room = self
+            .invitation_queue
+            .available_permits()
+            .saturating_sub(self.invitation_places / 2);
+        let Ok(taking) = u32::try_from(room.min(most)) else {
+            return Vec::new();
+        };
+        let Ok(mut places) = Arc::clone(&self.invitation_queue).try_acquire_many_owned(taking)
+        else {
+            return Vec::new();
+        };
+        let mut queued = Vec::new();
+        while let Some(place) = places.split(1) {
+            queued.push(Queued {
+                kind: MailKind::PrivacyNotice,
+                place,
+                org: None,
+            });
+        }
+        queued
     }
 
     /// The messages that hold a place in a queue now: waiting for their turn or for
@@ -741,8 +778,8 @@ struct Sending {
 impl Mailer {
     /// Waits for what a message of `kind` holds before its turn: an invitation its
     /// organization's share `org` and one of the invitations' sendings; a due reminder
-    /// (no `org`) one of the invitations' sendings, so that reminders too leave one
-    /// connection for recovery; any other message without `org` (recovery) nothing.
+    /// or a yearly notice (no `org`) one of the invitations' sendings, so that they too
+    /// leave one connection for recovery; a recovery message nothing.
     async fn invitation_sendings(&self, kind: MailKind, org: Option<&share::OrgPlace>) -> Held {
         let org = match org {
             Some(org) => Some(
@@ -753,7 +790,7 @@ impl Mailer {
             ),
             None => None,
         };
-        if org.is_none() && kind != MailKind::DueReminder {
+        if org.is_none() && kind.goes_first() {
             return Held {
                 _invitations: None,
                 _org: None,
