@@ -378,10 +378,9 @@ async fn handle_complete_upload(
     )
     .await
     {
-        // The user left the board, or it is gone: the upload cannot be completed any
-        // more, and is thrown away. A completion that began before, with
-        // the permission, is let finish first: the throwing away waits for the upload's
-        // turn, and finds it gone.
+        // The user left the board, or it is gone: the upload, which cannot be completed
+        // any more, is thrown away. A completion that began before, with the permission,
+        // is let finish first: the throwing away waits for the upload's turn, and finds it gone.
         if refusal.is_client_error() {
             ws.app.discard_upload(&upload).await;
         }
