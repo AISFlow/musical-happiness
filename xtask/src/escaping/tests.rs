@@ -146,6 +146,34 @@ fn a_web_regex_over_tags_is_refused() {
         "/\\<div/",
         "/<:x/",
         "/<\u{e9}/",
+        // A group or a lookaround that opens with `<` reads on as a bare `<`.
+        "/(<)script/",
+        "/(?<=<)script/",
+        "/^(<)a/",
+        "/(?:<div)/",
+        "/(?<open><)\\w+/",
+        "/((<))a/",
+        "/(?:a|<b)/",
+        "/(<)+script/",
+        "/(?:x)?<a/",
+        "/(?i:<script)/",
+        "/(?=<)\\/?[a-z]/",
+        "/(?#x)<a/",
+        // A group after a `<` is text only where each of its branches is.
+        "/<(a)/",
+        "/<(?:=|a)/",
+        "/<(=)?a/",
+        "/<(?:\\d|)a/",
+        "/<(?<=<)a/",
+        "/<(?!\\/)\\w+/",
+        // A lookaround takes nothing: what follows it begins the match.
+        "/(?=<)<a/",
+        "/(?<=\\s)<div/",
+        "/(?=\\S)<a/",
+        // A group repeated is read again after itself.
+        "/(<|\\w)+/",
+        "/(?:<|[a-z])*>/",
+        "/(|<)+a/",
     ] {
         assert_eq!(web(&format!("const r = {regex};\n")).len(), 1, "{regex}");
     }
@@ -177,6 +205,21 @@ fn a_web_regex_of_a_lone_less_than_passes() {
         "/<={1,2}a/",
         "/<[]a/",
         "/\\<=/",
+        "/(<)/",
+        "/(<|>)/",
+        "/(<=)?x/",
+        "/(?<lt><)=/",
+        "/(<\\d)+/",
+        "/(?<!<)\\w+/",
+        "/(?!<)a/",
+        "/(?:a)b/",
+        "/<(-?\\d+)/",
+        "/<(?:=|>)/",
+        "/<(=)?=/",
+        "/<(?=\\d)\\d/",
+        "/^(<=|>=|<>|<|>|=)\\s*(-?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)$/i",
+        "/(<=)+x/",
+        "/(?=<=)<=/",
     ] {
         assert_eq!(web(&format!("const r = {regex};\n")), NONE, "{regex}");
     }
