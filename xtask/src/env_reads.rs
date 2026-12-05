@@ -106,13 +106,16 @@ fn may_read(source: &Source) -> bool {
 /// The names the `use` declarations of one scope bring in, a module or a block, each
 /// with every path it stands for there (`use std::env as process_env;` makes
 /// `process_env` stand for `std::env`), the paths its globs (`use std::env::*;`) open,
-/// and the names of the items it declares, which hide what a glob brings. A block sees
-/// the names of the scope around it; a module does not.
+/// and the names of the items it declares, which hide what a glob brings: those of
+/// values (a function, a constant) hide a name called, those of types and modules the
+/// first name of a longer path. A block sees the names of the scope around it; a module
+/// does not.
 #[derive(Default)]
 struct Scope {
     names: HashMap<String, Vec<Vec<String>>>,
     globs: Vec<Vec<String>>,
-    items: HashSet<String>,
+    values: HashSet<String>,
+    types: HashSet<String>,
     sees_outer: bool,
 }
 
@@ -123,8 +126,13 @@ impl Scope {
         for item in items {
             if let syn::Item::Use(used) = item {
                 scope.gather(&mut Vec::new(), &used.tree);
-            } else if let Some(name) = declared(item) {
-                scope.items.insert(name.to_string());
+            } else if let Some((name, namespace)) = declared(item) {
+                if namespace != Namespace::Types {
+                    scope.values.insert(name.to_string());
+                }
+                if namespace != Namespace::Values {
+                    scope.types.insert(name.to_string());
+                }
             }
         }
         scope
@@ -164,23 +172,39 @@ impl Scope {
     }
 }
 
-/// The name an item declares in its scope, if it declares one.
-fn declared(item: &syn::Item) -> Option<&syn::Ident> {
+/// Which of a scope's names an item's is: a value's, a type's or module's, or both (a
+/// tuple or unit struct, whose name is also its constructor's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Namespace {
+    Values,
+    Types,
+    Both,
+}
+
+/// The name an item declares in its scope, and of what, if it declares one there; a
+/// macro's is in a namespace of its own, which no path read here is in.
+fn declared(item: &syn::Item) -> Option<(&syn::Ident, Namespace)> {
     match item {
-        syn::Item::Const(item) => Some(&item.ident),
-        syn::Item::Enum(item) => Some(&item.ident),
-        syn::Item::ExternCrate(item) => {
-            Some(item.rename.as_ref().map_or(&item.ident, |(_, name)| name))
-        }
-        syn::Item::Fn(item) => Some(&item.sig.ident),
-        syn::Item::Macro(item) => item.ident.as_ref(),
-        syn::Item::Mod(item) => Some(&item.ident),
-        syn::Item::Static(item) => Some(&item.ident),
-        syn::Item::Struct(item) => Some(&item.ident),
-        syn::Item::Trait(item) => Some(&item.ident),
-        syn::Item::TraitAlias(item) => Some(&item.ident),
-        syn::Item::Type(item) => Some(&item.ident),
-        syn::Item::Union(item) => Some(&item.ident),
+        syn::Item::Const(item) => Some((&item.ident, Namespace::Values)),
+        syn::Item::Fn(item) => Some((&item.sig.ident, Namespace::Values)),
+        syn::Item::Static(item) => Some((&item.ident, Namespace::Values)),
+        syn::Item::Struct(item) => Some((
+            &item.ident,
+            match item.fields {
+                syn::Fields::Named(_) => Namespace::Types,
+                _ => Namespace::Both,
+            },
+        )),
+        syn::Item::Enum(item) => Some((&item.ident, Namespace::Types)),
+        syn::Item::ExternCrate(item) => Some((
+            item.rename.as_ref().map_or(&item.ident, |(_, name)| name),
+            Namespace::Types,
+        )),
+        syn::Item::Mod(item) => Some((&item.ident, Namespace::Types)),
+        syn::Item::Trait(item) => Some((&item.ident, Namespace::Types)),
+        syn::Item::TraitAlias(item) => Some((&item.ident, Namespace::Types)),
+        syn::Item::Type(item) => Some((&item.ident, Namespace::Types)),
+        syn::Item::Union(item) => Some((&item.ident, Namespace::Types)),
         _ => None,
     }
 }
@@ -267,7 +291,12 @@ impl Reader {
                 }
                 return paths;
             }
-            if scope.items.contains(first) {
+            let own = if rest.is_empty() {
+                &scope.values
+            } else {
+                &scope.types
+            };
+            if own.contains(first) {
                 paths.push(names.to_vec());
                 return paths;
             }

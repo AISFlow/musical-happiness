@@ -108,11 +108,31 @@ fn an_item_of_the_scope_hides_what_a_glob_brings() {
     assert_eq!(places(&app, shadowed), NONE, "var is the module's own");
     let in_block = "use std::env::*;\nfn f() {\n    fn var(_: &str) {}\n    var(\"X\");\n}\n";
     assert_eq!(places(&app, in_block), NONE, "var is the block's own");
-    let not_shadowed = "use std::env::*;\nfn vars() {}\nfn f() { var(\"X\"); }\n";
-    assert_places(
-        &places(&app, not_shadowed),
-        &[("crates/x/src/probe.rs:3", "var (std::env::var)")],
+    let unit = "use std::env::*;\nstruct var;\nfn f() { var(\"X\"); }\n";
+    assert_eq!(
+        places(&app, unit),
+        NONE,
+        "a unit struct's name is a value's"
     );
+    // A type, a module or a macro of the name hides no function: a name called is a
+    // value's.
+    for other in [
+        "type var = ();",
+        "struct var {}",
+        "mod var {}",
+        "macro_rules! var { () => {}; }",
+    ] {
+        let not_shadowed =
+            format!("use std::env::*;\n{other}\nfn f() {{ let value = var(\"X\"); }}\n");
+        assert_places(
+            &places(&app, &not_shadowed),
+            &[("crates/x/src/probe.rs:3", "var (std::env::var)")],
+        );
+    }
+    // And a module hides the first name of a longer path.
+    let module = "use std::env as e;\nmod child {\n    use super::*;\n    \
+                  mod e { pub fn var(_: &str) {} }\n    fn f() { e::var(\"X\"); }\n}\n";
+    assert_eq!(places(&app, module), NONE, "e is the child's own module");
 }
 
 #[test]
