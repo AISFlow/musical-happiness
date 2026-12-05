@@ -1,5 +1,7 @@
 //! A text made uniform, and cut into the runs each kind of analysis takes.
 
+use icu_properties::CodePointMapData;
+use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::decompose_compatible;
 
@@ -13,9 +15,11 @@ pub(crate) const MAX_KOREAN_SPAN: usize = 512;
 /// `text` in Unicode's composed form (NFC), its full-width and half-width forms taken
 /// first as the characters they stand for (`ＡＢＣ１２３` as `ABC123`, `ｶﾞ` as `ガ`, the
 /// ideographic space as a space), so that a mark after one composes with what it
-/// stands for (`Ｅ` and an acute as `É`). A run of more than 30 combining marks is
-/// broken as Unicode's stream-safe format breaks it, so that putting a run in order
-/// takes time in proportion to it.
+/// stands for (`Ｅ` and an acute as `É`), and with the decimal digits of every script
+/// as ASCII digits (`٢٠٢٦` and `२०२६` as `2026`), so that a number is found however it
+/// was written. A run of more than 30 combining marks is broken as Unicode's
+/// stream-safe format breaks it, so that putting a run in order takes time in
+/// proportion to it.
 pub(crate) fn normalize(text: &str) -> String {
     let mut narrowed = String::with_capacity(text.len());
     for c in text.chars() {
@@ -25,7 +29,33 @@ pub(crate) fn normalize(text: &str) -> String {
             narrowed.push(c);
         }
     }
-    narrowed.chars().stream_safe().nfc().collect()
+    narrowed
+        .chars()
+        .stream_safe()
+        .nfc()
+        .map(|c| ascii_digit(c).unwrap_or(c))
+        .collect()
+}
+
+/// The ASCII digit of `c` if it is a decimal digit of any script (`٢` is `2`). Unicode
+/// keeps every ten decimal digits (`Nd`) contiguous and in order from zero, a policy of
+/// its stability, and runs of tens that meet (the mathematical digits) count on by
+/// tens; so the value of a digit is how many decimal digits come before it, modulo ten.
+fn ascii_digit(c: char) -> Option<char> {
+    let is_decimal = |code: u32| {
+        char::from_u32(code).is_some_and(|c| {
+            CodePointMapData::<GeneralCategory>::new().get(c) == GeneralCategory::DecimalNumber
+        })
+    };
+    let code = u32::from(c);
+    if c.is_ascii() || !is_decimal(code) {
+        return None;
+    }
+    let before = (1..=code)
+        .take_while(|back| is_decimal(code - back))
+        .count();
+    let value = u32::try_from(before % 10).expect("a remainder of ten fits in a u32");
+    char::from_digit(value, 10)
 }
 
 /// Whether `c` is a full-width or half-width form of another character, which its
@@ -204,6 +234,38 @@ mod tests {
         assert_ne!(decomposed, "한글 보고서");
         assert_eq!(normalize(&decomposed), "한글 보고서");
         assert_eq!(normalize("ＡＢＣ１２３\u{3000}끝"), "ABC123 끝");
+    }
+
+    #[test]
+    fn a_decimal_digit_of_any_script_is_its_ascii_digit() {
+        assert_eq!(
+            normalize("٢٠٢٦ ۲۰۲۶ २०२६ ๒๐๒๖ 𝟐𝟎𝟐𝟔"),
+            "2026 2026 2026 2026 2026"
+        );
+        assert_eq!(
+            normalize("ⅻ ½ ²"),
+            "ⅻ ½ ²",
+            "numbers that are no decimal digit stay"
+        );
+        // What the value of a digit rests on: every run of decimal digits is of tens.
+        let decimal = |c: char| ascii_digit(c).is_some();
+        for code in 0x80..=0x10_FFFF_u32 {
+            let Some(c) = char::from_u32(code) else {
+                continue;
+            };
+            let starts = decimal(c) && !char::from_u32(code - 1).is_some_and(decimal);
+            if starts {
+                assert_eq!(
+                    ascii_digit(c),
+                    Some('0'),
+                    "U+{code:04X} begins a run at zero"
+                );
+                let length = (code..=u32::from(char::MAX))
+                    .take_while(|&code| char::from_u32(code).is_some_and(decimal))
+                    .count();
+                assert_eq!(length % 10, 0, "the run from U+{code:04X} is of tens");
+            }
+        }
     }
 
     #[test]

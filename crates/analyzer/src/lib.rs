@@ -14,8 +14,9 @@
 //!
 //! # What a text becomes
 //!
-//! - Unicode's composed form (NFC), with full-width ASCII as ASCII: a decomposed `한글`
-//!   is `한글`.
+//! - Unicode's composed form (NFC), with full-width ASCII as ASCII and the decimal
+//!   digits of every script as ASCII digits: a decomposed `한글` is `한글`, `٢٠٢٦` is
+//!   `2026`.
 //! - Hangul: its morphemes (see the `korean` module). Particles and endings go; a
 //!   conjugated form gives its stem, a compound noun its parts and itself.
 //!   `보고서를 작성했습니다` asks for `보고 서 보고서 작성`. The index holds besides what
@@ -23,7 +24,10 @@
 //!   a query read otherwise finds it still; a query of one syllable finds those too.
 //! - Other scripts: words between marks, split where the case or the kind of character
 //!   changes, a word of more than one part kept whole too (see the `words` module).
-//!   `getUserName` is `get user name getusername`, `v1.2.3` is `v 1 2 3 v1`.
+//!   `getUserName` is `get user name`, then `getusername`; `v1.2.3` is `v 1 2 3`, then
+//!   `v1 2 3`. Between the two stands a word that is no lexeme (`-0`), so that a phrase
+//!   asked for runs within one of them and never from the one into the other (see the
+//!   `token` module).
 //!
 //! A query is the same analysis, each token of it a term that a text must match: its
 //! parts next to each other (`<->`), or its word whole. So `보고서작성` and `보고서 작성`
@@ -36,8 +40,9 @@
 //! version as the index it searches: lexemes of two versions are not compared. The
 //! version is raised with every change that changes what any text analyzes to: the
 //! rules of this crate, the dictionary, the version of lindera, and the Unicode tables
-//! of the toolchain and of `unicode-normalization` (which letters there are, and their
-//! lowercase). When it is raised, the stored vectors are made again.
+//! of the toolchain, of `unicode-normalization` and of `icu_properties` (which letters
+//! there are and their lowercase, which characters are ideographs, of which script,
+//! and which are decimal digits). When it is raised, the stored vectors are made again.
 //!
 //! # Cost
 //!
@@ -105,8 +110,11 @@ pub fn analyze(text: &str) -> Lexemes {
     lexemes
 }
 
-/// The query of what was typed, `text`; `None` if nothing of it can be searched for
-/// (only particles, marks or spaces).
+/// The query of what was typed, `text`; `None` if the analysis leaves no lexeme of it:
+/// it has no letter or decimal digit of a script other than Hangul, and of its Korean
+/// the dictionary keeps no morpheme (`ㅋㅋㅋ`, `그리고`). Marks, symbols, emoji and
+/// spaces are never searched for. Particles and endings on a word go, but one typed
+/// alone may be read as a word (`을를이가` asks for `을` and `이가`).
 ///
 /// # Panics
 ///

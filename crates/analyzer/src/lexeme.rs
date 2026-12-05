@@ -7,8 +7,9 @@ use std::fmt;
 /// digest, a run of Base64) is told apart by its beginning.
 pub(crate) const MAX_LEXEME_CHARS: usize = 64;
 
-/// Whether `c` may be in a lexeme: a letter of any script, or an ASCII digit. Everything
-/// else separates lexemes. PostgreSQL's default parser takes a run of these as one word
+/// Whether `c` may be in a lexeme: a letter of any script, or an ASCII digit, which the
+/// decimal digits of every other script have become before. Everything else separates
+/// lexemes. PostgreSQL's default parser takes a run of these as one word
 /// (`asciiword`, `word`, `numword`, `uint`), so `to_tsvector('simple', …)` keeps a
 /// lexeme as it is.
 pub(crate) fn is_lexeme_char(c: char) -> bool {
@@ -39,9 +40,16 @@ impl Lexeme {
     }
 }
 
+/// What stands between the two layouts of one token in [`Lexemes`]: a word PostgreSQL's
+/// parser reads as a signed integer (`int`), which takes a position of its own, so that
+/// `<->`, the only distance a query asks for, never joins the end of one layout to the
+/// start of the other. No query asks for it: a lexeme holds no `-`.
+const GAP: &str = "-0";
+
 /// What [`crate::analyze`] makes of a text: its lexemes, in the order of the text, one
-/// space between two. Bound as the text of `to_tsvector('simple', $1)`, it gives each
-/// lexeme its own position, one after another.
+/// space between two, and the word `-0` between the two layouts of a token, which no
+/// query asks for. Bound as the text of `to_tsvector('simple', $1)`, it gives each its
+/// own position, one after another.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lexemes(String);
 
@@ -52,6 +60,12 @@ impl Lexemes {
             self.0.push(' ');
         }
         self.0.push_str(lexeme.as_str());
+    }
+
+    /// Adds the gap between two layouts of a token ([`GAP`]).
+    pub(crate) fn push_gap(&mut self) {
+        self.0.push(' ');
+        self.0.push_str(GAP);
     }
 
     /// The lexemes as the text that `to_tsvector('simple', …)` is given.

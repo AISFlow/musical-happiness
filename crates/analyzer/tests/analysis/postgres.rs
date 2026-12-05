@@ -8,8 +8,8 @@ use sqlx::{Connection as _, PgConnection};
 
 use super::hostile::{Random, text};
 use super::mixed::{
-    FILE_IN_FOLDER, FILE_SPELLINGS, IDEOGRAPHS, IN_IDEOGRAPHS, NOT_IN_IDEOGRAPHS, WIDTH_FORMS,
-    file_is_found,
+    DIGITS, FALSE_PATH, FILE_IN_FOLDER, FILE_SPELLINGS, IDEOGRAPHS, IN_IDEOGRAPHS,
+    NOT_IN_IDEOGRAPHS, WIDTH_FORMS, file_is_found,
 };
 
 /// The variable that holds the PostgreSQL URL of the role the tests run as.
@@ -25,7 +25,7 @@ async fn connect() -> PgConnection {
 
 /// Texts of every kind the analysis makes lexemes of; the round trip takes texts at
 /// random besides, as the hostile ones are made.
-const TEXTS: [&str; 14] = [
+const TEXTS: [&str; 15] = [
     "주간 보고서를 작성했습니다",
     "서울대학교병원 예약",
     "회의록에서 프로젝트일정을 찾았다",
@@ -40,6 +40,7 @@ const TEXTS: [&str; 14] = [
     "ＡＢＣ１２３ 𝒳 ß İ",
     "src/getUserName.md, report_final-v2.docx",
     "𠀀𠀁𠀂 𰀀𰀁 𱍐𱍑 ｶﾞｲﾄﾞ Ｅ\u{0301}cole",
+    "٢٠٢٦년 v٢.٠.١ २०२६ 𝟐𝟎𝟐𝟔",
 ];
 
 #[tokio::test(flavor = "current_thread")]
@@ -131,6 +132,22 @@ async fn spellings_width_forms_and_ideographs_find_each_other_through_postgres()
             );
         }
     }
+    for text in files() {
+        assert!(
+            !found(&mut connection, FALSE_PATH, text).await,
+            "{FALSE_PATH} misses {text}"
+        );
+    }
+    for (digits, ascii) in DIGITS {
+        assert!(
+            found(&mut connection, digits, ascii).await,
+            "{digits} finds {ascii}"
+        );
+        assert!(
+            found(&mut connection, ascii, digits).await,
+            "{ascii} finds {digits}"
+        );
+    }
     for (form, letters) in WIDTH_FORMS {
         assert!(
             found(&mut connection, form, letters).await,
@@ -148,6 +165,18 @@ async fn spellings_width_forms_and_ideographs_find_each_other_through_postgres()
         );
     }
     assert!(!found(&mut connection, NOT_IN_IDEOGRAPHS, IDEOGRAPHS).await);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_gap_between_layouts_holds_past_the_positions_postgres_keeps_of_it() {
+    let mut connection = connect().await;
+    // PostgreSQL keeps 256 positions of a lexeme: the gap's run out after 256 names,
+    // and the positions of the words after them still count it.
+    let text = format!("{} fooBar.txt", "getUserName.md ".repeat(300));
+    assert!(!found(&mut connection, "txt/foobar.txt", &text).await);
+    for query in ["fooBar.txt", "foobar.txt", "foo_bar.txt"] {
+        assert!(found(&mut connection, query, &text).await, "{query}");
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

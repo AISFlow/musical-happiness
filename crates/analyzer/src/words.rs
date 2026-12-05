@@ -130,34 +130,40 @@ mod tests {
         ] {
             assert_eq!(
                 written(identifier),
-                "get user name getusername",
+                "get user name -0 getusername",
                 "{identifier}"
             );
         }
-        assert_eq!(written("XMLHttpRequest"), "xml http request xmlhttprequest");
+        assert_eq!(
+            written("XMLHttpRequest"),
+            "xml http request -0 xmlhttprequest"
+        );
         assert_eq!(written("__init__"), "init");
     }
 
     #[test]
     fn versions_dois_and_files_are_their_words() {
-        assert_eq!(written("v1.2.3"), "v 1 2 3 v1 2 3");
-        assert_eq!(written("10.1000/xyz123"), "10 1000 xyz 123 10 1000 xyz123");
+        assert_eq!(written("v1.2.3"), "v 1 2 3 -0 v1 2 3");
+        assert_eq!(
+            written("10.1000/xyz123"),
+            "10 1000 xyz 123 -0 10 1000 xyz123"
+        );
         assert_eq!(written("README.md"), "readme md");
         assert_eq!(
             written("report_2026-12.pdf"),
-            "report 2026 12 pdf report202612 pdf"
+            "report 2026 12 pdf -0 report202612 pdf"
         );
     }
 
     #[test]
     fn chinese_characters_and_kana_are_searched_one_by_one() {
-        assert_eq!(written("東京都"), "東 京 都 東京都");
-        assert_eq!(written("python3教程"), "python 3 教 程 python3教程");
+        assert_eq!(written("東京都"), "東 京 都 -0 東京都");
+        assert_eq!(written("python3教程"), "python 3 教 程 -0 python3教程");
         // Extension B, G and H, past the basic plane.
-        assert_eq!(written("𠀀𠀁"), "𠀀 𠀁 𠀀𠀁");
-        assert_eq!(written("𰀀𰀁"), "𰀀 𰀁 𰀀𰀁");
-        assert_eq!(written("𱍐𱍑"), "𱍐 𱍑 𱍐𱍑");
-        assert_eq!(written("カタカナ"), "カ タ カ ナ カタカナ");
+        assert_eq!(written("𠀀𠀁"), "𠀀 𠀁 -0 𠀀𠀁");
+        assert_eq!(written("𰀀𰀁"), "𰀀 𰀁 -0 𰀀𰀁");
+        assert_eq!(written("𱍐𱍑"), "𱍐 𱍑 -0 𱍐𱍑");
+        assert_eq!(written("カタカナ"), "カ タ カ ナ -0 カタカナ");
     }
 
     #[test]

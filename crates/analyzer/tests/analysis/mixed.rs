@@ -10,7 +10,7 @@ type Golden = (&'static str, &'static str, Option<&'static str>);
 const MIXED: [Golden; 11] = [
     (
         "fvoci의 v1.2.3 릴리스노트.pdf를 확인하세요",
-        "fvoci v 1 2 3 v1 2 3 릴리스 노트 노 트 pdf 확인 확 인하",
+        "fvoci v 1 2 3 -0 v1 2 3 릴리스 노트 노 트 pdf 확인 확 인하",
         Some(
             "'fvoci' & ('v1' <-> '2' <-> '3' | 'v' <-> '1' <-> '2' <-> '3') & '릴리스' & '노트' \
              & 'pdf' & '확인'",
@@ -18,7 +18,7 @@ const MIXED: [Golden; 11] = [
     ),
     (
         "DOI 10.1000/xyz123 논문 참고",
-        "doi 10 1000 xyz 123 10 1000 xyz123 논문 참고 참",
+        "doi 10 1000 xyz 123 -0 10 1000 xyz123 논문 참고 참",
         Some(
             "'doi' & ('10' <-> '1000' <-> 'xyz123' | '10' <-> '1000' <-> 'xyz' <-> '123') \
              & '논문' & '참고'",
@@ -26,12 +26,12 @@ const MIXED: [Golden; 11] = [
     ),
     (
         "getUserName 함수를 호출",
-        "get user name getusername 함수 호출 함 수",
+        "get user name -0 getusername 함수 호출 함 수",
         Some("('getusername' | 'get' <-> 'user' <-> 'name') & '함수' & '호출'"),
     ),
     (
         "get_user_name()",
-        "get user name getusername",
+        "get user name -0 getusername",
         Some("('getusername' | 'get' <-> 'user' <-> 'name')"),
     ),
     (
@@ -41,7 +41,7 @@ const MIXED: [Golden; 11] = [
     ),
     (
         "report_final-v2.docx 첨부",
-        "report final v 2 docx reportfinalv2 docx 첨부 첨 부",
+        "report final v 2 docx -0 reportfinalv2 docx 첨부 첨 부",
         Some(
             "('reportfinalv2' <-> 'docx' | 'report' <-> 'final' <-> 'v' <-> '2' <-> 'docx') \
              & '첨부'",
@@ -54,7 +54,7 @@ const MIXED: [Golden; 11] = [
     ),
     (
         "東京都の天気",
-        "東 京 都 の 天 気 東京都の天気",
+        "東 京 都 の 天 気 -0 東京都の天気",
         Some("('東京都の天気' | '東' <-> '京' <-> '都' <-> 'の' <-> '天' <-> '気')"),
     ),
     ("Привет мир", "привет мир", Some("'привет' & 'мир'")),
@@ -175,4 +175,40 @@ fn an_ideograph_past_the_basic_plane_is_found_by_itself() {
         assert!(finds(query, IDEOGRAPHS), "{query} finds {IDEOGRAPHS}");
     }
     assert!(!finds(NOT_IN_IDEOGRAPHS, IDEOGRAPHS));
+}
+
+/// A path that is not there: the end of one layout of `getUserName.md` and the start of
+/// the other (`md`, then `getusername md`) are not next to each other.
+pub(super) const FALSE_PATH: &str = "md/getusername.md";
+
+#[test]
+fn a_phrase_does_not_run_from_one_layout_of_a_token_into_the_other() {
+    for text in FILE_SPELLINGS.into_iter().chain([FILE_IN_FOLDER]) {
+        assert!(!finds(FALSE_PATH, text), "{FALSE_PATH} misses {text}");
+    }
+    assert!(!finds("name.getusername", "getUserName"), "nor of one word");
+    assert!(
+        finds(FALSE_PATH, "see md/getUserName.md"),
+        "the path itself is found"
+    );
+}
+
+/// Numbers in the decimal digits of other scripts, and in ASCII digits.
+pub(super) const DIGITS: [(&str, &str); 4] = [
+    ("٢٠٢٦", "2026"),
+    ("۲۰۲۶", "2026"),
+    ("२०२६년 보고서", "2026년 보고서"),
+    ("v٢.٠.١", "v2.0.1"),
+];
+
+#[test]
+fn a_number_in_the_digits_of_any_script_is_found_by_ascii_digits() {
+    for (digits, ascii) in DIGITS {
+        assert_eq!(analyze(digits), analyze(ascii), "{digits}");
+        assert_eq!(analyze_query(digits), analyze_query(ascii), "{digits}");
+        assert!(
+            finds(digits, ascii) && finds(ascii, digits),
+            "{digits} and {ascii}"
+        );
+    }
 }

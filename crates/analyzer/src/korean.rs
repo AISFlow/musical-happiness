@@ -163,10 +163,10 @@ mod tests {
 
     #[test]
     fn particles_and_endings_go_and_stems_stay() {
-        assert_eq!(written("보고서를"), "보고 서 보고서");
+        assert_eq!(written("보고서를"), "보고 서 -0 보고서");
         assert_eq!(
             written("보고서"),
-            "보고 서 보고서",
+            "보고 서 -0 보고서",
             "at the end of a text too"
         );
         assert_eq!(written("작성했습니다"), "작성");

@@ -50,15 +50,19 @@ impl Token {
     }
 
     /// Lays the token out for the index: its parts, then, if a word of it has a whole,
-    /// its joined form ([`Term`]), each one after another, so that a query finds either
-    /// next to each other. `getUserName.md` is `get user name md`, then
-    /// `getusername md`: `getusername.md` and `get_user_name.md` find it alike.
+    /// a gap and its joined form ([`Term`]), each one after another, so that a query
+    /// finds either next to each other and nothing across the two. `getUserName.md` is
+    /// `get user name md`, then `getusername md`: `getusername.md` and
+    /// `get_user_name.md` find it alike, and `md/getusername.md` does not.
     pub(crate) fn write(&self, lexemes: &mut Lexemes) {
         for part in self.parts() {
             lexemes.push(part);
         }
-        for lexeme in self.joined().into_iter().flatten() {
-            lexemes.push(lexeme);
+        if let Some(joined) = self.joined() {
+            lexemes.push_gap();
+            for lexeme in joined {
+                lexemes.push(lexeme);
+            }
         }
     }
 
@@ -132,9 +136,9 @@ mod tests {
             word(&["md"], None),
         ])
         .expect("words");
-        assert_eq!(written(&file), "get user name md getusername md");
+        assert_eq!(written(&file), "get user name md -0 getusername md");
         let identifier = Token::new(vec![word(&["get", "user"], Some("getuser"))]).expect("a word");
-        assert_eq!(written(&identifier), "get user getuser");
+        assert_eq!(written(&identifier), "get user -0 getuser");
         let plain = Token::new(vec![word(&["readme"], None), word(&["md"], None)]).expect("words");
         assert_eq!(
             written(&plain),
