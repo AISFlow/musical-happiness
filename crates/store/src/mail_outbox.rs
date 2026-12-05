@@ -177,7 +177,11 @@ pub struct PrunedMail {
     pub given_up: Vec<MailKind>,
 }
 
-/// Queues `mail` in the transaction of `scope`.
+/// Queues `mail` in the transaction of `scope`, and logs it by its id and kind (no
+/// address) where it is queued: in the span of the request that queues it, if one does,
+/// which names the request. Every line of its sending names the id (`mail_id`), so the
+/// one leads to the other. A transaction that rolls back after leaves a line whose
+/// message never comes.
 pub(crate) async fn insert_mail(
     scope: &mut Scope<'_>,
     mail: &NewMail<'_>,
@@ -197,6 +201,7 @@ pub(crate) async fn insert_mail(
         .push_bind(", ", Time(mail.now))
         .push(")");
     scope.execute(sql).await?;
+    tracing::info!(mail_id = %mail.id, kind = mail.kind.as_str(), "mail queued");
     Ok(())
 }
 

@@ -48,6 +48,7 @@ use fvoci_store::{Attempt, ClaimedMail, MailClaim, ServerFence};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::task_tracker::TaskTrackerToken;
+use tracing::Instrument as _;
 
 use super::Letter;
 use crate::app::App;
@@ -312,7 +313,12 @@ impl App {
                 Ok(Some((mail, held))) => {
                     let app = self.clone();
                     let sends = sends.clone();
-                    self.spawn_background(async move { app.send_mail(mail, held, sends).await });
+                    // Every line of the sending names its message, as the line of its
+                    // queuing does in the span of the request that queued it.
+                    let span = tracing::info_span!("mail", mail_id = %mail.id);
+                    self.spawn_background(
+                        async move { app.send_mail(mail, held, sends).await }.instrument(span),
+                    );
                     continue;
                 }
                 Ok(None) => self.rest_of_drain(asked).await,
