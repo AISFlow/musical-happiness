@@ -1,7 +1,5 @@
 //! Plain-text and HTML messages containing only public links and human-facing text.
 
-use std::borrow::Cow;
-
 use fvoci_model::{ContainerKind, DueReminderKind, is_invisible_or_control};
 
 use super::SecretLink;
@@ -400,10 +398,12 @@ pub(super) fn one_line(name: &str, longest: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// `text` as HTML text or a quoted attribute's value: `& < > " '` written as their
-/// references, `'` as `&apos;`, which the `<!doctype html>` of every message defines.
-pub(super) fn escape(text: &str) -> Cow<'_, str> {
-    quick_xml::escape::escape(text)
+/// `text` as HTML text or a quoted attribute's value: `& < > "` written as quick-xml
+/// writes them, and `'` as `&#39;` where it writes `&apos;`, which HTML 4 lacks and mail
+/// readers that render as it did (Outlook's Word engine) show as written. Every `&` it
+/// writes starts an escape, so only its own `&apos;` is rewritten.
+pub(super) fn escape(text: &str) -> String {
+    quick_xml::escape::escape(text).replace("&apos;", "&#39;")
 }
 
 #[cfg(test)]
@@ -878,12 +878,31 @@ mod tests {
             assert!(
                 content
                     .html
-                    .contains("&lt;b&gt;R&amp;D&lt;/b&gt; &quot;co&quot; &apos;op&apos;"),
+                    .contains("&lt;b&gt;R&amp;D&lt;/b&gt; &quot;co&quot; &#39;op&#39;"),
                 "{}",
                 content.html
             );
             assert!(content.plain.contains(MARKUP), "{}", content.plain);
         }
+    }
+
+    #[test]
+    fn an_apostrophe_in_a_name_is_written_as_a_number_html_4_readers_know() {
+        let invited = Invited {
+            inviter: "Siobhán O'Brien",
+            organization: "Tom &apos; Jerry",
+            place: None,
+        };
+        let content = Content::invitation(
+            "https://example.test/invite/t",
+            Language::English,
+            WorkspaceRole::Guest,
+            &invited,
+        );
+        assert!(content.html.contains("Siobhán O&#39;Brien"), "{}", content.html);
+        assert!(content.html.contains("Tom &amp;apos; Jerry"), "{}", content.html);
+        assert!(!content.html.contains("&apos;"), "{}", content.html);
+        assert!(content.plain.contains("Siobhán O'Brien"), "{}", content.plain);
     }
 
     #[test]
