@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
+use fvoci_model::{BlockType, CleanFilename};
 
 use super::zip_name::{EntryName, EntryPath, Unmarked, entry_name as decoded_name};
 use super::{MAX_ENTRIES, MAX_JSONL_BYTES, MAX_VERSION_BYTES};
@@ -449,4 +450,16 @@ pub(super) fn clean_dir(dir: &str) -> String {
     } else {
         parts.join("/")
     }
+}
+
+/// The title of a block of an archive as it is stored: an attachment is called by its
+/// file's name, so its title is read as the name of a file written from a title is
+/// ([`CleanFilename::from_title`]), or is none where nothing of it is left.
+pub(super) fn archive_title(block_type: BlockType, title: String) -> String {
+    if block_type != BlockType::Attachment {
+        return title;
+    }
+    CleanFilename::from_title(&title)
+        .map(CleanFilename::into_string)
+        .unwrap_or_default()
 }

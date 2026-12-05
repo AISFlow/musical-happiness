@@ -1,4 +1,5 @@
 use super::*;
+use crate::{Block, BlockError, BlockType};
 
 /// The decomposed (NFD) Korean of a name, as macOS sends it.
 fn decomposed(name: &str) -> String {
@@ -233,5 +234,37 @@ fn a_portable_path_is_of_names_every_system_takes() {
         "",
     ] {
         assert!(!is_portable_path(path), "{path:?}");
+    }
+}
+
+/// An attachment is called by its file's name, as a file's name is kept: one segment,
+/// composed, cut, without what hides or turns it. No write gives it another.
+#[test]
+fn an_attachment_is_called_by_the_name_of_a_file() {
+    let attachment = |title: &str| Block {
+        container_id: "board".to_owned(),
+        block_type: BlockType::Attachment,
+        title: title.to_owned(),
+        ..Block::default()
+    };
+    for title in ["", "report.pdf", "회의록.hwp", "\u{2764}\u{FE0F}.txt"] {
+        assert_eq!(attachment(title).validate(), Ok(()), "{title:?}");
+    }
+    let long = format!("{}.pdf", "a".repeat(300));
+    for title in [
+        "invoice\u{202E}fdp.exe",
+        "a\u{200B}b.pdf",
+        "../../etc/x.pdf",
+        "C:\\fakepath\\y.pdf",
+        "\u{1112}\u{1161}\u{11AB}.pdf",
+        &long,
+        "..",
+        " ",
+    ] {
+        assert_eq!(
+            attachment(title).validate(),
+            Err(BlockError::AttachmentTitleNotAName),
+            "{title:?}"
+        );
     }
 }

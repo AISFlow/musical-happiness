@@ -48,13 +48,18 @@ const UPLOAD_FIELD: &str = "file";
 /// The refusal of an upload that carries no part with the file.
 const NO_FILE_PART: &str = "the request has no part named `file` with a file name";
 
-/// What an upload answers: the name the file is asked for by.
+/// What an upload answers: the name the file is asked for by, and the name it is kept
+/// under.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct UploadedFile {
     /// The identifier of the file: what `getFile` and `getFileRecord` take, and what an
     /// attachment block, an image or a file block of a body names in its `fileId`.
     pub(super) file_id: String,
+    /// The name the file is kept under: the name it was sent with, read as a file's name
+    /// is (its last segment, composed, cut to 255 bytes between graphemes before its
+    /// extension). An attachment of it is shown and saved under it.
+    pub(super) name: String,
 }
 
 /// The routes that read files.
@@ -305,10 +310,15 @@ async fn handle_upload_file(
         };
         // The stored name is what a reader asks for the file by; it stays out of the log.
         tracing::debug!(%filename, "uploadFile");
-        break store_field(&ws.app, &container_id, &filename, field, limit, user_id).await;
+        break store_field(&ws.app, &container_id, &filename, field, limit, user_id)
+            .await
+            .map(|file_id| UploadedFile {
+                file_id,
+                name: filename.into_string(),
+            });
     };
     match stored {
-        Ok(file_id) => Ok(created(&UploadedFile { file_id })),
+        Ok(uploaded) => Ok(created(&uploaded)),
         Err(error) => {
             // The client may still be sending; it reads the refusal once it is done.
             limits::discard(&mut multipart, 0).await;

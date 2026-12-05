@@ -28,7 +28,7 @@ use super::{
     require_container_permission,
 };
 use super::{Delegated, Write};
-use crate::app::{App, FileToUpload, PartDigest};
+use crate::app::{App, FileToUpload, PartDigest, upload_name};
 use crate::auth::api_token;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -387,8 +387,9 @@ async fn handle_complete_upload(
         }
         return Err(refusal);
     }
+    let name = upload_name(&upload)?.into_string();
     let file_id = ws.app.complete_upload(&upload).await?;
-    Ok(created(&UploadedFile { file_id }))
+    Ok(created(&UploadedFile { file_id, name }))
 }
 
 /// Abandon an upload

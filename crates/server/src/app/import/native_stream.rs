@@ -27,7 +27,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use super::archive::{Archive, entry_name};
+use super::archive::{Archive, archive_title, entry_name};
 use super::places::{self, BlockPlace};
 use super::{ArchiveFiles, ImportOptions, MAX_JSONL_BYTES, file_names_of, missing_files_of};
 use crate::auth::now_millis;
@@ -186,7 +186,7 @@ pub(super) fn decode_archive_block(raw_data: &str, line_number: usize) -> Result
         created_by,
         modified_by,
         block_type,
-        title,
+        title: archive_title(block_type, title),
         fields,
         body,
         created_at,

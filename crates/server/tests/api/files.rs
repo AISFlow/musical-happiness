@@ -1610,21 +1610,6 @@ async fn macos_nfd_korean_uploads_normalize_to_nfc() {
         att_default.title, composed,
         "default attachment title is NFC"
     );
-    let att_explicit: Block = ts
-        .client
-        .post(
-            &format!(
-                "{TEST_WS}/boards/{}/cards/{}/attachments",
-                board.id, card.id
-            ),
-            &json!({"fileId": file_id, "title": "\u{110E}\u{1169}\u{110B}\u{1161}\u{11AB}.hwp"}),
-        )
-        .await
-        .created_json();
-    assert_eq!(
-        att_explicit.title, "초안.hwp",
-        "explicit NFD attachment title normalizes to NFC"
-    );
     ts.teardown().await;
 }
 

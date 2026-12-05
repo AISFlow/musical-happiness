@@ -210,11 +210,11 @@ pub use teams::members_as_told;
 pub use time_entries::TimeEntryQuery;
 pub use trip_xlsx::MAX_XLSX_UPLOAD_BYTES;
 pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
-pub(crate) use uploads::PART_IDLE_TIMEOUT;
 pub use uploads::{
     CLOSED_UPLOAD_GRACE_MILLIS, CleanedUp, FileToUpload, MAX_OPEN_UPLOADS, PARTS_IN_MEMORY,
     PartDigest, UPLOAD_LIFETIME_MILLIS,
 };
+pub(crate) use uploads::{PART_IDLE_TIMEOUT, upload_name};
 pub use users::sanitize;
 pub use workspace_graph::GraphAsked;
 pub use workspaces::Entered;

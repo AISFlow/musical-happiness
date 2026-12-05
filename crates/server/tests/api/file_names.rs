@@ -8,9 +8,10 @@ use std::io::Cursor;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use fvoci_model::{ContainerVisibility, FileKey};
+use fvoci_model::{Block, BlockPatch, BlockPatchBatch, ContainerVisibility, FileKey};
+use fvoci_server::app::ChangeNotification;
 use reqwest::Method;
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use unicode_normalization::UnicodeNormalization as _;
 
@@ -61,8 +62,8 @@ fn decomposed(name: &str) -> String {
     nfd
 }
 
-/// Uploads `bytes` under `name` in parts, as the web app does a large file.
-async fn upload_in_parts(client: &Client, board_id: &str, name: &str, bytes: &[u8]) -> String {
+/// Uploads `bytes` under `name` in parts, as the web app does a large file: the answer.
+async fn upload_in_parts(client: &Client, board_id: &str, name: &str, bytes: &[u8]) -> Value {
     let opened = client
         .post(
             &format!("{TEST_WS}/containers/{board_id}/uploads"),
@@ -88,7 +89,7 @@ async fn upload_in_parts(client: &Client, board_id: &str, name: &str, bytes: &[u
         .post_empty(&format!("{TEST_WS}/uploads/{upload_id}/complete"))
         .await;
     done.check_created();
-    done.value()["fileId"].as_str().expect("a file").to_owned()
+    done.value()
 }
 
 /// How a file goes up.
@@ -120,7 +121,10 @@ async fn board_of_names(ts: &TestServer, way: Sent) -> (String, Vec<String>) {
         let sent = decomposed(named.sent);
         let bytes = named.stored.as_bytes();
         let file_id = match way {
-            Sent::InParts => upload_in_parts(&ts.client, &board.id, &sent, bytes).await,
+            Sent::InParts => upload_in_parts(&ts.client, &board.id, &sent, bytes).await["fileId"]
+                .as_str()
+                .expect("a file")
+                .to_owned(),
             Sent::InAForm => uploaded_id(&upload(&ts.client, &board.id, &sent, bytes).await),
         };
         ts.client
@@ -296,5 +300,98 @@ async fn a_name_that_turns_around_opens_no_upload() {
         .await;
     opened.check_bad_request();
     assert_eq!(opened.refused_at(), "/name");
+    ts.teardown().await;
+}
+
+/// A card shows and saves an attachment under the name its file is kept under, which the
+/// upload answers: one too long for a file system is cut between graphemes before its
+/// extension, in a form and in parts alike. A request names it no other way, and no write
+/// gives it what is no name of a file.
+#[tokio::test]
+async fn an_attachment_is_called_by_the_name_its_file_is_kept_under() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let cards = format!("{TEST_WS}/boards/{}/cards", board.id);
+    let card: Value = ts
+        .client
+        .post(&cards, &json!({"title": "scans"}))
+        .await
+        .created_json();
+    let attachments = format!(
+        "{cards}/{}/attachments",
+        card["id"].as_str().expect("a card")
+    );
+    let sent = format!("{}\u{1F44D}\u{1F3FD}.pdf", "a".repeat(249));
+    let kept = format!("{}.pdf", "a".repeat(249));
+    assert_eq!((sent.len(), kept.len()), (261, 253));
+    let mut made = Vec::new();
+    for answer in [
+        upload(&ts.client, &board.id, &sent, b"scan").await.value(),
+        upload_in_parts(&ts.client, &board.id, &sent, b"scan").await,
+    ] {
+        assert_eq!(answer["name"], json!(kept), "{answer}");
+        let file_id = answer["fileId"].as_str().expect("a file");
+        let info = format!("{TEST_WS}/containers/{}/files/{file_id}/info", board.id);
+        let record: Value = ts.client.get(&info).await.ok_json();
+        assert_eq!(record["name"], json!(kept));
+        let attachment: Block = ts
+            .client
+            .post(&attachments, &json!({"fileId": file_id}))
+            .await
+            .created_json();
+        assert_eq!(attachment.title, kept);
+        made.push((file_id.to_owned(), attachment));
+    }
+    let (file_id, attachment) = &made[0];
+    let spoof = "invoice\u{202E}fdp.exe";
+    ts.client
+        .post(&attachments, &json!({"fileId": file_id, "title": spoof}))
+        .await
+        .check_status(reqwest::StatusCode::BAD_REQUEST);
+    let me = ts.client.me().await.id;
+    let retitled = |title: &str| BlockPatch {
+        title: Some(title.to_owned()),
+        ..BlockPatch::default()
+    };
+    for title in [
+        spoof,
+        "../../etc/x.pdf",
+        "C:\\fakepath\\y.pdf",
+        "\u{1112}\u{1161}\u{11AB}.pdf",
+    ] {
+        let one = ts
+            .app
+            .patch_block_unchecked(
+                &attachment.id,
+                &retitled(title),
+                &me,
+                ChangeNotification::Suppress,
+            )
+            .await
+            .map(drop);
+        let batch = BlockPatchBatch {
+            block_ids: vec![attachment.id.clone()],
+            block_patches: vec![retitled(title)],
+        };
+        let many = ts
+            .app
+            .patch_blocks_unchecked(TEST_WORKSPACE_ID, &batch, &me, ChangeNotification::Suppress)
+            .await;
+        for refused in [one, many] {
+            let refused = refused.expect_err("no name of a file").body();
+            assert_eq!(refused.status, 400, "{title:?}: {refused:?}");
+            assert!(
+                refused.detail.contains("the name of its file"),
+                "{title:?}: {refused:?}"
+            );
+        }
+    }
+    let listed: Vec<Block> = ts.client.get(&attachments).await.ok_json();
+    assert!(
+        listed.iter().all(|listed| listed.title == kept),
+        "{listed:?}"
+    );
     ts.teardown().await;
 }

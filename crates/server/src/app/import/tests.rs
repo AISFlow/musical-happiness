@@ -5,7 +5,7 @@ use fvoci_model::{Block, Container, MAX_FILENAME_BYTES};
 use super::archive::{
     CENTRAL_HEADER, SCAN_CHUNK_BYTES, clean_dir, count_central_headers, split_entry_name,
 };
-use super::native_stream::read_bounded_line;
+use super::native_stream::{decode_archive_block, read_bounded_line};
 use super::*;
 use crate::error::{ErrorKind, Reason};
 
@@ -471,4 +471,27 @@ async fn pass15_rechecks_attachment_field_expansion_before_staging() {
     drop(zip);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(err.kind(), ErrorKind::BadRequest);
+}
+
+/// An attachment of an archive is called by its file's name, as a write of one is: its
+/// title is read as the name of a file written from a title; another block keeps its own.
+#[test]
+fn an_attachment_of_an_archive_is_called_as_a_file_is() {
+    for (title, read) in [
+        ("report.pdf", "report.pdf"),
+        ("\u{1112}\u{1161}\u{11AB}.pdf", "\u{D55C}.pdf"),
+        ("2026/12 scans.pdf", "2026_12 scans.pdf"),
+        ("invoice\u{202E}fdp.exe", "invoicefdp.exe"),
+        ("\u{200B}", ""),
+    ] {
+        for (kind, kept) in [("attachment", read), ("card", title)] {
+            let line = serde_json::json!({"type": kind, "title": title, "containerId": "b"});
+            let block = decode_archive_block(&line.to_string(), 1).expect("the line is read");
+            assert_eq!(
+                (block.title.as_str(), block.validate()),
+                (kept, Ok(())),
+                "{line}"
+            );
+        }
+    }
 }

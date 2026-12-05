@@ -167,7 +167,7 @@ export function uploadInParts(
       );
       return {
         fileId: done.fileId,
-        name: uploadName(file),
+        name: done.name,
         size: file.size,
         contentType: file.type || 'application/octet-stream',
       };

@@ -3850,8 +3850,9 @@ export interface paths {
         put?: never;
         /**
          * Attach an uploaded file to a card
-         * @description Verifies under the board lock that `fileId` belongs to `boardId`, sets the attachment
-         *     block's trusted filename and size from `files`, and stores the attachment block.
+         * @description Verifies under the board lock that `fileId` belongs to `boardId`, and stores the
+         *     attachment block with the file's size and its name as the title: the name the upload
+         *     answered (`UploadedFile`), which the card shows and saves the file under.
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -12701,13 +12702,11 @@ export interface components {
         };
         /** @description Request body for creating a verified attachment block on a card. */
         NewCardAttachment: {
-            /** @description Uploaded file identifier belonging to the same board (`files.id`). */
-            fileId: string;
             /**
-             * @description The name the attachment is shown under, such as that of an edit kept as a file of
-             *     its own beside the one it was made from; the file's name when left out or blank.
+             * @description Uploaded file identifier belonging to the same board (`files.id`). The attachment is
+             *     shown and saved under the file's name, as the upload answered it (`UploadedFile`).
              */
-            title: string | null;
+            fileId: string;
         };
         /** @description A comment to write on a card. */
         NewCardComment: {
@@ -17186,13 +17185,22 @@ export interface components {
             /** @description The workspace the archive is for; empty for a file. */
             workspaceId: string;
         };
-        /** @description What an upload answers: the name the file is asked for by. */
+        /**
+         * @description What an upload answers: the name the file is asked for by, and the name it is kept
+         *     under.
+         */
         UploadedFile: {
             /**
              * @description The identifier of the file: what `getFile` and `getFileRecord` take, and what an
              *     attachment block, an image or a file block of a body names in its `fileId`.
              */
             fileId: string;
+            /**
+             * @description The name the file is kept under: the name it was sent with, read as a file's name
+             *     is (its last segment, composed, cut to 255 bytes between graphemes before its
+             *     extension). An attachment of it is shown and saved under it.
+             */
+            name: string;
         };
         /**
          * @description A user account.
