@@ -7,12 +7,14 @@ use zip::write::SimpleFileOptions;
 
 use super::*;
 use crate::app::import::bundle::{SafeBundle, resolve_relative_bundle_path};
+use crate::app::import::bundle_path;
 use crate::app::import::summary::BundleLimits;
 use crate::error::Reason;
 
-/// The path of the entry of name `raw` and `flags`.
+/// The path of the entry of name `raw` and `flags`, in an archive of it alone.
 fn path_of(raw: &[u8], flags: u16) -> Result<String, UnreadableName> {
-    entry_name(raw, flags).map(|name| name.path)
+    let unmarked = Unmarked::of(std::iter::once(raw));
+    entry_name(raw, flags, unmarked).map(|name| name.path)
 }
 
 /// The CP949 bytes of `name`, as a Korean Windows writes them.
@@ -52,23 +54,64 @@ fn a_name_is_utf8_where_it_says_so_or_is_so_and_else_cp949() {
     assert_eq!(path_of(b"notes.md", 0), Ok("notes.md".to_owned()));
 }
 
+/// `짜` is in CP949 the bytes `¥` is in UTF-8, and so for 344 other syllables: beside a
+/// name that is not UTF-8, the archive is one of CP949, and every name it does not mark
+/// reads as written. Alone, nothing tells, and it reads as UTF-8.
+#[test]
+fn the_unmarked_names_of_an_archive_are_read_as_one() {
+    let jja = cp949("짜.zip");
+    assert_eq!(
+        std::str::from_utf8(&jja),
+        Ok("¥.zip"),
+        "the fixture is UTF-8 too"
+    );
+    let other = cp949("자료.txt");
+    let windows = Unmarked::of([jja.as_slice(), other.as_slice()].into_iter());
+    assert_eq!(windows, Unmarked::Cp949);
+    let read = |raw: &[u8], flags, unmarked| entry_name(raw, flags, unmarked).map(|n| n.path);
+    assert_eq!(read(&jja, 0, windows), Ok("짜.zip".to_owned()));
+    assert_eq!(read(&other, 0, windows), Ok("자료.txt".to_owned()));
+    assert_eq!(
+        read("¥.zip".as_bytes(), UTF8_NAME, windows),
+        Ok("¥.zip".to_owned()),
+        "a name bit 11 marks is UTF-8 in any archive"
+    );
+    let macos = Unmarked::of(["¥.zip".as_bytes(), "자료.txt".as_bytes()].into_iter());
+    assert_eq!(macos, Unmarked::Utf8);
+    assert_eq!(read(&jja, 0, macos), Ok("¥.zip".to_owned()));
+}
+
 #[test]
 fn what_macos_adds_beside_the_files_is_metadata() {
     for parts in [
         &["__MACOSX", "자료", "._회의록.txt"][..],
-        &["자료", "._회의록.txt"],
-        &["._x"],
         &["자료", ".DS_Store"],
     ] {
         assert!(is_macos_metadata(parts), "{parts:?}");
     }
     for parts in [
         &["자료", "회의록.txt"][..],
+        &["자료", "._회의록.txt"],
         &[".hidden"],
         &["_.txt"],
         &["a._b"],
     ] {
         assert!(!is_macos_metadata(parts), "{parts:?}");
+    }
+    // An `AppleDouble` file is told by its first bytes, its name being a file's too.
+    assert!(is_apple_double_name("자료/._회의록.txt"));
+    assert!(!is_apple_double_name("자료/a._b"));
+    for (written, apple_double) in [
+        (&[&[0_u8, 5][..], &[0x16, 7, 0, 2]][..], true),
+        (&[b"# to"], false),
+        (&[&[0, 5, 0x16]], false),
+        (&[], false),
+    ] {
+        let mut head = Head::default();
+        for bytes in written {
+            std::io::Write::write_all(&mut head, bytes).expect("written");
+        }
+        assert_eq!(head.is_apple_double(), apple_double, "{written:?}");
     }
 }
 
@@ -111,8 +154,10 @@ async fn an_archive_of_a_korean_windows_reads_as_its_names() {
     let path = dir.join("explorer.zip");
     let raw = explorer_zip(&[
         ("자료/회의록.md", b"# minutes"),
-        ("자료/._회의록.md", b"\0\x05\x16\x07"),
+        ("자료/._회의록.md", b"\0\x05\x16\x07\0\x02"),
         ("__MACOSX/자료/._회의록.md", b"\0\x05\x16\x07"),
+        ("자료/._할일.md", b"# to do"),
+        ("짜.md", b"# jja"),
     ]);
     std::fs::write(&path, &raw).expect("the archive");
     {
@@ -132,8 +177,12 @@ async fn an_archive_of_a_korean_windows_reads_as_its_names() {
         .collect();
     assert_eq!(
         paths,
-        ["자료/회의록.md"],
-        "the AppleDouble files are left out"
+        ["자료/회의록.md", "자료/._할일.md", "짜.md"],
+        "the AppleDouble files are left out, a file of such a name kept, and `짜` read as written"
+    );
+    assert_eq!(
+        bundle.skipped(),
+        ["자료/._회의록.md", "__MACOSX/자료/._회의록.md"]
     );
     let text = bundle
         .read_text(&bundle.entries()[0], 1024)
@@ -348,10 +397,50 @@ async fn an_entry_every_part_of_a_split_export_holds_is_read_once() {
 #[test]
 fn a_name_is_kept_as_it_was_written_beside_its_path() {
     let decomposed: String = "caf\u{e9}.md".nfd().collect();
-    let name = entry_name(decomposed.as_bytes(), 0).expect("a name");
+    let name = entry_name(decomposed.as_bytes(), 0, Unmarked::Utf8).expect("a name");
     assert_eq!(
         (name.path.as_str(), name.written.as_str()),
         ("caf\u{e9}.md", decomposed.as_str())
     );
     assert_eq!(spelled(&decomposed), "cafe\\u{301}.md");
+}
+
+/// What a page's title may hold, as master's rule took it, and what hides or turns a path.
+#[test]
+fn a_path_takes_a_title_and_refuses_what_hides_or_turns_it() {
+    let limits = BundleLimits::default();
+    for title in [
+        "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} trip.md",
+        "Plan\u{AD}ning.md",
+        "Q\u{2060}3.md",
+        "\u{3164}\u{3164}.md",
+        "Braille \u{2800}.md",
+    ] {
+        let path = format!("Export/{title}");
+        assert_eq!(
+            bundle_path::validate_bundle_path(&path, &limits),
+            Ok(bundle_path::PathCheck::File(path.clone())),
+            "{path:?}"
+        );
+        let link: String = utf8_percent_encode(title, NON_ALPHANUMERIC).collect();
+        assert_eq!(
+            resolve_relative_bundle_path("Export", &link),
+            Some(path.clone()),
+            "a link finds {path:?}"
+        );
+    }
+    for turned in [
+        "a\u{202E}b.md",
+        "a\u{200B}b.md",
+        "\u{FEFF}a.md",
+        "a\u{2066}b.md",
+        "a\tb.md",
+    ] {
+        assert!(
+            bundle_path::validate_bundle_path(turned, &limits).is_err(),
+            "{turned:?}"
+        );
+        let link: String = utf8_percent_encode(turned, NON_ALPHANUMERIC).collect();
+        assert_eq!(resolve_relative_bundle_path("", &link), None, "{turned:?}");
+    }
 }

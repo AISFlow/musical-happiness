@@ -100,7 +100,10 @@ async fn board_of_odd_names(ts: &TestServer) -> (Container, BTreeMap<String, &'s
         let odd = odd.replace("{secret}", &secret);
         // A second record of the same object, under the odd name, within the wall.
         let store = ts.app.store();
-        let record = store.get_file_record(&board.id, &made).await.expect("a record");
+        let record = store
+            .get_file_record(&board.id, &made)
+            .await
+            .expect("a record");
         let record = FileRecord {
             id: new_id(),
             stored_name: odd.clone(),
@@ -373,5 +376,75 @@ async fn a_bundle_of_two_entries_of_one_composed_name_is_refused() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(boards_of(&ts).await.len(), before, "nothing stored");
+    ts.teardown().await;
+}
+
+/// The titles people write in the pages of a bundle (the flag of Scotland, a soft hyphen,
+/// a word joiner, a Hangul filler, a blank Braille pattern), and a link to one of them, as
+/// master took them: a title is a block's.
+const TITLES: [&str; 5] = [
+    "Export/\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F} trip.md",
+    "Export/Plan\u{AD}ning.md",
+    "Export/Q\u{2060}3.md",
+    "Export/\u{3164}\u{3164}.md",
+    "Export/Braille \u{2800}.md",
+];
+
+/// A Notion export of `index.md`, which says `index`, and `entries`, each saying `# page`.
+fn notion_bundle(dir: &std::path::Path, index: &str, entries: &[&str]) -> std::path::PathBuf {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
+    writer
+        .start_file("Export/index.md", options)
+        .expect("start");
+    writer.write_all(index.as_bytes()).expect("write");
+    for &name in entries {
+        writer.start_file(name, options).expect("start");
+        writer.write_all(b"# page").expect("write");
+    }
+    let path = dir.join(format!("notion-{}.zip", new_id()));
+    std::fs::write(&path, writer.finish().expect("finish").into_inner()).expect("written");
+    path
+}
+
+/// A bundle takes every title a page may have, and refuses what hides or turns a path, or
+/// a file's name a file may not have, naming the entry: so the user finds what to rename.
+#[tokio::test]
+async fn a_bundle_takes_the_titles_people_write_and_names_the_entry_it_refuses() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let importer = ts.client.me().await.id;
+    let dir = std::env::temp_dir().join(format!("fvoci-bundle-titles-{}", new_id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let link = "# index\n\n[planning](Plan%C2%ADning.md)\n";
+    let taken = ts
+        .app
+        .import_external_archive(
+            &notion_bundle(&dir, link, &TITLES),
+            ImportFormat::Notion,
+            TEST_WORKSPACE_ID,
+            &importer,
+        )
+        .await
+        .expect("the titles are taken");
+    assert_eq!(taken.imported.pages, 1 + TITLES.len(), "{taken:?}");
+    let image = "# index\n\n![chart](chart%C2%AD.png)\n";
+    for (index, entries, entry) in [
+        (
+            link,
+            &["Export/turn\u{202E}ed.md"][..],
+            "Export/turn\u{202E}ed.md",
+        ),
+        (image, &["Export/chart\u{AD}.png"], "Export/chart\u{AD}.png"),
+    ] {
+        let path = notion_bundle(&dir, index, entries);
+        let refused = ts
+            .app
+            .import_external_archive(&path, ImportFormat::Notion, TEST_WORKSPACE_ID, &importer)
+            .await
+            .expect_err("refused");
+        let detail = refused.to_string();
+        assert!(detail.contains(&spelled(entry)), "{entry:?}: {detail}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
     ts.teardown().await;
 }

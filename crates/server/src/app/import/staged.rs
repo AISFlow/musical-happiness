@@ -19,6 +19,7 @@ use fvoci_model::{
 use super::bundle::{BundleEntry, SafeBundle};
 use super::files::StagedFiles;
 use super::summary::{BundleLimits, ImportCounts, ImportSummary};
+use super::zip_name::spelled;
 use super::{ImportOptions, clear_values_of_another_kind, drop_orphans, places};
 use crate::app::App;
 use crate::app::files::{FilePlace, file_record};
@@ -364,7 +365,7 @@ fn bind_staged_files(
                 )
                 .with_reason(Reason::ArchiveEntryTooLarge));
             }
-            let name = upload_name_of(&staged_file.original_name)?;
+            let name = upload_name_of(&staged_file.original_name, &staged_file.entry.path)?;
             let place = FilePlace::new(org_id, &container.id, &name);
             let record = file_record(
                 &container.id,
@@ -400,16 +401,21 @@ fn bind_staged_files(
     Ok(prepared_files)
 }
 
-/// The name a file of a bundle is stored with: the name of its entry, read as an upload's
-/// name is ([`CleanFilename::parse`]).
+/// The name a file of a bundle is stored with: `name`, the last segment of its entry at
+/// `path`, read as an upload's name is ([`CleanFilename::parse`]). A page's title takes
+/// what a file's name may not (`bundle_path`).
 ///
 /// # Errors
 ///
-/// Returns a bad request for an entry whose name is none of a file: blank, which the
-/// checks of the bundle's paths leave alone of what [`CleanFilename::parse`] refuses.
-fn upload_name_of(name: &str) -> Result<CleanFilename, AppError> {
-    CleanFilename::parse(name)
-        .map_err(|unfit| AppError::bad_request(format_args!("the bundle's file {name:?} {unfit}")))
+/// Returns a bad request that names the entry ([`spelled`]) for a name that is none of a
+/// file's: blank, or with a character that shows nothing or turns the text around.
+fn upload_name_of(name: &str, path: &str) -> Result<CleanFilename, AppError> {
+    CleanFilename::parse(name).map_err(|unfit| {
+        AppError::bad_request(format_args!(
+            "the archive entry \"{}\" is a file whose name {unfit}",
+            spelled(path)
+        ))
+    })
 }
 
 fn count_imported(combined: &ContainersAndBlocks, files: usize) -> ImportCounts {

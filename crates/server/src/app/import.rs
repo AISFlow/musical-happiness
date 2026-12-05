@@ -442,6 +442,7 @@ fn clear_values_of_another_kind(containers_and_blocks: &mut ContainersAndBlocks)
 
 mod archive;
 mod bundle;
+mod bundle_path;
 mod document;
 #[cfg(test)]
 mod external_tests;

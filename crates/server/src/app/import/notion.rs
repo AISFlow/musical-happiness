@@ -82,6 +82,10 @@ pub(crate) async fn convert_notion_bundle(
 ) -> Result<StagedArchive, AppError> {
     let (wrapper_title, logical_entries) = strip_single_wrapper(bundle.entries());
     let mut summary = ImportSummary::new(ImportFormat::Notion);
+    for skipped in bundle.skipped() {
+        let why = "what macOS adds beside the files, which is no page or file of the export";
+        summary.push_warning(ImportWarningCode::UnsupportedEntrySkipped, skipped, why);
+    }
 
     let csv_specs = collect_csv_databases(&logical_entries, &mut summary);
     let PlannedCsvDatabases {
