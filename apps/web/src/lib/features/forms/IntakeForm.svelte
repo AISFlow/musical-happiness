@@ -243,7 +243,7 @@
     const sent = $state.snapshot(answers);
     let refusal: { error: unknown } | undefined;
     try {
-      const sent = await send({
+      const received = await send({
         title: title.trim(),
         note,
         values: submittedValues(form.fields, answers),
@@ -254,7 +254,7 @@
           ? { consentDigest: agreedTo.digest }
           : {}),
       });
-      thanks = sent.thankYouMessage.trim() || m.intake_thanks();
+      thanks = received.thankYouMessage.trim() || m.intake_thanks();
     } catch (error) {
       refusal = { error };
     } finally {

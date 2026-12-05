@@ -82,9 +82,9 @@ async function keepSettings(backend: Backend): Promise<void> {
         ...readLanguageSettings(saved),
         ...readNotifySettings(saved),
       });
-  } catch {
-    // What the backend refuses now is not offered again: the defaults then.
-    writeStored(SETTINGS_KEY, null);
+  } catch (error) {
+    // Refused now: the defaults for the visit. What is kept stays until a setting changes.
+    console.error(error);
   }
   // Without storage the settings last for the visit.
   backend.watchSelf((change) => {
@@ -114,9 +114,9 @@ async function keepScreenState(
       );
       await backend.patchScreenState(Object.fromEntries(entries));
     }
-  } catch {
-    // What the backend refuses now is not offered again: none then.
-    writeStored(SCREEN_STATE_KEY, null);
+  } catch (error) {
+    // Refused now: none for the visit. What is kept stays until the page goes.
+    console.error(error);
   }
   // Without storage the state lasts for the visit.
   addEventListener('pagehide', () => {

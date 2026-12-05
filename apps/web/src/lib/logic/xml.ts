@@ -1,7 +1,9 @@
 /**
  * Text written into the XML parts of the files the app makes or edits (Word,
- * Hangul): the five escapes, and nothing XML 1.0 forbids or Word and Hangul
- * refuse (control characters, lone surrogates, U+FFFE/U+FFFF).
+ * Hangul): the five escapes, and nothing XML 1.0 forbids (the control
+ * characters below U+0020 but tab, line feed and return, lone surrogates,
+ * U+FFFE/U+FFFF). DEL and the C1 controls (U+007F–U+009F) it allows: a NEL
+ * in a title stays.
  */
 
 const ESCAPES: Record<string, string> = {
@@ -12,10 +14,10 @@ const ESCAPES: Record<string, string> = {
   "'": '&apos;',
 };
 
-/** Whether a part may hold the code point in text: no control character but tab, line feed and return. */
+/** Whether a part may hold the code point in text: none below U+0020 but tab, line feed and return. */
 function allowed(code: number): boolean {
   if (code === 0x9 || code === 0xa || code === 0xd) return true;
-  if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return false;
+  if (code < 0x20) return false;
   if (code >= 0xd800 && code <= 0xdfff) return false;
   return code !== 0xfffe && code !== 0xffff;
 }

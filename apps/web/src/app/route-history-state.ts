@@ -310,11 +310,11 @@ export function buildRouteHistoryState(
 }
 
 /**
- * Replaces only `history.state` on the current entry; whether it was replaced. A browser
- * that limits the calls (WebKit: `SecurityError` past 100 in 30 s) refuses it, and the
- * refusal does not throw out of input handlers or queued history drains.
+ * Replaces only `history.state` on the current entry. A browser that limits the calls
+ * (WebKit: `SecurityError` past 100 in 30 s) refuses it: the entry keeps its state, and
+ * the refusal does not throw out of input handlers or queued history drains.
  */
-export function safePatchCurrentHistoryState(patch: Record<string, unknown>): boolean {
+export function safePatchCurrentHistoryState(patch: Record<string, unknown>): void {
   const merged = { ...stateObject(history.state), ...patch };
   const next = Object.fromEntries(
     Object.entries(merged).filter(([, value]) => value !== undefined),
@@ -322,8 +322,7 @@ export function safePatchCurrentHistoryState(patch: Record<string, unknown>): bo
   const cleaned = Object.keys(next).length > 0 ? next : null;
   try {
     history.replaceState(cleaned, '', `${location.pathname}${location.search}${location.hash}`);
-    return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
   }
 }
