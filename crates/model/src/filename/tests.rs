@@ -127,6 +127,8 @@ fn a_clean_name_reads_back_as_itself() {
         r"C:\fakepath\a.txt".to_owned(),
         decomposed(&long),
         "...".to_owned(),
+        "\u{3000}..".to_owned(),
+        "\u{a0} .".to_owned(),
     ] {
         let once = CleanFilename::parse(&sent).expect("a name");
         let twice = CleanFilename::parse(once.as_str()).expect("still a name");
@@ -162,6 +164,9 @@ fn the_windows_projection_is_a_name_windows_takes() {
         ("a. . ", "a"),
         ("report.pdf.", "report.pdf"),
         ("...", "_"),
+        ("\u{3000}..", "_"),
+        ("\u{a0} .", "_"),
+        ("\u{2003}.", "_"),
         ("Q#3 at 100%.pdf", "Q#3 at 100%.pdf"),
     ] {
         assert_eq!(safe(sent), projected, "{sent:?}");

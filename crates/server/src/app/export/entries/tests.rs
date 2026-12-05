@@ -44,6 +44,8 @@ fn every_file_has_an_entry_of_its_own_that_every_system_takes() {
         "A_B.PDF",
         "container.jsonl.",
         "tab\there.txt",
+        "\u{3000}..",
+        "\u{a0} .",
     ];
     let blocks: Vec<Block> = stored.iter().map(|file| attachment(file)).collect();
     let entries = Entries::of(&blocks);
@@ -60,6 +62,8 @@ fn every_file_has_an_entry_of_its_own_that_every_system_takes() {
             ("A_B.PDF", "A_B.PDF"),
             ("container.jsonl.", "container-2.jsonl"),
             ("tab\there.txt", "tab_here.txt"),
+            ("\u{3000}..", "_-2"),
+            ("\u{a0} .", "_"),
         ],
         "in the order the blocks show them"
     );

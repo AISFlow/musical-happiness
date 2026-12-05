@@ -161,7 +161,7 @@ impl CleanFilename {
     }
 
     /// The name as Windows takes it, and so every system: `< > : " / \ | ? *` are `_`, the
-    /// spaces and dots at its end go (`_` where nothing is left), and a name whose stem
+    /// spaces and dots at its end go (`_` where nothing but blanks is left), and a name whose stem
     /// (before its first dot, without the spaces at its end) is one Windows keeps for a
     /// device (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, in any case) is
     /// prefixed with `_`, cut again to [`MAX_FILENAME_BYTES`]. The same name each time, and
@@ -180,7 +180,8 @@ impl CleanFilename {
             })
             .collect();
         let trimmed = mapped.trim_end_matches(WINDOWS_DROPS_AT_END);
-        let name = if trimmed.is_empty() { "_" } else { trimmed };
+        // Nothing but blanks left (`\u{3000}..`) is no name either.
+        let name = if trimmed.trim().is_empty() { "_" } else { trimmed };
         let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
         if !DEVICES
             .iter()
