@@ -137,4 +137,9 @@ fn the_longest_answer_within_the_limits_fits_the_bound() {
     });
     assert!(decode_reply(&bytes, &limits).is_ok());
     assert!(u64::try_from(bytes.len()).expect("small") <= reply_bound(&limits));
+    let unbounded = Limits {
+        total_text_bytes: NonZeroU64::MAX,
+        ..limits
+    };
+    assert_eq!(reply_bound(&unbounded), u64::MAX);
 }

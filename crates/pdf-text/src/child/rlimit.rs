@@ -13,12 +13,13 @@ use crate::wire::ChildLimits;
 /// few the runtime of the language may open. It opens none of its own.
 const OPEN_FILES: libc::rlim_t = 8;
 
-/// Holds this process to `limits`: its address space (Linux; macOS refuses the
-/// limit), its CPU time, no core file, no file it may write to, few open files.
+/// Holds this process to `limits`: its address space (Linux only: macOS does not
+/// enforce the limit), its CPU time, no core file, no file it may write to, few open
+/// files.
 ///
 /// # Errors
 ///
-/// Fails if the system refuses a limit, which leaves the process as it was.
+/// Fails at the first limit the system refuses; those set before it hold.
 pub(super) fn hold(limits: &ChildLimits) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     set(

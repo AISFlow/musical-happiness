@@ -21,11 +21,12 @@
 //!
 //! # Platforms
 //!
-//! Linux is the target, and every limit holds there. On macOS (machines of developers)
-//! the kernel refuses `RLIMIT_AS`, so the child's memory is not limited: it is bounded
-//! only by its CPU time, the wall clock and the bound of its output, and a deflate bomb
-//! can take the machine's memory before either ends it. Elsewhere than Unix the crate
-//! does not build.
+//! Linux is the target, and every limit holds there. macOS (machines of developers)
+//! does not enforce `RLIMIT_AS`, so the child does not set it there and its memory is
+//! not limited: it is bounded only by its CPU time, the wall clock and the bound of its
+//! output, and a deflate bomb can take the machine's memory before either ends it. The
+//! limits of CPU time, files and core dumps, the wall clock and the protocol hold as on
+//! Linux. Elsewhere than Unix the crate does not build.
 
 #[cfg(not(unix))]
 compile_error!("fvoci-pdf-text starts its child with the process limits of Unix");

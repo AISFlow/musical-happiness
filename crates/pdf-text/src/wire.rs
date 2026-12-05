@@ -129,12 +129,13 @@ pub(crate) enum Answer {
     Refused(Refusal),
 }
 
-/// The most bytes an answer under `limits` takes: what the parent reads at most.
+/// The most bytes an answer under `limits` takes: what the parent reads at most. A
+/// limit of text near `u64::MAX` makes it `u64::MAX`, not an overflow.
 pub(crate) fn reply_bound(limits: &Limits) -> u64 {
     let magic = u64::try_from(REPLY_MAGIC.len()).expect("eight bytes are a u64");
     let pages = u64::from(limits.pages.get()) * PAGE_FRAME_BYTES;
     let ending = 1 + 1 + 2 + u64::from(DETAIL_BYTES);
-    magic + pages + limits.total_text_bytes.get() + ending
+    (magic + pages + ending).saturating_add(limits.total_text_bytes.get())
 }
 
 /// Writes the beginning of an answer.
